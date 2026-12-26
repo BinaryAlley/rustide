@@ -7,11 +7,12 @@ use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_user_interface::{CommandDispatcher, FileAccess, SolutionReplacement, SolutionService, StatusMessage};
 
 use crate::{
-    creation_log::CreationLog,
+    creation_log::{CreationEnd, CreationLog},
     creation_run::{CreationRun, SolutionStep},
     open_solution_work::OpenSolutionWork,
     project_creation_options::ProjectCreationOptions,
     project_work::ProjectWork,
+    remembered_places::RememberedPlaces,
     stop_signal::{StopReason, StopSignal},
     wanted_creation::{SolutionPlace, WantedCreation},
 };
@@ -25,12 +26,14 @@ pub(crate) struct ProjectCreations {
     options: ProjectCreationOptions,
     /// The last creations.
     log: CreationLog,
+    /// Where a person's new solutions were created.
+    places: RememberedPlaces,
 }
 
 impl ProjectCreations {
     /// Creates what creates projects with hosts that `options` start, into what is open in `solution` or in its place.
     pub(crate) fn new(solution: &Entity<SolutionService>, options: ProjectCreationOptions) -> Self {
-        Self { solution: solution.clone(), options, log: CreationLog::default() }
+        Self { solution: solution.clone(), options, log: CreationLog::default(), places: RememberedPlaces::default() }
     }
 
     /// Returns the last creations.
@@ -41,6 +44,11 @@ impl ProjectCreations {
     /// Returns the last creations to record something about the one that runs.
     pub(crate) const fn log_mut(&mut self) -> &mut CreationLog {
         &mut self.log
+    }
+
+    /// Returns where a person's new solutions were created (NEWPROJ-030).
+    pub(crate) const fn places(&self) -> &RememberedPlaces {
+        &self.places
     }
 
     /// Checks that a project can be created now, for the open solution when it `is_for_open_solution` (NEWPROJ-090).
@@ -126,6 +134,9 @@ impl ProjectCreations {
             task_app.update(|end_app| {
                 ProjectWork::end(end_app);
                 run.creations.update(end_app, |this, context| {
+                    if run.is_a_persons && matches!(end, CreationEnd::Succeeded { .. }) {
+                        this.places.note(&run.wanted);
+                    }
                     this.log.finish(end);
                     if let SolutionStep::Extend(work) = &run.solution
                         && let Some(refusal) = work.restore_refusal.clone()

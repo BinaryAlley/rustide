@@ -6,7 +6,15 @@ use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, ParameterKind};
 use rustide_user_interface::{CommandDispatcher, FileAccess, RegistrationError, StateRegistry};
 
-use crate::{dialog_state::dialog_state, kind_filters::KindFilter, kind_name::KindName, new_project_dialog::NewProjectDialog};
+use crate::{
+    dialog_form::DialogPage,
+    dialog_state::dialog_state,
+    kind_filters::KindFilter,
+    kind_name::KindName,
+    new_project_dialog::NewProjectDialog,
+    place_page::{PlacePage, ProjectGoal},
+    wanted_creation::is_true,
+};
 
 /// Looks for a text in the kinds (NEWPROJ-014).
 pub(crate) const SEARCH: CommandId = CommandId::new("new-project.search");
@@ -20,8 +28,35 @@ pub(crate) const CLEAR_FILTERS: CommandId = CommandId::new("new-project.clear-fi
 /// Selects a kind (NEWPROJ-017).
 pub(crate) const SELECT_KIND: CommandId = CommandId::new("new-project.select-kind");
 
-/// Goes on to the next page.
+/// Goes on from the first page to the second one (NEWPROJ-020).
 pub(crate) const NEXT: CommandId = CommandId::new("new-project.next");
+
+/// Goes back to the page before (NEWPROJ-038).
+pub(crate) const BACK: CommandId = CommandId::new("new-project.back");
+
+/// Names the project (NEWPROJ-021).
+pub(crate) const SET_PROJECT_NAME: CommandId = CommandId::new("new-project.set-project-name");
+
+/// Sets the location.
+pub(crate) const SET_LOCATION: CommandId = CommandId::new("new-project.set-location");
+
+/// Asks for the location with the dialog of the system.
+pub(crate) const CHOOSE_LOCATION: CommandId = CommandId::new("new-project.choose-location");
+
+/// Lets the project go into a new solution or into the open one (NEWPROJ-024).
+pub(crate) const SET_SOLUTION: CommandId = CommandId::new("new-project.set-solution");
+
+/// Names the new solution (NEWPROJ-022).
+pub(crate) const SET_SOLUTION_NAME: CommandId = CommandId::new("new-project.set-solution-name");
+
+/// Lets the new solution and the project go into the same directory (NEWPROJ-026).
+pub(crate) const SET_SAME_DIRECTORY: CommandId = CommandId::new("new-project.set-same-directory");
+
+/// Goes on from the second page to the options of the kind (NEWPROJ-035).
+pub(crate) const CHOOSE_OPTIONS: CommandId = CommandId::new("new-project.choose-options");
+
+/// Creates the project (NEWPROJ-040).
+pub(crate) const CREATE: CommandId = CommandId::new("new-project.create");
 
 /// Closes the dialog (NEWPROJ-003).
 pub(crate) const CLOSE_DIALOG: CommandId = CommandId::new("new-project.close-dialog");
@@ -37,8 +72,8 @@ const DIALOG_IS_THE_PERSONS: AgentAccess = AgentAccess::UserOnly {
 /// What a command does with the dialog.
 type DialogAction = fn(&mut NewProjectDialog, &CommandArguments, &mut Context<'_, NewProjectDialog>) -> Result<(), String>;
 
-/// Every command of the dialog with what it does.
-const COMMANDS: &[(Command, DialogAction)] = &[
+/// The commands of the first page with what they do.
+const KIND_COMMANDS: &[(Command, DialogAction)] = &[
     (
         command(SEARCH, "Search Kinds of Projects", &[parameter("text", "What is looked for: each word has to be somewhere in the kind.")]),
         |dialog, arguments, context| dialog.search(arguments.get("text").unwrap_or_default(), context),
@@ -63,9 +98,32 @@ const COMMANDS: &[(Command, DialogAction)] = &[
         ),
         |dialog, arguments, context| dialog.select_kind(&kind_named(arguments), context),
     ),
-    (command(CLOSE_DIALOG, "Close New Project Dialog", &[]), |dialog, _, context| {
-        dialog.close(context);
-        Ok(())
+];
+
+/// The commands of the second page with what they do.
+const PLACE_COMMANDS: &[(Command, DialogAction)] = &[
+    (command(BACK, "Back", &[]), |dialog, _, context| dialog.go_back(context)),
+    (command(SET_PROJECT_NAME, "Set Project Name", &[parameter("text", "The name of the project.")]), |dialog, arguments, context| {
+        let set = |place: &mut PlacePage| {
+            place.set_name(text_of(arguments));
+            Ok(())
+        };
+        dialog.change_place(set, context)
+    }),
+    (
+        command(SET_LOCATION, "Set Location", &[parameter("text", "The folder in which the project or its new solution gets a folder, as a full path.")]),
+        |dialog, arguments, context| dialog.set_location(text_of(arguments), context),
+    ),
+    (command(CHOOSE_LOCATION, "Choose Location...", &[]), |dialog, _, context| dialog.choose_location(context)),
+    (
+        command(SET_SOLUTION, "Choose Solution", &[parameter("solution", "new for a new solution, or open for the one that is open.")]),
+        |dialog, arguments, context| dialog.change_place(|place| set_goal(place, arguments), context),
+    ),
+    (command(SET_SOLUTION_NAME, "Set Solution Name", &[parameter("text", "The name of the new solution.")]), |dialog, arguments, context| {
+        dialog.change_place(|place| place.set_solution_name(text_of(arguments)), context)
+    }),
+    (command(SET_SAME_DIRECTORY, "Place Solution and Project in the Same Directory", &[parameter("value", "true or false.")]), |dialog, arguments, context| {
+        dialog.change_place(|place| place.set_same_directory(is_true(arguments, "value")?), context)
     }),
 ];
 
@@ -75,14 +133,21 @@ const COMMANDS: &[(Command, DialogAction)] = &[
 ///
 /// Returns what is registered already.
 pub(crate) fn register_dialog(app: &mut App, dialog: &Entity<NewProjectDialog>) -> Result<(), RegistrationError> {
-    for (command, action) in COMMANDS {
-        let (id, acting, asked) = (command.id, dialog.clone(), dialog.clone());
-        let handler = Rc::new(move |arguments: &_, run_app: &mut App| acting.update(run_app, |this, context| action(this, arguments, context)));
-        CommandDispatcher::register(app, command.clone(), Some(handler))?;
-        CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| asked.read(enabled_app).form().is_some()));
+    for (commands, page) in [(KIND_COMMANDS, DialogPage::Kind), (PLACE_COMMANDS, DialogPage::Place)] {
+        for (command, action) in commands {
+            register_action(app, dialog, (command, *action), move |shown| shown.is_on(page))?;
+        }
     }
-    CommandDispatcher::register_placeholder(app, command(NEXT, "Next", &[]))?;
-    let description = "The dialog for new projects, or null while it is closed: its page and heading, what is typed and chosen in it, the kinds in its list with their number in kindCount, and whether it can go on. Agents read only that it is open and on which page.";
+    let next: DialogAction = |shown, _, context| shown.go_to_place(context);
+    register_action(app, dialog, (&command(NEXT, "Next", &[]), next), |shown| shown.is_on(DialogPage::Kind) && shown.can_go_on())?;
+    let close: DialogAction = |shown, _, context| {
+        shown.close(context);
+        Ok(())
+    };
+    register_action(app, dialog, (&command(CLOSE_DIALOG, "Close New Project Dialog", &[]), close), |shown| shown.form().is_some())?;
+    CommandDispatcher::register_placeholder(app, command(CHOOSE_OPTIONS, "Next", &[]))?;
+    CommandDispatcher::register_placeholder(app, command(CREATE, "Create", &[]))?;
+    let description = "The dialog for new projects, or null while it is closed: its page and heading, what is typed and chosen in it, the kinds in its list with their number in kindCount, on the second page the name and the place of the project with what is wrong with them, and whether it can go on. Agents read only that it is open and on which page.";
     let read = dialog.clone();
     StateRegistry::register_long(
         app,
@@ -91,6 +156,24 @@ pub(crate) fn register_dialog(app: &mut App, dialog: &Entity<NewProjectDialog>) 
         Rc::new(move |read_app, part| dialog_state(read.read(read_app), &FileAccess::now(read_app), part)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
+}
+
+/// Registers `command` of `dialog`, which does `action` and can run while `is_enabled` says so.
+///
+/// # Errors
+///
+/// Returns that the command is registered already.
+fn register_action(
+    app: &mut App,
+    dialog: &Entity<NewProjectDialog>,
+    (command, action): (&Command, DialogAction),
+    is_enabled: impl Fn(&NewProjectDialog) -> bool + 'static,
+) -> Result<(), RegistrationError> {
+    let (id, acting, asked) = (command.id, dialog.clone(), dialog.clone());
+    let handler = Rc::new(move |arguments: &_, run_app: &mut App| acting.update(run_app, |this, context| action(this, arguments, context)));
+    CommandDispatcher::register(app, command.clone(), Some(handler))?;
+    CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| is_enabled(asked.read(enabled_app))));
+    Ok(())
 }
 
 /// Runs `command` with `arguments` after the current update, for the window, which may be handling a key or a click.
@@ -110,6 +193,22 @@ fn set_filter(dialog: &mut NewProjectDialog, arguments: &CommandArguments, conte
     let word = arguments.get("filter").unwrap_or_default();
     let filter = KindFilter::of_word(word).ok_or_else(|| format!("There is no filter called {word}."))?;
     dialog.set_filter(filter, arguments.get("value").filter(|value| !value.is_empty()), context)
+}
+
+/// Lets the project go where `arguments` say.
+///
+/// # Errors
+///
+/// Returns that there is no such choice.
+fn set_goal(place: &mut PlacePage, arguments: &CommandArguments) -> Result<(), String> {
+    let word = arguments.get("solution").unwrap_or_default();
+    let goal = ProjectGoal::ALL.into_iter().find(|goal| goal.word() == word).ok_or_else(|| format!("The solution has to be new or open, and not {word}."))?;
+    place.set_goal(goal)
+}
+
+/// Returns the text in `arguments`.
+fn text_of(arguments: &CommandArguments) -> &str {
+    arguments.get("text").unwrap_or_default()
 }
 
 /// Returns the kind that `arguments` name.

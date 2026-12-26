@@ -24,6 +24,30 @@ pub(crate) const CLEAR_FILTERS: &str = "new-project.clear-filters";
 /// Selects a kind.
 pub(crate) const SELECT_KIND: &str = "new-project.select-kind";
 
+/// Goes on from the first page to the second one.
+pub(crate) const NEXT: &str = "new-project.next";
+
+/// Goes back to the page before.
+pub(crate) const BACK: &str = "new-project.back";
+
+/// Names the project.
+pub(crate) const SET_PROJECT_NAME: &str = "new-project.set-project-name";
+
+/// Sets the location.
+pub(crate) const SET_LOCATION: &str = "new-project.set-location";
+
+/// Asks for the location with the dialog of the system.
+pub(crate) const CHOOSE_LOCATION: &str = "new-project.choose-location";
+
+/// Says whether the project goes to a new solution or to the open one.
+pub(crate) const SET_SOLUTION: &str = "new-project.set-solution";
+
+/// Names the solution.
+pub(crate) const SET_SOLUTION_NAME: &str = "new-project.set-solution-name";
+
+/// Sets the box that puts the solution and the project into the same directory.
+pub(crate) const SET_SAME_DIRECTORY: &str = "new-project.set-same-directory";
+
 /// Closes the dialog.
 pub(crate) const CLOSE: &str = "new-project.close-dialog";
 
@@ -83,6 +107,25 @@ impl DialogShell {
         let (mut host, request) = self.creation.listing_host()?;
         host.send(&listed(request.request_id, kinds)).map_err(|error| error.to_string())?;
         if self.creation.wait_until(|| self.field("/isListing") == false) { Ok(()) } else { Err(format!("the kinds were not taken: {}", self.state())) }
+    }
+
+    /// Goes on from the first page to the second one, and waits until the disk has said what there is to say about it.
+    ///
+    /// # Errors
+    ///
+    /// Returns what the command said, or that the disk has not answered.
+    pub(crate) fn go_to_place(&self) -> Result<(), String> {
+        self.act(NEXT, &[])?;
+        self.looked()
+    }
+
+    /// Waits until nobody is looking at the disk for the second page any more.
+    ///
+    /// # Errors
+    ///
+    /// Returns how the page is when that does not happen.
+    pub(crate) fn looked(&self) -> Result<(), String> {
+        if self.creation.wait_until(|| self.field("/place/isLooking") == false) { Ok(()) } else { Err(format!("the disk has not answered: {}", self.state())) }
     }
 
     /// Runs the command `id` with `pairs` for a person, and lets everything that needs no other thread come to its end.

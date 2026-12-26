@@ -509,6 +509,20 @@ pub struct ThemeMetrics {
     pub project_dialog_button_width: LogicalPixels,
     /// The height of the buttons of that dialog.
     pub project_dialog_button_height: LogicalPixels,
+    /// The space between the buttons of that dialog.
+    pub project_dialog_button_gap: LogicalPixels,
+    /// The height of the line with the kind on its second page.
+    pub project_dialog_subheading_height: LogicalPixels,
+    /// The width of the boxes on its second and third page.
+    pub project_dialog_box_width: LogicalPixels,
+    /// The space between one of these boxes and the label above it, or the sentence below it.
+    pub project_dialog_label_gap: LogicalPixels,
+    /// The space between one of these boxes and the label of the next one.
+    pub project_dialog_box_gap: LogicalPixels,
+    /// The width of the button beside the box of the location.
+    pub project_dialog_browse_width: LogicalPixels,
+    /// The space between that button and the box.
+    pub project_dialog_browse_gap: LogicalPixels,
     /// The width and the height of the picture of a kind of project (NEWPROJ-070).
     pub project_kind_picture_size: LogicalPixels,
     /// The height of a kind in the list when the description of each fits into one line.

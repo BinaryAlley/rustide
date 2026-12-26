@@ -1,6 +1,7 @@
 //! How a kind of project is drawn in the list: [`kind_card`] (NEWPROJ-012, NEWPROJ-070).
 
-use gpui::{AnyElement, App, Div, HighlightStyle, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, StyledText, Window, div};
+use gpui::{AnyElement, App, Div, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, StyledText, Window, div};
+use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, project_kind_picture, to_color, to_pixels};
 
 use crate::kind_rows::KindRows;
@@ -23,18 +24,7 @@ pub(crate) fn kind_card(rows: &KindRows, position: usize, window: &Window, app: 
         .left(to_pixels(metrics.project_kind_picture_left))
         .child(project_kind_picture(row.picture, window, app))
         .children(mark);
-    let label = |text: &str| {
-        div()
-            .min_w_0()
-            .truncate()
-            .h(to_pixels(metrics.project_kind_label_height))
-            .line_height(to_pixels(metrics.project_kind_label_height))
-            .px(to_pixels(metrics.project_kind_label_padding))
-            .rounded(to_pixels(metrics.project_kind_label_rounding))
-            .bg(to_color(theme.colors.card_label_fill))
-            .child(marked(text))
-    };
-    let labels: Vec<Div> = row.labels().map(label).collect();
+    let labels: Vec<Div> = row.labels().map(|text| kind_label(marked(text), &theme)).collect();
     let description = div()
         .debug_selector(move || format!("project-kind-description-{position}"))
         .w_full()
@@ -53,4 +43,18 @@ pub(crate) fn kind_card(rows: &KindRows, position: usize, window: &Window, app: 
         .child(description)
         .child(div().flex_none().flex().mt(to_pixels(metrics.project_kind_label_gap)).gap(to_pixels(metrics.project_kind_label_gap)).children(labels));
     div().relative().size_full().child(picture).child(texts).into_any_element()
+}
+
+/// Returns a small label of a kind with `text` in it.
+pub(crate) fn kind_label(text: impl IntoElement, theme: &Theme) -> Div {
+    let metrics = &theme.metrics;
+    div()
+        .min_w_0()
+        .truncate()
+        .h(to_pixels(metrics.project_kind_label_height))
+        .line_height(to_pixels(metrics.project_kind_label_height))
+        .px(to_pixels(metrics.project_kind_label_padding))
+        .rounded(to_pixels(metrics.project_kind_label_rounding))
+        .bg(to_color(theme.colors.card_label_fill))
+        .child(text)
 }

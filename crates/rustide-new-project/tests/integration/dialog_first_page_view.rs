@@ -16,8 +16,17 @@ use crate::{
 ///
 /// Returns what did not work.
 fn opened(dialog: &mut DialogShell) -> Result<VisualTestContext, String> {
+    opened_with(dialog, NEW)
+}
+
+/// Opens a main window and with the command `id` the dialog over it, whose window is returned.
+///
+/// # Errors
+///
+/// Returns what did not work.
+pub(crate) fn opened_with(dialog: &mut DialogShell, id: &'static str) -> Result<VisualTestContext, String> {
     dialog.creation.shell.open_window();
-    dialog.open(NEW)?;
+    dialog.open(id)?;
     window_of(dialog)
 }
 
@@ -36,13 +45,13 @@ fn window_of(dialog: &DialogShell) -> Result<VisualTestContext, String> {
 }
 
 /// Returns where `selector` was drawn, if it was.
-fn place_of(window: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pixels>> {
+pub(crate) fn place_of(window: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pixels>> {
     window.run_until_parked();
     window.debug_bounds(selector)
 }
 
 /// Clicks the middle of `selector`, as often as `count` says, and returns whether it was there.
-fn click(window: &mut VisualTestContext, selector: &'static str, count: usize) -> bool {
+pub(crate) fn click(window: &mut VisualTestContext, selector: &'static str, count: usize) -> bool {
     let Some(place) = place_of(window, selector) else { return false };
     for click_count in 1..=count {
         let (button, position, modifiers) = (MouseButton::Left, place.center(), Modifiers::default());

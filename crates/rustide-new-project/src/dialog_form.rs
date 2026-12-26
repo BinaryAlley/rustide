@@ -1,31 +1,57 @@
 //! The [`DialogForm`] and [`DialogPurpose`] types.
 
-use std::path::PathBuf;
-
-use crate::kind_page::KindPage;
+use crate::{kind_page::KindPage, kind_row::KindRow, place_page::PlacePage};
 
 /// What the dialog for new projects is about while it is open: everything that was typed and chosen in it.
 #[derive(Debug, Clone)]
 pub(crate) struct DialogForm {
     /// What it was opened for.
     pub purpose: DialogPurpose,
-    /// The file of the solution that was open then, if one was.
-    pub open_solution: Option<PathBuf>,
+    /// Which page is shown.
+    pub page: DialogPage,
     /// The first page.
     pub kinds: KindPage,
+    /// The second page.
+    pub place: PlacePage,
 }
 
 impl DialogForm {
-    /// Creates the form of a dialog that opens for `purpose` over `open_solution`, with `kinds` as its first page.
-    pub(crate) const fn new(purpose: DialogPurpose, open_solution: Option<PathBuf>, kinds: KindPage) -> Self {
-        Self { purpose, open_solution, kinds }
+    /// Creates the form of a dialog that opens for `purpose`, with `kinds` as its first page, which is shown, and `place` as its second one.
+    pub(crate) const fn new(purpose: DialogPurpose, kinds: KindPage, place: PlacePage) -> Self {
+        Self { purpose, page: DialogPage::Kind, kinds, place }
+    }
+
+    /// Goes on to the second page, for the kind of `row`.
+    pub(crate) fn show_place(&mut self, row: &KindRow) {
+        self.place.set_kind(row);
+        self.page = DialogPage::Place;
     }
 
     /// Returns the heading of the page that is shown.
     pub(crate) const fn heading(&self) -> &'static str {
-        match self.purpose {
-            DialogPurpose::NewSolution => "Create a new project",
-            DialogPurpose::OpenSolution { .. } => "Add a new project",
+        match (self.page, &self.purpose) {
+            (DialogPage::Kind, DialogPurpose::NewSolution) => "Create a new project",
+            (DialogPage::Kind, DialogPurpose::OpenSolution { .. }) => "Add a new project",
+            (DialogPage::Place, _) => "Configure your new project",
+        }
+    }
+}
+
+/// A page of the dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DialogPage {
+    /// The first one, for the kind.
+    Kind,
+    /// The second one, for the name and the place.
+    Place,
+}
+
+impl DialogPage {
+    /// Returns what the state calls it.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Kind => "kind",
+            Self::Place => "place",
         }
     }
 }

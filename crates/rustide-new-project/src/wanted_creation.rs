@@ -1,6 +1,6 @@
 //! The [`WantedCreation`] and [`SolutionPlace`] types.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use rustide_commands::CommandArguments;
 use rustide_host_protocol::{ChosenProjectOption, CreateProjectRequest, NewSolution, OfferedProjectKind, ProjectMessageLimits};
@@ -70,10 +70,12 @@ impl WantedCreation {
             let folder = file.parent().unwrap_or_else(|| Path::new(""));
             let place = location.map_or_else(|| Some(folder.to_path_buf()), |text| plain_folder(&text, Some(folder)));
             let place = place.ok_or("The location is no folder in which a project can be.")?;
+            check_folder_names(&place, Some(folder))?;
             (place.join(&name), SolutionPlace::Open { file: file.to_path_buf(), solution_folder: folder_names(arguments.get("folder")) })
         } else {
             let text = location.ok_or("The location is missing. Give the folder for the new solution as location, as a full path.")?;
             let place = plain_folder(&text, None).ok_or("The location has to be a full path, and one of a folder.")?;
+            check_folder_names(&place, None)?;
             let is_same_directory = is_true(arguments, "sameDirectory")?;
             let solution_name = match given("solutionName").filter(|_| !is_same_directory) {
                 Some(own) => usable_name(&own, "solution")?,
@@ -122,10 +124,7 @@ impl WantedCreation {
     /// Returns what is in the way.
     pub(crate) fn check_place_in(&self, open: &SolutionFile) -> Result<(), String> {
         let SolutionPlace::Open { solution_folder, .. } = &self.solution else { return Ok(()) };
-        // Which ending the file will have is the kind's matter, and only the name counts here.
-        let path = self.project_folder.join(format!("{}.csproj", self.name));
-        let project = AddedProject { path, solution_folder: solution_folder.clone(), configurations: ProjectConfigurations::new(Vec::new(), Vec::new()) };
-        project.check_place(open).map_err(|error| error.to_string())
+        check_project_place(open, &self.project_folder, &self.name, solution_folder)
     }
 
     /// Returns the solution folder that the projects go to.
@@ -166,12 +165,44 @@ impl WantedCreation {
     }
 }
 
+/// Checks that `open` has the solution folder `solution_folder` and no project called `name`, for a project in `project_folder`.
+///
+/// # Errors
+///
+/// Returns what is in the way.
+fn check_project_place(open: &SolutionFile, project_folder: &Path, name: &str, solution_folder: &[String]) -> Result<(), String> {
+    // Which ending the file will have is the kind's matter, and only the name counts here.
+    let path = project_folder.join(format!("{name}.csproj"));
+    let project = AddedProject { path, solution_folder: solution_folder.to_vec(), configurations: ProjectConfigurations::new(Vec::new(), Vec::new()) };
+    project.check_place(open).map_err(|error| error.to_string())
+}
+
+/// Returns whether a project in a folder of its own in `location` can be called `name` as far as the other projects of `open` go.
+pub(crate) fn is_name_free(open: &SolutionFile, location: &Path, name: &str) -> bool {
+    check_project_place(open, &location.join(name), name, &[]).is_ok()
+}
+
+/// Checks that each folder in the location `place` has a name that can be used on every system (NEWPROJ-028). Those on the way to `known`, where a solution is
+/// already, can be called as they like.
+///
+/// # Errors
+///
+/// Returns which one cannot be used, and why.
+pub(crate) fn check_folder_names(place: &Path, known: Option<&Path>) -> Result<(), String> {
+    let own = known.and_then(|folder| place.strip_prefix(folder).ok()).unwrap_or(place);
+    let names = own.components().filter_map(|part| if let Component::Normal(name) = part { Some(name.to_string_lossy()) } else { None });
+    for name in names {
+        NewItem::folder(&name).map_err(|error| format!("The location has the folder {name}, which is no name for one. {error}"))?;
+    }
+    Ok(())
+}
+
 /// Returns the name `text` of a `thing`, without the spaces around it, if it can be one (NEWPROJ-027, NEWPROJ-028).
 ///
 /// # Errors
 ///
 /// Returns why it cannot.
-fn usable_name(text: &str, thing: &str) -> Result<String, String> {
+pub(crate) fn usable_name(text: &str, thing: &str) -> Result<String, String> {
     let name = text.trim();
     if name.is_empty() {
         return Err(format!("The name of the {thing} is missing."));

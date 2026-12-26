@@ -2,11 +2,13 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, Context, Entity, Subscription};
-use rustide_user_interface::{ListRows as _, ListSelection, ModalDialog, SelectionChange, SolutionService, drop_in_background};
+use gpui::{App, Context, Entity, Subscription, Task};
+use rustide_commands::CommandOrigin;
+use rustide_user_interface::{FileAccess, ListRows as _, ListSelection, ModalDialog, PathDialog, SelectionChange, SolutionService, drop_in_background};
+use rustide_workspace::SolutionSession;
 
 use crate::{
-    dialog_form::{DialogForm, DialogPurpose},
+    dialog_form::{DialogForm, DialogPage, DialogPurpose},
     dialog_window::DialogWindow,
     kind_filters::KindFilter,
     kind_listings::{DialogListing, KindListings},
@@ -15,6 +17,8 @@ use crate::{
     kind_request::ListedKinds,
     kind_row::KindRow,
     kind_rows::KindRows,
+    place_page::PlacePage,
+    place_question::{PlaceAnswer, PlaceQuestion},
     project_creation_options::ProjectCreationOptions,
     project_creations::ProjectCreations,
     remembered_choices::{remember_filters, remembered_filters},
@@ -22,6 +26,9 @@ use crate::{
 
 /// What a command says that needs the dialog.
 const NOT_OPEN: &str = "The dialog for new projects is not open.";
+
+/// What a command says that belongs to a page that is not shown.
+const NOT_THIS_PAGE: &str = "The dialog for new projects shows another page.";
 
 /// The dialog for new projects: what is typed and chosen in it, which its window only draws, and the commands that change it (NEWPROJ-001 to NEWPROJ-046).
 /// Without a main window there is no window, and the form is the whole dialog.
@@ -43,6 +50,10 @@ pub(crate) struct NewProjectDialog {
     window: Option<ModalDialog>,
     /// The kinds that the .NET SDK had the last time, with the folder that had chosen it.
     known_kinds: Option<(PathBuf, ListedKinds)>,
+    /// What is looking at the disk for the second page, while something is.
+    looking: Option<Task<()>>,
+    /// How often the dialog was opened, so that an answer from outside is not given to a later one.
+    opening_count: u64,
     /// The subscriptions to the solution and to the listings.
     _subscriptions: [Subscription; 2],
 }
@@ -68,6 +79,8 @@ impl NewProjectDialog {
             selection: ListSelection::default(),
             window: None,
             known_kinds: None,
+            looking: None,
+            opening_count: 0,
             _subscriptions: subscriptions,
         }
     }
@@ -90,10 +103,12 @@ impl NewProjectDialog {
         let known = this.known_kinds.as_ref().filter(|(known_folder, _)| *known_folder == folder).map(|(_, listed)| listed.clone());
         let listings = this.listings.clone();
         let window = DialogWindow::open(dialog, app).map_err(|error| error.to_string())?;
-        let open_solution = this_solution_file(dialog, app);
         let filters = remembered_filters(app);
         dialog.update(app, |opened, context| {
-            opened.form = Some(DialogForm::new(purpose, open_solution, KindPage::new(known.as_ref(), filters)));
+            let remembered = opened.creations.read(context).places();
+            let place = PlacePage::new(&purpose, opened.solution_path(context), remembered, opened.options.projects_folder.as_deref());
+            opened.form = Some(DialogForm::new(purpose, KindPage::new(known.as_ref(), filters), place));
+            opened.opening_count += 1;
             opened.window = window;
             opened.select_first(context);
         });
@@ -106,6 +121,7 @@ impl NewProjectDialog {
         if self.form.take().is_none() {
             return;
         }
+        self.looking = None;
         self.listings.read(context).stop_for_dialog();
         drop_in_background(self.selection.clear(), context);
         if let Some(window) = self.window.take() {
@@ -132,7 +148,86 @@ impl NewProjectDialog {
 
     /// Returns whether the user can go on to the next page.
     pub(crate) fn can_go_on(&self) -> bool {
-        self.selected_kind().is_some()
+        self.form.as_ref().is_some_and(|form| match form.page {
+            DialogPage::Kind => self.selected_kind().is_some(),
+            DialogPage::Place => form.place.is_right(),
+        })
+    }
+
+    /// Returns whether `page` is shown.
+    pub(crate) fn is_on(&self, page: DialogPage) -> bool {
+        self.form.as_ref().is_some_and(|form| form.page == page)
+    }
+
+    /// Goes on from the first page to the second one (NEWPROJ-020).
+    ///
+    /// # Errors
+    ///
+    /// Returns that the first page is not shown, or that no kind is selected.
+    pub(crate) fn go_to_place(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.page_form(DialogPage::Kind)?;
+        let row = self.selected_kind().cloned().ok_or("No kind of project is selected.")?;
+        self.page_form(DialogPage::Kind)?.show_place(&row);
+        self.follow_place(context);
+        Ok(())
+    }
+
+    /// Goes back to the page before, which is as it was (NEWPROJ-038).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none.
+    pub(crate) fn go_back(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.page_form(DialogPage::Place)?.page = DialogPage::Kind;
+        context.notify();
+        Ok(())
+    }
+
+    /// Does `change` to the second page, and looks at everything on it again (NEWPROJ-027).
+    ///
+    /// # Errors
+    ///
+    /// Returns that the page is not shown, or what `change` returns.
+    pub(crate) fn change_place(&mut self, change: impl FnOnce(&mut PlacePage) -> Result<(), String>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        change(&mut self.page_form(DialogPage::Place)?.place)?;
+        self.follow_place(context);
+        Ok(())
+    }
+
+    /// Makes `location` the location.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the second page is not shown.
+    pub(crate) fn set_location(&mut self, location: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let set = |place: &mut PlacePage| {
+            place.set_location(location);
+            Ok(())
+        };
+        self.change_place(set, context)
+    }
+
+    /// Asks the user for the location with the dialog of the operating system.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the second page is not shown.
+    pub(crate) fn choose_location(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.page_form(DialogPage::Place)?;
+        let (dialog, opening) = (context.weak_entity(), self.opening_count);
+        PathDialog::Folder("Select Folder").ask(context, move |folder, app| {
+            let taken = dialog.update(app, |this, dialog_context| {
+                // Who has closed the dialog meanwhile, or gone back in it, does not want the folder any more.
+                if this.opening_count == opening && this.is_on(DialogPage::Place) {
+                    let location = folder.to_string_lossy();
+                    this.set_location(&location, dialog_context)
+                } else {
+                    Ok(())
+                }
+            });
+            taken.unwrap_or(Ok(()))
+        });
+        Ok(())
     }
 
     /// Looks for `text` in the kinds and selects the first one that has it (NEWPROJ-014).
@@ -141,7 +236,7 @@ impl NewProjectDialog {
     ///
     /// Returns that the dialog is not open.
     pub(crate) fn search(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.open_form()?.kinds.set_search(text);
+        self.page_form(DialogPage::Kind)?.kinds.set_search(text);
         self.select_first(context);
         Ok(())
     }
@@ -152,7 +247,7 @@ impl NewProjectDialog {
     ///
     /// Returns that the dialog is not open, or that no kind has the value.
     pub(crate) fn set_filter(&mut self, filter: KindFilter, value: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.open_form()?.kinds.set_filter(filter, value)?;
+        self.page_form(DialogPage::Kind)?.kinds.set_filter(filter, value)?;
         self.take_filters(context)
     }
 
@@ -162,7 +257,7 @@ impl NewProjectDialog {
     ///
     /// Returns that the dialog is not open.
     pub(crate) fn clear_filters(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.open_form()?.kinds.clear();
+        self.page_form(DialogPage::Kind)?.kinds.clear();
         self.take_filters(context)
     }
 
@@ -172,20 +267,62 @@ impl NewProjectDialog {
     ///
     /// Returns that the dialog is not open, or that the list does not show the kind.
     pub(crate) fn select_kind(&mut self, name: &KindName, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let rows = self.open_form()?.kinds.rows();
+        let rows = self.page_form(DialogPage::Kind)?.kinds.rows();
         let shown = rows.find(name).filter(|key| rows.position(*key).is_some());
         let key = shown.ok_or_else(|| format!("The list does not show a kind of project called {}.", name.kind))?;
         self.select(Some(key), context);
         Ok(())
     }
 
-    /// Returns the form.
+    /// Returns the form for a command of `page`.
     ///
     /// # Errors
     ///
-    /// Returns that the dialog is not open.
-    fn open_form(&mut self) -> Result<&mut DialogForm, String> {
-        self.form.as_mut().ok_or_else(|| NOT_OPEN.to_owned())
+    /// Returns that the dialog is not open, or that it shows another page.
+    fn page_form(&mut self, page: DialogPage) -> Result<&mut DialogForm, String> {
+        let form = self.form.as_mut().ok_or(NOT_OPEN)?;
+        if form.page == page { Ok(form) } else { Err(NOT_THIS_PAGE.to_owned()) }
+    }
+
+    /// Looks at everything on the second page again after a change, and asks the disk about it in the background (NEWPROJ-106).
+    fn follow_place(&mut self, context: &mut Context<'_, Self>) {
+        context.notify();
+        let Some(form) = self.form.as_mut() else { return };
+        form.place.check(self.solution.read(context).session().map(SolutionSession::solution));
+        // One look goes on at a time: when it ends, it goes on with what there is to ask then.
+        if self.looking.is_none()
+            && let Some(question) = form.place.question()
+        {
+            self.looking = Some(Self::look(question, context));
+        }
+    }
+
+    /// Asks the disk `question` in the background, and then whatever the page has to ask next, until that is nothing.
+    fn look(mut question: PlaceQuestion, context: &Context<'_, Self>) -> Task<()> {
+        // The dialog belongs to a person, whoever is behind the change.
+        let access = FileAccess::of(context, CommandOrigin::User);
+        context.spawn(async move |this, app| {
+            loop {
+                let (asked, asking) = (question.clone(), access.clone());
+                let answer = app.background_executor().spawn(async move { asked.ask(&asking) }).await;
+                let Ok(Some(next)) = this.update(app, |dialog, answer_context| dialog.take_answer(&question, answer, answer_context)) else { return };
+                question = next;
+            }
+        })
+    }
+
+    /// Takes over the `answer` to `question`, unless the page has changed meanwhile, and returns what the disk has to be asked next.
+    fn take_answer(&mut self, question: &PlaceQuestion, answer: PlaceAnswer, context: &mut Context<'_, Self>) -> Option<PlaceQuestion> {
+        let form = self.form.as_mut()?;
+        if form.place.question().as_ref() == Some(question) {
+            form.place.take_answer(answer, self.solution.read(context).session().map(SolutionSession::solution));
+            context.notify();
+        }
+        let next = form.place.question();
+        if next.is_none() {
+            self.looking = None;
+        }
+        next
     }
 
     /// Remembers the filters that are set now, and selects the first row that they leave.
@@ -194,7 +331,7 @@ impl NewProjectDialog {
     ///
     /// Returns that the dialog is not open.
     fn take_filters(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let filters = self.open_form()?.kinds.filters().clone();
+        let filters = self.page_form(DialogPage::Kind)?.kinds.filters().clone();
         remember_filters(filters, context);
         self.select_first(context);
         Ok(())
@@ -217,7 +354,8 @@ impl NewProjectDialog {
         context.notify();
     }
 
-    /// Takes over what the .NET SDK has said about its kinds. The selected kind stays, if it is still there.
+    /// Takes over what the .NET SDK has said about its kinds. The selected kind stays, if it is still there. Otherwise the first page is shown, where one can
+    /// choose another (NEWPROJ-108).
     fn follow_listing(&mut self, context: &mut Context<'_, Self>) {
         let Some((folder, listing)) = self.listings.read(context).for_dialog() else { return };
         let folder = folder.to_path_buf();
@@ -232,31 +370,40 @@ impl NewProjectDialog {
             let rows = self.form.as_ref()?.kinds.rows();
             rows.find(&name).filter(|key| rows.position(*key).is_some())
         });
-        match kept {
-            Some(key) => self.select(Some(key), context),
-            None => self.select_first(context),
+        if let Some(key) = kept {
+            self.select(Some(key), context);
+            return;
+        }
+        if let Some(shown) = self.form.as_mut() {
+            shown.page = DialogPage::Kind;
+        }
+        self.select_first(context);
+    }
+
+    /// Follows the solution when another one is open or none. A dialog that adds to the one before closes, and one for a new solution stays (NEWPROJ-108).
+    fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
+        let open = self.solution_path(context);
+        let Some(form) = self.form.as_mut().filter(|form| form.place.open_solution() != open.as_deref()) else { return };
+        if form.purpose.is_for_open_solution() {
+            self.close(context);
+        } else {
+            form.place.set_open_solution(open);
+            self.follow_place(context);
         }
     }
 
-    /// Closes the dialog when it adds to a solution that is no longer open.
-    fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
-        let open = self.solution.read(context).session().map(|session| session.solution().path().to_path_buf());
-        if self.form.as_ref().is_some_and(|form| form.purpose.is_for_open_solution() && form.open_solution != open) {
-            self.close(context);
-        }
+    /// Returns the file of the open solution, if one is open.
+    fn solution_path(&self, app: &App) -> Option<PathBuf> {
+        self.solution.read(app).session().map(|session| session.solution().path().to_path_buf())
     }
 
     /// Returns the folder that chooses the .NET SDK for `purpose` (NEWPROJ-057).
     fn sdk_folder(&self, purpose: &DialogPurpose, app: &App) -> PathBuf {
         let open_folder = || self.solution.read(app).session().map(|session| session.solution().folder().to_path_buf());
-        let chosen = if purpose.is_for_open_solution() { open_folder() } else { self.options.projects_folder.clone().or_else(open_folder) };
+        let last_place = || self.creations.read(app).places().locations().first().map(PathBuf::from);
+        let for_new = || last_place().or_else(|| self.options.projects_folder.clone()).or_else(open_folder);
+        let chosen = if purpose.is_for_open_solution() { open_folder() } else { for_new() };
         // Rustide's own folder says nothing about a version, so the newest SDK answers.
         chosen.unwrap_or_else(|| self.options.cache_folder.clone())
     }
-}
-
-/// Returns the file of the solution that is open for `dialog`, if one is.
-fn this_solution_file(dialog: &Entity<NewProjectDialog>, app: &App) -> Option<PathBuf> {
-    let service = &dialog.read(app).solution;
-    service.read(app).session().map(|session| session.solution().path().to_path_buf())
 }

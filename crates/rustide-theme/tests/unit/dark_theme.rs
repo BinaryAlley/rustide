@@ -693,11 +693,12 @@ fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_mea
     }
 }
 
-/// Covers NEWPROJ-003, NEWPROJ-012 and NEWPROJ-017.
+/// Covers NEWPROJ-003, NEWPROJ-012, NEWPROJ-017 and NEWPROJ-027.
 #[test]
 fn dark_theme_when_called_should_color_the_dialog_for_new_projects_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 4] = [
+    let cases: [(&str, ColorToken, ThemeColor); 5] = [
+        ("wrong box", |colors| colors.project_dialog_wrong_box, ThemeColor::rgb(0xFF, 0x99, 0xA4)),
         ("fill of the dialog", |colors| colors.wide_dialog_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
         ("fill of the list", |colors| colors.card_list_fill, ThemeColor::rgb(0x24, 0x24, 0x24)),
         ("selected row without the focus", |colors| colors.card_unfocused_selection_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
@@ -728,6 +729,9 @@ fn dark_theme_when_called_should_give_the_dialog_for_new_projects_room_for_its_p
     assert!(metrics.project_kind_picture_left < metrics.project_kind_text_left);
     assert!(metrics.project_kind_label_height < metrics.project_kind_row_height);
     assert!(theme.fonts.dialog_heading_size > theme.fonts.user_interface_size);
+    assert!(theme.fonts.dialog_heading_size > theme.fonts.dialog_subheading_size && theme.fonts.dialog_subheading_size > theme.fonts.user_interface_size);
+    let widest = [metrics.project_dialog_box_width, metrics.project_dialog_browse_gap, metrics.project_dialog_browse_width, metrics.project_dialog_margin];
+    assert!(widest.map(LogicalPixels::get).iter().sum::<f32>() < metrics.project_dialog_minimum_width.get());
 }
 
 /// Covers OPTIONS-010, THEMEDARK-206, THEMEDARK-240 to THEMEDARK-243 and THEMEDARK-245. Only the two borders and the check boxes are values of their own.

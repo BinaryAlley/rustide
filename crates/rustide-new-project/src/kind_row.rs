@@ -45,6 +45,11 @@ impl KindRow {
         self.kind.language.as_deref().into_iter().chain(self.platforms.iter().copied()).chain(self.kind.labels.iter().map(String::as_str))
     }
 
+    /// Returns whether there is something to choose for a project of this kind, which the third page asks (NEWPROJ-035).
+    pub(crate) fn has_options(&self) -> bool {
+        self.kind.editions.iter().any(|edition| !edition.frameworks.is_empty() || !edition.options.is_empty())
+    }
+
     /// Returns every text of the row that a search looks through.
     pub(crate) fn texts(&self) -> Vec<&str> {
         [self.kind.name.as_str(), self.description.as_str()].into_iter().chain(self.labels()).collect()

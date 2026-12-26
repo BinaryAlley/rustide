@@ -4,15 +4,17 @@ use rustide_user_interface::{FileAccess, StatePart};
 use serde_json::{Map, Value, json};
 
 use crate::{
+    dialog_form::DialogPage,
     kind_filters::{KindFilter, KindFilters},
     kind_name::KindName,
     kind_row::KindRow,
     kind_rows::KindRows,
     new_project_dialog::NewProjectDialog,
+    place_page::PlacePage,
 };
 
 /// Returns the part `part` of `dialog` as state for the one who has `access`, or null while the dialog is closed. An agent reads that it is open and on which
-/// page, and nothing of the kinds, among which the user's own can be, nor of what the user looks for.
+/// page, and nothing of the kinds, among which the user's own can be, nor of what the user looks for or types.
 pub(crate) fn dialog_state(dialog: &NewProjectDialog, access: &FileAccess, part: StatePart) -> Value {
     let Some(form) = dialog.form() else { return Value::Null };
     let is_a_persons = access.is_unrestricted();
@@ -21,7 +23,7 @@ pub(crate) fn dialog_state(dialog: &NewProjectDialog, access: &FileAccess, part:
     let rows = if is_a_persons { page.rows() } else { &none };
     let for_person = |value: Value| if is_a_persons { value } else { Value::Null };
     json!({
-        "page": "kind",
+        "page": form.page.word(),
         "heading": form.heading(),
         "purpose": form.purpose.word(),
         "solutionFolder": for_person(json!(form.purpose.solution_folder())),
@@ -31,10 +33,34 @@ pub(crate) fn dialog_state(dialog: &NewProjectDialog, access: &FileAccess, part:
         "filters": for_person(filters_state(page.filters())),
         "filterValues": for_person(values_state(page.rows())),
         "selectedKind": for_person(json!(dialog.selected_kind().map(|row| name_state(&row.name)))),
-        "canGoOn": dialog.can_go_on(),
+        // On the second page it says something about the disk.
+        "canGoOn": (is_a_persons || form.page == DialogPage::Kind).then(|| dialog.can_go_on()),
+        "place": (is_a_persons && form.page == DialogPage::Place).then(|| place_state(&form.place)),
         "kindCount": rows.shown_rows().count(),
         "firstKind": part.start(),
         "kinds": part.read_items(rows.shown_rows().skip(part.start()).map(row_state)),
+    })
+}
+
+/// Returns what a person sees on the second page.
+fn place_state(place: &PlacePage) -> Value {
+    let problems = place.problems();
+    let solution_name = place.solution_name();
+    json!({
+        "projectName": place.name(),
+        "projectNameProblem": problems.name,
+        "location": place.location(),
+        "locationProblem": problems.location,
+        "locations": place.locations(),
+        "solution": place.goal().word(),
+        "canChooseSolution": place.is_goal_free(),
+        "canChangeSolutionName": solution_name.as_ref().map(|_| place.can_name_solution()),
+        "solutionName": solution_name,
+        "solutionNameProblem": problems.solution_name,
+        "isSameDirectory": place.is_same_directory(),
+        "folder": place.folder(),
+        "folderProblem": problems.folder,
+        "isLooking": place.question().is_some(),
     })
 }
 

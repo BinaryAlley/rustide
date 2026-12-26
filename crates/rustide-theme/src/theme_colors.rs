@@ -75,6 +75,8 @@ pub struct ThemeColors {
     pub card_unfocused_selection_fill: ThemeColor,
     /// The fill of the small labels in a card (specs/shell/new-project.md, Measurements).
     pub card_label_fill: ThemeColor,
+    /// The border of a wrong box in the dialog for new projects, and the sentence below it (specs/shell/new-project.md, Measurements).
+    pub project_dialog_wrong_box: ThemeColor,
     /// The fill of the selected tree row while the tree does not have the focus (THEMEDARK-122).
     pub unfocused_selection_fill: ThemeColor,
     /// The fill of a highlighted row: a tree row with a context menu, a highlighted menu row or menu strip item.
