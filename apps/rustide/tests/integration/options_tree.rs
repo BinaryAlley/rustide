@@ -460,6 +460,8 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
         "Debugging > General",
         "Container Tools",
         "Container Tools > Containers Window",
+        "NuGet Package Manager",
+        "NuGet Package Manager > General",
     ];
     assert_eq!(working, expected);
 }
@@ -747,6 +749,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         KEEP_RESULTS,
     ])
     .chain(QUICK_FIND_SETTINGS)
+    .chain(["packages.download-missing", "packages.restore-before-build"])
     .chain(["recovery.days-kept", "recovery.interval-minutes", KEEP_UNSAVED_WORK.name, EXTERNAL_ITEMS])
     .collect();
     assert_eq!(on_a_page.map(|setting| text(setting, "name")).collect::<Vec<_>>(), expected);

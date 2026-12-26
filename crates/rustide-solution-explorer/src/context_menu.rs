@@ -1,7 +1,7 @@
 //! The context menu of each kind of node (SECTX-003 to SECTX-022).
 
 use rustide_commands::{CommandId, MenuItem};
-use rustide_user_interface::NEW_PROJECT;
+use rustide_user_interface::{NEW_PROJECT, RESTORE_PACKAGES};
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
 use crate::explorer_commands::{BUILD_SOLUTION, command_id};
@@ -140,7 +140,7 @@ fn solution_menu() -> Vec<Row> {
         Run("batch-build"),
         RunOther(CommandId::new("build.configuration-manager")),
         Run("manage-packages-for-solution"),
-        Run("restore-packages"),
+        RunOther(RESTORE_PACKAGES),
         Line,
         Run("run-tests"),
         Run("debug-tests"),

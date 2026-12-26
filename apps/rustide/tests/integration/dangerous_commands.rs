@@ -982,7 +982,6 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.rebuild-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.reload-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.remove", &[PermissionNeed::Always(&DELETE_FILES)]),
-    ("solution-explorer.restore-packages", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.run-tests", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.unload-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.update-packages", &[PermissionNeed::Always(&RUN_PROGRAMS)]),

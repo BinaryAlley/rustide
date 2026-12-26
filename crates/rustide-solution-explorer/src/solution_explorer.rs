@@ -27,7 +27,7 @@ use crate::{
         DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER,
         PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE,
         SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS,
-        SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, explorer_commands,
+        SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, explorer_commands, restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::ExplorerTree,
@@ -170,6 +170,7 @@ impl SolutionExplorer {
         }
         Self::register_references(&explorer, app)?;
         CommandDispatcher::register_placeholder(app, build_solution_placeholder())?;
+        CommandDispatcher::register_placeholder(app, restore_packages_placeholder())?;
         Self::limit_commands(&explorer, app);
         Self::register_tree_state(&explorer, app);
         Self::register_file_states(&explorer, app);

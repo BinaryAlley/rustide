@@ -314,6 +314,7 @@ fn state_when_the_solution_node_is_selected_should_mark_its_not_implemented_cont
     let build_solution = menu.iter().find(|row| row.get("command") == Some(&serde_json::json!("build.build-solution"))).cloned().unwrap_or_default();
     let shown = ["label", "shortcut", "isImplemented"].map(|key| build_solution.get(key).cloned().unwrap_or_default());
     assert_eq!(shown, [serde_json::json!("Build Solution"), serde_json::json!("F6"), serde_json::json!(false)], "nothing builds here: {state}");
+    assert_eq!(mark("command", "packages.restore"), Some(serde_json::json!(false)), "nothing restores packages here: {state}");
     assert_eq!(mark("command", "solution-explorer.rebuild-solution"), Some(serde_json::json!(false)), "menu: {state}");
     assert_eq!(mark("command", "solution-explorer.batch-build"), Some(serde_json::json!(false)), "menu: {state}");
     assert_eq!(mark("command", "solution-explorer.copy-full-path"), Some(serde_json::json!(true)), "menu: {state}");

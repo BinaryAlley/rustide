@@ -1,7 +1,7 @@
 //! The Solution Explorer's commands (SETOOL-002 to SETOOL-020, SECTX-006 and the menus of SECTX-010 to SECTX-022).
 
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
-use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RUN_PROGRAMS};
+use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RESTORE_PACKAGES, RUN_PROGRAMS};
 
 /// Toolbar: Back, to the place before the current one in the search history (SETOOL-018).
 pub(crate) const BACK: CommandId = CommandId::new("solution-explorer.back");
@@ -245,7 +245,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 68] = [
     ("solution-explorer.clean-solution", "Clean Solution", None, None),
     ("solution-explorer.batch-build", "Batch Build...", None, None),
     ("solution-explorer.manage-packages-for-solution", "Manage NuGet Packages for Solution...", None, Some("packages")),
-    ("solution-explorer.restore-packages", "Restore NuGet Packages", None, None),
     ("solution-explorer.run-tests", "Run Tests", None, Some("run-tests")),
     ("solution-explorer.debug-tests", "Debug Tests", None, Some("debug-tests")),
     ("solution-explorer.new-view", "New Solution Explorer View", None, Some("new-view")),
@@ -434,6 +433,11 @@ pub(crate) const fn build_solution_placeholder() -> Command {
         .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]))
 }
 
+/// Returns the command that stands for [`RESTORE_PACKAGES`] until a feature that restores packages is registered (RESTORE-022).
+pub(crate) const fn restore_packages_placeholder() -> Command {
+    Command::new(RESTORE_PACKAGES, "Restore NuGet Packages").with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]))
+}
+
 /// Returns what agents need for the command `id` (ADR 0006).
 fn agent_access(id: &str) -> AgentAccess {
     match id {
@@ -447,7 +451,6 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.pack"
         | "solution-explorer.run-tests"
         | "solution-explorer.debug-tests"
-        | "solution-explorer.restore-packages"
         | "solution-explorer.update-packages"
         | "solution-explorer.open-in-terminal"
         | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
