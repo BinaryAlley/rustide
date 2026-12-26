@@ -245,9 +245,10 @@ impl NewProjectDialog {
     ///
     /// Returns that the page is not shown, or what `change` returns.
     pub(crate) fn change_options(&mut self, change: impl FnOnce(&mut OptionPage) -> Result<(), String>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        change(&mut self.page_form(DialogPage::Options)?.options)?;
+        let result = change(&mut self.page_form(DialogPage::Options)?.options);
+        // Also when it was refused, so that a box in which something else was typed shows again what counts.
         context.notify();
-        Ok(())
+        result
     }
 
     /// Begins to create what the pages say (NEWPROJ-040). What is refused at once is also shown as a message.

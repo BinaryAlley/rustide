@@ -2,13 +2,13 @@
 //! NEWPROJ-040, NEWPROJ-045, NEWPROJ-110 and NEWPROJ-111).
 
 use gpui::{VisualTestContext, px, size};
-use rustide_host_protocol::ProjectKindOptionType;
+use rustide_host_protocol::{ProjectKindOptionType, ProjectMessageLimits};
 use serde_json::{Value, json};
 
 use crate::{
     creation_shell::NEW,
     dialog_first_page_view::{click, opened_with, place_of},
-    dialog_shell::{BACK, CHOOSE_OPTIONS, CREATE, DialogShell, NEXT, SELECT_KIND, offered},
+    dialog_shell::{BACK, CHOOSE_OPTIONS, CREATE, DialogShell, NEXT, SELECT_KIND, SET_OPTION, offered},
 };
 
 /// Opens a main window and over it the dialog on its third page, for the first kind. The window of the dialog is returned.
@@ -112,22 +112,54 @@ fn third_page_when_it_is_clicked_should_change_the_options() {
     assert_eq!(values, (json!("net10.0"), json!("true"), json!("high")));
 }
 
-/// Covers NEWPROJ-037 and NEWPROJ-109: a text that the kind demands has a box, below which a sentence stands until something is typed.
-#[test]
-fn third_page_when_a_text_is_demanded_should_have_a_box_for_it() {
-    // Arrange
-    let mut dialog = DialogShell::new().expect("the shell can be set up");
+/// Opens the dialog on its third page for a kind that demands a text, and returns its window.
+///
+/// # Errors
+///
+/// Returns what did not work.
+fn demanding_page(dialog: &mut DialogShell) -> Result<VisualTestContext, String> {
     let mut kinds = offered();
     for option in kinds.iter_mut().flat_map(|kind| &mut kind.editions).flat_map(|edition| &mut edition.options).filter(|option| option.name == "port") {
         (option.option_type, option.is_required, option.default_value) = (ProjectKindOptionType::Text, true, None);
     }
     dialog.creation.shell.open_window();
     dialog.run(NEW, &[]);
-    dialog.tell(kinds).expect("the kinds are asked for");
+    dialog.tell(kinds)?;
     dialog.creation.shell.context.run_until_parked();
-    let handle = *dialog.creation.shell.context.windows().last().expect("the dialog has a window");
-    let mut window = VisualTestContext::from_window(handle, &dialog.creation.shell.context);
-    dialog.go_to_options().expect("the third page opens");
+    let handle = *dialog.creation.shell.context.windows().last().ok_or("the dialog has no window")?;
+    dialog.go_to_options()?;
+    Ok(VisualTestContext::from_window(handle, &dialog.creation.shell.context))
+}
+
+/// Covers NEWPROJ-109: a text that is too long is not taken, and the box shows what counts and not what was typed.
+#[test]
+fn third_page_when_a_text_gets_too_long_should_show_the_one_before() {
+    // Arrange
+    let mut dialog = DialogShell::new().expect("the shell can be set up");
+    let mut window = demanding_page(&mut dialog).expect("the third page opens");
+    let longest = "8".repeat(ProjectMessageLimits::TEXT_LENGTH);
+    dialog.act(SET_OPTION, &[("name", "port"), ("value", &longest)]).expect("the text can be told");
+    window.simulate_keystrokes("tab tab end");
+
+    // Act
+    window.simulate_input("99");
+    window.run_until_parked();
+    let refused = dialog.field("/options/options/2/value");
+    window.simulate_keystrokes("backspace");
+    window.run_until_parked();
+
+    // Assert
+    assert!(refused == longest.as_str(), "the text is as before");
+    let length = dialog.field("/options/options/2/value").as_str().map(str::len);
+    assert_eq!(length, Some(ProjectMessageLimits::TEXT_LENGTH - 1), "one is taken away from the text that counts");
+}
+
+/// Covers NEWPROJ-037 and NEWPROJ-109: a text that the kind demands has a box, below which a sentence stands until something is typed.
+#[test]
+fn third_page_when_a_text_is_demanded_should_have_a_box_for_it() {
+    // Arrange
+    let mut dialog = DialogShell::new().expect("the shell can be set up");
+    let mut window = demanding_page(&mut dialog).expect("the third page opens");
 
     // Act
     let before = place_of(&mut window, "project-option-port-problem").is_some();
