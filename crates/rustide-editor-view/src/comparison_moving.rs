@@ -10,7 +10,7 @@ use rustide_user_interface::{CommandDispatcher, CommandHandler, StatusMessage};
 
 use crate::{
     ComparisonDocument,
-    comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison},
+    comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison, enable_in_comparison},
     editor_navigation::NavigationReport,
     editor_view::PlaceToShow,
 };
@@ -185,14 +185,13 @@ pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
         view.go_to_difference(index, context)
     })?;
     for id in [NEXT_DIFFERENCE, PREVIOUS_DIFFERENCE, GO_TO_DIFFERENCE] {
-        CommandDispatcher::set_enablement(app, id, Rc::new(|enabled_app| active_comparison(enabled_app).is_ok_and(|view| has_differences(&view, enabled_app))));
+        enable_in_comparison(app, id, has_differences);
     }
     let switch = in_comparison(Command::new(SWITCH_SIDE, "Switch Between the Compared Texts").with_shortcut("Ctrl+\\, Ctrl+Tab"));
     register(app, switch, |view, _, context| view.switch_side(context))?;
-    CommandDispatcher::set_enablement(app, SWITCH_SIDE, Rc::new(|enabled_app| active_comparison(enabled_app).is_ok()));
+    enable_in_comparison(app, SWITCH_SIDE, |_, _| true);
     register(app, in_comparison(Command::new(READ_AGAIN, "Read the Compared Text Again")), |view, _, context| view.read_again(context))?;
-    let has_failed = |enabled_app: &App| active_comparison(enabled_app).is_ok_and(|view| view.read(enabled_app).failure(enabled_app).is_some());
-    CommandDispatcher::set_enablement(app, READ_AGAIN, Rc::new(has_failed));
+    enable_in_comparison(app, READ_AGAIN, |view, enabled_app| view.read(enabled_app).failure(enabled_app).is_some());
     Ok(())
 }
 
@@ -201,7 +200,7 @@ pub(crate) const fn in_comparison(command: Command) -> Command {
     command.with_shortcut_context(COMPARISON_KEY_CONTEXT).with_agent_access(AgentAccess::Harmless)
 }
 
-/// Registers `command`, which does `run` with the active comparison.
+/// Registers `command`, which does `run` with the active comparison. [`enable_in_comparison`] says who may.
 ///
 /// # Errors
 ///
@@ -213,7 +212,6 @@ fn register(
 ) -> Result<(), CommandError> {
     let handler: CommandHandler = Rc::new(move |arguments, run_app| {
         let comparison = active_comparison(run_app)?;
-        comparison.read(run_app).check_open_to_asker(run_app)?;
         comparison.update(run_app, |view, context| run(view, arguments, context))
     });
     CommandDispatcher::register(app, command, Some(handler))

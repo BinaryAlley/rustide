@@ -659,10 +659,9 @@ impl ComparisonDocument {
 /// Returns [`CommandError::DuplicateId`] when it is already registered.
 pub(crate) fn register_comparisons(app: &mut App) -> Result<(), CommandError> {
     let command = Command::new(MOVE_COMPARISON_DIVIDER, "Move Comparison Divider").with_parameters(MOVE_PARAMETERS).with_agent_access(AgentAccess::Harmless);
-    CommandDispatcher::set_enablement(app, MOVE_COMPARISON_DIVIDER, Rc::new(|enabled_app| active_comparison(enabled_app).is_ok()));
+    enable_in_comparison(app, MOVE_COMPARISON_DIVIDER, |_, _| true);
     let run = Rc::new(|arguments: &CommandArguments, run_app: &mut App| {
         let comparison = active_comparison(run_app)?;
-        comparison.read(run_app).check_open_to_asker(run_app)?;
         let text = arguments.get("share").ok_or_else(|| "The argument share is missing.".to_owned())?;
         let share = text.trim().parse::<f32>().ok().filter(|share| *share > 0.0 && *share < 1.0);
         let share = share.ok_or_else(|| format!("The share of the left text is a number above 0 and below 1, such as 0.5, not \"{text}\"."))?;
@@ -670,6 +669,16 @@ pub(crate) fn register_comparisons(app: &mut App) -> Result<(), CommandError> {
         Ok(())
     });
     CommandDispatcher::register(app, command, Some(run))
+}
+
+/// Lets the command `id` act on the active comparison while `can_run` says so of it. Whoever may not read that comparison is told so before anything else is
+/// looked at, and finds the command disabled whatever the comparison holds (COMPARE-105).
+pub(crate) fn enable_in_comparison(app: &mut App, id: CommandId, can_run: impl Fn(&Entity<ComparisonDocument>, &App) -> bool + 'static) {
+    let check = |checked_app: &App| active_comparison(checked_app).map_or(Ok(()), |comparison| comparison.read(checked_app).check_open_to_asker(checked_app));
+    CommandDispatcher::set_run_check(app, id, Rc::new(check));
+    let is_enabled =
+        move |enabled_app: &App| check(enabled_app).is_ok() && active_comparison(enabled_app).is_ok_and(|comparison| can_run(&comparison, enabled_app));
+    CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
 }
 
 /// Returns the comparison in the active tab.

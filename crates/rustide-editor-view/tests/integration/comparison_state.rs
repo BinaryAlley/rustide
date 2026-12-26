@@ -1,10 +1,10 @@
 //! Integration tests for the state `comparison.active` (COMPARE-101) and for who is told it (COMPARE-105).
 
-use gpui::Entity;
-use rustide_commands::{AgentConnectionId, CommandOrigin};
+use gpui::{App, Entity};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
 use rustide_text::TextEncoding;
-use rustide_user_interface::{AgentFolders, CommandDispatcher, DocumentEntry, FolderPlace, GIT_FOLDER_REFUSAL, StateRegistry};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, DocumentEntry, FolderPlace, GIT_FOLDER_REFUSAL, OUTSIDE_REFUSAL, StateRegistry};
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
@@ -16,16 +16,28 @@ const ACTIVE: &str = "comparison.active";
 /// The agent that may use the folder of the files.
 const AGENT: AgentConnectionId = AgentConnectionId::new(1);
 
+/// An agent that may use no folder until a test gives it one.
+const OTHER_AGENT: AgentConnectionId = AgentConnectionId::new(2);
+
 /// Opens the comparison of `earlier` with a file that has the text `now`, whose folder [`AGENT`] may use, and lets the differences be found.
 ///
 /// # Errors
 ///
 /// Returns why there is no such tab.
 fn compare(fixture: &EditorFixture, earlier: &str, now: &str) -> Result<(), String> {
+    compare_file(fixture, "Earlier.cs", earlier, now)
+}
+
+/// Does what [`compare`] does with an earlier version that had the path `earlier_name` in the same folder.
+///
+/// # Errors
+///
+/// Returns why there is no such tab.
+fn compare_file(fixture: &EditorFixture, earlier_name: &str, earlier: &str, now: &str) -> Result<(), String> {
     let file = fixture.file("Sample.cs", now)?;
     let folder = FolderPlace::new(file.parent().ok_or("the file has no folder")?).follow();
     let comparison = ComparisonWithFile {
-        earlier_path: file.with_file_name("Earlier.cs"),
+        earlier_path: file.with_file_name(earlier_name),
         file,
         earlier_version: "a1b2c3d4".into(),
         earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None },
@@ -46,9 +58,14 @@ fn read(fixture: &EditorFixture) -> Value {
 
 /// Returns the state as [`AGENT`] reads it.
 fn read_as_the_agent(fixture: &EditorFixture) -> Value {
+    read_as(fixture, AGENT)
+}
+
+/// Returns the state as `agent` reads it.
+fn read_as(fixture: &EditorFixture, agent: AgentConnectionId) -> Value {
     fixture
         .context
-        .update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(AGENT)), |agent_app| StateRegistry::read(agent_app, ACTIVE)))
+        .update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(agent)), |agent_app| StateRegistry::read(agent_app, ACTIVE)))
         .unwrap_or_default()
 }
 
@@ -184,5 +201,37 @@ fn open_when_a_side_is_in_gits_folder_should_refuse_an_agent() {
         // Assert
         assert_eq!(opened, Err(GIT_FOLDER_REFUSAL.to_owned()), "case: {case}");
         assert!(active(&fixture).is_err(), "case: {case}, nothing opens");
+    }
+}
+
+/// Covers COMPARE-105: in a comparison that is closed to an agent every command of the comparison answers with the sentence of the closed place, before it is
+/// looked at whether the command is enabled or what its arguments are. A person is told what is wrong.
+#[test]
+fn run_when_a_comparison_is_closed_to_an_agent_should_answer_with_the_sentence_of_the_closed_place() {
+    // Arrange
+    let commands = [
+        ("comparison.next-difference", CommandArguments::default()),
+        ("comparison.previous-difference", CommandArguments::default()),
+        ("comparison.go-to-difference", CommandArguments::default()),
+        ("comparison.go-to-difference", CommandArguments::default().with("index", "none")),
+        ("comparison.switch-side", CommandArguments::default()),
+        ("comparison.read-again", CommandArguments::default()),
+        ("window.move-comparison-divider", CommandArguments::default()),
+        ("window.move-comparison-divider", CommandArguments::default().with("share", "none")),
+    ];
+    for (earlier_name, agent, sentence) in [("Earlier.cs", OTHER_AGENT, OUTSIDE_REFUSAL), (".git/config", AGENT, GIT_FOLDER_REFUSAL)] {
+        for now in ["old\n", "new\n"] {
+            let fixture = EditorFixture::new().expect("the shell can be set up");
+            compare_file(&fixture, earlier_name, "old\n", now).expect("a person opens the comparison");
+
+            for (id, arguments) in &commands {
+                // Act
+                let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), arguments, app);
+                let outcome = fixture.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(agent)), run));
+
+                // Assert
+                assert_eq!(outcome, CommandOutcome::Failed { message: sentence.to_owned() }, "case: {id} {arguments:?}, {earlier_name}, {now:?}");
+            }
+        }
     }
 }
