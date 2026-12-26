@@ -1,6 +1,6 @@
 //! Integration tests for the state `comparison.active` (COMPARE-101) and for who is told it (COMPARE-105).
 
-use gpui::{App, Entity};
+use gpui::{App, Entity, Task};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
 use rustide_text::TextEncoding;
@@ -67,6 +67,11 @@ fn read_as(fixture: &EditorFixture, agent: AgentConnectionId) -> Value {
         .context
         .update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(agent)), |agent_app| StateRegistry::read(agent_app, ACTIVE)))
         .unwrap_or_default()
+}
+
+/// Starts what is done in the background before `agent` reads the state.
+fn prepare_as(fixture: &EditorFixture, agent: AgentConnectionId) -> Task<()> {
+    fixture.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(agent)), |agent_app| StateRegistry::prepare(agent_app, ACTIVE)))
 }
 
 /// Returns the tab of the comparison.
@@ -234,4 +239,41 @@ fn run_when_a_comparison_is_closed_to_an_agent_should_answer_with_the_sentence_o
             }
         }
     }
+}
+
+/// Covers COMPARE-105 and MCPOPTIONS-059: agents that read at the same time each have a look of their own, so neither uses up that of the other.
+#[test]
+fn read_when_two_agents_looked_before_either_reads_should_tell_both() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    compare(&fixture, "old\n", "new\n").expect("the comparison opens");
+    let folder = fixture.file("Sample.cs", "new\n").expect("the file can be written").with_file_name("");
+    fixture.context.update(|app| AgentFolders::give(app, OTHER_AGENT, vec![FolderPlace::new(&folder).follow()]));
+    for agent in [AGENT, OTHER_AGENT] {
+        prepare_as(&fixture, agent).detach();
+    }
+    fixture.wait_for_structure();
+
+    // Act
+    let told = [AGENT, OTHER_AGENT].map(|agent| read_as(&fixture, agent));
+
+    // Assert
+    assert!(told.iter().all(|state| state.get("differenceCount") == Some(&json!(1))), "{told:?}");
+}
+
+/// Covers COMPARE-105: a reading whose look was given up is withheld, also when another agent, or the opening of the comparison, has looked before.
+#[test]
+fn read_when_the_look_for_it_was_given_up_should_withhold_the_comparison() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    compare(&fixture, "old\n", "new\n").expect("the comparison opens");
+    drop(prepare_as(&fixture, AGENT));
+    prepare_as(&fixture, OTHER_AGENT).detach();
+    fixture.wait_for_structure();
+
+    // Act
+    let state = read_as(&fixture, AGENT);
+
+    // Assert
+    assert_eq!(state, json!({ "withheld": true }));
 }
