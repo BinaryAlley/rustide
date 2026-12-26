@@ -9,6 +9,7 @@ use std::{
 use crate::{
     ComparedSide, LineComparison, LineIndex, TextDifference, TextSnapshot, WhiteSpaceAtEnds,
     changed_words::{WordMark, changed_words},
+    equal_fold::EqualFold,
     line_comparison::lines_of,
     shortest_changes::equal_pairs_until,
 };
@@ -30,6 +31,8 @@ pub(crate) struct FoundDifferences {
     with_added: Vec<usize>,
     /// For each difference, how many lines of the left text are in it and those above it.
     removed_through: Vec<usize>,
+    /// For each stretch of equal lines, the one above the first difference first, how many rows the summary saves in it and those above it.
+    saved_through: Vec<usize>,
     /// How many lines of the right text are in differences.
     added_count: usize,
     /// The marks of changed words in the left text, in order.
@@ -76,6 +79,7 @@ impl FoundDifferences {
             removed
         };
         let removed_through = differences.iter().map(count_removed).collect();
+        let saved_through = saved_through(&differences, left.line_count());
         let added_count = differences.iter().map(|difference| difference.right.len()).sum();
         let with_lines = |side: ComparedSide| {
             let numbered = differences.iter().enumerate();
@@ -83,7 +87,20 @@ impl FoundDifferences {
         };
         let (with_removed, with_added) = (with_lines(ComparedSide::Left), with_lines(ComparedSide::Right));
         let (left, right) = (left.clone(), right.clone());
-        Some(Self { left, right, differences, row_count, with_removed, with_added, removed_through, added_count, left_words, right_words, hidden_lines })
+        Some(Self {
+            left,
+            right,
+            differences,
+            row_count,
+            with_removed,
+            with_added,
+            removed_through,
+            saved_through,
+            added_count,
+            left_words,
+            right_words,
+            hidden_lines,
+        })
     }
 
     /// Returns the text on `side`.
@@ -105,6 +122,11 @@ impl FoundDifferences {
     /// Returns how many lines of the left text are in the differences above the one with the number `index`.
     pub(crate) fn removed_before(&self, index: usize) -> usize {
         index.checked_sub(1).and_then(|last| self.removed_through.get(last)).copied().unwrap_or_default()
+    }
+
+    /// Returns how many rows the summary saves above the stretch of equal lines number `index`, which is the one above the difference with that number.
+    pub(crate) fn folded_before(&self, index: usize) -> usize {
+        index.checked_sub(1).and_then(|last| self.saved_through.get(last)).copied().unwrap_or_default()
     }
 
     /// Returns the number of the first difference from the number `index` on that has lines on `side`.
@@ -161,6 +183,19 @@ impl Stretch {
             right_lines: LineIndex::new(self.right.start)..LineIndex::new(self.right.end),
         }
     }
+}
+
+/// Returns, for each stretch of equal lines around `differences`, how many rows the summary saves in it and those above it. The left text has `line_count`
+/// lines.
+fn saved_through(differences: &[Stretch], line_count: usize) -> Vec<usize> {
+    let starts = differences.iter().map(|difference| difference.left.start).chain([line_count]);
+    let ends = [0].into_iter().chain(differences.iter().map(|difference| difference.left.end));
+    let mut saved = 0;
+    let count_saved = |(index, (start, end)): (usize, (usize, usize))| {
+        saved += EqualFold::new(start - end, index, differences.len()).saved();
+        saved
+    };
+    starts.zip(ends).enumerate().map(count_saved).collect()
 }
 
 /// Returns the differences of `comparison` with their lines.

@@ -6,7 +6,8 @@ use std::{
 };
 
 use crate::{
-    ByteOffset, ComparedRow, ComparedSide, LineIndex, TextBuffer, TextDifference, TextSnapshot, WhiteSpaceAtEnds,
+    ByteOffset, ComparedRow, ComparedSide, ComparisonOrder, LineIndex, TextBuffer, TextDifference, TextSnapshot, WhiteSpaceAtEnds,
+    equal_fold::EqualFold,
     found_differences::{FoundDifferences, Stretch},
     mapped_stretch::MappedStretch,
     side_mapping::SideMapping,
@@ -27,13 +28,16 @@ pub struct TextComparison {
     right: SideMapping,
     /// The stretches in which lines went or came since the texts were compared.
     changes: Arc<[MappedStretch]>,
+    /// For each of these, how many rows the summary saves above the stretch of equal lines right above it.
+    folded_above: Arc<[usize]>,
 }
 
 impl TextComparison {
     /// Compares `left` with `right`. Returns `None` when `is_stopped` is set before it is done, which it notices soon.
     pub fn try_new(left: &TextSnapshot, right: &TextSnapshot, white_space: WhiteSpaceAtEnds, is_stopped: &AtomicBool) -> Option<Self> {
         let found = Arc::new(FoundDifferences::try_new(left, right, white_space, is_stopped)?);
-        Some(Self { found, left: SideMapping::unchanged(left.clone()), right: SideMapping::unchanged(right.clone()), changes: Arc::default() })
+        let (left, right) = (SideMapping::unchanged(left.clone()), SideMapping::unchanged(right.clone()));
+        Some(Self { found, left, right, changes: Arc::default(), folded_above: Arc::default() })
     }
 
     /// Returns this comparison for the current text of `buffer`, from which the text on `side` came, until a new one is worked out. Returns `None` when the
@@ -49,7 +53,9 @@ impl TextComparison {
         };
         let splices = (left.line_splices(&self.found.left), right.line_splices(&self.found.right));
         let changes = MappedStretch::all(&self.found, &splices.0, &splices.1).into();
-        Some(Self { found: Arc::clone(&self.found), left, right, changes })
+        let mut mapped = Self { found: Arc::clone(&self.found), left, right, changes, folded_above: Arc::default() };
+        mapped.folded_above = mapped.folded_above_changes().into();
+        Some(mapped)
     }
 
     /// Returns the text on `side`, whose version this comparison is for.
@@ -219,6 +225,66 @@ impl TextComparison {
         words
     }
 
+    /// Returns the places in `order` that the difference number `index` has.
+    pub(crate) fn difference_places(&self, order: ComparisonOrder, index: usize) -> Range<usize> {
+        let stretch = self.stretch(index).unwrap_or_default();
+        match order {
+            ComparisonOrder::Lines(ComparedSide::Left) => stretch.left,
+            ComparisonOrder::Lines(ComparedSide::Right) => stretch.right,
+            ComparisonOrder::Rows => stretch.rows,
+            ComparisonOrder::JoinedRows => {
+                let removed_before = self.removed_before(index);
+                stretch.right.start + removed_before..stretch.right.end + removed_before + stretch.left.len()
+            }
+        }
+    }
+
+    /// Returns the number of the first difference that ends below `place` in `order`, which can be in it, or how many there are.
+    pub(crate) fn first_difference_below(&self, order: ComparisonOrder, place: usize) -> usize {
+        self.first_index_where(|index, _| self.difference_places(order, index).end > place)
+    }
+
+    /// Returns where the stretch of equal lines number `index` starts in `order`: the one above the difference with that number, or below the last one.
+    pub(crate) fn equal_start(&self, order: ComparisonOrder, index: usize) -> usize {
+        index.checked_sub(1).map_or(0, |before| self.difference_places(order, before).end)
+    }
+
+    /// Returns what the summary folds in the stretch of equal lines number `index`.
+    pub(crate) fn fold(&self, index: usize) -> EqualFold {
+        let end = self.stretch(index).map_or_else(|| self.left.snapshot().line_count(), |stretch| stretch.left.start);
+        EqualFold::new(end - self.stretch_before(index).left.end, index, self.difference_count())
+    }
+
+    /// Returns how many rows the summary saves above the stretch of equal lines number `index`, when nothing is opened.
+    pub(crate) fn folded_before(&self, index: usize) -> usize {
+        let change = self.changes.partition_point(|change| change.first_index <= index).checked_sub(1);
+        let known = change.and_then(|last| self.changes.get(last).zip(self.folded_above.get(last)));
+        known.map_or_else(|| self.found.folded_before(index), |(above, folded)| folded + self.folded_from(above, index))
+    }
+
+    /// Returns, for each change, how many rows the summary saves above the stretch of equal lines right above it.
+    fn folded_above_changes(&self) -> Vec<usize> {
+        let mut above: Vec<usize> = Vec::with_capacity(self.changes.len());
+        let mut before: Option<(&MappedStretch, usize)> = None;
+        for change in self.changes.iter() {
+            let folded = before
+                .map_or_else(|| self.found.folded_before(change.first_index), |(last, folded_above)| folded_above + self.folded_from(last, change.first_index));
+            above.push(folded);
+            before = Some((change, folded));
+        }
+        above
+    }
+
+    /// Returns how many rows the summary saves from the stretch of equal lines right above `change` to the one number `index`, which is not taken in. There is
+    /// no other change between.
+    fn folded_from(&self, change: &MappedStretch, index: usize) -> usize {
+        // The stretches right above and below the change are longer or shorter than they were, and all others are as they were found.
+        let next = change.next_index();
+        let beside: usize = (change.first_index..index.min(next + 1)).map(|stretch| self.fold(stretch).saved()).sum();
+        let found = |distance: usize| self.found.folded_before(change.differences.end + distance);
+        beside + index.checked_sub(next + 1).map_or(0, |_| found(index - next) - found(1))
+    }
+
     /// Returns what the text on `side` is now.
     const fn mapping(&self, side: ComparedSide) -> &SideMapping {
         match side {
@@ -250,7 +316,7 @@ impl TextComparison {
     }
 
     /// Returns what [`Self::first_difference_where`] does, for a condition that is told the number of each difference too.
-    fn first_index_where(&self, is_wanted: impl Fn(usize, &Stretch) -> bool) -> usize {
+    pub(crate) fn first_index_where(&self, is_wanted: impl Fn(usize, &Stretch) -> bool) -> usize {
         let (mut start, mut end) = (0, self.difference_count());
         while start < end {
             let middle = start.midpoint(end);
