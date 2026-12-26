@@ -72,7 +72,7 @@ impl ComparedCode {
             earlier_path: comparison.path(earlier, EARLIER_NAME),
             file,
             earlier_version: "a1b2c3d4".into(),
-            earlier_text: TextFile { text: CODE.replace("Wat", "Old"), encoding: TextEncoding::Utf8, line_ending: None },
+            earlier_text: TextFile { text: CODE.replace("Wat", "Old"), encoding: TextEncoding::Utf8, line_ending: None }.into(),
             version: "Working tree".into(),
         };
         comparison.shell.context.update(|app| wanted.open(app))?;
@@ -384,7 +384,7 @@ fn compare_texts(comparison: &ComparisonShell, earlier: Place) -> Result<(), Box
         earlier_path: comparison.path(earlier, EARLIER_NAME),
         file,
         earlier_version: "a1b2c3d4".into(),
-        earlier_text: TextFile { text: EARLIER.to_owned(), encoding: TextEncoding::Utf8, line_ending: None },
+        earlier_text: TextFile { text: EARLIER.to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
         version: "Working tree".into(),
     };
     comparison.shell.context.update(|app| wanted.open(app))?;
