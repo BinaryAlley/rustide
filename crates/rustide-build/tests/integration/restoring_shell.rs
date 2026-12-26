@@ -10,8 +10,9 @@ use std::{
 
 use async_channel::Sender;
 use rustide_build::BuildOptions;
+use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{BuildOutcome, BuildOutput, BuildSeverity, EvaluatedProject, MessageToHost, ProjectEvaluationOutcome, RestoreChoice, RestoreFiles};
-use rustide_user_interface::{LanguageHost, Setting, SettingsRegistry};
+use rustide_user_interface::{CommandDispatcher, LanguageHost, Setting, SettingsRegistry};
 use rustide_workspace::{SolutionFile, SolutionLoad, SolutionLoadEvent, fixtures::FakeLanguageHost};
 use serde_json::{Value, json};
 
@@ -110,11 +111,24 @@ impl RestoringShell {
     ///
     /// Returns why the solution file could not be read.
     pub(crate) fn start_opening(&self) -> Result<(), String> {
+        self.start_opening_for(CommandOrigin::User, &[])
+    }
+
+    /// Starts opening the solution as [`RestoringShell::start_opening`] does, on behalf of `origin`, which has the permissions called `names` if it is an agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the solution file could not be read.
+    pub(crate) fn start_opening_for(&self, origin: CommandOrigin, names: &[&'static str]) -> Result<(), String> {
         let solution = SolutionFile::read(&self.shell.path_of("Shop.slnx")).map_err(|error| error.to_string())?;
         let (sender, events) = async_channel::unbounded();
         *self.events.borrow_mut() = Some(sender);
         let load = SolutionLoad::with_events(events);
-        self.shell.context.update(|app| self.shell.solution.update(app, |service, context| service.open_load(load, context)));
+        self.shell.context.update(|app| {
+            CommandDispatcher::run_with_permissions(app, origin, names.iter().copied().collect(), |origin_app| {
+                self.shell.solution.update(origin_app, |service, context| service.open_load(load, context));
+            });
+        });
         self.send(SolutionLoadEvent::SolutionRead(solution));
         self.shell.context.run_until_parked();
         Ok(())

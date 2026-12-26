@@ -271,6 +271,48 @@ fn restore_need_when_the_files_cannot_be_right_should_restore() {
     }
 }
 
+/// Covers RESTORE-046: a path that no file can have is not found, so the project is restored. Nothing stops because of it.
+#[test]
+fn restore_need_when_a_path_can_be_no_file_should_restore() {
+    // Arrange
+    let project = RestoredProject::new("Shop.Web").expect("the files can be written");
+    let right = project.files();
+    let below = |name: &str| project.folder.path().join(name).to_string_lossy().into_owned();
+    let with_input = |input: String| RestoreFiles { inputs: right.inputs.iter().cloned().chain([input]).collect(), ..right.clone() };
+    let cases = [
+        ("a very long file", with_input(below(&"a".repeat(100_000)))),
+        ("a very deep file", with_input(below(&"a/".repeat(50_000)))),
+        ("a file with a null character", with_input(below("a\0b.props"))),
+        ("a very long folder", RestoreFiles { folder: below(&"a".repeat(100_000)), ..right.clone() }),
+        ("a folder with a null character", RestoreFiles { folder: below("a\0b"), ..right.clone() }),
+        ("a file as the folder", RestoreFiles { folder: project.path().to_string_lossy().into_owned(), ..right.clone() }),
+    ];
+    for (case, files) in cases {
+        // Act
+        let need = restore_need(&[(project.path(), files)]);
+
+        // Assert
+        assert_eq!(need.map(|found| found.project), Some(project.path()), "{case}");
+    }
+}
+
+/// Covers RESTORE-046 and RESTORE-053: a file that is named twice, or as often as there may be, says no more than one that is named once.
+#[test]
+fn restore_need_when_a_file_is_named_twice_should_be_none() {
+    // Arrange
+    let project = RestoredProject::new("Shop.Web").expect("the files can be written");
+    let right = project.files();
+    let first = right.inputs.first().cloned().unwrap_or_default();
+
+    for count in [2, RestoreFiles::MAXIMUM_INPUT_COUNT] {
+        // Act
+        let need = restore_need(&[(project.path(), RestoreFiles { inputs: vec![first.clone(); count], ..right.clone() })]);
+
+        // Assert
+        assert_eq!(need, None, "{count} times");
+    }
+}
+
 #[test]
 fn restore_need_when_one_of_several_projects_lacks_something_should_name_that_project() {
     // Arrange

@@ -1,5 +1,7 @@
 //! Unit tests for [`RestoreFiles`].
 
+use proptest::{collection, prelude::*};
+
 use crate::RestoreFiles;
 
 #[test]
@@ -46,6 +48,39 @@ fn is_plausible_when_called_should_accept_only_some_absolute_files() {
     }
 }
 
+/// Covers RESTORE-046: the limit that both sides keep to.
+#[test]
+fn maximum_input_count_when_read_should_be_that_of_the_specification() {
+    // Act
+    let count = RestoreFiles::MAXIMUM_INPUT_COUNT;
+
+    // Assert
+    assert_eq!(count, 10_000);
+}
+
+/// Covers RESTORE-046: what is not a list of paths is refused, and what is refused is named.
+#[test]
+fn deserialize_when_the_json_is_not_that_of_the_files_should_name_the_problem() {
+    // Arrange
+    let cases = [
+        ("a number among the files", r#"{"folder":"a","inputs":["C:/a.props",7]}"#, "integer"),
+        ("a list among the files", r#"{"folder":"a","inputs":[["C:/a.props"]]}"#, "sequence"),
+        ("one file without a list", r#"{"folder":"a","inputs":"C:/a.props"}"#, "string"),
+        ("a folder that is a list", r#"{"folder":["a"],"inputs":[]}"#, "sequence"),
+        ("no folder", r#"{"inputs":[]}"#, "folder"),
+        ("two folders", r#"{"folder":"a","folder":"b","inputs":[]}"#, "duplicate"),
+    ];
+
+    for (case, json, named) in cases {
+        // Act
+        let result = serde_json::from_str::<RestoreFiles>(json);
+
+        // Assert
+        let error = result.expect_err(case);
+        assert!(error.to_string().contains(named), "{case}: unexpected error: {error}");
+    }
+}
+
 /// Covers RESTORE-046: a list with something else than paths in it is refused as a whole.
 #[test]
 fn deserialize_when_an_input_or_a_list_is_null_should_fail() {
@@ -66,4 +101,19 @@ fn deserialize_when_json_has_an_unknown_field_should_fail() {
     // Assert
     let error = result.expect_err("files with an unknown field must be rejected");
     assert!(error.to_string().contains("extra"), "unexpected error: {error}");
+}
+
+proptest! {
+    #[test]
+    fn deserialize_when_given_serialized_files_should_return_the_same_files(folder in "\\PC{0,32}", inputs in collection::vec("\\PC{0,32}", 0..=4)) {
+        // Arrange
+        let files = RestoreFiles { folder, inputs };
+        let json = serde_json::to_string(&files).expect("files always serialize");
+
+        // Act
+        let round_tripped: RestoreFiles = serde_json::from_str(&json).expect("serialized output always deserializes");
+
+        // Assert
+        prop_assert_eq!(round_tripped, files);
+    }
 }
