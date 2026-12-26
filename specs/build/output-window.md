@@ -190,6 +190,9 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
     not told to an agent. No permission opens it, and a person reads and copies all of it.
   - **Known limits.** A line without a place is told, also when a tool has written a word of such a file into it, because
     nobody can know that. Searching in the output (QUICKFIND-037) counts the withheld lines too.
+  - **What a search has found** (decision, 2026-12-26). When Quick Find or Find in Files lists the lines of an output
+    (QUICKFIND-036), a withheld line stays withheld from an agent in the results and when it copies them, as the line of a
+    file in a closed folder is (FINDFILES-064). That there is a result can be read.
 
 ## Icons
 
