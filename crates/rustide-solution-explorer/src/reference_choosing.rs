@@ -109,9 +109,11 @@ impl SolutionExplorer {
     pub(crate) fn toggle_reference(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let access = FileAccess::now(context);
         let (form, key) = self.row_for(arguments, &access)?;
-        form.toggle(key, &access)?;
+        let toggled = form.toggle(key, &access);
+        let own = form.project().path.clone();
         context.notify();
-        Ok(())
+        // The reason names the projects of a circle (REFS-009).
+        toggled.map_err(|reason| self.refused_naming(Some(own), reason, context))
     }
 
     /// Leaves only the rows with `text` in their names (REFS-005).

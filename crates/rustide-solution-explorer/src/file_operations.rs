@@ -22,7 +22,7 @@ use crate::{
 const REMEMBERED_COUNT: usize = 20;
 
 /// What an agent reads in the place of the folder that something was added to, when it may not use it (FILEOP-217).
-const OUTSIDE_FOLDER: &str = "a folder outside the folders AI agents may use";
+pub(crate) const OUTSIDE_FOLDER: &str = "a folder outside the folders AI agents may use";
 
 /// What an agent reads in the place of the item that could not be added to such a folder.
 const OUTSIDE_ITEM: &str = "an item outside the folders AI agents may use";

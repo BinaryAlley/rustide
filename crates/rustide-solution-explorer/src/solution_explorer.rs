@@ -240,7 +240,10 @@ impl SolutionExplorer {
                 app,
                 "solution-explorer.new-item",
                 "The dialog Add New Item, or null while it is closed: the folder that the item goes to, the name typed, the message why it cannot be used, and whether Add is enabled.",
-                Rc::new(move |reader_app| form_explorer.read(reader_app).new_item.as_ref().map_or(Value::Null, NewItemForm::to_json)),
+                Rc::new(move |reader_app| {
+                    let form = form_explorer.read(reader_app).new_item.as_ref();
+                    form.map_or(Value::Null, |open| open.to_json_for(&FileAccess::now(reader_app)))
+                }),
             ),
             StateRegistry::register(
                 app,

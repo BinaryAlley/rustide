@@ -45,10 +45,16 @@ impl ReferenceChange {
     /// Returns the project files that `message`, which says to whoever has `access` why the change was not made, names. Those are looked for in the change and
     /// among the projects of `session` that they may use: of another one they were told no name (REFS-056).
     pub(crate) fn files_named_in(&self, message: &str, session: Option<&SolutionSession>, access: &FileAccess) -> Vec<PathBuf> {
-        let own = iter::once(&self.project).chain(&self.added).chain(&self.removed).cloned();
-        let others = session.map_or_default(|open| open.solution().project_paths()).into_iter().filter(|path| access.check(path, None).is_ok());
-        own.chain(others).filter(|path| message.contains(&project_name(path))).collect()
+        let own = iter::once(&self.project).chain(&self.added).chain(&self.removed).filter(|path| message.contains(&project_name(path))).cloned();
+        own.chain(projects_named_in(message, session, access)).collect()
     }
+}
+
+/// Returns the project files of `session` whose names are in `message`, which was told to whoever has `access`. Of those that they may not use they were
+/// told no name, so these are left out.
+pub(crate) fn projects_named_in(message: &str, session: Option<&SolutionSession>, access: &FileAccess) -> Vec<PathBuf> {
+    let projects = session.map_or_default(|open| open.solution().project_paths()).into_iter();
+    projects.filter(|path| access.check(path, None).is_ok() && message.contains(&project_name(path))).collect()
 }
 
 /// The changing of the references in a project file, away from the user interface thread (REFS-013).

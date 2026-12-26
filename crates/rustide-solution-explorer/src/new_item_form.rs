@@ -2,11 +2,11 @@
 
 use gpui::{App, Task};
 use rustide_platform::ignores_letter_case;
-use rustide_user_interface::ModalDialog;
+use rustide_user_interface::{FileAccess, ModalDialog};
 use rustide_workspace::NewItem;
 use serde_json::{Value, json};
 
-use crate::new_item_place::NewItemPlace;
+use crate::{file_operations::OUTSIDE_FOLDER, new_item_place::NewItemPlace};
 
 /// What is said when something is to be added without a name.
 const NO_NAME: &str = "Enter a name.";
@@ -119,12 +119,14 @@ impl NewItemForm {
         }
     }
 
-    /// Returns the dialog as state (FILEOP-214).
-    pub(crate) fn to_json(&self) -> Value {
+    /// Returns the dialog as state for whoever has `access` (FILEOP-214). Of one for a folder that they may not use they read neither which one it is nor what
+    /// was typed (FILEOP-217).
+    pub(crate) fn to_json_for(&self, access: &FileAccess) -> Value {
+        let is_told = self.place.check_folder(access).is_ok();
         json!({
-            "folder": self.place.text(),
-            "name": self.name,
-            "message": self.message,
+            "folder": if is_told { self.place.text() } else { OUTSIDE_FOLDER.to_owned() },
+            "name": is_told.then_some(&self.name),
+            "message": self.message.as_ref().filter(|_| is_told),
             "isAddEnabled": self.check_can_add().is_ok(),
         })
     }

@@ -29,7 +29,7 @@ use crate::{
     new_item_form::{NewItemForm, parse_items},
     new_item_place::NewItemPlace,
     solution_explorer::no_selection,
-    tree_paths::{file_in, file_of_a_project, folders_below, names_in},
+    tree_paths::{file_in, file_of_a_project, folders_below, names_in, path_at_or_above},
 };
 
 /// How long an operation runs before the progress line shows (FILEOP-004).
@@ -91,9 +91,10 @@ impl SolutionExplorer {
         self.check_can_operate(app).is_ok() && self.place_to_add_to(None, app).is_ok_and(|place| place.check(&first_folder()).is_ok())
     }
 
-    /// Returns why the dialog's Add button does nothing now, if that is so.
+    /// Returns why the dialog's Add button does nothing now, if that is so. An agent that may not use the folder is told only that (FILEOP-217).
     pub(crate) fn check_can_confirm(&self, app: &App) -> Result<(), String> {
         let form = self.new_item.as_ref().ok_or_else(|| NO_DIALOG.to_owned())?;
+        form.place().check_folder(&FileAccess::now(app))?;
         self.check_can_operate(app)?;
         form.check_can_add()
     }
@@ -102,16 +103,30 @@ impl SolutionExplorer {
     /// has the focus and is in the tree, and otherwise the selected node, which is also the one that a context menu was opened on (FILEOP-006, FILEOP-020).
     fn place_to_add_to(&self, key: Option<&str>, app: &App) -> Result<NewItemPlace, String> {
         let session = self.solution.read(app).session().ok_or_else(|| NO_SOLUTION.to_owned())?;
-        let of_document = if key.is_none() { self.node_of_active_document(app) } else { None };
-        let (tree, node_id) = match (of_document, key) {
-            (Some(found), _) => found,
-            (None, Some(key)) => (self.shown_tree().ok_or_else(|| NO_SOLUTION.to_owned())?.solution_tree(), self.find_node(key)?),
-            (None, None) => {
-                let shown = self.shown_tree().ok_or_else(|| NO_SOLUTION.to_owned())?;
-                (shown.solution_tree(), shown.selected().ok_or_else(no_selection)?)
-            }
-        };
+        let (tree, node_id) = self.node_to_add_to(key, app)?;
         NewItemPlace::of_node(tree, session, node_id)
+    }
+
+    /// Returns the node that [`Self::place_to_add_to`] is about, with its tree.
+    fn node_to_add_to(&self, key: Option<&str>, app: &App) -> Result<(&Arc<SolutionTree>, NodeId), String> {
+        if key.is_none()
+            && let Some(found) = self.node_of_active_document(app)
+        {
+            return Ok(found);
+        }
+        let shown = self.shown_tree().ok_or_else(|| NO_SOLUTION.to_owned())?;
+        let node_id = match key {
+            Some(key) => self.find_node(key)?,
+            None => shown.selected().ok_or_else(no_selection)?,
+        };
+        Ok((shown.solution_tree(), node_id))
+    }
+
+    /// Returns `reason`, for which nothing was added to the node with the key `key`, or where the user works, as the command's reason: it can name the item or
+    /// the project, so an agent that may not use the place reads another sentence (FILEOP-217).
+    fn refused_adding(&self, key: Option<&str>, reason: String, context: &mut Context<'_, Self>) -> String {
+        let place = self.node_to_add_to(key, context).ok().and_then(|(tree, node_id)| path_at_or_above(tree, node_id));
+        CommandDispatcher::reason_naming_files(context, reason, place.into_iter().collect(), NOT_ADDED)
     }
 
     /// Returns what an agent needs to add what the command `id` with `arguments` names: Open Solutions for a file that the build reads, and for every item once
@@ -147,9 +162,14 @@ impl SolutionExplorer {
     /// Adds the files and folders that `arguments` name, or opens the dialog when they give no name (FILEOP-020, FILEOP-210). Returns the number of the
     /// operation that this started, if it did.
     pub(crate) fn add_new_item(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        self.begin_adding_items(arguments, context).map_err(|reason| self.refused_adding(arguments.get("node"), reason, context))
+    }
+
+    /// Does what [`Self::add_new_item`] says.
+    fn begin_adding_items(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let place = self.place_to_add_to(arguments.get("node"), context)?;
         let Some(text) = arguments.get("name") else {
-            FileAccess::now(context).check(place.folder(), None)?;
+            place.check_folder(&FileAccess::now(context))?;
             place.check_first_file()?;
             self.open_new_item_dialog(place, context).map_err(|error| error.to_string())?;
             return Ok(None);
@@ -163,6 +183,11 @@ impl SolutionExplorer {
 
     /// Adds the folder that `arguments` name, or one with the lowest number that is free (FILEOP-030). Returns the number of the operation.
     pub(crate) fn add_new_folder(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        self.begin_adding_folder(arguments, context).map_err(|reason| self.refused_adding(arguments.get("node"), reason, context))
+    }
+
+    /// Does what [`Self::add_new_folder`] says.
+    fn begin_adding_folder(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let place = self.place_to_add_to(arguments.get("node"), context)?;
         let name = arguments.get("name");
         let items = name.map_or_else(|| Ok(first_folder()), |name| NewItem::folder(name).map(|item| vec![item])).map_err(|error| error.to_string())?;
@@ -219,6 +244,7 @@ impl SolutionExplorer {
     pub(crate) fn set_new_item_name(&mut self, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let access = FileAccess::now(context);
         let form = self.new_item.as_mut().ok_or_else(|| NO_DIALOG.to_owned())?;
+        form.place().check_folder(&access)?;
         form.place().check_access(&parse_items(name).unwrap_or_default(), &access)?;
         form.set_name(name.to_owned());
         context.notify();

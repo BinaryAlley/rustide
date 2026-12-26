@@ -611,7 +611,8 @@ operations must look and work the same.
     enabled can be read. An agent's Add is refused with the sentence of MCPOPTIONS-059, before what is wrong with the name.
   - **Refused at once** (decision, 2026-12-26). When a person's command to add an item or a reference (REFS-056) there is
     refused before an operation begins, such as for a name given twice, the status bar tells an agent "The item could not
-    be added." or "The references could not be changed." instead of the reason.
+    be added." or "The references could not be changed." instead of the reason. The same goes for New Folder, for removing
+    a reference and for the check box of a project in the dialog of REFS-001.
 - **FILEOP-216** (stage 1) — After a list of items that failed or was stopped, what was made is in the tree, but is
   neither opened nor selected. While the New Item dialog is open, adding by name through a command is refused
   (decision, 2026-12-19).

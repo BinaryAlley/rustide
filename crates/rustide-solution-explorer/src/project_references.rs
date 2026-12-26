@@ -25,10 +25,11 @@ use crate::{
     SolutionExplorer,
     file_operations::{FileOperationKind, OperationResult},
     item_creation::CreationEnd,
-    reference_change::{NOT_CHANGED, ReferenceChange, ReferenceWork, project_name},
+    reference_change::{NOT_CHANGED, ReferenceChange, ReferenceWork, project_name, projects_named_in},
     reference_facts::{add_projects, evaluated_references},
     reference_rows::OtherProject,
     solution_explorer::{no_selection, no_solution},
+    tree_paths::path_at_or_above,
 };
 
 /// The answer after which the project file is saved and then changed.
@@ -106,6 +107,25 @@ impl SolutionExplorer {
     /// Adds the references that `arguments` name, or opens the dialog when they name none (REFS-001, REFS-051). Returns the number of the operation that this
     /// started, if it did.
     pub(crate) fn add_project_reference(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        self.begin_adding_references(arguments, context).map_err(|reason| self.refused_change(arguments.get("node"), reason, context))
+    }
+
+    /// Returns `reason`, for which the references of the project of the node with the key `key`, or the selected one, were not changed, as the command's
+    /// reason: an agent that may not use that project, or another one that it names, reads another sentence (REFS-056).
+    fn refused_change(&self, key: Option<&str>, reason: String, context: &mut Context<'_, Self>) -> String {
+        let node = self.shown_tree().and_then(|shown| Some((shown, key.map_or_else(|| shown.selected(), |named| self.find_node(named).ok())?)));
+        let own = node.and_then(|(shown, node_id)| path_at_or_above(shown.solution_tree(), node_id));
+        self.refused_naming(own, reason, context)
+    }
+
+    /// Returns `reason`, which can name `own` and other projects of the solution, as the reason of the command that runs (REFS-056).
+    pub(crate) fn refused_naming(&self, own: Option<PathBuf>, reason: String, context: &mut Context<'_, Self>) -> String {
+        let others = projects_named_in(&reason, self.solution.read(context).session(), &FileAccess::now(context));
+        CommandDispatcher::reason_naming_files(context, reason, own.into_iter().chain(others).collect(), NOT_CHANGED)
+    }
+
+    /// Does what [`Self::add_project_reference`] says.
+    fn begin_adding_references(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let access = FileAccess::now(context);
         let FoundProject { project, loaded } = self.project_of(arguments.get("node"), context)?;
         // Whoever may not use the project is told nothing else about it.
@@ -150,6 +170,11 @@ impl SolutionExplorer {
 
     /// Removes the reference to a project that the node named by `arguments` stands for, or the selected one (REFS-020). Returns the number of the operation.
     pub(crate) fn remove(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        self.begin_removing(arguments, context).map_err(|reason| self.refused_change(arguments.get("node"), reason, context))
+    }
+
+    /// Does what [`Self::remove`] says.
+    fn begin_removing(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let shown = self.shown_tree().ok_or_else(no_solution)?;
         let node_id = match arguments.get("node") {
             Some(key) => self.find_node(key)?,

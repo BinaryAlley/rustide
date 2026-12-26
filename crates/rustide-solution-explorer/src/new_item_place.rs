@@ -110,6 +110,11 @@ impl NewItemPlace {
         self.check_paths(&[self.folder.join(self.first_file_name(1))], &[])
     }
 
+    /// Returns why `access` does not let anything be made here, if it does not, as far as the name of the folder tells.
+    pub(crate) fn check_folder(&self, access: &FileAccess) -> Result<(), String> {
+        access.check(&self.folder, None)
+    }
+
     /// Returns why `access` does not let `items` be made here, if it does not, as far as their names tell. Where links lead, only the disk knows.
     pub(crate) fn check_access(&self, items: &[NewItem], access: &FileAccess) -> Result<(), String> {
         items.iter().try_for_each(|item| access.check(&item.path_in(&self.folder), None))

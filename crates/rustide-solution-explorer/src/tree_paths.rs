@@ -1,6 +1,9 @@
 //! Finding the nodes of files and folders in a tree by their names and paths.
 
-use std::path::Path;
+use std::{
+    iter,
+    path::{Path, PathBuf},
+};
 
 use rustide_platform::is_same_path;
 use rustide_workspace::{NodeId, NodeKind, SolutionNode, SolutionTree};
@@ -59,6 +62,12 @@ fn file_below(tree: &SolutionTree, project: NodeId, project_folder: Option<&Path
     let names: Vec<String> = below.iter().map(|name| name.to_string_lossy().into_owned()).collect();
     let folder = folders_below(tree, project, &names)?.last().copied().unwrap_or(project);
     file_in(tree, folder, path)
+}
+
+/// Returns the path of the node `node_id` of `tree`, or of the next one above it that has one, such as the project file for a node that stands for its
+/// dependencies.
+pub(crate) fn path_at_or_above(tree: &SolutionTree, node_id: NodeId) -> Option<PathBuf> {
+    iter::successors(tree.node(node_id), |node| tree.node(node.parent()?)).find_map(SolutionNode::path).cloned()
 }
 
 /// Returns the files directly in `folder` of `tree`, with those shown under others.

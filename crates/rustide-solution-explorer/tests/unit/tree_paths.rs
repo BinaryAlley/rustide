@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use rustide_platform::is_same_path;
 use rustide_workspace::{NodeId, SolutionNode, SolutionTree, fixtures::SampleSolutionLoad};
 
-use super::{file_in, file_of_a_project, folders_below, names_in};
+use super::{file_in, file_of_a_project, folders_below, names_in, path_at_or_above};
 
 /// The files of the project `Sample.Library` in these tests.
 const FILES: [&str; 3] = ["Program.cs", "Models/Customer.cs", "Models/Old/Order.cs"];
@@ -100,4 +100,21 @@ fn file_of_a_project_when_the_path_is_spelled_another_way_should_find_it_as_the_
 
     // Assert
     assert_eq!(found, is_same_path(&path, &spelled).then(|| node(&tree, "Customer.cs")));
+}
+
+/// Covers FILEOP-217: a node without a path on the disk belongs to the next one above it that has one.
+#[test]
+fn path_at_or_above_when_the_node_has_no_path_should_return_that_of_the_next_one_above() {
+    // Arrange
+    let solution = SampleSolutionLoad::new();
+    let tree = solution.tree_with_files("Sample.Library", &FILES);
+
+    // Act
+    let of_file = path_at_or_above(&tree, node(&tree, "Customer.cs"));
+    let of_dependencies = path_at_or_above(&tree, node(&tree, "Dependencies"));
+
+    // Assert
+    let is_at = |found: Option<PathBuf>, expected: PathBuf| found.is_some_and(|path| is_same_path(&path, &expected));
+    assert!(is_at(of_file, solution.project_file("Sample.Library", "Models/Customer.cs")));
+    assert!(of_dependencies.is_some_and(|path| path.extension().is_some_and(|extension| extension == "csproj")));
 }

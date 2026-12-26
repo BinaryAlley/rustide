@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 use crate::{
     file_shell::{ADD_NEW_FOLDER, ADD_NEW_ITEM, CONFIRM_NEW_ITEM, SET_NEW_ITEM_NAME},
-    reference_shell::{ADD_PROJECT_REFERENCE, ReferenceShell, failed_message},
+    reference_shell::{ADD_PROJECT_REFERENCE, REMOVE, ReferenceShell, TOGGLE_REFERENCE, failed_message},
 };
 
 /// The name of the project outside of the agent's folders. No sentence of Rustide has this word in it.
@@ -152,5 +152,41 @@ fn status_bar_when_a_command_of_a_person_outside_is_refused_at_once_should_not_n
         } else {
             assert_eq!(told, status, "{case}");
         }
+    }
+}
+
+/// Covers FILEOP-217 and REFS-056 for the other commands that are refused at once: a folder that the project leaves out, a node that cannot be removed, and a
+/// project in the dialog for references that would close a circle. A person reads the name in the status bar, and an agent the sentence without names.
+#[test]
+fn status_bar_when_another_command_of_a_person_outside_is_refused_at_once_should_not_name_anything_to_an_agent() {
+    const NOT_CHANGED: &str = "The references could not be changed.";
+    for (command, instead) in [(ADD_NEW_FOLDER, NOT_ADDED), (REMOVE, NOT_CHANGED), (TOGGLE_REFERENCE, NOT_CHANGED)] {
+        // Arrange
+        let elsewhere = TempDir::new().expect("a temporary folder can be created");
+        let secret = elsewhere.path().join(SECRET).join(format!("{SECRET}.csproj"));
+        let projects = |files: &SampleSolutionFolder| {
+            let library = files.project_path(LIBRARY);
+            Ok(vec![(library.clone(), Vec::new()), (secret.clone(), vec![library])])
+        };
+        let shell = ReferenceShell::with_projects(projects).expect("the shell can be set up");
+        let path = secret.to_string_lossy().into_owned();
+        let node = format!("project|{path}");
+        let arguments = match command {
+            ADD_NEW_FOLDER => vec![("node", node.as_str()), ("name", "obj")],
+            REMOVE => vec![("node", node.as_str())],
+            _ => vec![("project", path.as_str())],
+        };
+        if command == TOGGLE_REFERENCE {
+            shell.open(LIBRARY);
+        }
+
+        // Act
+        let outcome = shell.run(command, &arguments);
+
+        // Assert
+        let status = shell.files.shell.context.read(|app| StateRegistry::read(app, STATUS_BAR)).unwrap_or_default().to_string();
+        let told = shell.state_for_an_agent(STATUS_BAR).to_string();
+        assert!(failed_message(&outcome).contains(SECRET) && status.contains(SECRET), "{command}: a person reads the name: {outcome:?} {status}");
+        assert!(told.contains(instead) && !told.contains(SECRET), "{command}: {told}");
     }
 }
