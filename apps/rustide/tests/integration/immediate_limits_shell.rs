@@ -116,10 +116,8 @@ pub(crate) fn run_as_a_person(shell: &DebugLimitsShell, id: &'static str, pairs:
 ///
 /// Returns what the command said in place of a number.
 pub(crate) fn begin_for(shell: &DebugLimitsShell, origin: CommandOrigin, text: &str) -> Result<u64, String> {
-    match shell.run_for(origin, &BOTH, EVALUATE, &[("text", text)]) {
-        CommandOutcome::Started { operation } => Ok(operation),
-        outcome => Err(format!("{EVALUATE}: {outcome:?}")),
-    }
+    let outcome = shell.run_for(origin, &BOTH, EVALUATE, &[("text", text)]);
+    if let CommandOutcome::Started { operation } = outcome { Ok(operation) } else { Err(format!("{EVALUATE}: {outcome:?}")) }
 }
 
 /// Runs `text` as an agent with both permissions, waits for the answers and returns the number of its first input.

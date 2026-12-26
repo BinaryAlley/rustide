@@ -24,8 +24,8 @@ use crate::{
 const COPIED_BEFORE: &str = "copied before";
 
 /// Returns the outcome of a command that a connected agent runs, as an error when it is no number of an input.
-fn number_in(outcome: Option<RunOutcome>) -> Result<u64, String> {
-    if let Some(RunOutcome::Started { operation }) = outcome { Ok(operation) } else { Err(format!("{EVALUATE}: {outcome:?}")) }
+fn number_in(outcome: Option<&RunOutcome>) -> Result<u64, String> {
+    if let Some(RunOutcome::Started { operation }) = outcome { Ok(*operation) } else { Err(format!("{EVALUATE}: {outcome:?}")) }
 }
 
 /// Covers IMMEDIATE-024 with DEBUGRUN-117, MCPOPTIONS-054 and MCPOPTIONS-059: the program is paused in a file that an agent may not use, and a person and an
@@ -84,7 +84,7 @@ fn evaluate_immediate_when_reading_is_switched_off_before_the_answer_should_give
         paused.shell.fake_adapter.hold_next_value(SENT, ANSWER_TO_AGENT);
 
         // Act
-        let number = number_in(run_over(&paused, &client, EVALUATE, &[("text", SENT)])).expect("the text is run");
+        let number = number_in(run_over(&paused, &client, EVALUATE, &[("text", SENT)]).as_ref()).expect("the text is run");
         let is_asked = paused.wait_until(|waiting| evaluated(&waiting.program) == [SENT]);
         let switched_off = paused.switch(page, setting, false);
         let has_come = paused.answer_late();
@@ -111,7 +111,7 @@ fn evaluate_immediate_when_something_is_switched_off_between_two_lines_should_no
         let text = format!("{SENT}\n{TYPED}");
 
         // Act
-        let number = number_in(run_over(&paused, &client, EVALUATE, &[("text", &text)])).expect("the text is run");
+        let number = number_in(run_over(&paused, &client, EVALUATE, &[("text", &text)]).as_ref()).expect("the text is run");
         let is_asked = paused.wait_until(|waiting| evaluated(&waiting.program) == [SENT]);
         let switched_off = paused.switch(page, setting, false);
         let has_come = paused.answer_late();
@@ -124,7 +124,7 @@ fn evaluate_immediate_when_something_is_switched_off_between_two_lines_should_no
         assert_eq!(lines_of(&all, number), [line(SENT, "input", true), line(ANSWER_TO_AGENT, "answer", true)], "{setting}");
         let of_second = lines_of(&all, number + 1);
         assert_eq!(of_second.first(), Some(&line(TYPED, "input", true)), "{setting}: {all:?}");
-        let is_told = |(text, kind, _): &(String, String, Option<bool>)| kind == "message" && !text.is_empty() && text.contains(name);
+        let is_told = |(sentence, kind, _): &(String, String, Option<bool>)| kind == "message" && !sentence.is_empty() && sentence.contains(name);
         assert!(of_second.len() == 2 && of_second.iter().skip(1).all(is_told), "{setting}: {of_second:?}");
     }
 }

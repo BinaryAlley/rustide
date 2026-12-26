@@ -131,8 +131,7 @@ fn evaluate_immediate_when_an_agent_lacks_a_permission_should_be_refused_before_
         }
         assert_eq!(left_alone(&paused), before, "{state}");
     }
-    let names: Vec<&str> = refusals.iter().map(|(missing, _)| *missing).collect();
-    assert_eq!(names.len(), 2, "the refusal depends on the text or the session: {refusals:?}");
+    assert_eq!(refusals.len(), 2, "the refusal depends on the text or the session: {refusals:?}");
     assert_eq!(newest_of_history(&paused.shell), Ok(Some(TYPED.to_owned())));
 }
 
