@@ -62,6 +62,21 @@ fn spawn_when_the_program_does_not_exist_should_return_start_failed() {
     assert!(matches!(&error, DebugAdapterError::StartFailed { reason } if reason.contains("no-such-folder-for-a-debugger")), "unexpected error: {error}");
 }
 
+/// Covers NEWPROJ-115: when the system does not say where Rustide's program is, the debugger is not looked for in the current folder.
+#[test]
+fn spawn_when_nobody_knows_where_the_debugger_is_should_say_why() {
+    // Arrange
+    let options = DebugAdapterLaunchOptions::new(adapter_path_from(None, None));
+
+    // Act
+    let result = options.spawn();
+
+    // Assert
+    let error = result.expect_err("nobody knows where the debugger is");
+    let says_why = |reason: &str| reason.contains("does not say where Rustide's program is");
+    assert!(matches!(&error, DebugAdapterError::StartFailed { reason } if says_why(reason)), "unexpected error: {error}");
+}
+
 #[test]
 fn spawn_when_the_program_exists_should_return_a_connection_with_its_process() {
     // Arrange

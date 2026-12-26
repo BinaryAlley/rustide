@@ -2,6 +2,8 @@
 
 use std::{
     env,
+    ffi::OsString,
+    fmt::Display,
     io::{BufRead, BufReader},
     path::{self, Path, PathBuf},
     process::{Command, Stdio},
@@ -45,17 +47,10 @@ impl HostLaunchOptions {
     }
 
     /// Returns the options for this process: `dotnet` from `RUSTIDE_DOTNET` or else the `PATH`, and the host assembly
-    /// from `RUSTIDE_HOST_PATH` or else `host/Rustide.Host.dll` next to the running program.
+    /// from `RUSTIDE_HOST_PATH` or else `host/Rustide.Host.dll` next to the running program. When the system does not say where that is, [`Self::spawn`] fails.
     pub fn from_environment() -> Self {
         let dotnet_path = env::var_os("RUSTIDE_DOTNET").map_or_else(|| PathBuf::from("dotnet"), PathBuf::from);
-        let host_assembly_path = env::var_os("RUSTIDE_HOST_PATH").map_or_else(
-            || {
-                let program_folder = env::current_exe().ok().and_then(|program| program.parent().map(Path::to_path_buf)).unwrap_or_default();
-                program_folder.join("host").join("Rustide.Host.dll")
-            },
-            PathBuf::from,
-        );
-        Self::new(from_every_folder(dotnet_path), path::absolute(&host_assembly_path).unwrap_or(host_assembly_path))
+        Self::new(from_every_folder(dotnet_path), host_assembly_from(env::var_os("RUSTIDE_HOST_PATH"), env::current_exe().ok()))
     }
 
     /// Returns the options that start the same program for one build, in a process of its own (BUILDBASE-021). Such a host takes one
@@ -93,11 +88,17 @@ impl HostLaunchOptions {
     ///
     /// # Errors
     ///
-    /// Returns [`WorkspaceError::HostStartFailed`] when the host cannot be started.
+    /// Returns [`WorkspaceError::HostStartFailed`] when the host cannot be started, also because nobody knows where it is.
     pub fn spawn(&self) -> Result<HostConnection, WorkspaceError> {
-        let (process, streams) = ProcessTree::spawn(&mut self.command()).map_err(|error| WorkspaceError::HostStartFailed {
-            reason: format!("{} {}: {error}", self.dotnet_path.display(), self.host_assembly_path.display()),
-        })?;
+        let start_failed = |reason: &dyn Display| WorkspaceError::HostStartFailed {
+            reason: format!("{} {}: {reason}", self.dotnet_path.display(), self.host_assembly_path.display()),
+        };
+        // Only `host_assembly_from` gives such a path, when it knows no folder.
+        if self.host_assembly_path.is_relative() && self.host_assembly_path.components().count() > 1 {
+            return Err(start_failed(&"the system does not say where Rustide's program is, beside which the language host lies"));
+        }
+        let mut command = self.command();
+        let (process, streams) = ProcessTree::spawn(&mut command).map_err(|error| start_failed(&error))?;
         let (Some(stdout), Some(stdin), Some(stderr)) = (streams.stdout, streams.stdin, streams.stderr) else {
             end_host(Some(&process));
             return Err(WorkspaceError::HostStartFailed { reason: "the host's standard streams are not available".to_owned() });
@@ -133,6 +134,16 @@ impl HostLaunchOptions {
         let assembly = path::absolute(&self.host_assembly_path).ok();
         assembly.as_deref().and_then(Path::parent).map_or_else(|| self.host_assembly_path.clone(), Path::to_path_buf)
     }
+}
+
+/// Returns the host's assembly: the file that `variable`, the value of `RUSTIDE_HOST_PATH`, names, or else `host/Rustide.Host.dll` in the folder of `program`,
+/// Rustide's own. The path is relative only when nobody knows that folder, and then nothing may be started from it (NEWPROJ-115).
+fn host_assembly_from(variable: Option<OsString>, program: Option<PathBuf>) -> PathBuf {
+    if let Some(named) = variable.map(PathBuf::from) {
+        return path::absolute(&named).unwrap_or(named);
+    }
+    let program_folder = program.and_then(|program| program.parent().map(Path::to_path_buf)).unwrap_or_default();
+    program_folder.join("host").join("Rustide.Host.dll")
 }
 
 /// Returns `program` so that it means the same from every folder. A name without a folder does already, because it is looked for in the `PATH`.
