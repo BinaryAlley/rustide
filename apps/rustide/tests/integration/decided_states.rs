@@ -21,6 +21,7 @@ const READABLE: &[&str] = &[
     "build.status",
     "call-stack.window",
     "comparison.active",
+    "comparison.files",
     "containers.details",
     "containers.window",
     "debug.breakpoint-settings",
