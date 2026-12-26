@@ -501,8 +501,8 @@ fn double_click_when_a_file_is_in_conflict_should_open_it() {
     assert_eq!(changes.git.shell.open_paths(), [work_path("clash.txt")]);
 }
 
-/// Covers GITCONFLICT-020, GITCONFLICT-021 and GITBASE-070: a file in conflict has its own context menu, whose rows of later stages are marked, and Stage
-/// stages the file as resolved.
+/// Covers GITCONFLICT-020, GITCONFLICT-021, GITBASE-070 and COMPARE-076: a file in conflict has its own context menu, whose row of a later stage is marked, and
+/// Stage stages the file as resolved.
 #[test]
 fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_stage() {
     // Arrange
@@ -515,13 +515,12 @@ fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_s
     let chosen = changes.choose_in_context_menu("Stage");
 
     // Assert
-    let later = |label: &str| format!("{label} (not implemented)");
     let expected = [
         "Open".to_owned(),
-        later("Merge..."),
-        later("Compare Current and Incoming"),
-        later("Compare Current (Local)"),
-        later("Compare Incoming (Remote)"),
+        "Merge... (not implemented)".to_owned(),
+        "Compare Current and Incoming".to_owned(),
+        "Compare Current (Local)".to_owned(),
+        "Compare Incoming (Remote)".to_owned(),
         "Keep Current (Local)".to_owned(),
         "Take Incoming (Remote)".to_owned(),
         "Stage".to_owned(),

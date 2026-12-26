@@ -222,8 +222,8 @@ fn stash_double_click_when_done_should_open_the_details_tool_window_with_its_fil
     assert_eq!(drawn, [true; 12], "all parts of the details are drawn, and the letter of each file is written");
 }
 
-/// Covers GITSTASH-026 and GITSTASH-030: the details links run Apply, Pop and Drop for the stash, and a double click on a file runs the placeholder command
-/// to compare it, which stays not implemented until L1.
+/// Covers GITSTASH-026, GITSTASH-030 and COMPARE-072: the details links run Apply, Pop and Drop for the stash, and a double click on a file runs the command
+/// that compares it with the version before.
 #[test]
 fn stash_details_links_when_clicked_should_run_the_commands_of_the_stash() {
     // Arrange
@@ -264,8 +264,8 @@ fn stash_details_links_when_clicked_should_run_the_commands_of_the_stash() {
     assert_eq!(applied, GitOperation::ApplyStash { stash: "stash-id".to_owned(), mode: StashApplyMode::AllUnstaged });
     assert_eq!(popped, GitOperation::PopStash { stash: "stash-id".to_owned(), mode: StashApplyMode::AllUnstaged });
     assert_eq!(drop_question.get("kind"), Some(&json!("git.drop-stash")));
-    assert!(!compare_implemented, "comparing a file with the commit it is based on is L1");
-    assert!(status.contains("not available"), "the double click reports that comparing is not implemented: {status}");
+    assert!(compare_implemented, "a file of a stash can be compared");
+    assert!(!status.contains("not available"), "the double click compares the file: {status}");
 }
 
 /// Covers GITSTASH-026: the link to the commit a stash is based on runs a command that stays a placeholder until stage 6.

@@ -1169,10 +1169,10 @@ fn double_click_on_a_branch_should_follow_the_setting_and_on_a_folder_collapse_i
     assert_eq!(folder.get("isExpanded"), Some(&json!(false)), "a folder collapses on a double click whatever the setting says: {folder}");
 }
 
-/// Covers GITHISTORY-050: a file in the details has a context menu whose rows name Open, View History, Compare with Previous and Blame, with the comparison
-/// and annotate rows of later stages marked not implemented.
+/// Covers GITHISTORY-050 and COMPARE-072: a file in the details has a context menu whose rows name Open, View History, Compare with Previous and Blame, with
+/// the annotate row of a later stage marked not implemented.
 #[test]
-fn details_file_context_menu_should_offer_open_history_and_the_later_stage_rows_as_not_implemented() {
+fn details_file_context_menu_should_offer_open_history_compare_and_the_later_stage_row_as_not_implemented() {
     // Arrange
     let repo = example_repository();
     let head = repo.git(["rev-parse", "HEAD"]).expect("the head");
@@ -1190,7 +1190,7 @@ fn details_file_context_menu_should_offer_open_history_and_the_later_stage_rows_
     assert_eq!(labels, ["Open", "View History", "Compare with Previous...", "Blame (Annotate)"], "{menu:?}");
     let by_command = |command: &str| menu.iter().find(|row| row.get("command") == Some(&json!(command))).cloned().unwrap_or_default();
     assert_eq!(by_command("git.view-file-history").get("isImplemented"), Some(&json!(true)), "{menu:?}");
-    assert_eq!(by_command("git.compare-with-previous").get("isImplemented"), Some(&json!(false)), "the comparison belongs to L1: {menu:?}");
+    assert_eq!(by_command("git.compare-with-previous").get("isImplemented"), Some(&json!(true)), "{menu:?}");
     assert_eq!(by_command("git.toggle-annotate").get("isImplemented"), Some(&json!(false)), "annotate belongs to L4: {menu:?}");
     let history_row = by_command("git.view-file-history");
     assert!(
