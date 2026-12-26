@@ -171,6 +171,30 @@ fn locals_when_a_frame_has_very_many_groups_should_ask_for_a_hundred_at_most() {
     }
 }
 
+/// Covers IMMEDIATE-013: after an expression was evaluated the variables are asked for again in the same pause, the open rows stay open, and what the
+/// expression changed counts as changed.
+#[test]
+fn locals_when_an_expression_was_evaluated_should_be_read_again() {
+    // Arrange
+    let locals = |depth: &str| vec![plain("depth", depth, "int"), with_members("cart", "Cart", 2, 1)];
+    let (shell, program) = VariablesShell::paused_with(locals("4")).expect("the program pauses");
+    shell.fake_adapter.set_variables(2, vec![plain("Count", "1", "int")]);
+    shell.toggle("cart");
+    let pause_count = shell.state("debug.session").get("pauseCount").cloned();
+    let asked_before = parts_asked(&program, 1).len();
+    shell.fake_adapter.set_values("depth = 9", &["9"]);
+    shell.fake_adapter.set_variables(1, locals("9"));
+
+    // Act
+    let evaluated = shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.evaluate("depth = 9".to_owned(), context)));
+    let is_read_again = shell.wait_until(|waiting| waiting.value_of("depth") == "9" && waiting.is_settled());
+
+    // Assert
+    assert!(evaluated.is_ok() && is_read_again, "{:?}", shell.rows(LOCALS));
+    assert_eq!(shell.names(LOCALS), ["depth", "cart", "Count"]);
+    assert_eq!((shell.state("debug.session").get("pauseCount").cloned(), parts_asked(&program, 1).len()), (pause_count, asked_before + 1));
+}
+
 /// Covers VARIABLES-006 and VARIABLES-063: only a value with another text than at the pause before has changed, also below an open row, and of two variables
 /// with one name each is compared with its own.
 #[test]

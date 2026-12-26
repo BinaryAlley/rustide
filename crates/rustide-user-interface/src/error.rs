@@ -26,6 +26,9 @@ pub enum DebugServiceError {
     /// The program is not paused, or the paused thread has no such call among those that the debugger listed.
     #[error("there is no such call: only a paused program has calls to choose from")]
     NoSuchFrame,
+    /// The program is paused, and the debugger has not listed the calls of its thread, so there is none to work in.
+    #[error("the debugger has not listed the calls of the paused program")]
+    CallsNotListed,
     /// The debugger knows no source file of the call, so there is nothing to show of it (DEBUGRUN-113).
     #[error("the debugger knows no source of this call")]
     FrameWithoutSource,

@@ -18,15 +18,15 @@ use rustide_debug_adapter::{
 use rustide_platform::{PathDestination, ProcessMeter, can_be_local_file};
 use rustide_workspace::{
     BreakpointBinding, BreakpointPart, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep,
-    DebugStepKind, HELD_OUTPUT_PATIENCE, LateEnvironment, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, RunDestination,
-    STANDSTILL_LOOK_INTERVAL, in_one_line,
+    DebugStepKind, ExpressionAnswer, HELD_OUTPUT_PATIENCE, LateEnvironment, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText,
+    PausedFrames, RunDestination, STANDSTILL_LOOK_INTERVAL, in_one_line,
 };
 use serde_json::{Map, Value, json};
 
 use crate::{
-    AgentPermissions, BreakpointService, ChosenFrame, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedModule,
-    DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, MarkNote, OutputService, READ_PROGRAM_OUTPUT, RunPlace, StateRegistry,
-    StatusMessage, frame_destinations::FrameDestinations, refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
+    AgentPermissions, BreakpointService, ChosenFrame, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedExpression,
+    DebuggedModule, DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, MarkNote, OutputService, READ_PROGRAM_OUTPUT, RunPlace,
+    StateRegistry, StatusMessage, frame_destinations::FrameDestinations, refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -91,6 +91,10 @@ impl Global for MainDebug {}
 ///   subscribers get [`DebuggedVariables::Cancelled`] and ask again for what they still need. A feature that needs nothing of what was asked any more, because
 ///   another call is the current one, says so with [`DebugService::cancel_variables`]; that ends the requests of every feature, so each asks anew for the call
 ///   that is current then (DEBUGRUN-027).
+/// - [`DebugService::evaluate`] has an expression of the user evaluated in the current call, one at a time. It runs code of the program, so whoever offers it
+///   to an agent asks for the permission to run programs as well as for that to read what a program holds. What comes of it is emitted once as a
+///   [`DebuggedExpression`], however it ends. As it can change any value, the subscribers of the variables get [`DebuggedVariables::Outdated`] after it and ask
+///   for theirs again (IMMEDIATE-013). A Continue and a step do not wait behind it: they end it.
 /// - A feature by which the user chooses the exceptions to pause at tells them with [`DebugService::set_exception_breaks`], when it is registered and on every
 ///   change. The service keeps them, for a session that goes on and for every later one. Without such a feature a program pauses only at exceptions that
 ///   nothing handles (DEBUGRUN-063, DEBUGRUN-065).
@@ -115,6 +119,8 @@ pub struct DebugService {
     last_end: Option<Value>,
     /// The start whose session or debugger ended last, with how far it had come.
     last_outcome: Option<(u64, DebugProgress)>,
+    /// How many expressions were evaluated, which numbers them.
+    expression_count: u64,
     /// Tells how much processor time the debugged program has used (DEBUGRUN-130).
     processor_clock: ProcessorClock,
     /// Ends the debugger when Rustide ends.
@@ -161,6 +167,8 @@ struct DebugRun {
 
 impl EventEmitter<ChosenFrame> for DebugService {}
 
+impl EventEmitter<DebuggedExpression> for DebugService {}
+
 impl EventEmitter<DebuggedModule> for DebugService {}
 
 impl EventEmitter<DebuggedProgramEvent> for DebugService {}
@@ -187,6 +195,7 @@ impl DebugService {
                 exception_breaks: None,
                 last_end: None,
                 last_outcome: None,
+                expression_count: 0,
                 processor_clock: Arc::new(processor_time_of),
                 _quit: quit,
             }
@@ -324,6 +333,35 @@ impl DebugService {
         if let Some(run) = &mut self.run {
             run.session.cancel_variables();
         }
+    }
+
+    /// Has `expression` evaluated in the current call of the paused program, which can run code of the program (IMMEDIATE-003), and returns the number of the
+    /// evaluation, which no other one gets. What comes of it is emitted as a [`DebuggedExpression`] with that number.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, what [`DebugSession::evaluate`] returns when the program is not paused or works on an
+    /// expression, and [`DebugServiceError::CallsNotListed`] when there is no current call. The debugger is asked nothing then.
+    pub fn evaluate(&mut self, expression: String, context: &mut Context<'_, Self>) -> Result<u64, DebugServiceError> {
+        let session = self.session().ok_or(DebugServiceError::NoSession)?;
+        if !matches!(session.state(), DebugSessionState::Paused { .. }) {
+            return Err(DebugSessionError::NotPaused { state: session.state().clone() }.into());
+        }
+        let frame_id = self.current_frame().map(|frame| frame.id).ok_or(DebugServiceError::CallsNotListed)?;
+        let number = self.expression_count.saturating_add(1);
+        self.command(|asked| asked.evaluate(number, expression, frame_id), context)?;
+        self.expression_count = number;
+        Ok(number)
+    }
+
+    /// Gives up the evaluation that [`Self::evaluate`] began, and returns whether there was one: nothing is emitted of what comes of it. What it has changed
+    /// stays, so the values of the program are asked for again.
+    pub fn cancel_evaluation(&mut self, context: &mut Context<'_, Self>) -> bool {
+        let has_given_up = self.run.as_mut().is_some_and(|run| run.session.cancel_expression());
+        if has_given_up {
+            context.emit(DebuggedVariables::Outdated);
+        }
+        has_given_up
     }
 
     /// Returns the name of the project whose program is debugged; `None` without a session.
@@ -842,6 +880,13 @@ impl DebugService {
             DebugSessionEvent::ScopesListed { frame_id, scopes } => context.emit(DebuggedVariables::Scopes { frame_id, scopes }),
             DebugSessionEvent::VariablesListed { set, first, variables } => context.emit(DebuggedVariables::Members { set, first, variables }),
             DebugSessionEvent::VariablesCancelled => context.emit(DebuggedVariables::Cancelled),
+            DebugSessionEvent::ExpressionEvaluated { number, answer } => {
+                let is_still_paused = !matches!(answer, ExpressionAnswer::RanOn | ExpressionAnswer::SessionEnded);
+                context.emit(DebuggedExpression { number, answer });
+                if is_still_paused {
+                    context.emit(DebuggedVariables::Outdated);
+                }
+            }
         }
         false
     }

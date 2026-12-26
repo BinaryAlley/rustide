@@ -27,4 +27,7 @@ pub enum DebuggedVariables {
     /// What was asked was cancelled for a Continue or a step that the debugger then refused, so no answer comes although the program is still in the same
     /// pause. Whoever still wants one asks again (DEBUGRUN-027).
     Cancelled,
+    /// An expression was evaluated, which can have changed any value of the program. The program is still in the same pause, so whoever shows values asks for
+    /// them again (IMMEDIATE-013).
+    Outdated,
 }

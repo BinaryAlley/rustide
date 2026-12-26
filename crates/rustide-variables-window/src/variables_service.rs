@@ -590,6 +590,21 @@ impl VariablesService {
         self.rebuild(context);
     }
 
+    /// Asks for the variables of the frame again, because an expression can have changed them (IMMEDIATE-013). The rows stay as they are, dimmed, until the new
+    /// ones are there, and the open ones stay open (VARIABLES-062). What counts as changed is still what differs from the pause before (VARIABLES-063).
+    fn read_again(&mut self, context: &mut Context<'_, Self>) {
+        if self.shown.has_answer() {
+            self.leave_frame();
+        } else {
+            self.shown.forget_asked();
+        }
+        self.close_value();
+        self.wished = None;
+        self.forget_asked(context);
+        self.ask_for_frame(context);
+        self.rebuild(context);
+    }
+
     /// Takes what the debugger answered, unless it is for what is not shown any more (AGENTS.md rule 25).
     fn take_answer(&mut self, answer: DebuggedVariables, context: &mut Context<'_, Self>) {
         if !self.is_paused {
@@ -612,6 +627,7 @@ impl VariablesService {
                 }
             }
             DebuggedVariables::Cancelled => self.ask_again(context),
+            DebuggedVariables::Outdated => self.read_again(context),
         }
     }
 

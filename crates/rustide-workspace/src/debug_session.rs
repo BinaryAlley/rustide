@@ -15,8 +15,8 @@ use rustide_debug_adapter::{
 
 use crate::{
     BreakpointBinding, BreakpointId, BreakpointSettings, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep,
-    DebugStepKind, EVALUATED_MEMBER_LIMIT, ExpressionAnswer, LateEnvironment, LineBreakpoint, PausedFrames, PendingDebugAnswer, RunDestination, SessionBreakpoint,
-    UnhandledException,
+    DebugStepKind, EVALUATED_MEMBER_LIMIT, ExpressionAnswer, LateEnvironment, LineBreakpoint, PausedFrames, PendingDebugAnswer, RunDestination,
+    SessionBreakpoint, UnhandledException,
     breakpoint_decision::{BreakpointDecision, DecisionNeed, ProgressByBreakpoint, StopPlace},
     debugger_words::in_one_line,
     file_breakpoints::{FileBreakpoints, binding_of},
