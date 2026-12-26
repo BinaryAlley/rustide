@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use rustide_editor::{DisplayMap, DisplayRow, EditorModel, ZoomLevel, to_count, to_float};
+use rustide_editor::{DisplayMap, DisplayRow, EditorModel, RowArrangement, ZoomLevel, to_count, to_float};
 use rustide_text::{ByteOffset, TextSnapshot};
 use rustide_theme::ThemeMetrics;
 
@@ -117,8 +117,9 @@ impl EditorView {
         if !self.model().is_some_and(|model| self.own_view(model).has_hints_near()) {
             return rows;
         }
-        if self.model().is_some_and(|model| model.outlining().display_map().compared_rows().is_some()) {
-            // The rows that only the other text has take their part of the page (COMPARE-033).
+        let compared = self.model().and_then(|model| model.outlining().display_map().compared_rows());
+        if compared.is_some_and(|known| known.arrangement() != RowArrangement::Joined) {
+            // The rows that only the other text has take their part of the page (COMPARE-033). With both in one editor the caret goes through all rows.
             return self.rows_below_top().max(1);
         }
         let top = self.row_at_top().get();

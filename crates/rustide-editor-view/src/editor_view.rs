@@ -1292,6 +1292,11 @@ impl EditorView {
             return self.change_document(context, |view, document_context| view.run_editor_action(action, arguments, document_context));
         }
         let page = self.rows_beside_sticky_lines(action, self.rows_of_caret_page());
+        if let EditorAction::Caret(caret) = action
+            && self.move_in_joined_rows(caret, page, context)
+        {
+            return Ok(());
+        }
         let first_row = self.first_whole_uncovered_row().get();
         let anchor = self.outlining_anchor(action, arguments);
         let line_comment = self.line_comment;

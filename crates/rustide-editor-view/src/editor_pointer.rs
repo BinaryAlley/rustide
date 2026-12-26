@@ -226,6 +226,9 @@ impl EditorView {
 
     /// Extends the selection to the text at `position`.
     fn extend_to(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.extend_into_other_text(position, context) {
+            return Ok(());
+        }
         let (Some(offset), Some(anchor)) = (self.offset_at(position), self.model().map(|model| model.selection().anchor)) else { return Ok(()) };
         self.set_selection(Selection::new(anchor, offset), context)
     }

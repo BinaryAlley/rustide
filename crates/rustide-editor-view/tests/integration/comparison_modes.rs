@@ -251,11 +251,11 @@ fn pointer_down_when_a_removed_line_is_pressed_should_put_the_caret_there() {
     assert!(window.debug_bounds("comparison-removed-row-3").is_none(), "an equal line is drawn once");
 }
 
-/// Selects the lines from the second to the fifth one of the text at the right in the inline mode, which has "two old" and "gone" of the other one between.
+/// Selects the first seven rows in the inline mode, which are four lines of the text at the right and three removed ones.
 fn select_across(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) {
     set_mode(fixture, "inline");
     put_caret(fixture, comparison, ComparedSide::Right, 0);
-    for _ in 0..4 {
+    for _ in 0..7 {
         assert_eq!(fixture.run("editor.select-down", &[]), CommandOutcome::Completed);
     }
 }
@@ -312,6 +312,120 @@ fn move_down_when_the_caret_leaves_the_removed_lines_should_go_on_at_the_right()
     // Assert
     assert_eq!((in_removed, outcome), ((ComparedSide::Left, 4), CommandOutcome::Completed));
     assert_eq!(place(&fixture, &comparison), (ComparedSide::Right, 4), "\"four\" is an equal line");
+}
+
+/// Covers COMPARE-053: Up and Down stop at every row that is seen, removed ones too.
+#[test]
+fn caret_down_when_both_texts_are_in_one_editor_should_go_through_every_row() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare_three(&fixture).expect("the comparison opens");
+    set_mode(&fixture, "inline");
+    put_caret(&fixture, &comparison, ComparedSide::Right, 0);
+    let steps = |command: &'static str| {
+        [(); 9].map(|()| {
+            assert_eq!(fixture.run(command, &[]), CommandOutcome::Completed);
+            place(&fixture, &comparison)
+        })
+    };
+
+    // Act
+    let down = steps("editor.caret-down");
+    let up = steps("editor.caret-up");
+
+    // Assert
+    let (left, right) = (ComparedSide::Left, ComparedSide::Right);
+    let rows = [(right, 1), (left, 2), (right, 2), (right, 3), (left, 4), (right, 4), (left, 6), (right, 5), (right, 6), (right, 7)];
+    assert_eq!(Some(down.as_slice()), rows.get(1..));
+    let mut back = up;
+    back.reverse();
+    assert_eq!(Some(back.as_slice()), rows.get(..9));
+}
+
+/// Covers COMPARE-053: a page has removed rows in it too, and the last row is the end.
+#[test]
+fn caret_page_down_when_removed_lines_are_on_the_way_should_count_them() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare(&fixture, &format!("a\n{}b", "gone\n".repeat(200)), "a\nb").expect("the comparison opens").1;
+    set_mode(&fixture, "inline");
+    put_caret(&fixture, &comparison, ComparedSide::Right, 0);
+
+    // Act
+    let places = ["editor.caret-page-down", "editor.caret-page-down", "editor.caret-page-up", "editor.caret-page-up"].map(|command| {
+        assert_eq!(fixture.run(command, &[]), CommandOutcome::Completed);
+        place(&fixture, &comparison)
+    });
+
+    // Assert
+    let [(first_side, first), (second_side, second), third, last] = places;
+    assert_eq!((first_side, second_side), (ComparedSide::Left, ComparedSide::Left));
+    assert_eq!(second - first, first - 1, "both pages are equally long");
+    assert_eq!((third, last), ((ComparedSide::Left, first), (ComparedSide::Right, 1)));
+}
+
+/// Covers COMPARE-053: the column stays on the way through a shorter removed line.
+#[test]
+fn caret_down_when_a_removed_line_is_shorter_should_keep_the_column() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare(&fixture, "abcdef\ngo\nabcdef", "abcdef\nabcdef").expect("the comparison opens").1;
+    set_mode(&fixture, "inline");
+    put_caret(&fixture, &comparison, ComparedSide::Right, 0);
+    assert_eq!(fixture.run("editor.caret-line-end", &[]), CommandOutcome::Completed);
+
+    // Act
+    let columns = [(); 2].map(|()| {
+        assert_eq!(fixture.run("editor.caret-down", &[]), CommandOutcome::Completed);
+        fixture.context.read(|app| {
+            let shown = comparison.read(app);
+            let model = shown.editor(shown.keyboard_side()).read(app).model()?;
+            Some(model.snapshot().position_of(model.selection().head).offset_in_line.get())
+        })
+    });
+
+    // Assert
+    assert_eq!(columns, [Some(2), Some(6)]);
+}
+
+/// Covers COMPARE-053: dragging takes in the rows between its ends, whichever text these are in and whichever way it goes.
+#[test]
+fn pointer_moved_when_the_drag_crosses_both_texts_should_select_what_lies_between() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare_three(&fixture).expect("the comparison opens");
+    let mut window = open_main_window(&mut fixture, &comparison).expect("the window opens");
+    set_mode(&fixture, "inline");
+    window.run_until_parked();
+    let removed = [2, 4].map(|line| {
+        let name: &'static str = if line == 2 { "comparison-removed-row-2" } else { "comparison-removed-row-4" };
+        window.debug_bounds(name).expect("the removed row is drawn")
+    });
+    let [two_old, gone] = removed;
+    // The end of the text is left of this place in every line.
+    let right_of_text = two_old.left() + two_old.size.width * 0.75;
+    let middle_of = |row: gpui::Bounds<gpui::Pixels>| gpui::point(right_of_text, row.top() + row.size.height / 2.0);
+    let one = gpui::point(right_of_text, two_old.top() - two_old.size.height / 2.0);
+    let four = gpui::point(right_of_text, gone.bottom() + gone.size.height / 2.0);
+    let cases = [
+        ("down out of removed lines", middle_of(two_old), four, "\ntwo new\nthree\ngone\nfour"),
+        ("up out of removed lines", middle_of(gone), one, "\ntwo old\ntwo new\nthree\ngone"),
+        ("down into removed lines", one, middle_of(gone), "\ntwo old\ntwo new\nthree\ngone"),
+        ("up into removed lines", four, middle_of(two_old), "\ntwo new\nthree\ngone\nfour"),
+    ];
+
+    for (case, from, to, expected) in cases {
+        // Act
+        window.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+        window.simulate_mouse_move(to, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        window.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!(fixture.run("edit.copy", &[]), CommandOutcome::Completed);
+        let copied = fixture.context.read(App::read_from_clipboard).and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some(expected), "case: {case}");
+    }
 }
 
 /// Covers COMPARE-091 and COMPARE-093: the setting is there with its default, and the open comparison takes a change.

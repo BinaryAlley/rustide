@@ -157,7 +157,7 @@ impl ComparedRows {
     }
 
     /// Returns the lines in the row `place`, or `None` past the last one.
-    fn row(&self, place: usize) -> Option<ComparedRow> {
+    pub(crate) fn row(&self, place: usize) -> Option<ComparedRow> {
         match self.arrangement {
             RowArrangement::Beside => self.comparison.row(place),
             RowArrangement::Joined => self.comparison.joined_row(place),

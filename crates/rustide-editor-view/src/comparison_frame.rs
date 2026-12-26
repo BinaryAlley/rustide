@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui::{Bounds, PathBuilder, Pixels, Point, Window, fill, point, px, quad, size};
-use rustide_editor::{EditorModel, RowArrangement, visual_column};
+use rustide_editor::{ComparedRows, DisplayMap, EditorModel, RowArrangement, visual_column};
 use rustide_text::{ByteOffset, ComparedSide, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors, ThemeMetrics};
 use rustide_user_interface::to_color;
@@ -95,7 +95,8 @@ impl ComparisonFrame {
             };
             let bottom = row.top + geometry.line_height;
             // Room for a hint within a difference belongs to it (COMPARE-031).
-            let top = line_above.filter(|(above, _)| above.saturating_add(1) == place).map_or(row.top, |(_, bottom_above)| bottom_above);
+            let own_above = line_above.filter(|(above, _)| above.saturating_add(1) == place).map(|(_, bottom_above)| bottom_above);
+            let top = own_above.unwrap_or_else(|| row.top - room_below_removed_lines(display, compared, line, geometry));
             let words = found.add_words(model, line, row.top, (geometry, viewport), &comparison.changed_words(side, line));
             let is_changed = |number: Option<usize>| number.is_some_and(|number| comparison.is_changed(side, LineIndex::new(number)));
             found.lines.push(DifferingLine {
@@ -301,6 +302,17 @@ impl SideColors {
             },
         }
     }
+}
+
+/// Returns how high the hint above `line` is, an added line, when removed lines are right above it in the same editor, so that the hint stands within the difference
+/// (COMPARE-053).
+fn room_below_removed_lines(display: &DisplayMap, compared: &ComparedRows, line: LineIndex, geometry: &EditorGeometry) -> f32 {
+    if compared.arrangement() != RowArrangement::Joined || compared.side() == ComparedSide::Left || !display.has_hint(display.row_of_line(line)) {
+        return 0.0;
+    }
+    let comparison = compared.comparison();
+    let above = comparison.joined_row_of(ComparedSide::Right, line).and_then(|row| comparison.joined_row(row.checked_sub(1)?));
+    if above.is_some_and(|found| found.right.is_none()) { geometry.hint_height_in_rows() * geometry.line_height } else { 0.0 }
 }
 
 /// Returns of `frame`, that of the left text of `model`, only what belongs to its removed lines, for the editor of both texts, which has the rest itself

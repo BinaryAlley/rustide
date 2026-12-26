@@ -15,7 +15,7 @@ use rustide_workspace::TextFile;
 
 use crate::{
     EditorView, change_tracking::ScrollBarLayout, comparison_marks::ComparisonMarks, editor_view::TextSource, embedded_editor::Embedding,
-    joined_selection::MixedSelection,
+    joined_selection::{LeavingCaret, MixedSelection},
 };
 
 /// Which side of a comparison has the keyboard, shared by the comparison and its two editors.
@@ -35,12 +35,14 @@ pub(crate) struct ComparedRole {
     other: Option<WeakEntity<EditorView>>,
     /// The selection that has lines of both texts, while they are in one editor and there is one.
     mixed: Option<MixedSelection>,
+    /// Where the caret goes in the other text, while they are in one editor and the comparison has not brought it there.
+    pub(crate) leaving: Option<LeavingCaret>,
 }
 
 impl ComparedRole {
     /// Returns the role of the editor on `side`.
     pub(crate) fn new(side: ComparedSide, keyboard: KeyboardSide) -> Self {
-        Self { side, keyboard, last_carets: None, marks: ComparisonMarks::default(), other: None, mixed: None }
+        Self { side, keyboard, last_carets: None, marks: ComparisonMarks::default(), other: None, mixed: None, leaving: None }
     }
 }
 

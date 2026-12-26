@@ -64,6 +64,20 @@ fn carets_of_pane(model: &EditorModel, carets: &PaneCarets) -> Vec<(usize, usize
 }
 
 #[test]
+fn set_selection_with_goal_when_the_line_is_shorter_should_keep_the_column_for_the_next_one() {
+    // Arrange
+    let mut model = model("ab\nabcdef");
+
+    // Act
+    model.set_selection_with_goal(caret(2), 5);
+
+    // Assert
+    assert_eq!((model.selection(), model.goal_column()), (caret(2), 5));
+    model.move_caret(Movement::Down, SelectionMode::Move);
+    assert_eq!(model.selection(), caret(8));
+}
+
+#[test]
 fn insert_text_when_typing_a_run_should_undo_as_one_step_and_restore_the_selection() {
     // Arrange
     let mut editor = model("ab");

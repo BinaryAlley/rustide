@@ -245,7 +245,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-053** (CMP-3) — **Inline**: one editor with both texts (published). In a difference the removed lines come
   first, then the added ones; there are no filler rows. Line numbers are those of the right text, and removed lines have
   none. Removed lines can be selected and copied, but not edited (decision). A selection that touches both kinds copies
-  what is seen, and typing over it is refused (decision). Find searches both.
+  what is seen, and typing over it is refused (decision). Up, Down, Page Up and Page Down, with Shift too, go through
+  every row that is seen as in one text, and keep their column. Dragging, up or down, takes in what lies between its two
+  ends. What differs is filled without a gap, also where a hint stands between removed and added lines. Find goes through
+  both texts from the top to the bottom; an equal line counts once, as one of the right text (decisions; CMP-3c).
 - **COMPARE-054** (CMP-3) — **Left only and right only**: one text with its own marks, line numbers and signs, without
   filler rows (observed for the right one). What only the other text has is not shown at its place; the counts still
   tell it (observed). F8 stops there too, at the line that follows (decision).

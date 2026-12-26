@@ -2,8 +2,8 @@
 
 use std::sync::atomic::AtomicBool;
 
-use rustide_editor::{ComparedRows, EditorModel, EditorSettings, ZoomLevel};
-use rustide_text::{ComparedSide, LineEnding, TextComparison, WhiteSpaceAtEnds};
+use rustide_editor::{ComparedRows, DeclaredName, EditorModel, EditorSettings, ReferenceHints, RowArrangement, ZoomLevel};
+use rustide_text::{ByteOffset, ComparedSide, LineEnding, TextComparison, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 
 use crate::{
@@ -79,6 +79,29 @@ fn build_when_a_word_was_changed_should_mark_it_over_the_height_of_its_row_on_bo
         assert_eq!((word.top, word.height), (row, row));
         assert_eq!(word.width, width * 8.0);
     }
+}
+
+/// Covers COMPARE-053: the room for a hint between removed and added lines is filled like the added line below it.
+#[test]
+fn build_when_a_hint_stands_between_removed_and_added_lines_should_leave_no_gap() {
+    // Arrange
+    let [left, mut right] = ["a\nold\nb", "a\nnew\nb"].map(|text| EditorModel::new(text, LineEnding::LineFeed, EditorSettings::default()));
+    let comparison = TextComparison::try_new(&left.snapshot(), &right.snapshot(), WhiteSpaceAtEnds::Counted, &AtomicBool::new(false));
+    let rows = ComparedRows::new(comparison.expect("nobody stops the comparison"), ComparedSide::Right).with_arrangement(RowArrangement::Joined);
+    right.set_compared_rows(Some(rows));
+    let declared = DeclaredName { start: ByteOffset::new(2), name: ByteOffset::new(2)..ByteOffset::new(5) };
+    right.set_reference_hints(ReferenceHints::new(vec![declared], &right.snapshot()));
+    right.show_reference_hints();
+    let geometry = geometry(&right);
+
+    // Act
+    let frame = ComparisonFrame::build(&right, &EditorFrame::build(&right, &geometry, VIEWPORT), &geometry, VIEWPORT).expect("the text is compared");
+
+    // Assert
+    let [added] = frame.lines.as_slice() else { panic!("one line was added: {:?}", frame.lines) };
+    assert!(added.row_top > 2.0 * geometry.line_height, "the hint has room above the line: {added:?}");
+    assert!((added.top - 2.0 * geometry.line_height).abs() < 0.01, "the fill begins below the removed line: {added:?}");
+    assert!((added.top + added.height - added.row_top - geometry.line_height).abs() < 0.01, "and ends with the row: {added:?}");
 }
 
 /// Covers COMPARE-111.

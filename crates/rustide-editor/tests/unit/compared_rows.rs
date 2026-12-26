@@ -2,7 +2,7 @@
 
 use std::sync::atomic::AtomicBool;
 
-use rustide_text::{ByteOffset, ComparedSide, LineEnding, TextComparison, TextEdit, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
+use rustide_text::{ByteOffset, ComparedSide, LineEnding, LineIndex, TextComparison, TextEdit, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
 
 use crate::{ComparedRows, DisplayRow, EditorModel, EditorSettings, RowArrangement, RowGap};
 
@@ -94,6 +94,22 @@ fn place_of_when_the_rows_are_joined_should_leave_room_for_the_removed_lines_abo
 }
 
 /// Covers COMPARE-054.
+#[test]
+fn compared_lines_at_when_the_rows_are_joined_should_return_the_lines_of_either_text() {
+    // Arrange
+    let mut right = compared_model("a\nold\nb", "a\nnew\nb");
+    let rows = right.outlining().display_map().compared_rows().cloned().map(|rows| rows.with_arrangement(RowArrangement::Joined));
+    right.set_compared_rows(rows);
+
+    // Act
+    let found = [0.5, 1.5, 2.5, 3.5, 99.0].map(|offset| right.outlining().display_map().compared_lines_at(offset, 0.0));
+
+    // Assert
+    let lines = found.map(|row| row.map(|row| (row.left.map(LineIndex::get), row.right.map(LineIndex::get))));
+    let last = Some((Some(2), Some(2)));
+    assert_eq!(lines, [Some((Some(0), Some(0))), Some((Some(1), None)), Some((None, Some(1))), last, last], "below the last row are its lines");
+}
+
 #[test]
 fn place_of_when_a_text_is_alone_should_leave_no_room() {
     // Arrange

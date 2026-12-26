@@ -3,11 +3,16 @@
 
 use std::ops::Range;
 
-use gpui::Context;
-use rustide_editor::Selection;
-use rustide_text::{ByteOffset, ComparedSide, LineIndex, TextComparison, TextPosition};
+use gpui::{Context, Pixels, Point};
+use rustide_editor::{RowArrangement, Selection, SelectionMode, offset_at_visual_column};
+use rustide_text::{ByteOffset, ComparedRow, ComparedSide, LineIndex, TextComparison, TextPosition};
 
-use crate::{ComparisonDocument, comparison_modes::ComparisonMode};
+use crate::{
+    ComparisonDocument, EditorView,
+    comparison_modes::ComparisonMode,
+    editor_commands::{CaretAction, CaretTarget},
+    editor_navigation::NavigationReport,
+};
 
 /// An end of the selection: a place in the text on a side.
 type SelectionEnd = (ComparedSide, ByteOffset);
@@ -76,10 +81,105 @@ impl MixedSelection {
     }
 }
 
+/// A caret that goes from the text of one editor into the other one, while both texts are in one editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LeavingCaret {
+    /// Whether the selection goes along.
+    mode: SelectionMode,
+    /// Where it goes in the other text.
+    head: ByteOffset,
+    /// The visual column that it keeps.
+    goal: usize,
+}
+
+impl EditorView {
+    /// Moves the caret as `action` says when it goes up or down through the rows of both texts in one editor and there comes to another line than in this text
+    /// alone (COMPARE-053). A page is `page` rows. Returns whether it did.
+    pub(crate) fn move_in_joined_rows(&mut self, action: CaretAction, page: usize, context: &mut Context<'_, Self>) -> bool {
+        let mode = if matches!(action, CaretAction::Move(_)) { SelectionMode::Move } else { SelectionMode::Extend };
+        let (CaretAction::Move(target) | CaretAction::Select(target)) = action else { return false };
+        let page = isize::try_from(page).unwrap_or(isize::MAX);
+        let distances = [(CaretTarget::Up, -1), (CaretTarget::Down, 1), (CaretTarget::PageUp, -page), (CaretTarget::PageDown, page)];
+        let distance = distances.into_iter().find(|(known, _)| *known == target).map(|(_, distance)| distance);
+        let Some((side, line, goal)) = distance.and_then(|rows| self.joined_target(rows)) else { return false };
+        self.go_in_joined_rows(mode, (side, line, goal), Some(goal), context);
+        true
+    }
+
+    /// Extends the selection to the text at `position` when both texts are in one editor and a line of the other one is there. Returns whether it did.
+    pub(crate) fn extend_into_other_text(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) -> bool {
+        let Some((side, line, column)) = self.other_text_at(position) else { return false };
+        self.go_in_joined_rows(SelectionMode::Extend, (side, line, column), None, context);
+        true
+    }
+
+    /// Returns the line that is `distance` rows below the caret, with its side and the column that the caret keeps, unless the caret gets there in this text
+    /// alone too.
+    fn joined_target(&self, distance: isize) -> Option<(ComparedSide, LineIndex, usize)> {
+        let model = self.model().filter(|model| model.selections().is_single())?;
+        let rows = model.outlining().display_map().compared_rows().filter(|rows| rows.arrangement() == RowArrangement::Joined)?;
+        let (comparison, side, line) = (rows.comparison(), rows.side(), model.caret_line());
+        let last_row = comparison.joined_row_count().saturating_sub(1);
+        let row = comparison.joined_row_of(side, line)?.saturating_add_signed(distance).min(last_row);
+        let shown = shown_line(comparison, row)?;
+        let alone = LineIndex::new(line.get().saturating_add_signed(distance)).min(comparison.text(side).last_line());
+        (shown != (side, alone)).then(|| (shown.0, shown.1, model.goal_column()))
+    }
+
+    /// Returns the line of the other text at `position`, with its side and the visual column there, when both texts are in one editor and it has one.
+    fn other_text_at(&self, position: Point<Pixels>) -> Option<(ComparedSide, LineIndex, usize)> {
+        let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
+        let display = model.outlining().display_map();
+        let own_side = display.compared_rows().filter(|rows| rows.arrangement() == RowArrangement::Joined)?.side();
+        let top = f32::from(position.y - bounds.origin.y).max(0.0) / geometry.line_height + self.scroll_top;
+        let found = display.compared_lines_at(top, geometry.hint_height_in_rows())?;
+        let (side, line) = in_joined_row(found)?;
+        (side != own_side).then(|| (side, line, geometry.column_at(f32::from(position.x - bounds.origin.x), self.scroll_left)))
+    }
+
+    /// Moves the caret, or with `mode` the end of the selection, to a visual column of a line of one of both texts, and keeps the column `goal` when it has
+    /// one. The comparison brings a caret that leaves this text to the other one.
+    fn go_in_joined_rows(
+        &mut self,
+        mode: SelectionMode,
+        (side, line, column): (ComparedSide, LineIndex, usize),
+        goal: Option<usize>,
+        context: &mut Context<'_, Self>,
+    ) {
+        let Some(model) = self.model() else { return };
+        let Some(rows) = model.outlining().display_map().compared_rows() else { return };
+        let is_own = rows.side() == side;
+        let (version, anchor) = (model.version(), model.selection().anchor);
+        let head = offset_at_visual_column(rows.comparison().text(side), line, column, model.settings().column_layout());
+        let goal = goal.unwrap_or(column);
+        if is_own {
+            let selection = match mode {
+                SelectionMode::Move => Selection::caret(head),
+                SelectionMode::Extend => Selection::new(anchor, head),
+            };
+            if let Ok(changed) = self.model_mut() {
+                changed.set_selection_with_goal(selection, goal);
+            }
+            self.follow_action(version, NavigationReport::MovementsAndEdits, None, context);
+            return;
+        }
+        if let Some(role) = self.embedding.compared_role_mut() {
+            role.leaving = Some(LeavingCaret { mode, head, goal });
+        }
+        context.notify();
+    }
+
+    /// Takes the caret that goes from this text into the other one, if one does.
+    fn take_leaving_caret(&mut self) -> Option<LeavingCaret> {
+        self.embedding.compared_role_mut()?.leaving.take()
+    }
+}
+
 impl ComparisonDocument {
     /// Brings the selections of both texts together after that of the one on `changed` may have changed, while both are in one editor. A caret that comes to
     /// an equal line goes on in the right text, which can be edited.
     pub(crate) fn follow_joined_selection(&mut self, changed: ComparedSide, context: &mut Context<'_, Self>) {
+        let leaving = self.editor(changed).clone().update(context, |view, _| view.take_leaving_caret());
         let known = self.joined_selection.take();
         let Some((comparison, own)) = self.selections(context).filter(|_| self.mode == ComparisonMode::Inline) else {
             if known.is_some() {
@@ -87,23 +187,35 @@ impl ComparisonDocument {
             }
             return;
         };
-        if known.is_some_and(|joined| selection_on(joined.put, changed) == selection_on(own, changed)) {
+        if leaving.is_none() && known.is_some_and(|joined| selection_on(joined.put, changed) == selection_on(own, changed)) {
             self.joined_selection = known;
             return;
         }
         let selection = selection_on(own, changed);
-        let went_on = known.filter(|joined| !selection.is_empty() && selection_on(joined.put, changed).anchor == selection.anchor);
-        let head = in_shown_text(&comparison, (changed, selection.head));
+        let is_caret = leaving.map_or(selection.is_empty(), |caret| caret.mode == SelectionMode::Move);
+        let went_on = known.filter(|joined| !is_caret && selection_on(joined.put, changed).anchor == selection.anchor);
+        let head = leaving.map_or_else(|| in_shown_text(&comparison, (changed, selection.head)), |caret| (changed.other(), caret.head));
         let anchor =
-            if selection.is_empty() { head } else { went_on.map_or_else(|| in_shown_text(&comparison, (changed, selection.anchor)), |joined| joined.anchor) };
+            if is_caret { head } else { went_on.map_or_else(|| in_shown_text(&comparison, (changed, selection.anchor)), |joined| joined.anchor) };
         let put = [ComparedSide::Left, ComparedSide::Right].map(|side| Selection::new(place_in(&comparison, anchor, side), place_in(&comparison, head, side)));
         let (keyboard_side, _) = head;
         for side in [ComparedSide::Left, ComparedSide::Right] {
             let wanted = selection_on(put, side);
-            if wanted != selection_on(own, side) || keyboard_side != self.keyboard_side() {
+            let is_new = wanted != selection_on(own, side);
+            let arrives = leaving.filter(|_| side == keyboard_side);
+            if is_new || arrives.is_some() || keyboard_side != self.keyboard_side() {
                 self.editor(side).clone().update(context, |view, editor_context| {
                     if let Ok(model) = view.model_mut() {
-                        model.set_selection(wanted);
+                        match arrives {
+                            Some(caret) => model.set_selection_with_goal(wanted, caret.goal),
+                            // A selection that stays keeps the column of its caret too.
+                            None if is_new => model.set_selection(wanted),
+                            None => {}
+                        }
+                    }
+                    if arrives.is_some() {
+                        view.reveal_caret();
+                        view.restart_caret_blink(editor_context);
                     }
                     editor_context.notify();
                 });
@@ -134,6 +246,16 @@ impl ComparisonDocument {
             self.editor(side).clone().update(context, |view, _| view.set_mixed_selection(known));
         }
     }
+}
+
+/// Returns the line that is shown in the row `row` of the joined texts, with its side: an equal line is that of the right text.
+fn shown_line(comparison: &TextComparison, row: usize) -> Option<(ComparedSide, LineIndex)> {
+    in_joined_row(comparison.joined_row(row)?)
+}
+
+/// Returns the line that is shown of `found`, a row of the joined texts, with its side.
+fn in_joined_row(found: ComparedRow) -> Option<(ComparedSide, LineIndex)> {
+    found.right.map(|line| (ComparedSide::Right, line)).or_else(|| found.left.map(|line| (ComparedSide::Left, line)))
 }
 
 /// Returns the one of `selections` that is on `side`.

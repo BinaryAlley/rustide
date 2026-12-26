@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use rustide_text::LineIndex;
+use rustide_text::{ComparedRow, LineIndex};
 
 use crate::{ComparedRows, DisplayRow, RowGap, RowPlace, to_count, to_float};
 
@@ -192,6 +192,14 @@ impl DisplayMap {
         // A float that is rounded down must not lead to the row above.
         let next = DisplayRow::new(row.get().saturating_add(1));
         RowPlace { row: if offset < self.offset_of_row(next, hint_height) { row } else { next }, is_in_hint: false }
+    }
+
+    /// Returns the lines of both compared texts that are `offset` heights of a row down, with hints that are `hint_height` high, or `None` when the text is not
+    /// compared. Below the last row are its lines.
+    pub fn compared_lines_at(&self, offset: f32, hint_height: f32) -> Option<ComparedRow> {
+        let compared = self.compared.as_ref()?;
+        let (place, _) = self.compared_place_at(compared, offset.max(0.0), hint_height);
+        compared.row(place.min(compared.row_count().saturating_sub(1)))
     }
 
     /// Returns the row of the comparison that is `offset` heights of a row down, and whether the room of a hint above it is there. In a gap of either text is

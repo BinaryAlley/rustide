@@ -414,6 +414,20 @@ impl EditorModel {
         self.forget_pairs_left();
     }
 
+    /// Returns the visual column that the primary caret keeps while it moves up and down.
+    pub fn goal_column(&self) -> usize {
+        let caret = self.selections.carets().get(self.selections.primary_index());
+        let goal = caret.and_then(|known| known.goal_column);
+        goal.unwrap_or_else(|| visual_column(&self.buffer.snapshot(), self.selection().head, self.settings.column_layout()))
+    }
+
+    /// Selects `selection`, whose head came up or down to where it is and goes on in the visual column `goal` from there.
+    pub fn set_selection_with_goal(&mut self, selection: Selection, goal: usize) {
+        self.set_selection(selection);
+        let kept = self.selections.carets().iter().map(|caret| Caret { goal_column: Some(goal), ..*caret }).collect();
+        self.selections = Selections::from_carets(kept, self.selections.primary_index());
+    }
+
     /// Selects the whole text.
     pub fn select_all(&mut self) {
         self.set_selection(Selection::new(ByteOffset::default(), self.buffer.snapshot().length()));
