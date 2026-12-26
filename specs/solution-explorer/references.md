@@ -60,9 +60,10 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   project's: the reference is added, and the restore or the build reports it (inferred; not tried).
 - **REFS-011** (stage 1) — After a change the language host loads both projects anew, so names of the referenced project
   are known in the editor, and the packages are restored (inferred) with the one call of RESTORE-045: for a person at
-  once, for an agent as RESTORE-051 has it. When nothing may be restored, the change has succeeded all the same. Its
-  operation in `solution-explorer.file-operations` then says why as `restoreRefusal`, and after a change of a person the
-  status bar says it too (decision, 2026-12-26).
+  once, for an agent as RESTORE-051 has it. While a restore or a build runs, it is remembered and follows that, which is no
+  refusal. When nothing may be restored, the change has succeeded all the same. Its operation in
+  `solution-explorer.file-operations` then says why as `restoreRefusal`, and after a change of a person the status bar says
+  it too (decision, 2026-12-26).
 - **REFS-012** (stage 1) — **Which entry names a project** (decision). An entry counts whatever its letter case, its
   separators and its `..` are, as long as it leads to the same file; on Linux another letter case is another file. An
   entry with a condition, or in a group with one, counts too: the project is checked, and unchecking it takes the entry

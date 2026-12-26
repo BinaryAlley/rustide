@@ -51,7 +51,9 @@ both of 2026-12-19.
   from the others (decision).
 - **RESTORE-014** — **If it fails**, the errors are in the Error List as NuGet words them, each with its project, and the
   status bar says "The packages of 3 projects could not be restored." or names the one project. The solution stays open
-  and usable. It is not tried again by itself until the solution is opened again or built (decision).
+  and usable. It is not tried again by itself until the solution is opened again or built (decision). That holds too for a
+  restore that somebody has started by the command while Rustide still looked whether one is needed: it takes the place of
+  that look (decision, 2026-12-26).
 - **RESTORE-015** — Without a connection the same holds. Packages that are on this computer already are used (decision).
 
 ### Together with other things
@@ -78,6 +80,18 @@ both of 2026-12-19.
 - **RESTORE-045** — **Features ask with one call.** A feature that changes which packages the solution needs, such as
   adding a project or a reference (NEWPROJ-062), runs `packages.restore` for whoever is behind it, and tells them when
   that was refused, and why (decision, 2026-12-26).
+  **While a restore or a build runs**, the call is no refusal but is remembered, and one restore runs after that has ended,
+  however it ended and however many features have asked (decision, 2026-12-26). The command itself stays disabled then
+  (RESTORE-022). For whom it runs:
+  - An agent's call is remembered only when the agent has what the command needs at that moment (RESTORE-048), and otherwise
+    refused as always. It is asked again right before the restore starts (RESTORE-049). If something is missing by then,
+    nothing runs, and that restore has failed with the text of MCPOPTIONS-043.
+  - What a person has asked for runs whatever became of an agent's call, and is never done with the agent's permissions. It
+    starts without anybody asking just then, so what an agent has written since the person asked is not restored with it: it
+    waits then as in RESTORE-043, unless an agent that has asked too may have it done itself.
+  - All of it is forgotten when the solution closes and when Rustide exits. Whoever cancels a running restore does not want the
+    one after it either; an agent that cancels one leaves what a person has asked for. When downloading is switched off by then
+    (RESTORE-030), nothing runs.
 - **RESTORE-046** — **What a file or another process says is checked first.** Rustide looks only at files whose absolute
   path the language host named, at most 10,000 for each project, and at packages that NuGet's note names on this
   computer or beside the solution, never on another one. If something is not so, nothing is known, and the packages are
@@ -92,7 +106,9 @@ both of 2026-12-19.
   project or from the others.
 - **RESTORE-054** — **What a running restore does not know** (decision, 2026-12-26). A restore knows the projects and
   references as they were when it began. When Rustide has added a project or changed references since then:
-  - a build that waited for it (RESTORE-020) restores itself, as without a restore before it, since that is not for nothing;
+  - the restore that was remembered for it (RESTORE-045) starts as soon as the running one has ended. A build that waits goes on
+    waiting for that one, and then does not restore again (RESTORE-020);
+  - without such a restore, a build that waited restores itself, as without a restore before it, since that is not for nothing;
   - whether packages came (RESTORE-012) goes by what the language services know, not by when the added project is read. If
     its packages came after they had loaded the solution, they load it once more, also when the project is read only after the
     restore. If its packages were there already, nothing is loaded again.
