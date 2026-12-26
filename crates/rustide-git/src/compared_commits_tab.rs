@@ -15,25 +15,22 @@ use gpui::{
     AnyView, App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
 };
 use rustide_commands::{CommandArguments, CommandId};
-use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, MAXIMUM_COMPARED_BYTES};
-use rustide_text::{EncodingDetection, TextEncoding};
+use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText};
+use rustide_text::{ComparedSide, EncodingDetection};
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, FileAccess, ListScrollBar, SecondView, SystemEncoding, TextPart, TreeView,
     TreeViewEvent,
 };
-use rustide_workspace::TextFile;
 
 use crate::{
-    ChangeKind, CommitFile, CommittedVersion, ComparedCommits, ComparedNames, ComparedWay, GitService, RepositoryPath, RepositoryReader,
+    ChangeKind, CommitFile, ComparedCommits, ComparedNames, ComparedWay, GitService, RepositoryPath, RepositoryReader,
     changes_rows::absolute_os_path,
     commit_file_tree::{CommitFileTree, CommitTreeRow},
+    compare_commands::{CommittedReading, MISSING_VERSION, may_read},
     compared_commits_commands::{CHOOSE_COMPARED_FILE, TOGGLE_COMPARED_FOLDER},
     history_window::{commit_file_tree_row, short_id},
-    reading_guard::{LookedUp, ReadingGuard},
+    reading_guard::ReadingGuard,
 };
-
-/// The version of a text that one of the two does not have, as the comparison names it (COMPARE-064).
-const MISSING_VERSION: &str = "Does not exist";
 
 /// Both versions of a file, or the sentence that says why they are not compared.
 type ReadVersions = Result<ComparisonOfVersions, String>;
@@ -728,52 +725,35 @@ impl WantedVersions {
         context.background_spawn(async move {
             checked.paths.iter().try_for_each(|path| access.check_on_disk(path))?;
             may_read(&checked.guard, &checked.top_folder)?;
-            let left = executor.spawn(async move { wanted.version(0) });
-            let right = checked.version(1);
-            Ok(ComparisonOfVersions { left: left.await?, right: right? })
+            let left = executor.spawn(async move { wanted.version(ComparedSide::Left) });
+            let right = checked.version(ComparedSide::Right);
+            Ok(ComparisonOfVersions { left: left.await, right })
         })
     }
 
-    /// Reads the version at the left, whose `index` is 0, or at the right.
-    ///
-    /// # Errors
-    ///
-    /// Returns in a sentence why it has no text that can be compared.
-    fn version(&self, index: usize) -> Result<ComparedVersion, String> {
-        let (Some(commit), Some(path)) = (self.commits.get(index), self.paths.get(index).cloned()) else { return Err("There is no such version.".to_owned()) };
-        let is_left = index == 0;
-        let missing_kind = if is_left { ChangeKind::Added } else { ChangeKind::Deleted };
-        if self.file.kind == missing_kind {
-            let text = TextFile { text: String::new(), encoding: TextEncoding::Utf8, line_ending: None };
-            return Ok(ComparedVersion { path, version: MISSING_VERSION.into(), text });
-        }
-        let place = self.file.old_path.as_ref().filter(|_| is_left).unwrap_or(&self.file.path);
-        let sentence = match self.reader.read_committed_version(&self.top_folder, commit, place, self.detection, MAXIMUM_COMPARED_BYTES) {
-            CommittedVersion::Text { file, .. } => return Ok(ComparedVersion { path, version: short_id(commit).into(), text: file }),
-            CommittedVersion::NotText { .. } => "This file is not text, so it cannot be compared here.",
-            CommittedVersion::TooLarge { .. } => "This file is too large to be compared.",
-            CommittedVersion::NotThere => "Git has no text of this file, as for a repository inside this one.",
-            CommittedVersion::Unreadable { message } => {
-                tracing::warn!(reason = message.reason(), "a version of a file cannot be read");
-                "Git could not read this file."
-            }
+    /// Reads the version on `side`, or tells why it has no text (COMPARE-062 to COMPARE-064).
+    fn version(&self, side: ComparedSide) -> ComparedVersion {
+        let ([left, right], [left_path, right_path]) = (&self.commits, &self.paths);
+        let old_place = self.file.old_path.as_ref().unwrap_or(&self.file.path);
+        let (this, other, path, missing_kind) = match side {
+            ComparedSide::Left => ((left, old_place), (right, &self.file.path), left_path, ChangeKind::Added),
+            ComparedSide::Right => ((right, &self.file.path), (left, old_place), right_path, ChangeKind::Deleted),
         };
-        Err(sentence.to_owned())
+        if self.file.kind == missing_kind {
+            return ComparedVersion { path: path.clone(), version: MISSING_VERSION.into(), text: EarlierText::Missing };
+        }
+        let reading = CommittedReading {
+            reader: Arc::clone(&self.reader),
+            guard: Arc::clone(&self.guard),
+            top_folder: self.top_folder.clone(),
+            commit: this.0.clone(),
+            place: this.1.clone(),
+            detection: self.detection,
+            compared_with: Some((other.0.clone(), other.1.clone())),
+        };
+        ComparedVersion { path: path.clone(), version: short_id(this.0).into(), text: reading.read_or_tell() }
     }
 }
-
-/// Finds out whether Git may read the repository at `top_folder` now. This reads the disk, so it belongs on a background thread.
-///
-/// # Errors
-///
-/// Returns that a person has to go on first.
-fn may_read(guard: &ReadingGuard, top_folder: &Path) -> Result<(), String> {
-    if guard.has_to_look() && matches!(guard.look_up(top_folder), LookedUp::Waits) {
-        return Err("Git reads nothing until you go on in this repository.".to_owned());
-    }
-    Ok(())
-}
-
 /// Runs `command` with `path` once the event at hand is over.
 fn run_later(command: CommandId, path: String, context: &mut Context<'_, ComparedCommitsTab>) {
     context.defer(move |app| {

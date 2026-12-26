@@ -303,6 +303,10 @@ impl RepositoryReader for GitProgram {
         committed_file::is_same(self, top_folder, commit, (path, file))
     }
 
+    fn are_same_versions(&self, top_folder: &Path, one: (&str, &RepositoryPath), other: (&str, &RepositoryPath)) -> Option<bool> {
+        committed_file::are_same_versions(self, top_folder, one, other)
+    }
+
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {
         commit_files::read(self, top_folder, commit)
     }

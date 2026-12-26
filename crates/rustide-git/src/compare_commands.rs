@@ -32,10 +32,13 @@ const PARAMETERS: &[CommandParameter] = &[CommandParameter {
 }];
 
 /// The version of a text that does not exist, as the comparison names it (COMPARE-064).
-const MISSING_VERSION: &str = "Does not exist";
+pub(crate) const MISSING_VERSION: &str = "Does not exist";
 
 /// What the message bar says when the last commit has no text to compare. Agents can read it, so it says no more than that (GITLINK-027, COMPARE-105).
 const NO_COMMITTED_TEXT: &str = "The last commit has no text of this file that can be compared.";
+
+/// Why a version that a commit has is not shown when it is no file (COMPARE-073).
+const NO_FILE: &str = "Git has no text of this file, as for a repository inside this one.";
 
 /// What the tab of a comparison with the last commit is kept as, whichever commit that is (COMPARE-051).
 const LAST_COMMIT: &str = "the last commit";
@@ -82,19 +85,21 @@ struct WantedComparison {
 
 /// Reads the version of a file in a commit for a comparison, as often as that wants it.
 #[derive(Clone)]
-struct CommittedReading {
+pub(crate) struct CommittedReading {
     /// What reads it.
-    reader: Arc<dyn RepositoryReader>,
+    pub(crate) reader: Arc<dyn RepositoryReader>,
     /// What decides whether Git may read in the repository.
-    guard: Arc<ReadingGuard>,
+    pub(crate) guard: Arc<ReadingGuard>,
     /// The repository's top folder.
-    top_folder: PathBuf,
+    pub(crate) top_folder: PathBuf,
     /// The commit.
-    commit: String,
+    pub(crate) commit: String,
     /// The path of the file in it.
-    place: RepositoryPath,
+    pub(crate) place: RepositoryPath,
     /// How the encoding of the file is found.
-    detection: EncodingDetection,
+    pub(crate) detection: EncodingDetection,
+    /// The commit and the path in it of the version that it is compared with, or `None` when that is the file on the disk.
+    pub(crate) compared_with: Option<(String, RepositoryPath)>,
 }
 
 /// Registers Compare with Unmodified, which acts with `service`, and the command that chooses between it and opening as the default action (GITCHANGES-080).
@@ -177,6 +182,7 @@ impl GitService {
             commit: wanted.commit.clone(),
             place: wanted.committed_place.clone(),
             detection: wanted.detection,
+            compared_with: None,
         };
         context.background_spawn(async move {
             if let Err(refusal) = access.check_on_disk(&wanted.file).and_then(|()| access.check_on_disk(&wanted.committed_path)) {
@@ -319,16 +325,13 @@ impl CommittedReading {
     /// Returns that the commit has no such file, or that Git may not read. The sentence goes to the message bar, which agents can read, so it says no more than
     /// that (GITLINK-027, COMPARE-105).
     fn read(&self) -> Result<EarlierText, String> {
-        if self.guard.has_to_look() && matches!(self.guard.look_up(&self.top_folder), LookedUp::Waits) {
-            return Err("Git reads nothing until you go on in this repository.".to_owned());
-        }
-        let without_text = |reason: String, size, date| {
-            let (compared, reader) = (self.clone(), Arc::clone(&self.reader));
-            let check = SameVersionCheck::new(move |file| reader.is_same_as_committed(&compared.top_folder, &compared.commit, &compared.place, file));
-            Ok(EarlierText::NotShown(VersionWithoutText { reason: reason.into(), size, date, check }))
-        };
+        may_read(&self.guard, &self.top_folder)?;
+        let without_text =
+            |reason: String, size, date| Ok(EarlierText::NotShown(VersionWithoutText { reason: reason.into(), size, date, check: self.same_version_check() }));
         match self.reader.read_committed_version(&self.top_folder, &self.commit, &self.place, self.detection, MAXIMUM_COMPARED_BYTES) {
             CommittedVersion::Text { file, .. } => Ok(file.into()),
+            // The other version is shown beside it, so this is no reason to open nothing.
+            CommittedVersion::NotThere if self.compared_with.is_some() => without_text(NO_FILE.to_owned(), None, None),
             CommittedVersion::NotText { reason, size, date } => without_text(VersionWithoutText::reason_of_no_text(&reason.to_string()), Some(size), date),
             CommittedVersion::TooLarge { size, date } => without_text(VersionWithoutText::TOO_LARGE.to_owned(), size, date),
             CommittedVersion::NotThere => Err(NO_COMMITTED_TEXT.to_owned()),
@@ -336,10 +339,35 @@ impl CommittedReading {
         }
     }
 
+    /// Returns what finds out by the ids that Git has whether what the version is compared with is the same.
+    fn same_version_check(&self) -> SameVersionCheck {
+        let (read, reader) = (self.clone(), Arc::clone(&self.reader));
+        SameVersionCheck::new(move |file| match &read.compared_with {
+            Some((commit, place)) => reader.are_same_versions(&read.top_folder, (&read.commit, &read.place), (commit, place)),
+            None => reader.is_same_as_committed(&read.top_folder, &read.commit, &read.place, file),
+        })
+    }
+
     /// Returns that the version cannot be read for `reason`, with the way to try it again.
     fn unreadable(&self, reason: String) -> EarlierText {
         let again = self.clone();
-        let reading = VersionReading::new(move || again.read().unwrap_or_else(|message| again.unreadable(message)));
-        EarlierText::Unreadable { reason: reason.into(), reading }
+        EarlierText::Unreadable { reason: reason.into(), reading: VersionReading::new(move || again.read_or_tell()) }
     }
+
+    /// Reads the version as [`Self::read`] does, and tells what that returns as an error in the place of the text.
+    pub(crate) fn read_or_tell(&self) -> EarlierText {
+        self.read().unwrap_or_else(|message| self.unreadable(message))
+    }
+}
+
+/// Finds out whether Git may read the repository at `top_folder` now. This reads the disk, so it belongs on a background thread.
+///
+/// # Errors
+///
+/// Returns that a person has to go on first.
+pub(crate) fn may_read(guard: &ReadingGuard, top_folder: &Path) -> Result<(), String> {
+    if guard.has_to_look() && matches!(guard.look_up(top_folder), LookedUp::Waits) {
+        return Err("Git reads nothing until you go on in this repository.".to_owned());
+    }
+    Ok(())
 }

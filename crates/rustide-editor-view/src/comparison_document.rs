@@ -95,9 +95,7 @@ pub(crate) enum RightText {
     File,
     /// The file, compared with another one, so that neither text has a version (COMPARE-066).
     BesideOtherFile,
-    /// Nothing, because the file does not exist any more.
-    Missing,
-    /// Another version of the file, which cannot be edited either (COMPARE-073).
+    /// Another version of the file, which cannot be edited either (COMPARE-073), or that the file does not exist any more.
     Version,
 }
 
@@ -105,28 +103,32 @@ pub(crate) enum RightText {
 pub(crate) enum RightSource {
     /// An open document.
     Document(Entity<EditorView>),
-    /// A text that belongs to no document and cannot be edited.
-    Text(TextFile),
+    /// A version that belongs to no document and cannot be edited.
+    Version(EarlierText),
 }
 
 impl RightSource {
     /// Opens the editor at the right for the file `file`, with the keyboard shared in `keyboard`. Returns the document, which is that editor when there is
-    /// none, and the editor.
-    fn open(self, file: &Path, keyboard: &KeyboardSide, context: &mut Context<'_, ComparisonDocument>) -> (Entity<EditorView>, Entity<EditorView>) {
+    /// none, the editor, and what the version is when there is no document.
+    fn open(self, file: &Path, keyboard: &KeyboardSide, context: &mut Context<'_, ComparisonDocument>) -> OpenedRight {
         match self {
             Self::Document(open) => {
                 hold_document(&open, context);
                 let right = EditorView::open_compared_document(&open, Rc::clone(keyboard), context);
-                (open, right)
+                (open, right, None)
             }
-            Self::Text(text) => {
+            Self::Version(version) => {
+                let (later, text) = version.into_side();
                 let role = ComparedRole::new(ComparedSide::Right, Rc::clone(keyboard));
-                let right = EditorView::open_compared_text(file.to_path_buf(), text, role, context);
-                (right.clone(), right)
+                let right = open_version(file, text, role, context);
+                (right.clone(), right, Some(later))
             }
         }
     }
 }
+
+/// The document at the right, the editor there, and what the version is when there is no document.
+type OpenedRight = (Entity<EditorView>, Entity<EditorView>, Option<EarlierSide>);
 
 /// How far an editor is scrolled, and how large it draws.
 type SeenView = (f32, f32, Option<ZoomLevel>);
@@ -152,12 +154,14 @@ pub struct ComparisonDocument {
     /// The names of the texts with their versions, the left one first (COMPARE-012), each with its full path for the tooltip.
     names: [(SharedString, SharedString); 2],
     /// The document whose text is at the right. It stays open for as long as the comparison is (COMPARE-049).
-    /// For a file that does not exist it is the editor at the right, which belongs to no file.
+    /// For a version that is no document it is the editor at the right, which belongs to no file.
     document: Entity<EditorView>,
-    /// What is at the right: the document, or nothing.
+    /// What is at the right: the document, or a version.
     right_text: RightText,
     /// What the version at the left is, beside its text.
     pub(crate) earlier: EarlierSide,
+    /// What the version at the right is, beside its text, unless that is the document.
+    pub(crate) later: Option<EarlierSide>,
     /// What is known of the versions as a whole, when one has no text to show.
     pub(crate) whole: WholeVersions,
     /// Which lines are shown (COMPARE-055).
@@ -234,7 +238,7 @@ impl ComparisonWithFile {
     /// Returns what [`Self::open`] returns.
     pub fn open_deleted(self, earlier: &str, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
         let identifier = PathBuf::from(format!("comparison:{}:deleted:{}", number_of_name(earlier, app), self.file.display()));
-        self.open_in_tab(identifier, RightText::Missing, app)
+        self.open_in_tab(identifier, RightText::Version, app)
     }
 
     /// Shows the comparison as [`Self::open`] does when the text at the left is that of another file and not an earlier version. What the versions are called
@@ -264,7 +268,7 @@ impl ComparisonWithFile {
         }
         let source = match right {
             RightText::File | RightText::BesideOtherFile => RightSource::Document(document_to_compare(&self.file, app)?),
-            RightText::Missing | RightText::Version => RightSource::Text(empty_text()),
+            RightText::Version => RightSource::Version(EarlierText::Missing),
         };
         let view = app.new(|context| ComparisonDocument::new(self, (identifier, right), source, &well, context));
         let entry = DocumentEntry::new(&view, app);
@@ -286,8 +290,8 @@ impl ComparisonDocument {
         let keyboard = Rc::new(Cell::new(ComparedSide::Right));
         let (earlier, earlier_text) = earlier_text.into_side();
         let left_role = ComparedRole::new(ComparedSide::Left, Rc::clone(&keyboard));
-        let left = open_earlier_text(&earlier_path, earlier_text, left_role, context);
-        let (document, right) = source.open(&file, &keyboard, context);
+        let left = open_version(&earlier_path, earlier_text, left_role, context);
+        let (document, right, later) = source.open(&file, &keyboard, context);
         let subscriptions = vec![
             context.observe(&left, |this, _, observe_context| this.follow_editor(ComparedSide::Left, observe_context)),
             context.observe(&right, |this, _, observe_context| this.follow_editor(ComparedSide::Right, observe_context)),
@@ -315,6 +319,7 @@ impl ComparisonDocument {
             document,
             right_text,
             earlier,
+            later,
             whole: WholeVersions::default(),
             shown_lines: ShownLines::default(),
             is_left_text_new: false,
@@ -374,14 +379,17 @@ impl ComparisonDocument {
         *left_version = earlier_version;
         self.earlier_path = earlier_path;
         self.follow_paths(context);
-        self.take_earlier_text(earlier_text, context);
+        self.take_text(ComparedSide::Left, earlier_text, context);
     }
 
     /// Returns what is said about equal texts of which something that is not shown differs (COMPARE-061): their line endings, their encoding and white
     /// space that is ignored.
     pub fn message(&self, app: &App) -> Option<SharedString> {
         let hidden = self.lines_hidden_in_equal_texts(app)?;
-        let mut differences = self.earlier.differences_from(self.document.read(app).written_as()?);
+        let (encoding, line_ending) = self.document.read(app).written_as()?;
+        // An editor writes new lines in some way whatever its text has, which says nothing of a version.
+        let line_ending = self.later.as_ref().and_then(EarlierSide::line_ending).unwrap_or(line_ending);
+        let mut differences = self.earlier.differences_from((encoding, line_ending));
         if hidden > 0 {
             differences.push(HiddenDifference::of_white_space(hidden));
         }
@@ -391,7 +399,8 @@ impl ComparisonDocument {
     /// Returns how many lines of texts without any difference are equal only because white space at their ends is ignored, or `None` when the texts differ or
     /// that is not known.
     pub(crate) fn lines_hidden_in_equal_texts(&self, app: &App) -> Option<usize> {
-        let comparison = self.comparison(app).filter(|_| self.right_text != RightText::Missing && !self.is_comparing())?;
+        let is_right_missing = self.later.as_ref().is_some_and(EarlierSide::is_missing);
+        let comparison = self.comparison(app).filter(|_| !is_right_missing && !self.is_comparing())?;
         (comparison.difference_count() == 0).then(|| comparison.hidden_line_count())
     }
 
@@ -838,8 +847,8 @@ fn run_move(share: f32, app: &mut App) {
     tracing::trace!(?outcome, "the line between two compared texts was dragged");
 }
 
-/// Returns an editor with `text`, that of the earlier version, which was called `path`, or one that says why there is none.
-fn open_earlier_text(path: &Path, text: Result<TextFile, String>, role: ComparedRole, app: &mut App) -> Entity<EditorView> {
+/// Returns an editor with `text`, that of a version in which the file was called `path`, or one that says why there is none.
+fn open_version(path: &Path, text: Result<TextFile, String>, role: ComparedRole, app: &mut App) -> Entity<EditorView> {
     match text {
         Ok(file) => EditorView::open_compared_text(path.to_path_buf(), file, role, app),
         Err(reason) => {
@@ -860,7 +869,7 @@ fn view_of(editor: &Entity<EditorView>, app: &App) -> SeenView {
 /// is the same for all of them and one can have the folder of the file at `left` closed; `comparison.active` tells the names (COMPARE-011, COMPARE-105).
 fn title_of(right: RightText, left: &Path, file: &Path) -> Guarded<SharedString> {
     match right {
-        RightText::File | RightText::Missing | RightText::Version => Guarded::open(format!("Diff - {}", file_name(file)).into()),
+        RightText::File | RightText::Version => Guarded::open(format!("Diff - {}", file_name(file)).into()),
         RightText::BesideOtherFile => Guarded::new(format!("Compare - {} vs. {}", file_name(left), file_name(file)).into(), ReadingNeeds::of_closed_file()),
     }
 }

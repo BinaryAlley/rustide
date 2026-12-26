@@ -779,6 +779,10 @@ impl RepositoryReader for StartRecordingReader {
         self.inner.is_same_as_committed(top_folder, commit, path, file)
     }
 
+    fn are_same_versions(&self, top_folder: &Path, one: (&str, &RepositoryPath), other: (&str, &RepositoryPath)) -> Option<bool> {
+        self.inner.are_same_versions(top_folder, one, other)
+    }
+
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {
         self.inner.read_commit_files(top_folder, commit)
     }

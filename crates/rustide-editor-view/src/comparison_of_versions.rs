@@ -4,10 +4,9 @@ use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, Entity, SharedString};
 use rustide_user_interface::{FileAccess, main_document_well};
-use rustide_workspace::TextFile;
 
 use crate::{
-    ComparisonDocument, ComparisonWithFile,
+    ComparisonDocument, ComparisonWithFile, EarlierText,
     comparison_document::{RightSource, RightText},
 };
 
@@ -15,7 +14,9 @@ use crate::{
 ///
 /// # The contract
 ///
-/// A feature provides both texts, which it has read in the background, with the path that the file has in each version and what the version is called.
+/// A feature provides both texts, or why there is none, which it has read in the background, with the path that the file has in each version and what the
+/// version is called. When a version has no text to show, its [`crate::SameVersionCheck`] says whether the other version is the same; the path that it is
+/// asked about is then that of the version at the right, which no file on the disk has to have.
 /// [`Self::create`] makes the view of the comparison and opens no tab: the feature draws the view inside its own document view and returns it from
 /// [`rustide_user_interface::DocumentView::held_view`], with what is written there about passing on. For another file it creates another one and drops this.
 ///
@@ -40,8 +41,8 @@ pub struct ComparedVersion {
     pub path: PathBuf,
     /// What the version is called, such as the short id of a commit.
     pub version: SharedString,
-    /// Its text.
-    pub text: TextFile,
+    /// What it is: a text, or why there is none.
+    pub text: EarlierText,
 }
 
 impl ComparisonOfVersions {
@@ -58,13 +59,8 @@ impl ComparisonOfVersions {
         let well = main_document_well(app).ok_or_else(|| "There is no window to show a comparison in.".to_owned())?;
         // It is in no tab of its own, so nothing finds it by this.
         let identifier = PathBuf::from(format!("comparison:held:{}", right.path.display()));
-        let comparison = ComparisonWithFile {
-            file: right.path,
-            earlier_path: left.path,
-            earlier_version: left.version,
-            earlier_text: left.text.into(),
-            version: right.version,
-        };
-        Ok(app.new(|context| ComparisonDocument::new(comparison, (identifier, RightText::Version), RightSource::Text(right.text), &well, context)))
+        let comparison =
+            ComparisonWithFile { file: right.path, earlier_path: left.path, earlier_version: left.version, earlier_text: left.text, version: right.version };
+        Ok(app.new(|context| ComparisonDocument::new(comparison, (identifier, RightText::Version), RightSource::Version(right.text), &well, context)))
     }
 }

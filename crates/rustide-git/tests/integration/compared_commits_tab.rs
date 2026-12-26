@@ -4,7 +4,7 @@
 use std::{fs, path::Path};
 
 use rustide_commands::{CommandOrigin, CommandOutcome};
-use rustide_editor_view::ComparisonDocument;
+use rustide_editor_view::{ComparisonDocument, MAXIMUM_COMPARED_BYTES, register_text_editor};
 use rustide_git::{BRANCHES_FROM_MERGE_BASE, fixtures::TestRepository};
 use rustide_text::ComparedSide;
 use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StatePart, StateRegistry, active_document};
@@ -278,6 +278,105 @@ fn choose_compared_file_when_it_is_no_text_should_say_so() {
     assert_eq!(compared(&shell), Value::Null);
     shell.run("git.choose-compared-file", &[("path", "shared.txt")]);
     assert_eq!(finish(&shell)["problem"], Value::Null);
+}
+
+/// Returns a shell with the text editor, whose commands and state act on the comparison that a tab holds, and with `repository` open.
+#[expect(clippy::expect_used, reason = "the text editor must be possible to register, or the test that asks for it fails")]
+fn shell_with_editor(repository: &TestRepository) -> GitShell {
+    let shell = shell_with_repository(repository);
+    shell.context.update(register_text_editor).expect("nothing else has registered it");
+    shell
+}
+
+/// Returns the state of the comparison that the active tab holds, once nothing is looked for any more.
+fn finished_comparison(shell: &GitShell) -> Value {
+    finish(shell);
+    shell.wait_until("the versions were compared", |waiting| state(waiting, "comparison.active")["isComputing"] == json!(false));
+    state(shell, "comparison.active")
+}
+
+/// Commits everything in `repository`.
+#[expect(clippy::expect_used, reason = "Git must be able to commit, or the test that asks for it fails")]
+fn commit_all(repository: &TestRepository, message: &str) {
+    repository.git(["add", "--all"]).expect("git works");
+    repository.git(["commit", "--quiet", "-m", message]).expect("git works");
+}
+
+/// Covers COMPARE-062, COMPARE-064 and COMPARE-073: versions without a text are told at each side with what is known of them, and whether both are the same
+/// is said by the ids that Git has.
+#[test]
+fn choose_compared_file_when_versions_have_no_text_should_tell_them_at_their_sides() {
+    // Arrange
+    let [picture, other, new]: [&[u8]; 3] = [b"\x89PNG", b"\x89PNG, another one", b"\xFFnothing like the others"];
+    let [size, other_size, new_size] = [picture, other, new].map(|bytes| Some(json!(bytes.len())));
+    let repository = repository_with_parted_branches();
+    for name in ["changed.bin", "gone.bin", "mode.bin", "becomes text.bin"] {
+        fs::write(repository.path(name), picture).expect("the file can be written");
+    }
+    fs::write(repository.path("large.txt"), "x".repeat(MAXIMUM_COMPARED_BYTES)).expect("the file can be written");
+    commit_all(&repository, "Before");
+    fs::write(repository.path("new.bin"), new).expect("the file can be written");
+    fs::write(repository.path("changed.bin"), other).expect("the file can be written");
+    fs::write(repository.path("becomes text.bin"), "text\n").expect("the file can be written");
+    fs::write(repository.path("large.txt"), "x".repeat(MAXIMUM_COMPARED_BYTES.saturating_add(1))).expect("the file can be written");
+    fs::remove_file(repository.path("gone.bin")).expect("the file is there");
+    commit_all(&repository, "After");
+    repository.git(["update-index", "--chmod=+x", "mode.bin"]).expect("git works");
+    repository.add_to_index(&[("160000", 0, b"Module")]).expect("git works");
+    repository.git(["commit", "--quiet", "-m", "Mode"]).expect("git works");
+    let mut shell = shell_with_editor(&repository);
+    let (before, after) = (short(&repository, "HEAD~2"), short(&repository, "HEAD"));
+    shell.run("git.compare-commits", &[("commit", &before), ("other-commit", &after)]);
+    finish(&shell);
+    let cases = [
+        ("changed.bin", [size.clone(), other_size], "The versions differ."),
+        ("mode.bin", [size.clone(), size.clone()], "The versions are the same."),
+        ("new.bin", [None, new_size], "The versions differ."),
+        ("gone.bin", [size.clone(), None], "The versions differ."),
+        ("becomes text.bin", [size, None], "The versions differ."),
+        ("large.txt", [None, Some(json!(MAXIMUM_COMPARED_BYTES.saturating_add(1)))], "The versions differ."),
+        ("Module", [None, Some(Value::Null)], "The versions differ."),
+    ];
+
+    for (path, sizes, expected) in cases {
+        // Act
+        let outcome = shell.run("git.choose-compared-file", &[("path", path)]);
+
+        // Assert
+        let told = finished_comparison(&shell);
+        assert_eq!((outcome, &told["message"]), (CommandOutcome::Completed, &json!(expected)), "{path}: {told}");
+        for (side, size) in ["left", "right"].into_iter().zip(sizes) {
+            let without_text = &told[side]["withoutText"];
+            assert_eq!(without_text.is_object(), size.is_some(), "{path}, {side}: {told}");
+            assert_eq!(without_text["size"], size.unwrap_or_default(), "{path}, {side}: {told}");
+        }
+        assert_eq!(state(&shell, "comparison.files")["problem"], Value::Null, "{path}");
+    }
+}
+
+/// Covers COMPARE-063 and COMPARE-073: a version at the right that Git cannot read says so, and "Try Again" compares it once Git can.
+#[test]
+fn read_again_when_git_has_the_right_version_again_should_compare_it() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    let object = repository.git(["rev-parse", "main:shared.txt"]).expect("git works");
+    let (object_folder, object_name) = object.trim().split_at(2);
+    let stored = repository.path(".git/objects").join(object_folder).join(object_name);
+    let away = repository.root().join("away");
+    fs::rename(&stored, &away).expect("git stores the version by itself");
+    let mut shell = shell_with_editor(&repository);
+    let (older, newer) = (short(&repository, "main~1"), short(&repository, "main"));
+    shell.run("git.compare-commits", &[("commit", &older), ("other-commit", &newer)]);
+    let failed = finished_comparison(&shell);
+    fs::rename(&away, &stored).expect("the folder is still there");
+
+    // Act
+    let outcome = shell.run("comparison.read-again", &[]);
+
+    // Assert
+    let read = finished_comparison(&shell);
+    assert!(failed["message"].as_str().is_some_and(|message| message.starts_with("Git cannot read this version")), "{failed}");
+    assert_eq!((outcome, &read["message"], &read["differenceCount"]), (CommandOutcome::Completed, &Value::Null, &json!(1)), "{read}");
 }
 
 /// Covers COMPARE-077: a branch that moves changes nothing until the newest is asked for.

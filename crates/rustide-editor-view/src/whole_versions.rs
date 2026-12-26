@@ -16,8 +16,8 @@ use rustide_workspace::FileFingerprint;
 use serde_json::{Value, json};
 
 use crate::{
-    ComparisonDocument, EarlierText, EditorView, comparison_document::side_name, comparison_modes::ComparisonMode, earlier_text::EarlierSide,
-    editor_navigation::NavigationReport, editor_view::PlaceToShow,
+    ComparisonDocument, EarlierText, EditorView, SameVersionCheck, VersionReading, comparison_document::side_name, comparison_modes::ComparisonMode,
+    earlier_text::EarlierSide, editor_navigation::NavigationReport, editor_view::PlaceToShow,
 };
 
 /// What the upper line says of versions that are the same as a whole.
@@ -42,13 +42,13 @@ pub(crate) struct WholeVersions {
     asked_for: Option<FileState>,
     /// What finds it out.
     looking: Option<Task<()>>,
-    /// Whether the file is the same as the version at the left, unless that is not known.
+    /// Whether what is at the right is the same as the version at the left, unless that is not known.
     is_same: Option<bool>,
     /// The size of the file in bytes, when it has no text.
     file_size: Option<u64>,
     /// When the file was changed last, when it has no text.
     file_date: Option<SystemTime>,
-    /// What reads the version at the left again.
+    /// What reads the versions again that could not be read.
     reading: Option<Task<()>>,
 }
 
@@ -92,7 +92,7 @@ impl ComparisonDocument {
     /// Returns whether the version at the left has a text to show, be it that of a file that did not exist. Whoever hands in versions asks it before one
     /// without a text takes the place of the one that is shown.
     pub const fn shows_earlier_text(&self) -> bool {
-        matches!(self.earlier, EarlierSide::Text { .. } | EarlierSide::Missing)
+        self.earlier.shows_text()
     }
 
     /// Returns why a text cannot be read, when one cannot (COMPARE-063).
@@ -102,29 +102,29 @@ impl ComparisonDocument {
 
     /// Returns why the text on `side` cannot be read, when it cannot.
     pub(crate) fn failure_of(&self, side: ComparedSide, app: &App) -> Option<SharedString> {
-        match (side, &self.earlier) {
-            (ComparedSide::Left, EarlierSide::Unreadable { reason, .. }) => Some(reason.clone()),
-            (ComparedSide::Left, EarlierSide::Text { .. } | EarlierSide::Missing | EarlierSide::NotShown(_)) => None,
-            (ComparedSide::Right, _) => {
-                let document = self.document().read(app);
-                document.load_error().filter(|_| !document.is_not_showable()).map(|reason| reason.to_owned().into())
-            }
+        if let Some(version) = self.version(side) {
+            return version.unreadable().map(|(reason, _)| reason.clone());
+        }
+        let document = self.document().read(app);
+        document.load_error().filter(|_| !document.is_not_showable()).map(|reason| reason.to_owned().into())
+    }
+
+    /// Returns what is kept of the version on `side`, or `None` when that is the document.
+    pub(crate) const fn version(&self, side: ComparedSide) -> Option<&EarlierSide> {
+        match side {
+            ComparedSide::Left => Some(&self.earlier),
+            ComparedSide::Right => self.later.as_ref(),
         }
     }
 
     /// Returns what is told of the version on `side` in place of its text, when it is there without one (COMPARE-062).
     pub(crate) fn without_text(&self, side: ComparedSide, app: &App) -> Option<WithoutText> {
-        match (side, &self.earlier) {
-            (ComparedSide::Left, EarlierSide::NotShown(version)) => {
-                Some(WithoutText { reason: version.reason.clone(), size: version.size, date: version.date })
-            }
-            (ComparedSide::Left, EarlierSide::Text { .. } | EarlierSide::Missing | EarlierSide::Unreadable { .. }) => None,
-            (ComparedSide::Right, _) => {
-                let document = self.document().read(app);
-                let reason = document.load_error().filter(|_| document.is_not_showable())?;
-                Some(WithoutText { reason: reason.to_owned().into(), size: self.whole.file_size, date: self.whole.file_date })
-            }
+        if let Some(version) = self.version(side) {
+            return version.not_shown().map(|told| WithoutText { reason: told.reason.clone(), size: told.size, date: told.date });
         }
+        let document = self.document().read(app);
+        let reason = document.load_error().filter(|_| document.is_not_showable())?;
+        Some(WithoutText { reason: reason.to_owned().into(), size: self.whole.file_size, date: self.whole.file_date })
     }
 
     /// Returns what the upper line says in place of the number of differences when a side has no text to show: whether the versions differ as a whole, or
@@ -133,23 +133,34 @@ impl ComparisonDocument {
         if self.failure(app).is_some() {
             return Some(NOT_COMPARED.into());
         }
-        let document = self.document().read(app);
-        let text = match &self.earlier {
-            EarlierSide::NotShown(_) if !self.has_document() || document.is_dirty() => DIFFERENT,
-            EarlierSide::NotShown(_) if self.whole.looking.is_some() || self.whole.asked_for.is_none() => COMPARING,
-            EarlierSide::NotShown(_) => match self.whole.is_same {
-                Some(true) => SAME,
-                Some(false) => DIFFERENT,
-                None => NOT_COMPARED,
-            },
-            // The same bytes would be a text on both sides.
-            EarlierSide::Text { .. } | EarlierSide::Missing => {
-                document.load_error()?;
-                DIFFERENT
-            }
-            EarlierSide::Unreadable { .. } => return None,
+        let is_left_told = self.earlier.not_shown().is_some();
+        if !is_left_told && self.without_text(ComparedSide::Right, app).is_none() {
+            return None;
+        }
+        let is_different = match &self.later {
+            Some(later) => self.earlier.is_missing() || later.is_missing(),
+            // The same bytes as in the document would be a text on both sides.
+            None => !is_left_told || self.document().read(app).is_dirty(),
+        };
+        let text = match self.whole.is_same {
+            _ if is_different => DIFFERENT,
+            _ if self.whole.looking.is_some() || self.whole.asked_for.is_none() => COMPARING,
+            Some(true) => SAME,
+            Some(false) => DIFFERENT,
+            None => NOT_COMPARED,
         };
         Some(text.into())
+    }
+
+    /// Returns what finds out whether both versions are the same, when one of them has no text to show and both are there. `is_right_there` says whether the
+    /// document is, when that is at the right.
+    fn whole_check(&self, is_right_there: bool) -> Option<SameVersionCheck> {
+        let is_there = |version: &EarlierSide| !version.is_missing() && version.unreadable().is_none();
+        if !is_there(&self.earlier) || !self.later.as_ref().map_or(is_right_there, is_there) {
+            return None;
+        }
+        let told = self.earlier.not_shown().or_else(|| self.later.as_ref().and_then(EarlierSide::not_shown));
+        told.map(|version| version.check.clone())
     }
 
     /// Returns the mode in which the sides are drawn: beside each other when one has no text, since there is nothing to join then.
@@ -162,18 +173,16 @@ impl ComparisonDocument {
     pub(crate) fn look_at_whole_versions(&mut self, context: &mut Context<'_, Self>) {
         let document = self.document().read(context);
         let is_failed = document.load_error().is_some();
-        if !self.has_document() || (document.model().is_none() && !is_failed) {
+        if document.model().is_none() && !is_failed {
             return;
         }
         let state = (document.file_path().to_path_buf(), document.disk_fingerprint(), is_failed);
         if self.whole.asked_for.as_ref() == Some(&state) {
             return;
         }
-        let is_without_text = is_failed && document.is_not_showable();
-        let check = match &self.earlier {
-            EarlierSide::NotShown(version) if is_without_text || !is_failed => Some(version.check.clone()),
-            EarlierSide::NotShown(_) | EarlierSide::Text { .. } | EarlierSide::Missing | EarlierSide::Unreadable { .. } => None,
-        };
+        // What the file on the disk is does not matter for a version at the right.
+        let is_without_text = self.has_document() && is_failed && document.is_not_showable();
+        let check = self.whole_check(is_without_text || !is_failed);
         let file = state.0.clone();
         self.whole = WholeVersions { asked_for: Some(state), reading: self.whole.reading.take(), ..WholeVersions::default() };
         if check.is_none() && !is_without_text {
@@ -202,33 +211,38 @@ impl ComparisonDocument {
     ///
     /// Returns that all were read, because reading the file again would give up what was changed in it since.
     pub(crate) fn read_again(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let reading = match &self.earlier {
-            EarlierSide::Unreadable { reading, .. } => Some(reading.clone()),
-            EarlierSide::Text { .. } | EarlierSide::Missing | EarlierSide::NotShown(_) => None,
-        };
-        let is_right_unread = self.failure_of(ComparedSide::Right, context).is_some();
-        if reading.is_none() && !is_right_unread {
+        let sides = [ComparedSide::Left, ComparedSide::Right].into_iter().zip(self.paths(context));
+        let reading_on = |side: ComparedSide| self.version(side).and_then(EarlierSide::unreadable).map(|(_, reading)| reading.clone());
+        let readings: Vec<(ComparedSide, PathBuf, VersionReading)> =
+            sides.filter_map(|(side, path)| reading_on(side).map(|reading| (side, path, reading))).collect();
+        let is_document_unread = self.later.is_none() && self.failure_of(ComparedSide::Right, context).is_some();
+        if readings.is_empty() && !is_document_unread {
             return Err("The texts of this comparison were read already.".to_owned());
         }
-        if is_right_unread {
+        if is_document_unread {
             self.document().update(context, EditorView::load);
         }
-        if let Some(reading) = reading {
-            let (access, path) = (FileAccess::now(context), self.earlier_path.clone());
-            // For an agent it is looked up anew where the path leads, since a link can lead elsewhere by now (COMPARE-105).
-            let read = context.background_spawn(async move { access.check_on_disk(&path).map(|()| reading.read()) });
+        if !readings.is_empty() {
+            let access = FileAccess::now(context);
+            // For an agent it is looked up anew where a path leads, since a link can lead elsewhere by now (COMPARE-105).
+            let read = context.background_spawn(async move {
+                let read_one = |(side, path, reading): (ComparedSide, PathBuf, VersionReading)| (side, access.check_on_disk(&path).map(|()| reading.read()));
+                readings.into_iter().map(read_one).collect::<Vec<_>>()
+            });
             self.whole.reading = Some(context.spawn(async move |view, task_context| {
                 let found = read.await;
                 let taken = view.update(task_context, |this, update_context| {
                     this.whole.reading = None;
-                    match found {
-                        Ok(earlier_text) => this.take_earlier_text(earlier_text, update_context),
-                        Err(refusal) => tracing::debug!(refusal, "an earlier version was not read again"),
+                    for (side, version) in found {
+                        match version {
+                            Ok(text) => this.take_text(side, text, update_context),
+                            Err(refusal) => tracing::debug!(refusal, "a version was not read again"),
+                        }
                     }
                     update_context.notify();
                 });
                 if let Err(error) = taken {
-                    tracing::debug!(%error, "a comparison closed before its earlier version was read again");
+                    tracing::debug!(%error, "a comparison closed before its versions were read again");
                 }
             }));
         }
@@ -236,29 +250,32 @@ impl ComparisonDocument {
         Ok(())
     }
 
-    /// Shows `earlier_text` at the left, unless that has the same text already. What is in view stays (COMPARE-051).
-    pub(crate) fn take_earlier_text(&mut self, earlier_text: EarlierText, context: &mut Context<'_, Self>) {
-        let (earlier, text) = earlier_text.into_side();
-        self.earlier = earlier;
+    /// Shows `version` on `side`, which is no document, unless that has the same text already. What is in view stays (COMPARE-051).
+    pub(crate) fn take_text(&mut self, side: ComparedSide, version: EarlierText, context: &mut Context<'_, Self>) {
+        let (kept, text) = version.into_side();
+        match side {
+            ComparedSide::Left => self.earlier = kept,
+            ComparedSide::Right => self.later = Some(kept),
+        }
         self.whole = WholeVersions::default();
         self.look_at_whole_versions(context);
         context.notify();
-        let left = self.editor(ComparedSide::Left).clone();
-        let known = left.read(context).model().map(|model| (model.snapshot(), model.snapshot().position_of(model.selection().head)));
+        let editor = self.editor(side).clone();
+        let known = editor.read(context).model().map(|model| (model.snapshot(), model.snapshot().position_of(model.selection().head)));
         if known.as_ref().zip(text.as_ref().ok()).is_some_and(|((shown, _), file)| shown.has_text(&file.text)) {
             return;
         }
         self.compared = None;
-        self.is_left_text_new = text.is_ok();
+        self.is_left_text_new = if side == ComparedSide::Left { text.is_ok() } else { self.is_left_text_new };
         self.shows_first_difference = known.is_none();
         if text.is_err() {
             if let Some((_, is_stopped)) = self.comparing.take() {
                 is_stopped.store(true, Ordering::Relaxed);
             }
             self.placed_beside = None;
-            self.editor(ComparedSide::Right).clone().update(context, EditorView::leave_other_text);
+            self.editor(side.other()).clone().update(context, EditorView::leave_other_text);
         }
-        left.update(context, |view, editor_context| {
+        editor.update(context, |view, editor_context| {
             view.finish_load(text, editor_context);
             if let Some((_, caret)) = known {
                 view.go_to_place(caret..caret, PlaceToShow::Caret, NavigationReport::Nothing, editor_context);

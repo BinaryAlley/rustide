@@ -157,6 +157,10 @@ impl RepositoryReader for FakeRepositoryReader {
         self.same_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).copied()
     }
 
+    fn are_same_versions(&self, _top_folder: &Path, (commit, path): (&str, &RepositoryPath), _other: (&str, &RepositoryPath)) -> Option<bool> {
+        self.same_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).copied()
+    }
+
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {
         self.commit_file_reads.lock().push((top_folder.to_owned(), commit.to_owned()));
         self.commit_file_answers

@@ -51,6 +51,11 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     /// on a background thread (AGENTS.md rule 24).
     fn is_same_as_committed(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, file: &Path) -> Option<bool>;
 
+    /// Returns whether two versions, each a commit and a path in it, are the same in the repository at `top_folder`, which they are when Git has both under
+    /// one id, or `None` when Git cannot tell it (GITLINK-027). The paths are spelled as the commits have them. Blocks, so it is called on a background
+    /// thread (AGENTS.md rule 24).
+    fn are_same_versions(&self, top_folder: &Path, one: (&str, &RepositoryPath), other: (&str, &RepositoryPath)) -> Option<bool>;
+
     /// Reads the files that the commit or stash `commit` changes in the repository at `top_folder`, with what happened to each (GITHISTORY-091,
     /// GITSTASH-026). Blocks, so it is called on a background thread (AGENTS.md rule 24).
     ///

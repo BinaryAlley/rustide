@@ -1,10 +1,13 @@
 //! Integration tests for [`ComparisonOfVersions`], which a tab of another feature holds (COMPARE-073, COMPARE-101, COMPARE-105).
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Task, Window, div};
 use rustide_commands::{CommandOrigin, CommandOutcome};
-use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions};
+use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, SameVersionCheck, VersionReading, VersionWithoutText};
 use rustide_text::{ComparedSide, TextEncoding};
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, DocumentView, StateRegistry, active_document};
 use rustide_workspace::TextFile;
@@ -64,10 +67,29 @@ impl DocumentView for Holder {
     }
 }
 
+/// Returns `text` as a version written in `encoding`.
+fn text_in(text: &str, encoding: TextEncoding) -> EarlierText {
+    TextFile { text: text.to_owned(), encoding, line_ending: None }.into()
+}
+
+/// Returns a version without a text, of which `is_same` says whether the other one is the same.
+fn without_text(is_same: Option<bool>) -> EarlierText {
+    let check = SameVersionCheck::new(move |_| is_same);
+    EarlierText::NotShown(VersionWithoutText { reason: "It is a picture.".into(), size: Some(81_234), date: None, check })
+}
+
+/// Returns what reading a version from the file at `source` finds.
+fn reading_of(source: PathBuf) -> EarlierText {
+    match fs::read_to_string(&source) {
+        Ok(text) => text_in(&text, TextEncoding::Utf8),
+        Err(_) => EarlierText::Unreadable { reason: "The version is not there.".into(), reading: VersionReading::new(move || reading_of(source.clone())) },
+    }
+}
+
 /// Returns the version called `version` of `Sample.cs` in the folder of `fixture`, with `text`.
 fn version(fixture: &EditorFixture, name: &str, text: &str) -> Result<ComparedVersion, String> {
     let path = fixture.file("Sample.cs", "the file itself\n")?;
-    Ok(ComparedVersion { path, version: name.to_owned().into(), text: TextFile { text: text.to_owned(), encoding: TextEncoding::Utf8, line_ending: None } })
+    Ok(ComparedVersion { path, version: name.to_owned().into(), text: text_in(text, TextEncoding::Utf8) })
 }
 
 /// Opens a tab that holds the comparison of `left` with `right`.
@@ -76,7 +98,18 @@ fn version(fixture: &EditorFixture, name: &str, text: &str) -> Result<ComparedVe
 ///
 /// Returns why there is none.
 fn hold(fixture: &EditorFixture, left: &str, right: &str) -> Result<Entity<ComparisonDocument>, String> {
-    let versions = ComparisonOfVersions { left: version(fixture, "a1b2c3d4", left)?, right: version(fixture, "e5f6a7b8", right)? };
+    hold_versions(fixture, text_in(left, TextEncoding::Utf8), text_in(right, TextEncoding::Utf8))
+}
+
+/// Opens a tab that holds the comparison of `left` with `right`, whatever these are.
+///
+/// # Errors
+///
+/// Returns why there is none.
+fn hold_versions(fixture: &EditorFixture, left: EarlierText, right: EarlierText) -> Result<Entity<ComparisonDocument>, String> {
+    let left = ComparedVersion { text: left, ..version(fixture, "a1b2c3d4", "")? };
+    let right = ComparedVersion { text: right, ..version(fixture, "e5f6a7b8", "")? };
+    let versions = ComparisonOfVersions { left, right };
     let comparison = fixture.context.update(|app| {
         let comparison = versions.create(app)?;
         let held = comparison.clone();
@@ -125,6 +158,107 @@ fn type_text_when_versions_are_compared_should_change_nothing() {
     assert_eq!(texts, [Some("one\n".to_owned()), Some("two\n".to_owned())]);
     let is_held = fixture.context.read(|app| active_document(app).is_some_and(|entry| entry.path() == Path::new("held:1")));
     assert!(is_held && fixture.context.read(|app| fixture.documents.read(app).documents().len()) == 1);
+}
+
+/// Returns the state of the active comparison as the user reads it.
+fn state(fixture: &EditorFixture) -> Value {
+    fixture.context.read(|app| StateRegistry::read(app, "comparison.active")).unwrap_or_default()
+}
+
+/// Covers COMPARE-062 and COMPARE-073: a version without a text is told at either side and at both, and the upper line says whether the versions differ.
+#[test]
+fn create_when_a_version_has_no_text_should_tell_it_at_its_side() {
+    let text = || text_in("one\n", TextEncoding::Utf8);
+    let cases = [
+        ("left", without_text(Some(false)), text(), [true, false], "The versions differ."),
+        ("right", text(), without_text(Some(false)), [false, true], "The versions differ."),
+        ("both, the same", without_text(Some(true)), without_text(Some(true)), [true, true], "The versions are the same."),
+        ("both, not known", without_text(None), without_text(None), [true, true], "Not compared"),
+        ("right, new", EarlierText::Missing, without_text(Some(true)), [false, true], "The versions differ."),
+        ("left, deleted", without_text(Some(true)), EarlierText::Missing, [true, false], "The versions differ."),
+    ];
+    for (case, left, right, is_told, expected) in cases {
+        // Arrange
+        let mut fixture = EditorFixture::new().expect("the shell can be set up");
+
+        // Act
+        hold_versions(&fixture, left, right).expect("the comparison is created");
+
+        // Assert
+        let state = state(&fixture);
+        let told = json!({ "reason": "It is a picture.", "size": 81_234, "date": null });
+        let expected_sides = is_told.map(|is_one| if is_one { told.clone() } else { Value::Null });
+        assert_eq!([&state["left"]["withoutText"], &state["right"]["withoutText"]], expected_sides.each_ref(), "{case}: {state}");
+        assert_eq!((&state["message"], &state["differenceCount"], &state["isComputing"]), (&json!(expected), &Value::Null, &json!(false)), "{case}: {state}");
+        let mut window = fixture.open_window();
+        let drawn = ["comparison-without-text-left", "comparison-without-text-right"].map(|selector| window.debug_bounds(selector).is_some());
+        assert_eq!(drawn, is_told, "{case}");
+    }
+}
+
+/// Covers COMPARE-064 and COMPARE-073: a version that does not exist is empty at either side, and all lines of the other one are added or removed.
+#[test]
+fn create_when_a_version_does_not_exist_should_be_empty_there() {
+    let text = || text_in("one\ntwo\n", TextEncoding::Utf8);
+    for (case, left, right, counts) in [("new", EarlierText::Missing, text(), (0, 2)), ("deleted", text(), EarlierText::Missing, (2, 0))] {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+
+        // Act
+        hold_versions(&fixture, left, right).expect("the comparison is created");
+
+        // Assert
+        let state = state(&fixture);
+        assert_eq!((&state["removedLineCount"], &state["addedLineCount"]), (&json!(counts.0), &json!(counts.1)), "{case}: {state}");
+        assert_eq!(state["message"], Value::Null, "{case}: {state}");
+    }
+}
+
+/// Covers COMPARE-063 and COMPARE-073: "Try Again" reads each version that could not be read, at either side and at both, and compares them then.
+#[test]
+fn read_again_when_versions_can_be_read_now_should_compare_them() {
+    for (case, is_unread) in [("left", [true, false]), ("right", [false, true]), ("both", [true, true])] {
+        // Arrange
+        let mut fixture = EditorFixture::new().expect("the shell can be set up");
+        let sources = ["Left.txt", "Right.txt"].map(|name| fixture.file(name, "").expect("the file can be written"));
+        let [left_source, right_source] = &sources;
+        fs::write(left_source, "one\nold\n").expect("the file can be written");
+        fs::write(right_source, "one\nnew\n").expect("the file can be written");
+        for (source, _) in sources.iter().zip(is_unread).filter(|(_, is_one)| *is_one) {
+            fs::remove_file(source).expect("the file is there");
+        }
+        let comparison = hold_versions(&fixture, reading_of(left_source.clone()), reading_of(right_source.clone())).expect("the comparison is created");
+        let failed = (state(&fixture), fixture.context.read(|app| comparison.read(app).counts_text(app)));
+        let is_link_drawn = fixture.open_window().debug_bounds("comparison.read-again-button").is_some();
+        for (source, text) in sources.iter().zip(["one\nold\n", "one\nnew\n"]) {
+            fs::write(source, text).expect("the file can be written");
+        }
+
+        // Act
+        let outcome = fixture.run("comparison.read-again", &[]);
+
+        // Assert
+        fixture.wait_for_structure();
+        let read = state(&fixture);
+        assert_eq!((&failed.0["message"], failed.1.as_ref(), is_link_drawn), (&json!("The version is not there."), "Not compared", true), "{case}");
+        assert_eq!((outcome, &read["differenceCount"], &read["message"]), (CommandOutcome::Completed, &json!(1), &Value::Null), "{case}: {read}");
+        assert_eq!((&read["left"]["canEdit"], &read["right"]["canEdit"]), (&json!(false), &json!(false)), "{case}: {read}");
+    }
+}
+
+/// Covers COMPARE-061 and COMPARE-101: both versions are told with their encodings, and equal texts say that these differ.
+#[test]
+fn message_when_versions_differ_in_their_encoding_should_name_both() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+
+    // Act
+    hold_versions(&fixture, text_in("one\n", TextEncoding::Utf8), text_in("one\n", TextEncoding::Utf16LittleEndian)).expect("the comparison is created");
+
+    // Assert
+    let state = state(&fixture);
+    assert_eq!((&state["left"]["encoding"], &state["right"]["encoding"]), (&json!("UTF-8"), &json!("UTF-16 LE")), "{state}");
+    assert_eq!(state["message"], json!("The texts are the same. Only the encoding differs: UTF-8 and UTF-16 LE."), "{state}");
 }
 
 /// Covers COMPARE-104 and COMPARE-105: no comparison is created for an agent that may not use one of the paths.

@@ -1,4 +1,4 @@
-//! The [`EarlierText`] type: what a comparison has at its left (COMPARE-061 to COMPARE-064).
+//! The [`EarlierText`] type: what a comparison has at its left, and at its right when that is no document (COMPARE-061 to COMPARE-064).
 
 use std::{fmt, path::Path, sync::Arc, time::SystemTime};
 
@@ -6,7 +6,7 @@ use gpui::SharedString;
 use rustide_text::{LineEnding, TextEncoding};
 use rustide_workspace::TextFile;
 
-/// The most bytes that a version at the left of a comparison has. Whoever reads one for it reads no more, and tells a larger one as [`EarlierText::NotShown`].
+/// The most bytes that a version in a comparison has. Whoever reads one for it reads no more, and tells a larger one as [`EarlierText::NotShown`].
 pub const MAXIMUM_COMPARED_BYTES: usize = 16 * 1024 * 1024;
 
 /// What the commands of an editor say whose version has no text.
@@ -42,7 +42,7 @@ pub struct VersionWithoutText {
     pub size: Option<u64>,
     /// When it was made, unless that is not known.
     pub date: Option<SystemTime>,
-    /// Finds out whether the file as it is now is the same.
+    /// Finds out whether what it is compared with is the same.
     pub check: SameVersionCheck,
 }
 
@@ -60,11 +60,12 @@ impl VersionWithoutText {
 #[derive(Clone)]
 pub struct VersionReading(Arc<dyn Fn() -> EarlierText + Send + Sync>);
 
-/// Finds out whether a file holds the same as an earlier version. It blocks, so the comparison calls it on a background thread (AGENTS.md rule 24).
+/// Finds out whether the file, or the version, that a version is compared with holds the same. It blocks, so the comparison calls it on a background thread
+/// (AGENTS.md rule 24).
 #[derive(Clone)]
 pub struct SameVersionCheck(Arc<AskWhetherSame>);
 
-/// What a comparison keeps of the version at its left beside the text, which its editor has.
+/// What a comparison keeps of a version beside the text, which its editor has.
 #[derive(Debug, Clone)]
 pub(crate) enum EarlierSide {
     /// It has a text, which was written like this.
@@ -106,6 +107,32 @@ impl EarlierText {
 }
 
 impl EarlierSide {
+    /// Returns whether it has a text to show, be it that of a file that did not exist.
+    pub(crate) const fn shows_text(&self) -> bool {
+        matches!(self, Self::Text { .. } | Self::Missing)
+    }
+
+    /// Returns whether the file did not exist.
+    pub(crate) const fn is_missing(&self) -> bool {
+        matches!(self, Self::Missing)
+    }
+
+    /// Returns what it is when it is there without a text that is shown.
+    pub(crate) const fn not_shown(&self) -> Option<&VersionWithoutText> {
+        match self {
+            Self::NotShown(version) => Some(version),
+            Self::Text { .. } | Self::Missing | Self::Unreadable { .. } => None,
+        }
+    }
+
+    /// Returns why it could not be read and what reads it again, when it could not.
+    pub(crate) const fn unreadable(&self) -> Option<(&SharedString, &VersionReading)> {
+        match self {
+            Self::Unreadable { reason, reading } => Some((reason, reading)),
+            Self::Text { .. } | Self::Missing | Self::NotShown(_) => None,
+        }
+    }
+
     /// Returns the encoding of the text, if there is one.
     pub(crate) const fn encoding(&self) -> Option<TextEncoding> {
         match self {

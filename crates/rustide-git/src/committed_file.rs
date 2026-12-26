@@ -101,6 +101,30 @@ fn ids_of(program: &GitProgram, top_folder: &Path, commit: &str, (path, file): (
     Ok(str::from_utf8(output.trim_ascii()).ok().map(|now| (committed.object, now.to_owned())))
 }
 
+/// Returns whether Git has the versions `one` and `other`, each a commit and a path in it, under one id, or `None` when it cannot tell that. A repository
+/// inside this one has the id of its commit. Blocks, so it is called on a background thread (AGENTS.md rule 24).
+pub(crate) fn are_same_versions(program: &GitProgram, top_folder: &Path, one: (&str, &RepositoryPath), other: (&str, &RepositoryPath)) -> Option<bool> {
+    if program.is_missing() || is_no_commit(one.0) || is_no_commit(other.0) {
+        return None;
+    }
+    let mut command = program.reading_command(&["rev-parse"]);
+    for (commit, path) in [one, other] {
+        command.arg(object_in(commit, &path_from_bytes(path.as_bytes())?));
+    }
+    let output = finish_reading(command.current_dir(top_folder).stdin(Stdio::null()))
+        .inspect_err(|said| tracing::debug!(reason = said.reason(), "Git cannot compare two versions"))
+        .ok()?;
+    let mut ids = str::from_utf8(&output).ok()?.lines();
+    Some(ids.next()? == ids.next()?)
+}
+
+/// Returns the name that Git takes for what `commit` has at `path`.
+fn object_in(commit: &str, path: &Path) -> OsString {
+    let mut object = OsString::from(format!("{commit}:"));
+    object.push(path);
+    object
+}
+
 /// Returns whether `commit` cannot name one, so that Git is not asked about it.
 fn is_no_commit(commit: &str) -> bool {
     commit.is_empty() || commit.starts_with('-')
@@ -141,10 +165,8 @@ fn path_on_this_computer(path: &RepositoryPath) -> Result<PathBuf, GitMessage> {
 /// more is read.
 fn read_checked_out(program: &GitProgram, top_folder: &Path, commit: &str, path: &Path, maximum: usize) -> Result<Option<Vec<u8>>, GitMessage> {
     let not_run = |error: io::Error| message(&format!("Git could not be run: {error}"));
-    let mut object = OsString::from(format!("{commit}:"));
-    object.push(path);
     let mut command = program.reading_command(&["cat-file", "--filters"]);
-    command.arg(&object).current_dir(top_folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.arg(object_in(commit, path)).current_dir(top_folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(not_run)?;
     let (Some(mut stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         end_child(&mut child);

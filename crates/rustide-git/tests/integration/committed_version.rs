@@ -332,3 +332,32 @@ fn is_same_as_committed_when_asked_should_compare_what_git_stores() {
     let path = RepositoryPath::from_bytes(b"Picture.png".to_vec());
     assert_eq!(repository.program().is_same_as_committed(&folder, "--help", &path, &folder.join("Same.png")), None, "an option is no commit");
 }
+
+/// Covers GITLINK-027 and COMPARE-062: two committed versions are the same when Git has both under one id, also those of a repository inside the repository.
+#[test]
+fn are_same_versions_when_asked_should_compare_the_ids() {
+    // Arrange
+    let picture: &[u8] = b"\x89PNG\r\n\x1A\n\0\0\0\rIHDR";
+    let repository = repository_with(&[("Picture.png", picture), ("-Odd [name].png", picture), ("Other.png", b"\0other")]).expect("git works");
+    repository.add_to_index(&[("160000", 0, b"Module")]).expect("git works");
+    repository.git(["commit", "--quiet", "--message", "module"]).expect("git works");
+    let cases = [
+        ("a renamed file", ("HEAD~1", "Picture.png"), ("HEAD", "-Odd [name].png"), Some(true)),
+        ("other bytes", ("HEAD~1", "Picture.png"), ("HEAD", "Other.png"), Some(false)),
+        ("a repository inside", ("HEAD", "Module"), ("HEAD", "Module"), Some(true)),
+        ("a file and a repository inside", ("HEAD", "Picture.png"), ("HEAD", "Module"), Some(false)),
+        ("no such file", ("HEAD", "Picture.png"), ("HEAD", "Gone.png"), None),
+        ("an option in place of a commit", ("--help", "Picture.png"), ("HEAD", "Picture.png"), None),
+        ("no commit", ("HEAD", "Picture.png"), ("", "Picture.png"), None),
+    ];
+
+    for (case, (one, one_name), (other, other_name), expected) in cases {
+        let [one_path, other_path] = [one_name, other_name].map(|name| RepositoryPath::from_bytes(name.as_bytes().to_vec()));
+
+        // Act
+        let is_same = repository.program().are_same_versions(&repository.folder(), (one, &one_path), (other, &other_path));
+
+        // Assert
+        assert_eq!(is_same, expected, "case: {case}");
+    }
+}

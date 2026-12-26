@@ -76,9 +76,9 @@ impl ComparisonDocument {
         };
         let has_document = side == ComparedSide::Right && self.has_document();
         let written_as = has_document.then(|| self.document().read(app).written_as()).flatten();
-        let (encoding, line_ending) = match side {
-            ComparedSide::Left => (self.earlier.encoding(), self.earlier.line_ending()),
-            ComparedSide::Right => (written_as.map(|(encoding, _)| encoding), written_as.map(|(_, line_ending)| line_ending)),
+        let (encoding, line_ending) = match self.version(side) {
+            Some(kept) => (kept.encoding(), kept.line_ending()),
+            None => (written_as.map(|(encoding, _)| encoding), written_as.map(|(_, line_ending)| line_ending)),
         };
         let model = self.editor(side).read(app).model();
         json!({
