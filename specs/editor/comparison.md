@@ -295,19 +295,20 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-062** (CMP-2) — **No text, or too large** (GITLINK-014; decision). In place of a text its side shows size,
   date if known, and the reason. The upper line says "The versions differ." or "The versions are the same." Pictures are
   not compared as pictures. In detail (decisions):
-  - A version at the left of more than 16 MiB is too large. The file at the right has no limit, because it is the open
+  - A version of more than 16 MiB is too large, at either side. The file itself has no limit, because it is the open
     document.
   - Whether the versions are the same is found in the background, for a committed version by the ids that Git has for both
     contents, and for two files byte by byte. It is asked again when the file at the right changes on the disk and is read
     again. Until it is known the upper line says "Comparing...", and "Not compared" when it cannot be found out. A text
-    with unsaved changes differs, and so does a version without a text from one that does not exist.
+    with unsaved changes differs, and so does a version without a text from one that does not exist. Two versions that
+    Git keeps are the same when it has both under one id, for example after only the right to run the file changed.
   - The other side stays readable, and in Inline Mode both sides show beside each other. Nothing is colored, and there are
     no differences to go to.
 - **COMPARE-063** (CMP-2) — **A file that vanishes** (decision). When the right file is deleted while compared, its open
   document stays as any other does (changes-outside.md). When a text cannot be read at all, its side says which and why,
   with a link "Try Again" (`comparison.read-again`); the other side stays readable, also in Inline Mode, and the upper line
   says "Not compared" in place of the counts. "Try Again" reads each side that could not be read, in the background, and
-  leaves the other as it is.
+  leaves the other as it is. Both sides can be versions that Git keeps (COMPARE-073); each has the link then.
 - **COMPARE-064** (CMP-2) — **New and deleted files** (GITLINK-011): the missing side is empty and named "(Does not
   exist)". All lines of the other are added or removed. In Side-By-Side Mode both sides show (decision). At the right,
   a file that does not exist cannot be edited.
@@ -342,7 +343,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   (published for the link; inferred for what it does). In detail (decisions):
   - Both texts are versions that Git keeps, so neither can be edited. A renamed file has its old path at the left and is
     one row of the tree with the new one. A file that one side does not have is empty there, "(Does not exist)".
-  - A version that is no text is not shown as one: a sentence stands in place of the comparison.
+  - A version without a text shows as COMPARE-062 to COMPARE-064 say, at either side and at both. What a commit has in
+    place of a file, such as a repository inside this one, is told in the same way, without size and date.
   - The same two compared again bring their tab to the front and read both ends anew. Without a difference the tab says
     "Both have the same files.".
   - What Git cannot do is said in the tab in place of the comparison, with what Git said. Closing the tab ends what Git
