@@ -936,6 +936,8 @@ fn preview_selected_file(explorer: &Entity<SolutionExplorer>, app: &mut App) {
         return;
     }
     let Ok(path) = explorer.read(app).path_to_open(None, OpenedNode::File) else { return };
+    // Whoever selects a file works in the tree, and not in the document that shows from now on (NAVHIST-024).
+    NavigationService::record_tool_window_activation(app, SOLUTION_EXPLORER_WINDOW);
     if let Err(reason) = show_in_preview(&path, app) {
         tracing::debug!(reason, "the selected file cannot be shown");
     }

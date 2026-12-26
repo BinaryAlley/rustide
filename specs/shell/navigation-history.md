@@ -166,7 +166,8 @@ A **place** is a document and a caret position in it (line and column), or a too
   activates the tool window again and selects that item again if it still exists (operator: the place is "the panel
   itself with the selected file"). Its row shows the tool window's title (capture). Opening a file from a tool window,
   as from Solution Explorer or the source control window, records two places: the tool window with the item selected
-  there, then the opened document at its caret's line (operator). Rustide's other
+  there, then the opened document at its caret's line (operator). A file that is only shown in the preview tab because it
+  is selected (SETOOL-014) is no place: the focus stays in the tree, which is the place that is recorded (decision). Rustide's other
   current tool windows do not take part until their specs say so.
 
 ### Moving backward and forward

@@ -436,6 +436,7 @@ fn back_and_forward_when_an_item_was_selected_in_the_results_should_select_it_ag
     for (case, leaving, returning) in [("Home", HOME, BACK), ("Back", BACK, FORWARD), ("clearing", CLEAR_SEARCH, FORWARD)] {
         // Arrange
         let shell = SearchShell::with_solution().expect("the shell can be set up");
+        shell.run("solution-explorer.preview-selected-items", &[]);
         shell.search_for("customer");
         let first_match = shell.selected();
         shell.run_on("solution-explorer.select-node", "customer.json");

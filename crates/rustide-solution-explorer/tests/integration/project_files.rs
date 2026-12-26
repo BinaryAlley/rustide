@@ -365,6 +365,7 @@ fn right_and_left_when_pressed_in_the_tree_should_expand_collapse_and_walk_it() 
         // Arrange
         let (shell, mut window) = open_shell().expect("the shell can be set up");
         shell.choose_setting(OPEN_PROJECT_FILES, json!(opens_project_files));
+        shell.run("solution-explorer.preview-selected-items", &[]);
         shell.run_on(SELECT_NODE, "docs");
         let steps = [
             ("right", "docs", Some("expanded")),

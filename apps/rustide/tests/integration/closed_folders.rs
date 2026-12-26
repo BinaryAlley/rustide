@@ -392,6 +392,8 @@ fn answer_request_when_an_agent_points_at_a_closed_file_should_not_open_it() {
             ("error-list.open-entry", vec![("entry", &entry)]),
             ("output.go-to-message", vec![("line", "0")]),
         ];
+        // Otherwise the person who selects the file has it open already.
+        shell.shell.run("solution-explorer.preview-selected-items", &[]);
 
         for (id, pairs) in ways {
             shell.shell.run("solution-explorer.select-node", &[("node", &node)]);

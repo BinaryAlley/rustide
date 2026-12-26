@@ -128,6 +128,8 @@ impl Opened {
         if situation.has_document() {
             run_command(&context, "file.open-file", &[("path", &files.notes.to_string_lossy())]);
         }
+        // A file that is selected would show, and there would be a document.
+        run_command(&context, "solution-explorer.preview-selected-items", &[]);
         if situation.selected_row().is_some_and(|row| click_explorer_row(&context, row).is_empty()) {
             return Err("the Solution Explorer has no such row".into());
         }

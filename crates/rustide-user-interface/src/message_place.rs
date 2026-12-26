@@ -116,7 +116,12 @@ pub fn show_in_preview(path: &Path, app: &mut App) -> Result<(), String> {
         return Ok(());
     }
     let documents = main_document_well(app).ok_or_else(|| "No document well is open.".to_owned())?;
-    go_to(&documents, path, None, OpenedAs::Preview, DocumentFocus::Stays, app)
+    // Not through `activating`: nobody went anywhere, so no place is recorded (NAVHIST-024).
+    with_plain_path(&documents, path, app, |well, plain, open_app| {
+        open_or_activate(well, plain.to_path_buf(), OpenedAs::Preview, DocumentFocus::Stays, open_app)?;
+        open_app.set_global(PlaceToShow::default());
+        Ok(())
+    })
 }
 
 /// Returns how a file opens from a list of results: as a preview while the focus stays in the list, unless the setting says otherwise (DOCWELL-053).
