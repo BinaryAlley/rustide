@@ -57,7 +57,7 @@ fn ask_during_a_build() -> Result<(RestoringShell, PlayedBuild), String> {
 /// Returns what did not happen.
 fn take_next_restore(restoring: &RestoringShell) -> Result<PlayedBuild, String> {
     // The first one still counts as running until Rustide has heard of its end.
-    if restoring.shell.wait_until_shown(|_| restoring.state()["startedBy"] == json!("command")) {
+    if restoring.shell.wait_until_shown(|_| restoring.state().get("startedBy") == Some(&json!("command"))) {
         restoring.take_restore()
     } else {
         Err("no restore followed".to_owned())
