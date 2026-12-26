@@ -7,15 +7,14 @@ use gpui::{
     AnyElement, Bounds, Context, Div, Font, Hsla, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Pixels, SharedString,
     Styled as _, Window, div, prelude::FluentBuilder as _, px, size,
 };
-use rustide_editor::text_columns;
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{
-    ActiveTheme, AreaColumns, ColoredMarks, MarkTrack, OutputPlace, OutputReading, OutputScroll, ShownLine, character_width, editor_font, pointer_capture,
-    to_color, to_float,
+    ActiveTheme, AreaColumns, ColoredMarks, MarkTrack, OutputPlace, OutputReading, OutputScroll, ScrollAxis, ShownLine, TextGeometry, character_width,
+    editor_font, pointer_capture, shown_text, to_color, to_float,
 };
-use rustide_workspace::{OUTPUT_TAB_SIZE, OutputLine, OutputLineKind, OutputSnapshot};
+use rustide_workspace::{OutputLine, OutputLineKind, OutputSnapshot};
 
-use crate::{OutputWindow, line_color, output_scroll_bar::ScrollAxis, shown_text, text_geometry::TextGeometry};
+use crate::{OutputWindow, line_color};
 
 /// What the rows of one frame have in common.
 struct FrameRows {
@@ -109,7 +108,7 @@ impl OutputWindow {
         is_caret_shown: bool,
     ) -> FrameRows {
         let scroll = reading.scroll(snapshot);
-        let shown_lines = || self.shown_lines(snapshot, reading.visible_lines(snapshot), scroll.column..end_column(&geometry, scroll));
+        let shown_lines = || self.shown_lines(snapshot, reading.visible_lines(snapshot), scroll.column..geometry.end_column(scroll));
         let searchable = self.searchable.as_ref();
         FrameRows {
             geometry,
@@ -160,8 +159,7 @@ impl FrameRows {
     fn render_row(&self, index: usize, line: OutputLine<'_>, color: Hsla) -> Div {
         let (geometry, scroll) = (&self.geometry, self.scroll);
         let row_height = px(geometry.row_height);
-        let end_column = end_column(geometry, scroll);
-        let shown: SharedString = shown_text(line.text, scroll.column..end_column).into();
+        let shown: SharedString = shown_text(line.text, scroll.column..geometry.end_column(scroll)).into();
         let text = piece(geometry.inset, row_height)
             .debug_selector(move || format!("output-line-text-{index}"))
             .whitespace_nowrap()
@@ -179,10 +177,10 @@ impl FrameRows {
             .h(row_height)
             .children(self.render_opened_box(index))
             .children(self.render_searched_area(index))
-            .children(self.render_selection(index, line, end_column))
+            .children(self.render_selection(index, line))
             .children(self.render_marks(index))
             .child(text)
-            .children(self.render_caret(index, line, end_column))
+            .children(self.render_caret(index, line))
     }
 
     /// Returns the box of the line `index` when that is the one whose place was opened last.
@@ -221,35 +219,20 @@ impl FrameRows {
         })
     }
 
-    /// Returns the fill of what is selected in the line `index` up to the column `end_column`, with one column for the line break when that is selected too.
-    fn render_selection(&self, index: usize, line: OutputLine<'_>, end_column: usize) -> Option<Div> {
-        let (start, end) = self.selection.filter(|(start, end)| (start.line..=end.line).contains(&index))?;
-        let first = if start.line == index { columns_before(line, start.offset) } else { 0 }.max(self.scroll.column);
-        let last = if end.line == index { columns_before(line, end.offset) } else { columns_before(line, line.text.len()).saturating_add(1) };
-        let (left, right) = (self.geometry.column_left(first, self.scroll), self.geometry.column_left(last.min(end_column), self.scroll));
-        (right > left).then(|| piece(left, px(self.geometry.row_height)).w(px(right - left)).bg(to_color(self.theme.colors.selection_fill)))
+    /// Returns the fill of what is selected in the line `index`, with one column for the line break when that is selected too.
+    fn render_selection(&self, index: usize, line: OutputLine<'_>) -> Option<Div> {
+        let Range { start, end } = self.geometry.selection_in(self.selection?, (index, line.text), self.scroll)?;
+        Some(piece(start, px(self.geometry.row_height)).w(px(end - start)).bg(to_color(self.theme.colors.selection_fill)))
     }
 
-    /// Returns the caret when it shows, is in the line `index` and before the column `end_column`.
-    fn render_caret(&self, index: usize, line: OutputLine<'_>, end_column: usize) -> Option<Div> {
-        let caret = self.caret.filter(|caret| caret.line == index)?;
-        let column = Some(columns_before(line, caret.offset)).filter(|column| (self.scroll.column..end_column).contains(column))?;
-        let left = self.geometry.column_left(column, self.scroll);
+    /// Returns the caret when it shows and is in the line `index` and in view.
+    fn render_caret(&self, index: usize, line: OutputLine<'_>) -> Option<Div> {
+        let left = self.geometry.caret_in(self.caret.filter(|caret| caret.line == index)?.offset, line.text, self.scroll)?;
         Some(piece(left, px(self.geometry.row_height)).w(px(self.theme.metrics.editor_caret_width.get())).bg(to_color(self.theme.colors.caret)))
     }
-}
-
-/// Returns the column behind the last one that is drawn when the text is scrolled to `scroll`: one more than fits, which is cut off at the right.
-fn end_column(geometry: &TextGeometry, scroll: OutputScroll) -> usize {
-    scroll.column.saturating_add(geometry.viewport().columns).saturating_add(1)
 }
 
 /// Returns an element as tall as a row, `left` right of the row's left side.
 fn piece(left: f32, row_height: Pixels) -> Div {
     div().absolute().top_0().h(row_height).left(px(left))
-}
-
-/// Returns the columns that the first `offset` bytes of `line` take.
-fn columns_before(line: OutputLine<'_>, offset: usize) -> usize {
-    text_columns(line.text.get(..offset).unwrap_or_default(), OUTPUT_TAB_SIZE)
 }

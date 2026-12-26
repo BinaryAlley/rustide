@@ -3,15 +3,15 @@
 use std::ops::Range;
 
 use rustide_editor::{Movement, home_offset, offset_at_column, text_columns, word_length_after, word_length_before, word_lengths_around};
-use rustide_workspace::{OUTPUT_TAB_SIZE, OutputSnapshot};
+use rustide_workspace::OUTPUT_TAB_SIZE;
 
-use crate::{OutputPlace, OutputScroll, OutputViewport, to_count, to_float};
+use crate::{OutputPlace, OutputScroll, OutputViewport, TextLines, to_count, to_float};
 
 /// The part of a row that counts as none when positions are compared, because a position comes from pixels.
 const ROUNDING: f64 = 0.01;
 
-/// How the user reads one output: where its text is scrolled and whether it follows its end, the caret, what is selected, and the message whose place was
-/// opened last (OUTPUT-011).
+/// How the user reads one output, or another text of [`TextLines`]: where its text is scrolled and whether it follows its end, the caret, what is selected, and
+/// the message whose place was opened last (OUTPUT-011).
 ///
 /// Lines are remembered by their number, so everything stays with its line while older lines are removed. What was in lines that are gone moves to the first
 /// line that is left, and an output that was emptied is read from anew.
@@ -52,14 +52,15 @@ impl Default for OutputReading {
 
 impl OutputReading {
     /// Returns the reading for the lines of `snapshot` on a screen with room for `viewport`: this one, or a new one when the output was emptied since.
-    pub(crate) fn caught_up(self, snapshot: &OutputSnapshot, viewport: OutputViewport) -> Self {
+    #[must_use]
+    pub fn caught_up(self, snapshot: &impl TextLines, viewport: OutputViewport) -> Self {
         let emptied_count = snapshot.emptied_count();
         let current = if self.emptied_count == emptied_count { self } else { Self { emptied_count, ..Self::default() } };
         Self { viewport, ..current }
     }
 
     /// Returns whether this is about the lines of `snapshot`: the output was not emptied between them.
-    pub const fn is_of(&self, snapshot: &OutputSnapshot) -> bool {
+    pub fn is_of(&self, snapshot: &impl TextLines) -> bool {
         self.emptied_count == snapshot.emptied_count()
     }
 
@@ -69,7 +70,7 @@ impl OutputReading {
     }
 
     /// Returns which part of `snapshot` is on the screen.
-    pub fn scroll(&self, snapshot: &OutputSnapshot) -> OutputScroll {
+    pub fn scroll(&self, snapshot: &impl TextLines) -> OutputScroll {
         let end = self.scroll_at_end(snapshot);
         if self.is_following {
             return end;
@@ -81,30 +82,30 @@ impl OutputReading {
     }
 
     /// Returns where the caret is in `snapshot`.
-    pub fn caret(&self, snapshot: &OutputSnapshot) -> OutputPlace {
+    pub fn caret(&self, snapshot: &impl TextLines) -> OutputPlace {
         self.caret.map_or_else(|| end_of(snapshot), |caret| place_of(caret.head, snapshot))
     }
 
     /// Returns where the selected text of `snapshot` starts and ends, or `None` when none is selected.
-    pub fn selection(&self, snapshot: &OutputSnapshot) -> Option<(OutputPlace, OutputPlace)> {
+    pub fn selection(&self, snapshot: &impl TextLines) -> Option<(OutputPlace, OutputPlace)> {
         let caret = self.caret?;
         let (anchor, head) = (place_of(caret.anchor, snapshot), place_of(caret.head, snapshot));
         (anchor != head).then(|| (anchor.min(head), anchor.max(head)))
     }
 
     /// Returns the index of the line whose place was opened last, or `None` when none was or the line was removed since (OUTPUT-053).
-    pub fn opened_line(&self, snapshot: &OutputSnapshot) -> Option<usize> {
+    pub fn opened_line(&self, snapshot: &impl TextLines) -> Option<usize> {
         snapshot.index_of(self.opened_line?)
     }
 
     /// Takes note that the place that the line at `line` of `snapshot` names was opened.
-    pub(crate) fn open_line(&mut self, line: usize, snapshot: &OutputSnapshot) {
+    pub(crate) fn open_line(&mut self, line: usize, snapshot: &impl TextLines) {
         self.opened_line = Some(snapshot.number_of(line));
     }
 
     /// Scrolls by `rows` down and `columns` to the right. Reaching the last line follows the end from then on, and going up stops that (OUTPUT-021,
     /// OUTPUT-022).
-    pub fn scroll_by(&mut self, rows: f64, columns: isize, snapshot: &OutputSnapshot) {
+    pub fn scroll_by(&mut self, rows: f64, columns: isize, snapshot: &impl TextLines) {
         if rows != 0.0 {
             let was_following = self.is_following;
             self.scroll_to_row(self.scroll(snapshot).rows_above() + rows, snapshot);
@@ -119,7 +120,7 @@ impl OutputReading {
 
     /// Scrolls so that `row`, with the part of it that is above the screen, is the first one, as far as there is text. Reaching the last line follows the end
     /// from then on.
-    pub fn scroll_to_row(&mut self, row: f64, snapshot: &OutputSnapshot) {
+    pub fn scroll_to_row(&mut self, row: f64, snapshot: &impl TextLines) {
         let row = row.max(0.0);
         if row + ROUNDING >= self.scroll_at_end(snapshot).rows_above() {
             self.is_following = true;
@@ -132,7 +133,7 @@ impl OutputReading {
 
     /// Scrolls so that the row and the column of `first` are the first ones, as far as there is text, and stops following the end, also when the last line is
     /// in view then: something there is to be read (QUICKFIND-036).
-    pub fn show_from(&mut self, first: (f32, f32), snapshot: &OutputSnapshot) {
+    pub fn show_from(&mut self, first: (f32, f32), snapshot: &impl TextLines) {
         let (row, column) = first;
         self.stop_following(snapshot);
         self.set_top(f64::from(row).clamp(0.0, self.scroll_at_end(snapshot).rows_above()), snapshot);
@@ -140,19 +141,19 @@ impl OutputReading {
     }
 
     /// Scrolls so that `column` is the first one, as far as any line has text.
-    pub fn scroll_to_column(&mut self, column: usize, snapshot: &OutputSnapshot) {
+    pub fn scroll_to_column(&mut self, column: usize, snapshot: &impl TextLines) {
         self.left = column.min(self.last_column(snapshot));
     }
 
     /// Returns the indexes of the lines of `snapshot` that are on the screen, at least in part.
-    pub fn visible_lines(&self, snapshot: &OutputSnapshot) -> Range<usize> {
+    pub fn visible_lines(&self, snapshot: &impl TextLines) -> Range<usize> {
         let scroll = self.scroll(snapshot);
         let count = to_count((self.viewport.rows + scroll.hidden_part).ceil());
         scroll.line..scroll.line.saturating_add(count).min(snapshot.line_count())
     }
 
     /// Puts the caret at `place`, which a click does, and selects from where the selection started when `extends` holds (OUTPUT-021, OUTPUT-030).
-    pub fn place_caret(&mut self, place: OutputPlace, extends: bool, snapshot: &OutputSnapshot) {
+    pub fn place_caret(&mut self, place: OutputPlace, extends: bool, snapshot: &impl TextLines) {
         if snapshot.line_count() == 0 {
             return;
         }
@@ -163,7 +164,7 @@ impl OutputReading {
     }
 
     /// Selects the word, the punctuation or the spaces at `place`, as a double-click does.
-    pub fn select_word(&mut self, place: OutputPlace, snapshot: &OutputSnapshot) {
+    pub fn select_word(&mut self, place: OutputPlace, snapshot: &impl TextLines) {
         let (before, after) = split_at(snapshot, place);
         let (length_before, length_after) = word_lengths_around(before.chars().rev(), after.chars());
         self.place_caret(OutputPlace { offset: place.offset.saturating_sub(length_before), ..place }, false, snapshot);
@@ -171,20 +172,20 @@ impl OutputReading {
     }
 
     /// Selects the whole line of `place`, as a click more does.
-    pub fn select_line(&mut self, place: OutputPlace, snapshot: &OutputSnapshot) {
+    pub fn select_line(&mut self, place: OutputPlace, snapshot: &impl TextLines) {
         self.place_caret(OutputPlace { offset: 0, ..place }, false, snapshot);
         self.place_caret(end_of_line(place.line, snapshot), true, snapshot);
     }
 
     /// Selects the whole text and leaves it where it is on the screen.
-    pub fn select_all(&mut self, snapshot: &OutputSnapshot) {
+    pub fn select_all(&mut self, snapshot: &impl TextLines) {
         self.place_caret(OutputPlace::default(), false, snapshot);
         self.place_caret(end_of(snapshot), true, snapshot);
     }
 
     /// Moves the caret as `movement` says, as in the editor, and scrolls it into view. It selects what it passes when `extends` holds. Moving to the end of the
     /// text follows the end from then on, and every other movement stops that (OUTPUT-021, OUTPUT-022).
-    pub fn move_caret(&mut self, movement: Movement, extends: bool, snapshot: &OutputSnapshot) {
+    pub fn move_caret(&mut self, movement: Movement, extends: bool, snapshot: &impl TextLines) {
         if movement == Movement::DocumentEnd && !extends {
             self.reveal(end_of(snapshot), snapshot);
             self.caret = None;
@@ -217,7 +218,7 @@ impl OutputReading {
     }
 
     /// Scrolls `place` into view, no further than needed.
-    pub fn reveal(&mut self, place: OutputPlace, snapshot: &OutputSnapshot) {
+    pub fn reveal(&mut self, place: OutputPlace, snapshot: &impl TextLines) {
         let top = self.scroll(snapshot).rows_above();
         let row = OutputScroll { line: place.line, ..OutputScroll::default() }.rows_above();
         let rows = f64::from(self.viewport.rows.max(1.0));
@@ -236,7 +237,7 @@ impl OutputReading {
     }
 
     /// Stops following the end: what is on the screen stays there, and the caret stays where it is.
-    fn stop_following(&mut self, snapshot: &OutputSnapshot) {
+    fn stop_following(&mut self, snapshot: &impl TextLines) {
         if self.is_following && snapshot.line_count() > 0 {
             self.keep_caret(snapshot);
             self.set_top(self.scroll_at_end(snapshot).rows_above(), snapshot);
@@ -245,12 +246,12 @@ impl OutputReading {
     }
 
     /// Makes a caret that goes with the end stay where it is now.
-    fn keep_caret(&mut self, snapshot: &OutputSnapshot) {
+    fn keep_caret(&mut self, snapshot: &impl TextLines) {
         self.caret = Some(self.kept_caret(snapshot));
     }
 
     /// Returns the caret as one that does not go with the end.
-    fn kept_caret(&self, snapshot: &OutputSnapshot) -> OutputCaret {
+    fn kept_caret(&self, snapshot: &impl TextLines) -> OutputCaret {
         self.caret.unwrap_or_else(|| {
             let end = end_of(snapshot);
             let head = (snapshot.number_of(end.line), end.offset);
@@ -259,13 +260,13 @@ impl OutputReading {
     }
 
     /// Makes `row` the first one on the screen while the end is not followed.
-    fn set_top(&mut self, row: f64, snapshot: &OutputSnapshot) {
+    fn set_top(&mut self, row: f64, snapshot: &impl TextLines) {
         let top = OutputScroll::with_rows_above(row);
         self.top = (snapshot.number_of(top.line), top.hidden_part);
     }
 
     /// Returns the scroll position at which the last line is at the bottom of the screen.
-    pub fn scroll_at_end(&self, snapshot: &OutputSnapshot) -> OutputScroll {
+    pub fn scroll_at_end(&self, snapshot: &impl TextLines) -> OutputScroll {
         let (line_count, rows) = (snapshot.line_count(), self.viewport.rows.max(1.0));
         let whole_rows = to_count(rows.ceil());
         if line_count < whole_rows || (line_count == whole_rows && rows >= to_float(whole_rows)) {
@@ -276,43 +277,43 @@ impl OutputReading {
 
     /// Returns the last column that can be the first one on the screen: the one with the end of the widest line of all at the right, or the one that is
     /// first now when that is further on (OUTPUT-064).
-    pub fn last_column(&self, snapshot: &OutputSnapshot) -> usize {
+    pub fn last_column(&self, snapshot: &impl TextLines) -> usize {
         snapshot.widest_columns().saturating_add(1).saturating_sub(self.viewport.columns).max(self.left)
     }
 }
 
 /// Returns the index in `snapshot` of the line with the number `number`, which may be the line that says how many are missing, or `None` when it is gone.
-fn index_of(number: u64, snapshot: &OutputSnapshot) -> Option<usize> {
+fn index_of(number: u64, snapshot: &impl TextLines) -> Option<usize> {
     if snapshot.line_count() > 0 && snapshot.number_of(0) == number { Some(0) } else { snapshot.index_of(number) }
 }
 
 /// Returns the place in `snapshot` that the byte `offset` in the line with the number `number` is at. When the line is gone, it is the start of the text.
-fn place_of((number, offset): (u64, usize), snapshot: &OutputSnapshot) -> OutputPlace {
+fn place_of((number, offset): (u64, usize), snapshot: &impl TextLines) -> OutputPlace {
     let place = index_of(number, snapshot).and_then(|line| {
-        let text = snapshot.line(line)?.text;
+        let text = snapshot.line_text(line)?;
         Some(OutputPlace { line, offset: text.floor_char_boundary(offset) })
     });
     place.unwrap_or_default()
 }
 
 /// Returns the place at the end of `snapshot`.
-fn end_of(snapshot: &OutputSnapshot) -> OutputPlace {
+fn end_of(snapshot: &impl TextLines) -> OutputPlace {
     end_of_line(snapshot.line_count().saturating_sub(1), snapshot)
 }
 
 /// Returns the place at the end of the line at `line` of `snapshot`.
-fn end_of_line(line: usize, snapshot: &OutputSnapshot) -> OutputPlace {
-    OutputPlace { line, offset: snapshot.line(line).map_or(0, |found| found.text.len()) }
+fn end_of_line(line: usize, snapshot: &impl TextLines) -> OutputPlace {
+    OutputPlace { line, offset: snapshot.line_text(line).map_or(0, str::len) }
 }
 
 /// Returns the text of the line of `place` in `snapshot`, before the place and after it.
-fn split_at(snapshot: &OutputSnapshot, place: OutputPlace) -> (&str, &str) {
-    snapshot.line(place.line).and_then(|line| line.text.split_at_checked(place.offset)).unwrap_or_default()
+fn split_at(snapshot: &impl TextLines, place: OutputPlace) -> (&str, &str) {
+    snapshot.line_text(place.line).and_then(|text| text.split_at_checked(place.offset)).unwrap_or_default()
 }
 
 /// Returns where `movement` goes from `head`, as in the editor, and the column that further movements up and down keep to. `goal_column` is the one kept so
 /// far.
-fn target_of(movement: Movement, head: OutputPlace, goal_column: Option<usize>, snapshot: &OutputSnapshot) -> (OutputPlace, Option<usize>) {
+fn target_of(movement: Movement, head: OutputPlace, goal_column: Option<usize>, snapshot: &impl TextLines) -> (OutputPlace, Option<usize>) {
     let (before, after) = split_at(snapshot, head);
     let last_line = snapshot.line_count().saturating_sub(1);
     let back = |length: usize| {
@@ -330,7 +331,7 @@ fn target_of(movement: Movement, head: OutputPlace, goal_column: Option<usize>, 
     let vertical = |line: usize| {
         let goal = goal_column.unwrap_or_else(|| text_columns(before, OUTPUT_TAB_SIZE));
         let line = line.min(last_line);
-        let offset = snapshot.line(line).map_or(0, |found| offset_at_column(found.text, goal, OUTPUT_TAB_SIZE));
+        let offset = snapshot.line_text(line).map_or(0, |text| offset_at_column(text, goal, OUTPUT_TAB_SIZE));
         (OutputPlace { line, offset }, Some(goal))
     };
     match movement {
@@ -344,7 +345,7 @@ fn target_of(movement: Movement, head: OutputPlace, goal_column: Option<usize>, 
         Movement::PageDown(rows) => vertical(head.line.saturating_add(rows)),
         Movement::Row(row) => vertical(row.get()),
         Movement::LineStart => {
-            let text = snapshot.line(head.line).map_or("", |line| line.text);
+            let text = snapshot.line_text(head.line).unwrap_or_default();
             (OutputPlace { offset: home_offset(text.chars(), head.offset), ..head }, None)
         }
         Movement::LineEnd => (end_of_line(head.line, snapshot), None),

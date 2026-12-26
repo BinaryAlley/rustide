@@ -1,11 +1,11 @@
 //! What the mouse does in the text of the Output window: placing the caret, selecting, opening places, the wheel and the context menu (OUTPUT-021, OUTPUT-022,
 //! OUTPUT-030, OUTPUT-031, OUTPUT-050).
 
-use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window, px};
+use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window};
 use rustide_commands::CommandArguments;
-use rustide_user_interface::{CommandDispatcher, GO_TO_MESSAGE, OutputPlace};
+use rustide_user_interface::{CommandDispatcher, GO_TO_MESSAGE, OutputPlace, ScrollAxis};
 
-use crate::{OutputWindow, output_scroll_bar::ScrollAxis};
+use crate::OutputWindow;
 
 /// What the pointer drags.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,7 +63,7 @@ impl OutputWindow {
     pub(crate) fn drag_to(&mut self, event: &MouseMoveEvent, _: &mut Window, context: &mut Context<'_, Self>) {
         match self.drag.filter(|_| event.pressed_button.is_some()) {
             Some(PointerDrag::Text) => {
-                let (rows, columns) = self.steps_towards(event.position);
+                let (rows, columns) = self.geometry.map_or((0.0, 0), |geometry| geometry.steps_towards(event.position));
                 if rows != 0.0 || columns != 0 {
                     self.change_reading(context, |reading, snapshot| reading.scroll_by(rows, columns, snapshot));
                 }
@@ -86,15 +86,8 @@ impl OutputWindow {
     /// Handles the wheel, which scrolls along the lines with Shift, as in the editor. With Ctrl, which zooms there, it does nothing.
     pub(crate) fn turn_wheel(&mut self, event: &ScrollEvent, _: &mut Window, context: &mut Context<'_, Self>) {
         let Some(geometry) = self.geometry.filter(|_| !event.modifiers.control) else { return };
-        let delta = event.delta.pixel_delta(px(geometry.row_height));
-        let (across, down) = if event.modifiers.shift { (delta.x + delta.y, px(0.0)) } else { (delta.x, delta.y) };
-        // Touchpads send parts of a column, which add up until they make a whole one.
-        self.wheel_columns -= f32::from(across) / geometry.column_width;
-        let whole = self.wheel_columns.trunc();
-        self.wheel_columns -= whole;
-        #[expect(clippy::cast_possible_truncation, reason = "a float cast to an integer saturates, and no wheel turns that far")]
-        let columns = whole as isize;
-        let rows = f64::from(-f32::from(down) / geometry.row_height);
+        let (rows, columns) = geometry.wheel_steps(event, &mut self.wheel_columns);
+
         self.change_reading(context, |reading, snapshot| reading.scroll_by(rows, columns, snapshot));
     }
 
@@ -111,13 +104,5 @@ impl OutputWindow {
         let (snapshot, reading) = self.service.read(context).chosen_text();
         let geometry = self.geometry.filter(|_| snapshot.line_count() > 0)?;
         Some(geometry.place_at(position, reading.scroll(&snapshot), &snapshot))
-    }
-
-    /// Returns how many rows and columns to scroll for a drag whose pointer is at `position`: none while it is over the text, and one towards it otherwise.
-    fn steps_towards(&self, position: Point<Pixels>) -> (f64, isize) {
-        let Some(area) = self.geometry.map(|geometry| geometry.area) else { return (0.0, 0) };
-        let rows = if position.y < area.top() { -1.0 } else { f64::from(u8::from(position.y >= area.bottom())) };
-        let columns = if position.x < area.left() { -1 } else { isize::from(position.x >= area.right()) };
-        (rows, columns)
     }
 }

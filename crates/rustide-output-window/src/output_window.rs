@@ -11,20 +11,19 @@ use rustide_text::TextVersion;
 use rustide_user_interface::{
     ActiveTheme, COPY_OUTPUT, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GO_TO_MESSAGE, GroupPlace, MenuChoice, MenuPopup, MenuPopupEvent,
     OUTPUT_KEY_CONTEXT, OutputPlace, OutputReading, OutputService, RegistrationError, SELECT_ALL_OUTPUT, SELECT_OUTPUT, SettingsRegistry, SurfaceCorner,
-    SurfaceMarks, TextSurfaceFocus, TextSurfaceHandle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowText, ToolbarButtonBounds,
-    TypingReceiver, menu_rows_state, register_tool_window, to_count, tool_window, tool_window_toolbar, toolbar_state,
+    SurfaceMarks, TextGeometry, TextKey, TextSurfaceFocus, TextSurfaceHandle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowText,
+    ToolbarButtonBounds, TypingReceiver, VisibleRows, menu_rows_state, register_tool_window, text_key, to_count, tool_window, tool_window_toolbar,
+    toolbar_state,
 };
 use rustide_workspace::OutputSnapshot;
 use serde_json::{Value, json};
 
 use crate::{
-    caret_keys::{TextKey, VisibleRows, text_key},
     line_color::COLORS_LINES,
     output_pointer::PointerDrag,
     output_surface::WaitingRange,
     output_toolbar::toolbar_items,
     searchable_text::SearchableText,
-    text_geometry::TextGeometry,
     window_commands::{context_menu, placeholder_commands, show_command},
 };
 

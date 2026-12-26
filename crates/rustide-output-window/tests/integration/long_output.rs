@@ -3,7 +3,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{Modifiers, Window};
-use rustide_output_window::shown_text;
+use rustide_user_interface::shown_text;
 use rustide_workspace::{OutputLimits, Severity};
 use serde_json::json;
 

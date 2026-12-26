@@ -1,10 +1,9 @@
 //! Unit tests for [`TextGeometry`].
 
 use gpui::{Bounds, point, px, size};
-use rustide_user_interface::OutputScroll;
 use rustide_workspace::{OutputEntry, OutputLimits, OutputSnapshot, OutputText};
 
-use crate::text_geometry::TextGeometry;
+use crate::{OutputScroll, TextGeometry};
 
 /// An area of five rows and a half with room for twenty columns, away from the window's corner.
 fn geometry() -> TextGeometry {

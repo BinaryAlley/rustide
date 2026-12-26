@@ -1,11 +1,11 @@
-//! What the keys of the editor for moving do in the text of the Output window (OUTPUT-030).
+//! What the keys of the editor for moving do in a text that is read, such as that of the Output window (OUTPUT-030).
 
 use gpui::Keystroke;
 use rustide_editor::{DisplayRow, Movement};
 
 /// What a key does with the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextKey {
+pub enum TextKey {
     /// It moves the caret.
     Move {
         /// Where the caret goes.
@@ -15,22 +15,22 @@ pub(crate) enum TextKey {
     },
     /// It scrolls by this many rows down and leaves the caret where it is.
     Scroll(i8),
-    /// It opens the place that the caret's line names (OUTPUT-050).
+    /// It is Enter, which opens the place that the caret's line of an output names (OUTPUT-050).
     Open,
 }
 
 /// The rows that can be seen whole, which the keys for pages go by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct VisibleRows {
+pub struct VisibleRows {
     /// The first one.
-    pub(crate) first: usize,
+    pub first: usize,
     /// How many there are.
-    pub(crate) count: usize,
+    pub count: usize,
 }
 
 /// Returns what `keystroke` does while `visible` are the rows on the screen, or `None` when the text has no use for it, as for every key that would change a
 /// text.
-pub(crate) fn text_key(keystroke: &Keystroke, visible: VisibleRows) -> Option<TextKey> {
+pub fn text_key(keystroke: &Keystroke, visible: VisibleRows) -> Option<TextKey> {
     let modifiers = keystroke.modifiers;
     if modifiers.alt || modifiers.platform || modifiers.function {
         return None;

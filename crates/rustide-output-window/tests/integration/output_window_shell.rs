@@ -7,7 +7,7 @@
 //!   counted from 0, as `output.go-to-message` and `lines` count them.
 //! - Parts of the window have the debug selectors [`TOOLBAR`], [`SOURCE_BOX`], [`TEXT_AREA`], [`SCROLL_BAR`] and [`SCROLL_THUMB`]. Each line that is laid out
 //!   has `output-line-N` around its full row and `output-line-text-N` around exactly the text that is laid out.
-//! - The text of a line that is laid out is what `rustide_output_window::shown_text` returns for the line and the visible columns, as no test can read what is
+//! - The text of a line that is laid out is what `rustide_user_interface::shown_text` returns for the line and the visible columns, as no test can read what is
 //!   painted.
 
 use std::{
