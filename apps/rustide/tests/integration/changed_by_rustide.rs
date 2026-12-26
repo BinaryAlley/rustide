@@ -1,5 +1,5 @@
 //! Integration tests for a solution or project file that Rustide itself changes while it is open in a tab (FILEOP-094, OUTSIDE-011, OUTSIDE-013): adding a
-//! project (specs/shell/new-project.md) and adding a reference (specs/solution-explorer/references.md).
+//! project (specs/shell/new-project.md), adding a reference (specs/solution-explorer/references.md) and saving configurations (BUILDCONFIG-057).
 
 use std::fs;
 
@@ -33,11 +33,18 @@ fn add_reference(shell: &SavingShell) -> &'static str {
     "Added.csproj"
 }
 
-/// Covers FILEOP-094, OUTSIDE-011 and OUTSIDE-013: the tab without unsaved edits shows what was written, still without any, and Undo there brings the text
-/// from before back as an unsaved change. Otherwise the user goes on writing in a text that is not the one of the file.
+/// Gives the solution and its project the configuration `Staging`, saves both files, and returns the name.
+fn save_configuration(shell: &SavingShell) -> &'static str {
+    shell.run("build.create-configuration", &[("name", "Staging"), ("createInProjects", "true")]);
+    shell.run("file.save-all", &[]);
+    "Staging"
+}
+
+/// Covers FILEOP-094, BUILDCONFIG-057, OUTSIDE-011 and OUTSIDE-013: the tab without unsaved edits shows what was written, still without any, and Undo there
+/// brings the text from before back as an unsaved change. Otherwise the user goes on writing in a text that is not the one of the file.
 #[test]
 fn seen_when_rustide_changed_an_open_solution_or_project_file_should_follow_the_file() {
-    let changes: [(&str, Change); 2] = [(SOLUTION, add_project), (PROJECT, add_reference)];
+    let changes: [(&str, Change); 4] = [(SOLUTION, add_project), (PROJECT, add_reference), (SOLUTION, save_configuration), (PROJECT, save_configuration)];
     let mut wrong = Vec::new();
     for (name, change) in changes {
         // Arrange
