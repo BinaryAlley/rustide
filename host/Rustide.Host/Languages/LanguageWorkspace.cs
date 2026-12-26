@@ -81,16 +81,7 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             return new EvaluationCompletion.Failed(failure);
         }
-        Dictionary<string, string> globalProperties = new(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(configuration))
-        {
-            globalProperties["Configuration"] = configuration.Trim();
-        }
-        if (!string.IsNullOrWhiteSpace(platform))
-        {
-            globalProperties["Platform"] = platform.Trim();
-        }
-        MSBuildWorkspace workspace = MSBuildWorkspace.Create(globalProperties);
+        MSBuildWorkspace workspace = MSBuildWorkspace.Create(ProjectPair.PropertiesOf(configuration, platform));
         lock (_lock)
         {
             _loadingSolutionCount++;

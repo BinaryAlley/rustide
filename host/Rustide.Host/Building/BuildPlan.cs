@@ -170,8 +170,8 @@ internal sealed class BuildPlan
                 }
                 else if (!project.ProjectConfigurations.TryGetValue($"{configuration}|{platform}", out ProjectConfigurationInSolution? own))
                 {
-                    // A project for which the file says nothing is built in the pair of the same names. Projects write "AnyCPU".
-                    Add(new PlannedProject(path, configuration, string.Equals(platform, "Any CPU", StringComparison.OrdinalIgnoreCase) ? "AnyCPU" : platform));
+                    // A project for which the file says nothing is built in the pair of the same names.
+                    Add(new PlannedProject(path, configuration, ProjectPair.PlatformOf(platform)));
                 }
                 else
                 {

@@ -98,7 +98,9 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   the properties `OutputType`, `RunCommand`, `RunArguments` and `RunWorkingDirectory`). A project that names no
   working directory starts in the folder of the built program, and a web project in its own folder, from where it finds
   its files; a project without a run command starts the file it builds, through the .NET host when that is a library
-  file (decision). This is version 14 of the language host protocol.
+  file (decision). This is version 14 of the language host protocol. **The pair that counts** is the project's own, not
+  the names of the solution: the solution's "Any CPU" is `AnyCPU` here, so the program is looked for where the build puts
+  it (BUILDCONFIG-021, which also says what is still missing).
 
 ### Start
 
@@ -253,8 +255,7 @@ Each list's left border is 1 px right of its button's left edge, and its top bor
 - **The projects are still being evaluated**: what can be started is not known yet, so the list holds only the projects
   known so far, and the button shows the remembered project's name, or "No Startup Item" (decision).
 - **The program cannot be started**, for example because it was deleted after the build: the start is `notStarted` with
-  the operating system's reason, and the status bar says so (decision).
-- **No solution open**: all controls are disabled, and the startup item has no label (inferred).
+  the operating system's reason, and the status bar says so (decision).- **No solution open**: all controls are disabled, and the startup item has no label (inferred).
 
 ## Out of scope
 

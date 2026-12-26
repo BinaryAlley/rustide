@@ -47,7 +47,7 @@ internal static class ProjectEvaluator
         CancellationToken cancellationToken)
     {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
-        Dictionary<string, string> pair = PairProperties(configuration, platform);
+        Dictionary<string, string> pair = ProjectPair.PropertiesOf(configuration, platform);
         EvaluationInputs inputs = new();
         RestoreInputs restoreInputs = new();
         ParallelOptions parallelOptions = new() { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = cancellationToken };
@@ -56,20 +56,6 @@ internal static class ProjectEvaluator
             report(projectPath, Evaluate(projectPath, context, pair, inputs, restoreInputs));
             return ValueTask.CompletedTask;
         });
-    }
-
-    private static Dictionary<string, string> PairProperties(string? configuration, string? platform)
-    {
-        Dictionary<string, string> properties = new(StringComparer.OrdinalIgnoreCase);
-        if (ValueOrNull(configuration ?? "") is { } chosenConfiguration)
-        {
-            properties["Configuration"] = chosenConfiguration;
-        }
-        if (ValueOrNull(platform ?? "") is { } chosenPlatform)
-        {
-            properties["Platform"] = chosenPlatform;
-        }
-        return properties;
     }
 
     private static Dictionary<string, string> With(Dictionary<string, string> properties, params (string Name, string Value)[] extra)

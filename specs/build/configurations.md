@@ -74,6 +74,14 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   configuration gives the IDE its context; the list is inferred). The boxes show the new value at once, and until the
   evaluation has ended everything else keeps its old state (decision). Choosing another pair meanwhile drops the one
   under way (AGENTS.md rule 26).
+  - **Which pair counts for a project** (decision, 2026-12-26): never the names of the solution as they stand, but the
+    project's own pair, as a build has it (BUILDCONFIG-023). A solution's "Any CPU" is the platform `AnyCPU` of its
+    projects. So a project that is read again, for whatever reason (its packages were restored, its references or files
+    changed, it was added), has the same files, symbols and start target (STARTBAR-015) as at the first reading, as long
+    as the pair is the same.
+  - **Not yet so** for a project that the solution file maps to another configuration or platform than those of the same
+    names: only a build follows such a mapping. The first reading of a solution takes each project's own default pair
+    (open question 4).
 - **BUILDCONFIG-022** (stage 2) — **Remembered for each solution** and each user: opening the solution again brings back
   the active pair (inferred). It is kept in Rustide's own folder in the user's configuration folder, next to the
   settings file (ADR 0004), not in the solution's folder, so nothing new appears in the user's repository (decision). If
@@ -302,3 +310,7 @@ product is still open.
 2. *Answered (observed, 2026-12-18):* BUILDCONFIG-042 and BUILDCONFIG-043.
 3. *Answered (observed, 2026-12-18):* the product asks too, with the name in the question and Yes and No, Yes being the
    default. Rustide asks with Cancel as the default (BUILDCONFIG-046).
+4. *Open (2026-12-26):* a project that the solution file maps to another configuration or platform, such as a solution's
+   x64 to a project's AnyCPU, is evaluated in the names of the solution and not in its own pair (BUILDCONFIG-021). The
+   language host cannot know better: the request to evaluate names neither the solution file nor a pair for each project.
+   Its language services load all projects of a solution with one pair.

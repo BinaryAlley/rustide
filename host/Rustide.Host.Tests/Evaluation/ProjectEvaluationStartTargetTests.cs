@@ -122,14 +122,59 @@ public sealed class ProjectEvaluationStartTargetTests : IDisposable
         Assert.Contains("Release", release.WorkingDirectory, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Covers STARTBAR-015 and BUILDCONFIG-021: a project that is read again in the solution's pair Debug and Any CPU, which it calls Debug and AnyCPU
+    /// itself, is what it was at first: its program is where a build puts it, and what it says for that pair alone holds.
+    /// </summary>
+    [Theory]
+    [InlineData("Any CPU")]
+    [InlineData("any cpu")]
+    [InlineData("AnyCPU")]
+    public async Task AnswerRequestAsync_WhenThePairOfTheSolutionIsTheUsualOne_ShouldReportWhatWasReportedWithoutAPair(string platform)
+    {
+        // Arrange
+        string projectPath = _projects.WriteProject("Tool", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
+              <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'"><RootNamespace>OfTheUsualPair</RootNamespace></PropertyGroup>
+            </Project>
+            """);
+        EvaluatedProject first = await EvaluateAsync(projectPath);
+
+        // Act
+        EvaluatedProject again = await EvaluateAsync(projectPath, "Debug", platform);
+
+        // Assert
+        StartTarget expected = Assert.IsType<StartTarget>(first.StartTarget);
+        StartTarget actual = Assert.IsType<StartTarget>(again.StartTarget);
+        Assert.Equal((expected.Command, expected.WorkingDirectory), (actual.Command, actual.WorkingDirectory));
+        Assert.Equal(expected.Arguments, actual.Arguments);
+        Assert.Equal("OfTheUsualPair", first.RootNamespace);
+        Assert.Equal(first.RootNamespace, again.RootNamespace);
+    }
+
+    /// <summary>Covers STARTBAR-015: a platform that is not the usual one counts, so the program is where a build for it puts it.</summary>
+    [Fact]
+    public async Task AnswerRequestAsync_WhenAnotherPlatformIsChosen_ShouldReportTheProgramOfThatPlatform()
+    {
+        // Arrange
+        string projectPath = _projects.WriteProject("Tool", SdkProject("<OutputType>Exe</OutputType>"));
+
+        // Act
+        EvaluatedProject project = await EvaluateAsync(projectPath, "Debug", "x64");
+
+        // Assert
+        Assert.StartsWith(_projects.PathOf("Tool/bin/x64/Debug"), Assert.IsType<StartTarget>(project.StartTarget).WorkingDirectory, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string SdkProject(string properties) =>
         $"""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework>{properties}</PropertyGroup></Project>""";
 
-    private async Task<EvaluatedProject> EvaluateAsync(string projectPath, string? configuration = null)
+    private async Task<EvaluatedProject> EvaluateAsync(string projectPath, string? configuration = null, string? platform = null)
     {
         HostOutput output = new();
         HostSession session = new(TextReader.Null, output.Writer, TextWriter.Null);
-        await session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionFolder, [projectPath], configuration, null), CancellationToken.None);
+        await session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionFolder, [projectPath], configuration, platform), CancellationToken.None);
         ProjectEvaluatedNotification notification = Assert.Single(output.ProjectNotifications);
         return Assert.IsType<ProjectEvaluationOutcome.Evaluated>(notification.Outcome).Project;
     }

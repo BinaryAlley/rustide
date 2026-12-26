@@ -10,7 +10,7 @@ use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcom
 use rustide_host_protocol::MessageFromHost;
 use rustide_user_interface::{CommandDispatcher, LanguageHost};
 use rustide_workspace::{
-    HostLaunchOptions, LanguageHostClient, LanguageHostEvent,
+    HostLaunchOptions, LanguageHostClient, LanguageHostEvent, ProjectState,
     fixtures::{FakeLanguageHost, persons_clearance},
 };
 use serde_json::json;
@@ -67,6 +67,47 @@ fn build_solution_when_one_project_does_not_compile_should_show_its_error_and_bu
     let output = shell.path_of("Good/bin/Debug/net11.0/Good.dll");
     assert!(output.exists(), "the good project was not built");
     assert!(fs::remove_file(&output).is_ok(), "a process keeps the output file open");
+}
+
+/// Returns the program that a start of the project at `project` starts, as the language host has reported it, or `None` while the project is not read.
+fn program_of(shell: &BuildShell, project: &Path) -> Option<PathBuf> {
+    shell.context.read(|app| match shell.solution.read(app).session()?.project_state(project)? {
+        ProjectState::Loaded(loaded) => loaded.start_target.as_ref().map(|target| PathBuf::from(&target.command)),
+        ProjectState::Loading | ProjectState::Failed { .. } => None,
+    })
+}
+
+/// Covers BUILDCONFIG-021 and STARTBAR-015 as a user meets them: after a reference was added, the language host reads the project again in the active pair of
+/// the solution, Debug and Any CPU, and what is then to be started is the program that the build of that pair has made.
+///
+/// What is wrong without it: the project was read for a platform called "Any CPU", which no project knows, so the start target was in a folder of that name.
+#[test]
+fn start_target_when_a_reference_was_added_should_be_the_program_that_the_build_makes() {
+    // Arrange
+    let host = real_host().expect("the host was built");
+    let client = LanguageHostClient::start(host.clone());
+    let solution = r#"<Solution><Project Path="App/App.csproj" /><Project Path="Library/Library.csproj" /></Solution>"#;
+    let shell = BuildShell::with_options(FakeLanguageHost::default(), BuildOptions::new(host), solution).expect("the shell can be set up");
+    let (code, output_type) = ("internal static class Program { private static void Main() { } }", "<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>");
+    write_library(&shell, "App", code, output_type).expect("the project can be written");
+    write_library(&shell, "Library", "public class Library;", "").expect("the project can be written");
+    shell.context.update(|app| LanguageHost::set(app, client));
+    shell.open_solution().expect("the solution can be opened");
+    let (project, library) = (shell.path_of("App").join("App.csproj"), shell.path_of("Library").join("Library.csproj"));
+    let reference = format!(r#"{output_type}<ItemGroup><ProjectReference Include="../Library/Library.csproj" /></ItemGroup>"#);
+    write_library(&shell, "App", code, &reference).expect("the project can be written");
+
+    // Act
+    let is_taken = shell.context.update(|app| shell.solution.update(app, |service, context| service.change_references(&project, &[library], &[], context)));
+    let is_read = shell.wait_until(|waiting| program_of(waiting, &project).is_some());
+    shell.run(BUILD_SOLUTION);
+    let ended_as = shell.wait_for_end();
+
+    // Assert
+    assert!(is_taken && is_read, "the project was not read again");
+    assert_eq!(ended_as, "succeeded", "output: {:#?}", shell.lines());
+    let program = program_of(&shell, &project).expect("the project builds a program");
+    assert!(program.is_absolute() && program.exists(), "the build did not make {}", program.display());
 }
 
 /// Covers BUILDBASE-021: the language services answer while a build hangs, and after it was stopped by force.
