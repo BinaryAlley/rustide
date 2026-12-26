@@ -1,0 +1,431 @@
+//! Behavior tests for the tab that compares two commits or two branches (specs/editor/comparison.md, COMPARE-073 to COMPARE-077, COMPARE-102, COMPARE-104 to
+//! COMPARE-106; specs/git/connections-to-other-features.md, GITLINK-016).
+
+use std::{fs, path::Path};
+
+use rustide_commands::{CommandOrigin, CommandOutcome};
+use rustide_editor_view::ComparisonDocument;
+use rustide_git::{BRANCHES_FROM_MERGE_BASE, fixtures::TestRepository};
+use rustide_text::ComparedSide;
+use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StatePart, StateRegistry, active_document};
+use serde_json::{Value, json};
+
+use crate::{
+    agent_folders::{OUTSIDE_REFUSAL, run_as_agent},
+    branches_support::shell_with_repository,
+    compared_commits::repository_with_parted_branches,
+    git_shell::{GitShell, field},
+    git_window::GitWindow,
+};
+
+/// Returns the state `name` of `shell`.
+fn state(shell: &GitShell, name: &str) -> Value {
+    shell.context.read(|app| StateRegistry::read(app, name)).unwrap_or_default()
+}
+
+/// Waits until the active tab has read what it compares and the chosen file, and returns the state of its files.
+fn finish(shell: &GitShell) -> Value {
+    shell.wait_until("the tab has read what it compares", |waiting| field(&state(waiting, "comparison.files"), "/isReading") == Some(json!(false)));
+    state(shell, "comparison.files")
+}
+
+/// Opens [`repository_with_parted_branches`] and compares `main`, which is checked out, with `feature`: `main` is the base.
+fn compare_branches() -> (TestRepository, GitShell) {
+    let repository = repository_with_parted_branches();
+    let mut shell = shell_with_repository(&repository);
+    let outcome = shell.run("git.compare-branches", &[("branch", "main"), ("with", "feature")]);
+    assert_eq!(outcome, CommandOutcome::Completed);
+    finish(&shell);
+    (repository, shell)
+}
+
+/// Returns the paths of the files in `state`.
+fn paths(state: &Value) -> Vec<&str> {
+    let files = state.get("files").and_then(Value::as_array);
+    files.map_or_else(Vec::new, |known| known.iter().filter_map(|file| file.get("path")?.as_str()).collect())
+}
+
+/// Returns the name with the version and the text of each side of the comparison that the active tab holds, or null when it holds none.
+fn compared(shell: &GitShell) -> Value {
+    let shown = shell.context.read(|app| {
+        let comparison = active_document(app)?.main_view(app).downcast::<ComparisonDocument>().ok()?;
+        let view = comparison.read(app);
+        Some(json!(
+            [ComparedSide::Left, ComparedSide::Right]
+                .map(|side| { json!([view.name(side).as_ref(), view.editor(side).read(app).model().map(|model| model.snapshot().to_text())]) })
+        ))
+    });
+    shown.unwrap_or_default()
+}
+/// Returns the first eight characters of the id of the commit that `name` stands for.
+fn short(repository: &TestRepository, name: &str) -> String {
+    repository.git(["rev-parse", name]).map_or_default(|id| id.chars().take(8).collect())
+}
+
+/// Returns the title of the active tab.
+fn title(shell: &GitShell) -> String {
+    shell.context.read(|app| shell.documents.read(app).active().map(|entry| entry.title(app).to_string())).unwrap_or_default()
+}
+
+/// Covers COMPARE-073, COMPARE-074 and COMPARE-102: the tab names both branches, lists what one has changed since they parted, and shows the topmost file.
+#[test]
+fn compare_branches_when_they_have_parted_should_show_the_topmost_file_of_what_changed_since() {
+    // Act
+    let (repository, shell) = compare_branches();
+
+    // Assert
+    let files = state(&shell, "comparison.files");
+    let expected = json!([
+        { "path": "added.txt", "oldPath": null, "letter": "A" },
+        { "path": "folder/new name.txt", "oldPath": "old name.txt", "letter": "R" },
+        { "path": "gone.txt", "oldPath": null, "letter": "D" },
+    ]);
+    assert_eq!(title(&shell), "Comparing main with feature");
+    assert_eq!(files["files"], expected);
+    assert_eq!((&files["kind"], &files["way"], &files["fileCount"]), (&json!("branches"), &json!("sinceParted"), &json!(3)));
+    assert_eq!((&files["base"]["name"], &files["compare"]["name"]), (&json!("main"), &json!("feature")));
+    assert_eq!(files["compare"]["message"], "Move and delete");
+    assert_eq!(files["mergeBase"].as_str().map(|id| id.chars().take(8).collect::<String>()), Some(short(&repository, "main~1")));
+    // Folders stand above files in the tree.
+    assert_eq!(files["chosenFile"]["path"], "folder/new name.txt");
+    assert_eq!(
+        compared(&shell),
+        json!([
+            [format!("old name.txt ({})", short(&repository, "main~1")), "one\ntwo\nthree\nfour\n"],
+            [format!("new name.txt ({})", short(&repository, "feature")), "one\ntwo\nthree\nfour\n"],
+        ])
+    );
+}
+
+/// Covers COMPARE-073 and COMPARE-064: a file that one of the two does not have is empty there.
+#[test]
+fn choose_compared_file_when_one_side_does_not_have_it_should_show_it_empty_there() {
+    // Arrange
+    let (repository, mut shell) = compare_branches();
+    let (left, right) = (short(&repository, "main~1"), short(&repository, "feature"));
+    let cases = [
+        ("added.txt", json!([["added.txt (Does not exist)", ""], [format!("added.txt ({right})"), "added\n"]])),
+        ("gone.txt", json!([[format!("gone.txt ({left})"), "gone\n"], ["gone.txt (Does not exist)", ""]])),
+    ];
+
+    for (path, expected) in cases {
+        // Act
+        let outcome = shell.run("git.choose-compared-file", &[("path", path)]);
+
+        // Assert
+        let files = finish(&shell);
+        assert_eq!((outcome, &files["chosenFile"]["path"]), (CommandOutcome::Completed, &json!(path)));
+        assert_eq!(compared(&shell), expected, "{path}");
+    }
+}
+
+/// Covers COMPARE-073: what does not differ cannot be chosen, and what is shown stays.
+#[test]
+fn choose_compared_file_when_the_file_does_not_differ_should_refuse() {
+    // Arrange
+    let (_repository, mut shell) = compare_branches();
+
+    // Act
+    let outcome = shell.run("git.choose-compared-file", &[("path", "shared.txt")]);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
+    assert_eq!(state(&shell, "comparison.files")["chosenFile"]["path"], "folder/new name.txt");
+}
+
+/// Covers COMPARE-074: compared directly, what only the base has changed shows, and a person's choice counts for the next comparison.
+#[test]
+fn set_compared_way_when_a_person_chooses_direct_should_compare_directly_and_remember_it() {
+    // Arrange
+    let (repository, mut shell) = compare_branches();
+
+    // Act
+    let outcome = shell.run("git.set-compared-way", &[("way", "direct")]);
+
+    // Assert
+    let files = finish(&shell);
+    assert_eq!((outcome, &files["way"]), (CommandOutcome::Completed, &json!("direct")));
+    assert!(paths(&files).contains(&"shared.txt"), "{files}");
+    assert_eq!(compared(&shell)[0][0], format!("old name.txt ({})", short(&repository, "main")));
+    assert!(!shell.context.read(|app| SettingsRegistry::get(app, &BRANCHES_FROM_MERGE_BASE)));
+    repository.git(["branch", "third", "feature"]).expect("git works");
+    shell.run("git.compare-with-current-branch", &[("branch", "third")]);
+    assert_eq!(finish(&shell)["way"], "direct");
+}
+
+/// Covers COMPARE-074: an agent chooses the way for the tab, and the person's setting stays.
+#[test]
+fn set_compared_way_when_an_agent_chooses_should_change_no_setting() {
+    // Arrange
+    let (_repository, shell) = compare_branches();
+
+    // Act
+    let outcome = run_as_agent(&shell, None, &[], "git.set-compared-way", &[("way", "direct")]);
+
+    // Assert
+    assert_eq!((outcome, &finish(&shell)["way"]), (CommandOutcome::Completed, &json!("direct")));
+    assert!(shell.context.read(|app| SettingsRegistry::get(app, &BRANCHES_FROM_MERGE_BASE)));
+}
+
+/// Covers COMPARE-074: branches without a commit in common are compared directly, and there is nothing to choose.
+#[test]
+fn compare_branches_when_they_have_nothing_in_common_should_compare_directly() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    repository.git(["checkout", "--quiet", "--orphan", "other"]).expect("git works");
+    repository.git(["commit", "--quiet", "-m", "A start of its own"]).expect("git works");
+    let mut shell = shell_with_repository(&repository);
+
+    // Act
+    shell.run("git.compare-with-current-branch", &[("branch", "feature")]);
+
+    // Assert
+    let files = finish(&shell);
+    assert_eq!((&files["way"], &files["mergeBase"], &files["compare"]["name"]), (&json!("direct"), &Value::Null, &json!("other")));
+    assert!(!shell.is_enabled("git.set-compared-way"));
+}
+
+/// Covers COMPARE-073: switching puts each branch at the place of the other, in the same tab.
+#[test]
+fn switch_compared_branches_when_run_should_exchange_both() {
+    // Arrange
+    let (_repository, mut shell) = compare_branches();
+
+    // Act
+    let outcome = shell.run("git.switch-compared-branches", &[]);
+
+    // Assert
+    let files = finish(&shell);
+    assert_eq!((outcome, title(&shell)), (CommandOutcome::Completed, "Comparing feature with main".to_owned()));
+    assert_eq!(paths(&files), ["shared.txt"]);
+    assert_eq!(shell.open_paths().len(), 1);
+}
+
+/// Covers COMPARE-073 and COMPARE-074: two commits are compared directly with the older one at the left, and have nothing to switch or to choose.
+#[test]
+fn compare_commits_when_the_newer_one_is_named_first_should_put_the_older_one_at_the_left() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    let mut shell = shell_with_repository(&repository);
+    let (older, newer) = (short(&repository, "feature~1"), short(&repository, "feature"));
+
+    // Act
+    let outcome = shell.run("git.compare-commits", &[("commit", &newer), ("other-commit", &older)]);
+
+    // Assert
+    let files = finish(&shell);
+    assert_eq!((outcome, title(&shell)), (CommandOutcome::Completed, format!("Comparing {older} with {newer}")));
+    assert_eq!((&files["kind"], &files["way"], &files["base"]["name"]), (&json!("commits"), &json!("direct"), &Value::Null));
+    assert_eq!(paths(&files), ["folder/new name.txt", "gone.txt"]);
+    assert!(!shell.is_enabled("git.switch-compared-branches") && !shell.is_enabled("git.set-compared-way"));
+}
+
+/// Covers COMPARE-073: the same two compared again bring their tab to the front.
+#[test]
+fn compare_branches_when_the_same_two_are_open_should_show_their_tab() {
+    // Arrange
+    let (_repository, mut shell) = compare_branches();
+    shell.open_document(Path::new("other.txt"));
+    let before = shell.open_paths().len();
+
+    // Act
+    let outcome = shell.run("git.compare-branches", &[("branch", "feature"), ("with", "main")]);
+
+    // Assert
+    finish(&shell);
+    assert_eq!((outcome, title(&shell)), (CommandOutcome::Completed, "Comparing feature with main".to_owned()));
+    assert_eq!(shell.open_paths().len(), before);
+}
+
+/// Covers COMPARE-073 and COMPARE-106: a name that nothing has is said in the tab, one that Git could take for an option opens none.
+#[test]
+fn compare_branches_when_a_name_is_unknown_should_say_so() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    let mut shell = shell_with_repository(&repository);
+
+    // Act
+    let option = shell.run("git.compare-branches", &[("branch", "--output=x"), ("with", "main")]);
+    let tabs_after_option = shell.open_paths().len();
+    shell.run("git.compare-branches", &[("branch", "nothing"), ("with", "main")]);
+
+    // Assert
+    let files = finish(&shell);
+    assert!(matches!(option, CommandOutcome::Failed { .. }), "{option:?}");
+    assert_eq!(tabs_after_option, 0);
+    assert_eq!((&files["problem"], &files["fileCount"]), (&json!("There is no branch \"nothing\"."), &json!(0)));
+}
+
+/// Covers COMPARE-073: a version that is no text is told, and the next file is compared again.
+#[test]
+fn choose_compared_file_when_it_is_no_text_should_say_so() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    fs::write(repository.path("picture.bin"), [0_u8, 1, 2, 0, 255]).expect("the file can be written");
+    repository.git(["add", "picture.bin"]).expect("git works");
+    repository.git(["commit", "--quiet", "-m", "A picture"]).expect("git works");
+    let mut shell = shell_with_repository(&repository);
+    shell.run("git.compare-with-current-branch", &[("branch", "feature")]);
+    finish(&shell);
+
+    // Act
+    shell.run("git.choose-compared-file", &[("path", "picture.bin")]);
+
+    // Assert
+    let files = finish(&shell);
+    assert!(files["problem"].as_str().is_some_and(|sentence| sentence.contains("not text")), "{files}");
+    assert_eq!(compared(&shell), Value::Null);
+    shell.run("git.choose-compared-file", &[("path", "shared.txt")]);
+    assert_eq!(finish(&shell)["problem"], Value::Null);
+}
+
+/// Covers COMPARE-077: a branch that moves changes nothing until the newest is asked for.
+#[test]
+fn compare_newest_commits_when_a_branch_has_moved_should_compare_its_newest_commit() {
+    // Arrange
+    let (repository, mut shell) = compare_branches();
+    let before = state(&shell, "comparison.files");
+    assert!(!shell.is_enabled("git.compare-newest-commits"));
+    repository.git(["update-ref", "refs/heads/feature", "feature~1"]).expect("git works");
+    shell.refresh();
+    shell.finish_reading();
+    shell.wait_until("the branch was seen to move", |waiting| state(waiting, "comparison.files")["hasMoved"] == true);
+    let moved = state(&shell, "comparison.files");
+
+    // Act
+    let outcome = shell.run("git.compare-newest-commits", &[]);
+
+    // Assert
+    let newest = finish(&shell);
+    assert_eq!((&moved["compare"], &moved["files"]), (&before["compare"], &before["files"]));
+    assert_eq!((outcome, paths(&newest), &newest["hasMoved"]), (CommandOutcome::Completed, vec!["added.txt"], &json!(false)));
+}
+
+/// Covers COMPARE-073: the link of an end shows the details of its commit.
+#[test]
+fn show_compared_commit_when_run_should_open_the_details_of_that_commit() {
+    // Arrange
+    let (repository, mut shell) = compare_branches();
+
+    // Act
+    let outcome = shell.run("git.show-compared-commit", &[("side", "compare")]);
+
+    // Assert
+    assert_eq!((outcome, title(&shell)), (CommandOutcome::Completed, format!("Commit {}", short(&repository, "feature"))));
+}
+
+/// Covers COMPARE-102 and LONGSTATE-001: the files are given in parts.
+#[test]
+fn state_when_read_in_parts_should_give_the_files_from_the_first_one_asked_for() {
+    // Arrange
+    let (_repository, shell) = compare_branches();
+
+    // Act
+    let part = shell.context.read(|app| StateRegistry::read_part(app, "comparison.files", StatePart::new(Some(1), Some(1)))).unwrap_or_default();
+
+    // Assert
+    assert_eq!((field(&part, "/firstFile"), field(&part, "/fileCount")), (Some(json!(1)), Some(json!(3))), "{part}");
+    assert_eq!(paths(&part), ["folder/new name.txt"]);
+}
+
+/// Covers COMPARE-073 and COMPARE-074: the part at the right shows both branches, the choice and the files beside the comparison, and its links and
+/// choices act.
+#[test]
+fn click_when_the_tab_is_drawn_should_choose_the_way_and_switch_the_branches() {
+    // Arrange
+    let (_repository, shell) = compare_branches();
+    let mut window = GitWindow::new(shell).expect("the window can be opened");
+    window.shell.finish_reading();
+    let tab = window.bounds("git-compared-commits").expect("the tab is drawn");
+    let part = window.bounds("git-compared-part").expect("the part is drawn");
+
+    // Act
+    let has_chosen = window.click("git-compared-direct");
+    let way = finish(&window.shell)["way"].clone();
+    let has_switched = window.click("git-compared-switch");
+    let base = finish(&window.shell)["base"]["name"].clone();
+
+    // Assert
+    assert!(part.left() > tab.left() && part.right() <= tab.right(), "{part:?} in {tab:?}");
+    for selector in ["git-compared-heading", "git-compared-base", "git-compared-base-message", "git-compared-compare", "git-compared-changes"] {
+        let bounds = window.bounds(selector).expect("it is drawn");
+        assert!(bounds.left() >= part.left() && bounds.right() <= part.right(), "{selector}: {bounds:?} in {part:?}");
+    }
+    assert!(window.bounds("git-compared-moved").is_none() && window.bounds("git-compared-nothing-in-common").is_none());
+    assert_eq!((has_chosen, way, has_switched, base), (true, json!("direct"), true, json!("feature")));
+}
+
+/// Covers COMPARE-073: two commits have no choice and nothing to switch.
+#[test]
+fn tab_when_it_compares_commits_should_draw_no_choice() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    let mut shell = shell_with_repository(&repository);
+    let (older, newer) = (short(&repository, "feature~1"), short(&repository, "feature"));
+    shell.run("git.compare-commits", &[("commit", &older), ("other-commit", &newer)]);
+    finish(&shell);
+
+    // Act
+    let mut window = GitWindow::new(shell).expect("the window can be opened");
+
+    // Assert
+    assert!(window.bounds("git-compared-compare-message").is_some());
+    assert!(window.bounds("git-compared-direct").is_none() && window.bounds("git-compared-switch").is_none());
+}
+
+/// Compares `main` with `feature` while the solution is in `folder`, so that agents may use only the files there. Beside those of
+/// [`repository_with_parted_branches`], `folder/open.txt` and `other/closed.txt` differ.
+fn compare_with_the_solution_in_a_folder() -> (TestRepository, GitShell) {
+    let repository = repository_with_parted_branches();
+    repository.git(["checkout", "--quiet", "feature"]).expect("git works");
+    repository.commit_file("folder/open.txt", "open\n").expect("the file can be committed");
+    repository.commit_file("other/closed.txt", "closed\n").expect("the file can be committed");
+    let mut shell = GitShell::with_program(&repository.program()).expect("the service can be created");
+    shell.open_solution(&repository.path("folder"));
+    shell.finish_reading();
+    shell.run("git.compare-with-current-branch", &[("branch", "main")]);
+    finish(&shell);
+    (repository, shell)
+}
+
+/// Covers COMPARE-104 and COMPARE-105: an agent chooses only files whose both paths are open to it, and is told of the others only that they are withheld.
+#[test]
+fn choose_compared_file_when_files_are_closed_to_the_agent_should_refuse_and_withhold_them() {
+    // Arrange
+    let (_repository, shell) = compare_with_the_solution_in_a_folder();
+    let choose = |path: &str| run_as_agent(&shell, None, &[], "git.choose-compared-file", &[("path", path)]);
+
+    // Act
+    let refused = ["added.txt", "other/closed.txt", "folder/new name.txt"].map(|path| (path, choose(path)));
+    let chosen_after_refusals = state(&shell, "comparison.files")["chosenFile"]["path"].clone();
+    let told =
+        shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StateRegistry::read(agent_app, "comparison.files")));
+    let allowed = choose("folder/open.txt");
+
+    // Assert
+    for (path, outcome) in refused {
+        assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains(OUTSIDE_REFUSAL)), "{path}: {outcome:?}");
+    }
+    assert_eq!(chosen_after_refusals, "folder/new name.txt");
+    let told = told.unwrap_or_default();
+    let withheld = json!({ "withheld": true });
+    let open = json!({ "path": "folder/open.txt", "oldPath": null, "letter": "A" });
+    assert_eq!((&told["files"], &told["chosenFile"]), (&json!([withheld, withheld, open, withheld, withheld]), &withheld));
+    assert_eq!((allowed, &finish(&shell)["chosenFile"]["path"]), (CommandOutcome::Completed, &json!("folder/open.txt")));
+}
+/// Covers COMPARE-073 and COMPARE-105: a folder collapses and expands again, and neither an unknown one nor, for an agent, a closed one does.
+#[test]
+fn toggle_compared_folder_when_run_should_collapse_only_a_folder_that_is_there_and_open_to_the_caller() {
+    // Arrange
+    let (_repository, mut shell) = compare_with_the_solution_in_a_folder();
+
+    // Act
+    let known = [shell.run("git.toggle-compared-folder", &[("path", "folder")]), shell.run("git.toggle-compared-folder", &[("path", "folder")])];
+    let unknown = shell.run("git.toggle-compared-folder", &[("path", "nothing")]);
+    let closed = run_as_agent(&shell, None, &[], "git.toggle-compared-folder", &[("path", "other")]);
+
+    // Assert
+    assert_eq!(known, [CommandOutcome::Completed, CommandOutcome::Completed]);
+    assert!(matches!(unknown, CommandOutcome::Failed { .. }), "{unknown:?}");
+    assert!(matches!(&closed, CommandOutcome::Failed { message } if message.contains(OUTSIDE_REFUSAL)), "{closed:?}");
+}

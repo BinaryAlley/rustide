@@ -50,6 +50,8 @@ use crate::{
     commit_files_state::CommitFilesState,
     commit_messages::{CommitMessages, committed_text},
     compare_commands::{OpenComparison, register_compare_with_unmodified},
+    compared_commits_commands::register_compared_commits,
+    compared_commits_state::register_compared_commits_state,
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, COMMIT_FILES, NEEDS_COMMIT, REFRESH, RESTORE_DELETED_BRANCH, SET_COMMIT_MESSAGE},
     git_menu::register_git_menu,
     git_settings::{COMMIT_CHANGES_AFTER_MERGE, register_git_settings},
@@ -886,6 +888,10 @@ impl GitService {
         register_git_status_bar(app, service);
         register_git_menu(app, service)?;
         register_compare_with_unmodified(app, service)?;
+        register_compared_commits(app, service)?;
+        if let Err(reason) = register_compared_commits_state(app) {
+            tracing::error!(reason, "the state of compared commits could not be registered");
+        }
         if let Err(error) = solution_explorer_provider::register(app, service) {
             tracing::warn!(%error, "the Solution Explorer shows nothing of Git");
         }

@@ -375,7 +375,7 @@ pub(crate) fn commit_context_menu(commit: &str, is_head: bool, is_merge: bool, s
         MenuItem::CommandRow(MenuCommandRow::new(CHECKOUT_COMMIT).with_label("Checkout (--detach)").with_argument("commit", commit)),
         MenuItem::CommandRow(MenuCommandRow::new(SHOW_COMMIT_DETAILS).with_label("View Commit Details").with_argument("commit", commit)),
         MenuItem::Separator,
-        MenuItem::CommandRow(MenuCommandRow::new(COMPARE_COMMITS).with_label("Compare Commits...").available_when(selected.len() == 2)),
+        compare_commits_row(selected),
         MenuItem::Separator,
         MenuItem::CommandRow(MenuCommandRow::new(NEW_BRANCH).with_label("New Branch...").with_argument("based-on", commit)),
         MenuItem::CommandRow(MenuCommandRow::new(SHOW_NEW_TAG_DIALOG).with_label("New Tag...").with_argument("commit", commit)),
@@ -396,6 +396,15 @@ pub(crate) fn commit_context_menu(commit: &str, is_head: bool, is_merge: bool, s
         MenuItem::Command(REFRESH),
         MenuItem::Command(TOGGLE_UNSYNCED_ONLY),
     ]
+}
+
+/// Returns the row that compares the commits `selected`, when these are two (GITHISTORY-060, COMPARE-073).
+fn compare_commits_row(selected: &[String]) -> MenuItem {
+    let row = MenuCommandRow::new(COMPARE_COMMITS).with_label("Compare Commits...");
+    MenuItem::CommandRow(match selected {
+        [one, other] => row.with_argument("commit", one).with_argument("other-commit", other),
+        _ => row.available_when(false),
+    })
 }
 
 /// Returns the context menu of a file in the commit details (GITHISTORY-050), with `path` its absolute path in the repository.

@@ -1113,7 +1113,7 @@ fn context_menus_should_offer_the_rows_of_the_spec_with_later_stages_not_impleme
         Some(&json!(true)),
         "New Branch belongs to stage 3, which is implemented: {commit_menu:?}"
     );
-    assert_eq!(row_of(&commit_menu, "git.compare-commits").get("isImplemented"), Some(&json!(false)), "Compare belongs to L1: {commit_menu:?}");
+    assert_eq!(row_of(&commit_menu, "git.compare-commits").get("isImplemented"), Some(&json!(true)), "Compare is implemented (COMPARE-073): {commit_menu:?}");
     assert_eq!(row_of(&commit_menu, "git.compare-commits").get("isEnabled"), Some(&json!(false)), "{commit_menu:?}");
     let tag_labels: Vec<String> = tag_menu.iter().filter_map(|row| row.get("label")?.as_str().map(str::to_owned)).collect();
     for label in [

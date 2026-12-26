@@ -26,10 +26,9 @@ use crate::{
     },
     changes_commands::NEW_BRANCH as NEW_BRANCH_ID,
     git_commands::{
-        CANCEL_BRANCH_DIALOG, CHECKOUT_BRANCH, CLOSE_BRANCH_PICKER, COMPARE_WITH_CURRENT_BRANCH, DELETE_BRANCH, MERGE_BRANCH, NEEDS_COMMIT, PIN_BRANCH,
-        REBASE_ONTO_BRANCH, RENAME_BRANCH, RESTORE_DELETED_BRANCH, SELECT_BRANCH_DIALOG_TAB, SELECT_BRANCH_TAB, SET_BRANCH_DIALOG_BASE,
-        SET_BRANCH_DIALOG_FILTER, SET_BRANCH_DIALOG_NAME, SET_BRANCH_FILTER, SHOW_BRANCH_PICKER, TOGGLE_BRANCH_DIALOG_BASE_LIST, TOGGLE_BRANCH_DIALOG_CHECKOUT,
-        TOGGLE_BRANCH_DIALOG_TRACK,
+        CANCEL_BRANCH_DIALOG, CHECKOUT_BRANCH, CLOSE_BRANCH_PICKER, DELETE_BRANCH, MERGE_BRANCH, NEEDS_COMMIT, PIN_BRANCH, REBASE_ONTO_BRANCH, RENAME_BRANCH,
+        RESTORE_DELETED_BRANCH, SELECT_BRANCH_DIALOG_TAB, SELECT_BRANCH_TAB, SET_BRANCH_DIALOG_BASE, SET_BRANCH_DIALOG_FILTER, SET_BRANCH_DIALOG_NAME,
+        SET_BRANCH_FILTER, SHOW_BRANCH_PICKER, TOGGLE_BRANCH_DIALOG_BASE_LIST, TOGGLE_BRANCH_DIALOG_CHECKOUT, TOGGLE_BRANCH_DIALOG_TRACK,
     },
     git_service::{AfterLookUp, handler, set_check},
     operation_command::{
@@ -180,7 +179,6 @@ fn register_placeholders(app: &mut App) -> Result<(), CommandError> {
     let placeholders = [
         Command::new(MERGE_BRANCH, "Merge into Current Branch").with_icon("compare").with_agent_access(NEEDS_COMMIT),
         Command::new(REBASE_ONTO_BRANCH, "Rebase Current Branch onto").with_icon("branch-following").with_agent_access(NEEDS_COMMIT),
-        Command::new(COMPARE_WITH_CURRENT_BRANCH, "Compare with Current Branch...").with_icon("compare").with_agent_access(HARMLESS),
         Command::new(PIN_BRANCH, "Pin to Top").with_icon("pin").with_agent_access(HARMLESS),
     ];
     for command in placeholders {

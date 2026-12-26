@@ -467,6 +467,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `git.switch-compared-branches`, enabled for two branches | | | CMP-4 |
   | `git.set-compared-way`, enabled for two branches with a commit in common | `way` | | CMP-4 |
   | `git.compare-newest-commits`, enabled after a branch has moved | | | CMP-4 |
+  | `git.show-compared-commit` with `side` (`base` or `compare`): the details of that commit in their own tab | | | CMP-4 |
   | `git.compare-conflict` | `path`, `sides` (`currentAndIncoming`, `current`, `incoming`) | | CMP-4 |
   | `comparison.toggle-staging-controls` | | | CMP-5 |
   | `git.stage-difference`, `git.unstage-difference`, `git.undo-difference` | COMPARE-103 | | CMP-5 |

@@ -50,6 +50,14 @@ pub const ALLOW_FORCE_PUSH: Setting<bool> = Setting {
     description: "Allow forcing a push to a server branch, replacing commits there. Rustide still asks before each force push.",
 };
 
+/// Whether two branches are compared from where they parted, or else directly (COMPARE-074, COMPARE-090). Its name is that of the other settings of
+/// comparisons.
+pub const BRANCHES_FROM_MERGE_BASE: Setting<bool> = Setting {
+    name: "comparison.branches-from-merge-base",
+    default: true,
+    description: "Compare two branches from the commit at which they parted, so that only what the second one changed shows. When this is off, they are compared directly.",
+};
+
 /// Whether the Fetch button beside the branch box is shown (GITREMOTE-002).
 pub const SHOW_TOOLBAR_FETCH: Setting<bool> =
     Setting { name: "git.show-toolbar-fetch", default: true, description: "Show the Fetch button beside the branch box of the Git Changes window." };
@@ -102,6 +110,7 @@ pub(crate) fn register_git_settings(app: &mut App) {
         SHOW_TOOLBAR_PULL,
         SHOW_TOOLBAR_PUSH,
         SHOW_TOOLBAR_SYNC,
+        BRANCHES_FROM_MERGE_BASE,
         CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
         DOWNLOAD_AUTHOR_IMAGES,
         RESTORE_GIT_REPOSITORY_WINDOW,

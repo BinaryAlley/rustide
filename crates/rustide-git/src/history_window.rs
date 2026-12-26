@@ -1433,7 +1433,7 @@ fn tree_row(row: &BranchTreeRow, toggled: &BTreeSet<String>) -> TreeRow {
 }
 
 /// Returns the tree view's row for `row`, the row of the commit's files tree (GITHISTORY-050).
-fn commit_file_tree_row(row: &CommitTreeRow) -> TreeRow {
+pub(crate) fn commit_file_tree_row(row: &CommitTreeRow) -> TreeRow {
     let mut tree_row = TreeRow::new(row.depth, row.text.clone(), if row.is_folder { "folder-closed" } else { "file" });
     tree_row.expansion = match row.is_expanded {
         Some(true) => RowExpansion::Expanded,
@@ -4175,7 +4175,7 @@ fn render_author(person: &CommitPerson, picture: Option<&Arc<Image>>, theme: &Th
 }
 
 /// Returns the row of an author or committer in the commit details (GITHISTORY-050).
-fn render_person_line(person: &CommitPerson, role: &'static str, date: &str, picture: Option<&Arc<Image>>, theme: &Theme) -> AnyElement {
+pub(crate) fn render_person_line(person: &CommitPerson, role: &'static str, date: &str, picture: Option<&Arc<Image>>, theme: &Theme) -> AnyElement {
     let colors = &theme.colors;
     if person.name.is_empty() {
         return div().text_color(to_color(colors.text_secondary)).child(format!("{role}: ")).into_any_element();
