@@ -88,7 +88,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   last). The left side of a comparison with the last commit has its short id too (decision; the product has "HEAD",
   published). With one editor for both, the line reads "left vs. right" for two files (published), and the name and
   version of the right text for two versions of one file (observed). A renamed file has its old name at the left
-  (decision).
+  (decision). With one editor for both, the line of a file that was renamed or moved names both versions,
+  "Ledger.cs (6f29268) → Accounts.cs (fe18f17b)", also when the texts are equal, because nothing else would say what
+  differs then (decision).
 - **COMPARE-013** (CMP-2) — **Preview and reuse.** A comparison opened from a list or a menu is a preview tab (observed;
   DOCWELL-023), so clicking through the files of a review leaves one tab. Editing it or "Keep Tab Open" makes it an
   ordinary one. Opening the same two versions again goes to the tab that is there (inferred). A comparison and an
@@ -175,7 +177,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-036** (CMP-2) — **Syntax colors on both sides** (published). Each text is colored by the language of its
   file name. The right text, when it is the open document, has what that document has: colors by meaning, squiggles and
   reference hints (observed). Every other text has the first pass only and no diagnostics, because no project holds it
-  (decision). Without a language it is plain.
+  (decision). Without a language it is plain. That holds for a version from Git at the right as well, also while the file
+  itself is open in a tab: it keeps its own text, has no reference hints, and its margin takes no marks such as
+  breakpoints, because its lines are not those of the file (decision).
 - **COMPARE-037** (CMP-2) — **Rows of different height** (published for hints). When one side has something above a line,
   such as a reference hint, the other side leaves the same room there, so lines stay level. Text is not wrapped in a
   comparison while two texts are side by side (decision).
@@ -317,6 +321,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     again. Until it is known the upper line says "Comparing...", and "Not compared" when it cannot be found out. A text
     with unsaved changes differs, and so does a version without a text from one that does not exist. Two versions that
     Git keeps are the same when it has both under one id, for example after only the right to run the file changed.
+  - The reason is worded alike for a version from Git and for the file itself, and does not repeat the path, which the
+    tooltip of the name has.
   - The other side stays readable, and in Inline Mode both sides show beside each other. Nothing is colored, and there are
     no differences to go to.
 - **COMPARE-063** (CMP-2) — **A file that vanishes** (decision). When the right file is deleted while compared, its open
@@ -364,6 +370,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     "Both have the same files.".
   - What Git cannot do is said in the tab in place of the comparison, with what Git said. Closing the tab ends what Git
     still reads for it.
+  - The files have the icons that they have in the Git Changes window.
+  - When no file is chosen, as after an agent opened the tab to which all files are closed, "Choose a file to compare."
+    stands in place of the comparison.
   - Two commits have no "Switch Branches", because the older one is always Base (COMPARE-074).
 - **COMPARE-074** (CMP-4) — **Which is which.** Base is the left side. For "Compare with Current Branch" the chosen
   branch is Base and the current one Compare (published: "BugFix with main"). For two commits the older one is Base,
