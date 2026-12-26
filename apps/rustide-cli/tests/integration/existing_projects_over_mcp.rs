@@ -26,7 +26,7 @@ fn solution_with_projects_beside_it() -> SolutionOnDisk {
 }
 
 /// Switches MCP and its permission to open solutions on in the options window, as only the user can, and returns whether that worked.
-fn allow_opening_solutions(shared: &SharedWorkbench) -> bool {
+pub(crate) fn allow_opening_solutions(shared: &SharedWorkbench) -> bool {
     let steps: [(&'static str, &[(&str, &str)]); 6] = [
         ("tools.options", &[("page", "mcp.general")]),
         ("options.set-value", &[("setting", "mcp.enabled"), ("value", "true")]),

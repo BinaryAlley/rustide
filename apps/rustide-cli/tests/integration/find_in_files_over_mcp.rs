@@ -41,9 +41,18 @@ impl SharedWorkbench {
     ///
     /// Returns why the workbench could not be made.
     pub(crate) fn new(files: &SolutionOnDisk, allowed_folders: Vec<PathBuf>) -> Result<Self, String> {
+        let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+        Self::with_host(files, allowed_folders, options)
+    }
+
+    /// Creates the workbench as [`Self::new`] does, with the host that `options` start.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the workbench could not be made.
+    pub(crate) fn with_host(files: &SolutionOnDisk, allowed_folders: Vec<PathBuf>, options: HostLaunchOptions) -> Result<Self, String> {
         let context = TestAppContext::single();
         expect_other_threads(&context);
-        let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
         let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
