@@ -2,12 +2,19 @@
 
 use std::{fs, path::Path};
 
-use rustide_commands::{CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, OutputService, READ_THE_CLIPBOARD, StatePart, StateRegistry, register_mcp};
+use gpui::App;
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, OutputService, READ_THE_CLIPBOARD, StatePart, StateRegistry, register_mcp};
 use rustide_workspace::{FilePlace, OutputEntry, OutputMessage, OutputText, Severity};
 use serde_json::{Value, json};
 
 use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
+
+/// A word that a message about a file in a closed folder has from that file.
+const CLOSED_WORD: &str = "Zanzibar";
+
+/// What an agent reads in the place of such a message, as in the Error List.
+const WITHHELD: &str = "The text is not shown, because the file is in a folder that is closed to AI agents.";
 
 /// Returns the entry that a tool's plain `text` is written as.
 fn plain(text: &str) -> OutputEntry {
@@ -412,4 +419,50 @@ fn go_to_message_when_the_message_has_a_summary_should_show_it_in_the_status_bar
         assert_eq!(shell.status(), expected, "summary: {summary:?}");
         assert_eq!(shell.state("output.text").get("openedLine"), Some(&json!(0)), "summary: {summary:?}");
     }
+}
+
+/// Covers OUTPUT-063 with MCPOPTIONS-054: an agent gets no words of a message about a file in a folder that is closed to agents, as in the Error List: neither
+/// in the state of the output, nor by copying, nor in the status bar after a person has gone to the message. It is told that the line is withheld, and reads
+/// everything else. A person reads all of it.
+#[test]
+fn output_when_a_message_is_about_a_file_in_a_closed_folder_should_withhold_its_line_from_agents_only() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    shell.context.update(|app| ClosedFolders::close(app, ClosedFolder::new(folder.path().join("closed"), "This did not run. The folder is closed.")));
+    let [closed, ordinary] = ["closed/a.txt", "b.txt"].map(|name| folder.path().join(name));
+    let output = register(&shell, "Build").expect("the name is new");
+    let summary = Some(format!("error: {CLOSED_WORD}"));
+    output.append_with_summaries([(error(&format!("a.txt(1): error: {CLOSED_WORD}"), &closed, 1, None), summary)]);
+    output.append([error("b.txt(1): error: ordinary", &ordinary, 1, None), plain("Build failed.")]);
+    shell.settle();
+    let as_an_agent = |work: &dyn Fn(&mut App) -> Value| shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), work));
+    let read = |name: &'static str| as_an_agent(&move |app| StateRegistry::read(app, name).unwrap_or_default());
+    let copied = || shell.context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+
+    // Act
+    let (by_a_person, by_an_agent) = (shell.state("output.text"), read("output.text"));
+    shell.run("output.select-all", &[]);
+    shell.run("output.copy", &[]);
+    let copied_by_a_person = copied();
+    as_an_agent(&|app| {
+        CommandDispatcher::run(CommandId::new("output.copy"), &CommandArguments::default(), app);
+        Value::Null
+    });
+    shell.settle();
+    let copied_by_an_agent = copied();
+    shell.run("output.go-to-message", &[("line", "0")]);
+    let (status, status_for_an_agent) = (shell.status(), read("shell.status-bar"));
+
+    // Assert
+    let line = |state: &Value, index: usize| state.pointer(&format!("/lines/{index}")).cloned().unwrap_or_default();
+    assert!([by_a_person.to_string(), copied_by_a_person, status].iter().all(|text| text.contains(CLOSED_WORD)), "a person reads all of it: {by_a_person}");
+    assert_eq!([1, 2].map(|index| line(&by_an_agent, index)), [1, 2].map(|index| line(&by_a_person, index)), "the other lines");
+    assert_eq!(by_an_agent.get("lineCount"), Some(&json!(3)));
+    assert!(copied_by_an_agent.contains("ordinary"), "the rest is copied: {copied_by_an_agent}");
+    let withheld = line(&by_an_agent, 0);
+    assert_eq!((withheld.get("text"), withheld.get("withheld")), (Some(&Value::Null), Some(&json!(WITHHELD))), "{withheld}");
+    assert_eq!(withheld.get("message"), line(&by_a_person, 0).get("message"), "the place is told, as in the Error List");
+    let told = [by_an_agent.to_string(), copied_by_an_agent, status_for_an_agent.to_string()];
+    assert_eq!(told.each_ref().map(|text| text.contains(CLOSED_WORD)), [false; 3], "the state, the copy and the status bar tell the word: {told:?}");
 }

@@ -183,6 +183,13 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   text, such as "Debug" (DEBUGRUN-082), names a permission of its own for reading it. While that is off, an agent gets no
   line of the output, no number that tells how much there is, and no copy; going to a message always fails with the same
   words. The state has `withheld` then, which says so and names the permission. Choosing the output stays harmless.
+  - **Lines about files in closed folders** (decision, 2026-12-26). In every output, the line of a message whose place is
+    a file in a folder that is closed to agents (MCPOPTIONS-054) is withheld from an agent, as its description is in the
+    Error List: `text` is null, `withheld` says why, and severity, file, line and column are told. When an agent copies,
+    that sentence stands in the place of the line. What the status bar says after a person has gone to such a message is
+    not told to an agent. No permission opens it, and a person reads and copies all of it.
+  - **Known limits.** A line without a place is told, also when a tool has written a word of such a file into it, because
+    nobody can know that. Searching in the output (QUICKFIND-037) counts the withheld lines too.
 
 ## Icons
 
