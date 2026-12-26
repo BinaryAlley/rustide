@@ -239,7 +239,7 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 66] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
     ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
