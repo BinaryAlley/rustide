@@ -412,6 +412,11 @@ fn state_when_no_provider_is_registered_should_show_no_status_and_an_empty_git_s
 }
 
 /// Returns the shell with four changed files in the sample solution and the pending changes filter on.
+///
+/// # Panics
+///
+/// Panics when the shell cannot be set up, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a test setup that fails must fail the test")]
 fn shell_with_filter() -> SourceControlShell {
     let files = [("Sample.App", "Models/Customer.cs"), ("Sample.Library", "Services/OrderService.cs")];
     let further = [("Sample.Library", "customer.json"), ("Sample.Library", "CUSTOMERUPPER.txt")];
