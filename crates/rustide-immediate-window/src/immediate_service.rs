@@ -170,10 +170,15 @@ impl ImmediateService {
 
     /// Returns which part of the last line is selected, if any of it is.
     pub(crate) fn selection_in_last_line(&self) -> Option<Range<usize>> {
+        self.end_of_selection().filter(|range| !range.is_empty())
+    }
+
+    /// Returns which part of the last line a selection that ends there has. It is empty when the selection ends at the very start of the line.
+    fn end_of_selection(&self) -> Option<Range<usize>> {
         let (start, end) = self.reading.selection(&self.sheet)?;
         let last = self.sheet.last_index();
         let from = if start.line == last { start.offset } else { 0 };
-        (end.line == last && end.offset > from).then_some(from..end.offset)
+        (end.line == last).then_some(from..end.offset)
     }
 
     /// Puts `text` in the place of the last line, with the caret at its end.
@@ -223,21 +228,24 @@ impl ImmediateService {
         Ok(())
     }
 
-    /// Takes away what is selected of the last line, or else as many bytes on `side` of the caret as `length_of` works out from the text there. With the caret
-    /// above the last line nothing happens: the text there does not change (IMMEDIATE-008). It is a step called `name`.
+    /// Takes away what is selected of the last line, whichever end of the selection the caret is at, or without a selection as many bytes on `side` of the
+    /// caret as `length_of` works out from the text there. Above the last line, and with a selection that ends at its very start, nothing happens
+    /// (IMMEDIATE-008). It is a step called `name`.
     pub(crate) fn delete(&mut self, side: DeletedSide, name: &'static str, length_of: impl FnOnce(&str) -> usize, context: &mut Context<'_, Self>) {
         let caret = self.reading.caret(&self.sheet);
-        if caret.line != self.sheet.last_index() {
-            return;
-        }
-        let line = self.sheet.last_line();
-        let deleted = self.selection_in_last_line().unwrap_or_else(|| {
-            let (before, after) = line.split_at_checked(caret.offset).unwrap_or((line, ""));
-            match side {
-                DeletedSide::Before => caret.offset.saturating_sub(length_of(before))..caret.offset,
-                DeletedSide::After => caret.offset..caret.offset.saturating_add(length_of(after)),
+        let deleted = match self.end_of_selection() {
+            Some(selected) if selected.is_empty() => return,
+            Some(selected) => selected,
+            None if caret.line != self.sheet.last_index() => return,
+            None => {
+                let line = self.sheet.last_line();
+                let (before, after) = line.split_at_checked(caret.offset).unwrap_or((line, ""));
+                match side {
+                    DeletedSide::Before => caret.offset.saturating_sub(length_of(before))..caret.offset,
+                    DeletedSide::After => caret.offset..caret.offset.saturating_add(length_of(after)),
+                }
             }
-        });
+        };
         self.remove(deleted, name, context);
         self.after_deleting(context);
     }
@@ -419,13 +427,13 @@ impl ImmediateService {
         with_replaced(self.sheet.last_line(), replaced, text).0
     }
 
-    /// Returns which part of the last line typing replaces: that of a selection that reaches into it, whichever end the caret is at, or else the place of the
+    /// Returns which part of the last line typing replaces: that of a selection that ends there, whichever end the caret is at, or else the place of the
     /// caret. It is `None` when neither is in the last line (IMMEDIATE-008).
     fn replaced_in_last_line(&self) -> Option<Range<usize>> {
         let last = self.sheet.last_index();
         let caret = self.reading.caret(&self.sheet);
         let at_caret = (caret.line == last).then_some(caret.offset..caret.offset);
-        self.selection_in_last_line().or(at_caret)
+        self.end_of_selection().or(at_caret)
     }
 
     /// Returns the empty part at the end of the last line.

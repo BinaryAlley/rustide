@@ -62,8 +62,10 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   typing goes on in the last line, without copying the answer (decision; the product copies that line too).
   - All of these are decisions: the copied input takes the place of what was in the last line, and the caret stays at
     the same place in it. After a click on an answer, typing goes on at the end of the last line. Backspace and Delete do
-    nothing above the last line. Of a selection that begins above the last line, typing and Cut replace the part that is
-    in the last line, whichever end of the selection the caret is at.
+    nothing above the last line. Of a selection that begins above the last line, typing, Cut, Backspace and Delete
+    replace or remove the part that is in the last line, whichever end of the selection the caret is at. When it ends at
+    the very start of the last line, that part is empty: typed or pasted text goes to that start, and the others do
+    nothing.
   - Typed or pasted text that the command of IMMEDIATE-022 would refuse for its characters or its length is not taken,
     and the status bar says why.
 - **IMMEDIATE-009** (stage 1) — **Context menu** (observed): Cut "Ctrl+X", Copy "Ctrl+C", Paste "Ctrl+V"; Clear All. A
@@ -191,10 +193,11 @@ They need no new permission: the descriptions of those named here cover them (MC
   agent.
   - **Undo and Redo** (decision, 2026-12-26). The last line has a history of its own, as a text field has (UNDOREDO-012),
     and while the person works in the sheet both act on that and never on a document. Whatever changes the last line is a
-    step: typing, deleting, Cut, Paste, a row of the completion list, copying an earlier input, Up, Down and Esc.
+    step: typing, deleting, Cut, Paste, a row of the completion list, copying an earlier input, Up, Down and Esc. Each
+    typed character is a step of its own, as in a text field.
   - The history is empty after Enter and after Clear All, and both commands are disabled while it has nothing for them. A
     new pause and an input that an agent runs do not change what was typed, nor the history.
-  - An agent is refused with the same words whether or not there are steps, and the states of UNDOREDO-063 tell it of
+  - An agent's Undo and Redo are refused with the same words whether or not there are steps, and the states of UNDOREDO-063 tell it of
     none. With the `path` of a document its command acts on that document (UNDOREDO-061).
 
 ### Completion
