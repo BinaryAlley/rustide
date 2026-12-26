@@ -248,6 +248,17 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   every row that is seen as in one text, and keep their column. Dragging, up or down, takes in what lies between its two
   ends. What differs is filled without a gap, also where a hint stands between removed and added lines. Find goes through
   both texts from the top to the bottom; an equal line counts once, as one of the right text (decisions; CMP-3c).
+  In detail (decisions):
+  - There is one find box, whichever text has the caret. In `quick-find.boxes` its entry has the `side` `right`, and the
+    left text has none. Its number, its marks and those of the scroll bar take in the hits in removed lines, and Find
+    Next, Find Previous and the incremental search go through them. A hit can reach from a removed line into the next
+    one that is seen, whichever text that is of.
+  - Replacing changes the right text only. A hit with something of a removed line is passed over, and the message says
+    how many were: "3 matches were replaced. 2 in removed lines were passed over."
+  - Limited to a selection or a block, the search looks in that part of the right text and in the removed lines inside
+    it. Removed lines that stand alone or at the edge of a selection are not taken in.
+  - When the differences change, or the mode, the search starts anew by itself. Beside each other each side has its own
+    box again (COMPARE-047), and one that was open at the left is closed by the change to inline.
 - **COMPARE-054** (CMP-3) — **Left only and right only**: one text with its own marks, line numbers and signs, without
   filler rows (observed for the right one). What only the other text has is not shown at its place; the counts still
   tell it (observed). F8 stops there too, at the line that follows (decision).
