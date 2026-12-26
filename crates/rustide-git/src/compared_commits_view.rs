@@ -97,14 +97,17 @@ impl ComparedCommitsTab {
         if let ShownFile::Comparison(comparison) = &self.shown {
             return div().flex_1().min_h_0().child(comparison.clone()).into_any_element();
         }
-        let sentence = self.told_problem().or_else(|| {
-            if self.is_reading() {
-                return Some("Reading what differs...".into());
-            }
-            self.compared.as_ref().filter(|compared| compared.files.is_empty()).map(|_| "Both have the same files.".into())
-        });
+        let (sentence, selector) = match self.told_problem() {
+            Some(problem) => (Some(problem), "git-compared-sentence"),
+            None if self.is_reading() => (Some("Reading what differs...".into()), "git-compared-sentence"),
+            None => match self.compared.as_ref().map(|compared| compared.files.is_empty()) {
+                Some(true) => (Some("Both have the same files.".into()), "git-compared-sentence"),
+                Some(false) => (Some("Choose a file to compare.".into()), "git-compared-choose"),
+                None => (None, "git-compared-sentence"),
+            },
+        };
         div()
-            .debug_selector(|| "git-compared-sentence".to_owned())
+            .debug_selector(move || selector.to_owned())
             .flex_1()
             .min_h_0()
             .p(to_pixels(theme.metrics.git_history_details_inset))

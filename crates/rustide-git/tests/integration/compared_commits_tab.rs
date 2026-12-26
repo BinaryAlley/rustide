@@ -516,6 +516,7 @@ fn lead_outside(repository: &TestRepository, folder: &str) {
 
 /// Compares `main` with `feature` as [`compare_with_the_solution_in_a_folder`] does, with the files `folder/a.txt`, `folder/lane/b.txt` and `folder/z.txt`
 /// besides, which an agent may use. In the tree the one in `lane` comes first.
+#[expect(clippy::expect_used, reason = "a test helper: without what it sets up the test cannot go on")]
 fn compare_with_a_lane() -> (TestRepository, GitShell) {
     let (repository, mut shell) = compare_with_the_solution_in_a_folder();
     for name in ["folder/a.txt", "folder/lane/b.txt", "folder/z.txt"] {
@@ -732,6 +733,32 @@ fn toggle_compared_folder_when_run_should_collapse_only_a_folder_that_is_there_a
     assert_eq!(known, [CommandOutcome::Completed, CommandOutcome::Completed]);
     assert!(matches!(unknown, CommandOutcome::Failed { .. }), "{unknown:?}");
     assert!(matches!(&closed, CommandOutcome::Failed { message } if message.contains(OUTSIDE_REFUSAL)), "{closed:?}");
+}
+
+/// Covers COMPARE-073 and COMPARE-105: when an agent compares branches of which every file is closed to it, no file is chosen, and the tab tells the person
+/// what to do. Once a file is chosen, that is gone.
+#[test]
+fn tab_when_no_file_is_chosen_should_say_that_one_can_be() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    fs::create_dir_all(repository.path("empty")).expect("the folder is new");
+    let mut shell = GitShell::with_program(&repository.program()).expect("the service can be created");
+    shell.open_solution(&repository.path("empty"));
+    shell.finish_reading();
+
+    // Act
+    let outcome = run_as_agent(&shell, None, &[], "git.compare-branches", &[("branch", "main"), ("with", "feature")]);
+
+    // Assert
+    let files = finish(&shell);
+    let mut window = GitWindow::new(shell).expect("the window can be opened");
+    let is_said = window.window.debug_bounds("git-compared-choose").is_some();
+    window.shell.run("git.choose-compared-file", &[("path", "added.txt")]);
+    finish(&window.shell);
+    window.window.run_until_parked();
+    let is_still_said = window.window.debug_bounds("git-compared-choose").is_some();
+    assert_eq!((outcome, &files["chosenFile"], &files["problem"]), (CommandOutcome::Completed, &Value::Null, &Value::Null), "{files}");
+    assert_eq!((is_said, is_still_said), (true, false));
 }
 
 /// Covers COMPARE-073 and GITHISTORY-060: a click on the history's row Compare Commits... compares both selected commits.
