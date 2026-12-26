@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-git`.
 
+mod agent_configured_programs;
 mod agent_folders;
 mod agent_folders_answers;
 mod agent_folders_decisions;
@@ -10,6 +11,7 @@ mod agent_folders_look_up;
 mod agent_hooks;
 mod agent_save_answers;
 mod agent_turns;
+mod agent_turns_after_saving;
 mod agent_waiting_operations;
 mod branches_operations;
 mod branches_questions;
