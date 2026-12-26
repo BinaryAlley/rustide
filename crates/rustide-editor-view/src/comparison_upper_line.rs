@@ -7,7 +7,7 @@ use gpui::{
 };
 use rustide_commands::{Command, CommandError, CommandId};
 use rustide_text::ComparedSide;
-use rustide_theme::{Theme, ThemeColor};
+use rustide_theme::{LogicalPixels, Theme, ThemeColor};
 use rustide_user_interface::{CommandDispatcher, ToolbarButton, TooltipView, to_color, to_pixels, toolbar_separator};
 
 use crate::{
@@ -49,6 +49,14 @@ impl ComparisonDocument {
         }
     }
 
+    /// Returns what the button after the counts says while lines are hidden beside other differences (COMPARE-025). Without others the line under the upper
+    /// one tells them.
+    pub fn hidden_text(&self, app: &App) -> Option<SharedString> {
+        let comparison = self.comparison(app).filter(|_| !self.is_comparing())?;
+        let hidden = comparison.hidden_line_count();
+        (hidden > 0 && comparison.difference_count() > 0).then(|| format!("{hidden} hidden").into())
+    }
+
     /// Returns the line under the upper one that says what differs in equal texts, if there is something (COMPARE-061).
     pub(crate) fn render_message(&self, theme: &Theme, app: &App) -> Option<Div> {
         let line =
@@ -61,6 +69,13 @@ impl ComparisonDocument {
         self.message(app).map(|message| line.child(message).children(show_them))
     }
 
+    /// Returns the button after the counts that tells how many lines are hidden and shows them (COMPARE-025).
+    fn render_hidden_lines(&self, app: &App) -> Option<Div> {
+        let (text, tooltip) = self.hidden_text(app).zip(self.counts_tooltip(app))?;
+        let button = ToolbarButton::without_icon(TOGGLE_IGNORE_TRIM_WHITESPACE, text, tooltip).keeping_focus();
+        Some(div().debug_selector(|| "comparison-hidden-lines".to_owned()).flex_none().child(button))
+    }
+
     /// Returns the upper line.
     pub(crate) fn render_upper_line(&self, theme: &Theme, app: &App) -> Div {
         let metrics = &theme.metrics;
@@ -71,8 +86,10 @@ impl ComparisonDocument {
             changes = changes.tooltip(TooltipView::builder(tooltip));
         }
         // How wide the line is was seen when the texts below it were drawn.
-        let has_room = self.width().is_none_or(|width| width >= metrics.comparison_least_width_with_line_counts.get());
-        let line_counts = self.comparison(app).filter(|_| has_room && !self.is_comparing()).map(|comparison| {
+        let has_room = |least: LogicalPixels| self.width().is_none_or(|width| width >= least.get());
+        let hidden_lines = self.render_hidden_lines(app).filter(|_| has_room(metrics.comparison_least_width_with_hidden_count));
+        let has_room_for_counts = has_room(metrics.comparison_least_width_with_line_counts);
+        let line_counts = self.comparison(app).filter(|_| has_room_for_counts && !self.is_comparing()).map(|comparison| {
             let [removed, added] = [ComparedSide::Left, ComparedSide::Right].map(|side| comparison.changed_line_count(side));
             let colors = &theme.colors;
             [
@@ -102,6 +119,7 @@ impl ComparisonDocument {
             .child(button(NEXT_DIFFERENCE, NEXT_DIFFERENCE_ICON, "Next Difference (F8)"))
             .child(changes)
             .children(line_counts.into_iter().flatten().flatten())
+            .children(hidden_lines)
             .child(div().flex_1())
             .child(switches)
             .child(toolbar_separator(app))

@@ -566,6 +566,7 @@ const fn dark_metrics() -> ThemeMetrics {
         comparison_line_count_height: LogicalPixels::new(20.0),
         comparison_line_count_inset: LogicalPixels::new(6.0),
         comparison_least_width_with_line_counts: LogicalPixels::new(440.0),
+        comparison_least_width_with_hidden_count: LogicalPixels::new(520.0),
         comparison_names_height: LogicalPixels::new(28.0),
         comparison_names_inset: LogicalPixels::new(8.0),
         comparison_smallest_side_width: LogicalPixels::new(100.0),

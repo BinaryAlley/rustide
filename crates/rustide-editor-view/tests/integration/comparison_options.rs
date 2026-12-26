@@ -1,10 +1,10 @@
 //! Integration tests for the options of a comparison (COMPARE-004, COMPARE-025, COMPARE-043, COMPARE-061, COMPARE-090, COMPARE-093).
 
-use gpui::Entity;
+use gpui::{Entity, px, size};
 use rustide_commands::CommandOutcome;
 use rustide_editor_view::ComparisonDocument;
 use rustide_text::ComparedSide;
-use rustide_user_interface::StateRegistry;
+use rustide_user_interface::{ActiveTheme, StateRegistry};
 use serde_json::Value;
 
 use crate::{
@@ -94,6 +94,65 @@ fn message_when_only_white_space_at_the_ends_of_lines_differs_should_say_so() {
         fixture.wait_for_structure();
         assert!(told(&fixture, "differenceCount") != 0, "the link shows what was hidden");
     }
+}
+
+/// Covers COMPARE-025: beside other differences the hidden lines are told by a button after the counts, which shows them and is gone then.
+#[test]
+fn upper_line_when_lines_are_hidden_beside_differences_should_tell_them_in_the_open() {
+    let cases = [
+        ("one line", "start\nother", "\tstart\nnew", Some("1 hidden")),
+        ("two lines", "start\nend\nother", "\tstart\nend \nnew", Some("2 hidden")),
+        ("nothing hidden", "start\nother", "start\nnew", None),
+        ("no other difference", "start\nother", "\tstart\nother", None),
+    ];
+    for (case, earlier, now, expected) in cases {
+        // Arrange
+        let mut fixture = EditorFixture::new().expect("the shell can be set up");
+        let comparison = compare(&fixture, earlier, now).expect("the comparison opens").1;
+        let mut window = open_main_window(&mut fixture, &comparison).expect("the window opens");
+        let text = || fixture.context.read(|app| comparison.read(app).hidden_text(app));
+
+        // Act
+        let shown = text();
+
+        // Assert
+        let button = window.debug_bounds("comparison-hidden-lines");
+        assert_eq!((shown.as_deref(), button.is_some()), (expected, expected.is_some()), "{case}");
+        let Some(button) = button else { continue };
+        let counts = window.debug_bounds("comparison-added-lines").expect("the counts are drawn");
+        assert!(button.left() >= counts.right(), "{case}: {button:?} after {counts:?}");
+        window.simulate_click(button.center(), gpui::Modifiers::none());
+        fixture.wait_for_structure();
+        window.run_until_parked();
+        assert_eq!([told(&fixture, "hiddenLineCount"), told(&fixture, "ignoresTrimWhitespace")], [0.into(), Value::from(false)], "{case}");
+        assert!(text().is_none() && window.debug_bounds("comparison-hidden-lines").is_none(), "{case}");
+    }
+}
+
+/// Covers COMPARE-022 and COMPARE-025: when it gets narrow, the number of hidden lines goes before the counts of lines do.
+#[test]
+fn upper_line_when_it_gets_narrow_should_leave_the_hidden_lines_out_first() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    compare(&fixture, "start\nother", "\tstart\nnew").expect("the comparison opens");
+    let metrics = fixture.context.read(|app| ActiveTheme::of(app).metrics);
+    let (least_with_hidden, least_with_counts) =
+        (metrics.comparison_least_width_with_hidden_count.get(), metrics.comparison_least_width_with_line_counts.get());
+    // The tab is somewhat narrower than the window.
+    let room = (least_with_hidden - least_with_counts) / 2.0;
+    let widths = [least_with_hidden + room, least_with_counts + room, least_with_counts - room];
+    let mut window = fixture.open_window();
+
+    // Act
+    let drawn = widths.map(|width| {
+        window.simulate_resize(size(px(width), px(500.0)));
+        window.refresh().expect("the window is open");
+        window.run_until_parked();
+        ["comparison-hidden-lines", "comparison-added-lines", "comparison-changes"].map(|part| window.debug_bounds(part).is_some())
+    });
+
+    // Assert
+    assert_eq!(drawn, [[true, true, true], [false, true, true], [false, false, true]]);
 }
 
 /// Returns how far the left and the right text are scrolled, in rows, and their zoom.

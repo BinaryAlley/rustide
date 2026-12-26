@@ -261,6 +261,8 @@ pub struct ThemeMetrics {
     pub comparison_line_count_inset: LogicalPixels,
     /// The width of a comparison below which the numbers of lines are left out.
     pub comparison_least_width_with_line_counts: LogicalPixels,
+    /// The width of a comparison below which the number of hidden lines is left out (COMPARE-025).
+    pub comparison_least_width_with_hidden_count: LogicalPixels,
     /// The height of the line with the names of the texts of a comparison (COMPARE-012).
     pub comparison_names_height: LogicalPixels,
     /// The space left of each of those names.
