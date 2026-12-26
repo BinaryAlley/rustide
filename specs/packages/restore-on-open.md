@@ -64,29 +64,32 @@ both of 2026-12-19.
 - **RESTORE-022** — **The command** `packages.restore`, "Restore NuGet Packages", does the same when the user asks for it,
   whether it seems needed or not. It is disabled without a solution and while a restore or a build runs (decision).
 
-- **RESTORE-043** â€” **What an agent wrote waits for a person.** Restoring runs what the project files say. So when an agent
+- **RESTORE-043** — **What an agent wrote waits for a person.** Restoring runs what the project files say. So when an agent
   has changed files that the projects are made from, Rustide does not restore by itself (MCPOPTIONS-061, MCPOPTIONS-066)
   and the status bar says what is said for reading the projects (MCPOPTIONS-065). It goes on by itself as soon as a
   person does something for which the whole solution is read or built; the command and a build of a person do that too
   (decision, 2026-12-26).
-- **RESTORE-044** â€” **A build that restores brings packages too.** After every build that could restore, Rustide looks once
+- **RESTORE-044** — **A build that restores brings packages too.** After every build that could restore, Rustide looks once
   whether something came, and then loads the solution again as in RESTORE-012. It does not restore by itself afterwards:
   what is missing still could not be restored. The errors of an earlier restore go when such a build begins, since the
   build tells of them again. A build that does not restore only puts the restore after opening off until it has ended.
   While a build waits for a restore, the bar and the cross in the status bar are those of the restore (decision,
   2026-12-26).
-- **RESTORE-045** â€” **Features ask with one call.** A feature that changes which packages the solution needs, such as
+- **RESTORE-045** — **Features ask with one call.** A feature that changes which packages the solution needs, such as
   adding a project or a reference (NEWPROJ-062), runs `packages.restore` for whoever is behind it, and tells them when
   that was refused, and why (decision, 2026-12-26).
-- **RESTORE-046** â€” **What a file or another process says is checked first.** Rustide looks only at files whose absolute
+- **RESTORE-046** — **What a file or another process says is checked first.** Rustide looks only at files whose absolute
   path the language host named, at most 10,000 for each project, and at packages that NuGet's note names on this
   computer or beside the solution, never on another one. If something is not so, nothing is known, and the packages are
   restored (RESTORE-003). The host refuses a request whose wish about restoring it does not know (decision, 2026-12-26;
   AGENTS.md rule 26).
-- **RESTORE-047** â€” **All projects of the solution are restored**, those too that the active configuration does not build,
+- **RESTORE-047** — **All projects of the solution are restored**, those too that the active configuration does not build,
   because they are open like the others. A project that cannot be read, or projects that need each other, take nothing
   away from the rest (decision, 2026-12-26).
-
+- **RESTORE-053** — **What the host names** (decision, 2026-12-26). The host names each file once and with its absolute path,
+  however the project spells it. When a project is made from more than 10,000 files, the host names none of them, only the
+  folder, and the packages count as not known (RESTORE-046). A folder that cannot be a path takes nothing away from the
+  project or from the others.
 ### Settings
 
 - **RESTORE-030** — `packages.download-missing` ("Allow NuGet to download missing packages"), on by default as captured
@@ -105,6 +108,27 @@ both of 2026-12-19.
 - **RESTORE-041** — **For an agent**, opening a solution needs the permission Open Solutions, whose text covers what
   opening runs; the restore that follows needs no other. The command `packages.restore` needs Run Programs (ADR 0006).
   Cancelling needs none, as for a build.
+- **RESTORE-048** — **After an agent has written what projects are made from** (decision, 2026-12-26; MCPOPTIONS-061,
+  MCPOPTIONS-066). `packages.restore`, the one call of features (RESTORE-045) and a build all need Open Solutions beside
+  Run Programs for an agent then. The refusal names those of the two that are missing. An agent that has both restores and
+  builds, but that is no person who goes on: what waits by RESTORE-043 goes on waiting. A person's command or build ends
+  the waiting, and its restore is not done twice.
+- **RESTORE-049** — **Asked right before it starts** (decision, 2026-12-26; MCPOPTIONS-041, MCPOPTIONS-066). An agent's build
+  that waits for a restore (RESTORE-020) needs, when its turn comes, what it needs then: MCP and Run Programs, and Open
+  Solutions if an agent has written meanwhile. If one is missing, nothing starts, and the build ends as failed with the
+  text of MCPOPTIONS-043. A restore that runs already goes on when a permission is switched off. When an agent writes
+  while a restore runs, that restore ends as always, but the language services load the solution again only after a person
+  goes on (MCPOPTIONS-065). When it writes between the last look at the files and the start, nothing starts.
+- **RESTORE-050** — **A solution that an agent has opened** (decision, 2026-12-26). The restore that follows is the agent's until
+  it has started: if Open Solutions or MCP is off by then, it is not started, and the state says that none runs. A person's
+  command or build restores as always. If an agent has written what the projects are made from, RESTORE-043 comes first.
+- **RESTORE-051** — **A reference that an agent adds** is a project file that an agent has written. So nothing is restored by
+  itself after it, and RESTORE-048 holds for whoever asks (decision, 2026-12-26).
+- **RESTORE-052** — **What an agent reads of a restore** is what it reads of a build (decision, 2026-12-26; BUILDBASE-053,
+  BUILDBASE-055): the state, Output, the Error List and the status bar with their text, paths and names of projects outside
+  its folders included. Opening such a file, or going to it, is refused as always. Words about a project in a closed folder
+  (MCPOPTIONS-054) are the exception: the Error List, the state and the status bar withhold them from agents. A person reads
+  everything.
 - **RESTORE-042** — A Rustide without a window does the same, in the same order.
 
 ## Measurements
