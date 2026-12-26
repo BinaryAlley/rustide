@@ -2067,3 +2067,121 @@ fn save_all_when_a_file_is_no_valid_one_any_more_should_leave_it_and_say_why() {
         assert_eq!(configurations(&shell).get("hasUnsavedChanges"), Some(&json!(true)), "case: {file}");
     }
 }
+
+/// Returns the text of a project file with the configurations `names`, a group for each of `groups`, and a condition with the function `contains`.
+fn project_with_groups(names: &str, groups: &[(&str, &str)], contains: &str) -> String {
+    let group = |(name, constant): &(&str, &str)| {
+        format!("  <PropertyGroup Condition=\" '$(Configuration)|$(Platform)'=='{name}|AnyCPU' \">\n    <DefineConstants>{constant}</DefineConstants>\n  </PropertyGroup>\n")
+    };
+    let groups: String = groups.iter().map(group).collect();
+    let item = format!("  <ItemGroup Condition=\"$(Configuration.Contains('{contains}'))\">\n    <None Include=\"a.txt\" />\n  </ItemGroup>\n");
+    format!(
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <Configurations>{names}</Configurations>\n    <Platforms>AnyCPU</Platforms>\n  </PropertyGroup>\n{groups}{item}</Project>\n"
+    )
+}
+
+/// Renames the configuration `old` of the project App of `shell` to `new`.
+fn rename_in_app(shell: &ConfigShell, old: &str, new: &str) -> CommandOutcome {
+    let app = shell.path_of("App/App.csproj").to_string_lossy().into_owned();
+    run_with(shell, "build.rename-configuration", &[("project", &app), ("oldName", old), ("name", new)])
+}
+
+/// Returns whether `shell` has saved everything within the time of a test.
+fn save_everything(shell: &ConfigShell) -> bool {
+    let saved = shell.run("file.save-all");
+    saved == CommandOutcome::Completed && shell.wait_until(|shell| configurations(shell).get("hasUnsavedChanges") == Some(&json!(false)))
+}
+
+/// Covers BUILDCONFIG-055: the settings of a project's configuration go with it when it is renamed, also when it is renamed twice before one save.
+#[test]
+fn save_all_when_a_project_configuration_was_renamed_twice_should_rename_its_conditions() {
+    // Arrange
+    let before = project_with_groups("Debug;Release", &[("Debug", "D"), ("Release", "R")], "Bug");
+    let shell = ConfigShell::new(SOLUTION, &[("App/App.csproj", &before), ("Lib/Lib.csproj", &before)], None);
+    let renamed = [rename_in_app(&shell, "Release", "Test"), rename_in_app(&shell, "Test", "Live")];
+
+    // Act
+    let is_saved = save_everything(&shell);
+
+    // Assert
+    let read = |file: &str| fs::read_to_string(shell.path_of(file)).expect("the project file can be read");
+    assert_eq!(renamed, [CommandOutcome::Completed, CommandOutcome::Completed]);
+    assert!(is_saved, "{}", shell.state("shell.status-bar"));
+    assert_eq!(read("App/App.csproj"), project_with_groups("Debug;Live", &[("Debug", "D"), ("Live", "R")], "Bug"));
+    assert_eq!(read("Lib/Lib.csproj"), before);
+}
+
+/// Covers BUILDCONFIG-055: after two configurations of a project have swapped their names, each has the settings of the other, and a second save changes
+/// nothing more.
+#[test]
+fn save_all_when_two_project_configurations_swapped_their_names_should_swap_their_conditions_once() {
+    // Arrange
+    let before = project_with_groups("Debug;Release", &[("Debug", "D"), ("Release", "R")], "Bug");
+    let shell = ConfigShell::new(SOLUTION, &[("App/App.csproj", &before), ("Lib/Lib.csproj", &before)], None);
+    for (old, new) in [("Debug", "Other"), ("Release", "Debug"), ("Other", "Release")] {
+        rename_in_app(&shell, old, new);
+    }
+    let expected = project_with_groups("Debug;Release", &[("Release", "D"), ("Debug", "R")], "Bug");
+
+    // Act
+    let is_saved = save_everything(&shell);
+    let first = fs::read_to_string(shell.path_of("App/App.csproj")).expect("the project file can be read");
+    let is_built_otherwise = build_app_in(&shell, "Release");
+    let second = fs::read_to_string(shell.path_of("App/App.csproj")).expect("the project file can be read");
+
+    // Assert
+    assert!(is_saved && is_built_otherwise, "{}", shell.state("shell.status-bar"));
+    assert_eq!((first, second), (expected.clone(), expected));
+}
+
+/// Covers BUILDCONFIG-055: when a condition that Rustide does not change may still mean the old name, the file is saved and the status bar names it.
+#[test]
+fn save_all_when_a_condition_may_still_mean_the_old_name_should_say_so() {
+    // Arrange
+    let before = project_with_groups("Debug;Release", &[("Release", "R")], "Release");
+    let shell = ConfigShell::new(SOLUTION, &[("App/App.csproj", &before), ("Lib/Lib.csproj", &before)], None);
+    rename_in_app(&shell, "Release", "Live");
+
+    // Act
+    let is_saved = save_everything(&shell);
+
+    // Assert
+    let is_told = |waiting: &ConfigShell| {
+        let state = waiting.state("shell.status-bar");
+        let text = state.get("text").and_then(Value::as_str).unwrap_or_default();
+        text.contains("App.csproj") && text.contains("may still mean the old name \"Release\"")
+    };
+    let written = fs::read_to_string(shell.path_of("App/App.csproj")).expect("the project file can be read");
+    assert!(is_saved && shell.wait_until(is_told), "{}", shell.state("shell.status-bar"));
+    assert_eq!(written, project_with_groups("Debug;Live", &[("Live", "R")], "Release"));
+}
+
+/// Covers BUILDCONFIG-055: whether a project is deployed goes with a renamed name of the solution, and stays with the old name when that was taken away and
+/// another one was added.
+#[test]
+fn save_all_when_a_solution_configuration_was_renamed_should_rename_its_deploy_rules() {
+    let deployed = "<Project Path=\"App/App.csproj\">\n    <Deploy Solution=\"Release|*\" />\n  </Project>";
+    let solution = SOLUTION.replace("<Project Path=\"App/App.csproj\" />", deployed);
+    let renaming: &[(&str, &[(&str, &str)])] = &[("build.rename-configuration", &[("oldName", "Release"), ("name", "Live")])];
+    let replacing: &[(&str, &[(&str, &str)])] =
+        &[("build.remove-configuration", &[("name", "Release"), ("removeFromProjects", "false")]), ("build.create-configuration", &[("name", "Live"), ("createInProjects", "false")])];
+    for (case, commands, expected) in [("renamed", renaming, "Live|*"), ("replaced", replacing, "Release|*")] {
+        // Arrange
+        let shell = ConfigShell::new(&solution, &[("App/App.csproj", PROJECT), ("Lib/Lib.csproj", PROJECT)], None);
+        for (command, arguments) in commands {
+            run_with(&shell, command, arguments);
+            if shell.state("shell.question") != Value::Null {
+                answer_question(&shell, "remove");
+            }
+        }
+
+        // Act
+        let is_saved = save_everything(&shell);
+
+        // Assert
+        let written = fs::read_to_string(shell.path_of("Shop.slnx")).expect("the solution file can be read");
+        assert!(is_saved, "case: {case}: {}", shell.state("shell.status-bar"));
+        assert!(written.contains("<BuildType Name=\"Live\" />"), "case: {case}: {written}");
+        assert!(written.contains(&format!("<Deploy Solution=\"{expected}\" />")), "case: {case}: {written}");
+    }
+}
