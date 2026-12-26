@@ -141,13 +141,21 @@ const SECTION_AND_PATH: &[CommandParameter] = &[
     },
 ];
 
-/// The optional path of the command that opens a changed file.
-const OPTIONAL_PATH: &[CommandParameter] = &[CommandParameter {
-    name: "path",
-    description: "The absolute path of the changed file; the selected row of the section that had the focus last when left out.",
-    kind: ParameterKind::Path,
-    is_required: false,
-}];
+/// The input of the command that opens a changed file.
+const OPENED_FILE: &[CommandParameter] = &[
+    CommandParameter {
+        name: "path",
+        description: "The absolute path of the changed file; the selected row of the section that had the focus last when left out.",
+        kind: ParameterKind::Path,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "preview",
+        description: "true to open the file in the preview tab, as a double click does; an ordinary tab when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
 
 /// Returns the command that shows the Git Changes window (GITCHANGES-002).
 pub(crate) fn show_command() -> Command {
@@ -165,7 +173,7 @@ pub(crate) fn window_commands() -> [Command; 9] {
         Command::new(SELECT_CHANGE, "Select Change").with_parameters(SECTION_AND_PATH),
         Command::new(TOGGLE_CHANGES_NODE, "Toggle Changes Node").with_parameters(SECTION_AND_PATH),
         Command::new(TOGGLE_CHANGES_SECTION, "Toggle Changes Section").with_parameters(SECTION),
-        Command::new(OPEN_CHANGED_FILE, "Open").with_icon("go-to").with_parameters(OPTIONAL_PATH),
+        Command::new(OPEN_CHANGED_FILE, "Open").with_icon("go-to").with_parameters(OPENED_FILE),
         Command::new(COLLAPSE_ALL_CHANGES, "Collapse All").with_parameters(SECTION),
         Command::new(EXPAND_ALL_CHANGES, "Expand All").with_parameters(SECTION),
         Command::new(TOGGLE_CHANGES_LIST_VIEW, "Switch to List View").with_icon("list-view"),

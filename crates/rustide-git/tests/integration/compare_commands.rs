@@ -11,8 +11,8 @@ use rustide_editor_view::{ComparisonDocument, EDITOR_GIT_ROWS};
 use rustide_git::{CommittedVersion, GitMessage, OPEN_FILE_AS_DEFAULT_ACTION, RepositoryReading, fixtures::RepositorySnapshotOverrides};
 use rustide_testkit::{Override, link_folder};
 use rustide_text::{ByteOffset, ComparedSide, LineEnding, TextError};
-use rustide_user_interface::{SettingsRegistry, menu_group_rows};
-use serde_json::json;
+use rustide_user_interface::{SettingsRegistry, StateRegistry, menu_group_rows};
+use serde_json::{Value, json};
 
 use crate::{
     agent_folders::run_as_agent,
@@ -74,6 +74,52 @@ fn double_click_when_the_file_is_modified_should_compare_it() {
 
     // Assert
     assert!(shown_comparison(&changes).is_some());
+}
+
+/// Returns the open documents as `shell.documents` lists them: whether each is a comparison, and whether it is the preview.
+fn previews(changes: &ChangesWindow) -> Vec<(bool, bool)> {
+    let state = changes.git.shell.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
+    let documents = state["documents"].as_array().cloned().unwrap_or_default();
+    let is_comparison = |document: &Value| document["path"].as_str().is_some_and(|path| path.starts_with("comparison:"));
+    documents.iter().map(|document| (is_comparison(document), document["isPreview"] == json!(true))).collect()
+}
+
+/// Covers GITCHANGES-054, COMPARE-013 and DOCWELL-052: what a double click opens is a preview, a comparison or a file, and the next one takes its place.
+#[test]
+fn double_click_when_files_are_gone_through_should_leave_one_preview() {
+    for opens_files in [false, true] {
+        // Arrange
+        let mut changes = window_with_committed(Some("class Cart { }\n")).expect("the window opens");
+        if opens_files {
+            changes.run("git.toggle-open-as-default-action", &[]);
+        }
+        let row = changes.index_of("changes", "Cart.cs").expect("the row is there");
+        let other = work_path("other.cs");
+        changes.run("file.open-file", &[("path", &other.to_string_lossy()), ("preview", "true")]);
+
+        // Act
+        changes.double_click(row_selector("changes", row));
+        changes.git.window.run_until_parked();
+
+        // Assert
+        assert_eq!(previews(&changes), [(!opens_files, true)], "opens files: {opens_files}");
+        assert!(!changes.git.shell.open_paths().contains(&other), "opens files: {opens_files}");
+    }
+}
+
+/// Covers GITCHANGES-054: the row Open of the context menu gives the file an ordinary tab.
+#[test]
+fn open_changed_file_when_run_without_preview_should_open_an_ordinary_tab() {
+    // Arrange
+    let mut changes = window_with_committed(None).expect("the window opens");
+
+    // Act
+    let outcome = changes.run("git.open-changed-file", &[("path", &work_path("src/Cart.cs").to_string_lossy())]);
+    changes.git.window.run_until_parked();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(previews(&changes), [(false, false)]);
 }
 
 /// Covers GITCHANGES-080: with the setting on, a double click opens the file, and the row has a check mark.

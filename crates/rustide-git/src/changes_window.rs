@@ -1457,7 +1457,10 @@ impl GitChangesWindow {
         if is_file {
             let path = arguments.get("path").unwrap_or_default().to_owned();
             let command = self.default_action(&path, context);
-            run_command_later(context, command, CommandArguments::default().with("path", path));
+            let named = CommandArguments::default().with("path", path);
+            // A comparison is a preview anyway (COMPARE-013).
+            let wanted = if command == OPEN_CHANGED_FILE { named.with("preview", "true") } else { named };
+            run_command_later(context, command, wanted);
         } else {
             run_command_later(context, TOGGLE_CHANGES_NODE, arguments);
         }
@@ -1587,7 +1590,9 @@ impl GitChangesWindow {
         let Some(absolute) = absolute_os_path(&top_folder, &file.path) else {
             return Err(format!("{} cannot be opened on this computer.", file.path.to_shown_text()));
         };
-        let open_arguments = CommandArguments::default().with("path", absolute.to_string_lossy().into_owned());
+        let open_arguments = CommandArguments::default()
+            .with("path", absolute.to_string_lossy().into_owned())
+            .with("preview", arguments.get("preview").unwrap_or("false").to_owned());
         match CommandDispatcher::run(OPEN_FILE, &open_arguments, context) {
             CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
             CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
