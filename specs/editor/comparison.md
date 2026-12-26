@@ -423,6 +423,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `solution-explorer.compare-with`, which opens a file picker | user only; an agent uses `comparison.compare-files` |
   | `git.stage-difference`, `git.unstage-difference` | as `git.stage` and `git.unstage`, with GITBASE-101 and GITBASE-102 |
   | `git.undo-difference` | Discard Unsaved Work, although Undo brings it back: the history ends with the document |
+
+  Showing a comparison never looks at the disk, because the window would wait for it (AGENTS.md rule 24), so whatever
+  opens one for an agent, such as `git.compare-with-unmodified`, first follows the paths of both sides in the background
+  and refuses when a link leads one of them out of the agent's folders (decision).
 - **COMPARE-105** (CMP-2) — **What an agent may read** (AGENTS.md rule 63; decision). Both files of a comparison must lie
   in the folders of its connection (MCPOPTIONS-059), and not in Git's own folder (GITBASE-098). A version from Git may be
   read when the path it had then lies there, also after a rename. When the user has opened a comparison with a side
