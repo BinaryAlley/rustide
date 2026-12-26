@@ -2,8 +2,9 @@
 
 use std::{
     ffi::{OsStr, OsString},
+    io,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -39,9 +40,10 @@ const READING_VARIABLES: [(&str, &str); 4] =
     [("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_ALLOW_PROTOCOL", "none"), ("GIT_NO_LAZY_FETCH", "1")];
 
 /// The settings that count more than those of the repository: a file monitor can be any program (GITBASE-097), and without the second one Git for Windows does
-/// not read paths of more than 260 characters. With the last one Git takes no folder for a repository only because of the files in it (GITBASE-098); versions
-/// before 2.38 do not know it and go on without.
-const READING_SETTINGS: [&str; 6] = ["-c", "core.fsmonitor=false", "-c", "core.longPaths=true", "-c", "safe.bareRepository=explicit"];
+/// not read paths of more than 260 characters. With the third one Git takes no folder for a repository only because of the files in it (GITBASE-098); versions
+/// before 2.38 do not know it and go on without. Rustide shows no signatures, and Git would start a program for each one that it checks (GITBASE-097).
+const READING_SETTINGS: [&str; 8] =
+    ["-c", "core.fsmonitor=false", "-c", "core.longPaths=true", "-c", "safe.bareRepository=explicit", "-c", "log.showSignature=false"];
 
 /// The variable that makes an operation fail instead of asking something in a terminal that nobody sees. Everything else is as on the command line
 /// (GITBASE-044), so programs that ask in a window of their own still do.
@@ -264,6 +266,11 @@ impl RepositoryReader for GitProgram {
 
     fn read_configuration(&self, top_folder: &Path) -> Result<GitConfiguration, String> {
         read_configuration(self, top_folder)
+    }
+
+    fn is_git_missing(&self) -> bool {
+        let start = || self.reading_command(&["version"]).stdin(Stdio::null()).output();
+        self.is_missing() || start().is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     }
 
     fn read_refs(&self, top_folder: &Path) -> Result<RefsReading, String> {
