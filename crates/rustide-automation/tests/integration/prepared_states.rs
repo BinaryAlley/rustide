@@ -11,7 +11,7 @@ use std::{
 use gpui::{App, Task, TestAppContext};
 use rustide_automation::{AutomationClient, AutomationRequest, AutomationResponse, ChannelAutomationClient, start_automation};
 use rustide_commands::CommandOrigin;
-use rustide_user_interface::{CommandDispatcher, StateRegistry, fixtures::with_mcp_on};
+use rustide_user_interface::{AgentConnections, CommandDispatcher, StateRegistry, fixtures::with_mcp_on};
 use serde_json::json;
 
 /// The state of these tests.
@@ -76,6 +76,20 @@ impl WaitingRustide {
             self.context.run_until_parked();
             if let Ok(told) = answers.try_recv() {
                 return told;
+            }
+            thread::park_timeout(Duration::from_millis(10));
+        }
+        None
+    }
+
+    /// Lets the app do what it can until the agent that waits has got its answer, and returns whether that was one, or `None` when nothing came. The clock of
+    /// the app stands still meanwhile.
+    fn answer_without_time(&self) -> Option<bool> {
+        let deadline = Instant::now() + PATIENCE;
+        while Instant::now() < deadline {
+            self.context.run_until_parked();
+            if let Ok(is_answered) = self.waiting.try_recv() {
+                return Some(is_answered);
             }
             thread::park_timeout(Duration::from_millis(10));
         }
@@ -166,4 +180,59 @@ fn send_when_the_reading_of_an_agent_waits_for_the_disk_should_let_the_window_go
     assert_eq!((went_on.is_ok(), seen_by_a_person), (true, Some(json!("prepared"))));
     assert!(is_waiting, "the agent waits meanwhile");
     assert_eq!(is_answered, Ok(true));
+}
+
+/// Covers COMPARE-105: a disk that does not answer within ten seconds is waited for no longer, and the state is read as one that nothing was prepared for.
+#[test]
+fn send_when_the_disk_has_not_answered_for_ten_seconds_should_read_the_state_without_it() {
+    // Arrange
+    let rustide = WaitingRustide::new().expect("an agent waits for the disk");
+    rustide.context.executor().advance_clock(Duration::from_secs(9));
+    rustide.context.run_until_parked();
+    let is_waiting = rustide.waiting.is_empty() && !rustide.waiting.is_closed();
+
+    // Act
+    rustide.context.executor().advance_clock(Duration::from_secs(1));
+    let is_answered = rustide.answer_without_time();
+
+    // Assert
+    assert!(is_waiting, "the agent waits for some seconds");
+    assert_eq!(is_answered, Some(true));
+}
+
+/// Covers COMPARE-105 and MCPOPTIONS-012: a reading that waits for the disk ends with its connection.
+#[test]
+fn send_when_the_connection_ends_while_its_reading_waits_should_end_the_reading() {
+    // Arrange
+    let rustide = WaitingRustide::new().expect("an agent waits for the disk");
+    rustide.client.begin_session();
+    rustide.context.run_until_parked();
+
+    // Act
+    rustide.context.update(AgentConnections::end_all);
+    let is_answered = rustide.answer_without_time();
+
+    // Assert
+    assert_eq!(is_answered, Some(false), "the agent learns that its connection has ended");
+}
+
+/// Covers MCPOPTIONS-059: what an agent asks for after a reading that waits is answered after it.
+#[test]
+fn send_when_an_earlier_reading_of_the_same_agent_waits_should_answer_after_it() {
+    // Arrange
+    let rustide = WaitingRustide::new().expect("an agent waits for the disk");
+    let (sender, later) = async_channel::bounded(1);
+    let same_agent = rustide.client.clone();
+
+    // Act
+    thread::spawn(move || sender.send_blocking(same_agent.send(read(PLAIN)).is_ok()));
+    let other_agent = rustide.ask_as_another_agent(vec![AutomationRequest::ListStates; 20]);
+    let is_later_waiting = later.is_empty() && !later.is_closed();
+    rustide.disk.try_send(()).expect("the disk can answer");
+    let answers = (rustide.answer_without_time(), rustide.context.foreground_executor().block_test(later.recv()));
+
+    // Assert
+    assert!(other_agent.is_some(), "another agent is answered meanwhile");
+    assert!(is_later_waiting, "the later request waits for the earlier one");
+    assert_eq!(answers, (Some(true), Ok(true)));
 }

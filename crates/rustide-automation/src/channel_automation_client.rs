@@ -1,6 +1,8 @@
 //! The [`ChannelAutomationClient`] type and [`start_automation`].
 
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -11,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext as _, AsyncApp, Global, Task};
+use gpui::{App, AppContext as _, AsyncApp, FutureExt as _, Global, Task};
 use parking_lot::Mutex;
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_user_interface::{
@@ -25,6 +27,9 @@ static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 
 /// How long Rustide waits for answers to get out when it exits. They are short, and whoever asked is waiting for them.
 const ANSWERING_PATIENCE: Duration = Duration::from_secs(1);
+
+/// How long the reading of a state waits for what is done in the background before it (COMPARE-105). A disk may never answer.
+const PREPARING_PATIENCE: Duration = Duration::from_secs(10);
 
 /// What agents have asked for and have not been given the answer to yet, over every connection.
 #[derive(Debug, Default)]
@@ -49,12 +54,44 @@ enum ConnectionMessage {
         /// The connection it uses.
         connection: AgentConnectionId,
         /// What it asks for.
-        request: AutomationRequest,
-        /// Where to send the answer.
-        reply: async_channel::Sender<AutomationResponse>,
+        asked: AskedRequest,
     },
     /// The agent has gone.
     Ended(AgentConnectionId),
+}
+
+/// A request with the way back to whoever sent it.
+#[derive(Debug)]
+struct AskedRequest {
+    /// What the agent asks for.
+    request: AutomationRequest,
+    /// Where to send the answer.
+    reply: async_channel::Sender<AutomationResponse>,
+}
+
+/// What answers one connection. Dropping it ends what the connection still waits for, without an answer.
+struct ConnectionAnswering {
+    /// Takes the requests of the connection, in their order.
+    requests: async_channel::Sender<AskedRequest>,
+    /// Answers them, one after the other.
+    _answering: Task<()>,
+}
+
+impl ConnectionAnswering {
+    /// Starts to answer the requests of `connection`.
+    fn start(connection: AgentConnectionId, app: &AsyncApp) -> Self {
+        let (requests, asked) = async_channel::unbounded::<AskedRequest>();
+        let answering = app.spawn(async move |task_app| {
+            while let Ok(AskedRequest { request, reply }) = asked.recv().await {
+                // Without an answer the agent learns that its connection has ended, when `reply` is dropped.
+                let Some(response) = answer_agent(connection, request, task_app).await else { continue };
+                if reply.send(response).await.is_err() {
+                    tracing::debug!("an automation client stopped waiting for its answer");
+                }
+            }
+        });
+        Self { requests, _answering: answering }
+    }
 }
 
 /// A connection, which ends when the last client that uses it is dropped.
@@ -106,17 +143,25 @@ impl ChannelAutomationClient {
 }
 
 /// Starts answering automation requests in `app`. Returns a client and the task that answers; the task ends when
-/// every client is dropped, whatever its connection. Rustide does not end before the answers that are under way have got out (EXITING-020).
+/// every client is dropped, whatever its connection. Each connection waits for itself: its requests are answered in their order, and no other connection waits
+/// for them (MCPOPTIONS-059). Rustide does not end before the answers that are under way have got out (EXITING-020).
 pub fn start_automation(app: &mut App) -> (ChannelAutomationClient, Task<()>) {
     let (sender, receiver) = async_channel::unbounded::<ConnectionMessage>();
     let task = app.spawn(async move |task_app| {
+        let answered = Rc::new(RefCell::new(HashMap::<AgentConnectionId, ConnectionAnswering>::new()));
+        let kept = Rc::clone(&answered);
+        // This also hears of connections that end without a message of theirs, when MCP is switched off.
+        let _ending = task_app.update(|update_app| {
+            update_app.observe_global::<AgentConnections>(move |ending_app| {
+                kept.borrow_mut().retain(|connection, _| !AgentConnections::has_ended(ending_app, CommandOrigin::Agent(Some(*connection))));
+            })
+        });
         while let Ok(message) = receiver.recv().await {
             match message {
-                ConnectionMessage::Request { connection, request, reply } => {
-                    // Without an answer the agent learns that its connection has ended, when `reply` is dropped.
-                    let Some(response) = answer_agent(connection, request, task_app).await else { continue };
-                    if reply.send(response).await.is_err() {
-                        tracing::debug!("an automation client stopped waiting for its answer");
+                ConnectionMessage::Request { connection, asked } => {
+                    let requests = answered.borrow_mut().entry(connection).or_insert_with(|| ConnectionAnswering::start(connection, task_app)).requests.clone();
+                    if requests.send(asked).await.is_err() {
+                        tracing::debug!("an agent asked for something after its connection had ended");
                     }
                 }
                 ConnectionMessage::Began(connection) => task_app.update(|update_app| AgentConnections::connect(update_app, connection)),
@@ -131,15 +176,19 @@ pub fn start_automation(app: &mut App) -> (ChannelAutomationClient, Task<()>) {
 /// Answers the `request` that came through `connection`. Before a command runs and before a state is read, the settings file is consulted in the background, so
 /// that what the user has switched off in another Rustide is off here too (MCPOPTIONS-044). That is one look at a small file for each of them, and none while
 /// MCP is off. The whole update is the agent's (MCPOPTIONS-055), also one that only reads a state: what is kept from agents is kept by whom it is read for
-/// (DEBUGRUN-082). A state that needs something done in the background first gets that before each reading ([`StateRegistry::prepare`]). Returns nothing when
-/// the connection has ended, or MCP is off, whether it was when the request came or has been switched off meanwhile.
+/// (DEBUGRUN-082). A state that needs something done in the background first gets that before each reading ([`StateRegistry::prepare`]), and is read
+/// without it when that takes longer than [`PREPARING_PATIENCE`]. Returns nothing when the connection has ended, or MCP is off, whether it was when the request
+/// came or has been switched off meanwhile.
 async fn answer_agent(connection: AgentConnectionId, request: AutomationRequest, app: &mut AsyncApp) -> Option<AutomationResponse> {
     let agent = CommandOrigin::Agent(Some(connection));
     if matches!(request, AutomationRequest::RunCommand { .. } | AutomationRequest::ReadState { .. }) {
         app.update(AgentPermissions::follow_settings_file).await;
     }
     if let AutomationRequest::ReadState { state, .. } = &request {
-        CommandDispatcher::update_for(app, agent, |update_app| StateRegistry::prepare(update_app, state)).await;
+        let preparing = CommandDispatcher::update_for(app, agent, |update_app| StateRegistry::prepare(update_app, state));
+        if preparing.with_timeout(PREPARING_PATIENCE, app.background_executor()).await.is_err() {
+            tracing::warn!(state, "a state is read for an agent without its preparation, which did not end in time");
+        }
     }
     CommandDispatcher::update_for(app, agent, |update_app| {
         let has_ended = AgentConnections::has_ended(update_app, agent);
@@ -196,7 +245,7 @@ impl AutomationClient for ChannelAutomationClient {
     fn send(&self, request: AutomationRequest) -> Result<AutomationResponse, AutomationError> {
         self.connection.announced_folders.lock().get_or_insert_default();
         let (reply, answer) = async_channel::bounded(1);
-        let message = ConnectionMessage::Request { connection: self.connection.id, request, reply };
+        let message = ConnectionMessage::Request { connection: self.connection.id, asked: AskedRequest { request, reply } };
         self.connection.sender.send_blocking(message).map_err(|_| AutomationError::Disconnected { reason: "Rustide stopped answering".to_owned() })?;
         answer.recv_blocking().map_err(|_| AutomationError::Disconnected { reason: "Rustide stopped before answering".to_owned() })
     }
