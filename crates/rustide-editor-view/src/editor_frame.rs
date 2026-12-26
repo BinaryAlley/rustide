@@ -76,6 +76,8 @@ pub(crate) struct FrameRow {
     /// Whether the row stands for the folded lines of a comparison, with `number` that of the first one, and shows how many there are in its box
     /// (COMPARE-055).
     pub(crate) is_folded: bool,
+    /// How many lines the row stands for: one, unless it stands for folded ones.
+    pub(crate) line_count: usize,
 }
 
 /// A run of a row's visible text and its classification, which decides its color (specs/editor/syntax-coloring.md).
@@ -260,6 +262,7 @@ impl EditorFrame {
             has_placeholders,
             collapsed_box,
             is_folded: false,
+            line_count: 1,
         });
     }
 
@@ -297,6 +300,7 @@ impl EditorFrame {
             has_placeholders: false,
             collapsed_box: Some(CollapsedBox { rectangle, text }),
             is_folded: true,
+            line_count: folded.count,
         });
     }
 

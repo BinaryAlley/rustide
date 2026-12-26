@@ -102,10 +102,15 @@ impl EditorMarks {
     }
 
     /// Returns the icons of the marks in the margin, each with the number and the top of the row beside which it stands, in the order in which they are
-    /// drawn (DEBUGRUN-040). `frame` shows `model`.
+    /// drawn (DEBUGRUN-040). A row that stands for folded lines has those of all of them, each icon once (COMPARE-055). `frame` shows `model`.
     pub(crate) fn margin_icons(&self, model: &EditorModel, frame: &EditorFrame) -> Vec<(usize, f32, &'static str)> {
-        let rows = frame.rows.iter().filter(|row| !row.is_folded).map(|row| (row, LineIndex::new(row.number.saturating_sub(1))));
-        self.marks.margin_icons(model, rows).into_iter().map(|(row, icon)| (row.number, row.top, icon)).collect()
+        let lines_of =
+            |row: &FrameRow| LineIndex::new(row.number.saturating_sub(1))..LineIndex::new(row.number.saturating_sub(1).saturating_add(row.line_count));
+        self.marks
+            .margin_icons_of_runs(model, frame.rows.iter().map(|row| (row, lines_of(row))))
+            .into_iter()
+            .map(|(row, icon)| (row.number, row.top, icon))
+            .collect()
     }
 
     /// Returns the tooltip of the margin icon `icon`, if a feature gave one (DEBUGRUN-047).

@@ -155,14 +155,21 @@ impl SurfaceMarks {
     /// Returns the icon of the margin ([`TextMarkKind::margin_icon`]) for each of `lines` of `text` in which a mark of a kind with one begins, with what
     /// tells the line, in the order in which the kinds are drawn. While no kind with marks has an icon, `lines` are not looked at.
     pub fn margin_icons<Row: Copy>(&self, text: &impl MarkedText, lines: impl IntoIterator<Item = (Row, LineIndex)>) -> Vec<(Row, &'static str)> {
+        self.margin_icons_of_runs(text, lines.into_iter().map(|(row, line)| (row, line..LineIndex::new(line.get().saturating_add(1)))))
+    }
+
+    /// Returns what [`Self::margin_icons`] returns for runs of lines that one row stands for, each icon once for a run. The work for a run does not grow with
+    /// its lines, but with the marks in it.
+    pub fn margin_icons_of_runs<Row: Copy>(&self, text: &impl MarkedText, runs: impl IntoIterator<Item = (Row, Range<LineIndex>)>) -> Vec<(Row, &'static str)> {
         let with_icon: Vec<_> = self.known_kinds(text).filter_map(|(kind, marks)| Some((kind.margin_icon?, marks, text.map_from(marks)))).collect();
         if with_icon.is_empty() {
             return Vec::new();
         }
         let snapshot = text.snapshot();
         let mut icons = Vec::new();
-        for (row, line) in lines {
-            let (Some(start), Some(end)) = (snapshot.line_start(line), snapshot.line_end(line)) else { continue };
+        for (row, lines) in runs {
+            let last = LineIndex::new(lines.end.get().saturating_sub(1));
+            let (Some(start), Some(end)) = (snapshot.line_start(lines.start), snapshot.line_end(last)) else { continue };
             let begun = with_icon.iter().filter(|(_, marks, map)| marks.touching(start..end, map).iter().any(|mark| mark.start >= start));
             icons.extend(begun.map(|(icon, ..)| (row, *icon)));
         }

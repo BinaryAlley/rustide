@@ -107,6 +107,23 @@ fn margin_icons_when_a_mark_spans_lines_should_tell_the_line_in_which_it_begins(
     assert_eq!(icons, [(1, "show-next-statement")]);
 }
 
+/// Covers COMPARE-055: a run of lines has an icon once however many of its marks begin in it, and none for a mark that only goes on or stands outside.
+#[test]
+fn margin_icons_of_runs_when_marks_begin_in_a_run_should_tell_the_icon_once() {
+    // Arrange
+    let model = EditorModel::new("one\ntwo\nthree\nfour\nfive\n", LineEnding::LineFeed, EditorSettings::default());
+    let two = TextMarks::new(Arc::from([offsets(0..2), offsets(4..10)]), model.version()).expect("the ranges are in order");
+    let mut marks = SurfaceMarks::default();
+    marks.set(&STATEMENT, Some(two));
+    let run = |lines: Range<usize>| LineIndex::new(lines.start)..LineIndex::new(lines.end);
+
+    // Act
+    let icons = marks.margin_icons_of_runs(&model, [("both", run(0..3)), ("goes on", run(2..4)), ("outside", run(3..5)), ("past the end", run(9..20))]);
+
+    // Assert
+    assert_eq!(icons, [("both", "show-next-statement")]);
+}
+
 /// Returns the words `after_line` for behind a line and `tooltip` for the icon.
 fn words(after_line: &'static str, tooltip: &'static str) -> MarkWords {
     MarkWords { after_line: Some(after_line.into()), icon_tooltip: Some(tooltip.into()) }

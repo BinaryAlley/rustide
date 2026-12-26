@@ -147,6 +147,33 @@ fn margin_when_the_file_is_in_a_comparison_should_set_and_mark_its_breakpoints()
     assert_eq!(shell.lines(), [(5, true), (7, true)]);
 }
 
+/// Covers COMPARE-055: the row that stands for folded lines has one dot when breakpoints are in them, and none when they are gone. The row takes no click for
+/// one.
+#[test]
+fn marks_when_the_line_is_folded_in_a_comparison_should_have_their_dot_beside_the_row() {
+    // Arrange
+    let mut shell = BreakpointsShell::new().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    compare_cart(&shell, &mut window, CART).expect("the comparison opens");
+    let dots = |shown: &mut VisualTestContext| {
+        draw(shown);
+        [1, 5, 7].map(|line| shown.debug_bounds(format!("editor-mark-icon-{line}").leak()).is_some())
+    };
+
+    // Act
+    shell.run("comparison.toggle-summary", &[]);
+    let without = dots(&mut window);
+    shell.run_at("debug.set-breakpoint", &shell.cart(), 5);
+    shell.run_at("debug.set-breakpoint", &shell.cart(), 7);
+    let folded = dots(&mut window);
+    let takes_click = window.debug_bounds("editor-indicator-margin-1").is_some();
+    shell.run("comparison.toggle-summary", &[]);
+
+    // Assert
+    assert_eq!((without, folded, takes_click), ([false; 3], [true, false, false], false));
+    assert_eq!(dots(&mut window), [false, true, true], "each line has its own again");
+}
+
 /// Covers COMPARE-046 and COMPARE-049: the command that names no place takes the line of the caret at the right of a comparison, and none while the earlier
 /// text has the keyboard.
 #[test]
