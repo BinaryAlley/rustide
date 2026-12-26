@@ -298,7 +298,6 @@ impl SolutionExplorer {
             CreationEnd::Succeeded => {
                 self.operations.set_done(work.change.count());
                 self.operations.finish(OperationResult::Succeeded, None);
-                StatusMessage::set(context, StatusMessage::READY);
                 if work.change.is_from_dialog {
                     self.close_references(context);
                 }
@@ -410,6 +409,8 @@ fn take_in(explorer: &Entity<SolutionExplorer>, work: &ReferenceWork, end: Creat
     if end == CreationEnd::Succeeded {
         let solution = explorer.update(app, |this, context| {
             this.select_beside_removed(change, context);
+            // Before the solution is told: when it has to wait for a person, it says so, and that stays (REFS-053).
+            StatusMessage::set(context, StatusMessage::READY);
             this.solution.clone()
         });
         solution.update(app, |service, context| service.change_references(&change.project, &change.added, &change.removed, context));
