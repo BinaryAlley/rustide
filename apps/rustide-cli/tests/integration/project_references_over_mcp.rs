@@ -7,7 +7,7 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, fixtures::with_mcp_on};
 use rustide_workspace::{HostLaunchOptions, fixtures::SampleSolutionFolder};
 use serde_json::{Value, json};
 
@@ -51,7 +51,7 @@ impl ReferencesSession {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
-        let (client, answering) = context.update(start_automation);
+        let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
         let load = files.load();
         context.update(|app| workbench.solution.update(app, |service, service_context| service.open_load(load, service_context)));
