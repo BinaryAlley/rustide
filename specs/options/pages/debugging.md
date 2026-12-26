@@ -68,7 +68,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | ↳ Fall back to the credential helper for all Source Link requests | check box in a list (new) | off | depends on the one above (documentation) | used when a download is refused | planned: as the one above |
   | General | Highlight entire source line for breakpoints and current statement (C++ only) | check box in a list (new) | off | — | — | left out: C++ only |
   | General | Require source files to exactly match the original version | check box in a list (new) | on | — | asks for the right file when the source is not the one that was built | `debug.require-matching-source` (OPTDEBUG-025) |
-  | General | Redirect all Output window text to the Immediate window | check box in a list (new) | off | — | — | planned: there is no Immediate window |
+  | General | Redirect all Output window text to the Immediate window | check box in a list (new) | off | — | — | planned: the Immediate window shows only what was run in it and the answers |
   | General | Show raw structure of objects in variables windows | check box in a list (new) | off | — | ignores all views made for a type | planned: there are no views made for a type, so the raw structure is always shown (VARIABLES-065) |
   | General | Enable JavaScript debugging for ASP.NET in the browser | check box in a list (new) | off | — | — | left out: Rustide debugs no scripts |
   | General | Load dll exports (Native only) | check box in a list (new) | off | — | — | left out: native only |

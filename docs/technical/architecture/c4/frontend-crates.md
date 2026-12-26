@@ -16,6 +16,7 @@ flowchart TB
         call_stack_window["rustide-call-stack-window<br/><i>Call Stack tool window</i>"]
         exception_settings_window["rustide-exception-settings-window<br/><i>Exception Settings tool window</i>"]
         variables_window["rustide-variables-window<br/><i>Locals and Autos tool windows</i>"]
+        immediate_window["rustide-immediate-window<br/><i>Immediate tool window</i>"]
         diagnostic_tools_window["rustide-diagnostic-tools-window<br/><i>Diagnostic Tools tool window</i>"]
         memory_profiler_window["rustide-memory-profiler-window<br/><i>Memory Profiler document</i>"]
         output_window["rustide-output-window<br/><i>Output tool window</i>"]
@@ -76,6 +77,13 @@ flowchart TB
     variables_window --> theme
     variables_window --> debug_adapter
     variables_window --> text
+    rustide --> immediate_window
+    immediate_window --> user_interface
+    immediate_window --> workspace
+    immediate_window --> editor
+    immediate_window --> commands
+    immediate_window --> theme
+    immediate_window --> text
     rustide --> diagnostic_tools_window
     diagnostic_tools_window --> user_interface
     diagnostic_tools_window --> workspace

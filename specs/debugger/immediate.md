@@ -22,7 +22,8 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   other in the editor's font, without colors, line numbers or word wrap. New input goes to the last line.
 - **IMMEDIATE-003** (stage 1) — **Enter** runs the last line. The answer begins on the next line, and the caret goes to
   a new empty line below it, which stays in view (observed). A question mark in front, `? name`, changes nothing
-  (observed).
+  (observed): the debugger does not get it, nor white space around the line (decision). Enter runs the last line
+  wherever the caret is. A line of nothing but white space or a question mark runs nothing and is emptied (decision).
 - **IMMEDIATE-004** (stage 1) — **Answers** (observed):
 
   | Input | Answer |
@@ -36,12 +37,18 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   | `nothing` | the compiler's message, `error CS0103: ...` |
   | `int.Parse("x")` | the type of the exception, then its properties, one in each line, indented |
 
+  The pinned debugger answers some of these in another way, and that is what stands in the sheet (IMMEDIATE-005,
+  measured on 2026-12-26 with netcoredbg): `gates` is its type with its fields and properties instead of the count and
+  the elements; `depth = 9` and `int extra = 5;` are refused with a message of the debugger; the message for `nothing`
+  has no number; `int.Parse("x")` is refused with an error number, while an exception that a method of the program throws
+  comes with its type and its properties.
 - **IMMEDIATE-005** (stage 1) — **What the debugger gives is written unchanged**, an object with its members one level
   deep (inferred from the exception), and at most 100 of them, then a line with the number of the others (decision). If
   the pinned debugger cannot do something, such as declaring a variable, its message stands there (decision, AGENTS.md
   rule 30).
 - **IMMEDIATE-006** (stage 1) — **History** (observed). Up in the last line brings the input before, each further Up an
-  older one; Down goes the other way (inferred). Esc empties the last line.
+  older one; Down goes the other way (inferred). Esc empties the last line. The last 1,000 inputs are kept, and one that
+  is the same as the newest is not added again. With the caret above the last line, Up and Down move it (decision).
 - **IMMEDIATE-007** (stage 1) — **Completion** (observed). While typing, the list of the editor opens with the names
   that are known at the place where the program is paused, also after a period. It opens without a chosen row: Enter
   closes it and leaves the text as typed, and a second Enter runs the line; Esc closes the list and leaves the text. Tab
@@ -50,6 +57,12 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
 - **IMMEDIATE-008** (stage 1) — **Text above the last line** can be selected and copied, but not changed. Typing on an
   earlier input copies that input to the last line and goes on there (observed). In Rustide a click on an answer and
   typing goes on in the last line, without copying the answer (decision; the product copies that line too).
+  - All of these are decisions: the copied input takes the place of what was in the last line, and the caret stays at
+    the same place in it. After a click on an answer, typing goes on at the end of the last line. Backspace and Delete do
+    nothing above the last line. Of a selection that begins above the last line, typing and Cut replace the part that is
+    in the last line.
+  - Typed or pasted text that the command of IMMEDIATE-022 would refuse for its characters or its length is not taken,
+    and the status bar says why.
 - **IMMEDIATE-009** (stage 1) — **Context menu** (observed): Cut "Ctrl+X", Copy "Ctrl+C", Paste "Ctrl+V"; Clear All. A
   semicolon stands for a separator. Clear All empties the sheet and leaves the history (the second half is a decision).
 - **IMMEDIATE-010** (stage 1) — **After the session** the text stays, and the window can be opened (observed). In the
@@ -61,12 +74,16 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   (decision).
 - **IMMEDIATE-012** (stage 1) — **An evaluation that takes long** never blocks the window (AGENTS.md rule 24). The last
   line cannot be run again until the answer is there; Esc gives the evaluation up, and VARIABLES-050 has the limit of
-  time (decision).
+  time (decision). The limit is that of the connection to the debugger (DEBUGRUN-026); there is no other one. While an
+  answer is awaited, the first Esc gives it up and only the next one empties the last line. The sheet says that it was
+  given up, and that what follows was not run (decision).
 - **IMMEDIATE-013** (stage 1) — After each input the variables windows are read again, since it may have changed values
   (decision).
 - **IMMEDIATE-014** (stage 1) — **Commands and state** (AGENTS.md rules 22, 61 and 63; decision). Everything works
   without a window. `debug.evaluate-immediate` takes a text and runs it as Enter does; the state has the answer. The
-  state has the text of the sheet, in parts when it is long. At most 10,000 lines are kept. IMMEDIATE-020 to
+  state has the text of the sheet, in parts when it is long. At most 10,000 lines are kept, and at most 32 MiB of text
+  unless a single line has more. What somebody has scrolled to stays in view when an answer comes; the last line stays
+  in view when it was. IMMEDIATE-020 to
   IMMEDIATE-029 say which commands and fields there are, and what of it is for agents.
 
 ### Commands, state and agents
@@ -172,7 +189,12 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-48-41.png, 2
 ## Edge cases
 
 - **Several lines pasted** are run one after the other (decision). Each is an input of its own, and the next one begins
-  when the answer to the one before is there; lines of nothing but white space are left out.
+  when the answer to the one before is there; lines of nothing but white space are left out. What stands in the last line
+  before and behind the caret is run with them. A single line, also with a line break at its end, is only put into the
+  last line (decision).
+- **A line cannot be run**, because the program is not paused or, for an agent, for a reason of IMMEDIATE-025: it stands
+  in the sheet with a sentence below it that it, and what follows, was not run and why. What follows is dropped
+  (decision).
 - **The program ends through the input**: the answer says so, and the session ends as always (decision).
 
 ## Out of scope
@@ -182,4 +204,6 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-48-41.png, 2
 
 ## Open questions
 
-None.
+1. How does the language service answer for a text that is in no file? IMMEDIATE-007 and what IMMEDIATE-027 says of
+   completion wait for it: the language host completes only at a place in an open document. It needs a message with the
+   document, its version and the place where the program is paused, the text of the line and the caret in it.
