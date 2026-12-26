@@ -55,6 +55,7 @@ mod open_programs;
 mod operation_commands;
 mod questions_about_unsaved_files;
 mod reading;
+mod reading_after_an_agent;
 mod remote_operations;
 mod repository_picker;
 mod repository_states;

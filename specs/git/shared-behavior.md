@@ -312,7 +312,8 @@ All of this is a decision of 2026-12-18.
   refused with a message. When the first read is ended before it has finished, the repository shows as not readable,
   with the reason. The branch being merged is named after a branch at the incoming commit, otherwise by the commit's
   short id. Reading never starts a program that the repository's configuration names, except the filters that Git needs
-  to compare files, and never contacts a server, also not for objects that are missing in a partial clone.
+  to compare files, and never contacts a server, also not for objects that are missing in a partial clone. When an agent
+  could have changed what such a filter does, reading waits for a person (GITBASE-103).
 - **GITBASE-096** (stage 1) — **Name and e-mail address for commits** are set with `git.set-identity` (`name`, `email`,
   `scope`): `scope` is `all` for every repository, the default when left out, or `repository` for this repository
   only, and any other value is refused. For an agent it needs the permission Commit, because it decides in whose name
@@ -484,6 +485,47 @@ All of this is a decision of 2026-12-18.
   with what has changed in the repository since: a folder that the operation names and that holds a changed file outside
   the agent's folders by then is refused (GITBASE-085). When another solution or repository is shown by then, nothing is
   done either (GITBASE-015) (decision, 2026-12-25).
+- **GITBASE-103** (stage 1) — **Rustide's own reading waits for a person** (decision, 2026-12-26) when Git would run a
+  program for it that an agent could have changed. Otherwise an agent could write a script that a filter names, or a
+  `.gitattributes` that puts the filter to use, and the next read would run it without Run Programs.
+  - **When.** Two things have to come together. The configuration names a program that Git runs for reading and that
+    names something the agent may change, both as GITBASE-101 says, a configuration file that the agent may change
+    included. And an agent has written something in the work tree, or in a folder that it was given, since a person
+    last went on: any file, whatever its name, by a save, also a person's save of an agent's text, by a command that
+    makes, moves or deletes files, or by a Git operation that changes files.
+  - **Which programs.** Those that reading can run: `filter.*.clean`, `filter.*.smudge`, `filter.*.process`, and
+    `gpg.program` and `gpg.*.program`, which Git runs for listing commits when `log.showSignature` is on. Which files a
+    filter is for, and whether that setting is on, is not looked at. The other settings of GITBASE-101 do not count
+    here: reading switches the file monitor off, contacts no server, opens no editor and asks for no differences in a
+    form for which Git would run a program.
+  - **What waits.** Every read that nobody has asked for just then: after a change on the disk, a save, or the window
+    becoming active, the first one after opening the solution, and the last commit's text for the marks in the editor
+    margin (GITLINK-030), which stay away for a file that was not read yet. What was read last stays.
+  - **What is said.** The message bar and the status bar say "Rustide has not read the Git repository again, because an
+    AI agent changed files and Git would run a program that lies among them. Refresh to go on." In `git.repository`
+    the field `waitsForPerson` is true, which marks the state as old; `isReading` is true while Rustide looks up whether
+    it has to wait, and false while it waits. When nothing was read yet, `status` is `not-read`. The message goes when
+    Rustide reads again.
+  - **When it ends.** When a person runs `git.refresh` or starts any operation of Git: that reads, and what agents have
+    written up to then no longer counts. What an agent writes afterwards counts again. Typing, saving, opening a window
+    or a file, and showing the Git windows are not going on, nor is opening or building the solution, which says nothing
+    about Git. Going on here does not end the notes of MCPOPTIONS-067 for the build either.
+  - **Agents.** `git.refresh` of an agent needs Run Programs while this holds, and is refused with the text of
+    MCPOPTIONS-043; when it is not known yet, it waits as Rustide's own reading does. While Run Programs is on for
+    agents, nothing waits, and nothing is ended by that: when it is switched off again, what was written still counts.
+  - **Later sessions.** An agent's writing is noted for the repository in Rustide's private folder, as MCPOPTIONS-067
+    says of build files: before the writing begins, found by every solution in that repository and whatever way leads
+    to it, "something was written" when it cannot be read, and ended only by a person who goes on. A note is made only
+    when such a program is configured at that moment, or when the configuration takes in a file that the agent may
+    change. So nobody without one gets a note. When it cannot be made, the agent's writing fails before it begins with
+    "This did not run. Rustide could not note that an AI agent changes files of this Git repository." A person's save
+    never fails for this.
+  - **What it costs.** As long as no agent has written anything, nothing is looked up, with or without such a program.
+    After that the configuration is looked up in the background when an agent writes and before Rustide reads by itself
+    (AGENTS.md rule 24).
+  - **Known limits.** When the user configures such a program only after the session in which an agent wrote, the next
+    session does not know of that writing. A read that is running when an agent begins to write goes on. The filters of
+    submodules, which have a configuration of their own, are not looked at.
 - **GITBASE-099** (stage 1) — **Temporary files of a save stay out of Git** (decision, 2026-12-20). When a save was cut off,
   its temporary file can lie in the repository, where it could not be in `.rt` (FILECMD-044). It is not listed as a change, and no operation of Rustide
   takes it: Commit All does not commit it, and says that there is nothing to commit when it is the only new file; Stage
