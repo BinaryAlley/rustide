@@ -50,10 +50,10 @@ internal sealed class ProjectKindReader(ProjectKindEngine engine)
 
     /// <summary>Describes the kind with the editions <paramref name="editions"/>.</summary>
     /// <param name="editions">The editions, the newest first. There is at least one.</param>
-    /// <returns>The kind, or <see langword="null"/> when it is past a limit of <see cref="ProjectMessageLimits"/>.</returns>
+    /// <returns>The kind, or <see langword="null"/> when it is past a limit of <see cref="ProjectMessageLimits"/> or of <see cref="ConditionLimit"/>.</returns>
     public OfferedProjectKind? Read(IReadOnlyList<ITemplateInfo> editions)
     {
-        if (editions.Count > ProjectMessageLimits.EditionCount)
+        if (editions.Count > ProjectMessageLimits.EditionCount || !editions.All(HasReadableConditions))
         {
             return null;
         }
@@ -70,6 +70,10 @@ internal sealed class ProjectKindReader(ProjectKindEngine engine)
             [.. editions.Select(ReadEdition)]);
         return IsWithinLimits(kind) ? kind : null;
     }
+
+    // The engine reads both conditions when it makes a project, and the first one here.
+    private static bool HasReadableConditions(ITemplateInfo template) => template.ParameterDefinitions.All(parameter =>
+        ConditionLimit.Allows(parameter.Precedence.IsEnabledCondition) && ConditionLimit.Allows(parameter.Precedence.IsRequiredCondition));
 
     private static string GroupOf(ITemplateInfo template) => NullIfBlank(template.GroupIdentity) ?? template.Identity;
 
