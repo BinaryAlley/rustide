@@ -14,8 +14,8 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin};
 use rustide_editor_view::new_file_contents_for;
 use rustide_user_interface::{
-    CommandDispatcher, DialogError, Evaluations, FileAccess, OPEN_FILE, OPEN_SOLUTIONS, OUTSIDE_PROJECT, SolutionEvent, StatusMessage, SystemEncoding,
-    ToolWindowInUse, active_document,
+    CommandDispatcher, DialogError, Evaluations, FileAccess, OPEN_FILE, OPEN_SOLUTIONS, SolutionEvent, StatusMessage, SystemEncoding, ToolWindowInUse,
+    active_document,
 };
 use rustide_workspace::{AgentChange, EvaluationWork, NewItem, NodeId, NodeKey, SolutionNode, SolutionTree};
 
@@ -23,7 +23,7 @@ use crate::{
     SolutionExplorer,
     explorer_commands::{ADD_NEW_FOLDER, CONFIRM_NEW_ITEM},
     explorer_tree::ExplorerTree,
-    file_operations::{FileOperationKind, OperationResult},
+    file_operations::{FileOperationKind, NOT_ADDED, OperationResult},
     item_creation::{CreationEnd, ItemCreation, WantedItems, first_free_name, first_taken},
     new_item_dialog::NewItemDialog,
     new_item_form::{NewItemForm, parse_items},
@@ -314,7 +314,9 @@ impl SolutionExplorer {
                 drop(writing);
             })
             .detach();
-        self.begin_operation(kind, place.text(), total, stop, context)
+        let number = self.begin_operation(kind, place.text(), total, stop, context);
+        self.operations.set_target_file(place.folder().to_path_buf());
+        number
     }
 
     /// Records that an operation of the kind `kind` with `total` items in `target` starts, which `stop` stops, and shows after a while that it takes long
@@ -347,8 +349,8 @@ impl SolutionExplorer {
     /// Says in the status bar how far the operation is, once it takes long.
     fn show_progress(&self, context: &mut Context<'_, Self>) {
         if self.operations.takes_long() {
-            let named = self.operations.target_file().cloned().into_iter().collect();
-            StatusMessage::set_naming_files(context, self.operations.long_text(), named, format!("Changing {OUTSIDE_PROJECT}..."));
+            let instead = self.operations.unnamed_long_text();
+            StatusMessage::set_naming_files(context, self.operations.long_text(), self.operations.target_files(), instead);
             context.notify();
         }
     }
@@ -377,11 +379,12 @@ impl SolutionExplorer {
                 self.close_form(context);
             }
             CreationEnd::Failed(failure) => {
-                StatusMessage::set(context, failure.message.clone());
+                let named = self.operations.target_files();
+                StatusMessage::set_naming_files(context, failure.message.clone(), named.clone(), NOT_ADDED);
                 if let Some(form) = &mut self.new_item {
                     form.refuse(failure.message.clone());
                 }
-                self.operations.finish(OperationResult::Failed, Some(failure));
+                self.operations.fail(failure, named);
             }
         }
         context.notify();

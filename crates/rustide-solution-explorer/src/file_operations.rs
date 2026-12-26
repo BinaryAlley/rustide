@@ -21,6 +21,15 @@ use crate::{
 /// How many operations are remembered (FILEOP-213).
 const REMEMBERED_COUNT: usize = 20;
 
+/// What an agent reads in the place of the folder that something was added to, when it may not use it (FILEOP-217).
+const OUTSIDE_FOLDER: &str = "a folder outside the folders AI agents may use";
+
+/// What an agent reads in the place of the item that could not be added to such a folder.
+const OUTSIDE_ITEM: &str = "an item outside the folders AI agents may use";
+
+/// What an agent reads in the place of the reason for that.
+pub(crate) const NOT_ADDED: &str = "The item could not be added.";
+
 /// The operations on files that the Solution Explorer ran last and the one that runs: one at a time (FILEOP-004, FILEOP-213).
 #[derive(Debug, Default)]
 pub(crate) struct FileOperations {
@@ -43,7 +52,7 @@ struct FileOperation {
     kind: FileOperationKind,
     /// The folder or the project file that it changes, as the user sees it.
     target: String,
-    /// The project file that the target is, if it is one that an agent is told only when it may use it (REFS-056).
+    /// The project file or the folder that the target is, once it is known. An agent is told of it only when it may use it (REFS-056, FILEOP-217).
     target_file: Option<PathBuf>,
     /// How many items are done.
     done: usize,
@@ -53,7 +62,8 @@ struct FileOperation {
     result: OperationResult,
     /// The item that failed, and why.
     failure: Option<CreationFailure>,
-    /// The project files that the failure names, of which an agent is told only when it may use them all (REFS-056).
+    /// The project files that the failure names, or the folder that has the item, of which an agent is told only when it may use them all (REFS-056,
+    /// FILEOP-217).
     failure_files: Vec<PathBuf>,
 }
 
@@ -116,16 +126,16 @@ impl FileOperations {
         number
     }
 
-    /// Says that the target of the last operation is the project file at `path`.
+    /// Says that the target of the last operation is the project file or the folder at `path`.
     pub(crate) fn set_target_file(&mut self, path: PathBuf) {
         if let Some(operation) = self.operations.back_mut() {
             operation.target_file = Some(path);
         }
     }
 
-    /// Returns the project file that the last operation changes, if it changes one.
-    pub(crate) fn target_file(&self) -> Option<&PathBuf> {
-        self.operations.back()?.target_file.as_ref()
+    /// Returns the project file that the last operation changes, or the folder that it adds to, as what a text about it names.
+    pub(crate) fn target_files(&self) -> Vec<PathBuf> {
+        self.operations.back().and_then(|operation| operation.target_file.clone()).into_iter().collect()
     }
 
     /// Returns the number of the running operation, while one runs.
@@ -187,6 +197,14 @@ impl FileOperations {
         }
     }
 
+    /// Returns what an agent is told instead of [`Self::long_text`] when it may not use the target. How many items are added names nothing.
+    pub(crate) fn unnamed_long_text(&self) -> String {
+        match self.operations.back() {
+            Some(FileOperation { kind: FileOperationKind::ChangeProjectReferences, .. }) => format!("Changing {OUTSIDE_PROJECT}..."),
+            Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder, .. }) | None => self.long_text(),
+        }
+    }
+
     /// Records that the running operation ended with `result`, because of `failure` when an item failed.
     pub(crate) fn finish(&mut self, result: OperationResult, failure: Option<CreationFailure>) {
         self.running = None;
@@ -196,7 +214,8 @@ impl FileOperations {
         }
     }
 
-    /// Records that the running operation failed because of `failure`, which names the project files `files`.
+    /// Records that the running operation failed because of `failure`, which names the project files `files` or something in the
+    /// folder that they are.
     pub(crate) fn fail(&mut self, failure: CreationFailure, files: Vec<PathBuf>) {
         if let Some(operation) = self.operations.back_mut() {
             operation.failure_files = files;
@@ -210,7 +229,7 @@ impl FileOperations {
         json!({ "operations": operations })
     }
 
-    /// Returns the operations as state for whoever has `access`. A project that they may not use is not named (REFS-056).
+    /// Returns the operations as state for whoever has `access`. A project or a folder that they may not use is not named (REFS-056, FILEOP-217).
     pub(crate) fn to_json_for(&self, access: &FileAccess) -> Value {
         if access.is_unrestricted() {
             return self.to_json();
@@ -224,15 +243,22 @@ impl FileOperation {
     /// Returns the operation as somebody with `access` is told of it.
     fn for_reader(&self, access: &FileAccess) -> Self {
         let is_hidden = |file: &&PathBuf| access.check(file, None).is_err();
-        let target = if self.target_file.iter().any(|file| is_hidden(&file)) { OUTSIDE_PROJECT.to_owned() } else { self.target.clone() };
+        let (is_adding, unnamed_target, reason) = match self.kind {
+            FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder => (true, OUTSIDE_FOLDER, NOT_ADDED),
+            FileOperationKind::ChangeProjectReferences => (false, OUTSIDE_PROJECT, NOT_CHANGED),
+        };
+        let target = if self.target_file.iter().any(|file| is_hidden(&file)) { unnamed_target.to_owned() } else { self.target.clone() };
         let hidden: Vec<&PathBuf> = self.failure_files.iter().filter(is_hidden).collect();
         let failure = self.failure.clone().map(|failure| {
             if hidden.is_empty() {
                 return failure;
             }
+            if is_adding {
+                return CreationFailure { item: OUTSIDE_ITEM.to_owned(), reason: reason.to_owned(), message: reason.to_owned() };
+            }
             let is_item_hidden = hidden.iter().any(|file| failure.item == project_name(file) || failure.item == file_name(file));
             let item = if is_item_hidden { OUTSIDE_PROJECT.to_owned() } else { failure.item };
-            CreationFailure { item, reason: NOT_CHANGED.to_owned(), message: NOT_CHANGED.to_owned() }
+            CreationFailure { item, reason: reason.to_owned(), message: reason.to_owned() }
         });
         Self { target, failure, target_file: None, failure_files: Vec::new(), ..*self }
     }

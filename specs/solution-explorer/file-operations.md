@@ -599,6 +599,11 @@ operations must look and work the same.
   current item. It needs no permission. When nothing runs, or that number does not, it is refused and changes nothing.
   Esc in the tree and Cancel in the dialog run the same command while an operation runs; otherwise they do what they
   always do (decision, 2026-12-19).
+- **FILEOP-217** (stage 1) â€” **What a person adds and an agent reads** (decision, 2026-12-26), as REFS-056 has it for references. When
+  a file or folder is added outside the agent's folders, `solution-explorer.file-operations` has "a folder outside the folders AI agents
+  may use" in the place of the target, and for an item that failed "an item outside the folders AI agents may use" with the reason "The
+  item could not be added.", which the status bar says then too. The number, how far it is and the result can be read. The folders are
+  those that the agent has when it reads. No permission opens it, and a person reads all of it.
 - **FILEOP-216** (stage 1) — After a list of items that failed or was stopped, what was made is in the tree, but is
   neither opened nor selected. While the New Item dialog is open, adding by name through a command is refused
   (decision, 2026-12-19).
