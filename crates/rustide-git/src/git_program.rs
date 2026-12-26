@@ -17,11 +17,12 @@ use rustide_text::EncodingDetection;
 use rustide_workspace::find_program;
 
 use crate::{
-    CommitFile, CommitSets, CommittedVersion, GitConfiguration, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner, RefsReading,
-    RepositoryPath, RepositoryReader, RunningBranchRead, RunningOperation, RunningRead,
+    CommitFile, CommitSets, CommittedVersion, ComparedNames, GitConfiguration, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner,
+    RefsReading, RepositoryPath, RepositoryReader, RunningBranchRead, RunningComparedRead, RunningOperation, RunningRead,
     branch_read::read_branch_list,
     commit_cancellation::CommitCancellation,
     commit_files, committed_file,
+    compared_commits_read::read_compared,
     git_configuration::read_configuration,
     history_read,
     operation_run::OperationRun,
@@ -265,6 +266,20 @@ impl RepositoryReader for GitProgram {
             tracing::error!(%error, "the branches cannot be read because no thread could be started");
         }
         RunningBranchRead { result, guard: Some(Box::new(EndOnDrop::new(running))) }
+    }
+
+    fn start_compared_read(&self, top_folder: &Path, names: ComparedNames) -> RunningComparedRead {
+        let (sender, result) = async_channel::bounded(1);
+        let running = Arc::new(RunningProgram::default());
+        let (program, folder, ending) = (self.clone(), top_folder.to_owned(), Arc::clone(&running));
+        let spawned = thread::Builder::new().name("git compare".to_owned()).spawn(move || {
+            let compared = read_compared(program, folder, &names, ending);
+            let _is_wanted: bool = sender.try_send(compared).is_ok();
+        });
+        if let Err(error) = spawned {
+            tracing::error!(%error, "nothing can be compared because no thread could be started");
+        }
+        RunningComparedRead { result, guard: Some(Box::new(EndOnDrop::new(running))) }
     }
 
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {

@@ -496,6 +496,11 @@ impl RepositoryRead {
 }
 
 impl<Output> GitRun<Output> {
+    /// Returns whether Git did not succeed and said nothing about it, which is how some of its commands answer that there is nothing.
+    pub(crate) fn has_failed_silently(&self) -> bool {
+        !self.status.success() && self.error_output.trim_ascii().is_empty()
+    }
+
     /// Returns what was made of the output, or what Git said when it did not succeed.
     pub(crate) fn into_output(self) -> Result<Output, RepositoryReading> {
         match self.output {

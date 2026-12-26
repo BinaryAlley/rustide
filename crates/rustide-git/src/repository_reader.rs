@@ -6,7 +6,7 @@ use async_channel::Receiver;
 use rustide_text::EncodingDetection;
 
 use crate::{
-    BranchListing, CommitFile, CommitSets, CommittedVersion, GitConfiguration, GitMessage, HistoryReading, HistoryRequest, RefsReading, RepositoryPath,
+    BranchListing, CommitFile, CommitSets, CommittedVersion, ComparedCommits, ComparedNames, GitConfiguration, GitMessage, HistoryReading, HistoryRequest, RefsReading, RepositoryPath,
     RepositoryReading,
 };
 
@@ -18,6 +18,15 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     /// Starts reading the local and remote branches of the repository whose top folder is `top_folder` (GITBRANCH-072). Whoever calls it never has two
     /// branch reads running at once.
     fn start_branch_read(&self, top_folder: &Path) -> RunningBranchRead;
+
+    /// Starts reading the two commits or branches that `names` names in the repository at `top_folder` and the files in which they differ, and returns at once
+    /// (COMPARE-073). Names are looked up first, and one that is not found or could be taken for an option of Git is an error (COMPARE-106). The answer is that,
+    /// or what Git said, in a sentence.
+    fn start_compared_read(&self, _top_folder: &Path, _names: ComparedNames) -> RunningComparedRead {
+        let (sender, result) = async_channel::bounded(1);
+        let _is_sent: bool = sender.try_send(Err("This reader cannot compare commits.".to_owned())).is_ok();
+        RunningComparedRead { result, guard: None }
+    }
 
     /// Reads the text of the file at `path` in `commit` of the repository at `top_folder`, with the conversions of a checkout, or returns `None` when it
     /// has no version there, Git cannot read it, or it is not text within the size that change marks cover (GITLINK-030, GITLINK-032, GITLINK-034). Where
@@ -151,5 +160,21 @@ pub struct RunningBranchRead {
 impl fmt::Debug for RunningBranchRead {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("RunningBranchRead").field("result", &self.result).finish_non_exhaustive()
+    }
+}
+
+/// A read of two commits or branches that was started. Dropping it ends the read, because nobody wants its result any more.
+///
+/// Keep the whole value until the result is there, as for [`RunningRead`].
+pub struct RunningComparedRead {
+    /// Where the one result arrives. It closes without one when the read could not finish.
+    pub result: Receiver<Result<ComparedCommits, String>>,
+    /// What ends the read when it is dropped. A reader that notices the closed channel by itself needs nothing here.
+    pub guard: Option<Box<dyn Send>>,
+}
+
+impl fmt::Debug for RunningComparedRead {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("RunningComparedRead").field("result", &self.result).finish_non_exhaustive()
     }
 }

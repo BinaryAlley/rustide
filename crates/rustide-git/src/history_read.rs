@@ -12,7 +12,7 @@ pub(crate) const REFS_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(ob
 /// The fields that `git log` prints for each commit, separated by NUL bytes: whole id, parents, author's name and e-mail address and date, committer's
 /// name and e-mail address and date, and the whole message. Commits are separated by NUL bytes as well, since `git log -z` prints them so, and a message
 /// cannot hold one.
-const LOG_FORMAT: &str = "--format=%H%x00%P%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B";
+pub(crate) const LOG_FORMAT: &str = "--format=%H%x00%P%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B";
 
 /// The field separator of the formats.
 const FIELD_SEPARATOR: char = '\0';
@@ -154,7 +154,7 @@ fn push_glob_literal(pattern: &mut String, text: &str) {
 }
 
 /// Returns the commits that `git log -z` printed with [`LOG_FORMAT`].
-fn parse_commits(text: &str) -> Vec<HistoryCommit> {
+pub(crate) fn parse_commits(text: &str) -> Vec<HistoryCommit> {
     let mut fields = text.split(FIELD_SEPARATOR);
     let mut commits = Vec::new();
     while let Some(id) = fields.next() {
