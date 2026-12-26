@@ -162,7 +162,6 @@ impl DocumentEntry {
         let written_view = view.clone();
         let renewed_view = view.clone();
         let followed_view = view.clone();
-        let caret_view = view.clone();
         let line_view = view.clone();
         let selection_view = view.clone();
         let counted_view = view.clone();
@@ -193,7 +192,7 @@ impl DocumentEntry {
             place: reader(view, V::place),
             put_place: setter(view, V::put_place),
             is_not_showable: reader(view, V::is_not_showable),
-            caret_position: Rc::new(move |reader_app| caret_view.read(reader_app).caret_position()),
+            caret_position: reader(view, V::caret_position),
             go_to_position: setter(view, V::go_to_position),
             line_text: Rc::new(move |line, reader_app| line_view.read(reader_app).line_text(line)),
             text_snapshot: reader(view, V::text_snapshot),
