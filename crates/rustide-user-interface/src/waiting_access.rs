@@ -85,8 +85,9 @@ impl WaitingAccess {
     }
 
     /// Checks right before a file is put at `place`, which [`Self::place_to_write`] has returned, that this may still be done, and that nobody has made the
-    /// place lead elsewhere meanwhile. `is_replacing` says whether a file is there that is replaced, which needs Delete Files. This reads the disk when there
-    /// is something to check, so it belongs on a background thread.
+    /// place lead elsewhere meanwhile. `is_replacing` says whether that needs Delete Files, because a file is there that is replaced, or because something is
+    /// taken out of the file that only this permission lets an agent take away. This reads the disk when there is something to check, so it belongs on a
+    /// background thread.
     ///
     /// # Errors
     ///

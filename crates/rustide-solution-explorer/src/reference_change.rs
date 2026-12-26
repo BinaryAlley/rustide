@@ -9,7 +9,7 @@ use std::{
 };
 
 use rustide_platform::PathDestination;
-use rustide_user_interface::{FileAccess, WorkInProgress};
+use rustide_user_interface::{FileAccess, WaitingAccess, WorkInProgress};
 use rustide_workspace::{DependentProjects, ProjectReferences, SolutionSaves, SolutionSession, TextFile};
 
 use crate::item_creation::{CreationEnd, CreationFailure};
@@ -51,6 +51,8 @@ pub(crate) struct ReferenceWork {
     pub(crate) session: SolutionSession,
     /// Which files the one may use on whose behalf this happens.
     pub(crate) access: FileAccess,
+    /// What they may still do at the moment when the file is written (REFS-055).
+    pub(crate) waiting: WaitingAccess,
     /// How files are written.
     pub(crate) saves: SolutionSaves,
     /// Set when the user stops the operation.
@@ -86,9 +88,13 @@ impl ReferenceWork {
         let changed = ProjectReferences::parse(&self.change.project, &file.text)
             .and_then(|references| references.with_change(&self.change.added, &self.change.removed))
             .map_err(|error| refused(error.to_string()))?;
+        // The user can have switched MCP or Delete Files off since the command ran, which taking a reference away needs.
+        let is_allowed = if self.change.removed.is_empty() { Ok(()) } else { self.waiting.check_place(&place, true) };
+        // An agent may not use the folder of a solution any more that was closed meanwhile. That is a stop and no failure (REFS-057).
         if self.stop.load(Ordering::Relaxed) {
             return Ok(false);
         }
+        is_allowed.map_err(refused)?;
         self.saves.replace_text(&place, &file.text, &changed).map_err(|error| unusable(error.reason()))?;
         Ok(true)
     }

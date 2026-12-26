@@ -9,7 +9,7 @@ use std::{
 
 use gpui::TestAppContext;
 use rustide_commands::{AgentConnectionId, CommandOrigin};
-use rustide_user_interface::{AgentFolders, FileAccess, FolderPlace, WorkInProgress};
+use rustide_user_interface::{AgentFolders, FileAccess, FolderPlace, WaitingAccess, WorkInProgress};
 use rustide_workspace::{SolutionFile, SolutionSaves, SolutionSession, fixtures::SampleSolutionFolder};
 
 use super::{ReferenceChange, ReferenceWork, circle_text};
@@ -35,6 +35,7 @@ fn work(folder: &SampleSolutionFolder, added: &[PathBuf], given: Option<&Path>) 
         change: ReferenceChange { project, added: added.to_vec(), removed: Vec::new(), is_from_dialog: false },
         session: SolutionSession::new(solution),
         access,
+        waiting: TestAppContext::single().update(|app| WaitingAccess::follow(app).0),
         saves: SolutionSaves::default(),
         stop: Arc::default(),
         under_way: WorkInProgress::default(),

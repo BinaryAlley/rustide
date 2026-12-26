@@ -15,7 +15,7 @@ use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_platform::{PathSet, is_same_path};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DELETE_FILES, DocumentEntry, FileAccess, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind, QuestionService,
-    SaveProblem, SavePurpose, StatusMessage, SystemEncoding, open_document, permission_refusal, save_documents,
+    SaveProblem, SavePurpose, StatusMessage, SystemEncoding, WaitingAccess, open_document, permission_refusal, save_documents,
 };
 use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, ProjectReferences, ProjectState, SolutionNode, TextFile};
 
@@ -232,10 +232,12 @@ impl SolutionExplorer {
         let origin = CommandDispatcher::origin(context);
         let (target, total) = (change.file_name(), change.count());
         if let Some(session) = self.solution.read(context).session().cloned() {
+            let (waiting, following) = WaitingAccess::follow(context);
             let work = ReferenceWork {
                 change,
                 session,
                 access: FileAccess::now(context),
+                waiting,
                 saves: OpenSolutionSaves::now(context),
                 stop: Arc::clone(&stop),
                 under_way: self.operations.under_way().clone(),
@@ -246,6 +248,7 @@ impl SolutionExplorer {
             });
             let ending = context.spawn(async move |explorer: WeakEntity<Self>, task_context| {
                 let (finished, end) = running.await;
+                drop(following);
                 task_context.update(|app| {
                     if let Some(explorer) = explorer.upgrade() {
                         CommandDispatcher::run_for(app, origin, |origin_app| take_in(&explorer, &finished, end, origin_app));
