@@ -517,4 +517,34 @@ proptest! {
         };
         prop_assert!(rows.iter().filter(is_other).count() <= edit_count.iter().sum::<usize>());
     }
+
+    #[test]
+    fn first_difference_with_lines_when_given_any_edits_should_be_the_first_that_has_some(
+        left in texts(), right in texts(), left_edits in edits(), right_edits in edits(),
+    ) {
+        // Arrange
+        let mut buffers = [&left, &right].map(|text| TextBuffer::new(text));
+        let [left_text, right_text] = buffers.each_ref().map(TextBuffer::snapshot);
+        let found = TextComparison::try_new(&left_text, &right_text, WhiteSpaceAtEnds::Counted, &AtomicBool::new(false)).expect("nobody stops it");
+        let [left_buffer, right_buffer] = &mut buffers;
+        apply_all(left_buffer, &left_edits);
+        apply_all(right_buffer, &right_edits);
+        let on_the_left = found.mapped(ComparedSide::Left, left_buffer).expect("the buffer knows the version");
+        let comparison = on_the_left.mapped(ComparedSide::Right, right_buffer).expect("the buffer knows the version");
+        let all = differences(&comparison);
+
+        for side in [ComparedSide::Left, ComparedSide::Right] {
+            let has_lines = |difference: &TextDifference| match side {
+                ComparedSide::Left => !difference.left_lines.is_empty(),
+                ComparedSide::Right => !difference.right_lines.is_empty(),
+            };
+            for index in 0..=all.len() {
+                // Act
+                let first = comparison.first_difference_with_lines(side, index);
+
+                // Assert
+                prop_assert_eq!(first, (index..all.len()).find(|number| all.get(*number).is_some_and(has_lines)));
+            }
+        }
+    }
 }

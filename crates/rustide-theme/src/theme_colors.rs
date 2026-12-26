@@ -272,6 +272,14 @@ pub struct ThemeColors {
     pub comparison_filler_line: ThemeColor,
     /// The signs beside the lines of a comparison that differ (COMPARE-031).
     pub comparison_sign: ThemeColor,
+    /// The fill of the mark of removed lines in the scroll bar.
+    pub comparison_removed_scroll_mark: ThemeColor,
+    /// The border of that mark.
+    pub comparison_removed_scroll_mark_border: ThemeColor,
+    /// The fill of the mark of added lines in the scroll bar.
+    pub comparison_added_scroll_mark: ThemeColor,
+    /// The border of that mark.
+    pub comparison_added_scroll_mark_border: ThemeColor,
     /// The fill of the editor's bottom bar (THEMEDARK-060).
     pub editor_bottom_bar: ThemeColor,
     /// The fill of the bottom bar's zoom box (THEMEDARK-060).

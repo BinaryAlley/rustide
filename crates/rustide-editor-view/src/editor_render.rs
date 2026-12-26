@@ -69,6 +69,8 @@ impl EditorView {
             change_marks,
             scroll_bar_change_marks,
             change_mark_metrics: ChangeMarkMetrics::of(metrics),
+            difference_marks: self.difference_marks(model, scroll_bar_rows, theme),
+            difference_mark_border: metrics.comparison_scroll_mark_border.get(),
             comparison: ComparisonFrame::build(model, &frame, &geometry, viewport).map(|found| (found, ComparisonMetrics::of(metrics, geometry.scale))),
             frame,
             sticky_lines: EditorFrame::default(),

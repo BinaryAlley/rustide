@@ -251,6 +251,10 @@ pub struct ThemeMetrics {
     pub comparison_filler_line_distance: LogicalPixels,
     /// The height of the upper line of a comparison (COMPARE-010).
     pub comparison_upper_line_height: LogicalPixels,
+    /// The least height of the mark of a difference in the scroll bar.
+    pub comparison_scroll_mark_height: LogicalPixels,
+    /// The thickness of the border above and below such a mark.
+    pub comparison_scroll_mark_border: LogicalPixels,
     /// The height of the ground of a number of lines in it.
     pub comparison_line_count_height: LogicalPixels,
     /// The room left and right of the number on that ground, and after the ground.

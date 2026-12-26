@@ -106,6 +106,30 @@ impl TextComparison {
         self.first_difference_where(|stretch| stretch.rows.end > row)
     }
 
+    /// Returns the number of the first difference from the number `index` on that has lines on `side`, if there is one.
+    pub fn first_difference_with_lines(&self, side: ComparedSide, index: usize) -> Option<usize> {
+        let mut index = index;
+        loop {
+            let change_count = self.changes.partition_point(|change| change.first_index <= index);
+            let change = change_count.checked_sub(1).and_then(|last| self.changes.get(last));
+            if let Some(own) = change.filter(|change| index < change.next_index()) {
+                if !own.current.lines(side).is_empty() {
+                    return Some(index);
+                }
+                index += 1;
+                continue;
+            }
+            // The differences up to the next change are those that were found, with other numbers.
+            let found = change.map_or(index, |change| change.differences.end + (index - change.next_index()));
+            let next_change = self.changes.get(change_count);
+            let with_lines = self.found.first_with_lines(side, found).filter(|number| next_change.is_none_or(|next| *number < next.differences.start));
+            if let Some(number) = with_lines {
+                return Some(index + (number - found));
+            }
+            index = next_change?.first_index;
+        }
+    }
+
     /// Returns how many lines on `side` are in differences: the removed ones or the added ones.
     pub fn changed_line_count(&self, side: ComparedSide) -> usize {
         let taken_in = |change: &MappedStretch| self.found.line_count_in(side, change.differences.clone());

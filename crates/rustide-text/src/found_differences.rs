@@ -24,6 +24,10 @@ pub(crate) struct FoundDifferences {
     pub(crate) differences: Vec<Stretch>,
     /// How many rows there are.
     pub(crate) row_count: usize,
+    /// The numbers of the differences that have lines of the left text, in order.
+    with_removed: Vec<usize>,
+    /// The numbers of those that have lines of the right text, in order.
+    with_added: Vec<usize>,
     /// How many lines of the left text are in differences.
     removed_count: usize,
     /// How many lines of the right text are in differences.
@@ -68,8 +72,13 @@ impl FoundDifferences {
         let row_count = comparison.rows().len();
         let removed_count = differences.iter().map(|difference| difference.left.len()).sum();
         let added_count = differences.iter().map(|difference| difference.right.len()).sum();
+        let with_lines = |side: ComparedSide| {
+            let numbered = differences.iter().enumerate();
+            numbered.filter(|(_, difference)| !difference.lines(side).is_empty()).map(|(number, _)| number).collect()
+        };
+        let (with_removed, with_added) = (with_lines(ComparedSide::Left), with_lines(ComparedSide::Right));
         let (left, right) = (left.clone(), right.clone());
-        Some(Self { left, right, differences, row_count, removed_count, added_count, left_words, right_words, hidden_lines })
+        Some(Self { left, right, differences, row_count, with_removed, with_added, removed_count, added_count, left_words, right_words, hidden_lines })
     }
 
     /// Returns the text on `side`.
@@ -86,6 +95,15 @@ impl FoundDifferences {
             ComparedSide::Left => self.removed_count,
             ComparedSide::Right => self.added_count,
         }
+    }
+
+    /// Returns the number of the first difference from the number `index` on that has lines on `side`.
+    pub(crate) fn first_with_lines(&self, side: ComparedSide, index: usize) -> Option<usize> {
+        let with_lines = match side {
+            ComparedSide::Left => &self.with_removed,
+            ComparedSide::Right => &self.with_added,
+        };
+        with_lines.get(with_lines.partition_point(|number| *number < index)).copied()
     }
 
     /// Returns how many lines on `side` the differences with the numbers `indexes` have.

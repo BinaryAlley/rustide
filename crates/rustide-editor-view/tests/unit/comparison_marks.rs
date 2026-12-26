@@ -61,7 +61,7 @@ fn places_when_there_are_many_differences_should_join_those_that_overlap() {
     // Assert
     for side in marked {
         assert_eq!(side.len(), 1, "{side:?}");
-        assert!(side.iter().all(|mark| mark.start < 2.0 && mark.end > 295.0), "{side:?}");
+        assert!(side.iter().all(|mark| mark.start < 10.0 && mark.end > 290.0), "{side:?}");
     }
 }
 

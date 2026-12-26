@@ -4,15 +4,16 @@
 //! The right one follows the text of the document as an embedded editor does. What changes the text at its carets is done in the document, with these carets in
 //! the place of the document's own, so that there is one text with one history. The new text comes back the way it always does.
 
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
 
 use gpui::{App, Context, Entity};
-use rustide_editor::{ComparedRows, PaneCarets, Selections, TypingMode, ZoomLevel};
+use rustide_editor::{ComparedRows, EditorModel, PaneCarets, Selections, TypingMode, ZoomLevel};
 use rustide_text::{ComparedSide, LineIndex};
+use rustide_theme::Theme;
 use rustide_user_interface::FileAccess;
 use rustide_workspace::TextFile;
 
-use crate::{EditorView, editor_view::TextSource, embedded_editor::Embedding};
+use crate::{EditorView, change_tracking::ScrollBarLayout, comparison_marks::ComparisonMarks, editor_view::TextSource, embedded_editor::Embedding};
 
 /// Which side of a comparison has the keyboard, shared by the comparison and its two editors.
 pub(crate) type KeyboardSide = Rc<Cell<ComparedSide>>;
@@ -25,12 +26,14 @@ pub(crate) struct ComparedRole {
     pub(crate) keyboard: KeyboardSide,
     /// Where the last change left the carets. Typing that goes on there goes on with the step of the document's history.
     last_carets: Option<Selections>,
+    /// Where the differences are in the scroll bar.
+    pub(crate) marks: ComparisonMarks,
 }
 
 impl ComparedRole {
     /// Returns the role of the editor on `side`.
-    pub(crate) const fn new(side: ComparedSide, keyboard: KeyboardSide) -> Self {
-        Self { side, keyboard, last_carets: None }
+    pub(crate) fn new(side: ComparedSide, keyboard: KeyboardSide) -> Self {
+        Self { side, keyboard, last_carets: None, marks: ComparisonMarks::default() }
     }
 }
 
@@ -177,12 +180,22 @@ impl EditorView {
         let anchor = self.line_to_keep();
         let Ok(model) = self.model_mut() else { return };
         model.set_compared_rows(Some(rows));
+        if let Some(role) = self.embedding.compared_role_mut() {
+            role.marks.clear();
+        }
         if let Some((line, below_top)) = anchor.filter(|_| self.scroll_top > 0.0) {
             self.keep_line_at(line, below_top);
         } else {
             self.follow_rows();
         }
         context.notify();
+    }
+
+    /// Returns where the differences are in the vertical scroll bar, which shows `visible` rows and whose track is `track` high (COMPARE-039).
+    pub(crate) fn difference_marks(&self, model: &EditorModel, (visible, track): (usize, f32), theme: &Theme) -> Rc<[Range<f32>]> {
+        let Some(role) = self.embedding.compared_role() else { return Rc::from([]) };
+        let layout = ScrollBarLayout { rows: self.scrolled_height(), visible, track, minimum: theme.metrics.comparison_scroll_mark_height.get() };
+        role.marks.places(model.version(), model.outlining().display_map(), self.hint_height, layout)
     }
 
     /// Returns the line that stays where it is, and how far below the top of the view its row is.

@@ -104,6 +104,14 @@ impl ComparisonFrame {
         Some(found)
     }
 
+    /// Returns the fill and the border of the marks of this text's differences in the scroll bar (COMPARE-039).
+    pub(crate) const fn scroll_bar_colors(&self, colors: &ThemeColors) -> (ThemeColor, ThemeColor) {
+        match self.side {
+            ComparedSide::Left => (colors.comparison_removed_scroll_mark, colors.comparison_removed_scroll_mark_border),
+            ComparedSide::Right => (colors.comparison_added_scroll_mark, colors.comparison_added_scroll_mark_border),
+        }
+    }
+
     /// Adds the boxes of `words`, which are from the start of `line`, whose row is at `top`. Returns whether there are any.
     fn add_words(
         &mut self,

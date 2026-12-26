@@ -165,6 +165,10 @@ const fn dark_colors() -> ThemeColors {
         comparison_added_word_border: ThemeColor::rgb(0x76, 0x92, 0x3C),
         comparison_filler_line: ThemeColor::rgb(0x41, 0x3F, 0x41),
         comparison_sign: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
+        comparison_removed_scroll_mark: ThemeColor::rgba(0x3C, 0x00, 0x00, 0x59), // COMPARE-039, the line's fill at 35%
+        comparison_removed_scroll_mark_border: ThemeColor::rgba(0xFF, 0x66, 0x66, 0x80), // COMPARE-039, the words' border at 50%
+        comparison_added_scroll_mark: ThemeColor::rgba(0x26, 0x5E, 0x4D, 0x59),
+        comparison_added_scroll_mark_border: ThemeColor::rgba(0x76, 0x92, 0x3C, 0x80),
         editor_bottom_bar: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         zoom_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),
         zoom_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),
@@ -557,6 +561,8 @@ const fn dark_metrics() -> ThemeMetrics {
         comparison_filler_line_distance: LogicalPixels::new(10.0),
         // Together as high as measured (COMPARE-010).
         comparison_upper_line_height: LogicalPixels::new(28.0),
+        comparison_scroll_mark_height: LogicalPixels::new(3.0),
+        comparison_scroll_mark_border: LogicalPixels::new(2.0),
         comparison_line_count_height: LogicalPixels::new(20.0),
         comparison_line_count_inset: LogicalPixels::new(6.0),
         comparison_least_width_with_line_counts: LogicalPixels::new(440.0),

@@ -28,6 +28,10 @@ pub(crate) struct EditorPaint {
     pub(crate) frame: EditorFrame,
     /// What the comparison with another text adds to it, with its sizes at the zoom, while there is one (COMPARE-030).
     pub(crate) comparison: Option<(ComparisonFrame, ComparisonMetrics)>,
+    /// Where its differences are in the vertical scroll bar, each from its top to its bottom (COMPARE-039).
+    pub(crate) difference_marks: Rc<[Range<f32>]>,
+    /// The thickness of the border of these marks.
+    pub(crate) difference_mark_border: f32,
     /// The lines that stay at the top, over all of that (STICKY-010).
     pub(crate) sticky_lines: EditorFrame,
     /// The marks of characters that cannot be seen in each of these lines (INVISCHAR-034).
@@ -498,6 +502,7 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
         to_color(paint.colors.scroll_bar_thumb),
     ));
     let change_at = |x: f32, y: f32| point(bar_left + px(x), track_top + px(y));
+    paint_difference_marks(paint, &change_at, window);
     for mark in paint.scroll_bar_change_marks.iter() {
         paint_scroll_bar_change_mark(mark, &change_at, paint, window);
     }
@@ -513,6 +518,27 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
         Bounds::new(point(bar_left, track_top + px(caret_top)), size(px(bar_width), px(paint.scroll_caret_mark))),
         to_color(paint.colors.scroll_bar_caret_mark),
     ));
+}
+
+/// Paints the marks of the differences of a compared text over the whole width of the scroll bar, each filled between a border above and one below
+/// (COMPARE-039).
+fn paint_difference_marks(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
+    let Some((frame, _)) = &paint.comparison else { return };
+    let (color, border_color) = frame.scroll_bar_colors(&paint.colors);
+    let (bar_width, _) = paint.scroll_bar;
+    let border = paint.difference_mark_border;
+    for mark in paint.difference_marks.iter() {
+        let mut paint_part = |part: Range<f32>, part_color: ThemeColor| {
+            window.paint_quad(fill(Bounds::new(at(0.0, part.start), size(px(bar_width), px(part.end - part.start))), to_color(part_color)));
+        };
+        if mark.end - mark.start <= 2.0 * border {
+            paint_part(mark.clone(), border_color);
+            continue;
+        }
+        paint_part(mark.start..mark.start + border, border_color);
+        paint_part(mark.start + border..mark.end - border, color);
+        paint_part(mark.end - border..mark.end, border_color);
+    }
 }
 
 /// Paints the change marks beside the lines of the frame (EDITOR-007, EDITOR-008, EDITOR-133).
