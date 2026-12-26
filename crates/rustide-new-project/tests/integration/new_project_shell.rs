@@ -3,17 +3,29 @@
 use std::{cell::RefCell, collections::BTreeSet, fs, path::PathBuf, rc::Rc};
 
 use gpui::{App, AppContext as _, Entity, TestAppContext};
-use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::register_text_editor;
 use rustide_new_project::{ProjectTaker, register_new_project};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ChangedFilesHook, CommandDispatcher, DocumentWell, LanguageHost, OPEN_SOLUTIONS, SolutionService, StateRegistry, StatusMessage,
-    fixtures::{switch_agent_permissions_on, switch_mcp},
+    fixtures::{expect_other_threads, switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
     register_changed_files, register_shell_commands, register_shell_states,
 };
-use rustide_workspace::{HostLaunchOptions, LanguageHostClient, fixtures::SolutionOnDisk};
+use rustide_workspace::{
+    HostLaunchOptions, LanguageHostClient,
+    fixtures::{FakeLanguageHost, SolutionOnDisk},
+};
 use serde_json::{Value, json};
+
+/// An agent, which may use the solution's folder only unless a test gives it another one.
+pub(crate) const AGENT: CommandOrigin = CommandOrigin::Agent(Some(CONNECTION));
+
+/// The connection of [`AGENT`].
+pub(crate) const CONNECTION: AgentConnectionId = AgentConnectionId::new(5);
+
+/// What an agent is told about a file outside of its folders (MCPOPTIONS-059).
+pub(crate) const OUTSIDE: &str = "This did not run. The file is outside the folders AI agents may use.";
 
 /// Adds a project that is on the disk already.
 pub(crate) const ADD_EXISTING: &str = "file.add-existing-project";
@@ -128,6 +140,57 @@ impl NewProjectShell {
         let outcome = self.start_for(agent, id, pairs);
         self.context.run_until_parked();
         outcome
+    }
+
+    /// Runs the command `id` for [`AGENT`] with the permissions that the user has switched on, and no others. What it starts in the background has not run yet.
+    pub(crate) fn start_as_an_agent(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &arguments_of(pairs), app);
+        self.context.update(|app| CommandDispatcher::run_for(app, AGENT, run))
+    }
+
+    /// Runs the command `id` as [`Self::start_as_an_agent`] does, and lets everything it started come to its end.
+    pub(crate) fn run_as_an_agent(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let outcome = self.start_as_an_agent(id, pairs);
+        self.context.run_until_parked();
+        outcome
+    }
+
+    /// Starts to add the project at `path` for [`AGENT`], or else for a person, with [`Self::start_as_an_agent`] or [`Self::start`].
+    pub(crate) fn start_adding(&self, is_an_agents: bool, path: &str) -> CommandOutcome {
+        let pairs = [("path", path)];
+        if is_an_agents { self.start_as_an_agent(ADD_EXISTING, &pairs) } else { self.start(ADD_EXISTING, &pairs) }
+    }
+
+    /// Gives `answer` to the open question for [`AGENT`] with the permissions that the user has switched on, or else for a person, and lets everything that
+    /// follows come to its end.
+    pub(crate) fn give_answer(&self, is_an_agents: bool, answer: &str) -> CommandOutcome {
+        let number = self.question().map_or_else(String::new, |(number, _)| number);
+        let (id, pairs) = ("window.answer-question", [("question", number.as_str()), ("answer", answer)]);
+        if is_an_agents { self.run_as_an_agent(id, &pairs) } else { self.run(id, &pairs) }
+    }
+
+    /// Lets up to `count` of the steps run that wait in the background, one after the other, and returns whether there were so many.
+    pub(crate) fn take_steps(&self, count: usize) -> bool {
+        (0..count).all(|_| self.context.executor().tick())
+    }
+
+    /// Gives the shell a language host that the test plays and that answers nothing by itself, so a project that is asked for goes on being read.
+    pub(crate) fn give_language_host(&self) -> FakeLanguageHost {
+        let host = FakeLanguageHost::default();
+        expect_other_threads(&self.context);
+        self.context.update(|app| LanguageHost::set(app, host.client()));
+        host
+    }
+
+    /// Switches MCP off when `is_mcp` says so, or else Open Solutions, as the user does.
+    pub(crate) fn switch_off(&self, is_mcp: bool) {
+        self.context.update(|app| if is_mcp { switch_mcp(app, false) } else { switch_agent_permissions_off(app, &[OPEN_SOLUTIONS.name]) });
+    }
+
+    /// Returns the value of the state `state` as [`AGENT`] reads it.
+    pub(crate) fn state_for_an_agent(&self, state: &str) -> Value {
+        let read = |app: &mut App| StateRegistry::read(app, state).unwrap_or_default();
+        self.context.update(|app| CommandDispatcher::run_for(app, AGENT, read))
     }
 
     /// Returns how many pickers were opened that were not answered yet.
