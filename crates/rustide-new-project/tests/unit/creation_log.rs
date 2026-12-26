@@ -9,6 +9,7 @@ use rustide_user_interface::{AgentFolders, FileAccess, FolderPlace, StatePart, T
 use serde_json::{Value, json};
 
 use crate::{
+    addition_log::AdditionResult,
     creation_log::{CreationEnd, CreationLog},
     error::CreationProblem,
     followed_creation::KeptFiles,
@@ -157,4 +158,21 @@ fn finish_when_there_is_no_creation_should_do_nothing() {
 
     // Assert
     assert_eq!(log.state_for(&person, StatePart::default())["creationCount"], json!(0));
+}
+
+/// Covers NEWPROJ-111: the ending of a creation is known by its number, with what a person reads about it, and there is none while it runs.
+#[test]
+fn ending_when_a_creation_runs_or_has_ended_should_tell_them_apart() {
+    // Arrange
+    let mut log = CreationLog::default();
+    let number = log.start(wanted(Path::new("place")), true, StopSignal::new());
+    let running = log.ending(number).is_none();
+
+    // Act
+    log.finish(CreationEnd::Broken { problem: CreationProblem::failed("Zanzibar is full."), kept: KeptFiles::default() });
+
+    // Assert
+    let ending = log.ending(number).map(|(result, message)| (result, message.text().contains("Zanzibar is full.")));
+    assert_eq!((running, ending), (true, Some((AdditionResult::Failed, true))));
+    assert!(log.ending(number + 1).is_none());
 }

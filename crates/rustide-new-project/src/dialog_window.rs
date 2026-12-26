@@ -16,8 +16,8 @@ use crate::{
     dialog_commands::{BACK, CHOOSE_OPTIONS, CLOSE_DIALOG, CREATE, NEXT, run_later},
     dialog_form::DialogPage,
     kind_page_view::KindPageView,
-    kind_row::KindRow,
     new_project_dialog::NewProjectDialog,
+    option_page_view::OptionPageView,
     place_page_view::PlacePageView,
 };
 
@@ -30,6 +30,8 @@ pub(crate) struct DialogWindow {
     kinds: Entity<KindPageView>,
     /// The second page.
     place: Entity<PlacePageView>,
+    /// The third page.
+    options: Entity<OptionPageView>,
     /// The page that was shown when the dialog was looked at last, to give the focus to another one once it is.
     page: DialogPage,
     /// The focus of the button that goes back.
@@ -67,6 +69,7 @@ impl DialogWindow {
     fn new(dialog: Entity<NewProjectDialog>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
         let kinds = context.new(|page_context| KindPageView::new(dialog.clone(), window, page_context));
         let place = context.new(|page_context| PlacePageView::new(dialog.clone(), page_context));
+        let options = context.new(|page_context| OptionPageView::new(dialog.clone(), page_context));
         let asked = dialog.clone();
         let subscriptions = [
             context.observe_in(&dialog, window, |this, _, dialog_window, dialog_context| this.follow_page(dialog_window, dialog_context)),
@@ -74,7 +77,7 @@ impl DialogWindow {
             watch_search_key(kinds.read(context).search_focus(context), move |app| asked.read(app).is_on(DialogPage::Kind), window, context),
         ];
         let [back_focus, next_focus] = [(); 2].map(|()| context.focus_handle());
-        Self { dialog, kinds, place, page: DialogPage::Kind, back_focus, next_focus, _subscriptions: subscriptions }
+        Self { dialog, kinds, place, options, page: DialogPage::Kind, back_focus, next_focus, _subscriptions: subscriptions }
     }
 
     /// Gives the focus to the page that is shown when that is another one than before.
@@ -91,6 +94,7 @@ impl DialogWindow {
                 window.focus(&list_focus, context);
             }
             DialogPage::Place => self.place.update(context, |place, place_context| place.begin(window, place_context)),
+            DialogPage::Options => self.options.update(context, |options, options_context| options.begin(window, options_context)),
         }
     }
 
@@ -99,6 +103,7 @@ impl DialogWindow {
         match self.page {
             DialogPage::Kind => self.kinds.update(context, |page, page_context| page.press_key(event, window, page_context)),
             DialogPage::Place => self.place.update(context, |page, page_context| page.press_key(event, window, page_context)),
+            DialogPage::Options => self.options.update(context, |page, page_context| page.press_key(event, window, page_context)),
         }
     }
 
@@ -107,6 +112,7 @@ impl DialogWindow {
         let (page, back) = match self.page {
             DialogPage::Kind => (self.kinds.read(app).controls(app), None),
             DialogPage::Place => (self.place.read(app).controls(app), Some(self.back_focus.clone())),
+            DialogPage::Options => (self.options.read(app).controls(app), Some(self.back_focus.clone())),
         };
         let next = self.dialog.read(app).can_go_on().then(|| self.next_focus.clone());
         page.into_iter().chain(back).chain(next).collect()
@@ -116,8 +122,8 @@ impl DialogWindow {
     fn way_on(&self, app: &App) -> (&'static str, CommandId) {
         match self.page {
             DialogPage::Kind => ("Next", NEXT),
-            DialogPage::Place if self.dialog.read(app).selected_kind().is_some_and(KindRow::has_options) => ("Next", CHOOSE_OPTIONS),
-            DialogPage::Place => ("Create", CREATE),
+            DialogPage::Place if !self.dialog.read(app).is_on_last_page() => ("Next", CHOOSE_OPTIONS),
+            DialogPage::Place | DialogPage::Options => ("Create", CREATE),
         }
     }
 
@@ -130,7 +136,15 @@ impl DialogWindow {
 
     /// Does what the key of `event` says to the dialog. It sees the keys before the controls do, which keep all the others.
     fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if self.kinds.read(context).has_open_list() || self.place.read(context).has_open_list() {
+        if self.kinds.read(context).has_open_list() || self.place.read(context).has_open_list() || self.options.read(context).has_open_list() {
+            return;
+        }
+        if self.dialog.read(context).is_creating() {
+            // Nothing else can be done meanwhile (NEWPROJ-111).
+            if DialogKey::of(event) == Some(DialogKey::GiveUp) {
+                run_later(CLOSE_DIALOG, CommandArguments::default(), context);
+            }
+            context.stop_propagation();
             return;
         }
         let (is_at_back, is_at_next) = (self.back_focus.is_focused(window), self.next_focus.is_focused(window));
@@ -156,25 +170,28 @@ impl DialogWindow {
         context.notify();
     }
 
+    /// Returns the line that says what goes on, if something does.
+    fn render_progress(&self, theme: &Theme, context: &Context<'_, Self>) -> Option<Div> {
+        let dialog = self.dialog.read(context);
+        let form = dialog.form()?;
+        // Without any kinds the page says so in the place of the list.
+        let is_listing = self.page == DialogPage::Kind && form.kinds.is_listing() && !form.kinds.rows().has_none();
+        let (name, text) = match (dialog.is_creating(), is_listing) {
+            (true, _) => ("project-creating", format!("Creating {}...", form.place.name())),
+            (false, true) => ("project-listing", "Asking the .NET SDK for its kinds of projects...".to_owned()),
+            (false, false) => return None,
+        };
+        Some(div().debug_selector(move || name.to_owned()).min_w_0().truncate().text_color(to_color(theme.colors.text_dim)).child(text))
+    }
+
     /// Returns the row below the page: what goes on at the left, and the buttons at the right.
     fn render_buttons(&self, theme: &Theme, context: &Context<'_, Self>) -> Div {
         let metrics = &theme.metrics;
-        // Without any kinds the page says so in the place of the list.
-        let is_listing =
-            self.page == DialogPage::Kind && self.dialog.read(context).form().is_some_and(|form| form.kinds.is_listing() && !form.kinds.rows().has_none());
-        let listing = is_listing.then(|| {
-            div()
-                .debug_selector(|| "project-listing".to_owned())
-                .min_w_0()
-                .truncate()
-                .text_color(to_color(theme.colors.text_dim))
-                .child("Asking the .NET SDK for its kinds of projects...")
-        });
         let button = |label: &'static str, command, role, focus: &FocusHandle| {
             DialogButton::new(label.into(), command, CommandArguments::default(), role, focus.clone())
                 .with_size(metrics.project_dialog_button_width, metrics.project_dialog_button_height)
         };
-        let back = (self.page == DialogPage::Place).then(|| button("Back", BACK, DialogButtonRole::Plain, &self.back_focus));
+        let back = (self.page != DialogPage::Kind).then(|| button("Back", BACK, DialogButtonRole::Plain, &self.back_focus));
         let (label, command) = self.way_on(context);
         let next = button(label, command, DialogButtonRole::Accent, &self.next_focus).enabled_when(self.dialog.read(context).can_go_on());
         div()
@@ -183,7 +200,7 @@ impl DialogWindow {
             .flex()
             .items_center()
             .gap(to_pixels(metrics.project_dialog_button_gap))
-            .child(div().flex_1().min_w_0().children(listing))
+            .child(div().flex_1().min_w_0().children(self.render_progress(theme, context)))
             .children(back)
             .child(next)
     }
@@ -196,6 +213,7 @@ impl Render for DialogWindow {
         let page = match self.page {
             DialogPage::Kind => self.kinds.clone().into_any_element(),
             DialogPage::Place => self.place.clone().into_any_element(),
+            DialogPage::Options => self.options.clone().into_any_element(),
         };
         let body = div().flex().flex_col().px(margin).pb(margin).child(div().flex_1().min_h_0().child(page)).child(self.render_buttons(&theme, context));
         wide_dialog_frame(&give_up(), body, window, context).capture_key_down(context.listener(Self::press_key))

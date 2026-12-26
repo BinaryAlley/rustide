@@ -36,6 +36,12 @@ pub(crate) fn frameworks(kind: &OfferedProjectKind) -> Vec<&ProjectKindFramework
     frameworks
 }
 
+/// Returns the newest framework of all editions of `kind`, if it has any. One that is written in an unknown way counts only when there is no other.
+pub(crate) fn newest_framework(kind: &OfferedProjectKind) -> Option<&ProjectKindFramework> {
+    let frameworks = frameworks(kind);
+    frameworks.iter().rfind(|framework| age(&framework.value).is_some()).or_else(|| frameworks.first()).copied()
+}
+
 /// Compares two frameworks by their age. Those that are written in an unknown way are the same age and come last, in the order of the kind.
 fn compare(first: &str, second: &str) -> Ordering {
     match (age(first), age(second)) {

@@ -1,6 +1,8 @@
 //! The [`DialogForm`] and [`DialogPurpose`] types.
 
-use crate::{kind_page::KindPage, kind_row::KindRow, place_page::PlacePage};
+use std::path::PathBuf;
+
+use crate::{kind_page::KindPage, kind_row::KindRow, option_page::OptionPage, place_page::PlacePage, remembered_options::RememberedOptions};
 
 /// What the dialog for new projects is about while it is open: everything that was typed and chosen in it.
 #[derive(Debug, Clone)]
@@ -13,18 +15,40 @@ pub(crate) struct DialogForm {
     pub kinds: KindPage,
     /// The second page.
     pub place: PlacePage,
+    /// The third page.
+    pub options: OptionPage,
+    /// Why the last creation failed, until the user has closed the message about it.
+    pub failure: Option<String>,
 }
 
 impl DialogForm {
     /// Creates the form of a dialog that opens for `purpose`, with `kinds` as its first page, which is shown, and `place` as its second one.
-    pub(crate) const fn new(purpose: DialogPurpose, kinds: KindPage, place: PlacePage) -> Self {
-        Self { purpose, page: DialogPage::Kind, kinds, place }
+    pub(crate) fn new(purpose: DialogPurpose, kinds: KindPage, place: PlacePage) -> Self {
+        Self { purpose, page: DialogPage::Kind, kinds, place, options: OptionPage::default(), failure: None }
     }
 
-    /// Goes on to the second page, for the kind of `row`.
-    pub(crate) fn show_place(&mut self, row: &KindRow) {
+    /// Goes on to the second page, for the kind of `row`, whose options begin with what `remembered` has for it.
+    pub(crate) fn show_place(&mut self, row: &KindRow, remembered: &RememberedOptions) {
         self.place.set_kind(row);
+        self.options.set_kind(row, remembered);
         self.page = DialogPage::Place;
+    }
+
+    /// Takes over that `solution` is open now, or none. When the project was to go to another one, the second page is shown, where that has changed
+    /// (NEWPROJ-111).
+    pub(crate) fn set_open_solution(&mut self, solution: Option<PathBuf>) {
+        let goal = self.place.goal();
+        self.place.set_open_solution(solution);
+        if self.page == DialogPage::Options && self.place.goal() != goal {
+            self.page = DialogPage::Place;
+        }
+    }
+
+    /// Goes back from the third page to the second one when that is known to be wrong, since only that one says why (NEWPROJ-111).
+    pub(crate) fn show_wrong_place(&mut self) {
+        if self.page == DialogPage::Options && self.place.question().is_none() && !self.place.is_right() {
+            self.page = DialogPage::Place;
+        }
     }
 
     /// Returns the heading of the page that is shown.
@@ -33,6 +57,7 @@ impl DialogForm {
             (DialogPage::Kind, DialogPurpose::NewSolution) => "Create a new project",
             (DialogPage::Kind, DialogPurpose::OpenSolution { .. }) => "Add a new project",
             (DialogPage::Place, _) => "Configure your new project",
+            (DialogPage::Options, _) => "Additional information",
         }
     }
 }
@@ -44,6 +69,8 @@ pub(crate) enum DialogPage {
     Kind,
     /// The second one, for the name and the place.
     Place,
+    /// The third one, for the framework and the options of the kind.
+    Options,
 }
 
 impl DialogPage {
@@ -52,6 +79,7 @@ impl DialogPage {
         match self {
             Self::Kind => "kind",
             Self::Place => "place",
+            Self::Options => "options",
         }
     }
 }

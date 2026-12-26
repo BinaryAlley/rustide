@@ -15,6 +15,7 @@ mod dialog_form;
 mod dialog_state;
 mod dialog_window;
 mod error;
+mod failure_message;
 #[cfg(test)]
 #[path = "../tests/fixtures/fixtures.rs"]
 mod fixtures;
@@ -34,6 +35,9 @@ mod kind_state;
 mod new_project;
 mod new_project_dialog;
 mod open_solution_work;
+mod option_page;
+mod option_page_view;
+mod page_part;
 mod place_page;
 mod place_page_view;
 mod place_question;
@@ -45,6 +49,7 @@ mod project_creations;
 mod project_host;
 mod project_work;
 mod remembered_choices;
+mod remembered_options;
 mod remembered_places;
 mod solution_writing;
 mod stop_signal;

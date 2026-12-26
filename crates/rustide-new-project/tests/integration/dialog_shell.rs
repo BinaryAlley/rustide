@@ -48,6 +48,21 @@ pub(crate) const SET_SOLUTION_NAME: &str = "new-project.set-solution-name";
 /// Sets the box that puts the solution and the project into the same directory.
 pub(crate) const SET_SAME_DIRECTORY: &str = "new-project.set-same-directory";
 
+/// Goes on from the second page to the options of the kind.
+pub(crate) const CHOOSE_OPTIONS: &str = "new-project.choose-options";
+
+/// Chooses the framework.
+pub(crate) const SET_FRAMEWORK: &str = "new-project.set-framework";
+
+/// Chooses the value of an option.
+pub(crate) const SET_OPTION: &str = "new-project.set-option";
+
+/// Creates the project.
+pub(crate) const CREATE: &str = "new-project.create";
+
+/// Closes the message about a failure.
+pub(crate) const CLOSE_MESSAGE: &str = "new-project.close-message";
+
 /// Closes the dialog.
 pub(crate) const CLOSE: &str = "new-project.close-dialog";
 
@@ -119,6 +134,16 @@ impl DialogShell {
         self.looked()
     }
 
+    /// Goes on from the first page to the third one.
+    ///
+    /// # Errors
+    ///
+    /// Returns what a command said, or that the disk has not answered.
+    pub(crate) fn go_to_options(&self) -> Result<(), String> {
+        self.go_to_place()?;
+        self.act(CHOOSE_OPTIONS, &[])
+    }
+
     /// Waits until nobody is looking at the disk for the second page any more.
     ///
     /// # Errors
@@ -126,6 +151,16 @@ impl DialogShell {
     /// Returns how the page is when that does not happen.
     pub(crate) fn looked(&self) -> Result<(), String> {
         if self.creation.wait_until(|| self.field("/place/isLooking") == false) { Ok(()) } else { Err(format!("the disk has not answered: {}", self.state())) }
+    }
+
+    /// Waits on the third page until nobody is looking at the disk for the place of the project any more, and it is right.
+    ///
+    /// # Errors
+    ///
+    /// Returns how the dialog is when that does not happen.
+    pub(crate) fn looked_for_options(&self) -> Result<(), String> {
+        let is_right = || self.field("/page") == "options" && self.field("/canGoOn") == true;
+        if self.creation.wait_until(is_right) { Ok(()) } else { Err(format!("nothing can be created: {}", self.state())) }
     }
 
     /// Runs the command `id` with `pairs` for a person, and lets everything that needs no other thread come to its end.

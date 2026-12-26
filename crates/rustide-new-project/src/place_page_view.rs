@@ -1,25 +1,21 @@
 //! The [`PlacePageView`] type.
 
-use std::{cell::Cell, rc::Rc};
-
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, transparent_black,
+    App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DialogButton, DialogButtonRole, MenuChoice, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, TooltipView, dialog_drop_down_box,
-    dialog_text_box, dialog_text_field_style, icon, outlined_check_box, to_color, to_pixels,
+    ActiveTheme, DialogButton, DialogButtonRole, MenuChoice, TextField, TextFieldEvent, TooltipView, dialog_text_field_style, icon, to_color, to_pixels,
 };
 
 use crate::{
     dialog_commands::{CHOOSE_LOCATION, SET_LOCATION, SET_PROJECT_NAME, SET_SAME_DIRECTORY, SET_SOLUTION, SET_SOLUTION_NAME, run_later},
     dialog_form::DialogPage,
     dialog_window::dialog_heading,
-    kind_card::kind_label,
     new_project_dialog::NewProjectDialog,
+    page_part::{ControlLook, NotedPlace, OpenList, box_place, check_row, field_box, kind_line, labelled, list_box, note_place, open_list, problem_row},
     place_page::{PlacePage, ProjectGoal},
 };
 
@@ -47,7 +43,7 @@ pub(crate) struct PlacePageView {
     /// The focus of the check box.
     same_directory_focus: FocusHandle,
     /// The open list, if one is.
-    open_list: Option<(Entity<MenuPopup>, Subscription)>,
+    open_list: Option<OpenList>,
     /// Where the boxes with a list were drawn last.
     list_places: ListPlaces,
     /// The subscriptions to the dialog and the three boxes.
@@ -58,9 +54,9 @@ pub(crate) struct PlacePageView {
 #[derive(Debug, Clone, Default)]
 struct ListPlaces {
     /// The box of the location.
-    location: Rc<Cell<Bounds<Pixels>>>,
+    location: NotedPlace,
     /// The box with a new solution and the open one.
-    solution: Rc<Cell<Bounds<Pixels>>>,
+    solution: NotedPlace,
 }
 
 impl PlacePageView {
@@ -151,15 +147,19 @@ impl PlacePageView {
         context.notify();
         let Some(place) = self.place(context) else { return };
         let (name, location, solution_name) = (place.name().to_owned(), place.location(), place.solution_name());
-        let can_name_solution = place.can_name_solution();
+        let is_free = !self.dialog.read(context).is_creating();
+        let can_name_solution = is_free && place.can_name_solution();
         self.name.update(context, |field, field_context| {
             if field.text() != name {
                 field.set_text(&name, field_context);
                 // Nobody has typed this name, so typing replaces it.
                 field.select_all(field_context);
             }
+            if field.is_enabled() != is_free {
+                field.set_enabled(is_free, field_context);
+            }
         });
-        let others = [(&self.location, Some(location), true), (&self.solution_name, solution_name, can_name_solution)];
+        let others = [(&self.location, Some(location), is_free), (&self.solution_name, solution_name, can_name_solution)];
         for (field, text, can_type) in others {
             field.update(context, |shown, field_context| {
                 if let Some(text) = text.filter(|text| shown.text() != text) {
@@ -205,40 +205,30 @@ impl PlacePageView {
         self.show_list(choices, self.list_places.location.get(), window, context);
     }
 
-    /// Opens a list of `choices` below the box at `place`.
+    /// Opens a list of `choices` below the box at `place`, unless a project is being created.
     fn show_list(&mut self, choices: Vec<MenuChoice>, place: Bounds<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
-        let origin = point(place.left(), place.bottom() - px(1.0));
-        let popup = context.new(|popup_context| MenuPopup::with_choices(choices, origin, window, popup_context).of_box(place.size.width, CHOICE_NAME));
-        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
-            MenuPopupEvent::Dismissed => {
-                this.open_list = None;
-                popup_context.notify();
-            }
-        });
-        self.open_list = Some((popup, subscription));
-        context.notify();
+        if !self.dialog.read(context).is_creating() {
+            self.open_list = Some(open_list(choices, (place, CHOICE_NAME), |this: &mut Self| this.open_list = None, window, context));
+        }
     }
 
-    /// Returns the name of the kind with its labels.
-    fn render_kind(&self, theme: &Theme, context: &Context<'_, Self>) -> Div {
-        let row = self.dialog.read(context).selected_kind();
-        let gap = to_pixels(theme.metrics.project_kind_label_gap);
-        let name = row.map_or_default(|row| row.kind.name.clone());
-        let labels: Vec<Div> = row.map_or_else(Vec::new, |row| row.labels().map(|label| kind_label(label.to_owned(), theme)).collect());
-        div()
-            .debug_selector(|| "project-place-kind".to_owned())
-            .flex()
-            .items_center()
-            .gap(gap)
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(to_pixels(theme.fonts.dialog_subheading_size))
-                    .line_height(to_pixels(theme.metrics.project_dialog_subheading_height))
-                    .child(name),
-            )
-            .children(labels)
+    /// Returns how the control that tests find as `selector` and that `focus` is of looks.
+    fn look(&self, selector: &'static str, focus: &FocusHandle, window: &Window, app: &App) -> ControlLook {
+        ControlLook { selector: selector.into(), is_focused: focus.is_focused(window), is_enabled: !self.dialog.read(app).is_creating() }
+    }
+
+    /// Returns the box of `field`, called `selector`, with `example` while it is empty.
+    fn render_field(
+        &self,
+        field: &Entity<TextField>,
+        (selector, example): (&'static str, &'static str),
+        is_wrong: bool,
+        window: &Window,
+        context: &Context<'_, Self>,
+    ) -> Div {
+        let mut look = self.look(selector, &field.focus_handle(context), window, context);
+        look.is_enabled = field.read(context).is_enabled();
+        field_box(field, example.into(), &look, is_wrong, window, context)
     }
 
     /// Returns the box of the location with the button beside it.
@@ -260,10 +250,11 @@ impl PlacePageView {
                     }),
                 )
         });
-        let shown = render_field(&self.location, names, place.problems().location.is_some(), window, context);
+        let shown = self.render_field(&self.location, names, place.problems().location.is_some(), window, context);
         let browse = DialogButton::new("...".into(), CHOOSE_LOCATION, CommandArguments::default(), DialogButtonRole::Plain, self.browse_focus.clone())
             .with_size(metrics.project_dialog_browse_width, metrics.dialog_text_box_height)
-            .with_selector("project-place-browse");
+            .with_selector("project-place-browse")
+            .enabled_when(!self.dialog.read(context).is_creating());
         div()
             .flex()
             .gap(to_pixels(metrics.project_dialog_browse_gap))
@@ -273,11 +264,8 @@ impl PlacePageView {
 
     /// Returns the list with a new solution and the open one.
     fn render_solution(&self, goal: ProjectGoal, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
-        let is_focused = self.solution_focus.is_focused(window);
-        let shown = dialog_drop_down_box(goal.label().into(), true, window, context)
-            .debug_selector(|| "project-place-solution".to_owned())
-            .when(is_focused, |focused| focused.border_color(to_color(theme.colors.focus_outline)))
-            .child(note_place(&self.list_places.solution));
+        let look = self.look("project-place-solution", &self.solution_focus, window, context);
+        let shown = list_box(goal.label().into(), &look, &self.list_places.solution, window, context);
         box_place(shown, theme).track_focus(&self.solution_focus).on_mouse_down(
             MouseButton::Left,
             context.listener(|this, _, press_window, press_context| {
@@ -291,19 +279,8 @@ impl PlacePageView {
 
     /// Returns the check box with its label.
     fn render_same_directory(&self, is_checked: bool, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
-        let (colors, metrics) = (&theme.colors, &theme.metrics);
-        let name = "project-place-same-directory";
-        let size = (metrics.options_check_box_size, metrics.options_check_box_size);
-        let square = outlined_check_box(is_checked, name, size, colors.dialog_check_box_outline, colors.dialog_check_box_mark);
-        let outline = if self.same_directory_focus.is_focused(window) { to_color(colors.focus_outline) } else { transparent_black() };
-        let row = div()
-            .id(name)
-            .debug_selector(move || name.to_owned())
-            .flex()
-            .items_center()
-            .gap(to_pixels(metrics.options_check_box_label_gap))
-            .child(square)
-            .child(div().border_1().border_color(outline).child(SAME_DIRECTORY_LABEL))
+        let look = self.look("project-place-same-directory", &self.same_directory_focus, window, context);
+        let row = check_row(SAME_DIRECTORY_LABEL.into(), is_checked, &look, theme)
             .on_click(context.listener(|this, _, _, click_context| this.press_same_directory(click_context)));
         div().flex().child(div().flex_none().track_focus(&self.same_directory_focus).child(row))
     }
@@ -311,13 +288,13 @@ impl PlacePageView {
     /// Returns everything below the heading and the kind.
     fn render_boxes(&self, place: &PlacePage, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
         let problems = place.problems();
-        let wrong = |sentence: &Option<String>, name: &'static str| sentence.as_ref().map(|text| problem_row((name, "error"), text, theme, window));
-        let name = render_field(&self.name, ("project-place-name", "The name of the project"), problems.name.is_some(), window, context);
-        let solution = place.is_goal_free().then(|| labelled("Solution", self.render_solution(place.goal(), theme, window, context), None, theme));
+        let wrong = |sentence: &Option<String>, name: &'static str| sentence.as_ref().map(|text| problem_row(name, "error", text, theme, window));
+        let name = self.render_field(&self.name, ("project-place-name", "The name of the project"), problems.name.is_some(), window, context);
+        let solution = place.is_goal_free().then(|| labelled(div().child("Solution"), self.render_solution(place.goal(), theme, window, context), None, theme));
         let solution_name = place.solution_name().map(|_| {
             let names = ("project-place-solution-name", "The name of the solution");
-            let shown = render_field(&self.solution_name, names, problems.solution_name.is_some(), window, context);
-            labelled("Solution name", box_place(shown, theme), wrong(&problems.solution_name, "project-place-solution-name-problem"), theme)
+            let shown = self.render_field(&self.solution_name, names, problems.solution_name.is_some(), window, context);
+            labelled(div().child("Solution name"), box_place(shown, theme), wrong(&problems.solution_name, "project-place-solution-name-problem"), theme)
         });
         let same_directory = place.is_same_directory().map(|is_checked| self.render_same_directory(is_checked, theme, window, context));
         let folder = place.folder().map(|folder| {
@@ -325,7 +302,7 @@ impl PlacePageView {
             let in_the_way = problems
                 .folder
                 .as_ref()
-                .map(|text| problem_row(("project-place-folder-problem", "warning"), text, theme, window).text_color(to_color(theme.colors.text_primary)));
+                .map(|text| problem_row("project-place-folder-problem", "warning", text, theme, window).text_color(to_color(theme.colors.text_primary)));
             div()
                 .flex()
                 .flex_col()
@@ -339,8 +316,8 @@ impl PlacePageView {
             .flex()
             .flex_col()
             .gap(to_pixels(theme.metrics.project_dialog_box_gap))
-            .child(labelled("Project name", box_place(name, theme), wrong(&problems.name, "project-place-name-problem"), theme))
-            .child(labelled("Location", location, wrong(&problems.location, "project-place-location-problem"), theme))
+            .child(labelled(div().child("Project name"), box_place(name, theme), wrong(&problems.name, "project-place-name-problem"), theme))
+            .child(labelled(div().child("Location"), location, wrong(&problems.location, "project-place-location-problem"), theme))
             .children(solution)
             .children(solution_name)
             .children(same_directory)
@@ -359,7 +336,7 @@ impl Render for PlacePageView {
             .size_full()
             .overflow_y_scroll()
             .child(dialog_heading(heading, &theme))
-            .child(div().pt(gap).pb(gap).child(self.render_kind(&theme, context)))
+            .child(div().pt(gap).pb(gap).child(kind_line(self.dialog.read(context).selected_kind(), "project-place-kind", &theme)))
             .children(boxes);
         div().size_full().child(page).children(self.open_list.as_ref().map(|(popup, _)| popup.clone()))
     }
@@ -381,40 +358,4 @@ fn follow_field(
         }
         TextFieldEvent::Submitted(_) | TextFieldEvent::Cancelled => {}
     })
-}
-
-/// Returns the box of `field`, called `selector`, with `example` while it is empty.
-fn render_field(field: &Entity<TextField>, (selector, example): (&'static str, &'static str), is_wrong: bool, window: &Window, app: &App) -> Div {
-    let theme = ActiveTheme::of(app);
-    dialog_text_box(field, example.into(), window, app)
-        .debug_selector(move || selector.to_owned())
-        .when(!field.read(app).is_enabled(), |disabled| disabled.text_color(to_color(theme.colors.text_dim)))
-        .when(is_wrong, |wrong| wrong.border_color(to_color(theme.colors.project_dialog_wrong_box)))
-}
-
-/// Returns `content` below `label`, with the sentence `problem` below it if something is wrong.
-fn labelled(label: &'static str, content: Div, problem: Option<Div>, theme: &Theme) -> Div {
-    div().flex().flex_col().gap(to_pixels(theme.metrics.project_dialog_label_gap)).child(label).child(content).children(problem)
-}
-
-/// Returns `shown` as wide as the boxes of the page are.
-fn box_place(shown: Div, theme: &Theme) -> Div {
-    div().flex_none().w(to_pixels(theme.metrics.project_dialog_box_width)).child(shown)
-}
-
-/// Returns the row called `name` that says `sentence` behind the sign `glyph`.
-fn problem_row((name, glyph): (&'static str, &'static str), sentence: &str, theme: &Theme, window: &Window) -> Div {
-    div()
-        .debug_selector(move || name.to_owned())
-        .flex()
-        .gap(to_pixels(theme.metrics.project_kind_label_gap))
-        .text_color(to_color(theme.colors.project_dialog_wrong_box))
-        .child(div().flex_none().child(icon(glyph, window)))
-        .child(div().flex_1().min_w_0().child(SharedString::from(sentence.to_owned())))
-}
-
-/// Returns what notes in `noted` where the element around it is drawn.
-fn note_place(noted: &Rc<Cell<Bounds<Pixels>>>) -> AnyElement {
-    let noted = Rc::clone(noted);
-    canvas(move |bounds, _, _| noted.set(bounds), |_, (), _, _| {}).absolute().inset_0().into_any_element()
 }

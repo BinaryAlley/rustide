@@ -4,6 +4,7 @@ use rustide_host_protocol::OfferedProjectKind;
 
 use crate::{
     kind_name::KindName,
+    option_page::is_shown,
     usual_kind::{UsualKind, language_mark, picture_of},
 };
 
@@ -47,7 +48,7 @@ impl KindRow {
 
     /// Returns whether there is something to choose for a project of this kind, which the third page asks (NEWPROJ-035).
     pub(crate) fn has_options(&self) -> bool {
-        self.kind.editions.iter().any(|edition| !edition.frameworks.is_empty() || !edition.options.is_empty())
+        self.kind.editions.iter().any(|edition| !edition.frameworks.is_empty() || edition.options.iter().any(is_shown))
     }
 
     /// Returns every text of the row that a search looks through.

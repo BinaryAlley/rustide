@@ -269,8 +269,7 @@ fn first_page_when_one_goes_on_should_show_the_second() {
     }
 }
 
-/// Covers NEWPROJ-035: a kind without any option has "Create" in the place of "Next", and neither does anything yet, which their color says (AGENTS.md, rule
-/// 30).
+/// Covers NEWPROJ-035: a kind without any option has "Create" in the place of "Next", and both do what they say (AGENTS.md, rule 30).
 #[test]
 fn second_page_when_the_kind_has_no_option_should_have_create() {
     for (kind, language, shown, hidden) in
@@ -289,6 +288,6 @@ fn second_page_when_the_kind_has_no_option_should_have_create() {
         assert!(place_of(&mut window, shown).is_some() && place_of(&mut window, hidden).is_none(), "case: {kind}");
         let are_implemented = ["new-project.choose-options", "new-project.create"]
             .map(|id| dialog.creation.shell.context.update(|app| CommandDispatcher::is_implemented(app, CommandId::new(id))));
-        assert_eq!(are_implemented, [false, false], "case: {kind}");
+        assert_eq!(are_implemented, [true, true], "case: {kind}");
     }
 }

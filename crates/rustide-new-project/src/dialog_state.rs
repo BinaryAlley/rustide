@@ -1,5 +1,6 @@
 //! What the state `new-project.dialog` says of the dialog for new projects: [`dialog_state`] (NEWPROJ-102).
 
+use rustide_host_protocol::ProjectKindOptionType;
 use rustide_user_interface::{FileAccess, StatePart};
 use serde_json::{Map, Value, json};
 
@@ -10,6 +11,7 @@ use crate::{
     kind_row::KindRow,
     kind_rows::KindRows,
     new_project_dialog::NewProjectDialog,
+    option_page::{OptionPage, OptionRow},
     place_page::PlacePage,
 };
 
@@ -33,9 +35,12 @@ pub(crate) fn dialog_state(dialog: &NewProjectDialog, access: &FileAccess, part:
         "filters": for_person(filters_state(page.filters())),
         "filterValues": for_person(values_state(page.rows())),
         "selectedKind": for_person(json!(dialog.selected_kind().map(|row| name_state(&row.name)))),
-        // On the second page it says something about the disk.
+        // After the first page it says something about the disk.
         "canGoOn": (is_a_persons || form.page == DialogPage::Kind).then(|| dialog.can_go_on()),
         "place": (is_a_persons && form.page == DialogPage::Place).then(|| place_state(&form.place)),
+        "options": (is_a_persons && form.page == DialogPage::Options).then(|| options_state(&form.options)),
+        "isCreating": dialog.is_creating(),
+        "failure": for_person(json!(form.failure)),
         "kindCount": rows.shown_rows().count(),
         "firstKind": part.start(),
         "kinds": part.read_items(rows.shown_rows().skip(part.start()).map(row_state)),
@@ -61,6 +66,36 @@ fn place_state(place: &PlacePage) -> Value {
         "folder": place.folder(),
         "folderProblem": problems.folder,
         "isLooking": place.question().is_some(),
+    })
+}
+
+/// Returns what a person sees on the third page.
+fn options_state(options: &OptionPage) -> Value {
+    json!({
+        "framework": options.framework(),
+        "frameworks": options.frameworks().into_iter().map(|framework| json!({ "value": framework.value, "name": framework.name })).collect::<Vec<_>>(),
+        "options": options.rows().iter().map(option_state).collect::<Vec<_>>(),
+    })
+}
+
+/// Returns what a person sees of the option in `row`.
+fn option_state(row: &OptionRow) -> Value {
+    let option = &row.option;
+    let (word, choices) = match &option.option_type {
+        ProjectKindOptionType::Choice { choices } => ("choice", choices.as_slice()),
+        ProjectKindOptionType::YesNo => ("yesNo", &[][..]),
+        ProjectKindOptionType::Text => ("text", &[][..]),
+        ProjectKindOptionType::Number => ("number", &[][..]),
+    };
+    json!({
+        "name": option.name,
+        "displayName": option.display_name,
+        "description": option.description,
+        "type": word,
+        "choices": choices.iter().map(|choice| json!({ "value": choice.value, "displayName": choice.display_name })).collect::<Vec<_>>(),
+        "value": row.value,
+        "canChange": row.is_usable,
+        "problem": row.problem(),
     })
 }
 

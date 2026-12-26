@@ -256,6 +256,11 @@ impl PlacePage {
         Some(format!("{}{MAIN_SEPARATOR}", wanted.project_folder.display()))
     }
 
+    /// Returns what is to be created, without a framework and options, unless something is wrong as far as that is known without the disk.
+    pub(crate) const fn wanted(&self) -> Option<&WantedCreation> {
+        self.wanted.as_ref()
+    }
+
     /// Returns whether nothing is wrong, also as far as the disk goes.
     pub(crate) fn is_right(&self) -> bool {
         self.wanted.is_some() && self.has_answer && self.problems.location.is_none() && self.problems.folder.is_none() && self.question().is_none()

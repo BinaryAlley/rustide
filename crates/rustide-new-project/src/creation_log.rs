@@ -167,6 +167,12 @@ impl CreationLog {
         self.creations.back().map(|creation| creation.message.clone())
     }
 
+    /// Returns how the creation with the number `number` ended and what there is to say about it, or `None` while it runs.
+    pub(crate) fn ending(&self, number: u64) -> Option<(AdditionResult, &TextByReader)> {
+        let creation = self.creations.iter().find(|creation| creation.number == number)?;
+        (creation.result != AdditionResult::Running).then_some((creation.result, &creation.message))
+    }
+
     /// Returns what ends the creation that goes on, if one does.
     pub(crate) fn running(&self) -> Option<&StopSignal> {
         self.creations.back().filter(|creation| creation.result == AdditionResult::Running).map(|creation| &creation.stop)

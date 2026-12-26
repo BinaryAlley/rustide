@@ -12,6 +12,7 @@ use crate::{
     open_solution_work::OpenSolutionWork,
     project_creation_options::ProjectCreationOptions,
     project_work::ProjectWork,
+    remembered_options::RememberedOptions,
     remembered_places::RememberedPlaces,
     stop_signal::{StopReason, StopSignal},
     wanted_creation::{SolutionPlace, WantedCreation},
@@ -28,12 +29,20 @@ pub(crate) struct ProjectCreations {
     log: CreationLog,
     /// Where a person's new solutions were created.
     places: RememberedPlaces,
+    /// With which framework and options a person's projects were created.
+    chosen_options: RememberedOptions,
 }
 
 impl ProjectCreations {
     /// Creates what creates projects with hosts that `options` start, into what is open in `solution` or in its place.
     pub(crate) fn new(solution: &Entity<SolutionService>, options: ProjectCreationOptions) -> Self {
-        Self { solution: solution.clone(), options, log: CreationLog::default(), places: RememberedPlaces::default() }
+        Self {
+            solution: solution.clone(),
+            options,
+            log: CreationLog::default(),
+            places: RememberedPlaces::default(),
+            chosen_options: RememberedOptions::default(),
+        }
     }
 
     /// Returns the last creations.
@@ -49,6 +58,11 @@ impl ProjectCreations {
     /// Returns where a person's new solutions were created (NEWPROJ-030).
     pub(crate) const fn places(&self) -> &RememberedPlaces {
         &self.places
+    }
+
+    /// Returns with which framework and options a person's projects were created (NEWPROJ-109).
+    pub(crate) const fn chosen_options(&self) -> &RememberedOptions {
+        &self.chosen_options
     }
 
     /// Checks that a project can be created now, for the open solution when it `is_for_open_solution` (NEWPROJ-090).
@@ -69,17 +83,29 @@ impl ProjectCreations {
     ///
     /// Returns what NEWPROJ-090 refuses at once.
     pub(crate) fn run(creations: &Entity<Self>, is_for_open_solution: bool, arguments: &CommandArguments, app: &mut App) -> Result<u64, String> {
+        let known = creations.read(app);
+        known.check_can_create(is_for_open_solution, app)?;
+        let open = known.solution.read(app).session().filter(|_| is_for_open_solution);
+        let wanted = WantedCreation::of(arguments, open.map(|session| session.solution().path()))?;
+        Self::create(creations, wanted, app)
+    }
+
+    /// Begins to create `wanted` on behalf of whoever wants it now. Returns the number of the creation.
+    ///
+    /// # Errors
+    ///
+    /// Returns what NEWPROJ-090 refuses at once.
+    pub(crate) fn create(creations: &Entity<Self>, wanted: WantedCreation, app: &mut App) -> Result<u64, String> {
         let origin = CommandDispatcher::origin(app);
         let is_a_persons = !matches!(origin, CommandOrigin::Agent(_));
         let known = creations.read(app);
-        known.check_can_create(is_for_open_solution, app)?;
+        known.check_can_create(wanted.is_for_open_solution(), app)?;
         let service = known.solution.clone();
-        let session = service.read(app).session().filter(|_| is_for_open_solution);
-        let wanted = WantedCreation::of(arguments, session.map(|open| open.solution().path()))?;
         // First of all, so that an agent is told nothing else about a place that is not its own (NEWPROJ-071).
         wanted.check_names(&FileAccess::now(app))?;
-        if let Some(open) = session {
-            wanted.check_place_in(open.solution())?;
+        if let SolutionPlace::Open { file, .. } = &wanted.solution {
+            let open = service.read(app).session().filter(|session| session.solution().path() == file);
+            wanted.check_place_in(open.ok_or("The solution that the project was to go to is not open any more.")?.solution())?;
         }
         let stop = StopSignal::new();
         let solution = solution_step(&wanted, &service, (origin, &stop), app);
@@ -136,6 +162,7 @@ impl ProjectCreations {
                 run.creations.update(end_app, |this, context| {
                     if run.is_a_persons && matches!(end, CreationEnd::Succeeded { .. }) {
                         this.places.note(&run.wanted);
+                        this.chosen_options.note(&run.wanted);
                     }
                     this.log.finish(end);
                     if let SolutionStep::Extend(work) = &run.solution

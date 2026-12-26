@@ -1,9 +1,12 @@
-//! Unit tests for [`kind_state`] and [`frameworks`].
+//! Unit tests for [`kind_state`], [`frameworks`] and [`newest_framework`].
 
 use rustide_host_protocol::{OfferedProjectKind, ProjectKindEdition, ProjectKindFramework};
 use serde_json::json;
 
-use crate::kind_state::{frameworks, kind_state};
+use crate::kind_state::{frameworks, kind_state, newest_framework};
+
+/// Frameworks that an edition offers, each as its value and its name.
+type Offered = &'static [(&'static str, &'static str)];
 
 /// Returns a kind whose editions, the newest first, have the frameworks `editions`, each as its value and its name.
 fn kind(editions: &[&[(&str, &str)]]) -> OfferedProjectKind {
@@ -36,6 +39,22 @@ fn frameworks_when_several_editions_have_them_should_sort_them_by_age() {
     let values: Vec<&str> = sorted.iter().map(|framework| framework.value.as_str()).collect();
     assert_eq!(values, ["netstandard2.0", "netstandard2.1", "net48", "netcoreapp3.1", "net9.0", "net10.0-windows", "net11.0", "wild", "early"]);
     assert_eq!(sorted.iter().find(|framework| framework.value == "net9.0").map(|framework| framework.name.as_str()), Some("newest name"));
+}
+
+/// Covers NEWPROJ-036: the newest framework is the one with the highest version, and one that is written otherwise counts only when there is no other.
+#[test]
+fn newest_framework_when_some_are_written_otherwise_should_prefer_a_known_one() {
+    // Arrange
+    let cases: [(Offered, Option<&str>); 3] =
+        [(&[("wild", "Wild"), ("net9.0", "9"), ("net11.0", "11")], Some("net11.0")), (&[("wild", "Wild")], Some("wild")), (&[], None)];
+    for (offered, expected) in cases {
+        // Act
+        let kind = kind(&[offered]);
+        let newest = newest_framework(&kind);
+
+        // Assert
+        assert_eq!(newest.map(|framework| framework.value.as_str()), expected, "case: {offered:?}");
+    }
 }
 
 /// Covers NEWPROJ-092: a kind says everything but its group, and its editions only when it was asked for by name.

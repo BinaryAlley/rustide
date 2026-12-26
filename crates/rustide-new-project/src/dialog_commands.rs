@@ -55,6 +55,15 @@ pub(crate) const SET_SAME_DIRECTORY: CommandId = CommandId::new("new-project.set
 /// Goes on from the second page to the options of the kind (NEWPROJ-035).
 pub(crate) const CHOOSE_OPTIONS: CommandId = CommandId::new("new-project.choose-options");
 
+/// Chooses the framework (NEWPROJ-036).
+pub(crate) const SET_FRAMEWORK: CommandId = CommandId::new("new-project.set-framework");
+
+/// Chooses the value of another option (NEWPROJ-037).
+pub(crate) const SET_OPTION: CommandId = CommandId::new("new-project.set-option");
+
+/// Closes the message about a project that could not be created (NEWPROJ-111).
+pub(crate) const CLOSE_MESSAGE: CommandId = CommandId::new("new-project.close-message");
+
 /// Creates the project (NEWPROJ-040).
 pub(crate) const CREATE: CommandId = CommandId::new("new-project.create");
 
@@ -71,6 +80,9 @@ const DIALOG_IS_THE_PERSONS: AgentAccess = AgentAccess::UserOnly {
 
 /// What a command does with the dialog.
 type DialogAction = fn(&mut NewProjectDialog, &CommandArguments, &mut Context<'_, NewProjectDialog>) -> Result<(), String>;
+
+/// Whether a command can run now.
+type DialogCheck = fn(&NewProjectDialog) -> bool;
 
 /// The commands of the first page with what they do.
 const KIND_COMMANDS: &[(Command, DialogAction)] = &[
@@ -102,7 +114,6 @@ const KIND_COMMANDS: &[(Command, DialogAction)] = &[
 
 /// The commands of the second page with what they do.
 const PLACE_COMMANDS: &[(Command, DialogAction)] = &[
-    (command(BACK, "Back", &[]), |dialog, _, context| dialog.go_back(context)),
     (command(SET_PROJECT_NAME, "Set Project Name", &[parameter("text", "The name of the project.")]), |dialog, arguments, context| {
         let set = |place: &mut PlacePage| {
             place.set_name(text_of(arguments));
@@ -127,27 +138,72 @@ const PLACE_COMMANDS: &[(Command, DialogAction)] = &[
     }),
 ];
 
+/// The commands of the third page with what they do.
+const OPTION_COMMANDS: &[(Command, DialogAction)] = &[
+    (
+        command(SET_FRAMEWORK, "Choose Framework", &[parameter("framework", "The value of one of the frameworks that the state new-project.dialog has.")]),
+        |dialog, arguments, context| dialog.change_options(|page| page.set_framework(arguments.get("framework").unwrap_or_default()), context),
+    ),
+    (
+        command(
+            SET_OPTION,
+            "Set Option",
+            &[
+                parameter("name", "The name of one of the options that the state new-project.dialog has."),
+                parameter("value", "Its value: true or false, the value of one of its choices, or a text."),
+            ],
+        ),
+        |dialog, arguments, context| {
+            let [name, value] = ["name", "value"].map(|name| arguments.get(name).unwrap_or_default());
+            dialog.change_options(|page| page.set_option(name, value), context)
+        },
+    ),
+];
+
+/// The commands that belong to several pages or to none, with what they do and when they can run.
+const OTHER_COMMANDS: &[(Command, DialogAction, DialogCheck)] = &[
+    (command(NEXT, "Next", &[]), |dialog, _, context| dialog.go_to_place(context), |dialog| dialog.is_on(DialogPage::Kind) && dialog.can_go_on()),
+    (
+        command(BACK, "Back", &[]),
+        |dialog, _, context| dialog.go_back(context),
+        |dialog| !dialog.is_creating() && (dialog.is_on(DialogPage::Place) || dialog.is_on(DialogPage::Options)),
+    ),
+    (
+        command(CHOOSE_OPTIONS, "Next", &[]),
+        |dialog, _, context| dialog.go_to_options(context),
+        |dialog| dialog.is_on(DialogPage::Place) && !dialog.is_on_last_page() && dialog.can_go_on(),
+    ),
+    (command(CREATE, "Create", &[]), |dialog, _, context| dialog.create(context), |dialog| dialog.is_on_last_page() && dialog.can_go_on()),
+    (
+        command(CLOSE_MESSAGE, "Close Message About New Project", &[]),
+        |dialog, _, context| dialog.close_message(context),
+        |dialog| dialog.form().is_some_and(|form| form.failure.is_some()),
+    ),
+    (
+        command(CLOSE_DIALOG, "Close New Project Dialog", &[]),
+        |dialog, _, context| {
+            dialog.close(context);
+            Ok(())
+        },
+        |dialog| dialog.form().is_some(),
+    ),
+];
+
 /// Registers the commands and the state of `dialog`. The commands are for people only (NEWPROJ-102).
 ///
 /// # Errors
 ///
 /// Returns what is registered already.
 pub(crate) fn register_dialog(app: &mut App, dialog: &Entity<NewProjectDialog>) -> Result<(), RegistrationError> {
-    for (commands, page) in [(KIND_COMMANDS, DialogPage::Kind), (PLACE_COMMANDS, DialogPage::Place)] {
+    for (commands, page) in [(KIND_COMMANDS, DialogPage::Kind), (PLACE_COMMANDS, DialogPage::Place), (OPTION_COMMANDS, DialogPage::Options)] {
         for (command, action) in commands {
-            register_action(app, dialog, (command, *action), move |shown| shown.is_on(page))?;
+            register_action(app, dialog, (command, *action), move |shown| shown.is_on(page) && !shown.is_creating())?;
         }
     }
-    let next: DialogAction = |shown, _, context| shown.go_to_place(context);
-    register_action(app, dialog, (&command(NEXT, "Next", &[]), next), |shown| shown.is_on(DialogPage::Kind) && shown.can_go_on())?;
-    let close: DialogAction = |shown, _, context| {
-        shown.close(context);
-        Ok(())
-    };
-    register_action(app, dialog, (&command(CLOSE_DIALOG, "Close New Project Dialog", &[]), close), |shown| shown.form().is_some())?;
-    CommandDispatcher::register_placeholder(app, command(CHOOSE_OPTIONS, "Next", &[]))?;
-    CommandDispatcher::register_placeholder(app, command(CREATE, "Create", &[]))?;
-    let description = "The dialog for new projects, or null while it is closed: its page and heading, what is typed and chosen in it, the kinds in its list with their number in kindCount, on the second page the name and the place of the project with what is wrong with them, and whether it can go on. Agents read only that it is open and on which page.";
+    for (command, action, check) in OTHER_COMMANDS {
+        register_action(app, dialog, (command, *action), *check)?;
+    }
+    let description = "The dialog for new projects, or null while it is closed: its page and heading, what is typed and chosen in it, the kinds in its list with their number in kindCount, on the second page the name and the place of the project with what is wrong with them, on the third page the framework and the options of the kind, whether it can go on, whether the project is being created, and why that failed. Agents read only that it is open, on which page, and whether a project is being created.";
     let read = dialog.clone();
     StateRegistry::register_long(
         app,

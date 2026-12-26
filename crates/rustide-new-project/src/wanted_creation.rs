@@ -90,6 +90,19 @@ impl WantedCreation {
         Ok(Self { kind, language: given("language"), framework, name, project_folder, options, solution })
     }
 
+    /// Returns it with `framework` and `options` as what was chosen on the third page of the dialog.
+    #[must_use]
+    pub(crate) fn with_choices(mut self, framework: Option<&str>, options: Vec<ChosenProjectOption>) -> Self {
+        self.framework = framework.map(str::to_owned);
+        self.options = options;
+        self
+    }
+
+    /// Returns whether the project goes into the open solution.
+    pub(crate) const fn is_for_open_solution(&self) -> bool {
+        matches!(self.solution, SolutionPlace::Open { .. })
+    }
+
     /// Returns the places that whoever wants this must be allowed to use: the project's folder, and the folder of a new solution or the file of the open one.
     pub(crate) fn places(&self) -> Vec<PathBuf> {
         let solution = match &self.solution {

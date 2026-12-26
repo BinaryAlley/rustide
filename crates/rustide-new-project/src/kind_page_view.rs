@@ -4,14 +4,14 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, transparent_black,
+    MouseButton, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, canvas, div,
+    prelude::FluentBuilder as _, transparent_black,
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::{Theme, ThemeMetrics};
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListContent, ColumnListEvent, ColumnWidth, ListCell, ListColumn, MenuChoice, MenuPopup, MenuPopupEvent, TextField,
-    TextFieldEvent, ToolbarSearchBox, dialog_drop_down_box, dialog_text_field_style, text_width, to_color, to_pixels,
+    ActiveTheme, ColumnList, ColumnListContent, ColumnListEvent, ColumnWidth, ListCell, ListColumn, MenuChoice, TextField, TextFieldEvent, ToolbarSearchBox,
+    dialog_drop_down_box, dialog_text_field_style, text_width, to_color, to_pixels,
 };
 
 use crate::{
@@ -21,6 +21,7 @@ use crate::{
     kind_filters::KindFilter,
     kind_rows::KindRows,
     new_project_dialog::NewProjectDialog,
+    page_part::{OpenList, open_list},
 };
 
 /// How much of the dialog's width the part beside the list has at most.
@@ -48,7 +49,7 @@ pub(crate) struct KindPageView {
     /// The focus of that list.
     list_focus: FocusHandle,
     /// The open list of a filter.
-    open_filter: Option<(Entity<MenuPopup>, Subscription)>,
+    open_filter: Option<OpenList>,
     /// Where each filter was drawn last.
     filter_places: Rc<RefCell<[Bounds<Pixels>; 3]>>,
     /// The kind that was selected when the page was refreshed last, to show another one once it is.
@@ -214,16 +215,7 @@ impl KindPageView {
             [choice(filter.all_text().to_owned(), None)].into_iter().chain(values.iter().map(|value| choice(value.clone(), Some(value.as_str())))).collect();
         let place = KindFilter::ALL.into_iter().zip(*self.filter_places.borrow()).find(|(other, _)| *other == filter).map(|(_, bounds)| bounds);
         let Some(place) = place else { return };
-        let origin = point(place.left(), place.bottom() - px(1.0));
-        let popup = context.new(|popup_context| MenuPopup::with_choices(choices, origin, window, popup_context).of_box(place.size.width, FILTER_ROW_NAME));
-        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
-            MenuPopupEvent::Dismissed => {
-                this.open_filter = None;
-                popup_context.notify();
-            }
-        });
-        self.open_filter = Some((popup, subscription));
-        context.notify();
+        self.open_filter = Some(open_list(choices, (place, FILTER_ROW_NAME), |this: &mut Self| this.open_filter = None, window, context));
     }
 
     /// Returns the box of `filter`, which has the place `index` among them. It has neither a fill nor a border until it has the focus.
