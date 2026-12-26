@@ -78,13 +78,15 @@ of which can be undone and some redone. A **global action** is one action that c
 
 ### What they act on
 
-- **UNDOREDO-010** — Every document has a history of its own, and so has every text field (inferred). Undo and Redo act
+- **UNDOREDO-010** — Every document has a history of its own, and so has every text field (inferred), and the last line
+  of the Immediate window, where one types without a text field (decision, 2026-12-26: IMMEDIATE-029). Undo and Redo act
   on:
 
   | Where the keyboard focus is | The history used | Source |
   |---|---|---|
   | in a document | that document's | capture |
   | in a text field, such as the Solution Explorer search box or the zoom box | the text field's (SESEARCH-008) | inferred |
+  | in the sheet of the Immediate window | that of its last line, also when it is empty (IMMEDIATE-029) | decision, 2026-12-26 |
   | anywhere else in a tool window, such as the Solution Explorer tree | the active document's | operator, 2026-12-19; in the product both buttons are disabled then (observed) |
   | nowhere in particular, or in the menu strip or the toolbar | as before the focus went there | inferred |
 
@@ -322,8 +324,9 @@ of which can be undone and some redone. A **global action** is one action that c
 - **UNDOREDO-063** — The steps can be read as two states, `shell.undo-steps` and `shell.redo-steps`. Both are long
   states ([reading-long-state.md](reading-long-state.md)): their list is `steps`, in the order of UNDOREDO-020, each
   with its name; `stepCount` is the number of steps there are and `firstStep` the position of the first one returned.
-  Each also holds what the history belongs to (a document's path, a text field, or nothing), whether the list is open,
-  and how many rows are selected in it. They can be read whether or not the list is open. Of the steps of a text field
+  Each also holds what the history belongs to (a document's path, a text field, a tool window, or nothing), whether the
+  list is open, and how many rows are selected in it. They can be read whether or not the list is open. Of the steps of
+  a tool window an agent gets only words that they are the user's (IMMEDIATE-029). Of the steps of a text field
   that are kept from an agent (DEBUGRUN-082) it gets only words that say so. The same words stand in the place of the
   name of a global action that has changed a file in a folder which is closed to agents (MCPOPTIONS-054), whether the
   file is open or not: as `globalAction`, among the steps of every document that the action has changed, and in the

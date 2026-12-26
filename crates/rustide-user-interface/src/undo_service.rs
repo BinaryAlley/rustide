@@ -1,13 +1,14 @@
 //! The [`UndoService`] type: what Undo and Redo can do right now, and which of their lists is open (specs/shell/undo-redo.md).
 
-use std::{cmp::Ordering, ops::Range, path::Path};
+use std::{cmp::Ordering, ops::Range, path::Path, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
 use rustide_commands::AgentPermission;
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentWell, EditTarget, GlobalActions, StatePart, TextField, UndoDirection, global_action_plan::Steps, open_document, text_field_in_use::TextFieldInUse,
+    DocumentWell, EditTarget, GlobalActions, StatePart, ToolWindowHistory, ToolWindowInUse, UndoDirection, global_action_plan::Steps, open_document,
+    text_field_in_use::TextFieldInUse,
 };
 
 /// The main window's undo service, which the toolbar and the main window find.
@@ -17,17 +18,18 @@ impl Global for MainUndo {}
 
 /// The steps Undo and Redo can take now, and the list of them that is open under one of their toolbar buttons.
 ///
-/// It keeps no steps itself: every document and text field has a history of its own, and this reads the one in use (UNDOREDO-010). Its observers are told when
-/// Undo or Redo becomes enabled or disabled and when a list changes, not on every edit, so that the main window draws its toolbar again exactly then.
+/// It keeps no steps itself: every document, every text field and some tool windows have a history, and this reads the one in use (UNDOREDO-010). Its observers
+/// are told when Undo or Redo becomes enabled or disabled and when a list changes, not on every edit, so that the main window draws its toolbar again exactly
+/// then.
 #[derive(Debug)]
 pub(crate) struct UndoService {
     /// The open list, if one is.
     open_list: Option<OpenList>,
     /// Whether there was something to undo, and to redo, when the observers were last told.
     shown: (bool, bool),
-    /// The text field in use, whose changes are followed.
-    followed: Option<(Entity<TextField>, Subscription)>,
-    /// Follow the documents and which text field is in use.
+    /// The text field in use, or the history of the tool window in use, whose changes are followed.
+    followed: Option<(EditTarget, Subscription)>,
+    /// Follow the documents and which text field and which tool window is in use.
     _subscriptions: Vec<Subscription>,
 }
 
@@ -40,8 +42,11 @@ impl UndoService {
     /// Creates the service over `documents`, and makes it the main window's.
     pub(crate) fn create(app: &mut App, documents: &Entity<DocumentWell>) -> Entity<Self> {
         let service = app.new(|context: &mut Context<'_, Self>| {
-            let subscriptions =
-                vec![context.observe(documents, |this, _, context| this.refresh(context)), context.observe_global::<TextFieldInUse>(Self::refresh)];
+            let subscriptions = vec![
+                context.observe(documents, |this, _, context| this.refresh(context)),
+                context.observe_global::<TextFieldInUse>(Self::refresh),
+                context.observe_global::<ToolWindowInUse>(Self::refresh),
+            ];
             Self { open_list: None, shown: (false, false), followed: None, _subscriptions: subscriptions }
         });
         app.set_global(MainUndo(service.clone()));
@@ -80,7 +85,9 @@ impl UndoService {
             (0, _) => Err(nothing_to_take(direction)),
             (_, Ordering::Less | Ordering::Equal) => match target {
                 EditTarget::Document(entry) => GlobalActions::take_steps(direction, count, &entry, app),
-                EditTarget::TextField(_) | EditTarget::ToolWindow(_) => target.take_steps(direction, count, app).map(|()| None),
+                EditTarget::TextField(_) | EditTarget::ToolWindow(_) | EditTarget::ToolWindowHistory(_) => {
+                    target.take_steps(direction, count, app).map(|()| None)
+                }
             },
             (1, Ordering::Greater) => Err(format!("There is only 1 step to {verb}.")),
             (_, Ordering::Greater) => Err(format!("There are only {available} steps to {verb}.")),
@@ -91,7 +98,7 @@ impl UndoService {
     pub(crate) fn agent_needs(direction: UndoDirection, count: usize, path: Option<&str>, app: &App) -> Vec<&'static AgentPermission> {
         match Self::target(path, app) {
             Ok(Some(EditTarget::Document(entry))) => GlobalActions::agent_needs(direction, &Steps::Of { entry, count }, app),
-            Ok(Some(EditTarget::TextField(_) | EditTarget::ToolWindow(_)) | None) | Err(_) => Vec::new(),
+            Ok(Some(EditTarget::TextField(_) | EditTarget::ToolWindow(_) | EditTarget::ToolWindowHistory(_)) | None) | Err(_) => Vec::new(),
         }
     }
 
@@ -189,7 +196,7 @@ impl UndoService {
     /// Follows the history in use: closes an open list whose steps are no longer those the user saw (UNDOREDO-028), and tells the observers when that happens
     /// or there comes to be something, or nothing, to undo or redo.
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
-        self.follow_text_field(context);
+        self.follow_history(context);
         let history = HistoryState::now(context);
         let is_list_outdated = self.open_list.as_ref().is_some_and(|list| !history.as_ref().is_some_and(|now| now.is_same(&list.history)));
         if is_list_outdated {
@@ -202,15 +209,32 @@ impl UndoService {
         }
     }
 
-    /// Watches the text field in use for changes; the document well tells of the documents' changes.
-    fn follow_text_field(&mut self, context: &mut Context<'_, Self>) {
-        let field = TextFieldInUse::current(context);
-        if self.followed.as_ref().map(|(followed, _)| followed) != field.as_ref() {
-            self.followed = field.map(|entered| {
-                let subscription = context.observe(&entered, |this, _, context| this.refresh(context));
-                (entered, subscription)
-            });
+    /// Watches the text field in use, or else the history of the tool window in use, for changes; the document well tells of the documents' changes.
+    fn follow_history(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(field) = TextFieldInUse::current(context) {
+            let target = EditTarget::TextField(field.clone());
+            if !self.is_following(&target) {
+                self.followed = Some((target, context.observe(&field, |this, _, observer_context| this.refresh(observer_context))));
+            }
+        } else if let Some(history) = ToolWindowHistory::in_use(context) {
+            let target = EditTarget::ToolWindowHistory(history.clone());
+            if !self.is_following(&target) {
+                let service = context.weak_entity();
+                let refresh = move |app: &mut App| {
+                    if service.update(app, Self::refresh).is_err() {
+                        tracing::trace!("the steps of a tool window have changed after the undo service had gone");
+                    }
+                };
+                self.followed = Some((target, history.observe(Rc::new(refresh), context)));
+            }
+        } else {
+            self.followed = None;
         }
+    }
+
+    /// Returns whether the changes of `target` are followed.
+    fn is_following(&self, target: &EditTarget) -> bool {
+        self.followed.as_ref().is_some_and(|(followed, _)| followed.is_same(target))
     }
 }
 

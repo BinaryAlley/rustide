@@ -64,3 +64,28 @@ fn check_line_when_a_character_cannot_be_seen_should_return_an_error() {
     // Assert
     assert_eq!(results, [(true, true), (true, false), (false, false), (false, false), (true, true)]);
 }
+
+/// Covers IMMEDIATE-029: a step holds only what was changed, and the caret decides which of several equal characters is the new one. A character that takes
+/// several bytes stays whole.
+#[test]
+fn changed_part_when_a_line_was_changed_should_return_the_smallest_change_at_the_caret() {
+    let cases = [
+        ("same", "same", 2, None),
+        ("aa", "aaa", 1, Some((0..0, "a"))),
+        ("aa", "aaa", 3, Some((2..2, "a"))),
+        ("beta tide", "bta tide", 1, Some((1..2, ""))),
+        ("beta", "depth", 5, Some((0..4, "depth"))),
+        ("\u{e9}", "\u{e8}", 2, Some((0..2, "\u{e8}"))),
+        ("", "new", 3, Some((0..0, "new"))),
+        ("old", "", 0, Some((0..3, ""))),
+        ("ab", "ba", 9, Some((0..2, "ba"))),
+    ];
+
+    for (before, after, caret, expected) in cases {
+        // Act
+        let changed = changed_part(before, after, caret);
+
+        // Assert
+        assert_eq!(changed, expected, "{before:?} to {after:?} with the caret at {caret}");
+    }
+}

@@ -167,7 +167,7 @@ impl DocumentSearch {
     pub(crate) fn focus_place(&self, app: &App) -> FocusPlace {
         match EditTarget::current(app) {
             Some(EditTarget::Document(_)) | None => FocusPlace::Document,
-            Some(EditTarget::ToolWindow(_)) => FocusPlace::Elsewhere,
+            Some(EditTarget::ToolWindow(_) | EditTarget::ToolWindowHistory(_)) => FocusPlace::Elsewhere,
             Some(EditTarget::TextField(field)) => self.open.as_ref().map_or(FocusPlace::Elsewhere, |open| open.view.read(app).focus_place(&field)),
         }
     }

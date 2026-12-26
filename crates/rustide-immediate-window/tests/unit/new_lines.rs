@@ -35,7 +35,7 @@ fn of_answer_when_one_line_is_too_long_should_shorten_only_that_one() {
 #[test]
 fn of_answer_when_there_are_too_many_lines_should_keep_the_newest() {
     // Arrange
-    let many = (0..MAXIMUM_LINES + 2).map(|index| format!("{index}\n")).collect::<String>();
+    let many = "9\n".repeat(MAXIMUM_LINES + 2);
     let long = format!("{}\n", "9".repeat(MAXIMUM_LINE_LENGTH + 2)).repeat(2) + &many;
 
     // Act

@@ -54,7 +54,7 @@ pub(crate) struct CompletionShell {
     /// The main window.
     pub(crate) window: VisualTestContext,
     /// The files.
-    _files: SolutionOnDisk,
+    files: SolutionOnDisk,
 }
 
 impl CompletionShell {
@@ -115,7 +115,12 @@ impl CompletionShell {
         }
         let program = shell.begin()?;
         let window = shell.open_window();
-        Ok(Self { shell, program, language, window, _files: files })
+        Ok(Self { shell, program, language, window, files })
+    }
+
+    /// Returns the path of the file with [`GARDEN`].
+    pub(crate) fn garden_path(&self) -> String {
+        self.files.path("Garden.cs").to_string_lossy().into_owned()
     }
 
     /// Pauses the program, and gives the sheet the keyboard.

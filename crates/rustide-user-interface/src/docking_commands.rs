@@ -8,10 +8,10 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 
 use crate::{
     CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingEvent, DockingService, FloatingBounds, FloatingHost, ModalDialog, Monitor, MonitorId,
-    NavigationService, RegisteredToolWindow, SelectedKind, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId,
-    ToolWindowText, WindowActivation, dock_layout::LEAST_PANE_SHARE, dock_node::FLOATING_ORIGIN, document_commands::activating,
-    document_editors::activate_again, save_service::SaveService, shown_toolbars::ShownToolbars, splitter_share::share_argument_from,
-    tool_window_in_use::ToolWindowInUse, window_menu::register_window_menu,
+    NavigationService, RegisteredToolWindow, SelectedKind, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry,
+    ToolWindowHistory, ToolWindowId, ToolWindowText, WindowActivation, dock_layout::LEAST_PANE_SHARE, dock_node::FLOATING_ORIGIN,
+    document_commands::activating, document_editors::activate_again, save_service::SaveService, shown_toolbars::ShownToolbars,
+    splitter_share::share_argument_from, tool_window_in_use::ToolWindowInUse, window_menu::register_window_menu,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -450,6 +450,9 @@ pub fn add_tool_window(app: &mut App, docking: &Entity<DockingService>, id: Tool
     if let Some(text) = tool_window.text.clone() {
         ToolWindowText::add_tool_window(app, id, text);
     }
+    if let Some(history) = tool_window.history.clone() {
+        ToolWindowHistory::add_tool_window(app, id, history);
+    }
     docking.update(app, |service, context| service.register(id, tool_window, context));
 }
 
@@ -490,6 +493,7 @@ pub fn tool_window(entry: ToolWindowEntry, default_place: impl Into<DefaultPlace
         saving: None,
         savable_check: None,
         text: None,
+        history: None,
         is_closed_at_first: false,
         preparation: None,
     }

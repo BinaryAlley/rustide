@@ -11,8 +11,8 @@ use rustide_editor::{character_length_after, character_length_before, text_colum
 use rustide_editor_view::CompletedWordPlace;
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, MenuPopup, MenuPopupEvent, OutputReading,
-    READ_PROGRAM_OUTPUT, RegistrationError, StatePart, StateRegistry, StatusMessage, TextGeometry, TextKey, ToolWindowEntry, ToolWindowId, TypingReceiver,
-    VisibleRows, is_context_menu_key, menu_rows_state, register_tool_window, text_key, to_count, tool_window,
+    READ_PROGRAM_OUTPUT, RegistrationError, StatePart, StateRegistry, StatusMessage, TextGeometry, TextKey, ToolWindowEntry, ToolWindowHistory, ToolWindowId,
+    TypingReceiver, VisibleRows, is_context_menu_key, menu_rows_state, register_tool_window, text_key, to_count, tool_window,
 };
 use rustide_workspace::OUTPUT_TAB_SIZE;
 use serde_json::{Map, Value, json};
@@ -41,6 +41,12 @@ const EDIT_COMMANDS: &[(CommandId, CommandId)] = &[
     (CommandId::new("edit.select-all"), SELECT_ALL),
 ];
 
+/// What the step of Backspace and Delete is called (UNDOREDO-030).
+const DELETE: &str = "Delete";
+
+/// What the step of Ctrl+Backspace and Ctrl+Delete is called.
+const DELETE_WORD: &str = "Delete Word";
+
 /// What the state `debug.immediate` holds, for whoever reads it.
 const STATE_DESCRIPTION: &str = "The Immediate window: what was run in the paused program and the answers, as lines with their text, their kind (input, answer, error for the debugger's words when it refused, or message for a sentence of Rustide's own), the number of the input that they belong to and whether that came from an AI agent. Also the number of all lines and of the older ones that are not kept, the text of the last line, which the user types in, whether an answer is awaited, and the context menu. The user also reads completionList, the list of names that is open in the last line, or null; AI agents have no part in that. What the program holds is kept from AI agents without a permission: withheld says so instead and names it.";
 
@@ -56,7 +62,9 @@ pub fn register_immediate_window(app: &mut App, docking: &Entity<DockingService>
     let shown = window.clone();
     StateRegistry::register_long(app, "debug.immediate", STATE_DESCRIPTION, Rc::new(move |reader_app, part| shown.read(reader_app).state(part, reader_app)))
         .map_err(|id| RegistrationError::DuplicateState { id })?;
-    let entry = tool_window(ToolWindowEntry::new("Immediate Window", &window, app), PLACE).closed_at_first().with_edit_commands(EDIT_COMMANDS);
+    let history = ToolWindowHistory::new(&service, ImmediateService::line_history, ImmediateService::take_line_steps);
+    let entry =
+        tool_window(ToolWindowEntry::new("Immediate Window", &window, app), PLACE).closed_at_first().with_edit_commands(EDIT_COMMANDS).with_history(history);
     let show_command = Command::new(CommandId::new("view.immediate"), "Immediate")
         .with_icon("immediate-window")
         .with_shortcut("Ctrl+D, I")
@@ -150,10 +158,10 @@ impl ImmediateWindow {
             ("escape", false, false) if !service.sheet().last_line().is_empty() => Self::run_command(CLEAR_LAST_LINE, context),
             ("up", false, false) if is_in_last_line => Self::run_command(PREVIOUS_INPUT, context),
             ("down", false, false) if is_in_last_line => Self::run_command(NEXT_INPUT, context),
-            ("backspace", true, false) => self.delete(DeletedSide::Before, |before| word_step_before(before.chars().rev()), context),
-            ("backspace", false, _) => self.delete(DeletedSide::Before, |before| character_length_before(before.chars().rev()), context),
-            ("delete", true, false) => self.delete(DeletedSide::After, |after| word_deletion_length_after(after.chars()), context),
-            ("delete", false, false) => self.delete(DeletedSide::After, |after| character_length_after(after.chars()), context),
+            ("backspace", true, false) => self.delete(DeletedSide::Before, DELETE_WORD, |before| word_step_before(before.chars().rev()), context),
+            ("backspace", false, _) => self.delete(DeletedSide::Before, DELETE, |before| character_length_before(before.chars().rev()), context),
+            ("delete", true, false) => self.delete(DeletedSide::After, DELETE_WORD, |after| word_deletion_length_after(after.chars()), context),
+            ("delete", false, false) => self.delete(DeletedSide::After, DELETE, |after| character_length_after(after.chars()), context),
             _ => match text_key(keystroke, self.visible_rows(context)) {
                 Some(TextKey::Move { movement, extends }) => self.change_reading(context, |reading, sheet| reading.move_caret(movement, extends, sheet)),
                 Some(TextKey::Scroll(rows)) => self.change_reading(context, |reading, sheet| reading.scroll_by(f64::from(rows), 0, sheet)),
@@ -171,9 +179,9 @@ impl ImmediateWindow {
         });
     }
 
-    /// Deletes in the last line, on `side` of the caret as much as `length_of` says, unless text is selected there.
-    fn delete(&mut self, side: DeletedSide, length_of: fn(&str) -> usize, context: &mut Context<'_, Self>) {
-        self.service.update(context, |service, service_context| service.delete(side, length_of, service_context));
+    /// Deletes in the last line, on `side` of the caret as much as `length_of` says, unless text is selected there, as a step called `name`.
+    fn delete(&mut self, side: DeletedSide, name: &'static str, length_of: fn(&str) -> usize, context: &mut Context<'_, Self>) {
+        self.service.update(context, |service, service_context| service.delete(side, name, length_of, service_context));
         self.caret_blink.restart(|this| &mut this.caret_blink, context);
     }
 

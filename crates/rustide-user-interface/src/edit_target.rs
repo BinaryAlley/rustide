@@ -7,7 +7,7 @@ use rustide_commands::CommandOrigin;
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, DocumentEntry, TextField, ToolWindowEditCommands, UndoDirection, active_document, text_field_in_use::TextFieldInUse,
+    CommandDispatcher, DocumentEntry, TextField, ToolWindowEditCommands, ToolWindowHistory, UndoDirection, active_document, text_field_in_use::TextFieldInUse,
     tool_window_in_use::ToolWindowInUse,
 };
 
@@ -22,6 +22,8 @@ pub enum EditTarget {
     Document(Box<DocumentEntry>),
     /// The tool window the user works in, outside its text fields: what is selected there, which only its own commands know.
     ToolWindow(ToolWindowEditCommands),
+    /// The text that is typed in the tool window the user works in, outside its text fields, for Undo and Redo. [`Self::current`] never returns it.
+    ToolWindowHistory(ToolWindowHistory),
 }
 
 impl EditTarget {
@@ -40,11 +42,14 @@ impl EditTarget {
         }
     }
 
-    /// Returns what Undo and Redo act on (UNDOREDO-010): the text field in use, or the active document, also while the user works elsewhere in a tool window;
-    /// `None` with nothing open. It is never a tool window, which has no steps. An agent's command never gets a text field that is for the user only, as
-    /// [`Self::current`] says.
+    /// Returns what Undo and Redo act on (UNDOREDO-010): the text field in use, else the history of the tool window in use, if it has one, or else the active
+    /// document, also while the user works in another tool window; `None` with nothing open. An agent's command never gets a text field that is for the user
+    /// only, as [`Self::current`] says.
     pub(crate) fn with_history(app: &App) -> Option<Self> {
-        Self::text_field(app).map(Self::TextField).or_else(|| active_document(app).map(Box::new).map(Self::Document))
+        Self::text_field(app)
+            .map(Self::TextField)
+            .or_else(|| ToolWindowHistory::in_use(app).map(Self::ToolWindowHistory))
+            .or_else(|| active_document(app).map(Box::new).map(Self::Document))
     }
 
     /// Returns the text field in use, as the command that runs now may know it: none for an agent's command while the field is for the user only.
@@ -58,6 +63,7 @@ impl EditTarget {
         match self {
             Self::TextField(field) => field.read(app).step_count(direction),
             Self::Document(entry) => entry.step_count(direction, app),
+            Self::ToolWindowHistory(history) => history.read(app).steps(direction).len(),
             Self::ToolWindow(_) => 0,
         }
     }
@@ -67,6 +73,7 @@ impl EditTarget {
         match self {
             Self::TextField(field) => field.read(app).step_names(direction, range),
             Self::Document(entry) => entry.step_names(direction, range, app),
+            Self::ToolWindowHistory(history) => history.read(app).names(direction, range),
             Self::ToolWindow(_) => Vec::new(),
         }
     }
@@ -74,13 +81,13 @@ impl EditTarget {
     /// Returns a number that differs when the steps do while there are as many as before. The others' steps never change that way.
     pub(crate) fn step_version(&self, app: &App) -> u64 {
         match self {
-            Self::TextField(_) | Self::ToolWindow(_) => 0,
+            Self::TextField(_) | Self::ToolWindow(_) | Self::ToolWindowHistory(_) => 0,
             Self::Document(entry) => entry.step_version(app),
         }
     }
 
     /// Checks whether whoever asks right now may take the steps and learn how many there are. In a text field they can bring back what is kept from an agent
-    /// (DEBUGRUN-082).
+    /// (DEBUGRUN-082), and what is typed in a tool window is the user's alone.
     ///
     /// # Errors
     ///
@@ -88,6 +95,7 @@ impl EditTarget {
     pub(crate) fn check_steps(&self, app: &App) -> Result<(), String> {
         match self {
             Self::TextField(field) => field.read(app).check_steps(app),
+            Self::ToolWindowHistory(_) => ToolWindowHistory::check_steps(app),
             Self::Document(_) | Self::ToolWindow(_) => Ok(()),
         }
     }
@@ -101,7 +109,7 @@ impl EditTarget {
     pub(crate) fn check_told_steps(&self, app: &App) -> Result<(), String> {
         match self {
             Self::Document(entry) => entry.check_text(app),
-            Self::TextField(_) | Self::ToolWindow(_) => self.check_steps(app),
+            Self::TextField(_) | Self::ToolWindow(_) | Self::ToolWindowHistory(_) => self.check_steps(app),
         }
     }
 
@@ -120,16 +128,21 @@ impl EditTarget {
                 Ok(())
             }
             Self::Document(entry) => entry.take_steps(direction, count, app),
+            Self::ToolWindowHistory(history) => {
+                history.take_steps(direction, count, app);
+                Ok(())
+            }
             Self::ToolWindow(_) => Err("A tool window has no steps to undo or redo.".to_owned()),
         }
     }
 
-    /// Returns whether `other` is the same text field or the same open document.
+    /// Returns whether `other` is the same text field, the same open document or the same history of a tool window.
     pub(crate) fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::TextField(field), Self::TextField(other_field)) => field == other_field,
             (Self::Document(entry), Self::Document(other_entry)) => entry.view() == other_entry.view(),
-            (Self::TextField(_) | Self::Document(_) | Self::ToolWindow(_), _) => false,
+            (Self::ToolWindowHistory(history), Self::ToolWindowHistory(other_history)) => history.is_same(other_history),
+            (Self::TextField(_) | Self::Document(_) | Self::ToolWindow(_) | Self::ToolWindowHistory(_), _) => false,
         }
     }
 
@@ -138,7 +151,7 @@ impl EditTarget {
         match self {
             Self::TextField(_) => json!({ "kind": "textField" }),
             Self::Document(entry) => json!({ "kind": "document", "path": entry.path().to_string_lossy() }),
-            Self::ToolWindow(_) => json!({ "kind": "toolWindow" }),
+            Self::ToolWindow(_) | Self::ToolWindowHistory(_) => json!({ "kind": "toolWindow" }),
         }
     }
 }

@@ -71,7 +71,7 @@ impl FocusedAction {
             Some(EditTarget::Document(entry)) => editor_of(&entry).is_ok(),
             // What can be pasted in a tool window is for its command to say.
             Some(EditTarget::ToolWindow(commands)) => return commands.is_enabled(id, app),
-            None => false,
+            Some(EditTarget::ToolWindowHistory(_)) | None => false,
         };
         is_ready && (self != Self::Paste || app.read_from_clipboard().and_then(|item| item.text()).is_some())
     }
@@ -105,7 +105,7 @@ impl FocusedAction {
             Some(EditTarget::TextField(field)) => self.run_on_field(&field, app).map(|()| None),
             Some(EditTarget::Document(entry)) => editor_of(&entry).map(|editor| Some(editor_with_keyboard(editor, app))),
             Some(EditTarget::ToolWindow(commands)) => commands.run(id, app).map(|()| None),
-            None => Err("No document and no text field has the keyboard focus.".to_owned()),
+            Some(EditTarget::ToolWindowHistory(_)) | None => Err("No document and no text field has the keyboard focus.".to_owned()),
         }
     }
 }

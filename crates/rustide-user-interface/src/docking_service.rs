@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 
 use crate::{
     ActiveTheme, DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, FloatingGroup, FloatingHost, FloatingWindowSize, GroupId, ModalDialog,
-    MonitorId, SavableCheck, SelectedKindReader, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolWindowText,
-    WindowActivation, dock_node::SlidOutSize, docking_commands::USUAL_FLOATING_BOUNDS, share_number, text_field_in_use::TextFieldInUse,
-    tool_window_in_use::ToolWindowInUse,
+    MonitorId, SavableCheck, SelectedKindReader, ToolWindowArrangement, ToolWindowEntry, ToolWindowHistory, ToolWindowId, ToolWindowNavigation,
+    ToolWindowSaving, ToolWindowText, WindowActivation, dock_node::SlidOutSize, docking_commands::USUAL_FLOATING_BOUNDS, share_number,
+    text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
 /// A tool window a feature registered, with the place it has when first shown.
@@ -39,6 +39,9 @@ pub struct RegisteredToolWindow {
     pub selected_kind: Option<SelectedKindReader>,
     /// The text that it shows and that features can search, if there is one.
     pub text: Option<ToolWindowText>,
+    /// The history of what the user types in it outside any text field, or `None` when Undo and Redo stay with the active document while the user works in it
+    /// (UNDOREDO-010).
+    pub history: Option<ToolWindowHistory>,
     /// Whether it is closed until something shows it for the first time, and again after Reset Window Layout, also when its default place is docked.
     pub is_closed_at_first: bool,
     /// What its command does before it shows the window, if anything.
@@ -104,6 +107,14 @@ impl RegisteredToolWindow {
         self
     }
 
+    /// Returns the registration with Undo and Redo acting on `history` while the user works in the tool window (UNDOREDO-010). [`ToolWindowHistory`] has the
+    /// contract.
+    #[must_use]
+    pub fn with_history(mut self, history: ToolWindowHistory) -> Self {
+        self.history = Some(history);
+        self
+    }
+
     /// Returns the registration with the tool window closed until something shows it, such as a search that has results, and after Reset Window Layout
     /// (FINDFILES-034).
     #[must_use]
@@ -133,6 +144,7 @@ impl fmt::Debug for RegisteredToolWindow {
             .field("edit_commands", &self.edit_commands)
             .field("project_edit_commands", &self.project_edit_commands)
             .field("text", &self.text)
+            .field("history", &self.history)
             .field("is_closed_at_first", &self.is_closed_at_first)
             .finish_non_exhaustive()
     }

@@ -19,7 +19,7 @@ use rustide_user_interface::{READ_PROGRAM_OUTPUT, StatusMessage};
 use serde_json::Value;
 
 use crate::{
-    immediate_service::ImmediateService,
+    immediate_service::{ImmediateService, TYPING},
     input_text::{check_line, input_start},
 };
 
@@ -84,7 +84,7 @@ impl ImmediateService {
             Some(character) => self.before_typing(character, context),
             None => self.close_completion(context),
         }
-        self.insert(text, context)?;
+        self.insert(text, TYPING, context)?;
         if let Some(character) = typed {
             self.after_typing(character, context);
         }
@@ -322,7 +322,7 @@ impl ImmediateService {
         let line = format!("{before}{text}{after}");
         check_line(&line)?;
         self.close_completion(context);
-        self.show_last_line(line, before.len().saturating_add(text.len()), context);
+        self.show_last_line(line, before.len().saturating_add(text.len()), "Completion", context);
         Ok(())
     }
 

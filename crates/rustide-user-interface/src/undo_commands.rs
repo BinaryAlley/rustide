@@ -40,7 +40,7 @@ const AGENT_ACCESS: AgentAccess = AgentAccess::DependsOnState {
 /// The input that names the document to act on.
 const PATH_PARAMETER: CommandParameter = CommandParameter {
     name: "path",
-    description: "The path of an open document, as the state shell.documents lists it; without one the command acts on what the user works in: a text field, or the active document.",
+    description: "The path of an open document, as the state shell.documents lists it; without one the command acts on what the user works in: a text field, the text typed in a tool window, or the active document.",
     kind: ParameterKind::Path,
     is_required: false,
 };
@@ -127,7 +127,7 @@ fn undo_direction_commands() -> DirectionCommands {
         list: Command::new(UNDO_LIST, "Undo List"),
         close_list: Command::new(CLOSE_UNDO_LIST, "Close Undo List"),
         state: "shell.undo-steps",
-        state_description: "The steps Undo can take back, the most recent first, each with its name; what their history belongs to, a document, a text field or nothing; whether the Undo list is open, how many of its rows are selected and its count line; the action on several files that Undo Last Global Action goes through, or null; and the last time that such an action was undone or redone in files that were not open, with its operation, status (running, finished or stopped) and the reason why nothing was changed, or null. While the history is that of a text field that holds or had a text which is kept from AI agents, an agent gets only that history, withheld, which says so and names the permission that the user can switch on, and the two about actions on several files.",
+        state_description: "The steps Undo can take back, the most recent first, each with its name; what their history belongs to, a document, a text field, the text typed in a tool window or nothing; whether the Undo list is open, how many of its rows are selected and its count line; the action on several files that Undo Last Global Action goes through, or null; and the last time that such an action was undone or redone in files that were not open, with its operation, status (running, finished or stopped) and the reason why nothing was changed, or null. While the history is that of a text field that holds or had a text which is kept from AI agents, an agent gets only that history, withheld, which says so and names the permission that the user can switch on, and the two about actions on several files. While it is that of a tool window, an agent gets the same, because only the user can undo and redo there.",
     }
 }
 
@@ -141,7 +141,7 @@ fn redo_direction_commands() -> DirectionCommands {
         list: Command::new(REDO_LIST, "Redo List"),
         close_list: Command::new(CLOSE_REDO_LIST, "Close Redo List"),
         state: "shell.redo-steps",
-        state_description: "The steps Redo can make again, the one it makes next first, each with its name; what their history belongs to, a document, a text field or nothing; whether the Redo list is open, how many of its rows are selected and its count line; the action on several files that Redo Last Global Action goes through, or null; and the last time that such an action was undone or redone in files that were not open, with its operation, status (running, finished or stopped) and the reason why nothing was changed, or null. While the history is that of a text field that holds or had a text which is kept from AI agents, an agent gets only that history, withheld, which says so and names the permission that the user can switch on, and the two about actions on several files.",
+        state_description: "The steps Redo can make again, the one it makes next first, each with its name; what their history belongs to, a document, a text field, the text typed in a tool window or nothing; whether the Redo list is open, how many of its rows are selected and its count line; the action on several files that Redo Last Global Action goes through, or null; and the last time that such an action was undone or redone in files that were not open, with its operation, status (running, finished or stopped) and the reason why nothing was changed, or null. While the history is that of a text field that holds or had a text which is kept from AI agents, an agent gets only that history, withheld, which says so and names the permission that the user can switch on, and the two about actions on several files. While it is that of a tool window, an agent gets the same, because only the user can undo and redo there.",
     }
 }
 

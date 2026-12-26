@@ -6,19 +6,37 @@ use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_editor::Movement;
 use rustide_user_interface::{
-    AgentConnections, AgentPermissions, CommandDispatcher, DebugPhase, DebugService, DebugServiceError, DebuggedExpression, OutputPlace, OutputReading,
-    OutputViewport, PausedCall, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, main_document_well, text_between,
+    AgentConnections, AgentPermissions, CommandDispatcher, DebugPhase, DebugService, DebugServiceError, DebuggedExpression, HistoryStep, OutputPlace,
+    OutputReading, OutputViewport, PausedCall, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, TextHistory, UndoDirection, main_document_well, text_between,
 };
 
 use crate::{
     input_history::InputHistory,
-    input_text::{check_line, check_text, expression_of, has_line_break, runnable_lines},
+    input_text::{changed_part, check_line, check_text, expression_of, has_line_break, runnable_lines},
     line_kind::LineKind,
     new_lines::NewLines,
     pause_places::{CurrentCall, PausePlaces, PlaceInDocument},
     sheet::{InputMark, Sheet},
     sheet_completion::SheetCompletion,
 };
+
+/// What a step made by typing is called (UNDOREDO-030).
+pub(crate) const TYPING: &str = "Typing";
+
+/// What Paste and its step are called.
+pub(crate) const PASTE_LABEL: &str = "Paste";
+
+/// What the command is called that puts a text in the place of the last line, and its step.
+pub(crate) const SET_LABEL: &str = "Set Last Line of Immediate Window";
+
+/// What Up and its step are called.
+pub(crate) const PREVIOUS_LABEL: &str = "Previous Input of Immediate Window";
+
+/// What Down and its step are called.
+pub(crate) const NEXT_LABEL: &str = "Next Input of Immediate Window";
+
+/// What Esc and its step are called.
+pub(crate) const CLEAR_LABEL: &str = "Empty Last Line of Immediate Window";
 
 /// The Immediate window without its window: the sheet, how the user reads and changes it, and the inputs, which run one after the other in the paused program.
 #[derive(Debug)]
@@ -31,6 +49,8 @@ pub(crate) struct ImmediateService {
     viewport: OutputViewport,
     /// What a person has run.
     history: InputHistory,
+    /// What a person has changed in the last line since it was run last or the sheet was emptied (IMMEDIATE-029).
+    line_history: TextHistory,
     /// How many inputs there were since Rustide began.
     input_count: u64,
     /// What is run now.
@@ -89,6 +109,7 @@ impl ImmediateService {
             reading: OutputReading::default(),
             viewport: OutputViewport::default(),
             history: InputHistory::default(),
+            line_history: TextHistory::default(),
             input_count: 0,
             running: None,
             completion: SheetCompletion::default(),
@@ -164,26 +185,47 @@ impl ImmediateService {
         check_line(text)?;
         self.close_completion(context);
         self.history.leave();
-        self.show_last_line(text.to_owned(), text.len(), context);
+        self.show_last_line(text.to_owned(), text.len(), SET_LABEL, context);
         Ok(())
     }
 
-    /// Puts `text`, which was typed or pasted, at the caret. What is selected of the last line goes. With the caret on an earlier input, that input is copied
-    /// to the last line, and with the caret on an answer it goes to the end of the last line (IMMEDIATE-008).
+    /// Returns what a person has changed in the last line, which Undo and Redo go through (IMMEDIATE-029).
+    pub(crate) const fn line_history(&self) -> &TextHistory {
+        &self.line_history
+    }
+
+    /// Takes back `count` changes of the last line, or makes them again, as many as there are, with the selection that goes with the text.
+    pub(crate) fn take_line_steps(&mut self, direction: UndoDirection, count: usize, context: &mut Context<'_, Self>) {
+        let mut line = self.sheet.last_line().to_owned();
+        let mut selection = None;
+        for _ in 0..count {
+            let Some(taken) = self.line_history.take(direction) else { break };
+            line = with_replaced(&line, taken.replaced, taken.inserted).0;
+            selection = Some((taken.anchor, taken.head));
+        }
+        let Some((anchor, head)) = selection else { return };
+        self.close_completion(context);
+        self.sheet.set_last_line(line);
+        self.place_in_last_line(anchor, head);
+        context.notify();
+    }
+
+    /// Puts `text`, which was typed or pasted, at the caret, as a step called `name`. What is selected of the last line goes. With the caret on an earlier
+    /// input, that input is copied to the last line, and with the caret on an answer it goes to the end of the last line (IMMEDIATE-008).
     ///
     /// # Errors
     ///
     /// Returns why the line cannot have this text ([`check_line`]). It stays as it is then.
-    pub(crate) fn insert(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn insert(&mut self, text: &str, name: &'static str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let (line, offset) = self.with_inserted(text);
         check_line(&line)?;
-        self.show_last_line(line, offset, context);
+        self.show_last_line(line, offset, name, context);
         Ok(())
     }
 
     /// Takes away what is selected of the last line, or else as many bytes on `side` of the caret as `length_of` works out from the text there. With the caret
-    /// above the last line nothing happens: the text there does not change (IMMEDIATE-008).
-    pub(crate) fn delete(&mut self, side: DeletedSide, length_of: impl FnOnce(&str) -> usize, context: &mut Context<'_, Self>) {
+    /// above the last line nothing happens: the text there does not change (IMMEDIATE-008). It is a step called `name`.
+    pub(crate) fn delete(&mut self, side: DeletedSide, name: &'static str, length_of: impl FnOnce(&str) -> usize, context: &mut Context<'_, Self>) {
         let caret = self.reading.caret(&self.sheet);
         if caret.line != self.sheet.last_index() {
             return;
@@ -196,7 +238,7 @@ impl ImmediateService {
                 DeletedSide::After => caret.offset..caret.offset.saturating_add(length_of(after)),
             }
         });
-        self.remove(deleted, context);
+        self.remove(deleted, name, context);
         self.after_deleting(context);
     }
 
@@ -205,7 +247,7 @@ impl ImmediateService {
         let range = self.selection_in_last_line()?;
         let cut = self.sheet.last_line().get(range.clone()).map(str::to_owned)?;
         self.close_completion(context);
-        self.remove(range, context);
+        self.remove(range, "Cut", context);
         Some(cut)
     }
 
@@ -220,8 +262,8 @@ impl ImmediateService {
         self.close_completion(context);
         match runnable_lines(text).as_slice() {
             [] if has_line_break(text) => Ok(()),
-            [] => self.insert(text, context),
-            [line] => self.insert(line, context),
+            [] => self.insert(text, PASTE_LABEL, context),
+            [line] => self.insert(line, PASTE_LABEL, context),
             _ => {
                 self.check_nothing_awaited()?;
                 let pasted = self.with_pasted(text);
@@ -232,7 +274,8 @@ impl ImmediateService {
         }
     }
 
-    /// Runs the last line, which is empty then: Enter (IMMEDIATE-003). When the program is not paused, the sheet says so (IMMEDIATE-010, IMMEDIATE-011).
+    /// Runs the last line, which is empty then, also its history: Enter (IMMEDIATE-003, IMMEDIATE-029). When the program is not paused, the sheet says so
+    /// (IMMEDIATE-010, IMMEDIATE-011).
     ///
     /// # Errors
     ///
@@ -279,7 +322,7 @@ impl ImmediateService {
         if let Some(input) = self.history.previous(self.sheet.last_line()) {
             let end = input.len();
             self.close_completion(context);
-            self.show_last_line(input, end, context);
+            self.show_last_line(input, end, PREVIOUS_LABEL, context);
         }
     }
 
@@ -288,7 +331,7 @@ impl ImmediateService {
         if let Some(input) = self.history.next() {
             let end = input.len();
             self.close_completion(context);
-            self.show_last_line(input, end, context);
+            self.show_last_line(input, end, NEXT_LABEL, context);
         }
     }
 
@@ -296,28 +339,43 @@ impl ImmediateService {
     pub(crate) fn clear_last_line(&mut self, context: &mut Context<'_, Self>) {
         self.close_completion(context);
         self.history.leave();
-        self.show_last_line(String::new(), 0, context);
+        self.show_last_line(String::new(), 0, CLEAR_LABEL, context);
     }
 
-    /// Takes everything above the last line away. The history stays, and the caret with what is selected of the last line stays where it is there
-    /// (IMMEDIATE-009).
+    /// Takes everything above the last line away. The history of the inputs stays, and the caret with what is selected of the last line stays where it is there
+    /// (IMMEDIATE-009). What was changed in the last line cannot be taken back any more (IMMEDIATE-029).
     pub(crate) fn clear(&mut self, context: &mut Context<'_, Self>) {
-        let (caret, selected) = (self.reading.caret(&self.sheet), self.selection_in_last_line());
-        let is_in_last_line = caret.line == self.sheet.last_index();
+        let (anchor, head) = self.selection_ends();
         self.sheet.clear();
-        // The caret is at the end of the last line then.
+        self.line_history.clear();
         self.reading = self.reading.caught_up(&self.sheet, self.viewport);
+        self.place_in_last_line(anchor, head);
+        context.notify();
+    }
+
+    /// Returns where in the last line the selection starts and where the caret is. A caret above it counts as at the end of the selection that is nearest to
+    /// it, or, without one that reaches into the last line, as at the end of the line.
+    fn selection_ends(&self) -> (usize, usize) {
+        let (caret, selected) = (self.reading.caret(&self.sheet), self.selection_in_last_line());
         let end = self.sheet.last_line().len();
-        // A caret that was above goes to the end of the selection that it was at.
+        let is_in_last_line = caret.line == self.sheet.last_index();
         let head = if is_in_last_line { caret.offset } else { selected.as_ref().map_or(end, |range| range.start) };
         let anchor = selected.map_or(head, |range| if range.start == head { range.end } else { range.start });
-        if (anchor, head) != (end, end) {
-            let place = |offset| OutputPlace { line: self.sheet.last_index(), offset };
-            self.reading.place_caret(place(anchor), false, &self.sheet);
-            self.reading.place_caret(place(head), true, &self.sheet);
-            self.reading.reveal(place(head), &self.sheet);
+        (anchor, head)
+    }
+
+    /// Puts the caret before the byte `head` of the last line, in view, with the text between there and `anchor` selected.
+    fn place_in_last_line(&mut self, anchor: usize, head: usize) {
+        let end = self.sheet.last_line().len();
+        if (anchor, head) == (end, end) {
+            // The caret goes with the end from now on, so that it stays in view when an answer comes.
+            self.reading.move_caret(Movement::DocumentEnd, false, &self.sheet);
+            return;
         }
-        context.notify();
+        let place = |offset| OutputPlace { line: self.sheet.last_index(), offset };
+        self.reading.place_caret(place(anchor), false, &self.sheet);
+        self.reading.place_caret(place(head), true, &self.sheet);
+        self.reading.reveal(place(head), &self.sheet);
     }
 
     /// Takes what the session tells: the list goes with the call that its names are of (IMMEDIATE-034).
@@ -376,32 +434,30 @@ impl ImmediateService {
         end..end
     }
 
-    /// Takes the bytes `range` of the last line away and puts the caret there.
-    fn remove(&mut self, range: Range<usize>, context: &mut Context<'_, Self>) {
-        let line = self.sheet.last_line();
-        let start = range.start;
-        let left = format!("{}{}", line.get(..start).unwrap_or_default(), line.get(range.end..).unwrap_or_default());
-        self.show_last_line(left, start, context);
+    /// Takes the bytes `range` of the last line away and puts the caret there, as a step called `name`.
+    fn remove(&mut self, range: Range<usize>, name: &'static str, context: &mut Context<'_, Self>) {
+        let (left, start) = with_replaced(self.sheet.last_line(), range, "");
+        self.show_last_line(left, start, name, context);
     }
 
-    /// Puts `text` in the place of the last line and the caret before its byte `offset`, in view.
-    pub(crate) fn show_last_line(&mut self, text: String, offset: usize, context: &mut Context<'_, Self>) {
-        let is_at_end = offset == text.len();
-        self.sheet.set_last_line(text);
-        if is_at_end {
-            // The caret goes with the end from now on, so that it stays in view when an answer comes.
-            self.reading.move_caret(Movement::DocumentEnd, false, &self.sheet);
-        } else {
-            let place = OutputPlace { line: self.sheet.last_index(), offset };
-            self.reading.place_caret(place, false, &self.sheet);
-            self.reading.reveal(place, &self.sheet);
+    /// Puts `text` in the place of the last line and the caret before its byte `offset`, in view. When that changes the line it is a step called `name`
+    /// (IMMEDIATE-029).
+    pub(crate) fn show_last_line(&mut self, text: String, offset: usize, name: &'static str, context: &mut Context<'_, Self>) {
+        let line = self.sheet.last_line();
+        if let Some((replaced, inserted)) = changed_part(line, &text, offset) {
+            let (anchor, head) = self.selection_ends();
+            let removed = line.get(replaced.clone()).unwrap_or_default().to_owned();
+            self.line_history.record(HistoryStep { name, start: replaced.start, removed, inserted: inserted.to_owned(), anchor, head });
         }
+        self.sheet.set_last_line(text);
+        self.place_in_last_line(offset, offset);
         context.notify();
     }
 
-    /// Runs the lines of `text`, which a person typed, and empties the last line.
+    /// Runs the lines of `text`, which a person typed, and empties the last line with its history.
     fn run_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
         self.clear_last_line(context);
+        self.line_history.clear();
         let lines = runnable_lines(text);
         let Some(first) = lines.first() else { return };
         let origin = CommandDispatcher::origin(context);
@@ -470,7 +526,7 @@ impl ImmediateService {
         let Some(mut running) = self.running.take() else { return };
         running.finish_work();
         running.evaluation = None;
-        self.append(new, context);
+        self.write_with(|sheet| sheet.append(new), context);
         if running.waiting.is_empty() {
             return;
         }
@@ -514,15 +570,13 @@ impl ImmediateService {
 
     /// Writes `text` above the last line, which stays in view when it was.
     fn write(&mut self, text: &str, kind: LineKind, input: InputMark, context: &mut Context<'_, Self>) {
-        let mut new = NewLines::default();
-        new.add(text, kind, input);
-        self.append(new, context);
+        self.write_with(|sheet| sheet.write(text, kind, input), context);
     }
 
-    /// Writes the lines `new` above the last line, which stays in view when it was.
-    fn append(&mut self, new: NewLines, context: &mut Context<'_, Self>) {
+    /// Writes with `write` above the last line, which stays in view when it was.
+    fn write_with(&mut self, write: impl FnOnce(&mut Sheet), context: &mut Context<'_, Self>) {
         let was_in_view = self.reading.visible_lines(&self.sheet).contains(&self.sheet.last_index());
-        self.sheet.append(new);
+        write(&mut self.sheet);
         if was_in_view && !self.reading.is_following() {
             let caret = self.reading.caret(&self.sheet);
             let last = OutputPlace { line: self.sheet.last_index(), offset: 0 };

@@ -79,7 +79,7 @@ fn answering_tool_window(app: &mut App) -> Result<(Entity<DockingService>, Rc<Ce
 fn commands_in_use(app: &App) -> Option<ToolWindowEditCommands> {
     match EditTarget::current(app)? {
         EditTarget::ToolWindow(commands) => Some(commands),
-        EditTarget::TextField(_) | EditTarget::Document(_) => None,
+        EditTarget::TextField(_) | EditTarget::Document(_) | EditTarget::ToolWindowHistory(_) => None,
     }
 }
 

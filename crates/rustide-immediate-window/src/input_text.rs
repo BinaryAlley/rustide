@@ -1,6 +1,6 @@
 //! What can be run in the sheet: which texts are taken, their lines, and what of a line the debugger is asked (IMMEDIATE-003, IMMEDIATE-022).
 
-use std::iter;
+use std::{iter, ops::Range};
 
 use rustide_text::disguises;
 
@@ -47,6 +47,25 @@ pub(crate) fn split_lines(text: &str) -> impl Iterator<Item = &str> + Clone {
         rest = after.strip_prefix("\r\n").or_else(|| after.strip_prefix(['\n', '\r']));
         Some(line)
     })
+}
+
+/// Returns which bytes of `before` were replaced, and by what, to make it `after`, whose caret is before the byte `caret` then; `None` when nothing changed.
+/// What stands behind the caret has been there before as far as possible, so that typing the same character again counts as put in where the caret was.
+pub(crate) fn changed_part<'a>(before: &str, after: &'a str, caret: usize) -> Option<(Range<usize>, &'a str)> {
+    if before == after {
+        return None;
+    }
+    let (_, behind_caret) = after.split_at_checked(caret).unwrap_or((after, ""));
+    let end_length = common_length(before.chars().rev(), behind_caret.chars().rev());
+    let old = before.get(..before.len().saturating_sub(end_length)).unwrap_or_default();
+    let new = after.get(..after.len().saturating_sub(end_length)).unwrap_or_default();
+    let start = common_length(old.chars(), new.chars());
+    Some((start..old.len(), new.get(start..).unwrap_or_default()))
+}
+
+/// Returns how many bytes the characters take that `first` and `second` begin with alike.
+fn common_length(first: impl Iterator<Item = char>, second: impl Iterator<Item = char>) -> usize {
+    first.zip(second).take_while(|(one, other)| one == other).map(|(character, _)| character.len_utf8()).sum()
 }
 
 /// Returns the lines of `text` that have something to run.

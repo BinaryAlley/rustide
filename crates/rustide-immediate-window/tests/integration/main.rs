@@ -9,5 +9,6 @@ mod immediate_shell;
 mod immediate_window;
 mod long_answers;
 mod running_inputs;
+mod undoing_in_the_last_line;
 mod unusual_lists;
 mod working_with_the_list;

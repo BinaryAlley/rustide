@@ -189,6 +189,13 @@ They need no new permission: the descriptions of those named here cover them (MC
   `edit.select-all` Read Program Output, and `edit.paste`, `edit.cut`, `edit.delete`, `edit.undo` and `edit.redo` are
   not possible, whatever its permissions. A text of several lines is no way around either: each line is an input of the
   agent.
+  - **Undo and Redo** (decision, 2026-12-26). The last line has a history of its own, as a text field has (UNDOREDO-012),
+    and while the person works in the sheet both act on that and never on a document. Whatever changes the last line is a
+    step: typing, deleting, Cut, Paste, a row of the completion list, copying an earlier input, Up, Down and Esc.
+  - The history is empty after Enter and after Clear All, and both commands are disabled while it has nothing for them. A
+    new pause and an input that an agent runs do not change what was typed, nor the history.
+  - An agent is refused with the same words whether or not there are steps, and the states of UNDOREDO-063 tell it of
+    none. With the `path` of a document its command acts on that document (UNDOREDO-061).
 
 ### Completion
 

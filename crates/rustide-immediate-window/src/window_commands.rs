@@ -11,7 +11,7 @@ use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, CommandHandler, DISCARD_UNSAVED_WORK, OutputReading, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, StartingCommandHandler,
 };
 
-use crate::immediate_service::ImmediateService;
+use crate::immediate_service::{CLEAR_LABEL, ImmediateService, NEXT_LABEL, PASTE_LABEL, PREVIOUS_LABEL, SET_LABEL};
 
 /// Runs a text in the paused program.
 const EVALUATE: CommandId = CommandId::new("debug.evaluate-immediate");
@@ -129,13 +129,13 @@ type LineChange = fn(&mut ImmediateService, &mut Context<'_, ImmediateService>);
 fn register_line_commands(app: &mut App, service: &Entity<ImmediateService>) -> Result<(), CommandError> {
     let of_line = |id: CommandId, label: &'static str| Command::new(id, label).with_agent_access(LINE_IS_THE_USERS);
     let set = acting(service, |this, arguments, context| this.set_last_line(arguments.get("text").unwrap_or_default(), context));
-    CommandDispatcher::register(app, of_line(SET_LAST_LINE, "Set Last Line of Immediate Window").with_parameters(LINE_TEXT), Some(set))?;
+    CommandDispatcher::register(app, of_line(SET_LAST_LINE, SET_LABEL).with_parameters(LINE_TEXT), Some(set))?;
     let run = acting(service, |this, _, context| this.run_last_line(context));
     CommandDispatcher::register(app, of_line(RUN_LAST_LINE, "Run Last Line of Immediate Window"), Some(run))?;
     let changes: [(CommandId, &'static str, LineChange); 3] = [
-        (PREVIOUS_INPUT, "Previous Input of Immediate Window", ImmediateService::show_previous_input),
-        (NEXT_INPUT, "Next Input of Immediate Window", ImmediateService::show_next_input),
-        (CLEAR_LAST_LINE, "Empty Last Line of Immediate Window", ImmediateService::clear_last_line),
+        (PREVIOUS_INPUT, PREVIOUS_LABEL, ImmediateService::show_previous_input),
+        (NEXT_INPUT, NEXT_LABEL, ImmediateService::show_next_input),
+        (CLEAR_LAST_LINE, CLEAR_LABEL, ImmediateService::clear_last_line),
     ];
     for (id, label, change) in changes {
         let handler = acting(service, move |this, _, context| {
@@ -191,7 +191,7 @@ fn register_text_commands(app: &mut App, service: &Entity<ImmediateService>) -> 
         let text = context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
         this.paste(&text, context)
     });
-    CommandDispatcher::register(app, with_key(PASTE, "Paste", "Ctrl+V").with_icon("paste").with_agent_access(LINE_IS_THE_USERS), Some(paste))?;
+    CommandDispatcher::register(app, with_key(PASTE, PASTE_LABEL, "Ctrl+V").with_icon("paste").with_agent_access(LINE_IS_THE_USERS), Some(paste))?;
     let select_all = acting(service, |this, _, context| {
         this.change_reading(OutputReading::select_all, context);
         Ok(())
