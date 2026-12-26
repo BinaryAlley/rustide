@@ -299,6 +299,89 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   same. `new-project.additions` then says why as `restoreRefusal`. After an addition of a person the status bar says it too, and that the next build can fail without them; after one of an agent it does not.
   For a project outside the agent's folders (NEWPROJ-073) the agent reads "The packages were not restored." in the place of the reason.
 
+### Without the dialog
+
+The dialog and agents use the same commands and states. Everything here is a decision of this project (2026-12-26).
+
+- **NEWPROJ-089** (stage 1) — **The two commands that create.** `file.new-project` creates a project with a new solution, `file.add-new-project` one in the open solution.
+  Each returns the number of the creation at once and goes on in the background (NEWPROJ-093). All parameters are text:
+
+  | Parameter | For | Meaning |
+  |---|---|---|
+  | `kind` | both | a short name of the kind, such as `console`; letter case makes no difference |
+  | `language` | both | such as `C#`, in any letter case; left out: C# when the kind has it, else the language of its first row |
+  | `framework` | both | such as `net11.0`; left out: the newest edition with its own default |
+  | `name` | both | the project name (NEWPROJ-027, NEWPROJ-028) |
+  | `location` | both | the folder of NEWPROJ-023. For a new solution it is a full path and must be given. For the open solution one that is not absolute counts from the solution's folder, and that folder is meant when it is left out |
+  | `options` | both | one `name=value` in each line; what follows the first `=` is the value. Empty lines count for nothing |
+  | `solutionName` | `file.new-project` | left out or with `sameDirectory`: the project name (NEWPROJ-022, NEWPROJ-026) |
+  | `sameDirectory` | `file.new-project` | `true` or `false`; left out: `false` |
+  | `folder` | `file.add-new-project` | the solution folder, as in NEWPROJ-068 |
+
+  Without any parameter they open the dialog, for a person only; an agent gets an error that names `kind`. With some of them, `kind` and `name` must be there. The command
+  never fills in what a person chose last: the dialog does that and hands it over. What an agent creates is not remembered for the dialog (NEWPROJ-030).
+- **NEWPROJ-090** (stage 1) — **What is refused at once**, before a host is started and before anybody is asked, with the sentence of the rule that is broken and without a
+  number: a missing parameter; a wrong name or location (NEWPROJ-027, NEWPROJ-028); a line in `options` without `=` or with an empty name, and an option named twice; a
+  `sameDirectory` that is neither value; a solution folder that is not there; a project of that name in the open solution; no open solution for
+  `file.add-new-project`; and any time at which NEWPROJ-066 lets no project be added, for both commands. A creation that goes on counts as one that is being added there, so there is one at a time, and no
+  build and no debugging starts meanwhile. What only the disk knows (NEWPROJ-029, links, a solution file that is there) is looked at in the background, and the
+  creation fails then.
+- **NEWPROJ-091** (stage 1) — **Listing the kinds.** `new-project.list-kinds` starts a listing and returns its number. `folder` is the folder that chooses the SDK
+  (NEWPROJ-057), a full path or one that counts from the solution's folder; left out it is the folder of the open solution, and without one the command fails. With `kind`, and
+  `language` if wanted, only that kind is listed, with its options. A new listing cancels the one before of the same reader (NEWPROJ-097).
+- **NEWPROJ-092** (stage 1) — **`new-project.kinds`** is a long state (LONGSTATE-001) whose list is `kinds`, with `kindCount` and `firstKind`. Its other fields are `number`, `folder`, `result`
+  (`none` before the first listing, `running`, `succeeded`, `cancelled` or `failed`), `message`, `sdkVersion` (text or `null`) and `leftOutKindCount`. A kind has `kind` (its main short name),
+  `shortNames`, `language`, `name`, `description`, `labels`, `suggestedName` and `frameworks`, those of NEWPROJ-036 as `value` and `name`. A kind that was asked for by name
+  has `editions` too, as in NEWPROJ-082. The `group` is not told: it is the host's.
+- **NEWPROJ-093** (stage 1) — **`new-project.creations`** is a long state whose list is `creations`, the last 20, oldest first, with `creationCount` and `firstCreation`. A creation has `number`, `kind`, `language`,
+  `name`, `projectFolder`, `solution` (the path of the solution file, or `null` until it is known), `result` (`running`, `succeeded`, `cancelled` or `failed`), `message`
+  (what the status bar says), `leftOutSteps` (NEWPROJ-060, objects of `description` and `instructions`), and `keptFiles`, the first 100 files that were not taken away after a
+  failure (NEWPROJ-095), with their number in `keptFileCount`.
+- **NEWPROJ-094** (stage 1) — **The order.** (1) What NEWPROJ-090 checks. (2) What is on the disk: the project's folder must not be there or be empty, nobody's file may
+  stand where a folder has to go, and the solution's folder must hold no `.slnx` or `.sln` with the solution's name. (3) A host lists the kinds for the project's folder, which gives the kind that
+  `kind` and `language` mean; when there is none, the creation fails and names what is missing. (4) What is unsaved is asked about: for a new solution as RECENTSLN-009 says,
+  for the open one as FILEOP-094 says. Cancel ends the creation as cancelled. (5) A second host creates the project. (6) The projects are written into the solution file. (7) The new
+  solution is opened, or the open one takes the projects in (NEWPROJ-043). Until (7) the open solution and its documents stay as they are, also after "Don't Save", so
+  a creation that fails costs nobody anything. What was changed after the answer is asked about again before (7); Cancel leaves the new solution on the disk and unopened, and the message says so.
+  The paths in the request are absolute, without `.`, `..` or a prefix such as `\\?\`. The host checks the framework and the options; its reason becomes a sentence of ours.
+- **NEWPROJ-095** (stage 1) — **What is taken away** after a creation that did not get as far as a written solution file. Only what the first right plan names, and of that never
+  - what was there before: right before the request is sent Rustide notes what is in the project's folder and the solution's folder, and which of the folders above
+    exist. A plan that names something of it breaks the creation off;
+  - a file that was changed after the host had ended or had said `created`: its length, its time of change and its content count. Until then what stands at a planned place is the
+    creation's;
+  - a file that a document with unsaved changes shows;
+  - anything that is not a plain file, or that lies behind a link: links are not followed. When a folder on the way to the project's folder leads elsewhere than
+    before, nothing at all is taken away;
+  - a folder that was there before or in which something else is.
+
+  It begins only when the host has ended, so that nothing is written behind it: a host that does not end by itself in two seconds after its response, after its input was
+  closed or after a cancellation is ended by force. What stays is in `keptFiles`, and the message says how many files stayed. Once the solution
+  file has the projects, nothing is taken away any more: the creation has succeeded, and the message says what was not done after it.
+- **NEWPROJ-096** (stage 1) — **Cancelling.** `new-project.cancel` cancels the creation that goes on, and with `listing` as `true` the own listing instead; without one it fails. A question of the creation
+  closes. The host gets NEWPROJ-086 and two seconds. Then NEWPROJ-095 holds, and the result is `cancelled`, also when the host says `created` after all. Once the writing of the solution
+  file has begun it is too late, and the command says so. When the open solution is closed or replaced meanwhile, `file.add-new-project` is
+  cancelled in the same way (NEWPROJ-075).
+- **NEWPROJ-097** (stage 1) — **Kinds for agents.** Listing needs no permission: no code of a kind and no program runs for it, and `folder` has to be in the agent's folders, by name and
+  on the disk (NEWPROJ-071). The kinds that the user has installed are the user's own files, whose place no agent was given. So agents neither get
+  them listed nor can they create with them: for an agent `userSettingsFolder` is `null` in both requests, and such a kind is one that does not exist. No
+  permission opens them, because none is about this. Agents have a listing of their own: an agent reads the last one that an agent has begun and nothing of
+  a person's, and people read the last one of a person. A `folder` outside of the reading agent's folders is told as "a folder outside the folders AI agents may use".
+- **NEWPROJ-098** (stage 1) — **Creating for agents.** Both commands need Open Solutions: one closes a solution, and both have projects read. `new-project.cancel` needs nothing, as
+  cancelling a build does not, since everything is then as it was. `location` is checked as NEWPROJ-071 says, with the same sentence whatever is there: by name when the
+  command runs; by where it leads before the hosts are started, right before the request to create, before the solution file is written and before anything is opened. When the place no longer is in the
+  agent's folders, nothing more is written and nothing is taken away there. Open Solutions and MCP are looked at at the same moments and whenever they
+  change (MCPOPTIONS-041): before the solution file is written the creation stops, is cleaned up as NEWPROJ-095 says and has failed with the text of MCPOPTIONS-043; after that the project stays, a new
+  solution is not opened, and a project in the open one waits (NEWPROJ-069). What an agent has begun stays the agent's when a person answers, and a person's becomes the
+  agent's with an answer that goes on (NEWPROJ-072). The files of the project and the solution file count as written by the agent then (MCPOPTIONS-061).
+- **NEWPROJ-099** (stage 1) — **What an agent reads of a creation.** When the project's folder lies outside of its folders, whoever began it, `kind`, `language`, `projectFolder` and `solution` are `null`,
+  `leftOutSteps` and `keptFiles` are empty, `keptFileCount` is 0, and `name` is "a project outside the folders AI agents may use". The message and the status bar say "A project outside the folders AI agents
+  may use is being created...", "A project outside the folders AI agents may use was created.", "The project could not be created." or "The project was not
+  created.". Of a person's creation inside its folders an agent gets `kind` as `null` and no `leftOutSteps`, because the kind can be one of the user's (NEWPROJ-097).
+- **NEWPROJ-100** (stage 1) — **What the host says and an agent reads.** The `message` of `failed` can name any place of the computer. A person reads it after a sentence of ours; an agent reads in its
+  place "The .NET SDK could not do this. Only the user can read what it said, because it can name places outside the folders AI agents may use.". A
+  `globalJsonPath` and the `path` of a refusal are told to an agent only when they are in its folders; the version of the SDK, and the one asked for, always are. This holds
+  for the states and for the status bar.
+
 ## The language host protocol
 
 Listing the kinds of projects and creating a project is version 21 of the language host protocol (AGENTS.md rule 26). All of it is a decision of
@@ -355,7 +438,7 @@ the case; the other fields of the case stand beside it.
   | `type` | object | `{"kind": "choice", "choices": [...]}` with the values as objects of `value`, `displayName` and `description` (text or `null`), or `yesNo`, `text` or `number` without other fields |
   | `defaultValue` | text or `null` | its value when the request does not name it; `true` or `false` for `yesNo` |
   | `isRequired` | `true` or `false` | the kind demands a value in the request, also when there is a default |
-  | `usableWith` | object or `null` | `null`: always. Otherwise `optionNames`, a list of other options (`Framework` for the framework), and `valueCombinations`, a list of lists with one value for each of them: the option has an effect exactly while their values are one of the combinations |
+  | `usableWith` | object or `null` | `null`: always. Otherwise `optionNames`, a list of other options (`Framework` for the framework), and `valueCombinations`, a list of lists with one value for each of them: the option has an effect exactly while their values are one of the combinations. An option that can never have one has empty `valueCombinations` (decision, 2026-12-26); `optionNames` has at least one entry even then |
 
   The option called `Framework`, when it is a choice, is `frameworks` and not among the options. Left out are the option not to restore and those that the kind hides
   from the user of `dotnet new`. An option that can hold several values at once is offered as one that holds one. When the condition of an option
@@ -410,7 +493,8 @@ the case; the other fields of the case stand beside it.
 - **NEWPROJ-087** (stage 1) — **What the frontend does with what it cannot trust.** Every message about another request than the one it sent is left out, and so is
   everything after the response. The creation counts as broken off, and what the first plan names is taken away, when the host
   ends without a response; when a line is no message of this version; when a second plan comes; when `created` comes without a plan or names a project file,
-  a solution file or a file to open that was not planned; and when `refused` comes after a plan. **A plan that names a wrong place breaks the
+  a solution file or a file to open that was not planned; when `solutionPath` is `null` although a solution was asked for, is there although none was, or is not the
+  planned solution file; and when `refused` comes after a plan. **A plan that names a wrong place breaks the
   creation off too, and nothing that it names is taken away.** Right are only files inside the project's folder and one solution file, directly in
   the solution's folder and with the solution's name; and as folders the project's, those inside it, the solution's, and those above these two. A path that is not absolute or has a part `.` or `..` is
   wrong. So a host that lies can never make Rustide delete a file elsewhere.
@@ -420,7 +504,7 @@ the case; the other fields of the case stand beside it.
   |---|---|
   | kinds in a list | 1,000 |
   | editions of a kind; its short names; its labels | 32 of each |
-  | frameworks of an edition; its options | 100 of each |
+  | frameworks of an edition; its options; `optionNames` in `usableWith` | 100 of each |
   | choices of an option; combinations in `usableWith` | 256 of each |
   | a name: group, language, short name, name, label, suggested name, names and values of frameworks, options and choices, version, project and solution name | 256 characters |
   | a description, of a kind, an option, a choice or a step, and the instructions of a step | 2,048 characters |

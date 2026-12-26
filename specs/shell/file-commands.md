@@ -81,8 +81,11 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   row: the New Project glyph, "New Project..." and the shortcut "Ctrl+Shift+N" (capture, with a solution open and no
   document). It runs the same command as the glyph part (inferred). While the command is not implemented, the list
   still opens, and its row is drawn in the red (NOTDONE-001).
-- **FILECMD-012** — New Project is always enabled, with or without a solution or a document (capture with a solution
-  open; without one, inferred).
+- **FILECMD-012** — New Project is enabled with or without a solution or a document (capture with a solution
+  open; without one, inferred), except while a build runs, a program is debugged or a project is being added or
+  created (NEWPROJ-066, NEWPROJ-090).
+- **FILECMD-013** — As long as the dialog is missing, the command creates only with parameters (NEWPROJ-089). Without them it
+  still reports that it is not implemented, and its button and rows stay red (decision, 2026-12-26).
 
 ### Open File
 
