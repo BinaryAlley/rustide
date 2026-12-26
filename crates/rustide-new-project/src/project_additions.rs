@@ -146,15 +146,18 @@ impl ProjectAdditions {
         Ok(number)
     }
 
-    /// Records the `outcome` of `run` and says it in the status bar, unless the solution was closed, which nobody wants to read of any more.
+    /// Records the `outcome` of `run`. Why it failed is said in the status bar, unless the solution was closed, which nobody wants to read of any more. A
+    /// success was said there already.
     fn end(additions: &Entity<Self>, run: &AdditionRun, outcome: &Result<String, AdditionProblem>, app: &mut App) {
         SolutionBuilds::release(app, HOLDER);
         additions.update(app, |adding, context| {
             adding.log.finish(outcome);
             context.notify();
         });
-        if run.is_solution_open(app) {
-            run.wanted.tell(outcome.as_ref().map_or_else(ToString::to_string, Clone::clone), AdditionResult::of(outcome), app);
+        if let Err(problem) = outcome
+            && run.is_solution_open(app)
+        {
+            run.wanted.tell(problem.to_string(), AdditionResult::of(outcome), app);
         }
     }
 }
