@@ -26,6 +26,12 @@ Each requirement names its source: **observed** or **decision**.
 - **RECENTSLN-006** — While the list is empty the submenu has one disabled row "(None)" (decision).
 - **RECENTSLN-007** — The command `file.open-recent-solution` with `place` (1 is the top) opens one. It needs the same permission for agents as opening a
   solution does (ADR 0006). The list is in the state `shell.recentSolutions` (AGENTS.md rule 61).
+- **RECENTSLN-013** — **What an agent reads of the list** (decision, 2026-12-26). Where a person works is theirs to tell. Of a solution that lies
+  outside the folders an agent may use (MCPOPTIONS-059) the agent reads in `shell.recentSolutions` only that there is one at that place, with
+  `withheld` set, and in `shell.menus` "A solution outside the folders AI agents may use" in place of its name and path. The places keep their
+  numbers, so that `file.open-recent-solution` means the same for both; its result, the status bar and any question about it name such a solution
+  to an agent only once it is open. What lies in its folders it reads as a person does. The rule looks at the folders of each connection when the
+  state is read, and at where a path leads, not at how it is written.
 
 ### Closing the open solution
 
