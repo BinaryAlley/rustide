@@ -10,8 +10,8 @@ use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::{is_in_rustide_folder, normalize_lexically};
 
 use crate::{
-    FileKind, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, SolutionEntry, SolutionFile, SolutionNode, SolutionTree, name_order::NameOrder,
-    project_tree_builder::add_project_contents, solution_tree::SharedFiles,
+    ChangedFiles, FileKind, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectRevision, SolutionEntry, SolutionFile, SolutionNode, SolutionTree,
+    name_order::NameOrder, project_tree_builder::add_project_contents, solution_tree::SharedFiles,
 };
 
 /// An open solution and what is known so far about each of its projects.
@@ -131,6 +131,28 @@ impl SolutionSession {
         let Some(ProjectState::Loaded(project)) = self.project_states.get_mut(project_path) else { return false };
         let Some(changed) = project.with_references(added, removed) else { return false };
         *project = Arc::new(changed);
+        self.version = self.version.saturating_add(1);
+        true
+    }
+
+    /// Returns what `files`, which something else has made, changed or removed, change in the loaded projects, in the order of their paths (OUTSIDE-066). It
+    /// takes time that grows with the files, so it belongs on a background thread, with a clone of the session.
+    pub fn compare(&self, files: &ChangedFiles) -> Vec<ProjectRevision> {
+        let revision = |(path, state): (&Arc<Path>, &ProjectState)| match state {
+            ProjectState::Loaded(project) => ProjectRevision::of(path, project, files),
+            ProjectState::Loading | ProjectState::Failed { .. } => None,
+        };
+        let mut revisions: Vec<ProjectRevision> = self.project_states.iter().filter_map(revision).collect();
+        revisions.sort_unstable_by(|first, second| first.project_path().cmp(second.project_path()));
+        revisions
+    }
+
+    /// Takes over `revision`, so that the next tree shows it before the project has been evaluated again (FILEOP-012). Returns `false`, and changes nothing,
+    /// when the project is not the one any more that was compared: then the files have to be compared once more.
+    pub fn revise(&mut self, revision: &ProjectRevision) -> bool {
+        let Some(ProjectState::Loaded(project)) = self.project_states.get_mut(revision.project_path()) else { return false };
+        let Some(replacement) = revision.replacement_of(project) else { return false };
+        *project = replacement;
         self.version = self.version.saturating_add(1);
         true
     }

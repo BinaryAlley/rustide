@@ -60,6 +60,15 @@ impl PathPattern {
         )
     }
 
+    /// Returns the names that every file which the pattern matches begins with: those before the first one that is not the same for all.
+    pub(crate) fn leading_names(&self) -> Vec<String> {
+        let names = self.parts.iter().map_while(|part| match part {
+            PatternPart::Name(name) if !name.contains(['*', '?']) => Some(name.clone()),
+            PatternPart::Name(_) | PatternPart::AnyFolders => None,
+        });
+        names.collect()
+    }
+
     /// Returns a file name that the last part of the pattern takes, such as `_.cs` for `**/*.cs`.
     pub(crate) fn sample_name(&self) -> String {
         match self.parts.last() {

@@ -9,10 +9,10 @@ use std::{
 };
 
 use rustide_host_protocol::{EvaluatedProject, ProjectItem};
-use rustide_platform::{PathSet, is_same_path, normalize_lexically};
+use rustide_platform::{PathMap, PathSet, is_same_path, normalize_lexically};
 
 use crate::{
-    ProjectChange, ProjectModel, project_patterns::ProjectPatterns, project_tree_builder::project_files, solution_file::file_stem_text,
+    ChangedFiles, ProjectChange, ProjectModel, project_patterns::ProjectPatterns, project_tree_builder::project_files, solution_file::file_stem_text,
     solution_tree::SharedFiles,
 };
 
@@ -32,6 +32,9 @@ pub struct LoadedProject {
 }
 
 impl LoadedProject {
+    /// The type of the items that the language services compile.
+    pub const COMPILED_ITEM: &'static str = "Compile";
+
     /// Creates the project at `path` from its evaluation.
     pub(crate) const fn new(path: PathBuf, project: EvaluatedProject) -> Self {
         Self { path, project, files: OnceLock::new() }
@@ -54,16 +57,12 @@ impl LoadedProject {
             return None;
         }
         let patterns = ProjectPatterns::of(&self.path, &self.project);
-        // Most projects take none of the files, so this is collected for the first one that is taken.
-        let known = LazyCell::new(|| self.project.items.iter().map(|item| PathBuf::from(&item.path)).collect::<PathSet>());
-        let item = |path: &Path, item_type: &str| {
-            let new_item = || ProjectItem { item_type: item_type.to_owned(), path: path.to_string_lossy().into_owned(), link: None, dependent_upon: None };
-            (!known.contains(path)).then(new_item)
-        };
-        let new_files = files.iter().filter_map(|path| patterns.item_type_of(path).and_then(|item_type| item(path, item_type)));
-        let new_folders = folders.iter().filter(|path| patterns.take_files_in(path)).filter_map(|path| item(path, FOLDER_ITEM));
-        let mut new_items = new_files.chain(new_folders).peekable();
-        new_items.peek()?;
+        let taken_files = files.iter().filter_map(|path| patterns.item_type_of(path).map(|item_type| (path.as_path(), item_type)));
+        let taken_folders = folders.iter().filter(|path| patterns.take_files_in(path)).map(|path| (path.as_path(), FOLDER_ITEM));
+        let new_items = self.unknown_items(taken_files.chain(taken_folders));
+        if new_items.is_empty() {
+            return None;
+        }
         let mut project = self.project.clone();
         project.items.extend(new_items);
         Some(Self::new(self.path.clone(), project))
@@ -80,6 +79,46 @@ impl LoadedProject {
             }
         }
         (project.project_references != self.project.project_references).then(|| Self::new(self.path.clone(), project))
+    }
+
+    /// Returns the project as it is expected to be with those of `files` that are there and without those that are gone, as far as its patterns take them, and
+    /// the new files that it compiles; or `None` when nothing changes (OUTSIDE-066). An item of another type than the pattern gives the file is one that the
+    /// project names itself, so it stays.
+    pub(crate) fn following(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
+        if self.project.item_patterns.is_empty() {
+            return None;
+        }
+        let patterns = ProjectPatterns::of(&self.path, &self.project);
+        let mut gone = PathMap::default();
+        for (path, item_type) in patterns.take_from(files.gone()) {
+            gone.insert(path, item_type);
+        }
+        let is_gone = |item: &ProjectItem| gone.get(Path::new(&item.path)).is_some_and(|item_type| *item_type == item.item_type);
+        let new_items = self.unknown_items(patterns.take_from(files.present()).into_iter());
+        if new_items.is_empty() && (gone.is_empty() || !self.project.items.iter().any(is_gone)) {
+            return None;
+        }
+        let new_sources = new_items.iter().filter(|item| item.item_type == Self::COMPILED_ITEM).map(|item| PathBuf::from(&item.path)).collect();
+        let mut project = self.project.clone();
+        if !gone.is_empty() {
+            project.items.retain(|item| !is_gone(item));
+        }
+        project.items.extend(new_items);
+        Some((Self::new(self.path.clone(), project), new_sources))
+    }
+
+    /// Returns the items for those of `files`, each given with the type of its item, that the project does not have yet.
+    fn unknown_items<'files>(&self, files: impl Iterator<Item = (&'files Path, &'files str)>) -> Vec<ProjectItem> {
+        // Most projects take none of the files, so this is collected for the first one that is taken.
+        let known = LazyCell::new(|| self.project.items.iter().map(|item| PathBuf::from(&item.path)).collect::<PathSet>());
+        let new_files = files.filter(|(path, _)| !known.contains(path));
+        let new_item = |(path, item_type): (&Path, &str)| ProjectItem {
+            item_type: item_type.to_owned(),
+            path: path.to_string_lossy().into_owned(),
+            link: None,
+            dependent_upon: None,
+        };
+        new_files.map(new_item).collect()
     }
 }
 

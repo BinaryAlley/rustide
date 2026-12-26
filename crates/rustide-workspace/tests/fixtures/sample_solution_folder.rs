@@ -117,7 +117,17 @@ impl SampleSolutionFolder {
 
     /// Reports `project` as [`Self::evaluation`] finds it now.
     pub fn evaluate_project(&self, project: &str) {
-        self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(project), outcome: self.evaluation(project) });
+        self.report(project, self.evaluation(project));
+    }
+
+    /// Reports `outcome` for `project`, such as one that [`Self::evaluation`] found before the files changed.
+    pub fn report(&self, project: &str, outcome: ProjectEvaluationOutcome) {
+        self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(project), outcome });
+    }
+
+    /// Reports the end of the load.
+    pub fn finish(&self) {
+        self.send(SolutionLoadEvent::Finished);
     }
 
     /// Reports that `project` could not be evaluated.

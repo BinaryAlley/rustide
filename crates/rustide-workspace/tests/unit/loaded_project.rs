@@ -9,7 +9,7 @@ use std::{
 use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectItem, StartTarget};
 use rustide_platform::is_same_path;
 
-use crate::LoadedProject;
+use crate::{ChangedFiles, LoadedProject};
 
 /// Returns the project file of the project the tests load.
 fn project_path() -> PathBuf {
@@ -93,6 +93,82 @@ fn with_items_when_the_project_has_the_file_in_another_spelling_should_follow_th
     let count = with_both.map(|both| both.items.len());
     assert_eq!(count, Some(if is_same_path(&listed, &added) { 2 } else { 3 }));
     assert_eq!(with_the_same, None);
+}
+
+/// Covers OUTSIDE-066: what a pattern takes comes and goes with the disk; what the project names one by one stays, and so does what no pattern takes.
+#[test]
+fn following_when_files_came_and_went_should_change_only_what_the_patterns_take() {
+    // Arrange
+    let folder = project_path().parent().map_or_default(Path::to_path_buf);
+    let [kept, gone, listed, new, note, generated] =
+        ["Kept.cs", "Gone.cs", "Listed.cs", "New.cs", "note.txt", "obj/Generated.cs"].map(|name| folder.join(name));
+    let mut evaluation = evaluation_of(&[&kept, &gone, &listed]);
+    evaluation.items.iter_mut().skip(2).for_each(|item| "Content".clone_into(&mut item.item_type));
+    let pattern = |item_type: &str, include: &str| ItemPattern {
+        item_type: item_type.to_owned(),
+        includes: vec![include.to_owned()],
+        excludes: vec!["obj/**".to_owned()],
+    };
+    evaluation.item_patterns = vec![pattern("Compile", "**/*.cs"), pattern("None", "**/*.txt")];
+    let project = LoadedProject::new(project_path(), evaluation);
+    let files = ChangedFiles::new([kept.clone(), new.clone(), note.clone(), generated], [gone, listed.clone(), folder.join("Never.cs")]);
+
+    // Act
+    let followed = project.following(&files);
+
+    // Assert
+    let (after, new_sources) = followed.expect("the project changes");
+    let items: Vec<PathBuf> = after.items.iter().map(|item| PathBuf::from(&item.path)).collect();
+    assert_eq!(items, [kept, listed, new.clone(), note]);
+    assert_eq!(new_sources, [new], "only what is compiled concerns the language services");
+}
+
+/// Covers OUTSIDE-061 and OUTSIDE-066: nothing changes in a project that lists its files, and none is made anew when it has everything already.
+#[test]
+fn following_when_nothing_differs_or_there_are_no_patterns_should_return_nothing() {
+    // Arrange
+    let folder = project_path().parent().map_or_default(Path::to_path_buf);
+    let file = folder.join("Program.cs");
+    let listing = LoadedProject::new(project_path(), evaluation_of(&[&file]));
+    let mut evaluation = evaluation_of(&[&file]);
+    evaluation.item_patterns = vec![ItemPattern { item_type: "Compile".to_owned(), includes: vec!["**/*.cs".to_owned()], excludes: Vec::new() }];
+    let taking = LoadedProject::new(project_path(), evaluation);
+    let cases = [
+        ("a project that lists its files", &listing, ChangedFiles::new([folder.join("New.cs")], [file.clone()])),
+        ("a file that it has", &taking, ChangedFiles::new([file], [])),
+        ("a file that it never had", &taking, ChangedFiles::new([], [folder.join("Never.cs")])),
+        ("files of another folder", &taking, ChangedFiles::new([PathBuf::from("/solutions/App2/New.cs")], [PathBuf::from("/solutions/Program.cs")])),
+        ("no files", &taking, ChangedFiles::new([], [])),
+    ];
+
+    for (case, project, files) in cases {
+        // Act
+        let followed = project.following(&files);
+
+        // Assert
+        assert_eq!(followed, None, "case: {case}");
+    }
+}
+
+/// Covers OUTSIDE-066: patterns that reach out of the project's folder, that lie within one another and that name one file are followed too, each file once.
+#[test]
+fn following_when_patterns_overlap_or_leave_the_folder_should_take_each_file_once() {
+    // Arrange
+    let mut evaluation = evaluation_of(&[]);
+    let includes = ["**/*.cs", "Models/*.cs", "../Shared/*.cs", "../Version.cs"].map(str::to_owned).to_vec();
+    evaluation.item_patterns = vec![ItemPattern { item_type: "Compile".to_owned(), includes, excludes: Vec::new() }];
+    let project = LoadedProject::new(project_path(), evaluation);
+    let taken = ["App/Models/Order.cs", "Shared/Text.cs", "Version.cs"].map(|name| Path::new("/solutions").join(name));
+    let left_out = ["Shared/Deep/Text.cs", "Other.cs"].map(|name| Path::new("/solutions").join(name));
+    let files = ChangedFiles::new(taken.iter().chain(&left_out).cloned(), []);
+
+    // Act
+    let followed = project.following(&files);
+
+    // Assert
+    let (_, mut new_sources) = followed.expect("the project changes");
+    new_sources.sort();
+    assert_eq!(new_sources, taken);
 }
 
 /// Covers STARTBAR-014: a project that builds a program, a web project and a test project can be started, a library cannot.

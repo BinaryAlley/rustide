@@ -206,6 +206,13 @@ impl FakeHostProcess {
         Some(changes.map(|changed| changed.paths.clone()).collect())
     }
 
+    /// Returns the paths of the projects that the client has asked to be evaluated, as far as the messages were received, oldest first.
+    pub fn asked_evaluations(&self) -> Vec<String> {
+        let requests =
+            self.received.iter().filter_map(|message| if let MessageToHost::EvaluateProjectsRequest(request) = message { Some(request) } else { None });
+        requests.flat_map(|request| request.project_paths.clone()).collect()
+    }
+
     /// Returns every message received so far, oldest first.
     pub fn received(&self) -> &[MessageToHost] {
         &self.received

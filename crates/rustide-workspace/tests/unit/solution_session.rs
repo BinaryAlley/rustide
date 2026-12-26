@@ -9,8 +9,8 @@ use std::{
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
 
 use crate::{
-    LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode, SolutionSession, SolutionTree, fixtures::project_of,
-    solution_file::resolve_path,
+    ChangedFiles, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode, SolutionSession, SolutionTree,
+    fixtures::project_of, solution_file::resolve_path,
 };
 
 /// Returns the texts of `node_id`'s children.
@@ -532,6 +532,49 @@ fn add_items_when_no_loaded_project_takes_them_should_change_nothing() {
         assert_eq!(changed, Vec::<PathBuf>::new(), "case: {case}");
         assert_eq!(session, before, "case: {case}");
     }
+}
+
+/// Covers OUTSIDE-066: only the projects that hold the files are revised, and the tree shows it before anything was evaluated.
+#[test]
+fn revise_when_a_file_was_added_should_change_that_project_alone() {
+    // Arrange
+    let mut session = loaded_session();
+    let before = session.build_tree();
+    let app = project_at(&session, &app_path()).expect("the app is loaded");
+    let order = library_path().with_file_name("Order.cs");
+    let revisions = session.compare(&ChangedFiles::new([order.clone()], []));
+
+    // Act
+    let are_taken: Vec<bool> = revisions.iter().map(|revision| session.revise(revision)).collect();
+
+    // Assert
+    let after = session.build_tree();
+    let [revision] = revisions.as_slice() else { panic!("one project changes: {revisions:?}") };
+    assert_eq!((revision.project_path(), revision.new_sources()), (library_path().as_path(), [order].as_slice()));
+    assert_eq!(are_taken, [true]);
+    assert!(after.version() > before.version());
+    assert_eq!(texts_under(&after, &library_path(), ""), ["Dependencies", "Models", "Order.cs"]);
+    assert!(project_at(&session, &app_path()).is_some_and(|now| Arc::ptr_eq(&app, &now)), "no other project is touched");
+}
+
+/// Covers OUTSIDE-066 and AGENTS.md rule 25: a comparison with a project that was read again meanwhile, or that is gone, says nothing about it any more.
+#[test]
+fn revise_when_the_project_was_read_again_meanwhile_should_change_nothing() {
+    // Arrange
+    let mut session = loaded_session();
+    let revisions = session.compare(&ChangedFiles::new([library_path().with_file_name("Order.cs")], []));
+    let revision = revisions.first().expect("the library changes");
+    let mut without_projects = SolutionSession::new(sample_solution());
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[])) });
+    let before = session.clone();
+
+    // Act
+    let is_taken = session.revise(revision);
+
+    // Assert
+    assert!(!is_taken);
+    assert_eq!(session, before);
+    assert!(!without_projects.revise(revision), "the project is loading");
 }
 
 /// Covers SOLSTATE-002: the folder in which Rustide remembers things does not show, whether the solution file names something in it or a project beside it
