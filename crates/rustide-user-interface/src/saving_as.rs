@@ -196,12 +196,16 @@ pub(crate) fn document_of(view: EntityId, documents: &DocumentWell) -> Option<&D
 }
 
 /// Makes `document`, whose text after its first `written_count` edits is in the file at `path` now, the one of that file by calling `take`, and lets everything
-/// that goes by the path of a document follow it.
+/// that goes by the path of a document follow it. Before that the file joins the projects whose patterns take it, since it is on the disk whatever becomes of
+/// the document.
 ///
 /// # Errors
 ///
 /// Returns why the document stays that of its old file: it was closed, or somebody opened the new file, while it was written.
 fn move_document(document: &DocumentEntry, path: &Path, take: Box<dyn FnOnce(&mut App)>, written_count: usize, app: &mut App) -> Result<(), String> {
+    if let Some(solution) = SolutionService::main(app) {
+        solution.update(app, |service, context| service.add_items(&[path.to_path_buf()], &[], context));
+    }
     check_is_free(document, path, app)?;
     let well = main_document_well(app).ok_or("no documents can be open")?;
     let old = document.path();

@@ -295,7 +295,11 @@ Everything here is decision, 2026-12-25, where nothing else is said.
   - a copy of unsaved changes (RECOVER-001) is that of the new file;
   - places in lists that are in the old file, such as the results of a search, are where they are in the text on the disk.
 
-  The new file is not added to a project by hand. A project whose files are found by a pattern finds it by itself.
+  The new file is not added to a project by hand. A project whose files are found by a pattern finds it by itself: the tree
+  shows it at once, as a file made in the Solution Explorer (FILEOP-012), and the language services know it as a part of its
+  project before the document is that of the new file (FILEOP-192) (decision, 2026-12-26). What is selected in the tree
+  stays selected. This also holds for a new document that gets its file (FILECMD-051), and when the file was written but
+  the document could not become its own, since the file is there then.
 - **FILECMD-050** — **What cannot be done** changes nothing, neither the document nor a file, and the status bar names the file
   and the reason: a file that is write-protected, a folder that is not there or may not be written to, and **a file that is open
   in another tab**, since two documents would be about one file then. The document stays that of its old file, with its changes.

@@ -8,12 +8,17 @@ use std::{
 };
 
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_host_protocol::MessageToHost;
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_user_interface::{
-    AgentFolders, BreakpointService, CommandDispatcher, DELETE_FILES, Evaluations, FolderPlace, SavePurpose, fail_path_dialogs, fixtures::switch_mcp,
+    AgentFolders, BreakpointService, CommandDispatcher, DELETE_FILES, Evaluations, FolderPlace, LanguageHost, SavePurpose, fail_path_dialogs,
+    fixtures::{expect_other_threads, switch_mcp},
     save_changed_documents,
 };
-use rustide_workspace::{EvaluationWork, SourcePosition};
+use rustide_workspace::{
+    EvaluationWork, SourcePosition,
+    fixtures::{FakeLanguageHost, one_project_load},
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -409,6 +414,59 @@ fn save_changed_documents_when_a_document_has_no_file_should_leave_it_alone() {
     // Assert
     assert_eq!((saved, shell.context.did_prompt_for_new_path()), (Ok(()), false));
     assert_eq!((shell.changes_and_saves(&path), shell.changes_and_saves(&identifier)), (Some((false, 1)), Some((true, 0))));
+}
+
+/// Covers FILECMD-049, FILECMD-051 and MCPOPTIONS-065: a file that comes into the folder of a project is in the tree at once, and the language services hear
+/// of a source file, whoever saves and whether the document had a file before. The project is read again, unless an agent wrote what it is built from.
+#[test]
+fn save_as_when_the_new_file_is_in_the_folder_of_a_project_should_bring_it_into_the_project() {
+    for (case, name, is_source, is_read_again) in [
+        ("another file", "made.cs", true, true),
+        ("a new document", "made.cs", true, true),
+        ("an agent", "made.cs", true, true),
+        ("an agent", "Directory.Build.props", false, false),
+    ] {
+        // Arrange
+        let (shell, folder, _path) = shell_with_a_document().expect("the shell can be set up");
+        let fake_host = FakeLanguageHost::default();
+        expect_other_threads(&shell.context);
+        let client = fake_host.client();
+        let mut host = fake_host.start_with_workspace(&client).expect("the host starts");
+        shell.context.update(|app| LanguageHost::set(app, client.clone()));
+        let load = one_project_load(folder.path(), &["a.cs"]);
+        shell.context.update(|app| shell.solution.update(app, |service, context| service.open_load(load, context)));
+        shell.context.run_until_parked();
+        let chosen = folder.path().join(name);
+
+        // Act
+        match case {
+            "an agent" => {
+                run_as_agent(&shell, folder.path(), &[], SAVE_AS, Some(&chosen));
+            }
+            "a new document" => {
+                shell.open_new("New 1.txt");
+                shell.run("file.save", &[]);
+                answer_dialog(&shell, Some(&chosen));
+            }
+            _ => {
+                shell.run(SAVE_AS, &[]);
+                answer_dialog(&shell, Some(&chosen));
+            }
+        }
+
+        // Assert
+        let tree = shell.context.read(|app| shell.solution.read(app).tree()).expect("the solution is open");
+        assert!(shell.tabs().0.contains(&chosen), "case: {case}, {name}, {}", shell.status());
+        assert!(tree.project_of(&chosen).is_some(), "case: {case}, {name}");
+        shell.close_solution();
+        host.receive_until(|message| matches!(message, MessageToHost::WorkspaceClosedNotification(_))).expect("closing the solution closes the workspace");
+        let messages = host.received().iter();
+        let told =
+            messages.filter_map(|message| if let MessageToHost::SourceFilesAddedNotification(added) = message { Some(added.paths.clone()) } else { None });
+        let [source, project] = [chosen, folder.path().join("Shop.csproj")].map(|path| path.to_string_lossy().into_owned());
+        assert_eq!(told.flatten().collect::<Vec<_>>(), if is_source { vec![source] } else { Vec::new() }, "case: {case}, {name}");
+        assert_eq!(host.asked_evaluations(), if is_read_again { vec![project] } else { Vec::new() }, "case: {case}, {name}");
+    }
 }
 
 /// Covers FILECMD-052: an agent saves to a path in its folders, writes over a file only with the permission for that, and never gets the dialog.
