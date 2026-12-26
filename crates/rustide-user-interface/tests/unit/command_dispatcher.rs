@@ -2,7 +2,9 @@
 
 use std::{
     cell::{Cell, RefCell},
+    env,
     fmt::{self, Write as _},
+    path::Path,
     rc::Rc,
     sync::Arc,
 };
@@ -1128,4 +1130,45 @@ fn reason_for_when_a_command_fails_should_tell_only_the_person() {
         as_agent(app, &|agent_app| StatusMessage::text_for_reader(agent_app).to_string())
     });
     assert_eq!(read_openly, REASON);
+}
+
+/// Covers REFS-056 and FILEOP-217: when the reason of a command that failed names a file, a person reads it, also from a command that runs the one that
+/// fails. An agent reads it in the status bar only when it may use the file, and otherwise the sentence without names.
+#[test]
+fn reason_naming_files_when_a_command_fails_should_tell_the_name_to_whoever_may_use_the_file() {
+    const REASON: &str = "Quagga.cs is there already.";
+    for is_outside in [true, false] {
+        // Arrange
+        let context = TestAppContext::single();
+        let (inner, outer) = (CommandId::new("test.inner"), CommandId::new("test.outer"));
+        let files = if is_outside { vec![env::temp_dir().join("Quagga.cs")] } else { Vec::new() };
+        let fail: CommandHandler = Rc::new(move |_, app| {
+            // What was said before of another reason does not count.
+            CommandDispatcher::reason_about_frame(app, REASON.to_owned(), Some(Path::new("Other.cs")));
+            Err(CommandDispatcher::reason_naming_files(app, REASON.to_owned(), files.clone(), "It was not added."))
+        });
+        let pass_on: CommandHandler = Rc::new(move |_, app| {
+            CommandDispatcher::run(inner, &CommandArguments::default(), app);
+            Err(REASON.to_owned())
+        });
+        context.update(|app| {
+            for (id, handler) in [(inner, fail), (outer, pass_on)] {
+                CommandDispatcher::register(app, Command::new(id, "Test"), Some(handler)).expect("the id is new");
+            }
+        });
+
+        for id in [inner, outer] {
+            // Act
+            let (outcome, shown, told) = context.update(|app| {
+                let outcome = CommandDispatcher::run(id, &CommandArguments::default(), app);
+                let told = CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StatusMessage::text_for_reader(agent_app));
+                (outcome, StatusMessage::text(app), told)
+            });
+
+            // Assert
+            assert_eq!(outcome, CommandOutcome::Failed { message: REASON.to_owned() }, "outside: {is_outside}, {id}");
+            assert_eq!(shown, REASON, "outside: {is_outside}, {id}");
+            assert_eq!(told, if is_outside { "It was not added." } else { REASON }, "outside: {is_outside}, {id}");
+        }
+    }
 }

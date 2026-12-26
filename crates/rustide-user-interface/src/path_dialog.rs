@@ -89,7 +89,7 @@ fn give_to(take: impl FnOnce(PathBuf, &mut App) -> Result<(), String> + 'static)
     move |answer, app| {
         let taken = answer.and_then(|chosen| chosen.map_or(Ok(()), |path| take(path, app)));
         if let Err(message) = taken {
-            StatusMessage::set(app, message);
+            CommandDispatcher::tell_reason(app, message);
         }
     }
 }

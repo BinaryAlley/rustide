@@ -1,10 +1,10 @@
 //! Integration tests for the save commands: what Save Selected Items and Save All save, when each is enabled, and what
 //! happens to a file that cannot be written (specs/shell/file-commands.md).
 
-use std::path::Path;
+use std::{env, path::Path};
 
-use rustide_commands::CommandOutcome;
-use rustide_user_interface::{SavePurpose, SelectedItems, save_changed_documents, save_document};
+use rustide_commands::{CommandOrigin, CommandOutcome};
+use rustide_user_interface::{CommandDispatcher, SavePurpose, SelectedItems, StatusMessage, save_changed_documents, save_document};
 use serde_json::json;
 
 use crate::{
@@ -384,4 +384,30 @@ fn save_document_when_a_document_is_named_should_save_that_one_alone() {
     assert_eq!(shell.changes_and_saves(&named), Some((false, 1)), "the second time there was nothing to write (FILECMD-024)");
     assert_eq!(shell.changes_and_saves(&active), Some((true, 0)), "the active document is another one");
     assert!(missing.is_err_and(|message| message.contains("missing.txt")));
+}
+
+/// Covers FILECMD-053: a person opens a file outside of the agent's folders that no editor can show, with the command or with the dialog. The status bar names
+/// it to the person, and an agent reads that a file could not be opened.
+#[test]
+fn open_file_when_a_person_cannot_open_a_file_outside_should_not_name_it_to_an_agent() {
+    for is_chosen in [false, true] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let path = env::temp_dir().join("Zanzibar.unknown");
+
+        // Act
+        if is_chosen {
+            shell.run("file.open-file", &[]);
+            shell.context.simulate_path_prompt_response(|_| Some(vec![path]));
+            shell.context.run_until_parked();
+        } else {
+            shell.run("file.open-file", &[("path", &path.to_string_lossy())]);
+        }
+
+        // Assert
+        let told =
+            shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StatusMessage::text_for_reader(agent_app)));
+        assert!(shell.status().contains("Zanzibar"), "chosen in the dialog: {is_chosen}, {}", shell.status());
+        assert_eq!(told, "The file could not be opened.", "chosen in the dialog: {is_chosen}");
+    }
 }

@@ -59,6 +59,12 @@ pub const DISMISS_TAB_OVERFLOW_HINT: CommandId = CommandId::new("window.dismiss-
 /// The status bar message once documents are saved.
 pub(crate) const SAVED_MESSAGE: &str = "Item(s) Saved";
 
+/// What an agent reads in the status bar when a person could not open a file that the agent may not use (FILECMD-053).
+const NOT_OPENED: &str = "The file could not be opened.";
+
+/// What an agent reads there when nobody could find out where the path of such a file leads (FILECMD-053).
+const NOT_FOUND: &str = "The file could not be found.";
+
 /// What the save commands tell an agent about where it reads how a save went (FILECMD-045).
 pub const SAVE_RESULT_NOTE: &str = "\"Started\" means that the files are still being saved, and \"completed\" that nothing had to be saved. How the save went is read as state: shell.documents tells which documents still have unsaved changes, shell.status-bar has the message that all is saved or what could not be, and shell.question has the question that is asked before a file is written over that another program has changed.";
 
@@ -308,16 +314,21 @@ pub(crate) fn with_plain_path(
 
 /// Runs `action` with `path` written plainly, once a background thread has looked at the disk for it.
 fn ask_the_disk(path: PathBuf, app: &mut App, action: impl FnOnce(&Path, &mut App) -> Result<(), String> + 'static) {
-    let looking = app.background_executor().spawn(async move {
-        plain_path_on_disk(&path).ok_or_else(|| format!("{} leads nowhere: its links lead to each other, or cannot be read", path.display()))
-    });
+    let asked = path.clone();
+    let looking = app.background_executor().spawn(async move { plain_path_on_disk(&asked) });
     let origin = CommandDispatcher::origin(app);
     app.spawn(async move |task_app| {
         let found = looking.await;
         task_app.update(|action_app| {
-            let outcome = found.and_then(|plain| CommandDispatcher::run_for(action_app, origin, |origin_app| action(&plain, origin_app)));
+            let outcome = match found {
+                Some(plain) => CommandDispatcher::run_for(action_app, origin, |origin_app| action(&plain, origin_app)),
+                None => {
+                    let reason = format!("{} leads nowhere: its links lead to each other, or cannot be read", path.display());
+                    Err(CommandDispatcher::reason_naming_files(action_app, reason, vec![path], NOT_FOUND))
+                }
+            };
             if let Err(message) = outcome {
-                StatusMessage::set(action_app, message);
+                CommandDispatcher::tell_reason(action_app, message);
             }
         });
     })
@@ -336,7 +347,10 @@ pub(crate) fn open_or_activate(documents: &Entity<DocumentWell>, path: PathBuf, 
         return documents.update(app, |well, context| well.activate_with_focus(&path, focus, context)).map_err(|error| error.to_string());
     }
     FileAccess::now(app).check(&path, None)?;
-    let factory = editor_for(app, &path).ok_or_else(|| DocumentError::NoEditor { path: path.display().to_string() }.to_string())?;
+    let Some(factory) = editor_for(app, &path) else {
+        let reason = DocumentError::NoEditor { path: path.display().to_string() }.to_string();
+        return Err(CommandDispatcher::reason_naming_files(app, reason, vec![path], NOT_OPENED));
+    };
     if is_open_and_refused == Some(true) {
         // What is open shows only why an agent may not read the file.
         documents.update(app, |well, context| well.close(&path, context)).map_err(|error| error.to_string())?;
