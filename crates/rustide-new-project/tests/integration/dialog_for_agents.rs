@@ -26,10 +26,6 @@ const FOR_AGENTS: [&str; 2] = [CANCEL, LIST_KINDS];
 /// The states in which something of the dialog could show, beside its own.
 const OTHER_STATES: [&str; 4] = [CREATIONS, KINDS, "shell.status-bar", "shell.question"];
 
-/// The states with the solutions that were opened last, which name the solution of a creation because it was opened, not because the dialog remembers its place
-/// (RECENTSLN-007).
-const OPENED_LAST: [&str; 2] = ["shell.menus", "shell.recentSolutions"];
-
 /// Where the person is in the dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Moment {
@@ -243,7 +239,6 @@ fn dialog_when_it_remembers_kinds_and_places_should_not_tell_an_agent() {
     dialog.go_to_place().expect("the second page opens");
     let locations = dialog.field("/place/locations");
     told.extend(told_secrets(&dialog, "the places"));
-    told.retain(|line| !OPENED_LAST.iter().any(|state| line.contains(&format!(": {state}: "))));
 
     // Assert
     assert_eq!(ended["result"], succeeded(), "{ended}");
