@@ -159,8 +159,8 @@ fn open_solution_when_a_build_without_a_restore_comes_first_should_restore_after
     assert!(restoring.take_restore().is_ok(), "nothing was restored after the build");
 }
 
-/// Covers RESTORE-045: a feature that added a project asks with one call. An agent without Run Programs is told what it lacks, and the call says why it cannot
-/// be done while a restore runs.
+/// Covers RESTORE-045: a feature that added a project asks with one call. An agent without Run Programs is told what it lacks, and a call while a restore runs is
+/// remembered.
 #[test]
 fn restore_packages_when_a_feature_asks_should_restore_or_say_why_not() {
     // Arrange
@@ -180,7 +180,7 @@ fn restore_packages_when_a_feature_asks_should_restore_or_say_why_not() {
     assert!(is_refused(&CommandOutcome::Failed { message: refusal.clone() }), "{refusal}");
     assert!(has_waited, "something was started for the agent");
     assert_eq!(for_person, Ok(()));
-    assert!(during_restore.is_err_and(|reason| reason.contains("already")), "a second one was started");
+    assert_eq!(during_restore, Ok(()), "it was refused although it is remembered");
     assert_eq!(restoring.shell.status_bar(), RESTORING);
     assert!(restoring.take_restore().is_ok(), "nothing was restored");
 }

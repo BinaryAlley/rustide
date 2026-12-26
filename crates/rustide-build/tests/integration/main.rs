@@ -66,6 +66,7 @@ mod restoring_after_changes;
 mod restoring_and_refusals;
 mod restoring_for_agents;
 mod restoring_for_others;
+mod restoring_later;
 mod restoring_shell;
 mod showing_next_statement;
 mod stand_in_windows;
