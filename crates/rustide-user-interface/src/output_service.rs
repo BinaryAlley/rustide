@@ -4,13 +4,12 @@ use std::{collections::BTreeMap, fmt, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, Task};
 use rustide_commands::{AgentPermission, Guarded};
-use rustide_text::LineEnding;
 use rustide_workspace::{FilePlace, OutputLimits, OutputLine, OutputLineKind, OutputSnapshot, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentEditsEvent, OutputPlace, OutputReading, OutputViewport, StatePart, StateReader, StateRegistry,
-    drop_in_background, error_list_service::severity_name,
+    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentEditsEvent, OutputReading, OutputViewport, StatePart, StateReader, StateRegistry,
+    drop_in_background, error_list_service::severity_name, text_between,
 };
 
 /// How long changes of an output are collected before the next time they are taken over: about a frame (OUTPUT-041).
@@ -434,21 +433,6 @@ impl fmt::Debug for OutputService {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("OutputService").field("outputs", &self.outputs).field("chosen", &self.chosen).finish_non_exhaustive()
     }
-}
-
-/// Returns the text of `snapshot` from `start` to `end`, with the line breaks of the platform.
-fn text_between(snapshot: &OutputSnapshot, start: OutputPlace, end: OutputPlace) -> String {
-    let mut text = String::new();
-    for index in start.line..=end.line {
-        let line = snapshot.line(index).map_or("", |found| found.text);
-        let from = if index == start.line { start.offset } else { 0 };
-        let to = if index == end.line { end.offset } else { line.len() };
-        if index > start.line {
-            text.push_str(LineEnding::of_system().as_str());
-        }
-        text.push_str(line.get(from..to).unwrap_or_default());
-    }
-    text
 }
 
 /// Returns what automation shows of `line`.
