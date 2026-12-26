@@ -286,16 +286,26 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-060** (CMP-2) — **Equal texts** show without colors. The counts read "No changes", and the arrows are
   disabled (decision).
 - **COMPARE-061** (CMP-2) — **Equal but for something not shown** (decision). A line under the upper one says so, for
-  example "The texts are the same. Only the line endings differ: CRLF and LF.", or that only the encoding, the byte
-  order mark or white space at the start or end of lines differs: "The texts are the same. Only white space at the start
-  or end of 2 lines differs." For white space a link "Show Them" switches the option off.
+  example "The texts are the same. Only the line endings differ: CRLF and LF.", "Only the encoding differs: UTF-8 and
+  UTF-16 LE.", "Only the byte order mark differs: the left text has one." or "Only white space at the start or end of 2
+  lines differs." Several of them stand in one sentence. The left text is named first. Only for UTF-8 is the byte order
+  mark told by itself, because every text in UTF-16 has one. For white space a link "Show Them" switches the option off.
 - **COMPARE-062** (CMP-2) — **No text, or too large** (GITLINK-014; decision). In place of a text its side shows size,
   date if known, and the reason. The upper line says "The versions differ." or "The versions are the same." Pictures are
-  not compared as pictures.
+  not compared as pictures. In detail (decisions):
+  - A version at the left of more than 16 MiB is too large. The file at the right has no limit, because it is the open
+    document.
+  - Whether the versions are the same is found in the background, for a committed version by the ids that Git has for both
+    contents, and for two files byte by byte. It is asked again when the file at the right changes on the disk and is read
+    again. Until it is known the upper line says "Comparing...", and "Not compared" when it cannot be found out. A text
+    with unsaved changes differs, and so does a version without a text from one that does not exist.
+  - The other side stays readable, and in Inline Mode both sides show beside each other. Nothing is colored, and there are
+    no differences to go to.
 - **COMPARE-063** (CMP-2) — **A file that vanishes** (decision). When the right file is deleted while compared, its open
   document stays as any other does (changes-outside.md). When a text cannot be read at all, its side says which and why,
-  with a link "Try Again" (`comparison.read-again`); the other side stays readable, and the upper line says "Not compared"
-  in place of the counts.
+  with a link "Try Again" (`comparison.read-again`); the other side stays readable, also in Inline Mode, and the upper line
+  says "Not compared" in place of the counts. "Try Again" reads each side that could not be read, in the background, and
+  leaves the other as it is.
 - **COMPARE-064** (CMP-2) — **New and deleted files** (GITLINK-011): the missing side is empty and named "(Does not
   exist)". All lines of the other are added or removed. In Side-By-Side Mode both sides show (decision). At the right,
   a file that does not exist cannot be edited.
@@ -309,7 +319,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   right one and can be edited; the chosen one is the left one and cannot (documented). The same file chosen twice is
   refused with a message (decision). The left text is read when the comparison opens, and again when the same two files are
   compared once more. Agents read the title without the name of the left file, which can be
-  closed to them; `comparison.active` tells it (COMPARE-105).
+  closed to them; `comparison.active` tells it (COMPARE-105). The left file is shown as an earlier version is: when it is
+  no text, has more than 16 MiB or cannot be read, COMPARE-062 and COMPARE-063 hold. One that is not there when it is
+  chosen is refused with a message (decision).
 
 ### Reviewing
 
@@ -438,7 +450,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   `synchronizesViews`, and `isSummary` with COMPARE-055); `isComputing`; the message of COMPARE-061 to
   COMPARE-063; the current difference, the side with the keyboard, and each side's caret and selection. Of one
   difference at most 1,000 lines of each text are given, and no more once these have 1 MiB; it then says `isCutOff`
-  beside the full number of lines (decision). What is not known is null: the encoding of an earlier version, and
+  beside the full number of lines (decision). A side whose text cannot be shown (COMPARE-062) has `withoutText` with the
+  `reason`, `size` in bytes and `date` in seconds since 1970, null when not known; it is null for a side with a text.
+  `message` is then what the upper line says. What is not known is null: the encoding of a version without a text, and
   `differenceCount` before the texts were compared.
 - **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073: its list `files` with
   path, old path and letter; both ends with name, commit, author, date and message; and the chosen file.
