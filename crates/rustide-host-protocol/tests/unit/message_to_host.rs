@@ -37,7 +37,7 @@ fn deserialize_when_given_serialized_message_should_return_the_same_message() {
     // Arrange
     let message = MessageToHost::EvaluateProjectsRequest(EvaluateProjectsRequest {
         request_id: RequestId::new(1),
-        solution_folder: "C:/".to_owned(),
+        solution_path: "C:/S.sln".to_owned(),
         project_paths: vec!["a.csproj".to_owned()],
         configuration: None,
         platform: None,

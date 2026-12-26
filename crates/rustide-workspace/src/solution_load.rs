@@ -129,7 +129,7 @@ fn evaluate_projects(
         clearance.still_holds()?;
         let request = EvaluateProjectsRequest {
             request_id: RequestId::new(1),
-            solution_folder,
+            solution_path: solution_folder,
             project_paths: project_paths.iter().map(|path| path.to_string_lossy().into_owned()).collect(),
             configuration: None,
             platform: None,

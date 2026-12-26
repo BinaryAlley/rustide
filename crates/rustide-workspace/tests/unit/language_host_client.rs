@@ -1323,7 +1323,7 @@ fn evaluate_project_when_the_host_answers_should_resolve_with_what_it_found() {
     let evaluated = ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[&env::temp_dir().join("Order.cs")])) };
 
     // Act
-    let pending = client.evaluate_project(&env::temp_dir(), &project, persons_clearance());
+    let pending = client.evaluate_project(&env::temp_dir().join("Sample.slnx"), &project, persons_clearance());
 
     // Assert
     let mut host = fake_host.next_start().expect("the first message starts a host");
@@ -1342,8 +1342,8 @@ fn evaluate_project_when_the_host_fails_or_stops_should_return_an_error() {
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let project = env::temp_dir().join("Sample.csproj");
-    let failed = client.evaluate_project(&env::temp_dir(), &project, persons_clearance());
-    let stopped = client.evaluate_project(&env::temp_dir(), &project, persons_clearance());
+    let failed = client.evaluate_project(&env::temp_dir().join("Sample.slnx"), &project, persons_clearance());
+    let stopped = client.evaluate_project(&env::temp_dir().join("Sample.slnx"), &project, persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
     let request_id = evaluation_request_for(host.receive(), &project).expect("the request names the project alone");
@@ -1366,7 +1366,7 @@ fn evaluate_project_when_the_pending_result_is_dropped_should_cancel_it_at_the_h
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
     let project = env::temp_dir().join("Sample.csproj");
-    let pending = client.evaluate_project(&env::temp_dir(), &project, persons_clearance());
+    let pending = client.evaluate_project(&env::temp_dir().join("Sample.slnx"), &project, persons_clearance());
     let mut host = fake_host.next_start().expect("the first message starts a host");
     host.send_ready().expect("the client reads the host's messages");
     let request_id = evaluation_request_for(host.receive(), &project).expect("the request names the project alone");
@@ -1424,7 +1424,7 @@ fn evaluate_project_when_the_clearance_holds_no_longer_should_fail_without_telli
     let (_gate, clearance) = outdated_clearance(EvaluationWork::Project(project.clone()));
 
     // Act
-    let pending = client.evaluate_project(&env::temp_dir(), &project, clearance);
+    let pending = client.evaluate_project(&env::temp_dir().join("Sample.slnx"), &project, clearance);
 
     // Assert
     let _host = fake_host.next_start().expect("the first message starts a host");

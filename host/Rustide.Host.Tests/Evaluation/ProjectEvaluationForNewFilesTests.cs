@@ -140,7 +140,7 @@ public sealed class ProjectEvaluationForNewFilesTests : IDisposable
     private async Task<EvaluatedProject> EvaluateAsync(string projectPath)
     {
         HostSession session = new(TextReader.Null, _output.Writer, TextWriter.Null);
-        await session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionFolder, [projectPath]), CancellationToken.None);
+        await session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionPath, [projectPath]), CancellationToken.None);
         return Assert.IsType<ProjectEvaluationOutcome.Evaluated>(Assert.Single(_output.ProjectNotifications).Outcome).Project;
     }
 }

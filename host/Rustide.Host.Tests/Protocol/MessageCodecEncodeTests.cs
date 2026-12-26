@@ -44,15 +44,15 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":1}}""" + "\n", line);
     }
 
-    /// <summary>Covers IMMEDIATE-030: the host announces protocol version 23, in which a completion request can have an input.</summary>
+    /// <summary>Covers BUILDCONFIG-025: the host announces protocol version 24, in which the request to evaluate projects has the path of the solution.</summary>
     [Fact]
-    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion23()
+    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion24()
     {
         // Act
         string line = Encode(new HostReadyNotification(ProtocolVersion.Current));
 
         // Assert
-        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":23}}""" + "\n", line);
+        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":24}}""" + "\n", line);
     }
 
     [Fact]

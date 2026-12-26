@@ -260,6 +260,6 @@ public sealed class ProjectEvaluationTests : IDisposable
     private Task AnswerAsync(string[] projectPaths, CancellationToken cancellationToken, string? configuration = null, string? platform = null)
     {
         HostSession session = new(TextReader.Null, _output.Writer, TextWriter.Null);
-        return session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionFolder, projectPaths, configuration, platform), cancellationToken);
+        return session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionPath, projectPaths, configuration, platform), cancellationToken);
     }
 }

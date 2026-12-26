@@ -36,7 +36,7 @@ fn decode_message_from_host_when_line_ends_with_line_feeds_should_ignore_them() 
 #[test]
 fn decode_message_from_host_when_line_is_not_a_message_should_return_invalid_message() {
     // Arrange
-    let cases = ["", "not json", "{}", r#"{"type":"evaluateProjectsRequest","body":{"requestId":1,"solutionFolder":"a","projectPaths":[]}}"#];
+    let cases = ["", "not json", "{}", r#"{"type":"evaluateProjectsRequest","body":{"requestId":1,"solutionPath":"a","projectPaths":[]}}"#];
 
     for line in cases {
         // Act

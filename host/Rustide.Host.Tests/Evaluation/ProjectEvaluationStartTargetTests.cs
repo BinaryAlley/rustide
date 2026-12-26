@@ -174,7 +174,7 @@ public sealed class ProjectEvaluationStartTargetTests : IDisposable
     {
         HostOutput output = new();
         HostSession session = new(TextReader.Null, output.Writer, TextWriter.Null);
-        await session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionFolder, [projectPath], configuration, platform), CancellationToken.None);
+        await session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionPath, [projectPath], configuration, platform), CancellationToken.None);
         ProjectEvaluatedNotification notification = Assert.Single(output.ProjectNotifications);
         return Assert.IsType<ProjectEvaluationOutcome.Evaluated>(notification.Outcome).Project;
     }

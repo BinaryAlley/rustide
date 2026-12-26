@@ -455,7 +455,7 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         {
             return new EvaluationCompletion.Cancelled();
         }
-        if (!MSBuildRegistration.TryRegister(request.SolutionFolder, out string? failure))
+        if (!MSBuildRegistration.TryRegister(Path.GetDirectoryName(request.SolutionPath) ?? request.SolutionPath, out string? failure))
         {
             return new EvaluationCompletion.Failed(failure);
         }

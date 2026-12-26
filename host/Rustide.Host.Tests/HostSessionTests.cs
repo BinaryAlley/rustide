@@ -30,7 +30,7 @@ public sealed class HostSessionTests
         string requestLine = JsonSerializer.Serialize(new
         {
             type = "evaluateProjectsRequest",
-            body = new { requestId = 1UL, solutionFolder = projects.SolutionFolder, projectPaths = new[] { projects.WebProjectPath } },
+            body = new { requestId = 1UL, solutionPath = projects.SolutionPath, projectPaths = new[] { projects.WebProjectPath } },
         });
 
         // Act
@@ -54,7 +54,7 @@ public sealed class HostSessionTests
             "null",
             "\0",
             """{"type":"cancelRequestNotification","body":{"requestId":2},"extra":1}""",
-            """{"type":"evaluateProjectsRequest","body":{"requestId":3,"solutionFolder":"C:/","projectPaths":[],"extra":1}}""",
+            """{"type":"evaluateProjectsRequest","body":{"requestId":3,"solutionPath":"C:/S.slnx","projectPaths":[],"extra":1}}""",
             """{"type":"extraNotification","body":{}}""",
             """{"type":"cancelRequestNotification","body":{"requestId":" """ + new string('a', 1_048_576) + "\"}}",
             new string('[', 1_000) + new string(']', 1_000),
@@ -82,7 +82,7 @@ public sealed class HostSessionTests
         string requestLine = JsonSerializer.Serialize(new
         {
             type = "evaluateProjectsRequest",
-            body = new { requestId = 2UL, solutionFolder = projects.SolutionFolder, projectPaths = new[] { projects.BrokenProjectPath } },
+            body = new { requestId = 2UL, solutionPath = projects.SolutionPath, projectPaths = new[] { projects.BrokenProjectPath } },
         });
 
         // Act

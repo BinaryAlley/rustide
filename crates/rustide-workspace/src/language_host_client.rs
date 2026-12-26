@@ -252,15 +252,16 @@ impl LanguageHostClient {
         }
     }
 
-    /// Asks the host to evaluate the project at `project` as it is on the disk now, with the .NET SDK that its solution's folder `solution_folder` chooses, as
-    /// `clearance` allows.
-    pub fn evaluate_project(&self, solution_folder: &Path, project: &Path, clearance: EvaluationClearance) -> PendingEvaluation {
-        let solution_folder = solution_folder.to_string_lossy().into_owned();
+    /// Asks the host to evaluate the project at `project` as it is on the disk now, in the pair that the solution file at `solution_path` gives it
+    /// (BUILDCONFIG-024) and with the .NET SDK that the folder of that file chooses, as `clearance` allows. For a folder that is open without a solution,
+    /// `solution_path` is the path of the project itself.
+    pub fn evaluate_project(&self, solution_path: &Path, project: &Path, clearance: EvaluationClearance) -> PendingEvaluation {
+        let solution_path = solution_path.to_string_lossy().into_owned();
         let project_paths = vec![project.to_string_lossy().into_owned()];
         let pair = self.state.lock().pair.clone();
         let request = |request_id| {
             let (configuration, platform) = pair.map_or((None, None), |(configuration, platform)| (Some(configuration), Some(platform)));
-            let request = EvaluateProjectsRequest { request_id, solution_folder, project_paths, configuration, platform };
+            let request = EvaluateProjectsRequest { request_id, solution_path, project_paths, configuration, platform };
             Outgoing::Evaluation(clearance, MessageToHost::EvaluateProjectsRequest(request))
         };
         PendingEvaluation::new(self.send_request(PendingResponse::new, request))

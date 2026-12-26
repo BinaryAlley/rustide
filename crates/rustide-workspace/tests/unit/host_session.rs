@@ -10,7 +10,7 @@ use crate::{SolutionLoadEvent, WorkspaceError, host_session::run_host_session};
 fn request() -> EvaluateProjectsRequest {
     EvaluateProjectsRequest {
         request_id: RequestId::new(7),
-        solution_folder: "/solution".to_owned(),
+        solution_path: "/solution/Shop.slnx".to_owned(),
         project_paths: vec!["/solution/A.csproj".to_owned()],
         configuration: None,
         platform: None,

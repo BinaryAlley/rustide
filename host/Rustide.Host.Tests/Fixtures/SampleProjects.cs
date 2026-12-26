@@ -55,6 +55,9 @@ internal sealed class SampleProjects : IDisposable
 
     public string SolutionFolder { get; }
 
+    /// <summary>The path a solution file would have. There is none, so each project has the pair of the same names (BUILDCONFIG-024).</summary>
+    public string SolutionPath => PathOf("Sample.slnx");
+
     public string LibraryProjectPath => PathOf("Library/Library.csproj");
 
     public string WebProjectPath => PathOf("Web/Web.csproj");

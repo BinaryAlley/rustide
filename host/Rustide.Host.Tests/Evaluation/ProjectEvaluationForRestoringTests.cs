@@ -217,7 +217,7 @@ public sealed class ProjectEvaluationForRestoringTests : IDisposable
     {
         HostOutput output = new();
         HostSession session = new(TextReader.Null, output.Writer, TextWriter.Null);
-        await session.AnswerRequestAsync(new EvaluateProjectsRequest(12, _projects.SolutionFolder, projectPaths), CancellationToken.None);
+        await session.AnswerRequestAsync(new EvaluateProjectsRequest(12, _projects.SolutionPath, projectPaths), CancellationToken.None);
         return output.ProjectNotifications;
     }
     private string Write(string relativePath, string content)

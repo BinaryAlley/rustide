@@ -14,7 +14,7 @@ public sealed class MessageCodecDecodeTests
     public void DecodeMessageToHost_WhenLineIsEvaluateProjectsRequest_ShouldReturnTheRequest()
     {
         // Arrange
-        const string Line = """{"type":"evaluateProjectsRequest","body":{"requestId":3,"solutionFolder":"C:/Solutions/Sample","projectPaths":["C:/Solutions/Sample/Sample.App/Sample.App.csproj"]}}""";
+        const string Line = """{"type":"evaluateProjectsRequest","body":{"requestId":3,"solutionPath":"C:/Solutions/Sample/Sample.slnx","projectPaths":["C:/Solutions/Sample/Sample.App/Sample.App.csproj"]}}""";
 
         // Act
         IMessageToHost message = MessageCodec.DecodeMessageToHost(Line);
@@ -22,7 +22,7 @@ public sealed class MessageCodecDecodeTests
         // Assert
         EvaluateProjectsRequest request = Assert.IsType<EvaluateProjectsRequest>(message);
         Assert.Equal(3UL, request.RequestId);
-        Assert.Equal("C:/Solutions/Sample", request.SolutionFolder);
+        Assert.Equal("C:/Solutions/Sample/Sample.slnx", request.SolutionPath);
         Assert.Equal(["C:/Solutions/Sample/Sample.App/Sample.App.csproj"], request.ProjectPaths);
         Assert.Null(request.Configuration);
         Assert.Null(request.Platform);
@@ -32,7 +32,7 @@ public sealed class MessageCodecDecodeTests
     public void DecodeMessageToHost_WhenEvaluateProjectsRequestNamesAConfigurationAndPlatform_ShouldReturnThem()
     {
         // Arrange
-        const string Line = """{"type":"evaluateProjectsRequest","body":{"requestId":3,"solutionFolder":"C:/Solutions/Sample","projectPaths":["C:/Solutions/Sample/Sample.App/Sample.App.csproj"],"configuration":"Release","platform":"x64"}}""";
+        const string Line = """{"type":"evaluateProjectsRequest","body":{"requestId":3,"solutionPath":"C:/Solutions/Sample/Sample.slnx","projectPaths":["C:/Solutions/Sample/Sample.App/Sample.App.csproj"],"configuration":"Release","platform":"x64"}}""";
 
         // Act
         IMessageToHost message = MessageCodec.DecodeMessageToHost(Line);
@@ -71,7 +71,7 @@ public sealed class MessageCodecDecodeTests
     {
         // Act
         IMessageToHost message = MessageCodec.DecodeMessageToHost(
-            """{"body":{"projectPaths":["é𝄞"],"solutionFolder":"C:/","requestId":18446744073709551615},"type":"evaluateProjectsRequest"}""");
+            """{"body":{"projectPaths":["é𝄞"],"solutionPath":"C:/S.slnx","requestId":18446744073709551615},"type":"evaluateProjectsRequest"}""");
 
         // Assert
         EvaluateProjectsRequest request = Assert.IsType<EvaluateProjectsRequest>(message);
@@ -404,7 +404,7 @@ public sealed class MessageCodecDecodeTests
     [Theory]
     [InlineData("on the envelope", """{"type":"cancelRequestNotification","body":{"requestId":2},"extra":1}""")]
     [InlineData("on a cancellation", """{"type":"cancelRequestNotification","body":{"requestId":9,"extra":1}}""")]
-    [InlineData("on a request", """{"type":"evaluateProjectsRequest","body":{"requestId":3,"solutionFolder":"C:/","projectPaths":[],"extra":1}}""")]
+    [InlineData("on a request", """{"type":"evaluateProjectsRequest","body":{"requestId":3,"solutionPath":"C:/S.slnx","projectPaths":[],"extra":1}}""")]
     [InlineData("on an open workspace request", """{"type":"openWorkspaceRequest","body":{"requestId":3,"solutionPath":"C:/a.sln","extra":1}}""")]
     [InlineData("on a workspace closed notification", """{"type":"workspaceClosedNotification","body":{"extra":1}}""")]
     [InlineData("on a document opened notification", """{"type":"documentOpenedNotification","body":{"path":"p","version":1,"text":"","extra":1}}""")]
@@ -446,8 +446,10 @@ public sealed class MessageCodecDecodeTests
     [InlineData("null body", """{"type":"cancelRequestNotification","body":null}""")]
     [InlineData("body not an object", """{"type":"cancelRequestNotification","body":2}""")]
     [InlineData("missing body field", """{"type":"cancelRequestNotification","body":{}}""")]
-    [InlineData("null body field", """{"type":"evaluateProjectsRequest","body":{"requestId":1,"solutionFolder":null,"projectPaths":[]}}""")]
-    [InlineData("null list element", """{"type":"evaluateProjectsRequest","body":{"requestId":1,"solutionFolder":"a","projectPaths":[null]}}""")]
+    [InlineData("null body field", """{"type":"evaluateProjectsRequest","body":{"requestId":1,"solutionPath":null,"projectPaths":[]}}""")]
+    [InlineData("evaluate projects without the path of the solution", """{"type":"evaluateProjectsRequest","body":{"requestId":1,"projectPaths":[]}}""")]
+    [InlineData("evaluate projects with the folder of version 23", """{"type":"evaluateProjectsRequest","body":{"requestId":1,"solutionFolder":"C:/","projectPaths":[]}}""")]
+    [InlineData("null list element", """{"type":"evaluateProjectsRequest","body":{"requestId":1,"solutionPath":"a","projectPaths":[null]}}""")]
     [InlineData("duplicate body field", """{"type":"cancelRequestNotification","body":{"requestId":1,"requestId":2}}""")]
     [InlineData("duplicate envelope field", """{"type":"cancelRequestNotification","type":"cancelRequestNotification","body":{"requestId":1}}""")]
     [InlineData("negative number", """{"type":"cancelRequestNotification","body":{"requestId":-1}}""")]
@@ -576,14 +578,14 @@ public sealed class MessageCodecDecodeTests
     public void DecodeMessageToHost_WhenRequestIsWrittenAndReadBack_ShouldReturnTheSameValues()
     {
         // Arrange
-        string[] solutionFolders = ["", "C:/", "é𝄞", "quote \" and backslash \\ and tab \t"];
+        string[] solutionPaths = ["", "C:/", "é𝄞", "quote \" and backslash \\ and tab \t"];
 
-        foreach (string solutionFolder in solutionFolders)
+        foreach (string solutionPath in solutionPaths)
         {
             string line = System.Text.Json.JsonSerializer.Serialize(new
             {
                 type = "evaluateProjectsRequest",
-                body = new { requestId = 7UL, solutionFolder, projectPaths = new[] { solutionFolder, "a.csproj" } },
+                body = new { requestId = 7UL, solutionPath, projectPaths = new[] { solutionPath, "a.csproj" } },
             });
 
             // Act
@@ -591,8 +593,8 @@ public sealed class MessageCodecDecodeTests
 
             // Assert
             EvaluateProjectsRequest request = Assert.IsType<EvaluateProjectsRequest>(message);
-            Assert.Equal(solutionFolder, request.SolutionFolder);
-            Assert.Equal([solutionFolder, "a.csproj"], request.ProjectPaths);
+            Assert.Equal(solutionPath, request.SolutionPath);
+            Assert.Equal([solutionPath, "a.csproj"], request.ProjectPaths);
         }
     }
     [Fact]
