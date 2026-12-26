@@ -971,6 +971,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("output.clear", &[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]),
     ("packages.restore", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.add-existing-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("solution-explorer.add-new-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.batch-build", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.build", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.build-docker-image", &[PermissionNeed::Always(&RUN_PROGRAMS)]),

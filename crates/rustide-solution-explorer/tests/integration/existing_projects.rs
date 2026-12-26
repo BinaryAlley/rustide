@@ -16,6 +16,12 @@ const ADD_EXISTING_PROJECT: &str = "solution-explorer.add-existing-project";
 /// The command of the feature that adds projects.
 const ADD_PROJECT: &str = "file.add-existing-project";
 
+/// The command of the menus for a new project.
+const ADD_NEW_PROJECT: &str = "solution-explorer.add-new-project";
+
+/// The command of the feature that creates projects.
+const ADD_NEW: &str = "file.add-new-project";
+
 /// The command that selects a node.
 const SELECT_NODE: &str = "solution-explorer.select-node";
 
@@ -23,12 +29,17 @@ const SELECT_NODE: &str = "solution-explorer.select-node";
 const PARAMETERS: &[CommandParameter] =
     &[CommandParameter { name: "folder", description: "The solution folder.", kind: ParameterKind::Text, is_required: false }];
 
-/// Registers a stand-in for the command that adds a project, which ends as `result` says and is enabled as `is_enabled` says, and returns the solution folders
-/// that it was run with.
+/// Registers a stand-in for the command that adds an existing project, as [`register_adding_with`] does.
 fn register_adding(shell: &SearchShell, result: &Result<Option<u64>, String>, is_enabled: bool) -> Rc<RefCell<Vec<Option<String>>>> {
+    register_adding_with(shell, ADD_PROJECT, result, is_enabled)
+}
+
+/// Registers a stand-in for the command `name` that adds a project, which ends as `result` says and is enabled as `is_enabled` says, and returns the solution
+/// folders that it was run with.
+fn register_adding_with(shell: &SearchShell, name: &'static str, result: &Result<Option<u64>, String>, is_enabled: bool) -> Rc<RefCell<Vec<Option<String>>>> {
     let folders: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
     let recorded = Rc::clone(&folders);
-    let id = CommandId::new(ADD_PROJECT);
+    let id = CommandId::new(name);
     let registered = shell.context.update(|app| {
         let command = Command::new(id, "Existing Project...").with_parameters(PARAMETERS);
         let ended = result.clone();
@@ -45,10 +56,10 @@ fn register_adding(shell: &SearchShell, result: &Result<Option<u64>, String>, is
     folders
 }
 
-/// Returns whether the command of the menus is enabled while the row `text` is selected.
-fn is_enabled_on(shell: &SearchShell, text: &str) -> bool {
+/// Returns whether the command `id` of the menus is enabled while the row `text` is selected.
+fn is_enabled_on(shell: &SearchShell, id: &'static str, text: &str) -> bool {
     shell.run_on(SELECT_NODE, text);
-    shell.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(ADD_EXISTING_PROJECT)))
+    shell.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(id)))
 }
 
 /// Covers NEWPROJ-050 and NEWPROJ-065: the menu of the solution adds to the solution, and the menu of a solution folder to that folder.
@@ -60,7 +71,7 @@ fn add_existing_project_when_run_on_the_solution_or_a_solution_folder_should_add
         let folders = register_adding(&shell, &Ok(Some(7)), true);
 
         // Act
-        let is_enabled = is_enabled_on(&shell, text);
+        let is_enabled = is_enabled_on(&shell, ADD_EXISTING_PROJECT, text);
         let selected = shell.run(ADD_EXISTING_PROJECT, &[]);
         let given = shell.run_on(ADD_EXISTING_PROJECT, text);
 
@@ -69,6 +80,53 @@ fn add_existing_project_when_run_on_the_solution_or_a_solution_folder_should_add
         assert_eq!((selected, given), (CommandOutcome::Started { operation: 7 }, CommandOutcome::Started { operation: 7 }), "case: {text}");
         assert_eq!(*folders.borrow(), [folder.clone(), folder], "case: {text}");
     }
+}
+
+/// Covers NEWPROJ-002: Add > New Project... in the menu of the solution and of a solution folder adds a new project there, and never begins a new solution.
+#[test]
+fn add_new_project_when_run_on_the_solution_or_a_solution_folder_should_add_there() {
+    for (text, folder) in [(SOLUTION_ROW, None), ("docs", Some("docs".to_owned()))] {
+        // Arrange
+        let shell = SearchShell::with_solution().expect("the shell can be set up");
+        let existing = register_adding(&shell, &Ok(None), true);
+        let folders = register_adding_with(&shell, ADD_NEW, &Ok(None), true);
+
+        // Act
+        let is_enabled = is_enabled_on(&shell, ADD_NEW_PROJECT, text);
+        let selected = shell.run(ADD_NEW_PROJECT, &[]);
+        let given = shell.run_on(ADD_NEW_PROJECT, text);
+
+        // Assert
+        assert!(is_enabled, "case: {text}");
+        assert_eq!((selected, given), (CommandOutcome::Completed, CommandOutcome::Completed), "case: {text}");
+        assert_eq!(*folders.borrow(), [folder.clone(), folder], "case: {text}");
+        assert!(existing.borrow().is_empty(), "case: {text}");
+    }
+}
+
+/// Covers NEWPROJ-002 and AGENTS.md rules 30, 60 and 63: no new project is added to a project, while none can be, or without the feature, and an agent needs
+/// what the command of the feature needs.
+#[test]
+fn add_new_project_when_nothing_can_be_added_should_be_disabled_and_fail() {
+    // Arrange
+    let without = SearchShell::with_solution().expect("the shell can be set up");
+    let busy = SearchShell::with_solution().expect("the shell can be set up");
+    register_adding_with(&busy, ADD_NEW, &Err("A build runs.".to_owned()), false);
+    let ready = SearchShell::with_solution().expect("the shell can be set up");
+    let folders = register_adding_with(&ready, ADD_NEW, &Ok(None), true);
+
+    for (shell, text, expected) in [(&without, SOLUTION_ROW, "adds projects"), (&busy, SOLUTION_ROW, "A build runs."), (&ready, "Sample.App", "Sample.App")] {
+        // Act
+        let is_enabled = is_enabled_on(shell, ADD_NEW_PROJECT, text);
+        let outcome = shell.run_on(ADD_NEW_PROJECT, text);
+
+        // Assert
+        assert!(!is_enabled, "case: {expected}");
+        assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains(expected)), "case: {expected}, {outcome:?}");
+    }
+    assert!(folders.borrow().is_empty());
+    let command = ready.context.read(|app| CommandDispatcher::command(app, CommandId::new(ADD_NEW_PROJECT)));
+    assert_eq!(command.map(|known| known.agent_access), Some(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)])));
 }
 
 /// Covers NEWPROJ-065: a solution folder in another one is named by the names from the top.
@@ -101,7 +159,7 @@ fn add_existing_project_when_nothing_can_be_added_should_be_disabled_and_fail() 
 
     for (shell, text, expected) in [(&without, SOLUTION_ROW, "adds projects"), (&busy, SOLUTION_ROW, "A build runs."), (&ready, "Sample.App", "Sample.App")] {
         // Act
-        let is_enabled = is_enabled_on(shell, text);
+        let is_enabled = is_enabled_on(shell, ADD_EXISTING_PROJECT, text);
         let outcome = shell.run_on(ADD_EXISTING_PROJECT, text);
 
         // Assert

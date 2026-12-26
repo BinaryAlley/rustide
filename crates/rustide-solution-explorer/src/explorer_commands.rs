@@ -100,6 +100,10 @@ pub(crate) const BUILD_SOLUTION: CommandId = CommandId::new("build.build-solutio
 pub(crate) const SET_AS_STARTUP_PROJECT: CommandId = CommandId::new("solution-explorer.set-as-startup-project");
 /// Chooses the startup project (STARTBAR-044). The feature that starts projects brings it; [`SET_AS_STARTUP_PROJECT`] runs it with the project of its node.
 pub(crate) const SELECT_STARTUP_ITEM: CommandId = CommandId::new("debug.select-startup-item");
+/// The menus of the solution and of a solution folder: Add > New Project (NEWPROJ-002).
+pub(crate) const ADD_NEW_PROJECT: CommandId = CommandId::new("solution-explorer.add-new-project");
+/// Creates a project in the solution. The feature that does it brings it; [`ADD_NEW_PROJECT`] runs it with the solution folder of its node.
+pub(crate) const CREATE_PROJECT_IN_SOLUTION: CommandId = CommandId::new("file.add-new-project");
 /// The menus of the solution and of a solution folder: Add > Existing Project (NEWPROJ-050).
 pub(crate) const ADD_EXISTING_PROJECT: CommandId = CommandId::new("solution-explorer.add-existing-project");
 /// Adds a project to the solution. The feature that does it brings it; [`ADD_EXISTING_PROJECT`] runs it with the solution folder of its node.
@@ -339,6 +343,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         CONFIRM_REFERENCES,
         CANCEL_REFERENCES,
         REMOVE,
+        ADD_NEW_PROJECT,
         ADD_EXISTING_PROJECT,
     ]
     .into_iter()
@@ -356,6 +361,11 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(EDIT_PROJECT_FILE, "Edit Project File").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SET_AS_STARTUP_PROJECT, "Set as Startup Project").with_parameters(OPTIONAL_NODE_PARAMETERS),
+        Command::new(ADD_NEW_PROJECT, "New Project...")
+            .with_long_label("Add New Project...")
+            .with_icon("new-project")
+            .with_parameters(OPTIONAL_NODE_PARAMETERS)
+            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)])),
         Command::new(ADD_EXISTING_PROJECT, "Existing Project...")
             .with_long_label("Add Existing Project...")
             .with_parameters(OPTIONAL_NODE_PARAMETERS)

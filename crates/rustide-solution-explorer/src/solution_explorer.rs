@@ -22,12 +22,13 @@ use crate::{
     context_menu::context_menu,
     expansion::Expansion,
     explorer_commands::{
-        ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM, CANCEL_REFERENCES,
-        CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH,
-        DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER,
-        PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE,
-        SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS,
-        SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, explorer_commands, restore_packages_placeholder,
+        ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
+        CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES,
+        COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT,
+        OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
+        SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES,
+        STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, explorer_commands,
+        restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::ExplorerTree,
@@ -280,14 +281,11 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 10] = [
+        let enablements: [(CommandId, ExplorerEnablement); 11] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
-            (ADD_EXISTING_PROJECT, |this, enabled_app| {
-                CommandDispatcher::is_implemented(enabled_app, ADD_PROJECT_TO_SOLUTION)
-                    && CommandDispatcher::is_enabled(enabled_app, ADD_PROJECT_TO_SOLUTION)
-                    && this.solution_folder_of(None).is_ok()
-            }),
+            (ADD_NEW_PROJECT, |this, enabled_app| this.can_add_project_here(CREATE_PROJECT_IN_SOLUTION, enabled_app)),
+            (ADD_EXISTING_PROJECT, |this, enabled_app| this.can_add_project_here(ADD_PROJECT_TO_SOLUTION, enabled_app)),
             (ADD_NEW_ITEM, Self::can_add_item_here),
             (ADD_NEW_FOLDER, Self::can_add_folder_here),
             (CONFIRM_NEW_ITEM, |this, enabled_app| this.check_can_confirm(enabled_app).is_ok()),
@@ -302,6 +300,11 @@ impl SolutionExplorer {
             let enabled = explorer.clone();
             CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| is_enabled(enabled.read(enabled_app), enabled_app)));
         }
+    }
+
+    /// Returns whether the command `adding` of another feature can add a project to the selected node now.
+    fn can_add_project_here(&self, adding: CommandId, app: &App) -> bool {
+        CommandDispatcher::is_implemented(app, adding) && CommandDispatcher::is_enabled(app, adding) && self.solution_folder_of(None).is_ok()
     }
 
     /// Returns the tree that the view without a search starts from: the filtered tree while the pending changes filter is on, otherwise the full tree.
@@ -929,12 +932,13 @@ fn set_as_startup_project(explorer: &Entity<SolutionExplorer>, arguments: &Comma
     }
 }
 
-/// Adds a project to the solution or the solution folder of the node that `arguments` name, or of the selected one, in `explorer` (NEWPROJ-050). The feature
-/// that adds projects does it: this runs its command with the solution folder, and returns the number of the operation that the command started, if any.
-fn add_existing_project(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
+/// Adds a project to the solution or the solution folder of the node that `arguments` name, or of the selected one, in `explorer` (NEWPROJ-002,
+/// NEWPROJ-050). The feature that adds projects does it: this runs its command `adding` with the solution folder, and returns the number of the operation that
+/// the command started, if any.
+fn add_project(explorer: &Entity<SolutionExplorer>, adding: CommandId, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
     let folder = explorer.read(app).solution_folder_of(arguments.get("node"))?;
     let named = folder.map_or_else(CommandArguments::default, |names| CommandArguments::default().with("folder", names));
-    match CommandDispatcher::run(ADD_PROJECT_TO_SOLUTION, &named, app) {
+    match CommandDispatcher::run(adding, &named, app) {
         CommandOutcome::Started { operation } => Ok(Some(operation)),
         CommandOutcome::Completed | CommandOutcome::Asked { .. } => Ok(None),
         CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
@@ -978,8 +982,9 @@ fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: 
             command,
             Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.add_new_item(arguments, context))),
         ),
-        ADD_EXISTING_PROJECT => {
-            CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |arguments, run_app| add_existing_project(&adding, arguments, run_app)))
+        ADD_NEW_PROJECT | ADD_EXISTING_PROJECT => {
+            let added_by = if command.id == ADD_NEW_PROJECT { CREATE_PROJECT_IN_SOLUTION } else { ADD_PROJECT_TO_SOLUTION };
+            CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |arguments, run_app| add_project(&adding, added_by, arguments, run_app)))
         }
         ADD_NEW_FOLDER => CommandDispatcher::register_starting(
             app,

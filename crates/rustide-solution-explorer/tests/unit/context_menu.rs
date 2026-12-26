@@ -293,3 +293,15 @@ fn context_menu_when_node_takes_no_items_should_offer_no_new_item() {
         assert!(!can_add, "case: {kind:?}: {rows:?}");
     }
 }
+
+/// Covers NEWPROJ-002: the row does not begin a new solution, which would close the one whose menu it is.
+#[test]
+fn context_menu_when_it_can_add_to_the_solution_should_not_begin_a_new_one() {
+    for kind in [NodeKind::Solution, NodeKind::SolutionFolder] {
+        // Act
+        let ids = MenuItem::command_ids(&context_menu(kind, true));
+
+        // Assert
+        assert!(ids.contains(&command_id("add-new-project")) && !ids.contains(&CommandId::new("file.new-project")), "case: {kind:?}: {ids:?}");
+    }
+}

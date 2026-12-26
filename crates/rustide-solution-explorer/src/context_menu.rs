@@ -1,7 +1,7 @@
 //! The context menu of each kind of node (SECTX-003 to SECTX-022).
 
 use rustide_commands::{CommandId, MenuItem};
-use rustide_user_interface::{NEW_PROJECT, RESTORE_PACKAGES};
+use rustide_user_interface::RESTORE_PACKAGES;
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
 use crate::explorer_commands::{BUILD_SOLUTION, command_id};
@@ -27,7 +27,7 @@ use Row::{Add, Dimmed, Line, Run, RunOther, Submenu};
 
 /// What can be added to the solution and to a solution folder. New Item... comes with the items of solution folders, until then it works elsewhere only.
 const ADD_TO_SOLUTION: &[Row] = &[
-    RunOther(NEW_PROJECT),
+    Run("add-new-project"),
     Run("add-existing-project"),
     Run("add-existing-web-site"),
     Line,
