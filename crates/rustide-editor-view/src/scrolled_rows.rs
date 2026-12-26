@@ -65,8 +65,11 @@ impl ScrolledView<'_> {
         self.display.place_at(offset, self.hint_height).row
     }
 
-    /// Returns whether there is a hint or a row gap less than a page above or below the top of the view.
+    /// Returns whether there is a hint or a row gap less than a page above or below the top of the view. In a compared text there can be room anywhere.
     fn has_hints_near(&self) -> bool {
+        if self.display.compared_rows().is_some() {
+            return true;
+        }
         let (top, page) = (self.row_at_top().get(), self.page_rows.saturating_add(1));
         let near = DisplayRow::new(top.saturating_sub(page))..DisplayRow::new(top.saturating_add(page));
         self.display.gap().is_some_and(|gap| near.contains(&gap.row)) || !self.display.hint_rows(near).is_empty()
@@ -113,6 +116,10 @@ impl EditorView {
         let rows = self.page_rows();
         if !self.model().is_some_and(|model| self.own_view(model).has_hints_near()) {
             return rows;
+        }
+        if self.model().is_some_and(|model| model.outlining().display_map().compared_rows().is_some()) {
+            // The rows that only the other text has take their part of the page (COMPARE-033).
+            return self.rows_below_top().max(1);
         }
         let top = self.row_at_top().get();
         let hints_in = |first: usize, end: usize| {

@@ -1,9 +1,11 @@
 //! Unit tests for [`DisplayMap`].
 
-use proptest::prelude::*;
-use rustide_text::LineIndex;
+use std::sync::atomic::AtomicBool;
 
-use crate::{DisplayMap, DisplayRow, RowGap, to_float};
+use proptest::prelude::*;
+use rustide_text::{ComparedSide, LineIndex, TextComparison, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
+
+use crate::{ComparedRows, DisplayMap, DisplayRow, RowGap, to_float};
 
 /// Returns a map of ten lines with lines 2 to 4 and 7 to 8 hidden.
 fn map() -> DisplayMap {
@@ -264,5 +266,126 @@ proptest! {
         let room = display.offset_of_row(below_gap, hint_height) - display.offset_of_row(gap.row, hint_height);
         prop_assert!(room > 0.99 + to_float(gap.rows), "the gap makes room for its rows: {room}");
         prop_assert_eq!(display.place_at(display.offset_of_row(gap.row, hint_height) + 1.5, hint_height).row, gap.row);
+    }
+}
+
+/// Returns the rows of the text on `side` when "left" with the lines a to d is compared with the right text b, x, y, c, d: "a" is only at the left, and
+/// "x" and "y" are only at the right.
+fn compared(side: ComparedSide) -> ComparedRows {
+    let (left, right) = (TextSnapshot::new("a\nb\nc\nd", TextVersion::default()), TextSnapshot::new("b\nx\ny\nc\nd", TextVersion::default()));
+    let comparison = TextComparison::try_new(&left, &right, WhiteSpaceAtEnds::Counted, &AtomicBool::new(false)).expect("nobody stops the comparison");
+    ComparedRows::new(comparison, side)
+}
+
+/// Covers COMPARE-033 and COMPARE-042.
+#[test]
+fn offset_of_row_when_texts_are_compared_should_make_equal_lines_level_and_both_sides_equally_high() {
+    // Arrange
+    let left = DisplayMap::new(4, []).with_compared_rows(compared(ComparedSide::Left));
+    let right = DisplayMap::new(5, []).with_compared_rows(compared(ComparedSide::Right));
+
+    // Act
+    let offsets = |display: &DisplayMap, rows: usize| (0..=rows).map(|row| display.offset_of_row(DisplayRow::new(row), HINT)).collect::<Vec<f32>>();
+    let (of_left, of_right) = (offsets(&left, 4), offsets(&right, 5));
+
+    // Assert
+    assert_eq!(of_left, [0.0, 1.0, 4.0, 5.0, 6.0], "a, b, c, d and the end");
+    assert_eq!(of_right, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "b, x, y, c, d and the end");
+    assert_eq!((left.row_count(), right.row_count()), (4, 5), "a filler row is no row");
+}
+
+/// Covers COMPARE-037.
+#[test]
+fn offset_of_row_when_the_other_text_has_hints_should_leave_the_same_room() {
+    // Arrange
+    let hinted = [0, 1, 3].map(LineIndex::new);
+    let right = DisplayMap::new(5, []).with_hints(hinted).with_compared_rows(compared(ComparedSide::Right));
+
+    // Act
+    let left = DisplayMap::new(4, []).with_compared_rows(compared(ComparedSide::Left).with_hints_beside(right.all_hint_rows()));
+
+    // Assert
+    let offsets = |display: &DisplayMap, rows: &[usize]| rows.iter().map(|row| display.offset_of_row(DisplayRow::new(*row), HINT)).collect::<Vec<f32>>();
+    assert_eq!(offsets(&left, &[1, 2, 3, 4]), offsets(&right, &[0, 3, 4, 5]), "b, c, d and the end are level");
+    assert_eq!(offsets(&left, &[0, 1]), [0.0, 1.75], "the first hint stands above b");
+    assert!(!left.has_hint(DisplayRow::new(1)), "the room has no hint in it");
+}
+
+/// Covers COMPARE-033.
+#[test]
+fn place_at_when_a_filler_row_is_there_should_give_the_row_above_it() {
+    // Arrange
+    let left = DisplayMap::new(4, []).with_compared_rows(compared(ComparedSide::Left));
+    let right = DisplayMap::new(5, []).with_compared_rows(compared(ComparedSide::Right));
+    let of_left = [(-1.0, 0), (0.5, 0), (1.5, 1), (2.0, 1), (3.9, 1), (4.0, 2), (5.5, 3), (6.5, 4)];
+    let of_right = [(0.0, 0), (0.9, 0), (1.0, 0), (2.5, 1), (4.0, 3), (5.9, 4), (7.0, 6)];
+    let cases = of_left.map(|case| (&left, case)).into_iter().chain(of_right.map(|case| (&right, case)));
+
+    for (display, (offset, row)) in cases {
+        // Act
+        let place = display.place_at(offset, HINT);
+
+        // Assert
+        assert_eq!((place.row.get(), place.is_in_hint), (row, false), "{offset}");
+    }
+}
+
+/// Covers COMPARE-033 and COMPARE-037.
+#[test]
+fn filler_rows_when_called_should_return_the_stretches_in_the_range_with_the_room_of_hints_in_them() {
+    // Arrange
+    let left = DisplayMap::new(4, []).with_compared_rows(compared(ComparedSide::Left));
+    let hinted = DisplayMap::new(5, []).with_hints([2].map(LineIndex::new)).all_hint_rows();
+    let with_room = DisplayMap::new(4, []).with_compared_rows(compared(ComparedSide::Left).with_hints_beside(hinted));
+    let right = DisplayMap::new(5, []).with_compared_rows(compared(ComparedSide::Right));
+
+    // Act
+    let (all, cut, none) = (left.filler_rows(0.0..9.0, HINT), left.filler_rows(3.5..9.0, HINT), left.filler_rows(4.0..9.0, HINT));
+
+    // Assert
+    assert_eq!(all, [2.0..4.0]);
+    assert_eq!(cut, [3.0..4.0], "only what is in the range is worked out");
+    assert_eq!(none, []);
+    assert_eq!(right.filler_rows(0.0..9.0, HINT), [0.0..1.0]);
+    assert_eq!(with_room.filler_rows(0.0..9.0, HINT), [2.0..4.75]);
+    assert_eq!(DisplayMap::new(4, []).filler_rows(0.0..9.0, HINT), [], "a text by itself has none");
+}
+
+/// Returns a strategy for the maps of two compared texts of up to 60 short lines, of which the right one has hints.
+fn compared_maps() -> impl Strategy<Value = (DisplayMap, DisplayMap, TextComparison)> {
+    let text = || prop::collection::vec("[abc]", 1..60).prop_map(|lines| lines.join("\n"));
+    (text(), text(), prop::collection::vec(0_usize..60, 0..10)).prop_map(|(left, right, mut hinted)| {
+        let (left, right) = (TextSnapshot::new(&left, TextVersion::default()), TextSnapshot::new(&right, TextVersion::default()));
+        let comparison = TextComparison::try_new(&left, &right, WhiteSpaceAtEnds::Counted, &AtomicBool::new(false)).expect("nobody stops the comparison");
+        hinted.retain(|line| *line < right.line_count());
+        hinted.sort_unstable();
+        let of_right = DisplayMap::new(right.line_count(), [])
+            .with_hints(hinted.into_iter().map(LineIndex::new))
+            .with_compared_rows(ComparedRows::new(comparison.clone(), ComparedSide::Right));
+        let beside = ComparedRows::new(comparison.clone(), ComparedSide::Left).with_hints_beside(of_right.all_hint_rows());
+        (DisplayMap::new(left.line_count(), []).with_compared_rows(beside), of_right, comparison)
+    })
+}
+
+proptest! {
+    /// Covers COMPARE-033, COMPARE-037 and COMPARE-042.
+    #[test]
+    fn offset_of_row_when_lines_are_beside_each_other_should_be_the_same_on_both_sides((left, right, comparison) in compared_maps(), hint_height in 0.5_f32..1.0) {
+        for row in (0..comparison.row_count()).filter_map(|index| comparison.row(index)) {
+            // Act
+            let offset = |display: &DisplayMap, line: Option<LineIndex>| line.map(|shown| display.offset_of_row(display.row_of_line(shown), hint_height));
+            let (at_left, at_right) = (offset(&left, row.left), offset(&right, row.right));
+
+            // Assert
+            prop_assert!(at_left.is_none() || at_right.is_none() || at_left == at_right, "{row:?}: {at_left:?} and {at_right:?}");
+            for (display, line, top) in [(&left, row.left, at_left), (&right, row.right, at_right)] {
+                if let Some((line, top)) = line.zip(top) {
+                    prop_assert_eq!(display.place_at(top, hint_height).row, display.row_of_line(line));
+                    prop_assert_eq!(display.place_at(top + 0.9, hint_height).row, display.row_of_line(line));
+                }
+            }
+        }
+        let ends = [&left, &right].map(|display| display.offset_of_row(DisplayRow::new(display.row_count()), hint_height));
+        prop_assert_eq!(ends[0].to_bits(), ends[1].to_bits());
     }
 }

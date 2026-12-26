@@ -15,10 +15,10 @@ use rustide_text::{
 };
 
 use crate::{
-    BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, ColumnLayout, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation,
-    IndentationProvider, InvisibleCharacters, LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets,
-    PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange,
-    TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
+    BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, ColumnLayout, ComparedRows, CopiedText, DisplayRow, EditorError, EditorSettings,
+    Indentation, IndentationProvider, InvisibleCharacters, LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining,
+    PaneCarets, PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion,
+    TextToChange, TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{
         first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_part_around,
@@ -1229,6 +1229,13 @@ impl EditorModel {
         self.rows_changed();
     }
 
+    /// Places the rows beside those of a text that this one is compared with, or by themselves again with `None`. All lines show then, and there is no gap. The
+    /// rows follow each edit until the texts are compared anew (COMPARE-050).
+    pub fn set_compared_rows(&mut self, compared: Option<ComparedRows>) {
+        self.followers.outlining.set_compared_rows(compared, &self.buffer.snapshot());
+        self.rows_changed();
+    }
+
     /// Shows the hints above declarations, which a new editor does not.
     pub fn show_reference_hints(&mut self) {
         self.followers.outlining.show_reference_hints(&self.buffer.snapshot());
@@ -1710,6 +1717,8 @@ impl EditorModel {
         if !was_classified {
             self.whole_to_classify_since = Some(self.buffer.version());
         }
+        // The change was worked out for its text alone, which does not know the text that was compared.
+        self.followers.outlining.take_compared_rows(&left_followers.outlining, &self.buffer);
         self.move_inserted_pairs(&edits, version);
         let before = self.selections.without_goals();
         let place = |selection: Selection, offset: ByteOffset| match place_of(&edits, selection, offset) {

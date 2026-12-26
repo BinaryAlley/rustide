@@ -1295,3 +1295,34 @@ fn dark_theme_when_called_should_have_the_colors_of_the_lines_under_diagnostics(
     assert_eq!(colors.warning_line, ThemeColor::rgb(0x95, 0xDA, 0x7C), "THEMEDARK-591");
     assert_eq!(colors.message_line, ThemeColor::rgb(0x51, 0xB4, 0xFF), "THEMEDARK-592");
 }
+
+/// Covers COMPARE-030: the colors of a comparison, each role its own token.
+#[test]
+fn dark_theme_when_called_should_color_a_comparison_as_specified() {
+    // Arrange
+    let rgb = ThemeColor::rgb;
+
+    // Act
+    let colors = dark_theme().colors;
+
+    // Assert
+    assert_eq!((colors.comparison_removed_line, colors.comparison_removed_line_with_words), (rgb(0x3C, 0x00, 0x00), rgb(0x2D, 0x00, 0x00)));
+    assert_eq!((colors.comparison_removed_word, colors.comparison_removed_word_border), (rgb(0x3C, 0x00, 0x00), rgb(0xFF, 0x66, 0x66)));
+    assert_eq!((colors.comparison_added_line, colors.comparison_added_line_with_words), (rgb(0x26, 0x5E, 0x4D), rgb(0x15, 0x35, 0x2C)));
+    assert_eq!((colors.comparison_added_word, colors.comparison_added_word_border), (rgb(0x26, 0x5E, 0x4D), rgb(0x76, 0x92, 0x3C)));
+    assert_eq!((colors.comparison_filler_line, colors.comparison_sign), (rgb(0x41, 0x3F, 0x41), rgb(0xDC, 0xDC, 0xDC)));
+}
+
+/// Covers COMPARE-010, COMPARE-031, COMPARE-032, COMPARE-033 and COMPARE-044: the sizes of a comparison.
+#[test]
+fn dark_theme_when_called_should_size_a_comparison_as_specified() {
+    // Act
+    let metrics = dark_theme().metrics;
+
+    // Assert
+    assert!(metrics.comparison_sign_strip_width < metrics.editor_line_height, "COMPARE-031: a narrow strip");
+    assert!(metrics.comparison_word_border_width.get() * 2.0 < metrics.comparison_sign_strip_width.get(), "COMPARE-032");
+    assert!(metrics.comparison_filler_line_width < metrics.comparison_filler_line_distance, "COMPARE-033: lines with room between them");
+    assert!(metrics.comparison_smallest_side_width > metrics.comparison_names_height, "COMPARE-044");
+    assert!(metrics.comparison_upper_line_height > metrics.editor_line_height && metrics.comparison_names_height > metrics.editor_line_height, "COMPARE-010");
+}

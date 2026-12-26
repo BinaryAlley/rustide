@@ -1,10 +1,13 @@
 //! The [`DisplayMap`] type.
 
-use std::ops::{Range, RangeInclusive};
+use std::{
+    ops::{Range, RangeInclusive},
+    sync::Arc,
+};
 
 use rustide_text::LineIndex;
 
-use crate::{DisplayRow, RowGap, RowPlace, to_count, to_float};
+use crate::{ComparedRows, DisplayRow, RowGap, RowPlace, to_count, to_float};
 
 /// Which lines the editor shows as which rows, with the lines of collapsed regions hidden, above which rows a hint stands, and below which row there is a
 /// gap. Looking up a row or a line takes time logarithmic in the number of collapsed regions, never proportional to the document.
@@ -15,6 +18,9 @@ use crate::{DisplayRow, RowGap, RowPlace, to_count, to_float};
 ///
 /// A gap ([`RowGap`]) is no row either: it is room below a row, some whole rows high, for something that is no text. The hint of the row below it stands
 /// between the gap and that row.
+///
+/// The rows of a text that is compared with another one also have room between them where the other text has more ([`ComparedRows`]). Nothing is hidden in
+/// such a text, so its rows are its lines, and it has no gap beside that room.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DisplayMap {
     /// The number of lines in the text.
@@ -26,9 +32,11 @@ pub struct DisplayMap {
     /// For each hidden range, the first row after it: rows from here on show lines below it.
     start_rows: Vec<usize>,
     /// The rows that have a hint above them, in order.
-    hint_rows: Vec<DisplayRow>,
+    hint_rows: Arc<[DisplayRow]>,
     /// The gap between two rows, if there is one.
     gap: Option<RowGap>,
+    /// How the rows are placed beside those of another text, while this one is compared with it.
+    compared: Option<ComparedRows>,
 }
 
 impl DisplayMap {
@@ -56,7 +64,19 @@ impl DisplayMap {
             total = total.saturating_add(range.end().saturating_sub(*range.start()).saturating_add(1));
             hidden_through.push(total);
         }
-        Self { line_count, hidden: merged, hidden_through, start_rows, hint_rows: Vec::new(), gap: None }
+        Self { line_count, hidden: merged, hidden_through, start_rows, hint_rows: Arc::default(), gap: None, compared: None }
+    }
+
+    /// Returns the map with its rows placed as `compared` says, for a text without hidden lines and without a gap.
+    #[must_use]
+    pub fn with_compared_rows(mut self, compared: ComparedRows) -> Self {
+        self.compared = Some(compared);
+        self
+    }
+
+    /// Returns how the rows are placed beside those of another text, while this one is compared with it.
+    pub const fn compared_rows(&self) -> Option<&ComparedRows> {
+        self.compared.as_ref()
     }
 
     /// Returns the map with a gap of `rows` heights of a row below the row that shows `line`, in place of the one it had. Without rows there is no gap.
@@ -71,16 +91,45 @@ impl DisplayMap {
         self.gap
     }
 
-    /// Returns how many heights of a row the gap above the text of `row` takes: nothing when there is none, or it stands below that row or further down.
+    /// Returns how many heights of a row the room above the text of `row` takes, beside that of the hints: that of the gap, when it stands above that row, or
+    /// of the rows that only the compared text has.
     pub fn gap_rows_above(&self, row: DisplayRow) -> usize {
-        self.gap.filter(|gap| gap.row < row).map_or(0, |gap| gap.rows)
+        let of_gap = self.gap.filter(|gap| gap.row < row).map_or(0, |gap| gap.rows);
+        of_gap.saturating_add(self.compared.as_ref().map_or(0, |compared| compared.place_of(row).saturating_sub(row.get())))
+    }
+
+    /// Returns where the text has room for rows that only the compared text has, within `offsets`, with hints that are `hint_height` high: each stretch of such
+    /// rows from its top to its bottom, in heights of a row. The time this takes grows with the rows in `offsets` alone.
+    pub fn filler_rows(&self, offsets: Range<f32>, hint_height: f32) -> Vec<Range<f32>> {
+        let Some(compared) = &self.compared else { return Vec::new() };
+        let mut found: Vec<Range<f32>> = Vec::new();
+        let mut goes_on = false;
+        for place in self.compared_place_at(compared, offsets.start.max(0.0), hint_height).0..compared.comparison().row_count() {
+            let hints = self.hints_above_place(compared, place);
+            let top = to_float(place) + to_float(hints) * hint_height;
+            if top >= offsets.end {
+                break;
+            }
+            let is_filler = compared.is_filler(place);
+            match found.last_mut().filter(|_| goes_on && is_filler) {
+                Some(stretch) => stretch.end = top + 1.0,
+                None if is_filler => {
+                    let hints_before = place.checked_sub(1).map_or(0, |above| self.hints_above_place(compared, above));
+                    found.push(if hints > hints_before { top - hint_height } else { top }..top + 1.0);
+                }
+                None => {}
+            }
+            goes_on = is_filler;
+        }
+        found
     }
 
     /// Returns the map with a hint above each of `lines` that is not hidden. They come in order; a line that comes twice has one hint.
     #[must_use]
     pub fn with_hints(mut self, lines: impl IntoIterator<Item = LineIndex>) -> Self {
-        self.hint_rows = lines.into_iter().filter(|line| !self.is_hidden(*line)).map(|line| self.row_of_line(line)).collect();
-        self.hint_rows.dedup();
+        let mut rows: Vec<DisplayRow> = lines.into_iter().filter(|line| !self.is_hidden(*line)).map(|line| self.row_of_line(line)).collect();
+        rows.dedup();
+        self.hint_rows = rows.into();
         self
     }
 
@@ -96,26 +145,38 @@ impl DisplayMap {
         self.hint_rows.get(first..end).unwrap_or_default()
     }
 
+    /// Returns all rows that have a hint above them, in order, for a text that this one is compared with ([`ComparedRows::with_hints_beside`]).
+    pub fn all_hint_rows(&self) -> Arc<[DisplayRow]> {
+        Arc::clone(&self.hint_rows)
+    }
+
     /// Returns whether `row` has a hint above it.
     pub fn has_hint(&self, row: DisplayRow) -> bool {
         self.hint_rows.binary_search(&row).is_ok()
     }
 
-    /// Returns how many hints stand above the text of `row`, its own one included.
+    /// Returns how many hints stand above the text of `row`, its own one included. Room beside a hint of the compared text counts as one.
     pub fn hints_above(&self, row: DisplayRow) -> usize {
-        self.hint_rows.partition_point(|hinted| *hinted <= row)
+        let beside = self.compared.as_ref().map_or(0, |compared| compared.hints_beside_above(compared.place_of(row)));
+        self.hint_rows.partition_point(|hinted| *hinted <= row).saturating_add(beside)
     }
 
     /// Returns how far down the text of `row` begins, in heights of a row, with hints that are `hint_height` high and the gap. Without hints and a gap,
     /// that is the number of the row. Rows past the end go on below the last one.
     pub fn offset_of_row(&self, row: DisplayRow, hint_height: f32) -> f32 {
-        to_float(row.get()) + to_float(self.hints_above(row)) * hint_height + to_float(self.gap_rows_above(row))
+        to_float(row.get().saturating_add(self.gap_rows_above(row))) + to_float(self.hints_above(row)) * hint_height
     }
 
     /// Returns what is `offset` heights of a row down, with hints that are `hint_height` high: the inverse of [`Self::offset_of_row`]. Above the text is the
-    /// first row or its hint, and rows past the end go on below the last one. In the gap is the row that it stands below.
+    /// first row or its hint, and rows past the end go on below the last one. In the gap is the row that it stands below, and in the
+    /// room for rows that only the compared text has is the row above that.
     pub fn place_at(&self, offset: f32, hint_height: f32) -> RowPlace {
         let offset = offset.max(0.0);
+        if let Some(compared) = &self.compared {
+            let (place, is_in_room) = self.compared_place_at(compared, offset, hint_height);
+            let row = compared.row_at(place);
+            return RowPlace { row, is_in_hint: is_in_room && self.has_hint(row) };
+        }
         let gap_end = self.gap.map(|gap| (gap, self.gap_end(gap, hint_height)));
         if let Some((gap, _)) = gap_end.filter(|(gap, end)| offset >= self.offset_of_row(gap.row, hint_height) + 1.0 && offset < *end) {
             return RowPlace { row: gap.row, is_in_hint: false };
@@ -130,6 +191,33 @@ impl DisplayMap {
         // A float that is rounded down must not lead to the row above.
         let next = DisplayRow::new(row.get().saturating_add(1));
         RowPlace { row: if offset < self.offset_of_row(next, hint_height) { row } else { next }, is_in_hint: false }
+    }
+
+    /// Returns the row of the comparison that is `offset` heights of a row down, and whether the room of a hint above it is there.
+    fn compared_place_at(&self, compared: &ComparedRows, offset: f32, hint_height: f32) -> (usize, bool) {
+        let place_of = |index: usize| self.hint_rows.get(index).map(|row| compared.place_of(*row)).or_else(|| compared.place_beside(index));
+        // Only one of the texts has hints, so those of this one or those beside it are all there are.
+        let (mut first, mut end) = (0, self.hint_rows.len().max(compared.beside_count()));
+        while first < end {
+            let middle = usize::midpoint(first, end);
+            let top = place_of(middle).map_or(f32::INFINITY, |place| to_float(place) + to_float(middle) * hint_height);
+            if top <= offset { first = middle.saturating_add(1) } else { end = middle }
+        }
+        let last_hinted = first.checked_sub(1).and_then(place_of);
+        let room = to_float(first) * hint_height;
+        if let Some(place) = last_hinted.filter(|place| offset < to_float(*place) + room) {
+            return (place, true);
+        }
+        let place = to_count(offset - room).max(last_hinted.unwrap_or_default());
+        // A float that is rounded down must not lead to the row above.
+        let next = place.saturating_add(1);
+        let top_of_next = to_float(next) + to_float(first) * hint_height;
+        (if offset < top_of_next { place } else { next }, false)
+    }
+
+    /// Returns how many hints of both texts stand above the row `place` of the comparison, its own one included.
+    fn hints_above_place(&self, compared: &ComparedRows, place: usize) -> usize {
+        self.hint_rows.partition_point(|row| compared.place_of(*row) <= place).saturating_add(compared.hints_beside_above(place))
     }
 
     /// Returns the offset at which `gap` ends, with hints that are `hint_height` high: where the row below it begins, or the hint of that row.

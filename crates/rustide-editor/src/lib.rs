@@ -16,6 +16,7 @@ mod classification_map;
 mod classification_to_update;
 mod colored_spans;
 mod column_layout;
+mod compared_rows;
 mod completion_history;
 mod completion_matching;
 mod completion_session;
@@ -86,6 +87,7 @@ pub use caret_steps::{character_length_after, character_length_before, home_offs
 pub use classification_map::ClassificationMap;
 pub use classification_to_update::{ClassificationToUpdate, UpdatedClassification};
 pub use column_layout::ColumnLayout;
+pub use compared_rows::ComparedRows;
 pub use completion_history::CompletionHistory;
 pub use completion_matching::matched_parts;
 pub use completion_session::{

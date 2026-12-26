@@ -208,14 +208,14 @@ impl EditorGeometry {
 
     /// Returns what of `display` is at `y` when the view is scrolled `scroll_top` heights of a row down.
     pub(crate) fn place_at(&self, display: &DisplayMap, y: f32, scroll_top: f32) -> RowPlace {
-        if display.gap().is_none() && display.hint_rows(DisplayRow::default()..DisplayRow::new(usize::MAX)).is_empty() {
+        if display.gap().is_none() && display.compared_rows().is_none() && display.hint_rows(DisplayRow::default()..DisplayRow::new(usize::MAX)).is_empty() {
             return RowPlace { row: self.row_at(y, scroll_top), is_in_hint: false };
         }
         display.place_at(y / self.line_height + scroll_top, self.hint_height_in_rows())
     }
 
     /// Returns how high a hint is, in heights of a row.
-    fn hint_height_in_rows(&self) -> f32 {
+    pub(crate) fn hint_height_in_rows(&self) -> f32 {
         self.hint_height / self.line_height
     }
 

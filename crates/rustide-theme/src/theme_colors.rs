@@ -242,6 +242,26 @@ pub struct ThemeColors {
     pub change_mark_changed_stripes: ThemeColor,
     /// The mark of "Git changes" where lines were deleted (THEMEDARK-291).
     pub change_mark_deleted: ThemeColor,
+    /// A line of a comparison that only the left text has, without marked words, and the strip with the sign beside every such line (COMPARE-030).
+    pub comparison_removed_line: ThemeColor,
+    /// Such a line with marked words.
+    pub comparison_removed_line_with_words: ThemeColor,
+    /// The marked words in it.
+    pub comparison_removed_word: ThemeColor,
+    /// The border of those words.
+    pub comparison_removed_word_border: ThemeColor,
+    /// A line of a comparison that only the right text has, without marked words, and the strip with the sign beside every such line (COMPARE-030).
+    pub comparison_added_line: ThemeColor,
+    /// Such a line with marked words.
+    pub comparison_added_line_with_words: ThemeColor,
+    /// The marked words in it.
+    pub comparison_added_word: ThemeColor,
+    /// The border of those words.
+    pub comparison_added_word_border: ThemeColor,
+    /// The slanted lines where one text of a comparison has no line beside one of the other (COMPARE-033).
+    pub comparison_filler_line: ThemeColor,
+    /// The signs beside the lines of a comparison that differ (COMPARE-031).
+    pub comparison_sign: ThemeColor,
     /// The fill of the editor's bottom bar (THEMEDARK-060).
     pub editor_bottom_bar: ThemeColor,
     /// The fill of the bottom bar's zoom box (THEMEDARK-060).

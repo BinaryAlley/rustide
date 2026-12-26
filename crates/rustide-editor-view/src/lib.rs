@@ -14,6 +14,7 @@ mod code_around_box;
 mod code_formatting;
 mod coming_back;
 mod committed_edits;
+mod comparison_frame;
 mod completion_commands;
 mod completion_description;
 mod completion_hosts;

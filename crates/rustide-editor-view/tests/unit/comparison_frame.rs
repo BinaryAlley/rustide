@@ -1,0 +1,130 @@
+//! Unit tests for [`ComparisonFrame`].
+
+use std::sync::atomic::AtomicBool;
+
+use rustide_editor::{ComparedRows, EditorModel, EditorSettings, ZoomLevel};
+use rustide_text::{ComparedSide, LineEnding, TextComparison, WhiteSpaceAtEnds};
+use rustide_theme::Theme;
+
+use crate::{
+    comparison_frame::{ComparisonFrame, slanted_lines},
+    editor_frame::{EditorFrame, FrameRectangle, Viewport},
+    editor_geometry::{EditorGeometry, InheritanceMarginPlace},
+};
+
+/// What the tests show: 800 by 600 pixels from the top.
+const VIEWPORT: Viewport = Viewport { scroll_top: 0.0, scroll_left: 0.0, width: 800.0, height: 600.0 };
+
+/// Returns the geometry of `model` at 100% with 8 px characters.
+fn geometry(model: &EditorModel) -> EditorGeometry {
+    EditorGeometry::new(&Theme::dark().metrics, model.settings(), ZoomLevel::NORMAL, 8.0, model.snapshot().line_count(), InheritanceMarginPlace::Hidden)
+}
+
+/// Returns the frames of the left and the right text in `viewport`, each with the height of its rows.
+fn frames(left: &str, right: &str, viewport: Viewport) -> [(ComparisonFrame, f32); 2] {
+    let models = [left, right].map(|text| EditorModel::new(text, LineEnding::LineFeed, EditorSettings::default()));
+    let [left_text, right_text] = models.each_ref().map(EditorModel::snapshot);
+    let comparison = TextComparison::try_new(&left_text, &right_text, WhiteSpaceAtEnds::Counted, &AtomicBool::new(false)).expect("nobody stops the comparison");
+    let mut sides = [ComparedSide::Left, ComparedSide::Right].into_iter();
+    models.map(|mut model| {
+        let side = sides.next().expect("there are two sides");
+        model.set_compared_rows(Some(ComparedRows::new(comparison.clone(), side)));
+        let geometry = geometry(&model);
+        let frame = EditorFrame::build(&model, &geometry, viewport);
+        (ComparisonFrame::build(&model, &frame, &geometry, viewport).expect("the text is compared"), geometry.line_height)
+    })
+}
+
+#[test]
+fn build_when_the_text_is_not_compared_should_return_none() {
+    // Arrange
+    let model = EditorModel::new("a", LineEnding::LineFeed, EditorSettings::default());
+    let geometry = geometry(&model);
+
+    // Act
+    let frame = ComparisonFrame::build(&model, &EditorFrame::build(&model, &geometry, VIEWPORT), &geometry, VIEWPORT);
+
+    // Assert
+    assert_eq!(frame, None);
+}
+
+/// Covers COMPARE-031 and COMPARE-033.
+#[test]
+fn build_when_lines_were_added_should_fill_them_at_the_right_and_leave_room_at_the_left() {
+    // Act
+    let [(left, row), (right, _)] = frames("a\nb", "a\nx\ny\nb", VIEWPORT);
+
+    // Assert
+    assert_eq!(left.lines, []);
+    assert_eq!(left.fillers.iter().map(|filler| (filler.top, filler.height)).collect::<Vec<_>>(), [(row, 2.0 * row)], "the room of both lines is one piece");
+    assert_eq!(right.fillers, []);
+    let places: Vec<(f32, f32)> = right.lines.iter().map(|line| (line.top, line.height)).collect();
+    assert_eq!(places, [(row, row), (2.0 * row, row)], "the lines join without a gap");
+    assert!(right.lines.iter().all(|line| !line.has_words));
+    assert_eq!((left.side, right.side), (ComparedSide::Left, ComparedSide::Right));
+}
+
+/// Covers COMPARE-031 and COMPARE-032.
+#[test]
+fn build_when_a_word_was_changed_should_mark_it_over_the_height_of_its_row_on_both_sides() {
+    // Act
+    let sides = frames("same\n\tlet first = one;", "same\n\tlet second = one;", VIEWPORT);
+
+    // Assert
+    for ((frame, row), width) in sides.into_iter().zip([5.0, 6.0]) {
+        let [line] = frame.lines.as_slice() else { panic!("one line differs: {:?}", frame.lines) };
+        let [word] = frame.words.as_slice() else { panic!("one word differs: {:?}", frame.words) };
+        assert!(line.has_words);
+        assert_eq!((word.top, word.height), (row, row));
+        assert_eq!(word.width, width * 8.0);
+    }
+}
+
+/// Covers COMPARE-111.
+#[test]
+fn build_when_the_view_is_scrolled_should_hold_only_what_is_in_view() {
+    // Arrange
+    let added = "x\n".repeat(5_000);
+    let viewport = Viewport { scroll_top: 1_000.0, ..VIEWPORT };
+
+    // Act
+    let [(left, row), (right, _)] = frames("end", &format!("{added}end"), viewport);
+
+    // Assert
+    let filler = left.fillers.first().expect("the view is full of room");
+    assert_eq!(left.fillers.len(), 1);
+    assert!(filler.height <= VIEWPORT.height + 2.0 * row, "{filler:?}");
+    assert!(right.lines.len() < 60, "{}", right.lines.len());
+}
+
+/// Covers COMPARE-033.
+#[test]
+fn slanted_lines_when_called_should_lean_like_a_slash_and_stay_inside() {
+    // Arrange
+    let area = FrameRectangle { left: 40.0, top: 20.0, width: 100.0, height: 30.0 };
+
+    // Act
+    let lines = slanted_lines(area, 10.0, 0.0);
+
+    // Assert
+    assert!(lines.len() >= 10, "one line every 10 px: {}", lines.len());
+    for ((from_left, from_top), (to_left, to_top)) in lines {
+        assert!(from_left < to_left && from_top > to_top, "a line rises to the right");
+        assert!((to_left - from_left - (from_top - to_top)).abs() < 0.01, "a line is as wide as high");
+        assert!(from_left >= 40.0 && to_left <= 140.0 && to_top >= 20.0 && from_top <= 50.0);
+    }
+}
+
+/// Covers COMPARE-033: the lines are part of the text, so they move with it.
+#[test]
+fn slanted_lines_when_the_text_is_scrolled_should_move_with_it() {
+    // Arrange
+    let area = |top: f32| FrameRectangle { left: 0.0, top, width: 100.0, height: 30.0 };
+
+    // Act
+    let (before, after) = (slanted_lines(area(20.0), 10.0, 0.0), slanted_lines(area(17.0), 10.0, 3.0));
+
+    // Assert
+    let moved: Vec<_> = before.into_iter().map(|((from_left, from_top), (to_left, to_top))| ((from_left, from_top - 3.0), (to_left, to_top - 3.0))).collect();
+    assert_eq!(moved, after);
+}

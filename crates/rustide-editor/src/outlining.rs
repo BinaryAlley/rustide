@@ -5,7 +5,7 @@ use std::ops::Range;
 use rustide_language::ReferenceCount;
 use rustide_text::{Bias, ByteOffset, LineIndex, TextBuffer, TextSnapshot, TextVersion};
 
-use crate::{DisplayMap, ReferenceHint, ReferenceHints, RegionIndex, StructureKind, StructureRegion};
+use crate::{ComparedRows, DisplayMap, ReferenceHint, ReferenceHints, RegionIndex, StructureKind, StructureRegion};
 
 /// The collapsible regions of a document, which of them are collapsed, the rows that leaves, and the hints and the gap between them.
 #[derive(Debug, Clone, Default)]
@@ -20,6 +20,8 @@ pub struct Outlining {
     are_hints_shown: bool,
     /// The gap below a line: where that line starts in the buffer's current version, and how many heights of a row the gap takes.
     gap: Option<(ByteOffset, usize)>,
+    /// How the rows are placed beside those of a compared text, for the buffer's current version.
+    compared: Option<ComparedRows>,
 }
 
 impl Outlining {
@@ -133,6 +135,7 @@ impl Outlining {
         self.hints.map_forward(buffer, version);
         self.gap = other.gap;
         self.map_gap_forward(buffer, version);
+        self.compared = other.compared.as_ref().and_then(|compared| compared.mapped(buffer));
         self.rebuild(&buffer.snapshot());
     }
 
@@ -146,6 +149,20 @@ impl Outlining {
     pub(crate) fn set_gap(&mut self, gap: Option<(LineIndex, usize)>, snapshot: &TextSnapshot) {
         self.gap = gap.map(|(line, rows)| (snapshot.line_start(line).unwrap_or_else(|| snapshot.length()), rows));
         self.rebuild(snapshot);
+    }
+
+    /// Places the rows of `snapshot` beside those of a text that it is compared with, or by themselves again.
+    pub(crate) fn set_compared_rows(&mut self, compared: Option<ComparedRows>, snapshot: &TextSnapshot) {
+        self.compared = compared;
+        self.rebuild(snapshot);
+    }
+
+    /// Takes the places of the rows beside a compared text over from `other`, for the text of `buffer`, which knows how that of `other` became it. When it
+    /// does not know, the rows stand by themselves until the texts are compared anew.
+    pub(crate) fn take_compared_rows(&mut self, other: &Self, buffer: &TextBuffer) {
+        if other.compared.is_some() || self.compared.is_some() {
+            self.set_compared_rows(other.compared.as_ref().and_then(|compared| compared.mapped(buffer)), &buffer.snapshot());
+        }
     }
 
     /// Moves the gap from version `from` to the buffer's current version. Text put in at the start of its line goes before the line.
@@ -211,6 +228,7 @@ impl Outlining {
         self.regions.map_forward(buffer, from, edited);
         self.hints.map_forward(buffer, from);
         self.map_gap_forward(buffer, from);
+        self.compared = self.compared.take().and_then(|compared| compared.mapped(buffer));
         self.rebuild(&buffer.snapshot());
     }
 
@@ -222,6 +240,7 @@ impl Outlining {
         self.regions.map_forward(buffer, from, edited);
         self.hints.map_forward(buffer, from);
         self.map_gap_forward(buffer, from);
+        self.compared = self.compared.take().and_then(|compared| compared.mapped(buffer));
         if self.regions.has_collapsed() {
             let reached: Vec<ByteOffset> = edited
                 .iter()
@@ -269,12 +288,15 @@ impl Outlining {
 
     /// Rebuilds the display map for `snapshot`.
     pub(crate) fn rebuild(&mut self, snapshot: &TextSnapshot) {
-        let display = DisplayMap::new(snapshot.line_count(), self.regions.hidden_lines(snapshot));
+        // In a compared text nothing is hidden (COMPARE-038).
+        let hidden = self.compared.is_none().then(|| self.regions.hidden_lines(snapshot));
+        let display = DisplayMap::new(snapshot.line_count(), hidden.into_iter().flatten());
         let hints = if self.are_hints_shown { self.hints.all() } else { &[] };
         let display = display.with_hints(hints.iter().map(|hint: &ReferenceHint| hint.line));
-        self.display = match self.gap {
-            Some((line_start, rows)) => display.with_gap(snapshot.line_of(line_start.min(snapshot.length())), rows),
-            None => display,
+        self.display = match (&self.compared, self.gap) {
+            (Some(compared), _) => display.with_compared_rows(compared.clone()),
+            (None, Some((line_start, rows))) => display.with_gap(snapshot.line_of(line_start.min(snapshot.length())), rows),
+            (None, None) => display,
         };
     }
 

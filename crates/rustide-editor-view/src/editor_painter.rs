@@ -13,6 +13,7 @@ use rustide_user_interface::{ChangeMarkKind, ColoredMarks, TypingReceiver, to_co
 use crate::{
     EditorView,
     change_tracking::{FrameChangeMark, ScrollBarChangeMark},
+    comparison_frame::{ComparisonFrame, ComparisonMetrics},
     diagnostic_lines::{DiagnosticLine, paint_diagnostic_lines},
     editor_frame::{CollapsedBox, EditorFrame, FrameOutline, FrameRectangle, FrameRow},
     editor_geometry::{EditorGeometry, mark_top, to_float, vertical_thumb},
@@ -25,6 +26,8 @@ use crate::{
 pub(crate) struct EditorPaint {
     /// What to paint.
     pub(crate) frame: EditorFrame,
+    /// What the comparison with another text adds to it, with its sizes at the zoom, while there is one (COMPARE-030).
+    pub(crate) comparison: Option<(ComparisonFrame, ComparisonMetrics)>,
     /// The lines that stay at the top, over all of that (STICKY-010).
     pub(crate) sticky_lines: EditorFrame,
     /// The marks of characters that cannot be seen in each of these lines (INVISCHAR-034).
@@ -180,6 +183,9 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         let colors = &paint.colors;
         let area_width = f32::from(area.size.width);
         window.paint_quad(fill(rectangle(0.0, 0.0, geometry.indicator_right, f32::from(area.size.height)), to_color(colors.indicator_margin)));
+        if let Some((comparison, metrics)) = &paint.comparison {
+            comparison.paint((&geometry, *metrics, colors), (area_width, paint.rows.0 * geometry.line_height), &at, window);
+        }
         for row in paint.frame.rows.iter().filter(|row| row.collapsed_box.is_some()) {
             window.paint_quad(fill(rectangle(geometry.text_left, row.top, area_width, geometry.line_height), to_color(colors.collapsed_row_fill)));
         }

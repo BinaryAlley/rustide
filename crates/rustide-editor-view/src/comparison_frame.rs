@@ -1,0 +1,253 @@
+//! What a comparison adds to the frame of an editor: the fills of the lines that differ, the boxes of their changed words, and the room for lines that only
+//! the other text has (COMPARE-030 to COMPARE-035).
+
+use std::ops::Range;
+
+use gpui::{Bounds, PathBuilder, Pixels, Point, Window, fill, point, px, quad, size};
+use rustide_editor::{EditorModel, visual_column};
+use rustide_text::{ByteOffset, ComparedSide, LineIndex};
+use rustide_theme::{ThemeColor, ThemeColors, ThemeMetrics};
+use rustide_user_interface::to_color;
+
+use crate::{
+    editor_frame::{EditorFrame, FrameRectangle, Viewport},
+    editor_geometry::{EditorGeometry, to_float},
+};
+
+/// The two ends of a line, each from the left and from the top.
+pub(crate) type LineEnds = ((f32, f32), (f32, f32));
+
+/// The difference's fills, boxes and room of one of two compared texts that are in view, worked out without drawing, in pixels from the editor's top left
+/// corner. Only what is in view is worked out (COMPARE-111).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ComparisonFrame {
+    /// Which of the texts it is: the lines at the left are removed ones, those at the right added ones.
+    pub(crate) side: ComparedSide,
+    /// The lines that differ, from the top to the bottom.
+    pub(crate) lines: Vec<DifferingLine>,
+    /// The boxes of the changed words (COMPARE-032).
+    pub(crate) words: Vec<FrameRectangle>,
+    /// The room for lines that only the other text has, over the width of the view (COMPARE-033).
+    pub(crate) fillers: Vec<FrameRectangle>,
+}
+
+/// A line that differs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DifferingLine {
+    /// The top of its fill, which begins where the line above it in the same difference ends.
+    pub(crate) top: f32,
+    /// The height of its fill.
+    pub(crate) height: f32,
+    /// The top of its row, in which its sign stands.
+    pub(crate) row_top: f32,
+    /// Whether some of its words are marked, and the line has the weaker fill therefore.
+    pub(crate) has_words: bool,
+}
+
+/// The sizes of a comparison at the zoom, from the theme.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ComparisonMetrics {
+    /// The width of the strip with the signs.
+    pub(crate) sign_strip_width: f32,
+    /// The thickness of the border of a changed word.
+    pub(crate) word_border: f32,
+    /// The thickness of the slanted lines in the room for lines that only the other text has.
+    pub(crate) filler_line_width: f32,
+    /// How far those lines are from each other.
+    pub(crate) filler_line_distance: f32,
+}
+
+impl ComparisonMetrics {
+    /// Returns the sizes that `metrics` sets, `scale` times as large.
+    pub(crate) fn of(metrics: &ThemeMetrics, scale: f32) -> Self {
+        Self {
+            sign_strip_width: metrics.comparison_sign_strip_width.get() * scale,
+            word_border: metrics.comparison_word_border_width.get(),
+            filler_line_width: metrics.comparison_filler_line_width.get(),
+            filler_line_distance: metrics.comparison_filler_line_distance.get(),
+        }
+    }
+}
+
+impl ComparisonFrame {
+    /// Works out what the comparison adds to `frame`, the frame of `model` in `viewport`, or returns `None` when the text is not compared with another one.
+    pub(crate) fn build(model: &EditorModel, frame: &EditorFrame, geometry: &EditorGeometry, viewport: Viewport) -> Option<Self> {
+        let display = model.outlining().display_map();
+        let compared = display.compared_rows()?;
+        let (comparison, side) = (compared.comparison(), compared.side());
+        let mut found = Self { side, lines: Vec::new(), words: Vec::new(), fillers: Vec::new() };
+        let mut line_above: Option<(usize, f32)> = None;
+        for row in &frame.rows {
+            let line = LineIndex::new(row.number.saturating_sub(1));
+            let Some(place) = comparison.row_of(side, line).filter(|place| comparison.row(*place).is_some_and(|compared_row| !compared_row.is_equal)) else {
+                line_above = None;
+                continue;
+            };
+            let bottom = row.top + geometry.line_height;
+            // Room for a hint within a difference belongs to it (COMPARE-031).
+            let top = line_above.filter(|(above, _)| above.saturating_add(1) == place).map_or(row.top, |(_, bottom_above)| bottom_above);
+            let words = found.add_words(model, line, row.top, (geometry, viewport), &comparison.changed_words(side, line));
+            found.lines.push(DifferingLine { top, height: bottom - top, row_top: row.top, has_words: words });
+            line_above = Some((place, bottom));
+        }
+        let shown = viewport.scroll_top..viewport.scroll_top + viewport.height / geometry.line_height;
+        found.fillers = display
+            .filler_rows(shown, geometry.hint_height_in_rows())
+            .into_iter()
+            .map(|rows| FrameRectangle {
+                left: geometry.text_left,
+                top: (rows.start - viewport.scroll_top) * geometry.line_height,
+                width: (viewport.width - geometry.text_left).max(0.0),
+                height: (rows.end - rows.start) * geometry.line_height,
+            })
+            .collect();
+        Some(found)
+    }
+
+    /// Adds the boxes of `words`, which are from the start of `line`, whose row is at `top`. Returns whether there are any.
+    fn add_words(
+        &mut self,
+        model: &EditorModel,
+        line: LineIndex,
+        top: f32,
+        (geometry, viewport): (&EditorGeometry, Viewport),
+        words: &[Range<ByteOffset>],
+    ) -> bool {
+        let snapshot = model.snapshot();
+        let start = snapshot.line_start(line).unwrap_or_default();
+        let layout = model.settings().column_layout();
+        let left_of = |offset: ByteOffset| {
+            let column = visual_column(&snapshot, ByteOffset::new(start.get().saturating_add(offset.get())), layout);
+            geometry.x_of_column(to_float(column), viewport.scroll_left)
+        };
+        self.words.extend(words.iter().map(|word| {
+            let left = left_of(word.start);
+            FrameRectangle { left, top, width: left_of(word.end) - left, height: geometry.line_height }
+        }));
+        !words.is_empty()
+    }
+
+    /// Paints the fills, boxes and room, below everything else of the text, whose area is `width` wide and scrolled `scrolled` pixels down.
+    pub(crate) fn paint(
+        &self,
+        (geometry, metrics, colors): (&EditorGeometry, ComparisonMetrics, &ThemeColors),
+        (width, scrolled): (f32, f32),
+        at: &impl Fn(f32, f32) -> Point<Pixels>,
+        window: &mut Window,
+    ) {
+        let colors = SideColors::of(colors, self.side);
+        let strip_left = geometry.text_left - metrics.sign_strip_width;
+        for line in &self.lines {
+            let area = |left: f32, right: f32| Bounds::new(at(left, line.top), size(px(right - left), px(line.height)));
+            let of_line = if line.has_words { colors.line_with_words } else { colors.line };
+            window.paint_quad(fill(area(geometry.text_left, width), to_color(of_line)));
+            window.paint_quad(fill(area(strip_left, geometry.text_left), to_color(colors.line)));
+            self.paint_sign((strip_left, line.row_top, metrics.sign_strip_width), geometry, colors.sign, at, window);
+        }
+        let text_bounds = Bounds::from_corners(at(geometry.text_left, 0.0), at(width, 1.0e6));
+        window.with_content_mask(Some(gpui::ContentMask { bounds: text_bounds }), |masked| {
+            for word in &self.words {
+                let bounds = Bounds::new(at(word.left, word.top), size(px(word.width), px(word.height)));
+                let border = to_color(colors.word_border);
+                masked.paint_quad(quad(bounds, px(0.0), to_color(colors.word), px(metrics.word_border), border, gpui::BorderStyle::Solid));
+            }
+        });
+        for filler in &self.fillers {
+            let mut lines = PathBuilder::stroke(px(metrics.filler_line_width));
+            for ((from_left, from_top), (to_left, to_top)) in slanted_lines(*filler, metrics.filler_line_distance, scrolled) {
+                lines.move_to(at(from_left, from_top));
+                lines.line_to(at(to_left, to_top));
+            }
+            if let Ok(path) = lines.build() {
+                window.paint_path(path, to_color(colors.filler_line));
+            }
+        }
+    }
+
+    /// Paints the sign of a line in the strip that is `strip_width` wide from `left` on, in the row at `top`: a minus for a removed line, a plus for an added
+    /// one. It is drawn, not written, so that it is sharp and in the middle in every font.
+    fn paint_sign(
+        &self,
+        (left, top, strip_width): (f32, f32, f32),
+        geometry: &EditorGeometry,
+        color: ThemeColor,
+        at: &impl Fn(f32, f32) -> Point<Pixels>,
+        window: &mut Window,
+    ) {
+        let thickness = geometry.scale.round().max(1.0);
+        let length = strip_width - 2.0 * thickness;
+        let (middle_left, middle_top) = (left + strip_width / 2.0, top + geometry.line_height / 2.0);
+        let bar = |bar_width: f32, bar_height: f32| Bounds {
+            origin: { point(at(middle_left - bar_width / 2.0, 0.0).x, at(0.0, middle_top - bar_height / 2.0).y) },
+            size: size(px(bar_width), px(bar_height)),
+        };
+        window.paint_quad(fill(bar(length, thickness), to_color(color)));
+        match self.side {
+            ComparedSide::Left => {}
+            ComparedSide::Right => window.paint_quad(fill(bar(thickness, length), to_color(color))),
+        }
+    }
+}
+
+/// The colors of one side of a comparison.
+#[derive(Debug, Clone, Copy)]
+struct SideColors {
+    /// The fill of a line without marked words, and of the strip with the sign.
+    line: ThemeColor,
+    /// The fill of a line with marked words.
+    line_with_words: ThemeColor,
+    /// The fill of a marked word.
+    word: ThemeColor,
+    /// The border of a marked word.
+    word_border: ThemeColor,
+    /// The slanted lines.
+    filler_line: ThemeColor,
+    /// The signs.
+    sign: ThemeColor,
+}
+
+impl SideColors {
+    /// Returns those of `colors` that `side` has.
+    const fn of(colors: &ThemeColors, side: ComparedSide) -> Self {
+        let (filler_line, sign) = (colors.comparison_filler_line, colors.comparison_sign);
+        match side {
+            ComparedSide::Left => Self {
+                line: colors.comparison_removed_line,
+                line_with_words: colors.comparison_removed_line_with_words,
+                word: colors.comparison_removed_word,
+                word_border: colors.comparison_removed_word_border,
+                filler_line,
+                sign,
+            },
+            ComparedSide::Right => Self {
+                line: colors.comparison_added_line,
+                line_with_words: colors.comparison_added_line_with_words,
+                word: colors.comparison_added_word,
+                word_border: colors.comparison_added_word_border,
+                filler_line,
+                sign,
+            },
+        }
+    }
+}
+
+/// Returns lines that rise to the right at half a right angle through `area`, `distance` apart along its edges and cut off at them. They stay with the text,
+/// which is scrolled `scrolled` pixels down.
+pub(crate) fn slanted_lines(area: FrameRectangle, distance: f32, scrolled: f32) -> Vec<LineEnds> {
+    let (right, bottom) = (area.left + area.width, area.top + area.height);
+    // On each line the distances from the left and from the top of the text have one sum, a multiple of the distance.
+    let mut sum = ((area.left + area.top + scrolled) / distance).floor() * distance - scrolled + distance;
+    let mut lines = Vec::new();
+    while sum < right + bottom {
+        let (from_left, to_left) = ((sum - bottom).max(area.left), (sum - area.top).min(right));
+        if from_left < to_left {
+            lines.push(((from_left, sum - from_left), (to_left, sum - to_left)));
+        }
+        sum += distance;
+    }
+    lines
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/comparison_frame.rs"]
+mod tests;

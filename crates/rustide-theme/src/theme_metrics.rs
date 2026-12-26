@@ -241,6 +241,22 @@ pub struct ThemeMetrics {
     pub editor_change_mark_scroll_width: LogicalPixels,
     /// The least height of a change mark in the vertical scroll bar (EDITOR-038).
     pub editor_change_mark_scroll_min_height: LogicalPixels,
+    /// The width of the strip with the signs beside the lines of a comparison that differ (COMPARE-031).
+    pub comparison_sign_strip_width: LogicalPixels,
+    /// The thickness of the border of the marked words of a comparison (COMPARE-032).
+    pub comparison_word_border_width: LogicalPixels,
+    /// The thickness of the slanted lines where one text of a comparison has no line (COMPARE-033).
+    pub comparison_filler_line_width: LogicalPixels,
+    /// The distance between those lines, from left to right.
+    pub comparison_filler_line_distance: LogicalPixels,
+    /// The height of the upper line of a comparison (COMPARE-010).
+    pub comparison_upper_line_height: LogicalPixels,
+    /// The height of the line with the names of the texts of a comparison (COMPARE-012).
+    pub comparison_names_height: LogicalPixels,
+    /// The space left of each of those names.
+    pub comparison_names_inset: LogicalPixels,
+    /// The least width that the line between the texts of a comparison leaves each of them (COMPARE-044).
+    pub comparison_smallest_side_width: LogicalPixels,
     /// The width of the outlining margin.
     pub editor_outlining_margin: LogicalPixels,
     /// The space between the outlining margin and the text.

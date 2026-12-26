@@ -20,6 +20,7 @@ use crate::{
     EditorView,
     caret_position::{caret_position_text, longest_caret_position},
     change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
+    comparison_frame::{ComparisonFrame, ComparisonMetrics},
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_context_menu::editor_context_menu,
@@ -42,10 +43,9 @@ impl EditorView {
         self.uncover_caret();
         let Some(model) = self.model() else { return div().into_any_element() };
         let font = editor_font(&theme.fonts, window, context);
-        let zoom = model.zoom();
+        let (zoom, snapshot) = (model.zoom(), model.snapshot());
         let font_size = px(theme.fonts.editor_size.get() * zoom.factor());
         let cell_width = character_width(&font, font_size, window);
-        let snapshot = model.snapshot();
         let geometry = self.geometry_of(model, &theme.metrics, cell_width);
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
         let viewport = self.viewport(theme, window);
@@ -69,6 +69,7 @@ impl EditorView {
             change_marks,
             scroll_bar_change_marks,
             change_mark_metrics: ChangeMarkMetrics::of(metrics),
+            comparison: ComparisonFrame::build(model, &frame, &geometry, viewport).map(|found| (found, ComparisonMetrics::of(metrics, geometry.scale))),
             frame,
             sticky_lines: EditorFrame::default(),
             sticky_invisible_characters: Vec::new(),

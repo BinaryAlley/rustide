@@ -8,3 +8,18 @@ pub enum ComparedSide {
     /// The newer text, whose lines are added.
     Right,
 }
+
+impl ComparedSide {
+    /// Returns the side of the other text.
+    #[must_use]
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/compared_side.rs"]
+mod tests;

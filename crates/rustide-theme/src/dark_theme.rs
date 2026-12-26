@@ -146,6 +146,17 @@ const fn dark_colors() -> ThemeColors {
         change_mark_changed: ThemeColor::rgb(0x00, 0x78, 0xD4),         // THEMEDARK-291
         change_mark_changed_stripes: ThemeColor::rgb(0x1C, 0x26, 0x2D), // THEMEDARK-291
         change_mark_deleted: ThemeColor::rgb(0xDF, 0x62, 0x62),         // THEMEDARK-291
+        // COMPARE-030
+        comparison_removed_line: ThemeColor::rgb(0x3C, 0x00, 0x00),
+        comparison_removed_line_with_words: ThemeColor::rgb(0x2D, 0x00, 0x00),
+        comparison_removed_word: ThemeColor::rgb(0x3C, 0x00, 0x00),
+        comparison_removed_word_border: ThemeColor::rgb(0xFF, 0x66, 0x66),
+        comparison_added_line: ThemeColor::rgb(0x26, 0x5E, 0x4D),
+        comparison_added_line_with_words: ThemeColor::rgb(0x15, 0x35, 0x2C),
+        comparison_added_word: ThemeColor::rgb(0x26, 0x5E, 0x4D),
+        comparison_added_word_border: ThemeColor::rgb(0x76, 0x92, 0x3C),
+        comparison_filler_line: ThemeColor::rgb(0x41, 0x3F, 0x41),
+        comparison_sign: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
         editor_bottom_bar: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         zoom_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),
         zoom_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),
@@ -532,6 +543,15 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_change_mark_triangle_height: LogicalPixels::new(10.0),
         editor_change_mark_scroll_width: LogicalPixels::new(6.0),
         editor_change_mark_scroll_min_height: LogicalPixels::new(3.0),
+        comparison_sign_strip_width: LogicalPixels::new(8.0),
+        comparison_word_border_width: LogicalPixels::new(2.0),
+        comparison_filler_line_width: LogicalPixels::new(1.0),
+        comparison_filler_line_distance: LogicalPixels::new(10.0),
+        // Together as high as measured (COMPARE-010).
+        comparison_upper_line_height: LogicalPixels::new(28.0),
+        comparison_names_height: LogicalPixels::new(28.0),
+        comparison_names_inset: LogicalPixels::new(8.0),
+        comparison_smallest_side_width: LogicalPixels::new(100.0),
         editor_outlining_margin: LogicalPixels::new(16.0),
         editor_text_inset: LogicalPixels::new(4.0),
         editor_bottom_bar_height: LogicalPixels::new(19.0),
