@@ -95,9 +95,17 @@ fn load_solution(solution_path: &Path, way: (&HostLaunchOptions, &EvaluationClea
     let project_paths = solution.project_paths();
     finisher.finish_missing(&project_paths);
     let folders = folders_of(solution.folder(), &project_paths);
-    let solution_folder = solution.folder().to_string_lossy().into_owned();
+    // The pair is named from the start, so that this reading and every later one agree on it (BUILDCONFIG-025).
+    let (configuration, platform) = solution.configurations().default_pair();
+    let request = EvaluateProjectsRequest {
+        request_id: RequestId::new(1),
+        solution_path: solution_path.to_string_lossy().into_owned(),
+        project_paths: project_paths.iter().map(|path| path.to_string_lossy().into_owned()).collect(),
+        configuration: Some(configuration),
+        platform: Some(platform),
+    };
     send(events, SolutionLoadEvent::SolutionRead(solution));
-    let outcome = if project_paths.is_empty() { Ok(()) } else { evaluate_projects(solution_folder, &project_paths, way, events, host) };
+    let outcome = if project_paths.is_empty() { Ok(()) } else { evaluate_projects(request, way, events, host) };
     send(events, outcome.map_or_else(SolutionLoadEvent::Failed, |()| SolutionLoadEvent::Finished));
     finisher.finish_the_rest(folders);
 }
@@ -113,27 +121,19 @@ fn folders_of(solution_folder: &Path, project_paths: &[PathBuf]) -> Vec<PathBuf>
     folders
 }
 
-/// Has a new host evaluate the projects at `project_paths`, which it reports to `events`, and ends it.
+/// Has a new host evaluate the projects that `request` names, which it reports to `events`, and ends it.
 ///
 /// # Errors
 ///
 /// Returns why the host could not be started or stopped early, or why the projects may not be evaluated.
 fn evaluate_projects(
-    solution_folder: String,
-    project_paths: &[PathBuf],
+    request: EvaluateProjectsRequest,
     (options, clearance): (&HostLaunchOptions, &EvaluationClearance),
     events: &Sender<SolutionLoadEvent>,
     host: &Mutex<Option<ProcessTree>>,
 ) -> Result<(), WorkspaceError> {
     let outcome = start_host(options, host).and_then(|connection| {
         clearance.still_holds()?;
-        let request = EvaluateProjectsRequest {
-            request_id: RequestId::new(1),
-            solution_path: solution_folder,
-            project_paths: project_paths.iter().map(|path| path.to_string_lossy().into_owned()).collect(),
-            configuration: None,
-            platform: None,
-        };
         run_host_session(connection.reader, connection.writer, request, events)
     });
     end_host(host.lock().take().as_ref());

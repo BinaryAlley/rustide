@@ -3,7 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     iter, mem,
-    path::{Path, PathBuf},
+    path::{self, Path, PathBuf},
     sync::Arc,
     time::SystemTime,
 };
@@ -67,6 +67,9 @@ pub struct SolutionService {
     access_task: Option<Task<()>>,
     /// The load in progress; dropping it stops the language host.
     load: Option<SolutionLoad>,
+    /// Whether the language host reads all projects again while the load may still go on, so that what the load finds in them is out of date
+    /// (BUILDCONFIG-021).
+    is_load_outdated: bool,
     /// What the status bar says about how the load ended, from the load's last event until the tree covers that event.
     outcome: Option<SharedString>,
     /// The task that applies the load's events.
@@ -111,6 +114,7 @@ impl SolutionService {
             tree: None,
             access_task: None,
             load: None,
+            is_load_outdated: false,
             outcome: None,
             load_task: None,
             build_task: None,
@@ -205,6 +209,7 @@ impl SolutionService {
             return;
         };
         self.is_load_put_off = false;
+        self.is_load_outdated = true;
         self.put_off_projects.clear();
         self.load_workspace(&path, client, clearance.clone(), context);
         self.readings.clear();
@@ -374,6 +379,8 @@ impl SolutionService {
 
     /// Closes the open solution, if any, and starts opening the solution at `path`, which `opener` may use, on behalf of `opener` and as `clearance` allows.
     fn start(&mut self, path: PathBuf, clearance: EvaluationClearance, opener: CommandOrigin, context: &mut Context<'_, Self>) {
+        // The language host refuses a path that is not absolute (BUILDCONFIG-025), and Rustide can be started with one.
+        let path = if path.is_absolute() { path } else { path::absolute(&path).unwrap_or(path) };
         self.close(context);
         self.opener = opener;
         StatusMessage::set(context, opening_message(&path));
@@ -457,6 +464,7 @@ impl SolutionService {
         self.unfollowed_files.clear();
         self.follow_task = None;
         self.load = None;
+        self.is_load_outdated = false;
         self.outcome = None;
         self.unread_workspace = None;
         self.configuration = None;
@@ -689,8 +697,8 @@ impl SolutionService {
 
     /// Asks the language host behind `client` for the project at `project`, which `clearance` allows.
     fn start_reading(&mut self, project: &Path, client: &LanguageHostClient, clearance: EvaluationClearance, context: &mut Context<'_, Self>) {
-        let Some(folder) = self.session.as_ref().map(|session| session.solution().folder().to_path_buf()) else { return };
-        let evaluation = client.evaluate_project(&folder, project, clearance.clone());
+        let Some(session) = &self.session else { return };
+        let evaluation = client.evaluate_project(session.solution().path(), project, clearance.clone());
         let task = Self::follow_reading(project.to_path_buf(), evaluation, clearance, context);
         self.readings.insert(project.to_path_buf(), task);
     }
@@ -777,6 +785,8 @@ impl SolutionService {
                     self.open_workspace(context);
                     self.session = Some(SolutionSession::new(solution));
                 }
+                // The answers to the later reading count, whichever come first.
+                SolutionLoadEvent::ProjectEvaluated { .. } if self.is_load_outdated => {}
                 SolutionLoadEvent::ProjectEvaluated { project_path, outcome } => {
                     note_inputs(&project_path, Some(&outcome), context);
                     if let Some(session) = &mut self.session {
@@ -787,6 +797,10 @@ impl SolutionService {
                     self.take_in(RecoveredSave { target, temporary_path, recovery }, context);
                 }
                 SolutionLoadEvent::Finished => self.outcome = Some(StatusMessage::READY.into()),
+                SolutionLoadEvent::Failed(error) if self.is_load_outdated => {
+                    tracing::warn!(%error, "the first reading of the projects failed after a later one had replaced it");
+                    self.outcome = Some(StatusMessage::READY.into());
+                }
                 SolutionLoadEvent::Failed(error) => {
                     if self.unread_workspace.take().is_some() {
                         LanguageKnowledge::set_loading(context, false);

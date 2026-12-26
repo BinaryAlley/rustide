@@ -6,6 +6,8 @@ The frontend and the host talk over the host's standard input and output, one JS
 
 MSBuild is not shipped with the host. On the first request, the host locates the .NET SDK that the `dotnet` command would choose in the solution's folder, honoring a `global.json` there or above, and loads that SDK's MSBuild.
 
+The frontend names the configuration and platform of the solution only. Which ones each project has in them stands in the solution file, and one place reads it for building, evaluating and the language services: `SolutionPairs`. It reads the file once for each state of it, not once for each request. Roslyn loads everything in one pair, so projects with different ones are loaded pair by pair and then joined (`SolutionLoader`); for each part, Roslyn reads a filter file (`.slnf`) that is written to the temporary folder and deleted at once.
+
 When Rustide adds files to a project, the frontend names them with a `sourceFilesAddedNotification`, so that the language services have them at once, and then asks for the project to be evaluated again, whose answer replaces what was expected. An evaluation also lists the project's item patterns, in the order in which MSBuild applies them, and the empty folders that the project does not leave out.
 
 When Rustide has written, made, replaced or deleted files that are not open, the frontend names them with a `sourceFilesChangedNotification` (DIAG-015 to DIAG-017 and DIAG-044 in `specs/editor/diagnostics.md`), so that the language services go by the files as they are now. Files that no project of the solution has, project files among them, are ignored.

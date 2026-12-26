@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    env,
     ffi::OsStr,
     fs,
     path::PathBuf,
@@ -279,6 +280,56 @@ fn set_configuration_pair_when_the_pair_changes_should_read_again_and_the_opened
     assert_eq!(reopened_pair, (Some("Release".to_owned()), Some("x64".to_owned())));
 }
 
+/// Covers BUILDCONFIG-021, as for a remembered pair that is known only after the first reading has begun: what that reading still finds in the old pair, and
+/// how it ends, is dropped, so the projects show only what was found in the new one.
+#[test]
+fn set_configuration_pair_when_the_first_reading_goes_on_should_drop_what_it_still_finds() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let service = service(&context);
+    let load = FakeSolutionLoad::new("Sample", 2);
+    let events = load.load();
+    service.update(&mut context, |opened, service_context| opened.open_load(events, service_context));
+    load.read_solution();
+    load.evaluate_project(0);
+    context.run_until_parked();
+
+    // Act
+    service.update(&mut context, |opened, service_context| opened.set_configuration_pair("Release", "x64", service_context));
+    load.fail_project(0);
+    load.evaluate_project(1);
+    load.stop();
+    context.run_until_parked();
+
+    // Assert
+    let states: Vec<_> = context.read(|app| {
+        let session = service.read(app).session().expect("the solution is open");
+        (0..2).map(|index| session.project_state(&load.project_path(index)).cloned()).collect()
+    });
+    assert!(matches!(states.as_slice(), [Some(ProjectState::Loaded(_)), Some(ProjectState::Loading)]), "{states:?}");
+    let message = context.read(|app| StatusMessage::text(app).to_string());
+    assert!(!message.contains("the host is gone"), "{message}");
+}
+/// Covers BUILDCONFIG-025: the language host refuses a path that is not absolute, so one that a person has started Rustide with, such as `Shop.slnx`, is
+/// completed from the folder in which Rustide runs before the solution is opened.
+#[test]
+fn open_when_the_path_is_relative_should_open_the_file_in_the_current_folder() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    expect_other_threads(&context);
+    let service = service(&context);
+    let expected = env::current_dir().expect("the test runs in a folder").join("Missing.slnx");
+
+    // Act
+    service.update(&mut context, |opened, service_context| opened.open(PathBuf::from("Missing.slnx"), service_context));
+
+    // Assert
+    let message = context.read(|app| StatusMessage::text(app).to_string());
+    assert!(message.contains(&*expected.to_string_lossy()), "{message}");
+}
 /// Covers BUILDCONFIG-021: choosing a pair before a solution is open or without a language host keeps the pair for the next open and starts nothing.
 #[test]
 fn set_configuration_pair_without_a_host_or_solution_should_start_nothing() {
