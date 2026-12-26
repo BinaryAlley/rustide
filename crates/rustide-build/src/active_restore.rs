@@ -34,6 +34,9 @@ pub(crate) struct ActiveRestore {
     pub(crate) cause: RestoreCause,
     /// What there was before it, once that was looked at and until it has ended.
     pub(crate) before: Option<RestoredPackages>,
+    /// What [`SolutionService::package_change_count`](rustide_user_interface::SolutionService::package_change_count) was when its process began, so that
+    /// it knows no later change.
+    pub(crate) known_change_count: Option<u64>,
     /// Its process, from the moment when `before` is known until it has ended.
     pub(crate) run: Option<EndOnDrop>,
     /// Ends it by force when it was cancelled and has not ended in time.
@@ -45,6 +48,6 @@ pub(crate) struct ActiveRestore {
 impl ActiveRestore {
     /// Creates the restore of `record`, which `cause` started and which has no process yet.
     pub(crate) const fn new(record: Arc<BuildRecord>, cause: RestoreCause) -> Self {
-        Self { record, cause, before: None, run: None, limit: None, is_over: false }
+        Self { record, cause, before: None, known_change_count: None, run: None, limit: None, is_over: false }
     }
 }

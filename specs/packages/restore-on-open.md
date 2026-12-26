@@ -106,12 +106,14 @@ both of 2026-12-19.
   project or from the others.
 - **RESTORE-054** — **What a running restore does not know** (decision, 2026-12-26). A restore knows the projects and
   references as they were when it began. When Rustide has added a project or changed references since then:
-  - the restore that was remembered for it (RESTORE-045) starts as soon as the running one has ended. A build that waits goes on
-    waiting for that one, and then does not restore again (RESTORE-020);
-  - without such a restore, a build that waited restores itself, as without a restore before it, since that is not for nothing;
+  - the restore that was remembered for it (RESTORE-045) starts as soon as the running one has ended, unless a build waits;
+  - a build that waited restores itself, as without a restore before it, since that is not for nothing (RESTORE-020). It does so
+    in the place of the remembered restore, and none follows, unless that build is cancelled. A build that does not restore
+    (RESTORE-031) waits for the remembered restore too, so that it has the packages;
   - whether packages came (RESTORE-012) goes by what the language services know, not by when the added project is read. If
     its packages came after they had loaded the solution, they load it once more, also when the project is read only after the
-    restore. If its packages were there already, nothing is loaded again.
+    restore. Rustide waits a quarter of a second then for others that are read, so that projects added together cost one load.
+    If the packages were there already, nothing is loaded again.
 
 ### Settings
 

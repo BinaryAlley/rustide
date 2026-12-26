@@ -5,6 +5,7 @@ use std::{
     iter, mem,
     path::{Path, PathBuf},
     sync::Arc,
+    time::SystemTime,
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity};
@@ -95,6 +96,8 @@ pub struct SolutionService {
     opener: CommandOrigin,
     /// How often [`Self::close`] has made room for something else, which tells whether the open solution is still the same one.
     closing_count: u64,
+    /// How often Rustide itself has added projects or changed references so far.
+    package_change_count: u64,
 }
 
 impl EventEmitter<SolutionEvent> for SolutionService {}
@@ -122,6 +125,7 @@ impl SolutionService {
             platform: None,
             opener: CommandOrigin::Rustide,
             closing_count: 0,
+            package_change_count: 0,
         }
     }
 
@@ -325,6 +329,18 @@ impl SolutionService {
         self.closing_count
     }
 
+    /// Returns a number that differs once Rustide itself has added a project or changed references, all of which are on the disk by then. What restores
+    /// packages compares it to find out whether it knew the solution as it is now (RESTORE-054).
+    pub const fn package_change_count(&self) -> u64 {
+        self.package_change_count
+    }
+
+    /// Returns when the language host was last asked to load the open solution for its language services, or `None` when it never was. They can lack what was
+    /// written since (RESTORE-054).
+    pub fn language_load_start(&self) -> Option<SystemTime> {
+        self.workspace_load.as_ref().map(WorkspaceLoad::start_time)
+    }
+
     /// Closes the open solution, if any, and starts opening the solution at `path`, which `opener` may use, on behalf of `opener` and as `clearance` allows.
     fn start(&mut self, path: PathBuf, clearance: EvaluationClearance, opener: CommandOrigin, context: &mut Context<'_, Self>) {
         self.close(context);
@@ -459,6 +475,7 @@ impl SolutionService {
     pub fn change_references(&mut self, project: &Path, added: &[PathBuf], removed: &[PathBuf], context: &mut Context<'_, Self>) -> bool {
         let Some(session) = self.session.as_mut().filter(|session| session.project_state(project).is_some()) else { return false };
         session.change_references(project, added, removed);
+        self.package_change_count += 1;
         let path = session.solution().path().to_path_buf();
         if let Some(client) = LanguageHost::client(context) {
             self.read_again(project, &client, context);
@@ -487,6 +504,7 @@ impl SolutionService {
         let Some(session) = &mut self.session else { return };
         let path = solution.path().to_path_buf();
         let added = session.replace_solution(solution);
+        self.package_change_count += 1;
         let gate = Evaluations::gate(context);
         for project in &added {
             // Nobody knows yet what is read for it, so every file that an agent writes counts for it (MCPOPTIONS-061).

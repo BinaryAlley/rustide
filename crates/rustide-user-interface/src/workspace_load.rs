@@ -7,6 +7,7 @@ use std::{
     pin::Pin,
     rc::Rc,
     task::{Context, Poll},
+    time::SystemTime,
 };
 
 use gpui::{App, AsyncApp, Task};
@@ -24,6 +25,8 @@ type SharedRequest = Rc<RefCell<Option<PendingResponse>>>;
 pub(crate) struct WorkspaceLoad {
     /// The request, until it is given up.
     request: SharedRequest,
+    /// When it was asked for.
+    start: SystemTime,
     /// Takes in how the load ends.
     _following: Task<()>,
 }
@@ -31,6 +34,7 @@ pub(crate) struct WorkspaceLoad {
 impl WorkspaceLoad {
     /// Has the language host behind `client` load the solution at `path`, as `clearance` allows.
     pub(crate) fn start(client: &LanguageHostClient, path: &Path, clearance: EvaluationClearance, app: &App) -> Self {
+        let start = SystemTime::now();
         let request: SharedRequest = Rc::new(RefCell::new(Some(client.open_workspace(path, clearance))));
         let awaited = Rc::clone(&request);
         let following = app.spawn(async move |task_context: &mut AsyncApp| {
@@ -40,7 +44,12 @@ impl WorkspaceLoad {
             }
             task_context.update(|told_app| LanguageKnowledge::set_loading(told_app, false));
         });
-        Self { request, _following: following }
+        Self { request, start, _following: following }
+    }
+
+    /// Returns when the load was asked for. What was on the disk before is in it.
+    pub(crate) const fn start_time(&self) -> SystemTime {
+        self.start
     }
 }
 

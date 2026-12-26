@@ -1,13 +1,15 @@
 //! Behavior tests for restores that features ask for while another restore or a build runs (RESTORE-045 and RESTORE-054 in
 //! specs/packages/restore-on-open.md). They follow what runs, once.
 
+use std::time::SystemTime;
+
 use rustide_host_protocol::{BuildOutcome, RestoreChoice};
 use rustide_user_interface::{exit_rustide, restore_packages};
 use serde_json::json;
 
 use crate::{
     build_shell::{BUILD_SOLUTION, CANCEL, PlayedBuild},
-    restoring_shell::{CANCEL_RESTORE, RESTORING, RestoringShell},
+    restoring_shell::{CANCEL_RESTORE, RESTORE, RESTORING, RestoringShell},
 };
 
 /// Asks for the packages, as a feature does that has changed which ones the solution needs.
@@ -48,6 +50,41 @@ fn ask_during_a_build() -> Result<(RestoringShell, PlayedBuild), String> {
     Ok((restoring, build))
 }
 
+/// Returns the restore that follows the first one, which Rustide has started by itself.
+///
+/// # Errors
+///
+/// Returns what did not happen.
+fn take_next_restore(restoring: &RestoringShell) -> Result<PlayedBuild, String> {
+    // The first one still counts as running until Rustide has heard of its end.
+    if restoring.shell.wait_until_shown(|_| restoring.state()["startedBy"] == json!("command")) {
+        restoring.take_restore()
+    } else {
+        Err("no restore followed".to_owned())
+    }
+}
+
+/// Opens a solution of which only `Shop.Web` was read, and has the language services load it.
+///
+/// # Errors
+///
+/// Returns what did not happen.
+fn open_with_unread_projects() -> Result<RestoringShell, String> {
+    let restoring = RestoringShell::new(&["Shop.Core", "Shop.Data", "Shop.Web"])?;
+    restoring.write_results("Shop.Web").map_err(|error| error.to_string())?;
+    restoring.start_opening()?;
+    restoring.evaluate("Shop.Web");
+    restoring.finish_load();
+    restoring.shell.settle();
+    change_references(&restoring);
+    Ok(restoring)
+}
+
+/// Returns when the language services last began to load the solution.
+fn load_start(restoring: &RestoringShell) -> Option<SystemTime> {
+    restoring.shell.context.read(|app| restoring.shell.solution.read(app).language_load_start())
+}
+
 /// Has the open solution take in that `Shop.Web` references `Shop.Core` from now on, without asking for packages.
 fn change_references(restoring: &RestoringShell) {
     let [web, core] = ["Shop.Web", "Shop.Core"].map(|name| restoring.project_path(name));
@@ -70,7 +107,7 @@ fn restore_packages_when_asked_twice_during_a_restore_should_restore_once_afterw
 
         // Assert
         assert!(has_waited, "{outcome:?}: two ran at once");
-        let mut next = restoring.take_restore().expect("a restore follows");
+        let mut next = take_next_restore(&restoring).expect("a restore follows");
         assert_eq!((&restoring.state()["startedBy"], restoring.shell.status_bar()), (&json!("command"), RESTORING.to_owned()), "{outcome:?}");
         restoring.succeed(&mut next).expect("the restore ends");
         assert!(restoring.starts_nothing(), "{outcome:?}: it was restored more than once");
@@ -147,7 +184,7 @@ fn build_solution_when_it_does_not_restore_should_wait_for_a_remembered_restore(
     restore.send_response(BuildOutcome::Succeeded, [0; 4]).expect("the restore can end");
 
     // Assert
-    let mut next = restoring.take_restore().expect("a restore comes before the build");
+    let mut next = take_next_restore(&restoring).expect("a restore comes before the build");
     assert!(restoring.starts_nothing(), "the build did not wait");
     restoring.succeed(&mut next).expect("the restore ends");
     let build = restoring.shell.take_started_build().expect("the build starts");
@@ -248,4 +285,57 @@ fn restore_packages_when_nothing_can_be_restored_should_say_why() {
     // Assert
     assert!(switched_off.is_err_and(|reason| reason.contains("switched off")));
     assert!(without_a_solution.is_err_and(|reason| reason.contains("no solution")));
+}
+
+/// Covers RESTORE-054 and RESTORE-044: packages came, by a restore or by a build, for projects that nobody had read yet. Once they are read, the language
+/// services load the solution again, and wait a moment before, so that one load serves projects that are read shortly after one another.
+#[test]
+fn restore_when_projects_are_read_after_their_packages_came_should_load_them_together() {
+    for command in [RESTORE, BUILD_SOLUTION] {
+        // Arrange
+        let restoring = open_with_unread_projects().expect("the solution loads");
+        restoring.shell.run(command);
+        let mut running = restoring.shell.take_started_build().expect("it starts");
+        for name in ["Shop.Core", "Shop.Data"] {
+            restoring.write_results(name).expect("the files can be written");
+        }
+        running.send_response(BuildOutcome::Succeeded, [0; 4]).expect("it can end");
+        restoring.shell.settle();
+        let before = load_start(&restoring);
+
+        // Act
+        restoring.evaluate("Shop.Core");
+        restoring.shell.context.run_until_parked();
+        let after_the_first = load_start(&restoring);
+        restoring.evaluate("Shop.Data");
+        restoring.shell.settle();
+
+        // Assert
+        let after_both = load_start(&restoring);
+        assert!(before.is_some(), "{command}: nothing was loaded at first");
+        assert_eq!(after_the_first, before, "{command}: it did not wait for the other one");
+        assert!(after_both > before, "{command}: the packages stay unknown");
+        restoring.shell.settle();
+        assert_eq!(load_start(&restoring), after_both, "{command}: it was loaded more than once");
+    }
+}
+
+/// Covers RESTORE-054: a project that was read late, and whose packages were there before the language services loaded the solution, loads nothing again.
+#[test]
+fn restore_when_a_project_is_read_later_and_nothing_came_should_not_load_again() {
+    // Arrange
+    let restoring = open_with_unread_projects().expect("the solution loads");
+    restoring.write_all_results().expect("the files can be written");
+    change_references(&restoring);
+    restoring.shell.run(RESTORE);
+    let mut restore = restoring.take_restore().expect("the packages are restored");
+    restoring.end(&mut restore, BuildOutcome::Succeeded).expect("the restore ends");
+    let before = load_start(&restoring);
+
+    // Act
+    restoring.evaluate("Shop.Core");
+    restoring.shell.settle();
+
+    // Assert
+    assert_eq!(load_start(&restoring), before);
 }

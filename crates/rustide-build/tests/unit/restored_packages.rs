@@ -1,4 +1,5 @@
-//! Unit tests for [`RestoredPackages`] and [`projects_to_restore`]: whether a restore has changed anything for the language services (RESTORE-012).
+//! Unit tests for [`RestoredPackages`] and [`projects_to_restore`]: whether a restore has changed anything for the language services (RESTORE-012,
+//! RESTORE-054).
 
 use std::{
     fs::{self, File},
@@ -110,4 +111,46 @@ fn were_written_since_when_one_file_is_newer_should_be_true() {
 
     // Assert
     assert_eq!((before, after_note, after_targets), (false, false, true));
+}
+
+/// Covers RESTORE-054: a project that was known before goes by what is there, whenever that was written, and one that was not goes by the time.
+#[test]
+fn has_changed_when_projects_are_compared_should_go_by_what_was_known_of_each() {
+    let now = SystemTime::now();
+    let (before_the_load, after_the_load) = (Some(now), Some(now - Duration::from_secs(7_200)));
+    let cases: [(&str, bool, Option<SystemTime>, Change, bool); 6] = [
+        ("known, and written again with the same content", true, after_the_load, |_| {}, false),
+        ("known, with other packages", true, before_the_load, |restored| restored.write("obj/project.assets.json", "second"), true),
+        ("known, without its package", true, before_the_load, |restored| fs::remove_file(restored.path("package")).expect("the file is there"), true),
+        ("new, with packages from before the load", false, before_the_load, |_| {}, false),
+        ("new, with packages from after the load", false, after_the_load, |_| {}, true),
+        ("new, and nothing was loaded", false, None, |_| {}, false),
+    ];
+    for (case, is_known, load_start, change, expected) in cases {
+        // Arrange
+        let restored = Restored::new();
+        let before = RestoredPackages::of(if is_known { restored.projects() } else { Vec::new() }.as_slice());
+        change(&restored);
+
+        // Act
+        let has_changed = before.has_changed(&restored.projects(), load_start);
+
+        // Assert
+        assert_eq!(has_changed, expected, "{case}");
+    }
+}
+
+/// Covers RESTORE-054: a package that was downloaded counts too, although NuGet leaves the files of the project as they were.
+#[test]
+fn have_come_since_when_only_a_package_is_newer_should_be_true() {
+    // Arrange
+    let restored = Restored::new();
+    let load_start = SystemTime::now() - Duration::from_secs(60);
+    let before = RestoredPackages::have_come_since(&restored.projects(), load_start);
+
+    // Act
+    restored.set_time("package", SystemTime::now());
+
+    // Assert
+    assert_eq!((before, RestoredPackages::have_come_since(&restored.projects(), load_start)), (false, true));
 }

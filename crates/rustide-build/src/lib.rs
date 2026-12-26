@@ -41,6 +41,7 @@ mod failed_project;
 mod followed_console;
 mod front_on_pause;
 mod last_restore;
+mod later_restore;
 mod loaded_modules;
 mod maximum_parallel_projects;
 mod name_change;

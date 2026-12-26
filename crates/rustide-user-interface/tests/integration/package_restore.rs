@@ -1,11 +1,16 @@
 //! Integration tests for what features share that change which packages the solution needs (specs/packages/restore-on-open.md, RESTORE-045).
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use gpui::TestAppContext;
+use gpui::{App, TestAppContext};
 use rustide_commands::{Command, CommandOrigin};
-use rustide_user_interface::{CommandDispatcher, RESTORE_PACKAGES, restore_packages_after_change, with_restore_refusal};
+use rustide_user_interface::{
+    CommandDispatcher, RESTORE_PACKAGES, restore_packages, restore_packages_after_change, set_restore_reminder, with_restore_refusal,
+};
 use serde_json::json;
+
+/// An agent.
+const AGENT: CommandOrigin = CommandOrigin::Agent(None);
 
 /// Covers RESTORE-045: whoever is behind the change, the feature gets the reason of a refusal, and only a person is told it. After a restore that has started
 /// there is nothing to tell.
@@ -46,4 +51,32 @@ fn with_restore_refusal_when_there_is_a_reason_should_add_it() {
 
     // Assert
     assert_eq!(states, [json!({ "number": 1 }), json!({ "number": 1, "restoreRefusal": "It is switched off." })]);
+}
+
+/// Covers RESTORE-045: only a call that the command refuses is handed to what remembers it, for whoever has asked, and one that it remembers is no refusal.
+#[test]
+fn restore_packages_when_the_command_refuses_should_ask_whether_the_call_is_remembered() {
+    let busy = || Err("One is running.".to_owned());
+    for (answer, is_remembered, expected, expected_asked) in
+        [(Ok(()), true, Ok(()), None), (busy(), true, Ok(()), Some(AGENT)), (busy(), false, busy(), Some(AGENT))]
+    {
+        // Arrange
+        let context = TestAppContext::single();
+        let asked = Rc::new(Cell::new(None));
+        let noted = Rc::clone(&asked);
+        let restore = Rc::new(move |_: &_, _: &mut _| answer.clone());
+        let register = |app: &mut App| CommandDispatcher::register(app, Command::new(RESTORE_PACKAGES, "Restore"), Some(restore));
+        context.update(register).expect("the id is new");
+        let reminder = Rc::new(move |app: &mut App| {
+            noted.set(Some(CommandDispatcher::origin(app)));
+            is_remembered
+        });
+        context.update(|app| set_restore_reminder(app, reminder));
+
+        // Act
+        let result = context.update(|app| CommandDispatcher::run_for(app, AGENT, restore_packages));
+
+        // Assert
+        assert_eq!((result, asked.get()), (expected, expected_asked));
+    }
 }

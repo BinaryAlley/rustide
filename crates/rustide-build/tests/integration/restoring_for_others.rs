@@ -159,8 +159,8 @@ fn open_solution_when_a_build_without_a_restore_comes_first_should_restore_after
     assert!(restoring.take_restore().is_ok(), "nothing was restored after the build");
 }
 
-/// Covers RESTORE-045: a feature that added a project asks with one call. An agent without Run Programs is told what it lacks, and a call while a restore runs is
-/// remembered.
+/// Covers RESTORE-045: a feature that added a project asks with one call. An agent without Run Programs is told what it lacks, and a call while a restore runs
+/// is remembered.
 #[test]
 fn restore_packages_when_a_feature_asks_should_restore_or_say_why_not() {
     // Arrange

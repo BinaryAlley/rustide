@@ -421,22 +421,27 @@ impl BuildService {
         self.go_on_after_restore(context);
     }
 
-    /// Asks the process of a build whose files are saved to build, once no restore of the packages runs any more. After one that succeeded there is nothing
-    /// left to restore (RESTORE-020). A build of an agent that waited for one and lacks something by now ends as failed, without a process (RESTORE-049).
+    /// Asks the process of a build whose files are saved to build, once no restore of the packages runs any more. After one that succeeded and knew the
+    /// solution as it is now there is nothing left to restore (RESTORE-020, RESTORE-054). A build that does not restore lets a remembered restore go first
+    /// (RESTORE-045). A build of an agent that waited for one and lacks something by now ends as failed, without a process (RESTORE-049).
     fn go_on_after_restore(&mut self, context: &mut Context<'_, Self>) {
         let restore = self.restore.read(context);
-        let (is_restoring, has_succeeded) = (restore.is_running(), restore.has_succeeded());
+        let (is_restoring, is_restored) = (restore.is_running(), restore.has_restored_everything(context));
         let Some(build) = self.current.as_mut().filter(|_| !is_restoring) else { return };
-        let Some(WaitingBuild { mut request, clearance, origin }) = build.waiting.take().filter(|_| build.record.state() == BuildState::Running) else {
+        let Some(waiting) = build.waiting.take().filter(|_| build.record.state() == BuildState::Running) else { return };
+        let choice = if build.has_waited && is_restored { RestoreChoice::LeaveOut } else { waiting.request.restore };
+        if choice == RestoreChoice::LeaveOut && self.restore.update(context, RestoreService::start_later) {
+            build.waiting = Some(waiting);
+            build.has_waited = true;
+            self.show_status(true, context);
             return;
-        };
-        if build.has_waited && has_succeeded {
-            request.restore = RestoreChoice::LeaveOut;
         }
+        let WaitingBuild { mut request, clearance, origin } = waiting;
+        request.restore = choice;
         let cleared = if build.has_waited { Evaluations::clear_waiting(context, origin, clearance, EvaluationWork::Build) } else { Ok(clearance) };
         build.has_restored = cleared.is_ok() && request.restore == RestoreChoice::Run;
         if build.has_restored {
-            self.restore.update(context, |service, service_context| service.forget_errors(service_context));
+            self.restore.update(context, |service, service_context| service.build_restores(service_context));
         }
         drop_in_background(self.output.clear(), context);
         OutputService::choose(context, SOURCE_NAME);
@@ -540,7 +545,7 @@ impl BuildService {
             }
             // This is the one place that sees each build of an open solution end, and sees it once.
             let has_restored = build.has_restored;
-            self.restore.update(context, |service, service_context| service.build_ended(has_restored, service_context));
+            self.restore.update(context, |service, service_context| service.build_ended(has_restored, shown.state, service_context));
             SolutionBuilds::report(context, ended);
         }
     }

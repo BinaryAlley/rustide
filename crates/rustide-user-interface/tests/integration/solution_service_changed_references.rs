@@ -1,9 +1,9 @@
 //! Integration tests for [`SolutionService::change_references`]: how a change of a project's references gets into the open solution, its tree and the language
 //! host (specs/solution-explorer/references.md).
 
-use std::{path::PathBuf, slice};
+use std::{path::PathBuf, slice, time::SystemTime};
 
-use gpui::{AppContext as _, Entity, TestAppContext};
+use gpui::{App, AppContext as _, Entity, TestAppContext};
 use rustide_host_protocol::MessageToHost;
 use rustide_user_interface::{LanguageHost, SolutionService, fixtures::expect_other_threads};
 use rustide_workspace::{
@@ -104,4 +104,31 @@ fn change_references_when_another_solution_is_open_should_read_nothing_again() {
     // Assert
     assert!(!is_reading);
     assert!(!shows_reference(&context, &service, &open, "Sample.Standard"));
+}
+
+/// Covers RESTORE-054: what restores packages can tell that they may be others now, and since when the language services know what they know.
+#[test]
+fn package_change_count_when_references_changed_should_differ_and_the_load_should_have_a_time() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let service = service_showing(&mut context, &files);
+    let (library, standard) = (files.project_path(LIBRARY), files.project_path("Sample.Standard"));
+    let known = |app: &App| (service.read(app).package_change_count(), service.read(app).language_load_start());
+    let before = context.read(known);
+    let start = SystemTime::now();
+
+    // Act
+    context.update(|app| service.update(app, |opened, service_context| opened.change_references(&library, &[standard], &[], service_context)));
+
+    // Assert
+    let after = context.read(known);
+    assert_ne!(after.0, before.0);
+    assert_eq!(before.1, None, "nothing had been loaded for the language services");
+    assert!(after.1.is_some_and(|time| time >= start));
+    context.update(|app| service.update(app, SolutionService::close));
+    assert_eq!(context.read(known).1, None, "the load belonged to the solution that was closed");
 }

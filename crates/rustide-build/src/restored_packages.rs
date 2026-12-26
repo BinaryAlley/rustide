@@ -43,12 +43,39 @@ impl RestoredPackages {
         Self(projects.iter().filter(|(_, files)| files.is_plausible()).map(look).collect())
     }
 
+    /// Returns whether packages have come for one of `projects`, as they are now, that the language services do not know. What was there for each project
+    /// before is compared. One that was not among them then, because it was read later, is compared with `load_start`, when the language services last began to
+    /// load the solution (RESTORE-054). It reads from the disk, so it must not run on the user interface thread.
+    pub(crate) fn has_changed(&self, projects: &[(PathBuf, RestoreFiles)], load_start: Option<SystemTime>) -> bool {
+        let (known, new): (Vec<_>, Vec<_>) = projects.iter().cloned().partition(|(project, _)| self.0.contains_key(project));
+        let is_changed = Self::of(&known).0.iter().any(|(project, restored)| self.0.get(project) != Some(restored));
+        is_changed || load_start.is_some_and(|time| Self::have_come_since(&new, time))
+    }
+
+    /// Returns whether packages have come for one of `projects` since `time`: a file that the language services read was written, or a package. It asks the
+    /// disk, so it must not run on the user interface thread.
+    pub(crate) fn have_come_since(projects: &[(PathBuf, RestoreFiles)], time: SystemTime) -> bool {
+        let packages = |(_, files): &(PathBuf, RestoreFiles)| LastRestore::read(Path::new(&files.folder)).map_or_default(|last| last.package_files);
+        Self::were_written_since(projects, time)
+            || projects.iter().filter(|(_, files)| files.is_plausible()).flat_map(packages).any(|package| was_written_since(&package, time))
+    }
+
     /// Returns whether a file that the language services read was written for one of `projects` since `time`, as NuGet does only when something changed. It
     /// asks the disk, so it must not run on the user interface thread.
     pub(crate) fn were_written_since(projects: &[(PathBuf, RestoreFiles)], time: SystemTime) -> bool {
-        let is_newer = |path: &PathBuf| fs::metadata(path).and_then(|metadata| metadata.modified()).is_ok_and(|changed| changed >= time);
+        let is_newer = |path: &PathBuf| was_written_since(path, time);
         projects.iter().filter(|(_, files)| files.is_plausible()).any(|(project, files)| written_files(Path::new(&files.folder), project).iter().any(is_newer))
     }
+}
+
+/// Returns whether the file at `path` was written since `time`.
+fn was_written_since(path: &Path, time: SystemTime) -> bool {
+    fs::metadata(path).and_then(|metadata| metadata.modified()).is_ok_and(|changed| changed >= time)
+}
+
+/// Returns the projects of `session` that nobody has read yet.
+pub(crate) fn unread_projects(session: &SolutionSession) -> Vec<PathBuf> {
+    session.solution().project_paths().into_iter().filter(|project| matches!(session.project_state(project), Some(ProjectState::Loading))).collect()
 }
 
 /// Returns the projects of `session` whose packages a restore brings, each as its file with what a restore reads and writes. One that could not be read, or

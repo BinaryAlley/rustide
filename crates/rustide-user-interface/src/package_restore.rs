@@ -1,7 +1,10 @@
 //! The way to restore the packages of the open solution, for every feature: [`RESTORE_PACKAGES`], [`restore_packages`] and, for the features that change what
-//! packages the solution needs, [`restore_packages_after_change`] with [`with_restore_refusal`].
+//! packages the solution needs, [`restore_packages_after_change`] with [`with_restore_refusal`]. The feature that restores brings the command, and with
+//! [`set_restore_reminder`] what remembers a call that comes while it cannot restore yet.
 
-use gpui::App;
+use std::rc::Rc;
+
+use gpui::{App, Global};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use serde_json::Value;
 
@@ -10,16 +13,35 @@ use crate::CommandDispatcher;
 /// Restores the packages of the open solution (RESTORE-022). The feature that builds brings the command.
 pub const RESTORE_PACKAGES: CommandId = CommandId::new("packages.restore");
 
-/// Restores the packages of the open solution, for whoever is behind what runs right now. It returns once the restore has started.
+/// What remembers that whoever is behind what runs right now wants the packages restored, and returns whether it does. It does so only while a restore or a
+/// build runs, and only for somebody who may restore. It then restores them once after that has ended (RESTORE-045).
+pub type RestoreReminder = Rc<dyn Fn(&mut App) -> bool>;
+
+/// The application's [`RestoreReminder`].
+struct MainRestoreReminder(RestoreReminder);
+
+impl Global for MainRestoreReminder {}
+
+/// Makes `reminder` remember the calls of [`restore_packages`] that come while a restore or a build runs. Only the feature that restores calls this.
+pub fn set_restore_reminder(app: &mut App, reminder: RestoreReminder) {
+    app.set_global(MainRestoreReminder(reminder));
+}
+
+/// Restores the packages of the open solution, for whoever is behind what runs right now. It returns once the restore has started, or is remembered because a
+/// restore or a build runs, after which it follows.
 ///
 /// # Errors
 ///
-/// Returns why nothing is restored, for the result of the feature: an agent lacks Run Programs, a restore or a build runs already, or restoring is switched
-/// off. What the feature did stays, without its packages.
+/// Returns why nothing is restored, for the result of the feature: an agent lacks Run Programs, or restoring is switched off. What the feature did stays,
+/// without its packages.
 pub fn restore_packages(app: &mut App) -> Result<(), String> {
     match CommandDispatcher::run(RESTORE_PACKAGES, &CommandArguments::default(), app) {
         CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
-        CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => Err(message),
+        CommandOutcome::Failed { message } => {
+            let reminder = app.try_global::<MainRestoreReminder>().map(|main| Rc::clone(&main.0));
+            if reminder.is_some_and(|remember| remember(app)) { Ok(()) } else { Err(message) }
+        }
+        CommandOutcome::NotImplemented { message } => Err(message),
         CommandOutcome::Unknown => Err("Rustide runs without the feature that restores packages here.".to_owned()),
     }
 }
