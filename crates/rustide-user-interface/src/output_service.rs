@@ -1,6 +1,6 @@
 //! The [`OutputService`] type.
 
-use std::{collections::BTreeMap, fmt, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, fmt, path::Path, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, Task};
 use rustide_commands::{AgentPermission, Guarded};
@@ -8,8 +8,8 @@ use rustide_workspace::{FilePlace, OutputLimits, OutputLine, OutputLineKind, Out
 use serde_json::{Value, json};
 
 use crate::{
-    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentEditsEvent, OutputReading, OutputViewport, StatePart, StateReader, StateRegistry,
-    drop_in_background, error_list_service::severity_name, text_between,
+    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentEditsEvent, FileAccess, OutputReading, OutputViewport, StatePart, StateReader, StateRegistry,
+    drop_in_background, error_list_service::severity_name, text_between::text_between_told,
 };
 
 /// How long changes of an output are collected before the next time they are taken over: about a frame (OUTPUT-041).
@@ -42,6 +42,8 @@ impl Global for MainOutput {}
 ///   choose the output, and people notice nothing. The permission is registered like any other ([`AgentPermissions::register`]). A feature that registers its
 ///   output only when it first writes says at start-up that the permission is needed ([`AgentPermissions::need_for_reading`]), so that the user can switch it
 ///   on before.
+/// - The line of a message about a file in a folder that is closed to agents is withheld from them in every output, by the place that the message names. So a
+///   feature gives a message its place whenever it knows it (OUTPUT-063).
 /// - Closing the solution empties every output and takes it off the list. The feature keeps its [`OutputText`] and can write again.
 ///
 /// The user interface thread does the same little work however much is written: at most once a frame it looks at how many lines there are.
@@ -265,7 +267,7 @@ impl OutputService {
     }
 
     /// Puts the selected text on the clipboard as it was written, without the terminal sequences it came with (OUTPUT-030). A very long one is there a moment
-    /// later.
+    /// later. For an agent, a sentence that says so stands in the place of each line that is withheld from it (OUTPUT-063).
     ///
     /// # Errors
     ///
@@ -282,11 +284,13 @@ impl OutputService {
             size = size.saturating_add(line.text.len()).saturating_add(1);
             size <= MAXIMUM_IMMEDIATE_COPY
         });
+        let check = FileAccess::now(app).for_listed_texts(app);
+        let copied = move || text_between_told(&snapshot, start, end, |index| withheld_line(&snapshot.line(index)?, &check));
         if is_short {
-            app.write_to_clipboard(ClipboardItem::new_string(text_between(&snapshot, start, end)));
+            app.write_to_clipboard(ClipboardItem::new_string(copied()));
             return Ok(());
         }
-        let copying = app.background_spawn(async move { text_between(&snapshot, start, end) });
+        let copying = app.background_spawn(async move { copied() });
         app.spawn(async move |task_app| {
             let text = copying.await;
             task_app.update(|copied_app| copied_app.write_to_clipboard(ClipboardItem::new_string(text)));
@@ -305,7 +309,7 @@ impl OutputService {
         StateRegistry::register_long(
             app,
             "output.text",
-            "The text of the Output window: the names of the outputs that were written to, the one that is chosen, and its lines from firstLine on out of lineCount, each with its text, whether that was cut because it is very long, the number of its project, its kind with where that comes from (data, or null when nothing is known and it counts as buildText), and for a message its severity and the place it names. When older lines were removed, removedLineCount says how many, and so does the first line. Then how the user reads it: isFollowing says whether new lines scroll into view, isWrapping whether long lines go on in the next row, firstVisibleLine which line is at the top, caret where the caret is, and openedLine which line's place was opened last. Lines and characters are counted from 0. While there is an Output window, toolbar and contextMenu list its controls. When the chosen output is kept from AI agents, withheld says so and names the permission that the user can switch on; there are no lines then, and what would tell how many there are is null.",
+            "The text of the Output window: the names of the outputs that were written to, the one that is chosen, and its lines from firstLine on out of lineCount, each with its text, whether that was cut because it is very long, the number of its project, its kind with where that comes from (data, or null when nothing is known and it counts as buildText), and for a message its severity and the place it names. The text of a message about a file in a folder that is closed to AI agents is null for them, and withheld in the line says so. When older lines were removed, removedLineCount says how many, and so does the first line. Then how the user reads it: isFollowing says whether new lines scroll into view, isWrapping whether long lines go on in the next row, firstVisibleLine which line is at the top, caret where the caret is, and openedLine which line's place was opened last. Lines and characters are counted from 0. While there is an Output window, toolbar and contextMenu list its controls. When the chosen output is kept from AI agents, withheld says so and names the permission that the user can switch on; there are no lines then, and what would tell how many there are is null.",
             Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
@@ -380,7 +384,7 @@ impl OutputService {
     /// Returns the outputs and the lines of `part` of the chosen one, as far as whoever reads the state may read them, with what the window adds.
     fn state(&self, part: StatePart, app: &App) -> Value {
         let mut state = match self.check_reading(app) {
-            Ok(()) => self.text_state(part),
+            Ok(()) => self.text_state(part, app),
             Err(withheld) => self.withheld_state(part, &withheld),
         };
         if let (Some(fields), Some(Value::Object(of_window))) = (state.as_object_mut(), self.window_state.as_ref().map(|reader| reader(app))) {
@@ -408,11 +412,13 @@ impl OutputService {
     }
 
     /// Returns the outputs and the lines of `part` of the chosen one. The work for it depends on the number of those lines only (LONGSTATE-030).
-    fn text_state(&self, part: StatePart) -> Value {
+    fn text_state(&self, part: StatePart, app: &App) -> Value {
         let (snapshot, reading) = self.chosen_text();
         let caret = reading.caret(&snapshot);
         let character = snapshot.line(caret.line).and_then(|line| line.text.get(..caret.offset)).map_or(0, |before| before.chars().count());
-        let lines = part.read_items((part.start()..snapshot.line_count()).take(part.count()).filter_map(|index| snapshot.line(index)).map(line_state));
+        let check = FileAccess::now(app).for_listed_texts(app);
+        let shown = (part.start()..snapshot.line_count()).take(part.count()).filter_map(|index| snapshot.line(index));
+        let lines = part.read_items(shown.map(|line| line_state(line, withheld_line(&line, &check))));
         json!({
             "outputs": self.listed_names(),
             "selected": self.chosen,
@@ -435,9 +441,15 @@ impl fmt::Debug for OutputService {
     }
 }
 
-/// Returns what automation shows of `line`.
-fn line_state(line: OutputLine<'_>) -> Value {
-    let cut = line.text.char_indices().nth(MAXIMUM_LINE_LENGTH).map(|(position, _)| position);
+/// Returns what stands in the place of `line` for whoever `check` is for, or `None` when they may read it: the line belongs to a message about a file that
+/// `check` refuses (OUTPUT-063).
+fn withheld_line(line: &OutputLine<'_>, check: &impl Fn(&Path) -> Result<(), String>) -> Option<String> {
+    check(&line.message?.place.as_ref()?.path).err()
+}
+
+/// Returns what automation shows of `line`, with `withheld` in the place of its text if there is that.
+fn line_state(line: OutputLine<'_>, withheld: Option<String>) -> Value {
+    let cut = line.text.char_indices().nth(MAXIMUM_LINE_LENGTH).map(|(position, _)| position).filter(|_| withheld.is_none());
     let message = line.message.map(|message| {
         let place = message.place.as_ref();
         json!({
@@ -447,12 +459,16 @@ fn line_state(line: OutputLine<'_>) -> Value {
             "column": place.and_then(|known| known.column),
         })
     });
-    json!({
-        "text": cut.and_then(|end| line.text.get(..end)).unwrap_or(line.text),
+    let mut state = json!({
+        "text": withheld.is_none().then(|| cut.and_then(|end| line.text.get(..end)).unwrap_or(line.text)),
         "isCut": cut.is_some(),
         "project": line.project_number,
         "kind": line.kind.unwrap_or(OutputLineKind::BuildText).name(),
         "kindSource": line.kind.map(|_| "data"),
         "message": message,
-    })
+    });
+    if let Some((fields, words)) = state.as_object_mut().zip(withheld) {
+        fields.insert("withheld".to_owned(), words.into());
+    }
+    state
 }

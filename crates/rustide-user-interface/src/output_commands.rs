@@ -6,8 +6,8 @@ use gpui::{App, Entity};
 use rustide_commands::{Command, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentWell, NavigationService, OutputReading, OutputService, StatusMessage, message_place::open_at_place, single_line,
-    tool_window_in_use::ToolWindowInUse,
+    CommandDispatcher, CommandHandler, DocumentWell, FileAccess, NavigationService, OutputReading, OutputService, StatusMessage, message_place::open_at_place,
+    single_line, tool_window_in_use::ToolWindowInUse,
 };
 
 /// Chooses which output the Output window shows (OUTPUT-002).
@@ -88,7 +88,9 @@ fn go_to_message(line: Option<&str>, documents: &Entity<DocumentWell>, app: &mut
         // The place that the user leaves is the window with the caret on this line (BUILDBASE-005).
         NavigationService::record_tool_window_activation(app, tool_window);
     }
-    let summary = message.summary.as_deref().map(|text| OutputService::guarded(app, single_line(text).to_string()));
+    // What the message says can be words of its file (OUTPUT-063).
+    let of_file = FileAccess::needs_of_listed_text(app, &message.place.path);
+    let summary = message.summary.as_deref().map(|text| OutputService::guarded(app, single_line(text).to_string()).also_needing(of_file));
     let position = message.place.position();
     open_at_place(documents, &message.place.path, Some(position..position), app)?;
     OutputService::mark_opened(app, &message);

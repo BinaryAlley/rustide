@@ -7,10 +7,11 @@ use std::{
 
 use gpui::App;
 use rustide_commands::{CommandOrigin, ReadingNeeds};
-use rustide_platform::PathDestination;
+use rustide_platform::{PathDestination, PathMap};
 
 use crate::{
-    AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, agent_folders::UsableFolders, open_document, settings_registry::SETTINGS_FOLDER_REFUSAL,
+    AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, agent_folders::UsableFolders, document_editors::open_documents, open_document,
+    settings_registry::SETTINGS_FOLDER_REFUSAL,
 };
 
 /// What an agent is told that tries to use Git's own data folder (GITBASE-098).
@@ -139,8 +140,25 @@ impl FileAccess {
         if self.is_unrestricted() {
             return Ok(());
         }
-        let destination = open_document(app, path).and_then(|entry| entry.destination(app));
-        self.check_text(path, destination.as_ref())
+        self.check_text(path, listed_destination(app, path).as_ref())
+    }
+
+    /// Returns what an agent needs to read words about the file at `path` that were listed somewhere, as [`FileAccess::check_listed_text`] decides it.
+    pub fn needs_of_listed_text(app: &App, path: &Path) -> ReadingNeeds {
+        Self::needs_of(app, path, listed_destination(app, path).as_ref())
+    }
+
+    /// Returns what decides as [`FileAccess::check_listed_text`] does, by the documents that are open now. It can go along to a background thread, for
+    /// somebody who asks about many lines.
+    pub(crate) fn for_listed_texts(self, app: &App) -> impl Fn(&Path) -> Result<(), String> + Send + use<> {
+        let documents = if self.is_unrestricted() { Vec::new() } else { open_documents(app) };
+        let mut destinations = PathMap::default();
+        for entry in documents {
+            if let Some(destination) = entry.destination(app) {
+                destinations.insert(entry.path(), destination);
+            }
+        }
+        move |path| if self.is_unrestricted() { Ok(()) } else { self.check_text(path, destinations.get(path)) }
     }
 
     /// Finds out where `path` leads, for everybody, and checks whether the file there may be used. Whoever opens a file keeps the result, so that
@@ -207,6 +225,11 @@ impl FileAccess {
     pub fn check_on_disk(&self, path: &Path) -> Result<(), String> {
         if self.is_unrestricted() { Ok(()) } else { self.follow(path).map(drop) }
     }
+}
+
+/// Returns where the path of the file at `path` leads, which is known only while it is open as a document.
+fn listed_destination(app: &App, path: &Path) -> Option<PathDestination> {
+    open_document(app, path)?.destination(app)
 }
 
 /// What limits the files that an agent may use.

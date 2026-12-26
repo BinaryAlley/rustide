@@ -52,3 +52,19 @@ fn text_between_when_called_should_join_the_lines_with_the_line_breaks_of_the_sy
         assert_eq!(text, expected, "{start:?} to {end:?}");
     }
 }
+
+/// Covers OUTPUT-063: what is said in the place of a line that is withheld stands there whole, also when only a part of the line is selected.
+#[test]
+fn text_between_told_when_a_line_is_withheld_should_have_the_words_in_its_place() {
+    // Arrange
+    let line_break = LineEnding::of_system().as_str();
+    let (start, end) = (OutputPlace { line: 0, offset: 2 }, OutputPlace { line: 2, offset: 2 });
+
+    for (withheld, expected) in [(0, ["(withheld)", "", "th"]), (2, ["rst", "", "(withheld)"]), (7, ["rst", "", "th"])] {
+        // Act
+        let text = text_between_told(&ThreeLines, start, end, |index| (index == withheld).then(|| "(withheld)".to_owned()));
+
+        // Assert
+        assert_eq!(text, expected.join(line_break), "line {withheld} is withheld");
+    }
+}

@@ -397,6 +397,35 @@ fn copy_when_the_selection_is_very_long_should_put_all_of_it_on_the_clipboard() 
     assert!(copied.lines().all(|copied_line| copied_line == line), "a line is not as it was written");
 }
 
+/// Covers OUTPUT-063 and AGENTS.md rule 24: also from a very long text, which is put together in the background, an agent copies no line about a file in a
+/// closed folder, and every other one.
+#[test]
+fn copy_when_an_agent_copies_a_very_long_text_should_leave_out_the_withheld_lines() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    shell.context.update(|app| ClosedFolders::close(app, ClosedFolder::new(folder.path().join("closed"), "This did not run. The folder is closed.")));
+    let output = register(&shell, "Build").expect("the name is new");
+    let ordinary = "x".repeat(1_000);
+    let secret = error(CLOSED_WORD, &folder.path().join("closed/a.txt"), 1, None);
+    output.append((0..3_000).map(|index| if index % 1_000 == 0 { secret.clone() } else { plain(&ordinary) }));
+    shell.settle();
+    shell.run("output.select-all", &[]);
+
+    // Act
+    shell.context.update(|app| {
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| {
+            CommandDispatcher::run(CommandId::new("output.copy"), &CommandArguments::default(), agent_app)
+        })
+    });
+    shell.settle();
+
+    // Assert
+    let copied = shell.context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+    let count_of = |wanted: &str| copied.lines().filter(|line| *line == wanted).count();
+    assert_eq!((count_of(WITHHELD), count_of(&ordinary), copied.lines().count()), (3, 2_997, 3_000));
+}
+
 /// Covers OUTPUT-050: the status bar shows the summary of the message in one line; without one it stays as it is.
 #[test]
 fn go_to_message_when_the_message_has_a_summary_should_show_it_in_the_status_bar() {
