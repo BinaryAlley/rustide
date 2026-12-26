@@ -24,6 +24,10 @@ pub(crate) struct FoundDifferences {
     pub(crate) differences: Vec<Stretch>,
     /// How many rows there are.
     pub(crate) row_count: usize,
+    /// How many lines of the left text are in differences.
+    removed_count: usize,
+    /// How many lines of the right text are in differences.
+    added_count: usize,
     /// The marks of changed words in the left text, in order.
     left_words: Vec<Range<usize>>,
     /// The marks of changed words in the right text, in order.
@@ -58,8 +62,14 @@ impl FoundDifferences {
             WhiteSpaceAtEnds::Counted => Vec::new(),
             WhiteSpaceAtEnds::Ignored => hidden_lines(&comparison, &left_lines, &right_lines),
         };
+        if is_stopped() {
+            return None;
+        }
         let row_count = comparison.rows().len();
-        (!is_stopped()).then(|| Self { left: left.clone(), right: right.clone(), differences, row_count, left_words, right_words, hidden_lines })
+        let removed_count = differences.iter().map(|difference| difference.left.len()).sum();
+        let added_count = differences.iter().map(|difference| difference.right.len()).sum();
+        let (left, right) = (left.clone(), right.clone());
+        Some(Self { left, right, differences, row_count, removed_count, added_count, left_words, right_words, hidden_lines })
     }
 
     /// Returns the text on `side`.
@@ -68,6 +78,19 @@ impl FoundDifferences {
             ComparedSide::Left => &self.left,
             ComparedSide::Right => &self.right,
         }
+    }
+
+    /// Returns how many lines on `side` are in differences.
+    pub(crate) const fn changed_line_count(&self, side: ComparedSide) -> usize {
+        match side {
+            ComparedSide::Left => self.removed_count,
+            ComparedSide::Right => self.added_count,
+        }
+    }
+
+    /// Returns how many lines on `side` the differences with the numbers `indexes` have.
+    pub(crate) fn line_count_in(&self, side: ComparedSide, indexes: Range<usize>) -> usize {
+        self.differences.get(indexes).unwrap_or_default().iter().map(|stretch| stretch.lines(side).len()).sum()
     }
 
     /// Returns the marks on `side` that touch the bytes `range` of its text.

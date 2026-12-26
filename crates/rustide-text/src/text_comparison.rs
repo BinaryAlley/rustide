@@ -6,8 +6,10 @@ use std::{
 };
 
 use crate::{
-    ByteOffset, ComparedRow, ComparedSide, LineIndex, TextDifference, TextSnapshot, WhiteSpaceAtEnds,
+    ByteOffset, ComparedRow, ComparedSide, LineIndex, TextBuffer, TextDifference, TextSnapshot, WhiteSpaceAtEnds,
     found_differences::{FoundDifferences, Stretch},
+    mapped_stretch::MappedStretch,
+    side_mapping::SideMapping,
 };
 
 /// Everything that a view of two versions of a text shows: their lines side by side, the differences, and the changed words in them.
@@ -17,24 +19,47 @@ use crate::{
 /// Cloning it is cheap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextComparison {
-    /// What was found.
+    /// What was found in the texts that were compared.
     found: Arc<FoundDifferences>,
+    /// What the left text is now.
+    left: SideMapping,
+    /// What the right text is now.
+    right: SideMapping,
+    /// The stretches in which lines went or came since the texts were compared.
+    changes: Arc<[MappedStretch]>,
 }
 
 impl TextComparison {
     /// Compares `left` with `right`. Returns `None` when `is_stopped` is set before it is done, which it notices soon.
     pub fn try_new(left: &TextSnapshot, right: &TextSnapshot, white_space: WhiteSpaceAtEnds, is_stopped: &AtomicBool) -> Option<Self> {
-        Some(Self { found: Arc::new(FoundDifferences::try_new(left, right, white_space, is_stopped)?) })
+        let found = Arc::new(FoundDifferences::try_new(left, right, white_space, is_stopped)?);
+        Some(Self { found, left: SideMapping::unchanged(left.clone()), right: SideMapping::unchanged(right.clone()), changes: Arc::default() })
+    }
+
+    /// Returns this comparison for the current text of `buffer`, from which the text on `side` came, until a new one is worked out. Returns `None` when the
+    /// buffer does not know how the compared text became the current one; the comparison is then of no use any more.
+    ///
+    /// A line that was edited stays where it was, equal or not. Lines that came are added ones, or removed ones on the left, and those beside lines that went
+    /// lose their partner. The time this takes grows with the edits since the texts were compared, not with the texts.
+    pub fn mapped(&self, side: ComparedSide, buffer: &TextBuffer) -> Option<Self> {
+        let mapping = SideMapping::try_new(self.found.text(side), buffer)?;
+        let (left, right) = match side {
+            ComparedSide::Left => (mapping, self.right.clone()),
+            ComparedSide::Right => (self.left.clone(), mapping),
+        };
+        let splices = (left.line_splices(&self.found.left), right.line_splices(&self.found.right));
+        let changes = MappedStretch::all(&self.found, &splices.0, &splices.1).into();
+        Some(Self { found: Arc::clone(&self.found), left, right, changes })
     }
 
     /// Returns the text on `side`, whose version this comparison is for.
     pub fn text(&self, side: ComparedSide) -> &TextSnapshot {
-        self.found.text(side)
+        self.mapping(side).snapshot()
     }
 
     /// Returns how many rows there are.
     pub fn row_count(&self) -> usize {
-        self.found.row_count
+        self.changes.last().map_or(self.found.row_count, |last| last.current.rows.end + (self.found.row_count - last.compared.rows.end))
     }
 
     /// Returns the row number `index` from the top, or `None` past the last one.
@@ -67,7 +92,8 @@ impl TextComparison {
 
     /// Returns how many differences there are.
     pub fn difference_count(&self) -> usize {
-        self.found.differences.len()
+        let found_count = self.found.differences.len();
+        self.changes.last().map_or(found_count, |last| last.next_index() + (found_count - last.differences.end))
     }
 
     /// Returns the difference number `index` from the top, or `None` past the last one.
@@ -82,31 +108,63 @@ impl TextComparison {
 
     /// Returns how many lines on `side` are in differences: the removed ones or the added ones.
     pub fn changed_line_count(&self, side: ComparedSide) -> usize {
-        self.found.differences.iter().map(|stretch| stretch.lines(side).len()).sum()
+        let taken_in = |change: &MappedStretch| self.found.line_count_in(side, change.differences.clone());
+        let (mut gone, mut now) = (0, 0);
+        for change in self.changes.iter() {
+            gone += taken_in(change);
+            now += change.current.lines(side).len();
+        }
+        self.found.changed_line_count(side) + now - gone
     }
 
     /// Returns how many lines are equal only because white space at their ends is ignored.
     pub fn hidden_line_count(&self) -> usize {
-        self.found.hidden_lines.len()
+        let before = |line: usize| self.found.hidden_lines.partition_point(|hidden| *hidden < line);
+        let gone: usize = self.changes.iter().map(|change| before(change.compared.left.end) - before(change.compared.left.start)).sum();
+        self.found.hidden_lines.len() - gone
     }
 
-    /// Returns the changed words of `line` of the text on `side` in order, counted from the start of the line. A line in a difference that has none is removed
-    /// or added as a whole, or its difference was not compared by word.
+    /// Returns the changed words of `line` of the text on `side` in order, counted from the start of the line. A line in a difference has none when
+    /// nothing in it was found on the other side, when it lacks only what the other side has more, or when its difference was not compared by word.
     pub fn changed_words(&self, side: ComparedSide, line: LineIndex) -> Vec<Range<ByteOffset>> {
         let text = self.text(side);
-        let Some((start, end)) = text.line_start(line).zip(text.line_end(line)) else { return Vec::new() };
-        let line_range = start.get()..end.get();
-        let words = self.found.words_in(side, &line_range).iter();
+        let Some(line_range) = text.line_start(line).zip(text.line_end(line)).map(|(start, end)| start.get()..end.get()) else { return Vec::new() };
+        let mapping = self.mapping(side);
+        let mut words: Vec<Range<ByteOffset>> = Vec::new();
+        for found in self.found.words_in(side, &mapping.to_compared(&line_range)) {
+            let word = mapping.to_current(found);
+            let in_line = word.start.max(line_range.start)..word.end.min(line_range.end);
+            if in_line.is_empty() {
+                continue;
+            }
+            let (start, end) = (ByteOffset::new(in_line.start - line_range.start), ByteOffset::new(in_line.end - line_range.start));
+            // Two marks between which everything was replaced have become one.
+            match words.last_mut().filter(|last| start <= last.end) {
+                Some(last) => last.end = last.end.max(end),
+                None => words.push(start..end),
+            }
+        }
         words
-            .map(|word| word.start.max(line_range.start)..word.end.min(line_range.end))
-            .filter(|word| !word.is_empty())
-            .map(|word| ByteOffset::new(word.start - line_range.start)..ByteOffset::new(word.end - line_range.start))
-            .collect()
+    }
+
+    /// Returns what the text on `side` is now.
+    const fn mapping(&self, side: ComparedSide) -> &SideMapping {
+        match side {
+            ComparedSide::Left => &self.left,
+            ComparedSide::Right => &self.right,
+        }
     }
 
     /// Returns the difference number `index`.
     fn stretch(&self, index: usize) -> Option<Stretch> {
-        self.found.differences.get(index).cloned()
+        let change_count = self.changes.partition_point(|change| change.first_index <= index);
+        let Some(change) = change_count.checked_sub(1).and_then(|last| self.changes.get(last)) else {
+            return self.found.differences.get(index).cloned();
+        };
+        match index.checked_sub(change.next_index()) {
+            Some(distance) => self.found.differences.get(change.differences.end + distance).map(|found| change.moved(found)),
+            None => Some(change.current.clone()),
+        }
     }
 
     /// Returns the difference before the one with the number `index`, or an empty one at the start of the texts.

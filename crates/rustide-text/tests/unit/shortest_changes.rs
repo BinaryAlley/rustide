@@ -1,6 +1,8 @@
 //! Unit tests for [`equal_pairs`].
 
-use crate::shortest_changes::{MOST_CHANGES, equal_pairs};
+use std::cell::Cell;
+
+use crate::shortest_changes::{MOST_CHANGES, equal_pairs, equal_pairs_until};
 
 #[test]
 fn equal_pairs_when_one_side_is_empty_should_return_none() {
@@ -29,4 +31,25 @@ fn equal_pairs_when_there_are_about_as_many_changes_as_are_looked_at_together_sh
         assert!(pairs.iter().all(|(one, other)| left.get(*one) == right.get(*other)), "{changes}");
         assert_eq!(pairs.len(), changes, "{changes}");
     }
+}
+
+/// Covers COMPARE-006: once it is stopped in the middle of its work, it asks hardly more often and gives the pairs it has.
+#[test]
+fn equal_pairs_until_when_stopped_should_end_soon() {
+    // Arrange: every second element differs, which is much work.
+    let left: Vec<usize> = (0..20_000).flat_map(|number| [usize::MAX, number]).collect();
+    let right: Vec<usize> = (0..20_000).flat_map(|number| [usize::MAX - 1, number]).collect();
+    let asked = Cell::new(0_usize);
+    let is_stopped = || {
+        asked.set(asked.get() + 1);
+        asked.get() >= 1_000
+    };
+
+    // Act
+    let pairs = equal_pairs_until(&left, &right, is_stopped);
+
+    // Assert
+    assert!(asked.get() <= 1_010, "asked {} times", asked.get());
+    assert!(!pairs.is_empty() && pairs.len() < 10_000, "{} pairs", pairs.len());
+    assert!(pairs.iter().all(|(one, other)| left.get(*one) == right.get(*other)));
 }

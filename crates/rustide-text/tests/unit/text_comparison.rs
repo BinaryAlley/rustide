@@ -4,7 +4,9 @@ use std::{ops::Range, sync::atomic::AtomicBool};
 
 use proptest::prelude::*;
 
-use crate::{ComparedRow, ComparedSide, LineIndex, TextComparison, TextDifference, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
+use crate::{
+    ByteOffset, ComparedRow, ComparedSide, LineIndex, TextBuffer, TextComparison, TextDifference, TextEdit, TextSnapshot, TextVersion, WhiteSpaceAtEnds,
+};
 
 /// Compares two texts to the end.
 fn compare(left: &str, right: &str, white_space: WhiteSpaceAtEnds) -> TextComparison {
@@ -271,6 +273,157 @@ fn unmarked_words(comparison: &TextComparison, side: ComparedSide, difference: &
     rest
 }
 
+/// Returns the rows of `comparison` as a person sees them: the line of each side, or `-` for a gap, with `=` between equal lines and `|` between others.
+fn drawn(comparison: &TextComparison) -> Vec<String> {
+    let shown = |side: ComparedSide, line: Option<LineIndex>| {
+        line.map_or_else(|| "-".to_owned(), |index| comparison.text(side).line_text(index).expect("the line is in the text").into_owned())
+    };
+    let draw =
+        |row: &ComparedRow| format!("{}{}{}", shown(ComparedSide::Left, row.left), if row.is_equal { '=' } else { '|' }, shown(ComparedSide::Right, row.right));
+    rows(comparison).iter().map(draw).collect()
+}
+
+/// Returns the comparison of `left` with `right`, and a buffer in which the only place with `old` in the right text has become `new`.
+fn edited(left: &str, right: &str, old: &str, new: &str) -> (TextComparison, TextBuffer) {
+    let mut buffer = TextBuffer::new(right);
+    let start = right.find(old).expect("the text to replace is there");
+    let range = ByteOffset::new(start)..ByteOffset::new(start + old.len());
+    buffer.apply(&[TextEdit::new(range, new)]).expect("the range is in the text");
+    (compare(left, right, WhiteSpaceAtEnds::Counted), buffer)
+}
+
+/// What is edited, the left text, the right one, what is replaced in it, by what, and the rows afterwards.
+type EditedCase = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static [&'static str]);
+
+/// Covers COMPARE-006 (and what COMPARE-050 needs of it): after an edit, every line that was not edited keeps its row and its color, an edited one keeps those
+/// it had, and lines that came or went have a gap beside them.
+#[test]
+fn mapped_when_the_right_text_was_edited_should_have_the_same_lines_beside_each_other() {
+    let cases: [EditedCase; 13] = [
+        ("inside an equal line", "a\nb\nc", "a\nb\nc", "b", "bx", &["a=a", "b=bx", "c=c"]),
+        ("inside a changed line", "a\nb\nc", "a\nx\nc", "x", "xy", &["a=a", "b|xy", "c=c"]),
+        ("a line was put before", "a\nb\nc", "a\nx\nc", "a", "new\na", &["a=new", "b|a", "-|x", "c=c"]),
+        ("a line was put after an equal one", "a\nb\nc", "a\nb\nc", "b", "b\nnew", &["a=a", "b=b", "-|new", "c=c"]),
+        ("a line was broken", "a\nbb\nc", "a\nbb\nc", "bb", "b\nb", &["a=a", "bb=b", "-|b", "c=c"]),
+        ("a line became two", "a\nb\nc", "a\nb\nc", "b\n", "x\ny\n", &["a=a", "b=x", "-|y", "c=c"]),
+        ("an equal line was deleted", "a\nb\nc", "a\nb\nc", "b\n", "", &["a=a", "b|-", "c=c"]),
+        ("two lines were joined", "a\nb\nc", "a\nb\nc", "a\nb", "ab", &["a=ab", "b|-", "c=c"]),
+        ("the added line was deleted", "a\nc", "a\nb\nc", "b\n", "", &["a=a", "c=c"]),
+        ("the last added line was deleted", "a", "a\nb", "\nb", "", &["a=a"]),
+        ("the line before a difference was deleted", "a\nb\nc", "a\nx\nc", "a\n", "", &["a|x", "b|-", "c=c"]),
+        ("from one difference to the next", "a\nb\nc\nd\ne", "a\nx\nc\ny\ne", "x\nc\ny", "z", &["a=a", "b|z", "c|-", "d|-", "e=e"]),
+        ("all of it", "a\nb", "x\nb", "x\nb", "", &["a|", "b|-"]),
+    ];
+    for (case, left, right, old, new, expected) in cases {
+        // Arrange
+        let (comparison, buffer) = edited(left, right, old, new);
+
+        // Act
+        let mapped = comparison.mapped(ComparedSide::Right, &buffer).expect("the buffer knows the version");
+
+        // Assert
+        assert_eq!(drawn(&mapped), expected, "{case}");
+        assert_eq!(mapped.text(ComparedSide::Right), &buffer.snapshot(), "{case}");
+    }
+}
+
+/// Covers COMPARE-006: the marks of words move with their text, and what is typed at a mark belongs to it.
+#[test]
+fn changed_words_when_mapped_should_move_with_the_text() {
+    let (left, right) = ("a\ncall(one);\nb", "a\ncall(two);\nb");
+    let cases = [
+        ("above", "a\n", "a\nnew\n", "a\nnew\ncall([two]);\nb"),
+        ("before it in the line", "call", "recall", "a\nrecall([two]);\nb"),
+        ("at its end", "two", "twox", "a\ncall([twox]);\nb"),
+        ("inside it", "two", "t\nwo", "a\ncall([t]\n[wo]);\nb"),
+        ("below", "b", "", "a\ncall([two]);\n"),
+        ("the word was deleted", "two", "", "a\ncall();\nb"),
+    ];
+    for (case, old, new, expected) in cases {
+        // Arrange
+        let (comparison, buffer) = edited(left, right, old, new);
+
+        // Act
+        let mapped = comparison.mapped(ComparedSide::Right, &buffer).expect("the buffer knows the version");
+
+        // Assert
+        assert_eq!(both_marked(&mapped), ("a\ncall([one]);\nb".to_owned(), expected.to_owned()), "{case}");
+    }
+}
+
+/// Covers COMPARE-006: each side is mapped by itself, always from what was compared, so mapping again after a further edit is right too.
+#[test]
+fn mapped_when_both_texts_were_edited_should_follow_both() {
+    // Arrange
+    let comparison = compare("a\nb\nc\nd", "a\nb\nc\ne", WhiteSpaceAtEnds::Counted);
+    let (mut left, mut right) = (TextBuffer::new("a\nb\nc\nd"), TextBuffer::new("a\nb\nc\ne"));
+    let insert = |buffer: &mut TextBuffer, offset: usize, text: &str| {
+        buffer.apply(&[TextEdit::insert(ByteOffset::new(offset), text)]).expect("the place is in the text");
+    };
+    insert(&mut right, 2, "new\n");
+    let once = comparison.mapped(ComparedSide::Right, &right).expect("the buffer knows the version");
+    insert(&mut right, 0, "first\n");
+    insert(&mut left, 4, "old\n");
+
+    // Act
+    let mapped = once.mapped(ComparedSide::Right, &right).and_then(|mapped| mapped.mapped(ComparedSide::Left, &left)).expect("both buffers know the version");
+
+    // Assert
+    assert_eq!(drawn(&mapped), ["-|first", "a=a", "-|new", "b=b", "old|-", "c=c", "d|e"]);
+    assert_eq!((mapped.changed_line_count(ComparedSide::Left), mapped.changed_line_count(ComparedSide::Right)), (2, 3));
+}
+
+/// Covers COMPARE-006: a result that cannot be mapped is dropped.
+#[test]
+fn mapped_when_the_buffer_does_not_know_the_version_should_return_none() {
+    // Arrange
+    let version = TextVersion::default().next();
+    let text = TextSnapshot::new("a\nb", version);
+    let comparison = TextComparison::try_new(&text, &text, WhiteSpaceAtEnds::Counted, &AtomicBool::new(false)).expect("nobody stops the comparison");
+    let later = TextSnapshot::new("a\nb\nc", version.next());
+
+    for (case, buffer) in [("an older text", TextBuffer::new("a")), ("a text whose history is lost", TextBuffer::from_snapshot(later))] {
+        // Act
+        let mapped = comparison.mapped(ComparedSide::Right, &buffer);
+
+        // Assert
+        assert_eq!(mapped, None, "{case}");
+    }
+}
+
+/// Covers COMPARE-004 and COMPARE-006: lines that went no longer count as equal but for white space.
+#[test]
+fn hidden_line_count_when_mapped_should_not_count_lines_in_differences() {
+    // Arrange
+    let comparison = compare(" a\n b\n c", "a\nb\nc", WhiteSpaceAtEnds::Ignored);
+    let mut buffer = TextBuffer::new("a\nb\nc");
+    buffer.apply(&[TextEdit::delete(ByteOffset::new(2)..ByteOffset::new(4))]).expect("the range is in the text");
+
+    // Act
+    let mapped = comparison.mapped(ComparedSide::Right, &buffer).expect("the buffer knows the version");
+
+    // Assert
+    assert_eq!((comparison.hidden_line_count(), mapped.hidden_line_count()), (3, 2));
+}
+
+/// Edits of a text: where each begins, how many characters it takes, and what it puts there. The place counts from the start again where the text ends.
+fn edits() -> impl Strategy<Value = Vec<(usize, usize, &'static str)>> {
+    let replacement = prop::sample::select(vec!["", "x", "\n", "\r", "\r\n", "a\n", "\nb", "a\nb\nc", "é\n\n"]);
+    prop::collection::vec((0_usize..64, 0_usize..8, replacement), 0..6)
+}
+
+/// Applies `edits` to `buffer` one after the other.
+fn apply_all(buffer: &mut TextBuffer, edits: &[(usize, usize, &str)]) {
+    for (place, count, replacement) in edits {
+        let text = buffer.snapshot().to_text();
+        let boundaries: Vec<usize> = text.char_indices().map(|(offset, _)| offset).chain([text.len()]).collect();
+        let first = place % boundaries.len();
+        let last = (first + count).min(boundaries.len() - 1);
+        let range = ByteOffset::new(boundaries[first])..ByteOffset::new(boundaries[last]);
+        buffer.apply(&[TextEdit::new(range, *replacement)]).expect("the range is between characters of the text");
+    }
+}
+
 proptest! {
     /// Covers COMPARE-001, COMPARE-002 and COMPARE-007: whatever the texts are, each line of each side is there once and in order, lines beside each other
     /// outside of differences are equal, and each line is found in its row.
@@ -322,5 +475,46 @@ proptest! {
                 prop_assert_eq!(one, other);
             }
         }
+    }
+
+    /// Covers COMPARE-006: whatever was edited on either side, each line of both current texts is there once and in order, differences do not touch, no line is
+    /// beside one that it was not beside or equal to but for the one line that an edit was in, and marks are inside their lines.
+    #[test]
+    fn mapped_when_given_any_edits_should_lose_no_line(left in texts(), right in texts(), left_edits in edits(), right_edits in edits()) {
+        // Arrange
+        let comparison = compare(&left, &right, WhiteSpaceAtEnds::Counted);
+        let (mut left_buffer, mut right_buffer) = (TextBuffer::new(&left), TextBuffer::new(&right));
+        apply_all(&mut left_buffer, &left_edits);
+        apply_all(&mut right_buffer, &right_edits);
+
+        // Act
+        let mapped = comparison.mapped(ComparedSide::Right, &right_buffer).and_then(|mapped| mapped.mapped(ComparedSide::Left, &left_buffer));
+
+        // Assert
+        let mapped = mapped.expect("both buffers know the version");
+        let (rows, differences) = (rows(&mapped), differences(&mapped));
+        prop_assert_eq!(rows.len(), mapped.row_count());
+        prop_assert!(differences.windows(2).all(|pair| pair[0].rows.end < pair[1].rows.start), "{:?}", differences);
+        for (side, buffer) in [(ComparedSide::Left, &left_buffer), (ComparedSide::Right, &right_buffer)] {
+            let snapshot = buffer.snapshot();
+            let line_of = |row: &ComparedRow| match side { ComparedSide::Left => row.left, ComparedSide::Right => row.right };
+            let lines: Vec<LineIndex> = rows.iter().filter_map(line_of).collect();
+            prop_assert_eq!(&lines, &(0..snapshot.line_count()).map(LineIndex::new).collect::<Vec<_>>());
+            prop_assert_eq!(mapped.changed_line_count(side), rows.iter().filter(|row| !row.is_equal && line_of(row).is_some()).count());
+            for (index, row) in rows.iter().enumerate() {
+                let Some(line) = line_of(row) else { continue };
+                prop_assert_eq!(mapped.row_of(side, line), Some(index));
+                let text = snapshot.line_text(line).expect("the line is in the text");
+                let words = mapped.changed_words(side, line);
+                prop_assert!(words.iter().all(|word| text.get(word.start.get()..word.end.get()).is_some_and(|word| !word.is_empty())), "{:?}", words);
+                prop_assert!(words.windows(2).all(|pair| pair[0].end < pair[1].start), "{:?}", words);
+            }
+        }
+        let edit_count = [&left_buffer, &right_buffer].map(|buffer| buffer.edits_since(TextVersion::default()).expect("the version is known").len());
+        let is_other = |row: &&ComparedRow| row.is_equal && {
+            let texts = (row.left.and_then(|line| left_buffer.snapshot().line_text(line).map(String::from)), row.right.and_then(|line| right_buffer.snapshot().line_text(line).map(String::from)));
+            texts.0 != texts.1
+        };
+        prop_assert!(rows.iter().filter(is_other).count() <= edit_count.iter().sum::<usize>());
     }
 }
