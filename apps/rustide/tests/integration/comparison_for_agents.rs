@@ -11,7 +11,7 @@ use std::{
 
 use gpui::App;
 use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationResponse, RunOutcome, answer_request};
-use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
+use rustide_commands::{AgentConnectionId, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
 use rustide_testkit::link_folder;
 use rustide_text::{ComparedSide, TextEncoding};
@@ -78,6 +78,14 @@ const CHANGING_COMMANDS: [(&str, &[(&str, &str)]); 7] = [
     ("edit.delete", &[]),
     ("edit.undo", &[]),
     ("file.save", &[]),
+];
+
+/// The commands that move in a comparison, with their arguments.
+const MOVING_COMMANDS: [(&str, &[(&str, &str)]); 4] = [
+    ("comparison.next-difference", &[]),
+    ("comparison.previous-difference", &[]),
+    ("comparison.go-to-difference", &[("index", "0")]),
+    ("comparison.switch-side", &[]),
 ];
 
 /// The workbench with an empty solution, and a folder outside the solution's.
@@ -195,6 +203,33 @@ impl ComparisonShell {
         let AutomationResponse::States { states } = listed else { return Vec::new() };
         states.into_iter().map(|state| (state.id.clone(), read_state(&self.shell, &state.id).to_string())).collect()
     }
+
+    /// Returns what an agent is told about [`MOVING_COMMANDS`], each with where: every part of a state that names one of them, how the list of commands
+    /// describes them, and what comes of running them.
+    fn told_of_moving(&self) -> Vec<(String, String)> {
+        let states = self.read_everything().into_iter().flat_map(|(id, value)| {
+            let state: Value = serde_json::from_str(&value).unwrap_or_default();
+            parts_about_moving(&state).into_iter().map(move |part| (id.clone(), part))
+        });
+        let mut told: Vec<(String, String)> = states.collect();
+        if let AutomationResponse::Commands { commands } = self.shell.context.update(|app| answer_request(AutomationRequest::ListCommands, app)) {
+            let moving = commands.into_iter().filter(|command| MOVING_COMMANDS.iter().any(|(id, _)| *id == command.id));
+            told.extend(moving.map(|command| ("the list of commands".to_owned(), format!("{command:?}"))));
+        }
+        told.extend(MOVING_COMMANDS.map(|(id, pairs)| (format!("running {id}"), format!("{:?}", self.run_as_an_agent(id, pairs)))));
+        told
+    }
+}
+
+/// Returns the innermost objects in `state` that name one of [`MOVING_COMMANDS`].
+fn parts_about_moving(state: &Value) -> Vec<String> {
+    let children: Vec<&Value> = match state {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(fields) => fields.values().collect(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Vec::new(),
+    };
+    let is_named = state.is_object() && children.iter().any(|child| MOVING_COMMANDS.iter().any(|(id, _)| child.as_str() == Some(*id)));
+    if is_named { vec![state.to_string()] } else { children.into_iter().flat_map(parts_about_moving).collect() }
 }
 
 /// Returns those of `words` that `told` holds.
@@ -522,6 +557,70 @@ fn open_when_a_link_leads_a_side_outside_should_withhold_the_comparison_from_the
         }
     }
     assert_eq!(leaks, Vec::<String>::new(), "states that tell something of the side outside");
+}
+
+/// Covers COMPARE-040, COMPARE-101 and COMPARE-105: whether an agent finds Next Difference and its neighbors enabled, in the menus, the toolbars, the list of
+/// commands and the answers to running them, tells it whether there are differences. So all of that reads the same in a comparison that is closed to it.
+#[test]
+fn answer_request_when_a_comparison_is_closed_to_the_agent_should_not_tell_whether_there_are_differences() {
+    let mut parting = Vec::new();
+    for (earlier, now) in [(Place::Outside, Place::Inside), (Place::Inside, Place::Outside)] {
+        // Arrange
+        let shells = [EARLIER, NOW].map(|earlier_text| {
+            let comparison = ComparisonShell::new().expect("the workbench opens");
+            let mut wanted = ComparisonShell::comparison(comparison.path(earlier, EARLIER_NAME), comparison.path(now, NOW_NAME)).expect("the file is written");
+            earlier_text.clone_into(&mut wanted.earlier_text.text);
+            comparison.shell.context.update(|app| wanted.open(app)).expect("a person opens the comparison");
+            comparison.shell.settle();
+            comparison
+        });
+        let enabled = shells
+            .each_ref()
+            .map(|comparison| comparison.shell.context.read(|app| MOVING_COMMANDS.map(|(id, _)| CommandDispatcher::is_enabled(app, CommandId::new(id)))));
+        assert_ne!(enabled[0], enabled[1], "for a person the commands are enabled only where there are differences");
+
+        // Act
+        let told = shells.each_ref().map(ComparisonShell::told_of_moving);
+
+        // Assert
+        let [with, without] = told;
+        assert!(!with.is_empty(), "the agent is told something");
+        assert_eq!(with.len(), without.len(), "case: {earlier:?} and {now:?}");
+        let told_apart = with.into_iter().zip(without).filter(|(first, second)| first != second);
+        parting.extend(told_apart.map(|(first, second)| format!("{earlier:?} and {now:?}, {}: {} but {}", first.0, first.1, second.1)));
+    }
+    assert_eq!(parting, Vec::<String>::new(), "what differs between a comparison with differences and one without");
+}
+
+/// Covers COMPARE-105 and AGENTS.md rule 24: looking up where the files of a comparison lie, before an agent reads it, is not done while the window waits.
+/// What the disk says only after the preparation was started counts.
+#[test]
+fn prepare_when_an_agent_is_about_to_read_should_look_at_the_disk_in_the_background() {
+    // Arrange
+    let agent = AgentConnectionId::new(1);
+    let comparison = ComparisonShell::new().expect("the workbench opens");
+    let (kept, link) = (comparison.shell.folder().join("Kept"), comparison.shell.folder().join("Shown"));
+    fs::create_dir_all(&kept).expect("a folder can be created");
+    link_folder(&kept, &link).expect("a folder can be linked");
+    let opened = ComparisonShell::comparison(link.join(EARLIER_NAME), link.join(NOW_NAME)).expect("the file can be written");
+    comparison.shell.context.update(|app| opened.open(app)).expect("a person opens the comparison");
+    comparison.shell.settle();
+    let before = comparison.read_active_as(agent);
+
+    // Act
+    let origin = CommandOrigin::Agent(Some(agent));
+    let looking = comparison.shell.context.update(|app| CommandDispatcher::run_for(app, origin, |agent_app| StateRegistry::prepare(agent_app, ACTIVE)));
+    let was_looking = !looking.is_ready();
+    fs::remove_dir(&link).or_else(|_| fs::remove_file(&link)).expect("the link can be removed");
+    link_folder(comparison.outside.path(), &link).expect("the link can lead out of the solution's folder");
+    looking.detach();
+    comparison.shell.settle();
+    let after = comparison.read_active_as(agent);
+
+    // Assert
+    assert_eq!(differences(&before).len(), 2, "while the files lie in its folder: {before}");
+    assert!(was_looking, "the window does not wait for the disk");
+    assert_eq!(after, json!({ "withheld": true }));
 }
 
 /// Covers COMPARE-100 and COMPARE-104: moving in a comparison is harmless for agents, and comparing with a file from the file picker is for the user only.
