@@ -840,6 +840,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("debug.detach-all", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.disable-all-breakpoints", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.enable-all-breakpoints", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.evaluate-immediate", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.hot-reload", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.open-linked-browsers-dashboard", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.performance-profiler", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -928,6 +929,10 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("memory-profiler.choose-snapshot", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.clear-comparison", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.compare", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("immediate.cancel-evaluation", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("immediate.clear", &[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]),
+    ("immediate.copy", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("immediate.select-all", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.delete-snapshot", &[PermissionNeed::Always(&DELETE_FILES)]),
     ("memory-profiler.detach", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("memory-profiler.filter", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
@@ -1128,7 +1133,8 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
 ];
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
-/// what changes a choice that is the user's own (FINDFILES-061), and what decides about unsaved work from before a crash (RECOVER-062).
+/// what changes a choice that is the user's own (FINDFILES-061), what decides about unsaved work from before a crash (RECOVER-062), and what changes or runs
+/// the line that a person types in the Immediate window (IMMEDIATE-020).
 const USER_ONLY: &[&str] = &[
     "debug.options",
     "edit.incremental-search",
@@ -1142,6 +1148,13 @@ const USER_ONLY: &[&str] = &[
     "git.manage-remotes",
     "git.remove-remote",
     "git.show-settings",
+    "immediate.clear-last-line",
+    "immediate.cut",
+    "immediate.next-input",
+    "immediate.paste",
+    "immediate.previous-input",
+    "immediate.run-last-line",
+    "immediate.set-last-line",
     "mcp.disable-all-permissions",
     "mcp.enable-all-permissions",
     "mcp.show-options",
