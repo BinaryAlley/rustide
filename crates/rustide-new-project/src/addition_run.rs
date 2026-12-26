@@ -4,8 +4,9 @@ use gpui::{App, AsyncApp, Entity};
 use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_platform::is_same_path;
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, DebugService, DocumentEntry, FileAccess, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind,
-    QuestionService, SaveProblem, SavePurpose, SolutionService, WaitingAccess, changed_files, open_document, save_changed_files_only, save_documents,
+    AgentPermissions, CommandDispatcher, DebugService, DocumentEntry, FileAccess, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionError,
+    QuestionKind, QuestionService, SaveProblem, SavePurpose, SolutionService, WaitingAccess, changed_files, open_document, save_changed_files_only,
+    save_documents,
 };
 
 use crate::{error::AdditionProblem, wanted_project::WantedProject};
@@ -84,15 +85,23 @@ impl AdditionRun {
         self.service.read(app).closing_count() == self.closing_count
     }
 
+    /// Checks what [`Self::is_solution_open`] says.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the solution was closed.
+    fn check_solution_open(&self, app: &App) -> Result<(), AdditionProblem> {
+        let closed = || AdditionProblem::Cancelled(format!("The solution was closed before {} was added.", self.wanted.name()));
+        self.is_solution_open(app).then_some(()).ok_or_else(closed)
+    }
+
     /// Checks that nothing has begun that the project must not be added in, and that the one behind it may still load solutions (MCPOPTIONS-041).
     ///
     /// # Errors
     ///
     /// Returns that the solution was closed, that a program is being debugged, or what an agent is told that has lost Open Solutions meanwhile.
     fn check_may_go_on(&self, app: &mut App) -> Result<(), AdditionProblem> {
-        if !self.is_solution_open(app) {
-            return Err(AdditionProblem::Cancelled(format!("The solution was closed before {} was added.", self.wanted.name())));
-        }
+        self.check_solution_open(app)?;
         if DebugService::can_stop(app) {
             return Err(AdditionProblem::Failed(DEBUGGING.to_owned()));
         }
@@ -105,11 +114,12 @@ impl AdditionRun {
             || changed_files(app).iter().any(|path| is_same_path(path, &self.wanted.solution))
     }
 
-    /// Asks whether the unsaved edits of the solution file are saved. From then on everything is done on behalf of whoever counts as answering.
+    /// Asks whether the unsaved edits of the solution file are saved. From then on everything is done on behalf of whoever counts as answering. The question
+    /// goes with the solution (NEWPROJ-075).
     ///
     /// # Errors
     ///
-    /// Returns that they are not, or why nothing can be asked now.
+    /// Returns that they are not, that the solution was closed meanwhile, or why nothing can be asked now.
     async fn ask(&mut self, app: &mut AsyncApp) -> Result<(), AdditionProblem> {
         let (sender, answers) = async_channel::bounded(1);
         let answered = move |answer: &'static str, answer_app: &mut App| {
@@ -121,11 +131,20 @@ impl AdditionRun {
         let wanted = self.wanted.clone();
         let check = move |_: &'static str, check_app: &mut App| wanted.check_names(&FileAccess::now(check_app));
         let question = self.question();
-        app.update(|ask_app| {
-            CommandDispatcher::run_for(ask_app, self.origin, |origin_app| QuestionService::ask_with_check(origin_app, question, check, answered))
-        })
-        .map_err(|error| AdditionProblem::Failed(format!("{} was not added: {error}", self.wanted.name())))?;
-        let Ok(Some(origin)) = answers.recv().await else {
+        let closing_count = self.closing_count;
+        let _watching = app
+            .update(|ask_app| {
+                let id = CommandDispatcher::run_for(ask_app, self.origin, |origin_app| QuestionService::ask_with_check(origin_app, question, check, answered))?;
+                Ok(ask_app.observe(&self.service, move |service, watch_app| {
+                    if service.read(watch_app).closing_count() != closing_count {
+                        QuestionService::withdraw(watch_app, id);
+                    }
+                }))
+            })
+            .map_err(|error: QuestionError| AdditionProblem::Failed(format!("{} was not added: {error}", self.wanted.name())))?;
+        let answer = answers.recv().await;
+        app.update(|check_app| self.check_solution_open(check_app))?;
+        let Ok(Some(origin)) = answer else {
             return Err(AdditionProblem::Cancelled(format!("{} was not added to the solution.", self.wanted.name())));
         };
         self.origin = origin;
