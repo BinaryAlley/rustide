@@ -102,6 +102,7 @@ const STATES: &[&str] = &[
     "memory-profiler.rows",
     "new-project.additions",
     "new-project.creations",
+    "new-project.dialog",
     "new-project.kinds",
     "options.settings",
     "options.window",

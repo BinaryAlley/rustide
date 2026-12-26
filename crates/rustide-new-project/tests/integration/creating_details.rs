@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{CreateProjectOutcome, CreationRefusal, LeftOutStep, MissingOffer};
 use rustide_user_interface::Evaluations;
 use rustide_workspace::{EvaluationCause, EvaluationWork};
@@ -196,7 +196,7 @@ fn answer_question_when_the_files_are_there_already_should_say_whose_they_are() 
     }
 }
 
-/// Covers NEWPROJ-055 and NEWPROJ-089: without parameters a person hears that there is no dialog yet, and an agent which parameter is missing.
+/// Covers NEWPROJ-055 and NEWPROJ-089: without parameters a person gets the dialog, and an agent hears which parameter is missing. Neither creates anything.
 #[test]
 fn new_project_when_nothing_is_given_should_not_look_as_if_it_worked() {
     // Arrange
@@ -204,10 +204,12 @@ fn new_project_when_nothing_is_given_should_not_look_as_if_it_worked() {
 
     for id in [NEW, ADD_NEW] {
         // Act
-        let [by_a_person, by_an_agent] = [false, true].map(|is_an_agents| failure(&creation.run(is_an_agents, id, &[])).to_owned());
+        let by_an_agent = failure(&creation.run(true, id, &[])).to_owned();
+        let by_a_person = creation.run(false, id, &[]);
 
         // Assert
-        assert!(by_a_person.contains("no dialog"), "case: {id}: {by_a_person}");
+        assert_eq!(by_a_person, CommandOutcome::Completed, "case: {id}");
+        assert_ne!(creation.shell.state("new-project.dialog"), Value::Null, "case: {id}");
         assert!(by_an_agent.contains("kind"), "case: {id}: {by_an_agent}");
         assert_eq!(creation.last_creation(), Value::Null, "case: {id}");
     }

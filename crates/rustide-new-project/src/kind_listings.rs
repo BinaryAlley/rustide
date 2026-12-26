@@ -1,6 +1,6 @@
 //! The [`KindListings`] type.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, AsyncApp, Entity};
 use rustide_commands::{CommandArguments, CommandOrigin};
@@ -21,8 +21,8 @@ use crate::{
 /// What an agent reads in the place of a folder that it may not use.
 const OUTSIDE_FOLDER: &str = "a folder outside the folders AI agents may use";
 
-/// The listings of the kinds of projects: the last one of the people and the last one of the agents, which know nothing of each other (NEWPROJ-091,
-/// NEWPROJ-092, NEWPROJ-097).
+/// The listings of the kinds of projects: the last one of the people, the last one of the agents and that of the dialog, which know nothing of each other
+/// (NEWPROJ-091, NEWPROJ-092, NEWPROJ-097).
 #[derive(Debug)]
 pub(crate) struct KindListings {
     /// The open solution, whose folder is meant when none is named.
@@ -33,6 +33,28 @@ pub(crate) struct KindListings {
     of_people: Listings,
     /// The listings of agents.
     of_agents: Listings,
+    /// The listings of the dialog, which no command replaces while it waits (NEWPROJ-103).
+    of_dialog: Listings,
+}
+
+/// Whose listing is meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListingReader {
+    /// Whoever runs commands and reads states.
+    Origin(CommandOrigin),
+    /// The dialog.
+    Dialog,
+}
+
+/// How the last listing of the dialog is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DialogListing {
+    /// It goes on.
+    Running,
+    /// It has ended with these kinds.
+    Listed(ListedKinds),
+    /// Nobody knows the kinds, as this says.
+    Failed(TextByReader),
 }
 
 /// The listings of people, or those of agents.
@@ -75,7 +97,7 @@ struct WantedKinds {
 impl KindListings {
     /// Creates what lists kinds with hosts that `options` start, for the folder of what is open in `solution` when none is named.
     pub(crate) fn new(solution: &Entity<SolutionService>, options: ProjectCreationOptions) -> Self {
-        Self { solution: solution.clone(), options, of_people: Listings::default(), of_agents: Listings::default() }
+        Self { solution: solution.clone(), options, of_people: Listings::default(), of_agents: Listings::default(), of_dialog: Listings::default() }
     }
 
     /// Begins the listing that `arguments` name, in the place of the last one of the same reader, and returns its number.
@@ -86,25 +108,53 @@ impl KindListings {
     pub(crate) fn list(listings: &Entity<Self>, arguments: &CommandArguments, app: &mut App) -> Result<u64, String> {
         let known = listings.read(app);
         let wanted = WantedKinds::of(arguments, known.solution.read(app))?;
-        let access = FileAccess::now(app);
-        access.check(&wanted.folder, None)?;
-        let (origin, options, stop) = (CommandDispatcher::origin(app), known.options.clone(), StopSignal::new());
+        FileAccess::now(app).check(&wanted.folder, None)?;
+        Ok(Self::start(listings, ListingReader::Origin(CommandDispatcher::origin(app)), wanted, app))
+    }
+
+    /// Begins the listing of all kinds for `folder` that the dialog shows, in the place of its last one.
+    pub(crate) fn list_for_dialog(listings: &Entity<Self>, folder: PathBuf, app: &mut App) {
+        Self::start(listings, ListingReader::Dialog, WantedKinds { folder, kind: None, language: None }, app);
+    }
+
+    /// Returns how the last listing of the dialog is, with the folder that it is for.
+    pub(crate) fn for_dialog(&self) -> Option<(&Path, DialogListing)> {
+        let last = self.of_dialog.last.as_ref()?;
+        let listing = match (&last.result, &last.listed) {
+            (AdditionResult::Running, _) => DialogListing::Running,
+            (AdditionResult::Succeeded, Some(listed)) => DialogListing::Listed(listed.clone()),
+            (AdditionResult::Succeeded | AdditionResult::Cancelled | AdditionResult::Failed, _) => DialogListing::Failed(last.message.clone()),
+        };
+        Some((&last.wanted.folder, listing))
+    }
+
+    /// Ends the listing of the dialog, which has closed.
+    pub(crate) fn stop_for_dialog(&self) {
+        if let Some(listing) = &self.of_dialog.last {
+            listing.stop.stop(StopReason::Cancelled);
+        }
+    }
+
+    /// Begins the listing of `wanted` for `reader`, in the place of its last one, and returns its number.
+    fn start(listings: &Entity<Self>, reader: ListingReader, wanted: WantedKinds, app: &mut App) -> u64 {
+        let origin = CommandDispatcher::origin(app);
+        let (access, options, stop) = (FileAccess::now(app), listings.read(app).options.clone(), StopSignal::new());
         let number = listings.update(app, |this, context| {
             context.notify();
-            this.of_mut(origin).start(wanted.clone(), stop.clone())
+            this.of_mut(reader).start(wanted.clone(), stop.clone())
         });
         let listings = listings.clone();
         app.spawn(async move |task_app: &mut AsyncApp| {
             let ended = listed(&options, &wanted, (access, origin), &stop, task_app).await;
             task_app.update(|end_app| {
                 listings.update(end_app, |this, context| {
-                    this.of_mut(origin).finish(number, ended);
+                    this.of_mut(reader).finish(number, ended);
                     context.notify();
                 });
             });
         })
         .detach();
-        Ok(number)
+        number
     }
 
     /// Cancels the listing that goes on for whoever is behind what runs now.
@@ -150,11 +200,12 @@ impl KindListings {
         }
     }
 
-    /// Returns the listings that `origin` begins and reads.
-    const fn of_mut(&mut self, origin: CommandOrigin) -> &mut Listings {
-        match origin {
-            CommandOrigin::Agent(_) => &mut self.of_agents,
-            CommandOrigin::User | CommandOrigin::Rustide => &mut self.of_people,
+    /// Returns the listings that `reader` begins and reads.
+    const fn of_mut(&mut self, reader: ListingReader) -> &mut Listings {
+        match reader {
+            ListingReader::Origin(CommandOrigin::Agent(_)) => &mut self.of_agents,
+            ListingReader::Origin(CommandOrigin::User | CommandOrigin::Rustide) => &mut self.of_people,
+            ListingReader::Dialog => &mut self.of_dialog,
         }
     }
 }

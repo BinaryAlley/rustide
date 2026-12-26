@@ -1157,7 +1157,7 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
 /// what changes a choice that is the user's own (FINDFILES-061), what decides about unsaved work from before a crash (RECOVER-062), and what changes or runs
-/// the line that a person types in the Immediate window (IMMEDIATE-020).
+/// the line that a person types in the Immediate window (IMMEDIATE-020), and what is typed and chosen in the dialog for new projects (NEWPROJ-102).
 const USER_ONLY: &[&str] = &[
     "debug.options",
     "edit.incremental-search",
@@ -1184,6 +1184,12 @@ const USER_ONLY: &[&str] = &[
     "mcp.enable-all-permissions",
     "mcp.show-options",
     "memory-profiler.work-out-retained-sizes",
+    "new-project.clear-filters",
+    "new-project.close-dialog",
+    "new-project.next",
+    "new-project.search",
+    "new-project.select-kind",
+    "new-project.set-filter",
     "options.accept",
     "options.cancel",
     "options.collapse-section",

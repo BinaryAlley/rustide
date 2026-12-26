@@ -85,7 +85,9 @@ impl CreationShell {
         expect_other_threads(&shell.context);
         let host = FakeLanguageHost::default();
         let (cache, settings) = (shell.files.path("Cache"), shell.files.path("Settings"));
-        let options = ProjectCreationOptions::with_connection(host.connector(), cache, Some(settings)).with_end_limit(end_limit);
+        let options = ProjectCreationOptions::with_connection(host.connector(), cache, Some(settings))
+            .with_end_limit(end_limit)
+            .with_projects_folder(shell.files.path("Projects"));
         shell.context.update(|app| register_project_creation(app, &shell.solution, &options)).map_err(|error| error.to_string())?;
         Ok(Self { shell, host })
     }

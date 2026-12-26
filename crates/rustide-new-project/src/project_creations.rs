@@ -63,9 +63,6 @@ impl ProjectCreations {
     pub(crate) fn run(creations: &Entity<Self>, is_for_open_solution: bool, arguments: &CommandArguments, app: &mut App) -> Result<u64, String> {
         let origin = CommandDispatcher::origin(app);
         let is_a_persons = !matches!(origin, CommandOrigin::Agent(_));
-        if arguments.is_empty() && is_a_persons {
-            return Err("There is no dialog for new projects yet. The command creates one when it is given its kind, name and location.".to_owned());
-        }
         let known = creations.read(app);
         known.check_can_create(is_for_open_solution, app)?;
         let service = known.solution.clone();

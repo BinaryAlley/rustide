@@ -8,9 +8,10 @@ use rustide_editor_view::register_text_editor;
 use rustide_new_project::{ProjectTaker, register_new_project};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ChangedFilesHook, CommandDispatcher, DocumentWell, LanguageHost, OPEN_SOLUTIONS, SolutionService, StateRegistry, StatusMessage,
+    ActiveTheme, ChangedFilesHook, CommandDispatcher, DockingService, DocumentWell, LanguageHost, MainWindow, OPEN_SOLUTIONS, SolutionService, StateRegistry,
+    StatusMessage,
     fixtures::{expect_other_threads, switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
-    register_changed_files, register_shell_commands, register_shell_states,
+    install_key_bindings, register_changed_files, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{
     HostLaunchOptions, LanguageHostClient,
@@ -43,6 +44,8 @@ pub(crate) struct NewProjectShell {
     pub(crate) context: TestAppContext,
     /// The open solution.
     pub(crate) solution: Entity<SolutionService>,
+    /// The open documents.
+    documents: Entity<DocumentWell>,
     /// The files.
     pub(crate) files: SolutionOnDisk,
     /// What waits for the choice in each picker that was opened, in that order.
@@ -92,7 +95,7 @@ impl NewProjectShell {
         let context = TestAppContext::single();
         let pickers: Rc<RefCell<Vec<ProjectTaker>>> = Rc::default();
         let opened = Rc::clone(&pickers);
-        let solution = context.update(|app| {
+        let (solution, documents) = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
             if has_language_host {
@@ -108,10 +111,19 @@ impl NewProjectShell {
             // What an agent has started is checked again when its turn comes (MCPOPTIONS-041).
             switch_mcp(app, true);
             switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]);
-            Ok::<_, String>(solution)
+            Ok::<_, String>((solution, documents))
         })?;
         context.run_until_parked();
-        Ok(Self { context, solution, files, pickers })
+        Ok(Self { context, solution, documents, files, pickers })
+    }
+
+    /// Opens the main window as the application does, over which dialogs open.
+    pub(crate) fn open_window(&mut self) {
+        self.context.update(install_key_bindings);
+        let (solution, documents) = (self.solution.clone(), self.documents.clone());
+        let docking = self.context.update(|app| app.new(|_| DockingService::new(0.25)));
+        self.context.add_window_view(move |window, context| MainWindow::new(solution, docking, documents, window, context));
+        self.context.run_until_parked();
     }
 
     /// Runs the command `id` with the arguments `pairs` of names and values for a person. What it starts in the background has not run yet.

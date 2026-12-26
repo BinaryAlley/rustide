@@ -202,6 +202,10 @@ fn register_projects(app: &mut App, solution: &Entity<SolutionService>, host_opt
     let cache_folder = kept_folder.unwrap_or_else(|| env::temp_dir().join(unforeseen_folder_name()));
     let sdk_home = env::var_os("DOTNET_CLI_HOME").map(PathBuf::from).or_else(env::home_dir).filter(|_| has_a_user);
     let options = ProjectCreationOptions::new(host_options.clone(), cache_folder, sdk_home.map(|home| home.join(".templateengine")));
+    let options = match env::home_dir().filter(|_| has_a_user) {
+        Some(home) => options.with_projects_folder(home.join("source").join("repos")),
+        None => options,
+    };
     register_project_creation(app, solution, &options)?;
     Ok(())
 }

@@ -120,7 +120,15 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   open question 1.) While the box is typed in, earlier searches that begin the same are offered in a list below it (observed).
 - **NEWPROJ-019** (stage 1) — **What the page remembers**: the three filters, for the next time the dialog is opened, in the same session and later;
   not the search text (observed; it was not tried whether canceling keeps a changed filter: it does, decision).
-
+- **NEWPROJ-103** (stage 1) â€” **While the SDK is asked** (decision, 2026-12-26). Asking for the kinds takes seconds the first time. Until the answer is there, a sentence
+  in the place of the list says so. The kinds that the same folder had the last time in this session are shown at once instead, and can be used, while a short line beside
+  the buttons says that the SDK is being asked; when its answer comes, the selected kind stays selected if it is still there. The dialog's listing is one of
+  its own: `new-project.list-kinds` neither ends it nor reads it, and closing the dialog ends it.
+- **NEWPROJ-104** (stage 1) â€” **The first place** (decision, 2026-12-26). Until a location is remembered (NEWPROJ-030) it is the folder for sources in the user's folder, `source/repos`,
+  which need not exist; without a user's folder the box is empty.
+- **NEWPROJ-105** (stage 1) â€” **Keys of the first page** (decision, 2026-12-26). The search box has the focus when the dialog opens, so that one can type at once; Up, Down, Page Up and
+  Page Down move the selection of the list from there. Tab goes from the search box to "Clear all", the filters, the list and "Next". Space or Down opens the list of a
+  filter. Enter goes on from everywhere but "Clear all", which it presses.
 ### Second page: name and place
 
 - **NEWPROJ-020** (stage 1) — **Parts** (observed). The heading is "Configure your new project"; below it the name of the kind in larger text with its labels.
@@ -304,6 +312,14 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   `restoreRefusal` is left out. No message says any more that the next build restores the packages.
 - **NEWPROJ-101** (stage 1) — **A new solution that cannot be loaded** (decision, 2026-12-26). The creation has succeeded, because everything is on the disk; its message says so and
   then why the solution was not loaded, so that the reason is not covered by the success. An agent reads the reason only as NEWPROJ-099 lets it.
+
+- **NEWPROJ-102** (stage 1) â€” **The dialog for agents** (decision, 2026-12-26; AGENTS.md rules 22, 61 and 63). Everything in the dialog is done by commands that begin with
+  `new-project.`, and all of them are for people only: what an agent types into it would tell it what is on the disk outside its folders, and the list can hold kinds that the user installed. An
+  agent has `new-project.list-kinds`, `file.new-project` and `file.add-new-project`, which do everything the dialog can. The first page has
+  `search` (`text`), `set-filter` (`filter`: `language`, `platform` or `projectType`; `value`, left out for all), `clear-filters`, `select-kind` (`kind`, `language`), `next`
+  and `close-dialog`. The state `new-project.dialog` is `null` while the dialog is closed. It is a long state (LONGSTATE-001) whose list is `kinds`, those that
+  the list shows, with `kindCount` and `firstKind`; the others are `page` (`kind`), `heading`, `purpose` (`new` or `add`), `solutionFolder`, `isListing`, `listMessage` (what stands in the place of the
+  list), `search`, `filters`, `filterValues`, `selectedKind` and `canGoOn`. An agent reads `page`, `heading`, `purpose`, `isListing` and `canGoOn`; the rest is empty or `null` for it.
 
 ### Without the dialog
 

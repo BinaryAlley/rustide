@@ -3,14 +3,18 @@
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
-use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_user_interface::{CommandDispatcher, FileAccess, NEW_PROJECT, RegistrationError, SolutionService, StateRegistry};
 
 use crate::{
     ProjectCreationOptions,
+    dialog_commands::register_dialog,
+    dialog_form::DialogPurpose,
     kind_listings::KindListings,
     new_project::{ADD_NEW_PROJECT, AGENT_ACCESS},
+    new_project_dialog::NewProjectDialog,
     project_creations::ProjectCreations,
+    remembered_choices::register_remembered_choices,
     wanted_creation::is_true,
 };
 
@@ -95,13 +99,21 @@ const CANCEL_PARAMETERS: &[CommandParameter] = &[text("listing", "true to cancel
 pub fn register_project_creation(app: &mut App, solution: &Entity<SolutionService>, options: &ProjectCreationOptions) -> Result<(), RegistrationError> {
     let creations = app.new(|_| ProjectCreations::new(solution, options.clone()));
     let listings = app.new(|_| KindListings::new(solution, options.clone()));
+    let dialog = app.new(|context| NewProjectDialog::new(solution, (&creations, &listings), options.clone(), context));
+    register_remembered_choices(app)?;
+    register_dialog(app, &dialog)?;
     let note = "The state new-project.creations says under the number of the operation whether the project was created.";
     let new = Command::new(NEW_PROJECT, "New Project...").with_shortcut("Ctrl+Shift+N").with_icon("new-project").with_parameters(NEW_PARAMETERS);
     let add = Command::new(ADD_NEW_PROJECT, "New Project...").with_long_label("Add New Project...").with_parameters(ADD_PARAMETERS);
     for (command, is_for_open_solution) in [(new, false), (add, true)] {
-        let (id, creating) = (command.id, creations.clone());
-        let handler = Rc::new(move |arguments: &_, run_app: &mut App| ProjectCreations::run(&creating, is_for_open_solution, arguments, run_app));
-        CommandDispatcher::register_starting(app, command.with_agent_access(AGENT_ACCESS).with_result_note(note), handler)?;
+        let (id, creating, opened) = (command.id, creations.clone(), dialog.clone());
+        let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
+            match dialog_purpose(is_for_open_solution, arguments, CommandDispatcher::origin(run_app)) {
+                Some(purpose) => NewProjectDialog::open(&opened, purpose, run_app).map(|()| None),
+                None => ProjectCreations::run(&creating, is_for_open_solution, arguments, run_app).map(Some),
+            }
+        });
+        CommandDispatcher::register_maybe_starting(app, command.with_agent_access(AGENT_ACCESS).with_result_note(note), handler)?;
         let (enabled, checked) = (creations.clone(), creations.clone());
         let is_enabled = move |enabled_app: &App| enabled.read(enabled_app).check_can_create(is_for_open_solution, enabled_app).is_ok();
         CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
@@ -148,6 +160,16 @@ fn register_states(app: &mut App, creations: Entity<ProjectCreations>, listings:
         last,
         Rc::new(move |read_app, part| creations.read(read_app).log().state_for(&FileAccess::now(read_app), part)),
     )
+}
+
+/// Returns what the dialog opens for when somebody runs one of the two commands with `arguments`, or `None` when the command creates the project by itself.
+/// Only a person gets the dialog, and only when nothing is given but the place in the solution (NEWPROJ-002, NEWPROJ-089).
+fn dialog_purpose(is_for_open_solution: bool, arguments: &CommandArguments, origin: CommandOrigin) -> Option<DialogPurpose> {
+    if matches!(origin, CommandOrigin::Agent(_)) || arguments.names().any(|name| name != "folder") {
+        return None;
+    }
+    let solution_folder = arguments.get("folder").filter(|folder| !folder.is_empty()).map(str::to_owned);
+    Some(if is_for_open_solution { DialogPurpose::OpenSolution { solution_folder } } else { DialogPurpose::NewSolution })
 }
 
 /// Returns the parameter `name`, which is text and can be left out as far as the registry goes: without any parameter the command opens the dialog.

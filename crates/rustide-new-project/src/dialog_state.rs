@@ -1,0 +1,65 @@
+//! What the state `new-project.dialog` says of the dialog for new projects: [`dialog_state`] (NEWPROJ-102).
+
+use rustide_user_interface::{FileAccess, StatePart};
+use serde_json::{Map, Value, json};
+
+use crate::{
+    kind_filters::{KindFilter, KindFilters},
+    kind_name::KindName,
+    kind_row::KindRow,
+    kind_rows::KindRows,
+    new_project_dialog::NewProjectDialog,
+};
+
+/// Returns the part `part` of `dialog` as state for the one who has `access`, or null while the dialog is closed. An agent reads that it is open and on which
+/// page, and nothing of the kinds, among which the user's own can be, nor of what the user looks for.
+pub(crate) fn dialog_state(dialog: &NewProjectDialog, access: &FileAccess, part: StatePart) -> Value {
+    let Some(form) = dialog.form() else { return Value::Null };
+    let is_a_persons = access.is_unrestricted();
+    let page = &form.kinds;
+    let none = KindRows::default();
+    let rows = if is_a_persons { page.rows() } else { &none };
+    let for_person = |value: Value| if is_a_persons { value } else { Value::Null };
+    json!({
+        "page": "kind",
+        "heading": form.heading(),
+        "purpose": form.purpose.word(),
+        "solutionFolder": for_person(json!(form.purpose.solution_folder())),
+        "isListing": page.is_listing(),
+        "listMessage": page.message().filter(|_| is_a_persons).map(|message| message.text().to_owned()),
+        "search": for_person(json!(page.search_text())),
+        "filters": for_person(filters_state(page.filters())),
+        "filterValues": for_person(values_state(page.rows())),
+        "selectedKind": for_person(json!(dialog.selected_kind().map(|row| name_state(&row.name)))),
+        "canGoOn": dialog.can_go_on(),
+        "kindCount": rows.shown_rows().count(),
+        "firstKind": part.start(),
+        "kinds": part.read_items(rows.shown_rows().skip(part.start()).map(row_state)),
+    })
+}
+
+/// Returns what each filter is set to, with null for the row that leaves out nothing.
+fn filters_state(filters: &KindFilters) -> Value {
+    KindFilter::ALL.into_iter().map(|filter| (filter.word().to_owned(), json!(filters.value(filter)))).collect::<Map<_, _>>().into()
+}
+
+/// Returns the values that each filter offers for `rows`.
+fn values_state(rows: &KindRows) -> Value {
+    KindFilter::ALL.into_iter().map(|filter| (filter.word().to_owned(), json!(rows.values(filter)))).collect::<Map<_, _>>().into()
+}
+
+/// Returns what tells a kind apart from the others.
+fn name_state(name: &KindName) -> Value {
+    json!({ "kind": name.kind, "language": name.language })
+}
+
+/// Returns what a person sees in `row`.
+fn row_state(row: &KindRow) -> Value {
+    json!({
+        "kind": row.name.kind,
+        "language": row.name.language,
+        "name": row.kind.name,
+        "description": row.description,
+        "labels": row.labels().collect::<Vec<_>>(),
+    })
+}

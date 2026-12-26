@@ -22,6 +22,8 @@ pub struct ProjectCreationOptions {
     pub(crate) user_settings_folder: Option<PathBuf>,
     /// How long a host gets to end by itself.
     pub(crate) end_limit: Duration,
+    /// Where the dialog puts new solutions until the user has chosen a place, if one is known.
+    pub(crate) projects_folder: Option<PathBuf>,
 }
 
 impl ProjectCreationOptions {
@@ -39,13 +41,20 @@ impl ProjectCreationOptions {
         cache_folder: PathBuf,
         user_settings_folder: Option<PathBuf>,
     ) -> Self {
-        Self { connect: Arc::new(connect), cache_folder, user_settings_folder, end_limit: DEFAULT_END_LIMIT }
+        Self { connect: Arc::new(connect), cache_folder, user_settings_folder, end_limit: DEFAULT_END_LIMIT, projects_folder: None }
     }
 
     /// Returns the options with `limit` as the time that a host gets to end by itself before it is ended by force. It is two seconds otherwise.
     #[must_use]
     pub fn with_end_limit(mut self, limit: Duration) -> Self {
         self.end_limit = limit;
+        self
+    }
+
+    /// Returns the options with `folder` as the place where the dialog puts new solutions until the user has chosen another one (NEWPROJ-104).
+    #[must_use]
+    pub fn with_projects_folder(mut self, folder: PathBuf) -> Self {
+        self.projects_folder = Some(folder);
         self
     }
 
@@ -62,6 +71,7 @@ impl fmt::Debug for ProjectCreationOptions {
             .field("cache_folder", &self.cache_folder)
             .field("user_settings_folder", &self.user_settings_folder)
             .field("end_limit", &self.end_limit)
+            .field("projects_folder", &self.projects_folder)
             .finish_non_exhaustive()
     }
 }
