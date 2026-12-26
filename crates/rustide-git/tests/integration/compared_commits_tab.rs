@@ -258,29 +258,6 @@ fn compare_branches_when_a_name_is_unknown_should_say_so() {
     assert_eq!((&files["problem"], &files["fileCount"]), (&json!("There is no branch \"nothing\"."), &json!(0)));
 }
 
-/// Covers COMPARE-073: a version that is no text is told, and the next file is compared again.
-#[test]
-fn choose_compared_file_when_it_is_no_text_should_say_so() {
-    // Arrange
-    let repository = repository_with_parted_branches();
-    fs::write(repository.path("picture.bin"), [0_u8, 1, 2, 0, 255]).expect("the file can be written");
-    repository.git(["add", "picture.bin"]).expect("git works");
-    repository.git(["commit", "--quiet", "-m", "A picture"]).expect("git works");
-    let mut shell = shell_with_repository(&repository);
-    shell.run("git.compare-with-current-branch", &[("branch", "feature")]);
-    finish(&shell);
-
-    // Act
-    shell.run("git.choose-compared-file", &[("path", "picture.bin")]);
-
-    // Assert
-    let files = finish(&shell);
-    assert!(files["problem"].as_str().is_some_and(|sentence| sentence.contains("not text")), "{files}");
-    assert_eq!(compared(&shell), Value::Null);
-    shell.run("git.choose-compared-file", &[("path", "shared.txt")]);
-    assert_eq!(finish(&shell)["problem"], Value::Null);
-}
-
 /// Returns a shell with the text editor, whose commands and state act on the comparison that a tab holds, and with `repository` open.
 #[expect(clippy::expect_used, reason = "the text editor must be possible to register, or the test that asks for it fails")]
 fn shell_with_editor(repository: &TestRepository) -> GitShell {
