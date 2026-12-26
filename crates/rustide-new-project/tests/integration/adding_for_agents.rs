@@ -2,7 +2,11 @@
 //! runs.
 
 use rustide_commands::{AgentAccess, AgentConnectionId, CommandId, CommandOrigin, CommandOutcome, PermissionNeed};
-use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, OPEN_SOLUTIONS};
+use rustide_user_interface::{
+    AgentFolders, CommandDispatcher, Evaluations, FolderPlace, OPEN_SOLUTIONS,
+    fixtures::{switch_agent_permissions_off, switch_mcp},
+};
+use rustide_workspace::{EvaluationCause, EvaluationWork};
 use serde_json::json;
 
 use crate::new_project_shell::{ADD_EXISTING, NewProjectShell, SOLUTION, WITH_LIBRARY, failure, succeeded};
@@ -148,4 +152,54 @@ fn answer_question_when_the_project_lies_outside_on_the_disk_should_add_nothing(
 
     // Assert
     assert_eq!((shell.last_addition("result"), shell.solution_text()), (json!("failed"), SOLUTION.to_owned()));
+}
+
+/// Covers MCPOPTIONS-061 and NEWPROJ-069: a solution file that an agent has added a project to counts as written by an agent, so Rustide evaluates nothing by
+/// itself any more until a person goes on. What a person adds does not count.
+#[test]
+fn add_existing_project_when_an_agent_adds_it_should_count_the_solution_file_as_written_by_an_agent() {
+    for is_agent in [true, false] {
+        // Arrange
+        let shell = NewProjectShell::new().expect("the shell can be set up");
+        let pairs = [("path", "Library/Library.csproj")];
+
+        // Act
+        if is_agent {
+            shell.run_for(AGENT, ADD_EXISTING, &pairs)
+        } else {
+            shell.run(ADD_EXISTING, &pairs)
+        };
+
+        // Assert
+        let decision = shell.context.update(|app| Evaluations::gate(app).decide(EvaluationCause::Rustide, EvaluationWork::Build).map(drop));
+        assert_eq!(shell.solution_text(), WITH_LIBRARY, "case: {is_agent}");
+        assert_eq!(decision.is_err(), is_agent, "case: {is_agent}");
+    }
+}
+
+/// Covers MCPOPTIONS-041, MCPOPTIONS-043 and NEWPROJ-069: the permission and MCP itself are looked at again right before the solution file is written, whether
+/// the agent has begun the addition or has answered the question of a person.
+#[test]
+fn add_existing_project_when_the_agent_loses_the_right_meanwhile_should_write_nothing() {
+    for (is_answer, is_mcp) in [(false, false), (false, true), (true, false), (true, true)] {
+        // Arrange
+        let shell = NewProjectShell::new().expect("the shell can be set up");
+        let pairs = [("path", "Library/Library.csproj")];
+        if is_answer {
+            shell.change_solution_file(Ok(SOLUTION));
+            shell.run(ADD_EXISTING, &pairs);
+            shell.start_answer(AGENT, "save");
+        } else {
+            shell.start_for(AGENT, ADD_EXISTING, &pairs);
+        }
+
+        // Act
+        shell.context.update(|app| if is_mcp { switch_mcp(app, false) } else { switch_agent_permissions_off(app, &[OPEN_SOLUTIONS.name]) });
+        shell.context.run_until_parked();
+
+        // Assert
+        let message = shell.last_addition("message").to_string();
+        assert_eq!((shell.last_addition("result"), shell.solution_text()), (json!("failed"), SOLUTION.to_owned()), "case: {is_answer} {is_mcp}");
+        assert_eq!((message.contains("MCP was switched off"), message.contains("Open Solutions")), (is_mcp, !is_mcp), "case: {is_answer} {message}");
+    }
 }

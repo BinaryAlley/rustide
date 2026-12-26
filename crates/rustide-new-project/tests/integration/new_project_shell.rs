@@ -8,8 +8,9 @@ use rustide_editor_view::register_text_editor;
 use rustide_new_project::{ProjectTaker, register_new_project};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ChangedFilesHook, CommandDispatcher, DocumentWell, LanguageHost, SolutionService, StateRegistry, StatusMessage, register_changed_files,
-    register_shell_commands, register_shell_states,
+    ActiveTheme, ChangedFilesHook, CommandDispatcher, DocumentWell, LanguageHost, OPEN_SOLUTIONS, SolutionService, StateRegistry, StatusMessage,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+    register_changed_files, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
@@ -92,6 +93,9 @@ impl NewProjectShell {
             register_text_editor(app).map_err(|error| error.to_string())?;
             let picker = Rc::new(move |_: &mut App, take: ProjectTaker| opened.borrow_mut().push(take));
             register_new_project(app, &solution, picker).map_err(|error| error.to_string())?;
+            // What an agent has started is checked again when its turn comes (MCPOPTIONS-041).
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]);
             Ok::<_, String>(solution)
         })?;
         context.run_until_parked();
@@ -110,12 +114,18 @@ impl NewProjectShell {
         outcome
     }
 
-    /// Runs the command `id` for `agent`, with every permission on, and lets everything it started come to its end.
-    pub(crate) fn run_for(&self, agent: CommandOrigin, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
-        let outcome = self.context.update(|app| {
+    /// Runs the command `id` for `agent`, with every permission on. What it starts in the background has not run yet, and goes by what the user has switched
+    /// on: MCP and Open Solutions, unless a test switches them off.
+    pub(crate) fn start_for(&self, agent: CommandOrigin, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        self.context.update(|app| {
             let all: BTreeSet<&'static str> = CommandDispatcher::permissions(app).iter().map(|permission| permission.name).collect();
             CommandDispatcher::run_with_permissions(app, agent, all, |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments_of(pairs), agent_app))
-        });
+        })
+    }
+
+    /// Runs the command `id` as [`Self::start_for`] does, and lets everything it started come to its end.
+    pub(crate) fn run_for(&self, agent: CommandOrigin, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let outcome = self.start_for(agent, id, pairs);
         self.context.run_until_parked();
         outcome
     }
@@ -176,6 +186,12 @@ impl NewProjectShell {
     pub(crate) fn question(&self) -> Option<(String, String)> {
         let question = self.state("shell.question");
         Some((question.get("id")?.to_string(), question.get("kind")?.as_str()?.to_owned()))
+    }
+
+    /// Gives `answer` to the open question for `agent`. What waited for it has not gone on yet.
+    pub(crate) fn start_answer(&self, agent: CommandOrigin, answer: &str) -> CommandOutcome {
+        let number = self.question().map_or_else(String::new, |(number, _)| number);
+        self.start_for(agent, "window.answer-question", &[("question", number.as_str()), ("answer", answer)])
     }
 
     /// Gives `answer` to the open question for `origin`.

@@ -4,8 +4,8 @@ use gpui::{App, AsyncApp, Entity};
 use rustide_commands::CommandOrigin;
 use rustide_platform::is_same_path;
 use rustide_user_interface::{
-    CommandDispatcher, DebugService, DocumentEntry, FileAccess, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind, QuestionService,
-    SaveProblem, SavePurpose, SolutionService, changed_files, open_document, save_changed_files_only, save_documents,
+    AgentPermissions, CommandDispatcher, DebugService, DocumentEntry, FileAccess, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind,
+    QuestionService, SaveProblem, SavePurpose, SolutionService, WaitingAccess, changed_files, open_document, save_changed_files_only, save_documents,
 };
 
 use crate::{error::AdditionProblem, wanted_project::WantedProject};
@@ -55,17 +55,24 @@ impl AdditionRun {
             app.update(|check_app| self.check_may_go_on(check_app))?;
             self.save(app).await?;
         }
-        // Rustide waits for the file when it exits, as for one that is saved.
-        let (writing_access, saves, under_way) = app.update(|write_app| {
+        // Rustide waits for the file when it exits, as for one that is saved. What an agent writes is noted as the agent's (NEWPROJ-069).
+        let ((access_now, following), saves, under_way) = app.update(|write_app| {
             let under_way = DocumentEntry::saves(write_app).begin();
-            (FileAccess::of(write_app, self.origin), OpenSolutionSaves::now(write_app), under_way)
+            CommandDispatcher::run_for(write_app, self.origin, |origin_app| (WaitingAccess::follow(origin_app), OpenSolutionSaves::now(origin_app), under_way))
         });
         let written = self.wanted.clone();
-        let solution = app.background_executor().spawn(async move { written.write(&added, &writing_access, &saves) }).await?;
-        drop(under_way);
+        let writing = app.background_executor().spawn(async move {
+            // MCP can have been switched off, or a folder closed, since the work was handed over.
+            access_now.place_to_write(&written.solution).map_err(AdditionProblem::Failed)?;
+            written.write(&added, &access_now.files(), &saves)
+        });
+        let solution = writing.await?;
+        drop((following, under_way));
         app.update(|taking_app| {
             if self.is_solution_open(taking_app) {
-                self.service.update(taking_app, |service, context| service.take_changed_solution(solution, context));
+                CommandDispatcher::run_for(taking_app, self.origin, |origin_app| {
+                    self.service.update(origin_app, |service, context| service.take_changed_solution(solution, context));
+                });
             }
         });
         // Until packages are restored by themselves (RESTORE-041), the next build does it (NEWPROJ-067).
@@ -77,16 +84,20 @@ impl AdditionRun {
         self.service.read(app).closing_count() == self.closing_count
     }
 
-    /// Checks that nothing has begun that the project must not be added in.
+    /// Checks that nothing has begun that the project must not be added in, and that the one behind it may still load solutions (MCPOPTIONS-041).
     ///
     /// # Errors
     ///
-    /// Returns that the solution was closed or that a program is being debugged.
-    fn check_may_go_on(&self, app: &App) -> Result<(), AdditionProblem> {
+    /// Returns that the solution was closed, that a program is being debugged, or what an agent is told that has lost Open Solutions meanwhile.
+    fn check_may_go_on(&self, app: &mut App) -> Result<(), AdditionProblem> {
         if !self.is_solution_open(app) {
             return Err(AdditionProblem::Cancelled(format!("The solution was closed before {} was added.", self.wanted.name())));
         }
-        if DebugService::can_stop(app) { Err(AdditionProblem::Failed(DEBUGGING.to_owned())) } else { Ok(()) }
+        if DebugService::can_stop(app) {
+            return Err(AdditionProblem::Failed(DEBUGGING.to_owned()));
+        }
+        CommandDispatcher::run_for(app, self.origin, |origin_app| AgentPermissions::check_going_on(origin_app, &[&OPEN_SOLUTIONS]))
+            .map_err(AdditionProblem::Failed)
     }
 
     /// Returns whether the solution file has unsaved edits, in an editor or in a feature such as the Configuration Manager.

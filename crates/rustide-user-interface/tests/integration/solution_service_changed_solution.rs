@@ -3,11 +3,15 @@
 
 use std::{cell::RefCell, fs, io, rc::Rc, sync::Arc};
 
-use gpui::{Entity, TestAppContext};
+use gpui::{AppContext as _, Entity, TestAppContext};
+use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{EvaluateProjectsResponse, EvaluationCompletion, MessageFromHost, MessageToHost, ProjectEvaluationOutcome};
-use rustide_user_interface::{LanguageHost, SolutionEvent, SolutionService, fixtures::expect_other_threads};
+use rustide_user_interface::{
+    CommandDispatcher, DocumentWell, Evaluations, LanguageHost, OPEN_SOLUTIONS, SolutionEvent, SolutionService, StatusMessage, fixtures::expect_other_threads,
+    register_shell_commands,
+};
 use rustide_workspace::{
-    NodeKey, ProjectState, SolutionFile,
+    AgentChange, EvaluationCause, EvaluationWork, NodeKey, ProjectState, SolutionFile,
     fixtures::{FakeLanguageHost, SampleSolutionFolder},
 };
 
@@ -149,4 +153,66 @@ fn take_changed_solution_when_no_solution_is_open_should_do_nothing() {
     // Assert
     assert!(context.read(|app| service.read(app).session().is_none()));
     assert_eq!(*heard.borrow(), Vec::<SolutionEvent>::new());
+}
+
+/// Covers MCPOPTIONS-065 and NEWPROJ-069: the project that an agent without Open Solutions has added is in the tree at once, but nothing is evaluated until a
+/// person goes on. With Open Solutions, or for a person, it is read at once.
+#[test]
+fn take_changed_solution_when_an_agent_has_changed_it_should_evaluate_only_what_the_agent_may() {
+    let agent = CommandOrigin::Agent(None);
+    for (origin, names, is_read) in [(agent, None, false), (agent, Some(OPEN_SOLUTIONS.name), true), (CommandOrigin::User, None, true)] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let files = SampleSolutionFolder::new(0).expect("the files can be written");
+        let fake_host = FakeLanguageHost::default();
+        expect_other_threads(&context);
+        context.update(|app| LanguageHost::set(app, fake_host.client()));
+        let service = service_showing(&mut context, &files);
+        context.update(|app| {
+            let documents = app.new(|_| DocumentWell::new());
+            register_shell_commands(app, &service, &documents).expect("the shell commands register");
+        });
+        let solution = write_added_project(&files).expect("the files can be written");
+        let written = AgentChange::of_files([solution.path().to_path_buf()]);
+        context.update(|app| drop(Evaluations::gate(app).begin_writing(written)));
+
+        // Act
+        context.update(|app| {
+            CommandDispatcher::run_with_permissions(app, origin, names.into_iter().collect(), |origin_app| {
+                service.update(origin_app, |opened, service_context| opened.take_changed_solution(solution, service_context));
+            });
+        });
+        context.run_until_parked();
+        let after = context.read(|app| (state_name(service.read(app), &files), service.read(app).is_reading_projects()));
+        let is_told = context.read(StatusMessage::text).contains("an AI agent changed files");
+        let person = context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::User, |user_app| Evaluations::clear(user_app, EvaluationWork::Load)));
+        context.run_until_parked();
+
+        // Assert
+        assert_eq!((after, is_told), (("loading", is_read), !is_read), "case: {origin:?} {names:?}");
+        assert!(person.is_ok() && context.read(|app| service.read(app).is_reading_projects()), "case: {origin:?} {names:?}");
+    }
+}
+
+/// Covers MCPOPTIONS-061: nobody knows yet which files the new project is made from, so every file that an agent writes counts for the solution with it.
+#[test]
+fn take_changed_solution_when_a_project_was_added_should_count_every_file_for_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let service = service_showing(&mut context, &files);
+    let known = context.read(|app| service.read(app).session().map_or_else(Vec::new, |session| session.solution().project_paths()));
+    let solution = write_added_project(&files).expect("the files can be written");
+    let gate = context.update(|app| Evaluations::gate(app));
+    for project in &known {
+        gate.set_inputs(project, Some(Vec::new()));
+    }
+    drop(gate.begin_writing(AgentChange::of_files([files.path("notes.txt")])));
+    let is_open_before = gate.decide(EvaluationCause::Rustide, EvaluationWork::Load).is_ok();
+
+    // Act
+    service.update(&mut context, |opened, service_context| opened.take_changed_solution(solution, service_context));
+
+    // Assert
+    assert_eq!((is_open_before, gate.decide(EvaluationCause::Rustide, EvaluationWork::Load).is_ok()), (true, false));
 }

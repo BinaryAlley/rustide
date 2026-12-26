@@ -253,6 +253,11 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   (RECENTSLN-007). A project is added only inside the folder of the solution or a folder that was passed on the command line. A kind of
   project that would run a program of its own after it was created is created without running it, for people and agents alike, and the
   result says so.
+- **NEWPROJ-069** (stage 1) — **What an agent adds counts as written by it** (decision, 2026-12-26), as a reference does (REFS-053): the solution file counts
+  from the moment the writing begins (MCPOPTIONS-061), whoever began the addition, once an agent has answered its question with Save and Continue. Open Solutions,
+  and MCP itself, are looked at again right before the file is written (MCPOPTIONS-041). When one was switched off by then, nothing is written and the addition has
+  failed with the text of MCPOPTIONS-043. Is it switched off only after that, the project is in the solution and in the tree, but it is shown as loading and is
+  read only when a person goes on (MCPOPTIONS-065). Until it was read, every file that an agent writes counts for it.
 - **NEWPROJ-060** (stage 1) — **What a kind may do after its files are there** (decision, 2026-12-26). Of the steps that a kind can ask for, Rustide does three in its
   own way: restoring the packages, adding all its projects to the solution, and opening a file. Any other step is not done. When
   one was left out, the status bar says so, and the result for an agent holds the text with which the kind describes it. So nothing outside the project's
