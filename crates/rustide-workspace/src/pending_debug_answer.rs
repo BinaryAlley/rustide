@@ -63,6 +63,11 @@ pub(crate) enum AnswerPurpose {
         /// How many of the set's first variables were left out.
         first: u32,
     },
+    /// Asking for the value of an expression of the user, or for the members of that value.
+    Evaluating {
+        /// Which evaluation of the session it is: an answer to an earlier one, which was given up, says nothing about the present one.
+        evaluation: u64,
+    },
     /// Telling the breakpoints of a source file.
     SettingBreakpoints {
         /// Which telling of breakpoints of the session it is: an answer to an earlier one for the same file says nothing about the present breakpoints.

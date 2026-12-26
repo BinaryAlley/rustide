@@ -133,13 +133,13 @@ impl BreakpointDecision {
         match (self.asked.take(), answer) {
             (Some(Asked::Condition(breakpoint)), Ok(AdapterResponse::Value(value))) => {
                 let Some(expression) = &breakpoint.settings.expression else { return };
-                match progress.entry(breakpoint.id).or_default().does_hold(expression, &value) {
+                match progress.entry(breakpoint.id).or_default().does_hold(expression, &value.text) {
                     Ok(true) => self.hit(breakpoint, progress),
                     Ok(false) => {}
                     Err(reason) => self.fail(BreakpointPart::Condition, &reason),
                 }
             }
-            (Some(Asked::MessageValue), Ok(AdapterResponse::Value(value))) => self.write(&value),
+            (Some(Asked::MessageValue), Ok(AdapterResponse::Value(value))) => self.write(&value.text),
             (Some(Asked::ThreadName), Ok(AdapterResponse::Threads(threads))) => {
                 let name = threads.into_iter().find(|thread| Some(thread.id) == self.place.thread_id).map(|thread| thread.name);
                 self.write(&name.unwrap_or_default());

@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 
 use crate::{
     BreakpointAction, BreakpointBinding, BreakpointId, BreakpointMessage, BreakpointSettings, DebugSession, DebugSessionEnd, DebugSessionError,
-    DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT, LineBreakpoint, PausedFrames,
-    PendingDebugAnswer, RunDestination, SessionBreakpoint, fixtures::plain_breakpoints,
+    DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, EVALUATED_MEMBER_LIMIT, ExpressionAnswer, KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT,
+    LineBreakpoint, PausedFrames, PendingDebugAnswer, RunDestination, SessionBreakpoint, fixtures::plain_breakpoints,
 };
 
 /// A command of the session that lets the paused program run.
@@ -2065,6 +2065,139 @@ fn cancel_variables_when_variables_are_asked_for_should_cancel_only_what_was_ask
     let (sequence, request) = played.receive().expect("the session asks for the variables");
     played.answer(sequence, &request, &json!({"variables": []})).expect("the answer comes");
     assert_eq!(played.events.last(), Some(&DebugSessionEvent::VariablesListed { set: variable_set(8), first: 0, variables: Ok(Vec::new()) }));
+}
+
+/// Returns the answers of the evaluations that ended so far, each with its number.
+fn evaluated(played: &PlayedSession) -> Vec<(u64, ExpressionAnswer)> {
+    let ended = |event: &DebugSessionEvent| {
+        if let DebugSessionEvent::ExpressionEvaluated { number, answer } = event { Some((*number, answer.clone())) } else { None }
+    };
+    played.events.iter().filter_map(ended).collect()
+}
+
+/// Covers IMMEDIATE-003 and IMMEDIATE-005: an expression is evaluated in the frame that was asked for, then the first hundred members of its value are listed,
+/// and the answer has both. While that goes on no second one begins, and the cancelling of what the variables windows asked for leaves it alone.
+#[test]
+fn evaluate_when_the_value_has_members_should_tell_it_with_them() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let frame_id = CallFrameId::new(10);
+
+    // Act
+    let begun = played.run(|session| session.evaluate(4, "gates".to_owned(), frame_id));
+    let second = played.run(|session| session.evaluate(5, "depth".to_owned(), frame_id));
+    let has_cancelled_variables = played.session.cancel_variables();
+    let (sequence, request) = played.receive().expect("the debugger is asked for the value");
+    played.answer(sequence, &request, &json!({"result": "Count = 120", "type": "List", "variablesReference": 7, "namedVariables": 120}));
+    let before_the_members = evaluated(&played);
+    let (members_sequence, members_request) = played.receive().expect("the debugger is asked for the members");
+    let member = json!({"evaluateName": "gates[0]", "name": "[0]", "type": "int", "value": "3", "variablesReference": 0});
+    played.answer(members_sequence, &members_request, &json!({"variables": [member]}));
+
+    // Assert
+    assert_eq!((begun, second, has_cancelled_variables), (Ok(()), Err(DebugSessionError::AlreadyEvaluating), false));
+    assert_eq!(request, AdapterRequest::evaluate("gates".to_owned(), frame_id));
+    assert_eq!(members_request, AdapterRequest::Variables { set: variable_set(7), first: 0, count: EVALUATED_MEMBER_LIMIT });
+    let all = evaluated(&played);
+    let [(4, ExpressionAnswer::Value { text, members: Ok(members), other_count: 119 })] = all.as_slice() else { panic!("{all:?}") };
+    assert_eq!((before_the_members.len(), text.as_str(), members.len()), (0, "Count = 120", 1));
+}
+
+/// Covers IMMEDIATE-005 and IMMEDIATE-012: the debugger's refusal is told in its own words, line breaks and all, and the next expression can be evaluated.
+#[test]
+fn evaluate_when_the_debugger_refuses_should_tell_its_words_unchanged() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let words = "error CS0103:\n  The name 'nothing' does not exist";
+
+    // Act
+    played.run(|session| session.evaluate(1, "nothing".to_owned(), CallFrameId::new(10))).expect("the program is paused");
+    played.refuse_next(words);
+    let next = played.run(|session| session.evaluate(2, "depth".to_owned(), CallFrameId::new(10)));
+
+    // Assert
+    assert_eq!((evaluated(&played), next), (vec![(1, ExpressionAnswer::Refused { words: words.to_owned() })], Ok(())));
+}
+
+/// Covers IMMEDIATE-010 and IMMEDIATE-011: a program that is not paused, or that was let run already, is asked for no value.
+#[test]
+fn evaluate_when_the_program_is_not_paused_should_return_why() {
+    // Arrange
+    let mut running = PlayedSession::start_running().expect("the program runs");
+    let mut resuming = PlayedSession::start_paused().expect("the program is paused");
+    resuming.run(DebugSession::resume).expect("a paused program can run on");
+
+    // Act
+    let outcomes = [&mut running, &mut resuming].map(|played| played.run(|session| session.evaluate(1, "depth".to_owned(), CallFrameId::new(10))));
+
+    // Assert
+    assert_eq!(outcomes, [Err(DebugSessionError::NotPaused { state: DebugSessionState::Running }), Err(DebugSessionError::AlreadyResuming)]);
+}
+
+/// Covers IMMEDIATE-012 with DEBUGRUN-027: giving an evaluation up cancels it at the debugger, tells nothing, and drops the answer that comes all the same.
+/// Another one can begin at once.
+#[test]
+fn cancel_expression_when_one_is_evaluated_should_drop_its_answer() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let without_one = played.session.cancel_expression();
+    played.run(|session| session.evaluate(1, "Slow()".to_owned(), CallFrameId::new(10))).expect("the program is paused");
+    let (sequence, request) = played.receive().expect("the debugger is asked for the value");
+
+    // Act
+    let has_given_up = played.session.cancel_expression();
+    let next = played.run(|session| session.evaluate(2, "depth".to_owned(), CallFrameId::new(10)));
+    let cancelled = played.receive().map(|(_, asked)| asked);
+    played.answer(sequence, &request, &json!({"result": "1", "type": "int", "variablesReference": 0}));
+
+    // Assert
+    assert_eq!((without_one, has_given_up, next), (false, true, Ok(())));
+    assert_eq!((cancelled, evaluated(&played)), (Some(AdapterRequest::Cancel { request_id: sequence }), Vec::new()));
+}
+
+/// Covers IMMEDIATE-012 with DEBUGRUN-027: Continue does not wait behind an evaluation. It is given up before, and told as over once, and so it is when the
+/// debugger says that the program runs or has paused anew.
+#[test]
+fn evaluate_when_the_program_goes_on_should_tell_that_there_is_no_answer() {
+    // Arrange
+    let ways: [(&str, fn(&mut PlayedSession)); 3] = [
+        ("Continue", |played| played.run(DebugSession::resume).expect("a paused program can run on")),
+        ("it runs", |played| played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) })),
+        ("it pauses anew", |played| played.report(paused(PauseReason::Step, Some(MAIN_THREAD)))),
+    ];
+
+    for (case, go_on) in ways {
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+        played.run(|session| session.evaluate(1, "Slow()".to_owned(), CallFrameId::new(10))).expect("the program is paused");
+        let (sequence, _) = played.receive().expect("the debugger is asked for the value");
+
+        // Act
+        go_on(&mut played);
+
+        // Assert
+        assert_eq!(played.receive().map(|(_, request)| request), Some(AdapterRequest::Cancel { request_id: sequence }), "{case}");
+        assert_eq!(evaluated(&played), [(1, ExpressionAnswer::RanOn)], "{case}");
+    }
+}
+
+/// Covers IMMEDIATE-012 (edge case: the program ends through the input): the end of the session ends the evaluation, whichever way it ends.
+#[test]
+fn evaluate_when_the_session_ends_should_tell_that_there_is_no_answer() {
+    // Arrange
+    let ends =
+        [("the program ends", DebugAdapterEvent::Terminated), ("the debugger breaks down", DebugAdapterEvent::AdapterStopped { reason: "gone".to_owned() })];
+
+    for (case, end) in ends {
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+        played.run(|session| session.evaluate(1, "Leave()".to_owned(), CallFrameId::new(10))).expect("the program is paused");
+
+        // Act
+        played.report(end);
+
+        // Assert
+        assert_eq!(evaluated(&played), [(1, ExpressionAnswer::SessionEnded)], "{case}");
+        assert!(matches!(played.session.state(), DebugSessionState::Ended(_)), "{case}");
+    }
 }
 
 /// Covers DEBUGRUN-056 and AGENTS.md rule 30: a debugger that lists no call at all has told as little as one that refuses, so the session keeps why there are

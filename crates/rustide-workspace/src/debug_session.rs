@@ -15,13 +15,15 @@ use rustide_debug_adapter::{
 
 use crate::{
     BreakpointBinding, BreakpointId, BreakpointSettings, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep,
-    DebugStepKind, LateEnvironment, LineBreakpoint, PausedFrames, PendingDebugAnswer, RunDestination, SessionBreakpoint, UnhandledException,
+    DebugStepKind, EVALUATED_MEMBER_LIMIT, ExpressionAnswer, LateEnvironment, LineBreakpoint, PausedFrames, PendingDebugAnswer, RunDestination, SessionBreakpoint,
+    UnhandledException,
     breakpoint_decision::{BreakpointDecision, DecisionNeed, ProgressByBreakpoint, StopPlace},
     debugger_words::in_one_line,
     file_breakpoints::{FileBreakpoints, binding_of},
     held_run::{HeldRun, RunWish},
     left_pause::LeftPause,
     open_decision::{DebuggerStop, DecisionStage, OpenDecision},
+    open_expression::{ExpressionProgress, OpenExpression, is_of_the_request_alone},
     pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
     replaced_calls::{CallSearch, ReplacedCalls},
@@ -84,6 +86,10 @@ pub struct DebugSession {
     pause_watch: PauseWatch,
     /// The numbers of the requests for scopes and variables of the present pause that were not cancelled. Some can have their answer already.
     variable_requests: Vec<u64>,
+    /// The expression of the user that is being evaluated.
+    expression: Option<OpenExpression>,
+    /// How many expressions of the user were evaluated.
+    expression_count: u64,
     /// What is known of the frames of the thread that paused.
     frames: PausedFrames,
     /// The search for the calls of the stopped program, while the debugger is asked for them again at an exception (DEBUGRUN-129).
@@ -170,6 +176,8 @@ impl DebugSession {
             pause_count: 0,
             pause_watch: PauseWatch::new(),
             variable_requests: Vec::new(),
+            expression: None,
+            expression_count: 0,
             frames: PausedFrames::Unknown,
             replaced_calls: None,
             pause_without_thread: None,
@@ -416,6 +424,43 @@ impl DebugSession {
         mem::take(&mut self.variable_requests).into_iter().filter(|sequence| self.client.cancel(*sequence)).count() > 0
     }
 
+    /// Asks the debugger for the value of `expression` in the frame `frame_id` of the paused program, which can run code of the program and change what it
+    /// holds (IMMEDIATE-003). The value comes with its first [`EVALUATED_MEMBER_LIMIT`] members, one level deep (IMMEDIATE-005). However the evaluation ends,
+    /// [`DebugSessionEvent::ExpressionEvaluated`] tells so once with `number`, unless it was given up with [`Self::cancel_expression`]. A Continue and a step
+    /// end it, because they do not wait behind it (DEBUGRUN-027).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugSessionError::NotPaused`] when the program is not paused, [`DebugSessionError::AlreadyResuming`] when it is to run on already, and
+    /// [`DebugSessionError::AlreadyEvaluating`] while another expression is evaluated. The debugger is asked nothing then.
+    pub fn evaluate(&mut self, number: u64, expression: String, frame_id: CallFrameId) -> Result<DebugSessionStep, DebugSessionError> {
+        if !matches!(self.state, DebugSessionState::Paused { .. }) {
+            return Err(DebugSessionError::NotPaused { state: self.state.clone() });
+        }
+        if self.is_resuming {
+            return Err(DebugSessionError::AlreadyResuming);
+        }
+        if self.expression.is_some() {
+            return Err(DebugSessionError::AlreadyEvaluating);
+        }
+        self.expression_count = self.expression_count.saturating_add(1);
+        let evaluation = self.expression_count;
+        let mut step = DebugSessionStep::default();
+        let sequence = self.ask_for_expression(AdapterRequest::evaluate(expression, frame_id), evaluation, &mut step);
+        self.expression = Some(OpenExpression { number, evaluation, sequence, value: None });
+        Ok(step)
+    }
+
+    /// Gives up the evaluation that [`Self::evaluate`] began, because its answer is not wanted any more, and returns whether there was one. No event tells of
+    /// it. What the program has done by then stays done, and it may still be at work: the debugger can take its time with every other answer until it is
+    /// through.
+    pub fn cancel_expression(&mut self) -> bool {
+        let Some(open) = self.expression.take() else { return false };
+        // Its answer can be on its way already, and is dropped then.
+        self.client.cancel(open.sequence);
+        true
+    }
+
     /// Takes `event`, which the debugger reported, and returns what follows from it. Nothing follows once the session has ended. What the debugger reports of a
     /// program before it was handed one is forgotten when the session begins ([`Self::has_begun`]).
     pub fn handle_event(&mut self, event: DebugAdapterEvent) -> DebugSessionStep {
@@ -487,6 +532,12 @@ impl DebugSession {
             return step;
         }
         let DebugAnswer { purpose, result } = answer;
+        if let AnswerPurpose::Evaluating { evaluation } = purpose
+            && is_of_the_request_alone(&result)
+        {
+            self.take_expression_answer(evaluation, result, &mut step);
+            return step;
+        }
         match result {
             Ok(response) => self.take_response(purpose, response, &mut step),
             Err(DebugAdapterError::RequestRefused { message, .. }) => self.take_refusal(purpose, &message, &mut step),
@@ -667,6 +718,7 @@ impl DebugSession {
     /// variables is cancelled at once either way.
     fn let_run(&mut self, thread_id: DebuggedThreadId, wish: RunWish) -> DebugSessionStep {
         let mut step = DebugSessionStep::default();
+        self.end_expression(ExpressionAnswer::RanOn, &mut step);
         let held = HeldRun { thread_id, wish, has_cancelled: self.cancel_variables() };
         self.is_resuming = true;
         if self.has_yet_to_look_around() {
@@ -743,6 +795,38 @@ impl DebugSession {
         let mut step = DebugSessionStep::default();
         step.pending.push(PendingDebugAnswer::about_pause(purpose, response, self.pause_watch.clone()));
         Ok(step)
+    }
+
+    /// Sends `request`, which belongs to the evaluation `evaluation`, to the debugger, adds its answer to what `step` waits for, and returns the number of the
+    /// request.
+    fn ask_for_expression(&self, request: AdapterRequest, evaluation: u64, step: &mut DebugSessionStep) -> u64 {
+        let response = self.client.request(request);
+        let sequence = response.sequence();
+        step.pending.push(PendingDebugAnswer::about_pause(AnswerPurpose::Evaluating { evaluation }, response, self.pause_watch.clone()));
+        sequence
+    }
+
+    /// Takes `result`, the debugger's answer for the evaluation `evaluation`, unless that one is over. A value that has members is told with them.
+    fn take_expression_answer(&mut self, evaluation: u64, result: Result<AdapterResponse, DebugAdapterError>, step: &mut DebugSessionStep) {
+        let Some(mut open) = self.expression.take_if(|open| open.evaluation == evaluation) else { return };
+        match open.take(result) {
+            ExpressionProgress::Done(answer) => step.events.push(DebugSessionEvent::ExpressionEvaluated { number: open.number, answer }),
+            ExpressionProgress::NeedsMembers(set) => {
+                open.sequence = self.ask_for_expression(AdapterRequest::Variables { set, first: 0, count: EVALUATED_MEMBER_LIMIT }, evaluation, step);
+                self.expression = Some(open);
+            }
+        }
+    }
+
+    /// Ends the evaluation that is going on, if there is one, before its answer is there, for the reason that `answer` tells.
+    fn end_expression(&mut self, answer: ExpressionAnswer, step: &mut DebugSessionStep) {
+        if let Some(open) = self.expression.take() {
+            // A debugger that ends with the session is told nothing more (DEBUGRUN-027).
+            if !self.has_ended() {
+                self.client.cancel(open.sequence);
+            }
+            step.events.push(DebugSessionEvent::ExpressionEvaluated { number: open.number, answer });
+        }
     }
 
     /// Returns whether an answer that was asked for when the program had paused `pause_count` times speaks of the program as it stands.
@@ -934,7 +1018,8 @@ impl DebugSession {
                     step.events.push(DebugSessionEvent::StateChanged);
                 }
             }
-            AnswerPurpose::Pausing | AnswerPurpose::SettingExceptionBreaks => {}
+            // An evaluation takes its answers itself.
+            AnswerPurpose::Pausing | AnswerPurpose::SettingExceptionBreaks | AnswerPurpose::Evaluating { .. } => {}
             AnswerPurpose::Resuming { pause_count, .. } | AnswerPurpose::Stepping { pause_count, .. } => {
                 if pause_count == self.pause_count {
                     self.left_pause = None;
@@ -1027,6 +1112,7 @@ impl DebugSession {
     fn leave_pause(&mut self, step: &mut DebugSessionStep) {
         mem::replace(&mut self.pause_watch, PauseWatch::new()).end();
         self.variable_requests.clear();
+        self.end_expression(ExpressionAnswer::RanOn, step);
         self.replaced_calls = None;
         self.should_look_around = false;
         self.held_run = None;
@@ -1114,8 +1200,8 @@ impl DebugSession {
             AnswerPurpose::DescribingException { pause_count } => {
                 self.leave_exception_untold(pause_count, format!("The debugger did not tell the exception: {message}"), step);
             }
-            // How far a step has come is not known then, which counts only when a breakpoint interrupts it.
-            AnswerPurpose::CountingCalls { .. } => {}
+            // How far a step has come is not known then, which counts only when a breakpoint interrupts it. An evaluation takes its answers itself.
+            AnswerPurpose::CountingCalls { .. } | AnswerPurpose::Evaluating { .. } => {}
             AnswerPurpose::Deciding { decision } => self.take_decision_answer(decision, Err(message), step),
             AnswerPurpose::LookingForStandstill { look } => self.note_standstill(|standstill| standstill.take_refusal(look), step),
             AnswerPurpose::ListingScopes { pause_count, frame_id } => {
@@ -1229,6 +1315,7 @@ impl DebugSession {
         self.left_pause = None;
         self.state = DebugSessionState::Ended(end);
         step.events.push(DebugSessionEvent::StateChanged);
+        self.end_expression(ExpressionAnswer::SessionEnded, step);
         self.forget_pause(step);
         self.early_bindings.clear();
         self.destination = None;

@@ -2,6 +2,8 @@
 
 use rustide_debug_adapter::{CallFrameId, DebuggedThreadId, DebuggedVariable, OutputCategory, VariableScope, VariableSetId};
 
+use crate::ExpressionAnswer;
+
 /// Something that happened in a debugging session, for whoever shows the session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DebugSessionEvent {
@@ -44,6 +46,13 @@ pub enum DebugSessionEvent {
     /// The debugger refused to let the program run on or take a step, for which what was asked about scopes and variables had been cancelled. The program is
     /// still in the same pause, so whoever still wants an answer asks again (DEBUGRUN-027).
     VariablesCancelled,
+    /// The evaluation of an expression that [`crate::DebugSession::evaluate`] began is over.
+    ExpressionEvaluated {
+        /// The number that the evaluation was given.
+        number: u64,
+        /// What came of it.
+        answer: ExpressionAnswer,
+    },
     /// The program or the debugger wrote `text`: whole lines, and at the end perhaps a line that has not ended yet, which the next text of the category goes on
     /// with (DEBUGRUN-006).
     Output {

@@ -181,6 +181,9 @@ pub enum DebugSessionError {
     /// The debugger was asked to let the program run on or take a step, and has not answered yet.
     #[error("the debugger was asked already to let the program run on")]
     AlreadyResuming,
+    /// An expression of the user is being evaluated, and there is one at a time.
+    #[error("the program is still working on the expression before")]
+    AlreadyEvaluating,
     /// The debugger never told a thread of the program, and it lets a program run on only by one of its threads.
     #[error("the debugger has not told any thread of the program")]
     NoThreadKnown,

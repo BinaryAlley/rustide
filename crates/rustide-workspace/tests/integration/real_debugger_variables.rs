@@ -67,10 +67,10 @@ internal static class Program
 /// The line of [`LONG_TEXT_PROGRAM`], counted from one, on which it is paused. The line behind it calls `Halve`.
 const LONG_TEXT_PAUSE_LINE: u32 = 8;
 
-/// The program of these tests, paused.
-struct PausedProgram {
+/// A program of these tests, paused.
+pub(crate) struct PausedProgram {
     /// The session.
-    driven: DrivenSession,
+    pub(crate) driven: DrivenSession,
     /// The folder with the program, which is removed at the end.
     _folder: TempDir,
 }
@@ -90,7 +90,7 @@ impl PausedProgram {
     /// # Errors
     ///
     /// Returns what did not work.
-    fn of(program: &str, pause_line: u32) -> Result<Self, String> {
+    pub(crate) fn of(program: &str, pause_line: u32) -> Result<Self, String> {
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         let (source, assembly) = build_program_of(program, folder.path())?;
         let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());

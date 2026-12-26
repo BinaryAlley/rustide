@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::{
     AdapterBreakpointId, AdapterResponse, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterError, DebuggedThread, DebuggedThreadId, DebuggedVariable,
-    ExceptionBreakMode, ExceptionDetails, SourceFile, ThrownException, VariableScope, VariableSetId,
+    EvaluatedValue, ExceptionBreakMode, ExceptionDetails, SourceFile, ThrownException, VariableScope, VariableSetId,
 };
 
 #[test]
@@ -248,9 +248,10 @@ fn decode_when_scopes_or_variables_are_not_as_the_protocol_gives_them_should_ret
     }
 }
 
-/// Covers BREAKPOINT-083. The bodies are what the pinned debugger answered for a small program of our own.
+/// Covers BREAKPOINT-083 and IMMEDIATE-005: the value comes with the set that holds its members. The bodies are what the pinned debugger answered for a small
+/// program of our own.
 #[test]
-fn decode_when_the_command_is_evaluate_should_return_the_value() {
+fn decode_when_the_command_is_evaluate_should_return_the_value_with_the_set_of_its_members() {
     // Arrange
     let number = json!({"result": "3", "type": "int", "variablesReference": 0});
     let item = json!({"result": "{Shop.App.Item}", "type": "Shop.App.Item", "variablesReference": 4, "namedVariables": 2});
@@ -259,8 +260,9 @@ fn decode_when_the_command_is_evaluate_should_return_the_value() {
     let decoded = [number, item].map(|body| AdapterResponse::decode("evaluate", Some(body)));
 
     // Assert
-    let value = |text: &str| Ok(AdapterResponse::Value(text.to_owned()));
-    assert_eq!(decoded, [value("3"), value("{Shop.App.Item}")]);
+    let expected_number = EvaluatedValue { text: "3".to_owned(), members: None, named_count: None };
+    let expected_item = EvaluatedValue { text: "{Shop.App.Item}".to_owned(), members: VariableSetId::from_reference(4), named_count: Some(2) };
+    assert_eq!(decoded, [Ok(AdapterResponse::Value(expected_number)), Ok(AdapterResponse::Value(expected_item))]);
 }
 
 #[test]
@@ -270,6 +272,7 @@ fn decode_when_the_value_is_not_as_the_protocol_gives_it_should_return_malformed
         ("no body", None),
         ("no value", Some(json!({"type": "int", "variablesReference": 0}))),
         ("a value that is no text", Some(json!({"result": 3, "type": "int", "variablesReference": 0}))),
+        ("a set below zero", Some(json!({"result": "3", "type": "int", "variablesReference": -1}))),
         ("an unknown field", Some(json!({"result": "3", "type": "int", "variablesReference": 0, "more": 1}))),
     ];
 

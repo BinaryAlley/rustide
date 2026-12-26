@@ -5,8 +5,8 @@ use std::{collections::BTreeMap, time::Duration};
 
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterError,
-    DebugAdapterEvent, DebuggedThread, DebuggedThreadId, DebuggedVariable, LaunchRequest, OutputCategory, PauseReason, SourceFile, VariableScope,
-    VariableSetId,
+    DebugAdapterEvent, DebuggedThread, DebuggedThreadId, DebuggedVariable, EvaluatedValue, LaunchRequest, OutputCategory, PauseReason, SourceFile,
+    VariableScope, VariableSetId,
     fixtures::{FakeDebugAdapter, ReceivedMessage},
 };
 use serde_json::json;
@@ -488,9 +488,32 @@ fn request_when_an_expression_is_evaluated_should_return_the_values_of_the_test_
     let unknown = evaluate("price");
 
     // Assert
-    let value = |text: &str| Some(Ok(AdapterResponse::Value(text.to_owned())));
     assert_eq!(known, [value("1"), value("2"), value("2")]);
     assert!(matches!(unknown, Some(Err(DebugAdapterError::RequestRefused { .. }))), "unexpected answer: {unknown:?}");
+}
+
+/// Returns the answer that an expression has the value `text`, which has no members.
+fn value(text: &str) -> Option<Result<AdapterResponse, DebugAdapterError>> {
+    Some(Ok(AdapterResponse::Value(EvaluatedValue { text: text.to_owned(), members: None, named_count: None })))
+}
+
+/// A debugger that answers by itself says of a value to which the test gave a set that its members are the variables of that set.
+#[test]
+fn set_value_members_when_the_expression_is_evaluated_should_return_the_set_and_its_size() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let variable = |name: &str| json!({"name": name, "value": "1", "type": "int", "evaluateName": name, "variablesReference": 0});
+    fake_adapter.set_values("gates", &["Count = 2"]);
+    fake_adapter.set_variables(7, vec![variable("[0]"), variable("[1]")]);
+    fake_adapter.set_value_members("gates", 7);
+    let client = fake_adapter.client();
+
+    // Act
+    let answer = ask(&fake_adapter, &client, AdapterRequest::evaluate("gates".to_owned(), CallFrameId::new(0)));
+
+    // Assert
+    let expected = EvaluatedValue { text: "Count = 2".to_owned(), members: VariableSetId::from_reference(7), named_count: Some(2) };
+    assert_eq!(answer, Some(Ok(AdapterResponse::Value(expected))));
 }
 
 /// A debugger that answers by itself holds back one value of an expression until the test says so, and evaluates it anew meanwhile.
@@ -510,7 +533,6 @@ fn hold_next_value_when_the_expression_is_evaluated_twice_should_give_the_first_
     let late = fake_adapter.wait_for(held);
 
     // Assert
-    let value = |text: &str| Some(Ok(AdapterResponse::Value(text.to_owned())));
     assert_eq!((meanwhile, late), (value("fresh"), value("stale")));
 }
 

@@ -326,8 +326,19 @@ fn describe_exception(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBeh
 /// Answers the request `sequence` for the value of `expression` with the one that `behavior` has for it now, or refuses it when there is none. An answer that
 /// is to come late is left to `program`.
 fn evaluate(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, sequence: u64, expression: &str, program: &mut ServedProgram) -> Option<()> {
-    let answer = |value: String| json!({"result": value, "type": "", "variablesReference": 0});
-    let late = behavior.lock().late_values.remove(expression);
+    let (late, set, count) = {
+        let mut behavior = behavior.lock();
+        let set = behavior.value_sets.get(expression).copied();
+        let count = set.and_then(|set| behavior.variables.get(&set)).map(Vec::len);
+        (behavior.late_values.remove(expression), set, count)
+    };
+    let answer = |value: String| {
+        let mut body = json!({"result": value, "type": "", "variablesReference": set.unwrap_or_default()});
+        if let (Some(fields), Some(count)) = (body.as_object_mut(), count) {
+            fields.insert("namedVariables".to_owned(), json!(count));
+        }
+        body
+    };
     if let Some(value) = late {
         program.late_answers.push((sequence, "evaluate", answer(value)));
         return Some(());

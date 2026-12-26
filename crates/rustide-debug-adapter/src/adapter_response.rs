@@ -3,7 +3,7 @@
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value;
 
-use crate::{BreakpointStatus, CallFrame, DebugAdapterError, DebuggedThread, DebuggedVariable, ThrownException, VariableScope, VariableSetId};
+use crate::{BreakpointStatus, CallFrame, DebugAdapterError, DebuggedThread, DebuggedVariable, EvaluatedValue, ThrownException, VariableScope, VariableSetId};
 
 /// What the debugger answered to a request that it did not refuse.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,8 +25,8 @@ pub enum AdapterResponse {
     Scopes(Vec<VariableScope>),
     /// Variables of a set, in the debugger's order.
     Variables(Vec<DebuggedVariable>),
-    /// The value of an expression, as text.
-    Value(String),
+    /// The value of an expression.
+    Value(EvaluatedValue),
     /// The exception that a thread is paused at.
     Exception(Box<ThrownException>),
 }
@@ -90,12 +90,10 @@ struct EvaluateBody {
     /// The name of the value's type; not used.
     #[serde(rename = "type", default)]
     _type_name: IgnoredAny,
-    /// The debugger's number of the set that holds the value's members; not used.
-    #[serde(rename = "variablesReference")]
-    _variables_reference: IgnoredAny,
-    /// How many members the set holds; not used.
-    #[serde(rename = "namedVariables", default)]
-    _named_variables: IgnoredAny,
+    /// The debugger's number of the set that holds the value's members; zero when it has none.
+    variables_reference: u32,
+    /// How many members the set holds.
+    named_variables: Option<u64>,
 }
 
 /// The body of the answer to the breakpoints of a source file.
@@ -147,7 +145,8 @@ impl AdapterResponse {
             }
             "evaluate" => {
                 let evaluated: EvaluateBody = read_body(command, body)?;
-                Ok(Self::Value(evaluated.result))
+                let members = VariableSetId::from_reference(evaluated.variables_reference);
+                Ok(Self::Value(EvaluatedValue { text: evaluated.result, members, named_count: evaluated.named_variables }))
             }
             "exceptionInfo" => Ok(Self::Exception(Box::new(read_body(command, body)?))),
             "scopes" => {
