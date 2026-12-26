@@ -99,11 +99,7 @@ fn take_when_the_number_of_members_is_not_told_should_leave_open_whether_there_a
     // Arrange
     let text = || "Count = 3".to_owned();
     let all = |count: usize| ExpressionAnswer::Value { text: text(), members: Ok(members(count)), other_count: 0 };
-    let cases = [
-        (None, 99, all(99)),
-        (None, 100, ExpressionAnswer::ValueWithMore { text: text(), members: members(100) }),
-        (Some(100), 100, all(100)),
-    ];
+    let cases = [(None, 99, all(99)), (None, 100, ExpressionAnswer::ValueWithMore { text: text(), members: members(100) }), (Some(100), 100, all(100))];
 
     for (told, listed, expected) in cases {
         // Act

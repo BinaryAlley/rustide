@@ -2,19 +2,19 @@
 
 use std::{collections::VecDeque, ops::Range};
 
-use gpui::{App, Context, Entity, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_editor::Movement;
 use rustide_user_interface::{
     AgentConnections, AgentPermissions, CommandDispatcher, DebugPhase, DebugService, DebugServiceError, DebuggedExpression, OutputPlace, OutputReading,
     OutputViewport, PausedCall, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, main_document_well, text_between,
 };
-use rustide_workspace::ExpressionAnswer;
 
 use crate::{
     input_history::InputHistory,
     input_text::{check_line, check_text, expression_of, has_line_break, runnable_lines},
     line_kind::LineKind,
+    new_lines::NewLines,
     pause_places::{CurrentCall, PausePlaces, PlaceInDocument},
     sheet::{InputMark, Sheet},
     sheet_completion::SheetCompletion,
@@ -56,12 +56,12 @@ struct RunningInputs {
     current: InputMark,
     /// The call that the first one runs in, where all of them run (IMMEDIATE-038).
     call: PausedCall,
-    /// The number of the evaluation whose answer is awaited, or `None` while it is looked up whether the next one may be run.
+    /// The number of the evaluation whose answer is awaited or made ready, or `None` while it is looked up whether the next one may be run.
     evaluation: Option<u64>,
     /// The ones behind it.
     waiting: VecDeque<WaitingInput>,
-    /// Looks up whether the next one may be run.
-    checking: Option<Task<()>>,
+    /// Makes the answer that has come ready, or looks up whether the next input may be run.
+    work: Option<Task<()>>,
 }
 
 /// An input that is still to be run.
@@ -267,7 +267,9 @@ impl ImmediateService {
             self.drop_waiting(running.waiting, "The evaluation was given up.", context);
             return;
         }
-        DebugService::global(context).update(context, DebugService::cancel_evaluation);
+        if running.work.is_none() {
+            DebugService::global(context).update(context, DebugService::cancel_evaluation);
+        }
         let sentence = if running.waiting.is_empty() { "The evaluation was given up." } else { "The evaluation was given up, and what follows was not run." };
         self.write(sentence, LineKind::Message, running.current, context);
     }
@@ -426,7 +428,7 @@ impl ImmediateService {
         match begun {
             Ok((call, evaluation)) => {
                 let current = InputMark { number: first, is_from_agent };
-                self.take_turn(RunningInputs { origin, current, call, evaluation: None, waiting, checking: None }, evaluation, context);
+                self.take_turn(RunningInputs { origin, current, call, evaluation: None, waiting, work: None }, evaluation, context);
             }
             Err(reason) => self.drop_waiting(waiting, &reason, context),
         }
@@ -450,11 +452,25 @@ impl ImmediateService {
         self.write(&format!("{dropped} {reason}"), LineKind::Message, input.mark, context);
     }
 
-    /// Writes what came of the evaluation that is awaited, and goes on with the next input.
+    /// Takes what came of the evaluation that is awaited, and makes the lines of it ready away from the UI thread, because it can be very long.
     fn take_answer(&mut self, event: &DebuggedExpression, context: &mut Context<'_, Self>) {
-        let Some(mut running) = self.running.take_if(|running| running.evaluation == Some(event.number)) else { return };
-        self.write_answer(&event.answer, running.current, context);
+        let Some(running) = self.running.as_mut().filter(|running| running.evaluation == Some(event.number)) else { return };
+        let (answer, input) = (event.answer.clone(), running.current);
+        let prepared = context.background_spawn(async move { NewLines::of_answer(&answer, input) });
+        running.work = Some(context.spawn(async move |this, task_context| {
+            let new = prepared.await;
+            if let Err(error) = this.update(task_context, |service, service_context| service.finish_answer(new, service_context)) {
+                tracing::debug!(%error, "the sheet went before an answer was written");
+            }
+        }));
+    }
+
+    /// Writes the lines `new` of the answer to the current input, and goes on with the next one.
+    fn finish_answer(&mut self, new: NewLines, context: &mut Context<'_, Self>) {
+        let Some(mut running) = self.running.take() else { return };
+        running.finish_work();
         running.evaluation = None;
+        self.append(new, context);
         if running.waiting.is_empty() {
             return;
         }
@@ -468,7 +484,7 @@ impl ImmediateService {
             return;
         }
         let followed = AgentPermissions::follow_settings_file(context);
-        running.checking = Some(context.spawn(async move |this, task_context| {
+        running.work = Some(context.spawn(async move |this, task_context| {
             followed.await;
             if let Err(error) = this.update(task_context, Self::run_checked) {
                 tracing::debug!(%error, "the sheet went before its next input was run");
@@ -480,10 +496,7 @@ impl ImmediateService {
     /// Runs the next input of an agent once the settings file was looked at, if the agent still may.
     fn run_checked(&mut self, context: &mut Context<'_, Self>) {
         let Some(mut running) = self.running.take_if(|running| running.evaluation.is_none()) else { return };
-        if let Some(task) = running.checking.take() {
-            // It is the task that calls this.
-            task.detach();
-        }
+        running.finish_work();
         match check_agent(running.origin, context) {
             Ok(()) => self.run_next(running, context),
             Err(reason) => self.drop_waiting(running.waiting, &reason, context),
@@ -499,49 +512,32 @@ impl ImmediateService {
         }
     }
 
-    /// Writes `answer` below the input `input` (IMMEDIATE-004, IMMEDIATE-005).
-    fn write_answer(&mut self, answer: &ExpressionAnswer, input: InputMark, context: &mut Context<'_, Self>) {
-        match answer {
-            ExpressionAnswer::Value { text, members, other_count } => {
-                self.write(text, LineKind::Answer, input, context);
-                match members {
-                    Ok(listed) => {
-                        for member in listed {
-                            self.write(&format!("    {}: {}", member.name, member.value), LineKind::Answer, input, context);
-                        }
-                    }
-                    Err(reason) => self.write(reason, LineKind::Message, input, context),
-                }
-                match other_count {
-                    0 => {}
-                    1 => self.write("1 more member is not shown.", LineKind::Message, input, context),
-                    count => self.write(&format!("{count} more members are not shown."), LineKind::Message, input, context),
-                }
-            }
-            ExpressionAnswer::ValueWithMore { text, members } => {
-                self.write(text, LineKind::Answer, input, context);
-                for member in members {
-                    self.write(&format!("    {}: {}", member.name, member.value), LineKind::Answer, input, context);
-                }
-                self.write("There can be more members: the debugger does not say how many there are.", LineKind::Message, input, context);
-            }
-            ExpressionAnswer::Refused { words } => self.write(words, LineKind::Error, input, context),
-            ExpressionAnswer::Unreadable { reason } => self.write(reason, LineKind::Message, input, context),
-            ExpressionAnswer::RanOn => self.write("The program ran on before there was an answer.", LineKind::Message, input, context),
-            ExpressionAnswer::SessionEnded => self.write("The program ended before there was an answer.", LineKind::Message, input, context),
-        }
-    }
-
     /// Writes `text` above the last line, which stays in view when it was.
     fn write(&mut self, text: &str, kind: LineKind, input: InputMark, context: &mut Context<'_, Self>) {
+        let mut new = NewLines::default();
+        new.add(text, kind, input);
+        self.append(new, context);
+    }
+
+    /// Writes the lines `new` above the last line, which stays in view when it was.
+    fn append(&mut self, new: NewLines, context: &mut Context<'_, Self>) {
         let was_in_view = self.reading.visible_lines(&self.sheet).contains(&self.sheet.last_index());
-        self.sheet.write(text, kind, input);
+        self.sheet.append(new);
         if was_in_view && !self.reading.is_following() {
             let caret = self.reading.caret(&self.sheet);
             let last = OutputPlace { line: self.sheet.last_index(), offset: 0 };
             self.reading.reveal(if caret.line == last.line { caret } else { last }, &self.sheet);
         }
         context.notify();
+    }
+}
+
+impl RunningInputs {
+    /// Lets go of the work, which the work itself calls when it is done.
+    fn finish_work(&mut self) {
+        if let Some(task) = self.work.take() {
+            task.detach();
+        }
     }
 }
 

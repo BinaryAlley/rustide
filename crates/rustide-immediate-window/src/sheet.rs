@@ -6,10 +6,10 @@ use rustide_editor::text_columns;
 use rustide_user_interface::TextLines;
 use rustide_workspace::OUTPUT_TAB_SIZE;
 
-use crate::{input_text::split_lines, line_kind::LineKind};
+use crate::{line_kind::LineKind, new_lines::NewLines};
 
 /// The most lines that are kept (IMMEDIATE-014).
-const MAXIMUM_LINES: usize = 10_000;
+pub(crate) const MAXIMUM_LINES: usize = 10_000;
 
 /// The most bytes that the lines have together. One line alone can have more.
 const MAXIMUM_BYTES: usize = 32 * 1024 * 1024;
@@ -100,12 +100,16 @@ impl Sheet {
 
     /// Writes `text`, which can have several lines, above the last line. The oldest lines go when there are too many.
     pub(crate) fn write(&mut self, text: &str, kind: LineKind, input: InputMark) {
-        let written = split_lines(text);
-        // Lines that would go at once are not made.
-        let skipped_count = written.clone().count().saturating_sub(MAXIMUM_LINES);
-        self.removed_count = self.removed_count.saturating_add(u64::try_from(skipped_count).unwrap_or(u64::MAX));
-        for line in written.skip(skipped_count) {
-            self.push(line, kind, input);
+        let mut new = NewLines::default();
+        new.add(text, kind, input);
+        self.append(new);
+    }
+
+    /// Writes the lines `new` above the last line. The oldest lines go when there are too many.
+    pub(crate) fn append(&mut self, new: NewLines) {
+        self.removed_count = self.removed_count.saturating_add(new.skipped_count);
+        for line in new.lines {
+            self.push(line);
         }
     }
 
@@ -119,13 +123,10 @@ impl Sheet {
     }
 
     /// Adds one line.
-    fn push(&mut self, text: &str, kind: LineKind, input: InputMark) {
-        let has_remark = kind == LineKind::Input && input.is_from_agent;
-        let remark_columns = if has_remark { text_columns(AGENT_REMARK, OUTPUT_TAB_SIZE).saturating_add(1) } else { 0 };
-        let columns = text_columns(text, OUTPUT_TAB_SIZE).saturating_add(remark_columns);
-        self.byte_count = self.byte_count.saturating_add(text.len());
-        *self.widths.entry(columns).or_default() += 1;
-        self.lines.push_back(SheetLine { text: text.to_owned(), kind, input, columns });
+    fn push(&mut self, line: SheetLine) {
+        self.byte_count = self.byte_count.saturating_add(line.text.len());
+        *self.widths.entry(line.columns).or_default() += 1;
+        self.lines.push_back(line);
         while self.lines.len() > MAXIMUM_LINES || (self.byte_count > MAXIMUM_BYTES && self.lines.len() > 1) {
             self.remove_oldest();
         }
@@ -146,6 +147,15 @@ impl Sheet {
 }
 
 impl SheetLine {
+    /// Creates a line with the text `text`, which belongs to the input `input`, and counts its columns.
+    pub(crate) fn new(text: &str, kind: LineKind, input: InputMark) -> Self {
+        let mut line = Self { text: text.to_owned(), kind, input, columns: text_columns(text, OUTPUT_TAB_SIZE) };
+        if line.has_remark() {
+            line.columns = line.columns.saturating_add(text_columns(AGENT_REMARK, OUTPUT_TAB_SIZE)).saturating_add(1);
+        }
+        line
+    }
+
     /// Returns whether the remark that it came from an agent stands behind it.
     pub(crate) fn has_remark(&self) -> bool {
         self.kind == LineKind::Input && self.input.is_from_agent
