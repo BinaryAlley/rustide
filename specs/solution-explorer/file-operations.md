@@ -363,8 +363,9 @@ operations must look and work the same.
   is no example (decision). In a `.slnx` file it is `/` where there is no example, as the SDK writes it (decision, 2026-12-26).
 - **FILEOP-094** (stage 4) — **The project file is open with unsaved edits.** Rustide asks before anything happens:
   "Sample.Library.csproj has unsaved edits, and this operation changes the file." with the buttons "Save and Continue"
-  and "Cancel", the default (decision). Without unsaved edits the open document follows as OUTSIDE-011 says. If the
-  operation does not change the project file, nobody is asked.
+  and "Cancel", the default (decision). Without unsaved edits the open document follows as OUTSIDE-011 says; one that is
+  edited while the file is written is asked about as in OUTSIDE-020. The same holds for the solution file when a project
+  is added to it (decision, 2026-12-26). If the operation does not change the project file, nobody is asked.
 - **FILEOP-095** (stage 4) — **The project file changed on disk** since it was read: OUTSIDE-076. If it is
   write-protected, the operation does not run, and the status bar says why (decision).
 - **FILEOP-096** (stage 10) — **Exclude From Project** (capture, SECTX-018 and SECTX-020) takes a file or folder out of

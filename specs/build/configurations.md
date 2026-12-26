@@ -171,6 +171,26 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
 - **BUILDCONFIG-050** (stage 4) — Configurations, platforms and mappings of the solution are written to the solution
   file, those of a project to its project file (public documentation). Everything else in these files stays as it is,
   with its order, comments and line endings (decision).
+- **BUILDCONFIG-055** (stage 4) — **Only what differs is written** (decision, 2026-12-26). That is a name that is new,
+  changed or gone, and what a project is built as in a pair that somebody has changed or that is new. A file in which
+  nothing differs is not written at all. How an element or a line is written does not matter: quotes, spaces, line
+  breaks inside a tag, several elements in one line. What stands in a comment is no entry.
+  - A renamed name keeps its place. What else a file says about the old name of a pair, such as whether a project is
+    deployed, stays as it is written.
+  - A name, or what a project is built as, that another program has written into the file since the solution was opened
+    stays, unless the user has changed the same.
+  - In a `.slnx` file a rule for several pairs that no longer holds for all of them gives way to one for each pair that
+    needs it.
+  - In a project file the names go into the properties `Configurations` and `Platforms` that always hold: in a
+    `<PropertyGroup>` directly in the project, without a condition. If there is none, the first such group gets them,
+    or a new one at the end.
+- **BUILDCONFIG-056** (stage 4) — **What cannot be written safely is refused** (decision, 2026-12-26). Nothing is written,
+  and the message names the file and says why. Save All and a build then behave as with any file that cannot be saved
+  (BUILD-021). This is so when
+  - the file is no valid solution or project file, for example because an element or a section has no end;
+  - a project file gives the names that change under a condition, since they would then hold only sometimes;
+  - the new text would lack something of the old one that was not to be changed, or would not say what was changed.
+    Rustide compares both before it writes: every project, folder, other element, comment and line.
 - **BUILDCONFIG-052** (stage 4) — Changes count as unsaved changes of these files. They are written with Save All, with
   Save Selected Items (FILECMD-022), and before every build (BUILD-020); closing the solution asks as for documents
   (EDITOR-121) (decision), and so does exiting Rustide, in the one question that also lists the documents (EXITING-005;
