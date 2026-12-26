@@ -1,0 +1,304 @@
+//! Integration tests for Compare with Previous, which compares a file of a commit with the version before (COMPARE-072, GITHISTORY-050, GITSTASH-026).
+
+use rustide_commands::CommandOutcome;
+use rustide_editor_view::register_text_editor;
+use rustide_git::{
+    ChangeKind, CommitFile, CommitPerson, HistoryCommit, RepositoryPath, Stash,
+    fixtures::{RepositorySnapshotOverrides, TestRepository},
+};
+use rustide_testkit::Override;
+use rustide_user_interface::active_document;
+use serde_json::{Value, json};
+
+use crate::{
+    agent_folders::{OUTSIDE_REFUSAL, path_in_repository, run_as_agent, window_above_the_solution},
+    changes_window::{ChangesWindow, snapshot_of},
+    compare_staged::shown,
+    git_shell::work_path,
+    repository_window::{RepositoryWindow, example_repository},
+};
+
+/// The command.
+const COMPARE: &str = "git.compare-with-previous";
+
+/// The commit whose files are compared.
+const COMMIT: &str = "c1c2c3c4c5c6c7c8c9c0c1c2c3c4c5c6c7c8c9c0";
+
+/// Its first parent.
+const PARENT: &str = "a1a2a3a4a5a6a7a8a9a0a1a2a3a4a5a6a7a8a9a0";
+
+/// The other parent of a merge.
+const OTHER_PARENT: &str = "b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9b0";
+
+/// Returns [`COMMIT`] with `parents`.
+fn commit_with(parents: &[&str]) -> HistoryCommit {
+    let person = CommitPerson { name: "Ada Example".to_owned(), email: "ada@example.invalid".to_owned() };
+    HistoryCommit {
+        id: COMMIT.to_owned(),
+        parents: parents.iter().map(|parent| (*parent).to_owned()).collect(),
+        message: "change".to_owned(),
+        author: person.clone(),
+        committer: person,
+        author_date: String::new(),
+        committer_date: String::new(),
+        is_outgoing: false,
+        is_incoming: false,
+    }
+}
+
+/// Returns `path` as Git has it.
+fn place(path: &str) -> RepositoryPath {
+    RepositoryPath::from_bytes(path.as_bytes().to_vec())
+}
+
+/// Returns the file `path` of a commit, which was `old_path` before.
+fn file(path: &str, kind: ChangeKind, old_path: Option<&str>) -> CommitFile {
+    CommitFile { path: place(path), old_path: old_path.map(place), kind }
+}
+
+/// Lets Git in `changes` know [`COMMIT`] with `parents` and `files`, and a text for each commit and path of `texts`.
+fn add_commit(changes: &ChangesWindow, parents: &[&str], files: Vec<CommitFile>, texts: &[(&str, &str, &str)]) {
+    let reader = &changes.git.shell.reader;
+    reader.add_commit(commit_with(parents));
+    reader.answer_commit_files(COMMIT, files);
+    for (commit, path, text) in texts {
+        reader.answer_committed_file(commit, path, Some(text));
+    }
+}
+
+/// Opens the Git Repository window over `repository`, with the text editor and its states.
+///
+/// # Errors
+///
+/// Returns why that could not be set up.
+fn open(repository: TestRepository) -> Result<RepositoryWindow, String> {
+    let window = RepositoryWindow::open(repository)?;
+    window.git.shell.context.update(register_text_editor).map_err(|error| error.to_string())?;
+    Ok(window)
+}
+
+/// Runs the comparison of `path` in `commit`.
+fn compare(changes: &mut ChangesWindow, path: &str, commit: &str) -> CommandOutcome {
+    let outcome = changes.run(COMPARE, &[("path", &work_path(path).to_string_lossy()), ("commit", commit)]);
+    changes.git.window.run_until_parked();
+    outcome
+}
+
+/// Covers COMPARE-072, COMPARE-011 and COMPARE-012: the version of the commit is compared with that of its parent, and the title names the commit.
+#[test]
+fn compare_with_previous_when_the_commit_changes_the_file_should_compare_it_with_the_parent() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(Vec::new()).expect("the window opens");
+    let texts = [(PARENT, "src/Cart.cs", "one\n"), (COMMIT, "src/Cart.cs", "two\n")];
+    add_commit(&changes, &[PARENT], vec![file("src/Cart.cs", ChangeKind::Modified, None)], &texts);
+
+    // Act
+    let outcome = compare(&mut changes, "src/Cart.cs", COMMIT);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    let (names, shown_texts) = shown(&changes).expect("a comparison is shown");
+    assert_eq!(names, ["Cart.cs (a1a2a3a4)", "Cart.cs (c1c2c3c4)"]);
+    assert_eq!(shown_texts, ["one\n", "two\n"]);
+    let title = changes.git.shell.context.read(|app| active_document(app).map(|entry| entry.title(app).to_string()));
+    assert_eq!(title.as_deref(), Some("Diff - Cart.cs (c1c2c3c4)"));
+}
+
+/// Covers COMPARE-072 and COMPARE-064: the first commit, a new, a deleted and a renamed file, and a merge, which the name at the left tells.
+#[test]
+fn compare_with_previous_when_a_version_is_special_should_name_it() {
+    let missing = "Does not exist";
+    let cases = [
+        ("the first commit", vec![], file("New.cs", ChangeKind::Added, None), [format!("New.cs ({missing})"), "New.cs (c1c2c3c4)".to_owned()], ["", "new\n"]),
+        ("a new file", vec![PARENT], file("New.cs", ChangeKind::Added, None), [format!("New.cs ({missing})"), "New.cs (c1c2c3c4)".to_owned()], ["", "new\n"]),
+        (
+            "a deleted file",
+            vec![PARENT],
+            file("Old.cs", ChangeKind::Deleted, None),
+            ["Old.cs (a1a2a3a4)".to_owned(), format!("Old.cs ({missing})")],
+            ["old\n", ""],
+        ),
+        (
+            "a renamed file",
+            vec![PARENT],
+            file("New.cs", ChangeKind::Renamed, Some("Old.cs")),
+            ["Old.cs (a1a2a3a4)".to_owned(), "New.cs (c1c2c3c4)".to_owned()],
+            ["old\n", "new\n"],
+        ),
+        (
+            "a merge",
+            vec![PARENT, OTHER_PARENT],
+            file("New.cs", ChangeKind::Modified, Some("Old.cs")),
+            ["Old.cs (a1a2a3a4, first parent)".to_owned(), "New.cs (c1c2c3c4)".to_owned()],
+            ["old\n", "new\n"],
+        ),
+    ];
+    for (case, parents, changed, names, texts) in cases {
+        // Arrange
+        let mut changes = ChangesWindow::with_files(Vec::new()).expect("the window opens");
+        let path = changed.path.to_text();
+        add_commit(&changes, &parents, vec![changed], &[(PARENT, "Old.cs", "old\n"), (COMMIT, "New.cs", "new\n")]);
+
+        // Act
+        compare(&mut changes, &path, COMMIT);
+
+        // Assert
+        assert_eq!(shown(&changes), Some((names, texts.map(str::to_owned))), "case: {case}, message bar: {}", changes.bar_text());
+    }
+}
+
+/// Covers COMPARE-072 and COMPARE-106: a file that the commit does not change, and what is no commit, are told in the message bar, and nothing opens.
+#[test]
+fn compare_with_previous_when_there_is_nothing_to_compare_should_say_so() {
+    for (case, path, commit, said) in [("another file", "Other.cs", COMMIT, "does not change"), ("no commit", "New.cs", "HEAD", "no commit")] {
+        // Arrange
+        let mut changes = ChangesWindow::with_files(Vec::new()).expect("the window opens");
+        add_commit(&changes, &[PARENT], vec![file("New.cs", ChangeKind::Added, None)], &[]);
+
+        // Act
+        compare(&mut changes, path, commit);
+
+        // Assert
+        let bar = changes.bar_text();
+        assert!(bar.contains(said) && !bar.contains("Other.cs"), "case: {case}, message bar: {bar}");
+        assert_eq!(shown(&changes), None, "case: {case}");
+    }
+}
+
+/// Covers COMPARE-072: without a commit it is the one whose files are shown, and without one of these the command says so.
+#[test]
+fn compare_with_previous_when_no_commit_is_named_should_take_the_one_that_is_shown() {
+    // Arrange
+    let mut window = open(example_repository()).expect("the window opens");
+    let head = window.repo.git(["rev-parse", "HEAD"]).expect("the head");
+    let path = window.repo.path("src/Order.cs").to_string_lossy().into_owned();
+
+    // Act
+    let without = window.run(COMPARE, &[("path", &path)]);
+    drop(window.run("git.show-commit-details", &[("commit", head.trim())]));
+    drop(window.wait_state("git.commit-files", |files| files.get("fileCount") == Some(&json!(1))));
+    let outcome = window.run(COMPARE, &[("path", &path)]);
+    let state = window.wait_state("comparison.active", |state| state.get("differenceCount").is_some_and(Value::is_number));
+
+    // Assert
+    assert!(matches!(without, CommandOutcome::Failed { .. }), "{without:?}");
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!((&state["left"]["version"], &state["addedLineCount"]), (&json!("Does not exist"), &json!(1)), "{state}");
+}
+
+/// Covers COMPARE-072 and GITHISTORY-050: a double click on a file in the details of a commit compares it as that commit has it, and so does the row of its
+/// menu, which is not marked as missing any more.
+#[test]
+fn details_file_when_double_clicked_or_chosen_in_the_menu_should_be_compared_with_the_version_before() {
+    for is_from_menu in [false, true] {
+        // Arrange
+        let repository = example_repository();
+        repository.commit_file("src/Order.cs", "order\nsecond\n").expect("git works");
+        let commit = repository.git(["rev-parse", "HEAD"]).expect("the head").trim().to_owned();
+        repository.commit_file("src/Order.cs", "order\nsecond\nthird\n").expect("git works");
+        let mut window = open(repository).expect("the window opens");
+        drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+        drop(window.wait_state("git.commit-files", |files| files.get("fileCount") == Some(&json!(1))));
+
+        // Act
+        if is_from_menu {
+            window.right_click("git-commit-files-row-1");
+            let menu = window.context_menu();
+            let index = menu.iter().position(|row| row.get("command") == Some(&json!(COMPARE))).expect("the menu has the row");
+            assert_eq!(menu[index].get("isImplemented"), Some(&json!(true)), "{menu:?}");
+            assert!(window.click(format!("menu-0-row-{index}").leak()), "the row is drawn");
+        } else {
+            window.double_click("git-commit-files-row-1");
+        }
+        let state = window.wait_state("comparison.active", |state| state.get("differenceCount").is_some_and(Value::is_number));
+
+        // Assert
+        assert_eq!((&state["addedLineCount"], &state["removedLineCount"]), (&json!(1), &json!(0)), "from the menu: {is_from_menu}, {state}");
+        assert_eq!(state["right"]["version"].as_str(), commit.get(..8), "from the menu: {is_from_menu}, {state}");
+    }
+}
+/// Covers COMPARE-072 and GITSTASH-026: a file of a stash is compared with the commit the stash is based on, also one that Git did not know.
+#[test]
+fn compare_with_previous_when_the_commit_is_a_stash_should_compare_with_its_base() {
+    for (path, left, added) in [("src/Order.cs", None, 1), ("untracked.txt", Some("Does not exist"), 1)] {
+        // Arrange
+        let repository = example_repository();
+        repository.write("src/Order.cs", "order\nmore\n").expect("the file can be written");
+        repository.write("untracked.txt", "untracked\n").expect("the file can be written");
+        repository.git(["stash", "push", "--quiet", "--include-untracked"]).expect("git works");
+        let stash = repository.git(["rev-parse", "stash@{0}"]).expect("there is a stash").trim().to_owned();
+        let base = repository.git(["rev-parse", "HEAD"]).expect("the head").trim().chars().take(8).collect::<String>();
+        let mut window = open(repository).expect("the window opens");
+        let named = window.repo.path(path).to_string_lossy().into_owned();
+
+        // Act
+        window.run(COMPARE, &[("path", &named), ("commit", &stash)]);
+        let state = window.wait_state("comparison.active", |state| state.get("differenceCount").is_some_and(Value::is_number));
+
+        // Assert
+        assert_eq!(state["left"]["version"], json!(left.unwrap_or(&base)), "path: {path}, {state}");
+        assert_eq!((&state["addedLineCount"], &state["removedLineCount"]), (&json!(added), &json!(0)), "path: {path}, {state}");
+    }
+}
+
+/// Covers COMPARE-072 and GITSTASH-026: a double click on a file in the details of a stash compares it with the commit that the stash is based on, whose name
+/// says nothing about parents.
+#[test]
+fn stash_file_when_double_clicked_should_be_compared_with_the_base_of_the_stash() {
+    // Arrange
+    let stash = Stash {
+        id: COMMIT.to_owned(),
+        subject: "On main: rounding".to_owned(),
+        message: "rounding".to_owned(),
+        branch: "main".to_owned(),
+        date: "2026-12-21 09:29:03 +0200".to_owned(),
+        timestamp: 0,
+        place: "stash@{0}".to_owned(),
+        base_commit: PARENT.to_owned(),
+        file_count: 1,
+    };
+    let overrides =
+        RepositorySnapshotOverrides { files: Override::Fixed(Vec::new()), stashes: Override::Fixed(vec![stash]), ..RepositorySnapshotOverrides::default() };
+    let mut changes = ChangesWindow::with_snapshot(&snapshot_of(overrides)).expect("the window opens");
+    let texts = [(PARENT, "a.txt", "one\n"), (COMMIT, "a.txt", "two\n")];
+    add_commit(&changes, &[PARENT, OTHER_PARENT], vec![file("a.txt", ChangeKind::Modified, None)], &texts);
+    changes.run("git.view-stash-changes", &[("stash", COMMIT)]);
+    changes.git.window.run_until_parked();
+
+    // Act
+    changes.double_click("git-stash-files-row-0");
+    changes.git.window.run_until_parked();
+
+    // Assert
+    let expected = (["a.txt (a1a2a3a4)", "a.txt (c1c2c3c4)"].map(str::to_owned), ["one\n", "two\n"].map(str::to_owned));
+    assert_eq!(shown(&changes), Some(expected), "message bar: {}", changes.bar_text());
+}
+
+/// Covers COMPARE-072, COMPARE-104 and COMPARE-105: an agent compares the files of a commit in its folders. For one outside, and one that was outside before,
+/// no text is read and nothing is shown.
+#[test]
+fn compare_with_previous_when_an_agent_compares_a_file_should_stay_in_its_folders() {
+    let cases = [
+        ("inside", file("Shop/inside.txt", ChangeKind::Modified, None), true),
+        ("outside", file("Other/outside.txt", ChangeKind::Modified, None), false),
+        ("moved in", file("Shop/moved-in.txt", ChangeKind::Renamed, Some("Other/secret.txt")), false),
+    ];
+    for (case, changed, is_open) in cases {
+        // Arrange
+        let changes = window_above_the_solution(Vec::new());
+        let path = changed.path.to_text();
+        let before = changed.old_path.as_ref().map_or_else(|| path.clone(), RepositoryPath::to_text);
+        add_commit(&changes, &[PARENT], vec![changed], &[(PARENT, &before, "one\n"), (COMMIT, &path, "two\n")]);
+
+        // Act
+        let outcome = run_as_agent(&changes.git.shell, None, &[], COMPARE, &[("path", &path_in_repository(&path)), ("commit", COMMIT)]);
+
+        // Assert
+        assert_eq!(shown(&changes).is_some(), is_open, "case: {case}, {outcome:?}");
+        assert_eq!(changes.git.shell.reader.committed_file_reads().is_empty(), !is_open, "case: {case}");
+        if case == "outside" {
+            assert_eq!(outcome, CommandOutcome::Failed { message: OUTSIDE_REFUSAL.to_owned() });
+        }
+        assert!(!changes.bar_text().contains("secret"), "case: {case}, message bar: {}", changes.bar_text());
+    }
+}

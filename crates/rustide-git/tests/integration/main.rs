@@ -38,6 +38,7 @@ mod committed_version;
 mod compare_commands;
 mod compare_commands_for_agents;
 mod compare_staged;
+mod compare_with_previous;
 mod compared_commits;
 mod compared_commits_tab;
 mod dialogs_over_options;

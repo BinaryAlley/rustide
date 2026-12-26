@@ -1,4 +1,4 @@
-//! Comparisons of versions that Git keeps: the staged one (COMPARE-071). Git reads them, and the editor shows them.
+//! Comparisons of versions that Git keeps: the staged one (COMPARE-071) and that of a commit (COMPARE-072). Git reads them, and the editor shows them.
 
 use std::{
     path::{Path, PathBuf},
@@ -36,8 +36,8 @@ pub(crate) enum IndexComparison {
 /// A version that Git keeps, as it is to be read.
 #[derive(Debug, Clone)]
 pub(crate) struct WantedVersion {
-    /// The commit, or the name of an [`IndexStage`].
-    pub(crate) revision: String,
+    /// The commit, or the name of an [`IndexStage`]. `None` stands for no version at all, such as the one before the first commit.
+    pub(crate) revision: Option<String>,
     /// The path that the file has in it.
     pub(crate) place: RepositoryPath,
     /// That path on this computer.
@@ -125,13 +125,13 @@ impl WantedVersions {
         };
         let path = on_this_computer(place)?;
         let of_section = |section: ChangeSection| snapshot.files.iter().find(move |file| file.section == section && file.path == *place);
-        let staged = WantedVersion { revision: IndexStage::Staged.name().to_owned(), place: place.clone(), path: path.clone(), name: STAGED.into() };
+        let staged = WantedVersion { revision: Some(IndexStage::Staged.name().to_owned()), place: place.clone(), path: path.clone(), name: STAGED.into() };
         let (left, right, kept_as) = match kind {
             IndexComparison::CommitWithStaged => {
                 let commit = snapshot.commit.clone().ok_or_else(|| "The repository has no commit to compare with yet.".to_owned())?;
                 let earlier_place = of_section(ChangeSection::Staged).and_then(|file| file.old_path.clone()).unwrap_or_else(|| place.clone());
                 let earlier_path = on_this_computer(&earlier_place)?;
-                let left = WantedVersion { name: short_id(&commit).into(), revision: commit, place: earlier_place, path: earlier_path };
+                let left = WantedVersion { name: short_id(&commit).into(), revision: Some(commit), place: earlier_place, path: earlier_path };
                 (left, WantedRight::Version(staged), "the staged version")
             }
             IndexComparison::StagedWithFile => {
@@ -172,19 +172,22 @@ impl VersionsReader {
 
     /// Reads `version` of `wanted`, which is compared with `other`, or with the file when that is `None`. Whether it exists is found out first.
     fn version(&self, wanted: &WantedVersions, version: &WantedVersion, other: Option<&WantedVersion>) -> ComparedVersion {
+        let missing = || ComparedVersion { path: version.path.clone(), version: MISSING_VERSION.into(), text: EarlierText::Missing };
+        let Some(revision) = &version.revision else { return missing() };
+        // Why the id could not be read is told by reading the version, which fails too.
+        if matches!(self.reader.read_version_id(&wanted.top_folder, revision, &version.place), Ok(None)) {
+            return missing();
+        }
         let reading = CommittedReading {
             reader: Arc::clone(&self.reader),
             guard: Arc::clone(&self.guard),
             top_folder: wanted.top_folder.clone(),
-            commit: version.revision.clone(),
+            commit: revision.clone(),
             place: version.place.clone(),
             detection: wanted.detection,
-            compared_with: other.map(|known| (known.revision.clone(), known.place.clone())),
+            compared_with: other.map(|known| (known.revision.clone().unwrap_or_default(), known.place.clone())),
         };
-        let is_missing = matches!(self.reader.read_version_id(&wanted.top_folder, &version.revision, &version.place), Ok(None));
-        // Why the id could not be read is told by reading the version, which fails too.
-        let (name, text) = if is_missing { (MISSING_VERSION.into(), EarlierText::Missing) } else { (version.name.clone(), reading.read_or_tell()) };
-        ComparedVersion { path: version.path.clone(), version: name, text }
+        ComparedVersion { path: version.path.clone(), version: version.name.clone(), text: reading.read_or_tell() }
     }
 }
 
@@ -230,23 +233,34 @@ impl GitService {
     pub(crate) fn compare_in_index(&self, kind: IndexComparison, place: &RepositoryPath, context: &Context<'_, Self>) -> Result<(), String> {
         let wanted = WantedVersions::in_index(kind, place, self.state().usable_snapshot()?, context)?;
         wanted.check(&FileAccess::now(context))?;
-        self.show_versions(wanted, context);
+        self.show_versions(wanted.top_folder.clone(), wanted.right.path().to_path_buf(), move |_| Ok(wanted), context);
         Ok(())
     }
 
-    /// Reads `wanted` in the background and shows it on behalf of whoever this happens for.
-    fn show_versions(&self, wanted: WantedVersions, context: &Context<'_, Self>) {
+    /// Reads the versions of `file` that `find` returns in the background, and shows them on behalf of whoever this happens for. `find` may ask Git in the
+    /// repository at `top_folder`, because the path was followed before (COMPARE-105). What goes wrong is said in the message bar.
+    pub(crate) fn show_versions(
+        &self,
+        top_folder: PathBuf,
+        file: PathBuf,
+        find: impl FnOnce(&dyn RepositoryReader) -> Result<WantedVersions, String> + Send + 'static,
+        context: &Context<'_, Self>,
+    ) {
         let (origin, access) = (CommandDispatcher::origin(context), FileAccess::now(context));
         let reader = VersionsReader { reader: self.repository_reader(), guard: self.reading_guard() };
         let reading = context.background_spawn(async move {
-            let read = reader.read(&wanted, &access);
-            (wanted, read)
+            access.check_on_disk(&file)?;
+            may_read(&reader.guard, &top_folder)?;
+            let wanted = find(&*reader.reader)?;
+            let read = reader.read(&wanted, &access)?;
+            Ok((wanted, read))
         });
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let (asked, read) = reading.await;
-                let shown = read
-                    .and_then(|versions| task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| versions.open(&asked, origin_app))));
+                let read: Result<(WantedVersions, ReadVersions), String> = reading.await;
+                let shown = read.and_then(|(wanted, versions)| {
+                    task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| versions.open(&wanted, origin_app)))
+                });
                 if let Err(message) = shown
                     && let Err(error) = service.update(task_context, |git, update_context| git.show_information(message, update_context))
                 {

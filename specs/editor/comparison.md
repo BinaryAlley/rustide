@@ -363,7 +363,14 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - The comparison of the staged version with the last commit and that with the working file are two tabs.
 - **COMPARE-072** (CMP-4) — **A file of a commit** compares the version before with that of the commit (observed), inside
   the commit's details (GITHISTORY-050) or in a tab. For the first commit the left side does not exist. A merge is
-  compared with its first parent, and the line above the texts says so (decision).
+  compared with its first parent, and the line above the texts says so (decision). In detail (decisions):
+  - The first parent stands in the name: "Cart.cs (a1b2c3d4, first parent)". `commit` is the id of the commit, also a
+    short one, and nothing else that Git could read as one (COMPARE-106). Without `commit` it is the one whose files are
+    shown. A file that the commit does not change is answered with a message.
+  - A file of a stash is compared with the commit that the stash is based on (GITSTASH-026), without the words "first
+    parent". One that Git did not know before the stash does not exist at the left.
+  - For an agent both the path in the commit and the one before are checked, by name and on the disk, before a text is
+    read (COMPARE-105).
 - **COMPARE-073** (CMP-4) — **Two commits or two branches** open one tab, "Comparing A with B" (published), where A is
   Base and B is Compare. At its left is the comparison of the chosen file, at first the topmost. At its right is a part
   headed "Comparing Branches" or "Comparing Commits" with (published): "Base:" and "Compare:", each with the name and

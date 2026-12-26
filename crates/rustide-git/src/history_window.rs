@@ -1368,8 +1368,10 @@ impl GitRepositoryWindow {
             TreeViewEvent::Activated(index) => {
                 if let Some(CommitTreeRow { path: Some(path), is_folder: false, .. }) = rows.get(*index)
                     && let Some(absolute) = self.absolute_path(context, path)
+                    && let Some(commit) = self.details_commit_info()
                 {
-                    run_command_later(context, COMPARE_WITH_PREVIOUS, CommandArguments::default().with("path", absolute.to_string_lossy().into_owned()));
+                    let arguments = CommandArguments::default().with("path", absolute.to_string_lossy().into_owned()).with("commit", commit.id.clone());
+                    run_command_later(context, COMPARE_WITH_PREVIOUS, arguments);
                 }
             }
             TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) => {}
@@ -2548,7 +2550,9 @@ impl GitRepositoryWindow {
                 let is_head = self.selected_row_is_current_branch() && self.commits.first().is_some_and(|newest| newest.id == commit.id);
                 commit_context_menu(&commit.id, is_head, commit.is_merge(), &selected)
             }
-            ContextTarget::File(path) => commit_file_context_menu(&path.to_string_lossy()),
+            ContextTarget::File(path) => {
+                self.details_commit_info().map_or_else(Vec::new, |commit| commit_file_context_menu(&path.to_string_lossy(), &commit.id))
+            }
             ContextTarget::DetailsMore => {
                 self.details_commit_info().map_or_else(Vec::new, |commit| details_more_menu(&commit.id, self.is_newest_commit(app, &commit.id)))
             }

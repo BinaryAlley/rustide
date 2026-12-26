@@ -92,6 +92,7 @@ mod operation_run;
 mod operation_runner;
 #[cfg(feature = "perf")]
 mod perf;
+mod previous_version;
 mod program_starter;
 mod reading_guard;
 mod remote;

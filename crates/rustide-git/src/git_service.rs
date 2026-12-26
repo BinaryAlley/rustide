@@ -70,6 +70,7 @@ use crate::{
     operation_command::{OperationCommand, OperationContext, OperationProblem, delete_branch_agent_needs, find_stash, is_newest_commit},
     operation_kind::OperationKind,
     operation_list::{BranchOutcome, OperationList, RequestedOperation, StartedOperation},
+    previous_version::register_compare_with_previous,
     program_starter::ProgramStarter,
     reading_guard::{LookedUp, ReadingGuard},
     remotes_dialog::{RemotesState, register_remotes_commands},
@@ -888,6 +889,7 @@ impl GitService {
         register_git_status_bar(app, service);
         register_git_menu(app, service)?;
         register_compare_with_unmodified(app, service)?;
+        register_compare_with_previous(app, service)?;
         register_compared_commits(app, service)?;
         if let Err(reason) = register_compared_commits_state(app) {
             tracing::error!(reason, "the state of compared commits could not be registered");

@@ -166,8 +166,9 @@ impl StashDetailsWindow {
                     let Some(snapshot) = service.state().snapshot() else { return };
                     snapshot.top_folder.clone()
                 };
+                let Some(commit) = self.shown_commit.clone() else { return };
                 let path = absolute_path_text(&top_folder, Some(&node.path));
-                let arguments = CommandArguments::default().with("path", path);
+                let arguments = CommandArguments::default().with("path", path).with("commit", commit);
                 let outcome = CommandDispatcher::run(COMPARE_WITH_PREVIOUS, &arguments, context);
                 tracing::debug!(?outcome, "a file of a stash was asked to be compared");
             }

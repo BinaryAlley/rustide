@@ -194,7 +194,6 @@ pub(crate) fn placeholder_commands() -> Vec<Command> {
     commands.extend(
         [
             (TOGGLE_OPEN_COMMIT_FILE_AS_DEFAULT_ACTION, "Open File as Default Action", None),
-            (COMPARE_WITH_PREVIOUS, "Compare with Previous...", Some("compare")),
             (TOGGLE_ANNOTATE, "Blame (Annotate)", Some("annotate")),
             (VIEW_FILE_HISTORY, "View History", Some("view-history")),
         ]
