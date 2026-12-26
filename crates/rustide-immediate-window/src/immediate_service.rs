@@ -210,7 +210,7 @@ impl ImmediateService {
     }
 
     /// Puts `text` into the last line at the caret. When it has several lines with something to run, all that is then in the last line is run, one line after
-    /// the other.
+    /// the other. With the caret above the last line, those go to its end: no earlier input is run again because of them (IMMEDIATE-039).
     ///
     /// # Errors
     ///
@@ -224,7 +224,7 @@ impl ImmediateService {
             [line] => self.insert(line, context),
             _ => {
                 self.check_nothing_awaited()?;
-                let (pasted, _) = self.with_inserted(text);
+                let pasted = self.with_pasted(text);
                 check_text(&pasted)?;
                 self.run_text(&pasted, context);
                 Ok(())
@@ -297,10 +297,24 @@ impl ImmediateService {
         self.show_last_line(String::new(), 0, context);
     }
 
-    /// Takes everything above the last line away. The history stays (IMMEDIATE-009).
+    /// Takes everything above the last line away. The history stays, and the caret with what is selected of the last line stays where it is there
+    /// (IMMEDIATE-009).
     pub(crate) fn clear(&mut self, context: &mut Context<'_, Self>) {
+        let (caret, selected) = (self.reading.caret(&self.sheet), self.selection_in_last_line());
+        let is_in_last_line = caret.line == self.sheet.last_index();
         self.sheet.clear();
+        // The caret is at the end of the last line then.
         self.reading = self.reading.caught_up(&self.sheet, self.viewport);
+        let end = self.sheet.last_line().len();
+        // A caret that was above goes to the end of the selection that it was at.
+        let head = if is_in_last_line { caret.offset } else { selected.as_ref().map_or(end, |range| range.start) };
+        let anchor = selected.map_or(head, |range| if range.start == head { range.end } else { range.start });
+        if (anchor, head) != (end, end) {
+            let place = |offset| OutputPlace { line: self.sheet.last_index(), offset };
+            self.reading.place_caret(place(anchor), false, &self.sheet);
+            self.reading.place_caret(place(head), true, &self.sheet);
+            self.reading.reveal(place(head), &self.sheet);
+        }
         context.notify();
     }
 
@@ -331,13 +345,33 @@ impl ImmediateService {
     /// Returns what the last line is with `text` at the caret, and where the caret is then.
     fn with_inserted(&self, text: &str) -> (String, usize) {
         let caret = self.reading.caret(&self.sheet);
-        let (line, replaced) = match self.sheet.line(caret.line) {
-            Some(earlier) if earlier.kind == LineKind::Input => (earlier.text.as_str(), caret.offset..caret.offset),
-            Some(_) => (self.sheet.last_line(), self.sheet.last_line().len()..self.sheet.last_line().len()),
-            None => (self.sheet.last_line(), self.selection_in_last_line().unwrap_or(caret.offset..caret.offset)),
-        };
-        let (before, after) = (line.get(..replaced.start).unwrap_or_default(), line.get(replaced.end..).unwrap_or_default());
-        (format!("{before}{text}{after}"), before.len().saturating_add(text.len()))
+        let earlier = self.sheet.line(caret.line).filter(|line| line.kind == LineKind::Input);
+        match (self.replaced_in_last_line(), earlier) {
+            (Some(replaced), _) => with_replaced(self.sheet.last_line(), replaced, text),
+            (None, Some(copied)) => with_replaced(&copied.text, caret.offset..caret.offset, text),
+            (None, None) => with_replaced(self.sheet.last_line(), self.end_of_last_line(), text),
+        }
+    }
+
+    /// Returns what the last line is with `text`, which has several lines, at the caret, or at its end while the caret is above it (IMMEDIATE-039).
+    fn with_pasted(&self, text: &str) -> String {
+        let replaced = self.replaced_in_last_line().unwrap_or_else(|| self.end_of_last_line());
+        with_replaced(self.sheet.last_line(), replaced, text).0
+    }
+
+    /// Returns which part of the last line typing replaces: that of a selection that reaches into it, whichever end the caret is at, or else the place of the
+    /// caret. It is `None` when neither is in the last line (IMMEDIATE-008).
+    fn replaced_in_last_line(&self) -> Option<Range<usize>> {
+        let last = self.sheet.last_index();
+        let caret = self.reading.caret(&self.sheet);
+        let at_caret = (caret.line == last).then_some(caret.offset..caret.offset);
+        self.selection_in_last_line().or(at_caret)
+    }
+
+    /// Returns the empty part at the end of the last line.
+    fn end_of_last_line(&self) -> Range<usize> {
+        let end = self.sheet.last_line().len();
+        end..end
     }
 
     /// Takes the bytes `range` of the last line away and puts the caret there.
@@ -511,6 +545,12 @@ pub(crate) enum DeletedSide {
     Before,
     /// Behind it: Delete.
     After,
+}
+
+/// Returns `line` with `text` in the place of its bytes `replaced`, and where `text` ends there.
+fn with_replaced(line: &str, replaced: Range<usize>, text: &str) -> (String, usize) {
+    let (before, after) = (line.get(..replaced.start).unwrap_or_default(), line.get(replaced.end..).unwrap_or_default());
+    (format!("{before}{text}{after}"), before.len().saturating_add(text.len()))
 }
 
 /// Has the input `line`, the first of a text, evaluated for `origin` in the current call of the paused program, and returns that call and the number of the

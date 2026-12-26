@@ -93,8 +93,9 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   lines behind still run in the first one. When the program has run on meanwhile, also when it is paused again by then,
   they are not run, and the sheet says so as for any line that cannot be run.
 - **IMMEDIATE-039** (stage 1) — **Several lines pasted with the caret above the last line** (decision, 2026-12-26) are run
-  with what stands in the last line, as if the caret were at its end. An earlier input that the caret is on is not copied
-  then, because that would run it again without anybody having pressed Enter.
+  with what stands in the last line, as if the caret were at its end, or in the place of what is selected of it
+  (IMMEDIATE-008). An earlier input that the caret is on is not copied then, because that would run it again without
+  anybody having pressed Enter.
 
 ### Commands, state and agents
 
