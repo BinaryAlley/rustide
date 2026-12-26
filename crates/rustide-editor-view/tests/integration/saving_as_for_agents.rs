@@ -13,9 +13,10 @@ use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOr
 use rustide_editor_view::EditorView;
 use rustide_testkit::link_folder;
 use rustide_user_interface::{
-    AgentConnections, AgentFolders, CommandDispatcher, DELETE_FILES, DocumentEntry, FolderPlace, StatusMessage,
+    AgentConnections, AgentFolders, CommandDispatcher, DELETE_FILES, DocumentEntry, FolderPlace, SolutionService, StatusMessage,
     fixtures::{switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
 };
+use rustide_workspace::{SolutionFile, SolutionLoad, SolutionLoadEvent};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -61,12 +62,42 @@ struct SavingAgent {
 }
 
 impl SavingAgent {
-    /// Sets the editor up, with the permissions called `permitted` switched on by the user.
+    /// Sets the editor up, with the permissions called `permitted` switched on by the user, for an agent that was given the folder when it connected.
     ///
     /// # Errors
     ///
     /// Returns why the shell could not be set up or a file could not be written.
     fn new(permitted: &[&str]) -> Result<Self, String> {
+        let agent = Self::without_folders(permitted)?;
+        agent.fixture.context.update(|app| AgentFolders::give(app, CONNECTION, vec![FolderPlace::new(&agent.folder).follow()]));
+        Ok(agent)
+    }
+
+    /// Sets the editor up as [`Self::new`] does, for an agent that was given no folder and may use this one only because the open solution is in it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up or the solution could not be opened.
+    fn in_the_solution(permitted: &[&str]) -> Result<Self, String> {
+        let agent = Self::without_folders(permitted)?;
+        let file = SolutionFile::parse(&agent.folder.join("Harbor.slnx"), "<Solution />").map_err(|error| error.to_string())?;
+        let solution = agent.fixture.context.read(SolutionService::main).ok_or("the shell has no solution")?;
+        let (sender, events) = async_channel::unbounded();
+        let load = SolutionLoad::with_events(events);
+        agent.fixture.context.update(|app| solution.update(app, |service, context| service.open_load(load, context)));
+        for event in [SolutionLoadEvent::SolutionRead(file), SolutionLoadEvent::Finished] {
+            sender.try_send(event).map_err(|error| error.to_string())?;
+        }
+        agent.fixture.settle();
+        Ok(agent)
+    }
+
+    /// Sets the editor up with the permissions called `permitted` switched on, for a connected agent that may use no folder yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up or a file could not be written.
+    fn without_folders(permitted: &[&str]) -> Result<Self, String> {
         let fixture = EditorFixture::new()?;
         let elsewhere = tempfile::tempdir().map_err(|error| error.to_string())?;
         let own = fixture.open("own.txt", ON_DISK)?;
@@ -79,7 +110,6 @@ impl SavingAgent {
             switch_mcp(app, true);
             switch_agent_permissions_on(app, permitted);
             AgentConnections::connect(app, CONNECTION);
-            AgentFolders::give(app, CONNECTION, vec![FolderPlace::new(&folder).follow()]);
         });
         Ok(Self { fixture, elsewhere, folder, own })
     }
@@ -337,14 +367,13 @@ fn save_as_when_the_document_is_a_new_one_of_the_user_should_write_nothing() {
 }
 
 /// Covers FILECMD-052 with MCPOPTIONS-059 and MCPOPTIONS-066: what the agent may do is asked right before the writing. When the user switches MCP or Delete
-/// Files off after the command, when the folder is the agent's no longer or leads outside by then, and when a file appears, nothing is written, the document
+/// Files off after the command, when the folder leads outside by then, and when a file appears, nothing is written, the document
 /// stays that of its old file with its change, and the status bar says why.
 #[test]
 fn save_as_when_something_changes_before_the_writing_should_write_nothing() {
-    let cases: [(&str, &[&str], bool, &str); 5] = [
+    let cases: [(&str, &[&str], bool, &str); 4] = [
         ("MCP is switched off", &[], false, SWITCHED_OFF),
         ("Delete Files is switched off", &[DELETE_FILES.name], true, DELETE_FILES.name),
-        ("the folder is taken away", &[], false, OUTSIDE_REFUSAL),
         ("the folder becomes a link", &[], false, OUTSIDE_REFUSAL),
         ("a file appears", &[], false, DELETE_FILES.name),
     ];
@@ -362,7 +391,6 @@ fn save_as_when_something_changes_before_the_writing_should_write_nothing() {
         let (is_refused_at_once, told) = agent.save_as_while(&target, |app| match change {
             "MCP is switched off" => switch_mcp(app, false),
             "Delete Files is switched off" => switch_agent_permissions_off(app, &[DELETE_FILES.name]),
-            "the folder is taken away" => AgentFolders::give(app, CONNECTION, Vec::new()),
             "the folder becomes a link" => {
                 fs::remove_dir(&sub).expect("the folder is empty");
                 link_folder(agent.outside(), &sub).expect("the folder can be linked");
@@ -380,6 +408,37 @@ fn save_as_when_something_changes_before_the_writing_should_write_nothing() {
         }
     }
     assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// Covers FILECMD-052 with MCPOPTIONS-059: an agent may use a folder only because the open solution is in it, and the solution closes after the command and
+/// before the writing. Nothing is written, the document stays that of its old file with its change, and the status bar says why. While the solution stays
+/// open, the same save is done.
+#[test]
+fn save_as_when_the_solution_closes_before_the_writing_should_write_nothing_into_its_folder() {
+    for is_closed in [false, true] {
+        // Arrange
+        let agent = SavingAgent::in_the_solution(&[]).expect("the solution can be opened");
+        let solution = agent.fixture.context.read(SolutionService::main).expect("the shell has a solution");
+        let target = agent.folder.join("sub").join("new.txt");
+        let before = files_in(&agent.folder);
+
+        // Act
+        let (is_refused_at_once, told) = agent.save_as_while(&target, |app| {
+            if is_closed {
+                solution.update(app, SolutionService::close);
+            }
+        });
+
+        // Assert
+        assert!(!is_refused_at_once, "closed: {is_closed}: the command was refused before anything changed: {told}");
+        if is_closed {
+            assert_eq!(files_in(&agent.folder), before, "told: {told}");
+            assert!(agent.is_document_unchanged(), "told: {told}, now: {}", agent.fixture.state());
+            assert!(told.contains("new.txt") && told.contains(OUTSIDE_REFUSAL), "told: {told}");
+        } else {
+            assert_eq!(fs::read_to_string(&target).ok().as_deref(), Some(CHANGED), "told: {told}");
+        }
+    }
 }
 
 /// Covers FILECMD-052 with MCPOPTIONS-041 and MCPOPTIONS-043: when MCP itself was switched off before a file that is there would be replaced, the refusal says
