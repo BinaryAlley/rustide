@@ -88,10 +88,11 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   the remembered name no longer exists, BUILDCONFIG-020 applies.
 - **BUILDCONFIG-023** (stage 2) — **What a pair means for a project** comes from the solution file: the project's
   configuration, its platform and whether it is built. A project for which the file says nothing is built in the
-  configuration and platform of the same names (public documentation for the newer file format). When the project has no
-  such configuration or platform: the one whose configuration name matches, whatever its platform, otherwise the first
-  one the project lists (public documentation for new configurations; inferred for this case). Names are compared
-  ignoring case (public documentation).
+  configuration and platform of the same names (public documentation for the newer file format), also when it does not list
+  them, as a build does (BUILDCONFIG-024). Names are compared ignoring case (public documentation).
+  - Only where a pair is new and the Configuration Manager has to propose something for a project without such a
+    configuration or platform, it proposes the one whose configuration name matches, whatever its platform, otherwise the
+    first one the project lists (public documentation for new configurations; decision, 2026-12-26).
 - **BUILDCONFIG-024** (stage 2) — **The language host finds the pair of each project** (decision, 2026-12-26), for building,
   evaluating and its language services in one place, from the solution file as it is on the disk then: the pair that the file
   gives the project, also when the project is not built in it; for a project of which the file says nothing, or that is not in it, the pair of
