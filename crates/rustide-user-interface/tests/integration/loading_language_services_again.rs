@@ -57,12 +57,12 @@ impl Application {
     fn open(&self) -> Result<FakeHostProcess, String> {
         let path = self.solution_path();
         self.context.update(|app| self.solution.update(app, |service, context| service.open(path, context)));
-        let mut process = self.host.next_start().ok_or("the language host was not started")?;
-        process.send_ready().map_err(|error| error.to_string())?;
-        // The solution file is read on a thread of its own.
+        // The solution file is read on a thread of its own, and the language host starts only then (FILECMD-042).
         for _ in 0..2_000 {
             self.context.run_until_parked();
             if self.context.read(|app| self.solution.read(app).session().is_some()) {
+                let mut process = self.host.next_start().ok_or("the language host was not started")?;
+                process.send_ready().map_err(|error| error.to_string())?;
                 return Ok(process);
             }
             thread::park_timeout(Duration::from_millis(5));

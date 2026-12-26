@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::start_automation;
+use rustide_user_interface::fixtures::with_mcp_on;
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionFileFixture};
 use serde_json::{Value, json};
 
@@ -24,7 +25,7 @@ fn serve_mcp_when_an_agent_works_with_packages_should_tell_their_state_and_refus
     let mut solution_fixture = SolutionFileFixture::default();
     let solution = solution_fixture.create();
     open_solution_as_a_person(&context, &workbench, solution.path()).expect("the solution opens");
-    let (client, answering) = context.update(start_automation);
+    let (client, answering) = context.update(with_mcp_on(start_automation));
     answering.detach();
     let messages = [
         json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }),
