@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustide_commands::CommandOutcome;
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
@@ -27,6 +28,9 @@ const KINDS: &str = "state_new-project_kinds";
 
 /// The tool that reads the creations.
 const CREATIONS: &str = "state_new-project_creations";
+
+/// The tool that reads the last restore.
+const RESTORE: &str = "state_packages_restore";
 
 /// How long the host may take. It is started for the test, on a computer that may be busy.
 const WAIT_LIMIT: Duration = Duration::from_secs(150);
@@ -167,4 +171,27 @@ fn serve_mcp_when_two_projects_are_created_with_the_real_host_should_start_the_f
     }
     let open = documents["documents"].as_array().map_or(0, Vec::len);
     assert_eq!(open, 2, "both code files are open: {documents}");
+}
+
+/// Covers NEWPROJ-062 and RESTORE-001: a person's new solution is restored exactly once, by what restores after every opening. A second call of the creation
+/// would be the last restore that the state tells, and one of the command.
+#[test]
+fn new_project_when_a_person_creates_a_solution_with_the_real_host_should_restore_it_once() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.add_project("App", &[]);
+    let shared = SharedWorkbench::with_host(&files, Vec::new(), real_host().expect("the host was built")).expect("the workbench can be created");
+    let location = files.path("Shop/New").to_string_lossy().into_owned();
+
+    // Act
+    let started = shared.person_runs("file.new-project", &[("kind", "classlib"), ("name", "Core"), ("solutionName", "River"), ("location", &location)]);
+    let creations = read_until(&shared, CREATIONS, |state| state["creations"][0]["result"] != json!("running"));
+    let restore = read_until(&shared, RESTORE, |state| !state["startedBy"].is_null() && state["isRunning"] == json!(false));
+
+    // Assert
+    assert!(matches!(started, CommandOutcome::Started { .. }), "{started:?}");
+    let creation = &creations["creations"][0];
+    assert_eq!((&creation["result"], creation.get("restoreRefusal")), (&json!("succeeded"), None), "{creations}");
+    assert_eq!(restore["startedBy"], json!("opening"), "{restore}");
+    assert!(files.path("Shop/New/River/Core/obj/project.assets.json").exists(), "{restore}");
 }
