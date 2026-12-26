@@ -29,9 +29,10 @@ internal abstract class HostProgram : IDisposable
     /// <summary>Starts the program.</summary>
     /// <param name="mode">Its argument, such as <c>build</c>, or <see langword="null"/> for none, which is the mode of the language services.</param>
     /// <param name="variables">The environment variables it gets besides or instead of those of the tests.</param>
-    protected HostProgram(string? mode, IReadOnlyDictionary<string, string>? variables = null)
+    /// <param name="hostFolder">The folder of the program, or <see langword="null"/> for the one that was built with the tests.</param>
+    protected HostProgram(string? mode, IReadOnlyDictionary<string, string>? variables = null, string? hostFolder = null)
     {
-        ProcessStartInfo start = new(DotnetPath, [Path.Combine(AppContext.BaseDirectory, "Rustide.Host.dll"), .. mode is null ? Array.Empty<string>() : [mode]])
+        ProcessStartInfo start = new(DotnetPath, [Path.Combine(hostFolder ?? AppContext.BaseDirectory, "Rustide.Host.dll"), .. mode is null ? Array.Empty<string>() : [mode]])
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,

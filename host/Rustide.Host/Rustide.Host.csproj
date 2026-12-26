@@ -32,6 +32,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The .NET runtime looks for a `global.json` from the folder of the host upwards, and the nearest one ends the search. This one chooses nothing. Among the sources it has another
+         name, because it would count for our own builds there. -->
+    <None Update="EndOfSdkSearch.json" Link="global.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Rustide.Host.Tests" />
   </ItemGroup>
 

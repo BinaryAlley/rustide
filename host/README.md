@@ -63,6 +63,10 @@ The engine sees the disk through `KindFileSystem`, which lets it write to its ca
 
 The host relies on four things that the kinds of the .NET SDK define: the option `Framework`, the option `skipRestore`, the short name `sln` of the kind that makes a solution, and the identifiers of the steps for restoring, adding to a solution and opening a file.
 
+## The .NET SDK that the host uses
+
+The .NET runtime looks for SDKs in the places that a `global.json` names, and takes the file that counts for the current folder of the process. All modes therefore run in the folder of the host, and `EndOfSdkSearch.json` lies there under the name `global.json`: it is empty, and the search ends at the nearest file. When it is missing and another one above the host counts, `RequestedSdk` finds that out and no SDK is looked for.
+
 ## Layout
 
 - `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds the evaluation of projects with MSBuild and finds their empty folders, `Building/` holds the build mode, `Testing/` holds the test mode, `Projects/` holds the mode for listing kinds of projects and creating a project, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.

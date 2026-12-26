@@ -26,7 +26,7 @@ internal sealed class ProjectWork(MessageWriter output, TextWriter diagnostics)
             CheckAbsolute(request.Folder);
             CheckAbsolute(request.CacheFolder);
             CheckAbsolute(request.UserSettingsFolder);
-            if (RequestedSdk.FindFileThatNamesPlaces(request.Folder) is { } naming)
+            if (FindFileInTheWay(request.Folder) is { } naming)
             {
                 return new ListProjectKindsOutcome.SdkBroughtAlong(naming);
             }
@@ -63,7 +63,7 @@ internal sealed class ProjectWork(MessageWriter output, TextWriter diagnostics)
             }
             CheckAbsolute(request.CacheFolder);
             CheckAbsolute(request.UserSettingsFolder);
-            if (RequestedSdk.FindFileThatNamesPlaces(request.ProjectFolder) is { } naming)
+            if (FindFileInTheWay(request.ProjectFolder) is { } naming)
             {
                 return new CreateProjectOutcome.Refused(new CreationRefusal.SdkBroughtAlong(naming));
             }
@@ -103,6 +103,10 @@ internal sealed class ProjectWork(MessageWriter output, TextWriter diagnostics)
             throw new ArgumentException($"The folder is not an absolute path: {folder}");
         }
     }
+
+    // Returns the `global.json` because of which no SDK may be looked for: one that counts for the folder, or one that counts for the host itself.
+    private static string? FindFileInTheWay(string folder) =>
+        RequestedSdk.FindFileThatNamesPlaces(folder) ?? RequestedSdk.FindFileAboveTheHost(AppContext.BaseDirectory);
 
     // Returns the `global.json` that asks for an SDK and the version it asks for: both or none.
     private static (string? GlobalJson, string? Version) RequestOf(string folder) =>

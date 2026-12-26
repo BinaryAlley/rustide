@@ -35,6 +35,10 @@ internal static class MSBuildRegistration
         {
             return true;
         }
+        if (RequestedSdk.FindFileAboveTheHost(AppContext.BaseDirectory) is not null)
+        {
+            return false;
+        }
         DirectoryInfo? existing = new(folder);
         while (existing is { Exists: false })
         {
