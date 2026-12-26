@@ -15,6 +15,9 @@ use crate::{
     restoring_shell::{CANCEL_RESTORE, RESTORE, RestoringShell},
 };
 
+/// Something that happens before the turn of what is remembered.
+type Change = fn(&RestoringShell);
+
 /// What runs while a restore is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Running {
@@ -228,7 +231,7 @@ fn restore_packages_when_an_agent_has_written_before_the_turn_of_an_agent_should
 /// Covers RESTORE-045: a person and an agent ask, in both orders. One restore runs, also when the agent may not have it any more: it is the person's.
 #[test]
 fn restore_packages_when_a_person_and_an_agent_ask_should_restore_once_whatever_the_agent_may() {
-    let changes: [(&str, fn(&RestoringShell)); 3] =
+    let changes: [(&str, Change); 3] =
         [("nothing has changed", |_| ()), ("Run Programs is off", |restoring| allow(restoring, &[])), ("MCP is off", switch_mcp_off)];
     for running in Running::ALL {
         for (case, change) in changes {
@@ -416,7 +419,7 @@ fn restore_packages_when_an_agent_with_both_permissions_asked_too_should_restore
 /// Covers RESTORE-045, RESTORE-049 and RESTORE-054: an agent's build that may not start any more does not take a person's remembered restore with it.
 #[test]
 fn build_solution_when_the_build_of_an_agent_is_refused_should_restore_for_the_person() {
-    let changes: [(&str, fn(&RestoringShell)); 2] = [("Run Programs is off", |restoring| allow(restoring, &[])), ("MCP is off", switch_mcp_off)];
+    let changes: [(&str, Change); 2] = [("Run Programs is off", |restoring| allow(restoring, &[])), ("MCP is off", switch_mcp_off)];
     for (case, change) in changes {
         // Arrange
         let (restoring, mut restore) = ask_during_a_restore().expect("the person's call is remembered");

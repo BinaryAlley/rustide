@@ -5,7 +5,7 @@ use rustide_user_interface::{
     OPEN_SOLUTIONS, RUN_PROGRAMS,
     fixtures::{expect_other_threads, switch_agent_permissions_on},
 };
-use rustide_workspace::fixtures::SampleSolutionFolder;
+use rustide_workspace::fixtures::{FakeHostProgram, SampleSolutionFolder};
 use serde_json::{Value, json};
 
 use crate::new_files_over_mcp::{FilesSession, node};
@@ -68,4 +68,52 @@ fn serve_mcp_when_an_agent_adds_a_reference_should_restore_only_with_both_permis
             assert_eq!(refusal.contains(name), missing.contains(&name), "{given:?}: {refusal}");
         }
     }
+}
+
+/// Has an agent for whom the permissions called `names` are on add a reference while a person restores the packages, and returns the refusal of the restore
+/// that the operation tells, and the state of the restore, both as the agent reads them.
+///
+/// # Errors
+///
+/// Returns what did not happen.
+fn add_a_reference_during_a_restore(names: &[&str]) -> Result<(String, Value), String> {
+    let files = SampleSolutionFolder::new(0).map_err(|error| error.to_string())?;
+    // This program does not understand what a restore asks for, so the restore runs until the session ends.
+    let host = FakeHostProgram::reporting_programs(&[]).map_err(|error| error.to_string())?;
+    let session = FilesSession::with_host_program(&files, host.launch_options())?;
+    session.context.update(|app| switch_agent_permissions_on(app, names));
+    session.run_as_a_person("packages.restore", &[]);
+    if state(&session, "state_packages_restore").get("isRunning") != Some(&json!(true)) {
+        return Err("no restore runs".to_owned());
+    }
+    let arguments = json!({ "node": node(&files, "Sample.Library", ""), "projects": "Sample.Standard" });
+    let (text, is_error) = session.call("command_solution-explorer_add-project-reference", &arguments);
+    let (_, refusal, result) = told(&session);
+    let restore = state(&session, "state_packages_restore");
+    if is_error || result != json!("succeeded") || restore.get("isRunning") != Some(&json!(true)) {
+        return Err(format!("{text} {result} {restore}"));
+    }
+    Ok((refusal, restore))
+}
+
+/// Covers RESTORE-045 and RESTORE-055: the restore after an agent's reference is remembered while another one runs, and the agent reads that.
+#[test]
+fn serve_mcp_when_an_agent_adds_a_reference_during_a_restore_should_remember_another() {
+    // Act
+    let (refusal, restore) = add_a_reference_during_a_restore(&[RUN_PROGRAMS.name, OPEN_SOLUTIONS.name]).expect("the reference is added");
+
+    // Assert
+    assert_eq!(refusal, "", "the agent has both permissions");
+    assert_eq!(restore.get("isAnotherRemembered"), Some(&json!(true)), "{restore}");
+}
+
+/// Covers RESTORE-045 and RESTORE-051: without Open Solutions the reference of an agent is there, and no restore is remembered for it.
+#[test]
+fn serve_mcp_when_an_agent_without_open_solutions_adds_a_reference_during_a_restore_should_remember_nothing() {
+    // Act
+    let (refusal, restore) = add_a_reference_during_a_restore(&[RUN_PROGRAMS.name]).expect("the reference is added");
+
+    // Assert
+    assert!(refusal.contains(OPEN_SOLUTIONS.name) && !refusal.contains(RUN_PROGRAMS.name), "{refusal}");
+    assert_ne!(restore.get("isAnotherRemembered"), Some(&json!(true)), "{restore}");
 }

@@ -96,6 +96,18 @@ impl FilesSession {
         Ok(session)
     }
 
+    /// Starts the workbench as [`Self::with_files`] does, with the program of `options` for everything that a host does, also builds and restores.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not be created.
+    pub(crate) fn with_host_program(files: &SampleSolutionFolder, options: HostLaunchOptions) -> Result<Self, String> {
+        let mut session = Self::new(options)?;
+        expect_other_threads(&session.context);
+        session.open(files);
+        Ok(session)
+    }
+
     /// Starts the workbench without a solution and with a language host that cannot be started.
     ///
     /// # Errors
