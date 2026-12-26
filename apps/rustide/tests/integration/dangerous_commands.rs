@@ -83,6 +83,7 @@ const HARMLESS: &[&str] = &[
     "build.new-platform-set-name",
     "build.platform-list",
     "build.set-project-context",
+    "comparison.compare-files",
     "comparison.go-to-difference",
     "comparison.next-difference",
     "comparison.previous-difference",
