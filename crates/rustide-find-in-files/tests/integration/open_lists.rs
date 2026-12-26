@@ -20,6 +20,9 @@ const TEXT_EXPRESSIONS: &str = "find-window-text-expressions-button";
 /// The debug selector of the button "(a)+" at the new text.
 const NEW_TEXT_EXPRESSIONS: &str = "find-window-new-text-expressions-button";
 
+/// The choices of the window, then which list is open and which control has the focus.
+type WindowFields = [Value; 7];
+
 /// Returns the shell with the solution of [`shop`] open, where `Total` was found, and its window "Find and Replace" with regular expressions and Append
 /// Results on.
 ///
@@ -54,7 +57,7 @@ fn window_state(windows: &WindowShell) -> Value {
 /// # Errors
 ///
 /// Returns why the shell could not be set up.
-fn after_keys_in_list(name: &str, count: usize, keys: &str) -> Result<[Value; 7], String> {
+fn after_keys_in_list(name: &str, count: usize, keys: &str) -> Result<WindowFields, String> {
     let (windows, mut find_window, files) = opened()?;
     windows.shell.open(&files.path("Shop/App/Cart.cs"));
     for (index, file_types) in ["*.cs", "*.md", "*.txt"].into_iter().enumerate() {
@@ -77,30 +80,88 @@ fn after_keys_in_list(name: &str, count: usize, keys: &str) -> Result<[Value; 7]
     Ok(["text", "newText", "lookIn", "fileTypes", "appendWindow", "openList", "focusedControl"].map(|field| windows.find_window(field)))
 }
 
-/// Covers FINDFILES-079 and FINDFILES-084: in the list of a box Tab takes the row that Enter would take, closes the list and goes to the next control, and
-/// Shift+Tab does the same backwards.
+/// Returns what [`after_keys_in_list`] says of the box `name` for each of its first rows: first after Enter and then `key`, and second after `key` alone.
+/// That takes two windows for each row, so each box has a test of its own.
+///
+/// # Errors
+///
+/// Returns why the shell could not be set up.
+fn after_enter_and_without(name: &str, key: &str) -> Result<Vec<(WindowFields, WindowFields)>, String> {
+    (0..=3).map(|count| Ok((after_keys_in_list(name, count, &format!("enter {key}"))?, after_keys_in_list(name, count, key)?))).collect()
+}
+
+/// Asserts for `rows`, which [`after_enter_and_without`] returned for the box `name` and `key`, that `key` took the row that Enter takes, closed the list and
+/// went to another control.
+fn assert_row_is_taken(name: &str, key: &str, rows: Vec<(WindowFields, WindowFields)>) {
+    let mut taken = Vec::new();
+    for (count, (expected, [choices @ .., open_list, focused])) in rows.into_iter().enumerate() {
+        assert_eq!(open_list, Value::Null, "{key} in {name}, row {count}");
+        assert!(focused.is_string() && focused != name, "{key} in {name}, row {count}: the focus is in {focused}");
+        let [expected_choices @ .., _, expected_focus] = expected;
+        assert_eq!((&choices, focused), (&expected_choices, expected_focus), "{key} in {name}, row {count}: not as with Enter before");
+        taken.push(choices);
+    }
+    taken.dedup();
+    assert!(taken.len() >= 2, "{key} in {name} takes the same row always: {taken:?}");
+}
+
+/// Covers FINDFILES-079 and FINDFILES-084 for the box of the search text.
 #[test]
-fn tab_when_the_list_of_a_box_is_open_should_take_the_row_and_go_on() {
-    for name in ["text", "newText", "lookIn", "fileTypes", "appendWindow"] {
-        for key in ["tab", "shift-tab"] {
-            let mut taken = Vec::new();
-            for count in 0..=3 {
-                // Arrange
-                let expected = after_keys_in_list(name, count, &format!("enter {key}")).expect("the shell can be set up");
+fn tab_when_the_list_of_the_search_text_is_open_should_take_the_row_and_go_on() {
+    for key in ["tab", "shift-tab"] {
+        // Act
+        let rows = after_enter_and_without("text", key).expect("the shell can be set up");
 
-                // Act
-                let [choices @ .., open_list, focused] = after_keys_in_list(name, count, key).expect("the shell can be set up");
+        // Assert
+        assert_row_is_taken("text", key, rows);
+    }
+}
 
-                // Assert
-                assert_eq!(open_list, Value::Null, "{key} in {name}, row {count}");
-                assert!(focused.is_string() && focused != name, "{key} in {name}, row {count}: the focus is in {focused}");
-                let [expected_choices @ .., _, expected_focus] = expected;
-                assert_eq!((&choices, focused), (&expected_choices, expected_focus), "{key} in {name}, row {count}: not as with Enter before");
-                taken.push(choices);
-            }
-            taken.dedup();
-            assert!(taken.len() >= 2, "{key} in {name} takes the same row always: {taken:?}");
-        }
+/// Covers FINDFILES-079 and FINDFILES-084 for the box of the new text.
+#[test]
+fn tab_when_the_list_of_the_new_text_is_open_should_take_the_row_and_go_on() {
+    for key in ["tab", "shift-tab"] {
+        // Act
+        let rows = after_enter_and_without("newText", key).expect("the shell can be set up");
+
+        // Assert
+        assert_row_is_taken("newText", key, rows);
+    }
+}
+
+/// Covers FINDFILES-079 and FINDFILES-084 for the box of the places to look in.
+#[test]
+fn tab_when_the_list_of_the_places_to_look_in_is_open_should_take_the_row_and_go_on() {
+    for key in ["tab", "shift-tab"] {
+        // Act
+        let rows = after_enter_and_without("lookIn", key).expect("the shell can be set up");
+
+        // Assert
+        assert_row_is_taken("lookIn", key, rows);
+    }
+}
+
+/// Covers FINDFILES-079 and FINDFILES-084 for the box of the file types.
+#[test]
+fn tab_when_the_list_of_the_file_types_is_open_should_take_the_row_and_go_on() {
+    for key in ["tab", "shift-tab"] {
+        // Act
+        let rows = after_enter_and_without("fileTypes", key).expect("the shell can be set up");
+
+        // Assert
+        assert_row_is_taken("fileTypes", key, rows);
+    }
+}
+
+/// Covers FINDFILES-079 and FINDFILES-084 for the box of the window that results are appended to.
+#[test]
+fn tab_when_the_list_of_the_window_to_append_to_is_open_should_take_the_row_and_go_on() {
+    for key in ["tab", "shift-tab"] {
+        // Act
+        let rows = after_enter_and_without("appendWindow", key).expect("the shell can be set up");
+
+        // Assert
+        assert_row_is_taken("appendWindow", key, rows);
     }
 }
 
