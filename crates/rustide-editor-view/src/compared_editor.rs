@@ -113,17 +113,28 @@ impl EditorView {
         }
     }
 
-    /// Checks that the file of the other text of the comparison is not closed to whoever asks, as that of this one is checked (COMPARE-105).
+    /// Checks that whoever asks may take the text of this editor out of it. A document that a person has open is no secret from an agent outside the closed
+    /// folders (MCPOPTIONS-059), but the earlier text of a comparison is no document: its file has to be one that the agent may use (COMPARE-105).
     ///
     /// # Errors
     ///
-    /// Returns that it is.
-    pub(crate) fn check_other_text_not_closed(&self, app: &App) -> Result<(), String> {
+    /// Returns the sentence that the agent gets.
+    pub(crate) fn check_text_may_be_taken(&self, app: &App) -> Result<(), String> {
+        let access = FileAccess::now(app);
+        match self.compared_side() {
+            Some(ComparedSide::Left) => access.check_told_file(self.file_path(), self.destination.as_ref()),
+            Some(ComparedSide::Right) | None => access.check_not_closed(self.file_path(), self.destination.as_ref()),
+        }
+    }
+
+    /// Does what [`Self::check_text_may_be_taken`] does for the other text of the comparison, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence that the agent gets.
+    pub(crate) fn check_other_text_may_be_taken(&self, app: &App) -> Result<(), String> {
         let other = self.embedding.compared_role().and_then(|role| role.other.as_ref()?.upgrade());
-        other.map_or(Ok(()), |editor| {
-            let view = editor.read(app);
-            FileAccess::now(app).check_not_closed(view.file_path(), view.destination.as_ref())
-        })
+        other.map_or(Ok(()), |editor| editor.read(app).check_text_may_be_taken(app))
     }
 
     /// Returns the selected text when it has lines of both texts.

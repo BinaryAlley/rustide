@@ -10,6 +10,7 @@ use std::{
 use gpui::{App, AppContext as _, Context, Global, Task};
 use rustide_commands::CommandOrigin;
 use rustide_platform::{PathDestination, is_same_path};
+use rustide_text::ComparedSide;
 use rustide_user_interface::{CommandDispatcher, FileAccess};
 
 use crate::ComparisonDocument;
@@ -129,8 +130,12 @@ impl ComparisonDocument {
         });
         context.spawn(async move |view, task_context| {
             let found = finding.await;
-            let kept = view.update(task_context, |this, _| {
+            let kept = view.update(task_context, |this, update_context| {
                 this.followed.keep(number, found, reader);
+                if let Some((_, [(_, earlier), _])) = this.followed.found.clone() {
+                    // Whether an agent may copy from the earlier text is asked there.
+                    this.editor(ComparedSide::Left).clone().update(update_context, |editor, _| editor.destination = Some(earlier));
+                }
                 if reader.is_none() {
                     this.followed.looking = None;
                 }

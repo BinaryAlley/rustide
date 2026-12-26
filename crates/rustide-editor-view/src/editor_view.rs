@@ -1278,9 +1278,9 @@ impl EditorView {
         self.check_something_to_take(action)?;
         if matches!(action, EditorAction::Edit(EditAction::Copy)) {
             // An agent could put the text into a file of its own (MCPOPTIONS-054).
-            FileAccess::now(context).check_not_closed(&self.path, self.destination.as_ref())?;
+            self.check_text_may_be_taken(context)?;
             if let Some(text) = self.mixed_text() {
-                self.check_other_text_not_closed(context)?;
+                self.check_other_text_may_be_taken(context)?;
                 write_clipboard(&CopiedText { text, is_whole_line: false }, context);
                 return Ok(());
             }

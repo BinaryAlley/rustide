@@ -7,8 +7,8 @@ use std::{
 
 use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_platform::is_same_path;
-use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage, SystemEncoding};
+use rustide_platform::{PathDestination, is_same_path};
+use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage, SystemEncoding, TextByReader};
 use rustide_workspace::TextFile;
 
 use crate::{ComparisonWithFile, comparison_document::file_name};
@@ -32,6 +32,9 @@ const PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
+/// What an agent reads in the place of a message that names a file which it may not use.
+const NOT_COMPARED: &str = "A file cannot be compared.";
+
 /// Shows the files that `arguments` name beside each other, once the left one is read. What goes wrong then is said in the status bar. An agent can use this
 /// for files of its folders: their names decide here, and where they lead is looked up before anything is read (COMPARE-104).
 ///
@@ -48,15 +51,18 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
         return Err("Both are the same file, so there is nothing to compare.".to_owned());
     }
     let reading = app.background_executor().spawn(async move {
-        let text = access.check_on_disk(&left).and_then(|()| access.check_on_disk(&right)).and_then(|()| {
-            TextFile::read_as(&left, detection).map_err(|error| {
+        // What refuses an agent names no file.
+        access.check_on_disk(&left).and_then(|()| access.check_on_disk(&right)).map_err(TextByReader::new)?;
+        match TextFile::read_as(&left, detection) {
+            Ok(earlier_text) => Ok(ComparisonWithFile { file: right, earlier_path: left, earlier_version: "".into(), earlier_text, version: "".into() }),
+            Err(error) => {
                 tracing::warn!(%error, "a file to compare cannot be read");
-                format!("{} cannot be compared, because it cannot be read as text.", file_name(&left))
-            })
-        });
-        // The name of a file that is closed to agents is not told to them with the reason.
-        text.map(|earlier_text| ComparisonWithFile { file: right, earlier_path: left.clone(), earlier_version: "".into(), earlier_text, version: "".into() })
-            .map_err(|message| (message, left))
+                let message = format!("{} cannot be compared, because it cannot be read as text.", file_name(&left));
+                // The name of a file that is closed to agents is not told to them with the reason, nor that of one that leads to such a place.
+                let destination = PathDestination::of(&left);
+                Err(TextByReader::new(message).or_without(vec![left], NOT_COMPARED).or_without_place(destination, NOT_COMPARED))
+            }
+        }
     });
     app.spawn(async move |task_context| {
         let read = reading.await;
@@ -66,7 +72,7 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
                     StatusMessage::set(updated, message);
                 }
             }
-            Err((message, file)) => StatusMessage::set_naming_files(updated, message, vec![file], "A file cannot be compared."),
+            Err(message) => StatusMessage::set_by_reader(updated, message),
         });
     })
     .detach();

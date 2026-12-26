@@ -52,7 +52,7 @@ impl TextByReader {
     /// Returns the text with `other` in its place for an agent that may not use what is at `destination`, where a path was found to lead, and to which nothing
     /// that was added before applies. How the path is written does not count.
     #[must_use]
-    pub(crate) fn or_without_place(mut self, destination: PathDestination, other: impl Into<String>) -> Self {
+    pub fn or_without_place(mut self, destination: PathDestination, other: impl Into<String>) -> Self {
         self.others.push((Condition::UnusablePlace(destination), other.into()));
         self
     }

@@ -446,6 +446,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     comparison tells nothing beyond that and, when the earlier path is closed to the agent, neither that path nor the
     commit.
   - When only the earlier path is closed to it, an agent may still edit the text at the right: it is the document.
+  - It copies nothing of an earlier text whose path is closed to it, whoever selected that: the earlier text is no open
+    document. What is said of a file that cannot be compared names it only to an agent that may use it, also when a link
+    in its path leads outside.
   - Words that a person took from a closed earlier version to search for are withheld as MCPOPTIONS-054 says for closed
     folders.
   - `git.compare-with-unmodified` without a path takes the active document, with the same limits.
