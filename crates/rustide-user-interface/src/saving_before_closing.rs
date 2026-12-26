@@ -10,8 +10,8 @@ use gpui::{App, Entity, EntityId};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 
 use crate::{
-    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog, OPEN_SOLUTIONS, Question,
-    QuestionAnswer, QuestionItem, QuestionKind, QuestionService, StatusMessage,
+    AgentPermissions, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog,
+    OPEN_SOLUTIONS, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, StatusMessage,
     changed_files::{changed_files, save_changed_files},
     closing_solution::ClosingSolution,
     document_commands::SAVED_MESSAGE,
@@ -328,7 +328,8 @@ impl Leaving {
         QuestionService::ask_with_check(app, question, check, answered).map(drop).map_err(|error| error.to_string())
     }
 
-    /// Checks that whoever answers may have what follows, apart from what the answer itself needs (QUESTION-070).
+    /// Checks that whoever answers, or whoever has waited until something was saved, may have what follows, apart from what the answer itself needs
+    /// (QUESTION-070). Whether an agent may still exit is checked where Rustide exits, because asking again needs no permission.
     ///
     /// # Errors
     ///
@@ -453,7 +454,7 @@ impl Leaving {
     ///
     /// # Errors
     ///
-    /// Returns why another solution cannot be opened now, so that the open one stays.
+    /// Returns why another solution cannot be opened now, so that the open one stays, or why an agent may not exit any more.
     fn leave(&self, app: &mut App) -> Result<(), String> {
         match &self.left {
             Left::Document(view) => {
@@ -468,7 +469,11 @@ impl Leaving {
                     closing.leave(&self.documents, app)?;
                 }
             }
-            Left::Rustide => exit_rustide(app),
+            Left::Rustide => {
+                // The permission or MCP may have been switched off while the documents were saved (EXITING-020, MCPOPTIONS-041).
+                AgentPermissions::check_going_on(app, &[&EXIT_RUSTIDE])?;
+                exit_rustide(app);
+            }
         }
         Ok(())
     }
