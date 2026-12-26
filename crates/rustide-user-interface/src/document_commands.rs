@@ -320,12 +320,11 @@ fn ask_the_disk(path: PathBuf, app: &mut App, action: impl FnOnce(&Path, &mut Ap
     app.spawn(async move |task_app| {
         let found = looking.await;
         task_app.update(|action_app| {
-            let outcome = match found {
-                Some(plain) => CommandDispatcher::run_for(action_app, origin, |origin_app| action(&plain, origin_app)),
-                None => {
-                    let reason = format!("{} leads nowhere: its links lead to each other, or cannot be read", path.display());
-                    Err(CommandDispatcher::reason_naming_files(action_app, reason, vec![path], NOT_FOUND))
-                }
+            let outcome = if let Some(plain) = found {
+                CommandDispatcher::run_for(action_app, origin, |origin_app| action(&plain, origin_app))
+            } else {
+                let reason = format!("{} leads nowhere: its links lead to each other, or cannot be read", path.display());
+                Err(CommandDispatcher::reason_naming_files(action_app, reason, vec![path], NOT_FOUND))
             };
             if let Err(message) = outcome {
                 CommandDispatcher::tell_reason(action_app, message);
