@@ -115,7 +115,8 @@ public sealed class MessageCodecEncodeTests
             ProjectReferences: [],
             FrameworkReferences: [],
             Analyzers: [],
-            StartTarget: null);
+            StartTarget: null,
+            Restore: null);
         ProjectEvaluatedNotification notification = new(4, "C:/Sample/Sample.Library.csproj", new ProjectEvaluationOutcome.Evaluated(project));
 
         // Act

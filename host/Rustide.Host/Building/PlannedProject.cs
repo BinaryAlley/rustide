@@ -14,4 +14,7 @@ internal sealed record PlannedProject(string Path, string? Configuration, string
 
     /// <summary>Whether the project says that it holds tests, for one of its target frameworks at least.</summary>
     public bool IsTestProject { get; init; }
+
+    /// <summary>The absolute path of the folder that a restore of the packages writes to, if the project could be read and says so.</summary>
+    public string? RestoreFolder { get; init; }
 }

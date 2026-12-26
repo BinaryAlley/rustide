@@ -152,6 +152,10 @@ internal static class MessageCodec
             {
                 throw new InvalidMessageException("a number that must be at least 1 is 0");
             }
+            if (message is BuildSolutionRequest { Restore: not (RestoreChoice.Run or RestoreChoice.LeaveOut or RestoreChoice.Only) } unknownChoice)
+            {
+                throw new InvalidMessageException($"the field `restore` is not a known choice: `{unknownChoice.Restore}`");
+            }
             if (message is DiscoverTestsRequest { ProjectPaths: { } lookedIn } && lookedIn.Any(projectPath => projectPath is null))
             {
                 throw new InvalidMessageException("the field `projectPaths` holds a null");

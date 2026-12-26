@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using System.Xml.Linq;
@@ -13,7 +14,8 @@ namespace Rustide.Host.Building;
 /// <summary>
 /// Builds one solution with the MSBuild of the .NET SDK that its folder selects: restores its packages, then builds each
 /// project once the ones it needs are built. All of it runs in processes of MSBuild's own, so that no task can disturb this
-/// one, hold a file open in it or keep it from answering.
+/// one, hold a file open in it or keep it from answering. The request can also ask for one half of it: the packages alone, or
+/// the build with the packages that are there.
 /// </summary>
 /// <param name="request">What to build.</param>
 /// <param name="reporter">Who tells the frontend.</param>
@@ -35,6 +37,10 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         bool isCancelled = false;
+        if (request.Restore == RestoreChoice.Only)
+        {
+            LowerPriority();
+        }
         try
         {
             StartedPrograms programs = StartedPrograms.Track();
@@ -56,6 +62,21 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
             reporter.AddError(null, exception.Message);
         }
         reporter.Respond(isCancelled);
+    }
+
+    // Nobody waits for a restore by itself, so the computer belongs to what the user does (RESTORE-002). What this process
+    // starts gets the same priority.
+    private void LowerPriority()
+    {
+        try
+        {
+            using Process current = Process.GetCurrentProcess();
+            current.PriorityClass = ProcessPriorityClass.BelowNormal;
+        }
+        catch (Win32Exception exception)
+        {
+            diagnostics.WriteLine($"The restore runs at the usual priority: {exception.Message}");
+        }
     }
 
     // Waits for the build, but not for long once it was cancelled. Returns whether everything has ended by itself.
@@ -116,9 +137,12 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
     private async Task<bool> BuildWithMSBuildAsync(CancellationToken cancellationToken)
     {
         BuildPlan plan;
+        bool isRestoreOnly = request.Restore == RestoreChoice.Only;
         try
         {
-            plan = BuildPlan.Read(request.SolutionPath, request.Configuration, request.Platform, cancellationToken);
+            plan = isRestoreOnly
+                ? BuildPlan.ReadForRestoring(request.SolutionPath, request.Configuration, request.Platform, cancellationToken)
+                : BuildPlan.Read(request.SolutionPath, request.Configuration, request.Platform, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -136,7 +160,7 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
             reporter.AddError(null, exception.Message);
             return true;
         }
-        reporter.Start(plan.Configuration, plan.Platform, plan.Projects.Count + plan.ProjectsLeftOut.Count);
+        reporter.Start(plan.Configuration, plan.Platform, isRestoreOnly ? 0 : plan.Projects.Count + plan.ProjectsLeftOut.Count);
 
         using BuildManager manager = new("Rustide");
         BuildLogger logger = new(reporter);
@@ -150,7 +174,15 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
         try
         {
             BuildOrder order = new(plan.Needs);
-            await RestoreAsync(manager, plan, order, cancellationToken).ConfigureAwait(false);
+            if (request.Restore != RestoreChoice.LeaveOut)
+            {
+                await RestoreAsync(manager, plan, order, cancellationToken).ConfigureAwait(false);
+            }
+            if (isRestoreOnly)
+            {
+                ReportLeftOut(plan, order);
+                return true;
+            }
             await BuildProjectsAsync(manager, logger, plan, order, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception)
@@ -183,11 +215,12 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
     /// <summary>
     /// Restores the packages of all projects at once, as the .NET command line does before it builds. A project that cannot be
     /// read, or that is in a circle, would end the restore of all the others, so those and the ones that need them are left
-    /// out; they fail or are skipped later anyway. So does a project whose packages could not be restored.
+    /// out; they fail or are skipped later anyway. So does a project whose packages could not be restored. When nothing is built
+    /// later, it is said here that they were left out.
     /// </summary>
     private async Task RestoreAsync(BuildManager manager, BuildPlan plan, BuildOrder order, CancellationToken cancellationToken)
     {
-        bool[] isHopeless = order.WithDependents([.. plan.Projects.Select((project, position) => !project.IsReadable || order.IsInCircle[position])]);
+        bool[] isHopeless = FindHopeless(plan, order);
         XElement[] projects = [.. plan.Projects.Where((_, position) => !isHopeless[position])
             .Select(project => new XElement("RestoreGraphProjectInputItems", new XAttribute("Include", ProjectCollection.Escape(project.Path))))];
         if (projects.Length == 0)
@@ -208,11 +241,61 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
             | BuildRequestDataFlags.IgnoreMissingEmptyAndInvalidImports;
         BuildSubmission submission = manager.PendBuildRequest(new BuildRequestData(path, properties!, null, ["Restore"], null, Flags));
         TaskCompletionSource<BuildResult> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        DateTime startTime = DateTime.UtcNow;
         submission.ExecuteAsync(completed => ended.SetResult(completed.BuildResult!), null);
         BuildResult result = await ended.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-        if (result.OverallResult != BuildResultCode.Success && !reporter.HasError)
+        if (result.OverallResult == BuildResultCode.Success)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            NoteRestoreTime(plan.Projects.Where((_, position) => !isHopeless[position]), startTime);
+        }
+        else if (!reporter.HasError)
         {
             reporter.AddError(null, result.Exception?.Message ?? "The packages could not be restored.");
+        }
+    }
+
+    // The projects that no restore can include: those that cannot be read or are in a circle, and the ones that need them.
+    private static bool[] FindHopeless(BuildPlan plan, BuildOrder order) =>
+        order.WithDependents([.. plan.Projects.Select((project, position) => !project.IsReadable || order.IsInCircle[position])]);
+
+    // A project that cannot be read has said why already where it is shown, and other tools may build it.
+    private void ReportLeftOut(BuildPlan plan, BuildOrder order)
+    {
+        bool[] isHopeless = FindHopeless(plan, order);
+        foreach (PlannedProject project in plan.Projects.Where((_, position) => isHopeless[position]))
+        {
+            if (!project.IsReadable)
+            {
+                reporter.AddLine(null, $"{project.Path}: no packages are restored for this project, because it cannot be read.");
+                continue;
+            }
+            const string Reason = "The packages of this project were not restored, because it needs itself through its references, or needs a project that cannot be restored.";
+            reporter.AddDiagnostic(null, $"{project.Path} : error : {Reason}", new BuildDiagnostic(
+                BuildSeverity.Error, null, Reason, null, project.Path, null, null, null, null, null, null));
+        }
+    }
+
+    // NuGet leaves its files as they are when a changed project needs the same packages. So the time of its own note says when
+    // the last restore began: whatever changed since then counts as newer (RESTORE-003). No other file is touched, because a
+    // build would take it for changed.
+    private void NoteRestoreTime(IEnumerable<PlannedProject> projects, DateTime startTime)
+    {
+        foreach (string folder in projects.Select(project => project.RestoreFolder).OfType<string>())
+        {
+            string path = Path.Combine(folder, "project.nuget.cache");
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.SetLastWriteTimeUtc(path, startTime);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // The packages are there; at worst they are restored again.
+                diagnostics.WriteLine($"The time of {path} stays as it is: {exception.Message}");
+            }
         }
     }
 

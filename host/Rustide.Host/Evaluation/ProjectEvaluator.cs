@@ -11,7 +11,7 @@ using ProjectItem = Rustide.Host.Protocol.ProjectItem;
 namespace Rustide.Host.Evaluation;
 
 /// <summary>
-/// Evaluates projects with MSBuild. Every use of MSBuild's types is in this class and in <see cref="EvaluationInputs"/>, which must not be reached before
+/// Evaluates projects with MSBuild. Every use of MSBuild's types is in this class, in <see cref="EvaluationInputs"/> and in <see cref="RestoreInputs"/>, which must not be reached before
 /// <see cref="MSBuildRegistration.TryRegister"/> has succeeded.
 /// </summary>
 internal static class ProjectEvaluator
@@ -49,10 +49,11 @@ internal static class ProjectEvaluator
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
         Dictionary<string, string> pair = PairProperties(configuration, platform);
         EvaluationInputs inputs = new();
+        RestoreInputs restoreInputs = new();
         ParallelOptions parallelOptions = new() { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = cancellationToken };
         return Parallel.ForEachAsync(projectPaths, parallelOptions, (projectPath, _) =>
         {
-            report(projectPath, Evaluate(projectPath, context, pair, inputs));
+            report(projectPath, Evaluate(projectPath, context, pair, inputs, restoreInputs));
             return ValueTask.CompletedTask;
         });
     }
@@ -81,7 +82,12 @@ internal static class ProjectEvaluator
         return merged;
     }
 
-    private static ProjectEvaluationOutcome Evaluate(string projectPath, EvaluationContext context, Dictionary<string, string> pair, EvaluationInputs inputs)
+    private static ProjectEvaluationOutcome Evaluate(
+        string projectPath,
+        EvaluationContext context,
+        Dictionary<string, string> pair,
+        EvaluationInputs inputs,
+        RestoreInputs restoreInputs)
     {
         using ProjectCollection collection = new();
         try
@@ -101,7 +107,8 @@ internal static class ProjectEvaluator
                 project = Project.FromFile(projectPath, options);
             }
             string? languageVersion = ReadLowestLanguageVersion(project, targetFrameworks.Skip(1), options, pair);
-            return new ProjectEvaluationOutcome.Evaluated(Read(project, targetFrameworks, languageVersion) with { InputFiles = inputs.Find(project) });
+            EvaluatedProject evaluated = Read(project, targetFrameworks, languageVersion);
+            return new ProjectEvaluationOutcome.Evaluated(evaluated with { InputFiles = inputs.Find(project), Restore = restoreInputs.Find(project, evaluated.IsSdkStyle) });
         }
         catch (Exception exception)
         {

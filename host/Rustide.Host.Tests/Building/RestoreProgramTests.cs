@@ -209,6 +209,60 @@ public sealed class RestoreProgramTests
         Assert.Equal(expected, program.Priority);
     }
 
+    /// <summary>Covers RESTORE-047: a project that the active configuration does not build is open like the others, so it needs its packages.</summary>
+    [Fact]
+    public async Task Restore_WhenTheConfigurationLeavesAProjectOut_ShouldRestoreItAllTheSame()
+    {
+        // Arrange
+        using PackageSolution packages = new("Shop.Core", "Shop.Web");
+        packages.WriteLibrary("Shop.Core");
+        packages.WriteLibrary("Shop.Web");
+        packages.Solution.WriteFile("Shop.slnx", """
+            <Solution>
+              <Project Path="Shop.Core/Shop.Core.csproj" />
+              <Project Path="Shop.Web/Shop.Web.csproj">
+                <Build Project="false" />
+              </Project>
+            </Solution>
+            """);
+
+        // Act
+        BuildReport report = await packages.RunAsync(RestoreChoice.Only);
+
+        // Assert
+        Assert.Equal(("succeeded", 0U, 0U, 0U), CountsOf(report));
+        Assert.All(["Shop.Core", "Shop.Web"], name => Assert.True(File.Exists(packages.ResultOf(name)), $"{name} was not restored"));
+    }
+
+    /// <summary>Covers RESTORE-047: nobody can restore projects that need each other, and the error names one of them. The others get their packages.</summary>
+    [Fact]
+    public async Task Restore_WhenProjectsNeedEachOther_ShouldNameThemAndRestoreTheOthers()
+    {
+        // Arrange
+        using PackageSolution packages = new("Shop.Core", "Shop.Web", "Shop.Tools");
+        string corePath = packages.WriteLibrary("Shop.Core");
+        string webPath = packages.WriteLibrary("Shop.Web");
+        packages.WriteLibrary("Shop.Tools");
+        await AddReferenceAsync(corePath, webPath);
+        await AddReferenceAsync(webPath, corePath);
+
+        // Act
+        BuildReport report = await packages.RunAsync(RestoreChoice.Only);
+
+        // Assert
+        Assert.Equal(("failed", 0U, 0U, 0U), CountsOf(report));
+        IEnumerable<string?> named = report.Diagnostics.Where(reported => reported.Diagnostic.Severity == BuildSeverity.Error).Select(reported => reported.Diagnostic.File);
+        Assert.Contains(named, path => path == corePath || path == webPath);
+        Assert.True(File.Exists(packages.ResultOf("Shop.Tools")), "the project beside them was not restored");
+    }
+
+    private static async Task AddReferenceAsync(string projectPath, string referencedPath)
+    {
+        string text = await File.ReadAllTextAsync(projectPath, TestContext.Current.CancellationToken);
+        string reference = $"""<ItemGroup><ProjectReference Include="{referencedPath}" /></ItemGroup></Project>""";
+        await File.WriteAllTextAsync(projectPath, text.Replace("</Project>", reference, StringComparison.Ordinal), TestContext.Current.CancellationToken);
+    }
+
     private static (string Outcome, uint Succeeded, uint Failed, uint UpToDate) CountsOf(BuildReport report) =>
         (report.Response.Outcome, report.Response.SucceededCount, report.Response.FailedCount, report.Response.UpToDateCount);
 }

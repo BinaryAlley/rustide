@@ -54,14 +54,21 @@ internal sealed partial class EvaluationInputs
         return [.. paths.Concat(paths.Select(RealPath)).Distinct(ProjectPath.Comparer)];
     }
 
-    // The tools are in <root>/sdk/<version>. Without them every file counts as the project's own.
-    private static string DotNetRoot(Project project)
+    /// <summary>Returns the folder of the .NET SDK that <paramref name="project"/> was evaluated with.</summary>
+    /// <param name="project">The project, already evaluated.</param>
+    /// <returns>The folder, or an empty text when it is not known; then every file counts as the project's own.</returns>
+    public static string DotNetRoot(Project project)
     {
+        // The tools are in <root>/sdk/<version>.
         string toolsFolder = Path.TrimEndingDirectorySeparator(project.GetPropertyValue("MSBuildToolsPath"));
         return Path.GetDirectoryName(Path.GetDirectoryName(toolsFolder)) ?? "";
     }
 
-    private static bool IsInside(string path, string folder) =>
+    /// <summary>Returns whether <paramref name="path"/> is somewhere in <paramref name="folder"/>.</summary>
+    /// <param name="path">An absolute path.</param>
+    /// <param name="folder">An absolute path, or an empty text for a folder that is not known, which holds nothing.</param>
+    /// <returns>Whether it is, by the names alone.</returns>
+    public static bool IsInside(string path, string folder) =>
         folder.Length > 0 && path.StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, ProjectPath.Comparison);
 
     // Follows the links in the path. What is not there, or cannot be looked at, keeps its name.

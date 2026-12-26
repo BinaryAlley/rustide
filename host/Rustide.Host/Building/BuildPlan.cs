@@ -60,12 +60,31 @@ internal sealed class BuildPlan
     /// <exception cref="InvalidDataException">Thrown when the solution does not have the configuration or platform.</exception>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static BuildPlan Read(string solutionPath, string? requestedConfiguration, string? requestedPlatform, CancellationToken cancellationToken)
+    public static BuildPlan Read(string solutionPath, string? requestedConfiguration, string? requestedPlatform, CancellationToken cancellationToken) =>
+        Read(solutionPath, requestedConfiguration, requestedPlatform, coversAllProjects: false, cancellationToken);
+
+    /// <summary>
+    /// Reads the solution as <see cref="Read(string, string?, string?, CancellationToken)"/> does, for restoring packages. Projects that take no part in the
+    /// configuration are covered too: they are open like the others, and without their packages nothing is known about their code.
+    /// </summary>
+    /// <param name="solutionPath">The absolute path of the solution file.</param>
+    /// <param name="requestedConfiguration">The solution configuration, or <see langword="null"/> for the default.</param>
+    /// <param name="requestedPlatform">The solution platform, or <see langword="null"/> for the default.</param>
+    /// <param name="cancellationToken">Stops starting new evaluations.</param>
+    /// <returns>The plan. Projects that cannot be read are part of it.</returns>
+    /// <exception cref="InvalidProjectFileException">Thrown when the solution file cannot be read.</exception>
+    /// <exception cref="InvalidDataException">Thrown when the solution does not have the configuration or platform.</exception>
+    /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static BuildPlan ReadForRestoring(string solutionPath, string? requestedConfiguration, string? requestedPlatform, CancellationToken cancellationToken) =>
+        Read(solutionPath, requestedConfiguration, requestedPlatform, coversAllProjects: true, cancellationToken);
+
+    private static BuildPlan Read(string solutionPath, string? requestedConfiguration, string? requestedPlatform, bool coversAllProjects, CancellationToken cancellationToken)
     {
         SolutionFile solution = SolutionFile.Parse(solutionPath);
         (string configuration, string platform) = ChoosePair(solution, requestedConfiguration, requestedPlatform);
         Reader reader = new(SolutionPropertiesOf(solutionPath));
-        reader.AddSolution(solution, configuration, platform);
+        reader.AddSolution(solution, configuration, platform, coversAllProjects);
         reader.AddWhatIsNeeded(cancellationToken);
         return reader.ToPlan(solution, configuration, platform);
     }
@@ -139,7 +158,7 @@ internal sealed class BuildPlan
         private readonly Dictionary<string, int> _positions = new(ProjectPath.Comparer);
         private readonly Dictionary<string, PlannedProject> _leftOut = new(ProjectPath.Comparer);
 
-        public void AddSolution(SolutionFile solution, string configuration, string platform)
+        public void AddSolution(SolutionFile solution, string configuration, string platform, bool coversAllProjects)
         {
             foreach (ProjectInSolution project in solution.ProjectsInOrder.Where(project => project.ProjectType != SolutionProjectType.SolutionFolder))
             {
@@ -157,7 +176,7 @@ internal sealed class BuildPlan
                 else
                 {
                     PlannedProject planned = new(path, own.ConfigurationName, own.PlatformName);
-                    if (own.IncludeInBuild)
+                    if (own.IncludeInBuild || coversAllProjects)
                     {
                         Add(planned);
                     }
@@ -188,6 +207,7 @@ internal sealed class BuildPlan
                         IsReadable = evaluation.IsReadable,
                         TargetFramework = evaluation.TargetFramework,
                         IsTestProject = evaluation.IsTestProject,
+                        RestoreFolder = evaluation.RestoreFolder,
                     };
                     foreach (string path in evaluation.References)
                     {
@@ -247,7 +267,11 @@ internal sealed class BuildPlan
                 }
                 string[] references = [.. instances.SelectMany(each => each.GetItems("ProjectReference")).Select(item => Path.GetFullPath(item.GetMetadataValue("FullPath")))];
                 bool isTestProject = instances.Any(each => string.Equals(each.GetPropertyValue("IsTestProject").Trim(), "true", StringComparison.OrdinalIgnoreCase));
-                return new Evaluation(true, targetFramework.Length == 0 ? null : targetFramework, references, isTestProject);
+                string restoreFolder = instance.GetPropertyValue("MSBuildProjectExtensionsPath").Trim();
+                return new Evaluation(true, targetFramework.Length == 0 ? null : targetFramework, references, isTestProject)
+                {
+                    RestoreFolder = restoreFolder.Length == 0 ? null : Path.GetFullPath(restoreFolder, instance.Directory),
+                };
             }
             catch (Exception)
             {
@@ -310,6 +334,9 @@ internal sealed class BuildPlan
             string.Equals(first.Configuration, second.Configuration, StringComparison.OrdinalIgnoreCase)
             && string.Equals(first.Platform, second.Platform, StringComparison.OrdinalIgnoreCase);
 
-        private readonly record struct Evaluation(bool IsReadable, string? TargetFramework, string[] References, bool IsTestProject);
+        private readonly record struct Evaluation(bool IsReadable, string? TargetFramework, string[] References, bool IsTestProject)
+        {
+            public string? RestoreFolder { get; init; }
+        }
     }
 }
