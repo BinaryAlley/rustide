@@ -100,6 +100,7 @@ pub fn register_project_creation(app: &mut App, solution: &Entity<SolutionServic
     let creations = app.new(|_| ProjectCreations::new(solution, options.clone()));
     let listings = app.new(|_| KindListings::new(solution, options.clone()));
     let dialog = app.new(|context| NewProjectDialog::new(solution, (&creations, &listings), options.clone(), context));
+    ProjectCreations::finish_on_exit(&creations, app)?;
     register_remembered_choices(app)?;
     if let Some(folder) = options.choices_folder.clone() {
         ProjectCreations::keep_choices(&creations, folder, app)?;

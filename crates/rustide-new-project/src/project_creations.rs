@@ -1,8 +1,9 @@
 //! The [`ProjectCreations`] type.
 
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
-use gpui::{App, AsyncApp, Context, Entity, Task};
+use async_channel::Sender;
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task};
 use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_user_interface::{
     CommandDispatcher, ExitWork, FileAccess, RegistrationError, SolutionReplacement, SolutionService, StatusMessage, register_exit_work,
@@ -23,6 +24,9 @@ use crate::{
     wanted_creation::{SolutionPlace, WantedCreation},
 };
 
+/// How long Rustide waits for a creation when it exits (EXITING-011).
+const EXIT_PATIENCE: Duration = Duration::from_secs(10);
+
 /// Creates projects, one at a time, in a new solution or in the open one (NEWPROJ-089 to NEWPROJ-100).
 #[derive(Debug)]
 pub(crate) struct ProjectCreations {
@@ -38,6 +42,8 @@ pub(crate) struct ProjectCreations {
     keeper: Option<ChoicesKeeper>,
     /// With which framework and options a person's projects were created.
     chosen_options: RememberedOptions,
+    /// Those who wait until no project is being created. They go on when their senders are dropped.
+    idle_waiters: Vec<Sender<()>>,
 }
 
 impl ProjectCreations {
@@ -50,7 +56,19 @@ impl ProjectCreations {
             remembered: RememberedCreations::default(),
             keeper: None,
             chosen_options: RememberedOptions::default(),
+            idle_waiters: Vec::new(),
         }
+    }
+
+    /// Has Rustide cancel the creation that goes on when it exits, and wait until nothing is left of it (NEWPROJ-095).
+    ///
+    /// # Errors
+    ///
+    /// Returns that this was done before.
+    pub(crate) fn finish_on_exit(creations: &Entity<Self>, app: &mut App) -> Result<(), RegistrationError> {
+        let finishing = creations.clone();
+        let finish = Rc::new(move |exit_app: &mut App| finishing.update(exit_app, Self::finish_creating));
+        register_exit_work(app, ExitWork { name: "New projects", limit: EXIT_PATIENCE, finish })
     }
 
     /// Begins to read what `creations` remember from the file in `folder`, and from then on keeps it there (NEWPROJ-113).
@@ -190,6 +208,27 @@ impl ProjectCreations {
         }
     }
 
+    /// Cancels the creation that goes on, unless it is too late, and returns what is ready once none goes on.
+    fn finish_creating(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        if let Err(reason) = self.cancel() {
+            tracing::debug!(reason, "no creation of a project is cancelled before Rustide ends");
+        }
+        let (waiter, idle) = async_channel::bounded::<()>(1);
+        self.idle_waiters.push(waiter);
+        self.release_waiters();
+        context.background_spawn(async move {
+            let _closed = idle.recv().await;
+            Ok(())
+        })
+    }
+
+    /// Lets those go on that wait until no project is being created, if so.
+    fn release_waiters(&mut self) {
+        if self.log.running().is_none() {
+            self.idle_waiters.clear();
+        }
+    }
+
     /// Lets `run`, the creation with the number `number`, go on in the background to its end.
     fn start(mut run: CreationRun, number: u64, app: &mut App) {
         app.spawn(async move |task_app: &mut AsyncApp| {
@@ -206,6 +245,7 @@ impl ProjectCreations {
                         }
                     }
                     this.log.finish(end);
+                    this.release_waiters();
                     if let SolutionStep::Extend(work) = &run.solution
                         && let Some(refusal) = work.restore_refusal.clone()
                     {
