@@ -271,6 +271,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     and the end of the texts nothing differs beyond, so no equal lines stay there. Equal texts are one row.
   - The hidden lines are the same ones for both texts, and so are those that were opened. The row that stands for them
     has no line number and no sign, and is no difference for the marks of the scroll bar.
+  - When breakpoints stand in the hidden lines, the margin beside that row shows their icon, once for each kind. It only
+    tells that there are some: the row is clicked to show the lines.
   - The caret can stand in that row. Enter there shows the lines and changes nothing. Typing there shows them and types
     at the caret.
   - F8, Go To, an undone step and whatever else puts the caret in a hidden line shows the lines around it. Moving the
