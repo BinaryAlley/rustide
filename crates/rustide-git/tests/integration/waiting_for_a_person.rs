@@ -56,7 +56,7 @@ fn stage_all_when_nothing_was_read_yet_should_read_first_only_for_a_person() {
     assert!(is_enabled, "what is not known keeps no person from it");
     assert!(!matches!(by_the_agent, CommandOutcome::Started { .. } | CommandOutcome::Completed), "{by_the_agent:?}");
     assert!(matches!(&by_the_person, CommandOutcome::Failed { message } if message.contains("again first")), "{by_the_person:?}");
-    assert_eq!(after_the_person, (Some(json!("ready")), Some(json!(false))));
+    assert_eq!(after_the_person, (Some(json!("ready")), None), "the field is there only while Rustide waits");
     assert!(!bar_text.contains("Refresh to go on"), "{bar_text}");
     assert!(matches!(again, CommandOutcome::Started { .. }), "{again:?}");
     assert_eq!(repository.git(["diff", "--cached", "--name-only"]).expect("git works"), "b.txt");

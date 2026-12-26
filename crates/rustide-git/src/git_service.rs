@@ -1540,7 +1540,7 @@ impl GitService {
         let repository = StateRegistry::register(
             app,
             "git.repository",
-            "The Git repository of the open solution: whether it can be used, its branch, the commits that only one side has, the merge or the like in progress and the numbers of changed files. runningOperation is what Rustide is doing with it right now. operations tells how the last 20 operations went: each has the number that its command returned, and its result is running, succeeded, failed or cancelled. message is what the message bar says. waitsForPerson says that the repository was not read again, because an AI agent changed files and Git would run a program that lies among them, so the state is old until a person refreshes.",
+            "The Git repository of the open solution: whether it can be used, its branch, the commits that only one side has, the merge or the like in progress and the numbers of changed files. runningOperation is what Rustide is doing with it right now. operations tells how the last 20 operations went: each has the number that its command returned, and its result is running, succeeded, failed or cancelled. message is what the message bar says. waitsForPerson is there, and true, only while the repository was not read again, because an AI agent changed files and Git would run a program that lies among them, so the state is old until a person refreshes.",
             reader,
         );
         let listed = service.downgrade();
@@ -2105,7 +2105,9 @@ impl GitService {
             fields.insert("runningOperation".to_owned(), self.operations.running_to_json());
             fields.insert("operations".to_owned(), self.operations.records_to_json());
             fields.insert("message".to_owned(), self.bar_message.as_ref().map_or(Value::Null, BarMessage::to_json));
-            fields.insert("waitsForPerson".to_owned(), Value::from(self.waits_for_person));
+            if self.waits_for_person {
+                fields.insert("waitsForPerson".to_owned(), Value::from(true));
+            }
         }
         state
     }
