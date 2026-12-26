@@ -222,7 +222,7 @@ impl DocumentWell {
         let is_preview = opened_as == OpenedAs::Preview && SettingsRegistry::get(context, &OPEN_NEW_FILES_AS_PREVIEW) && !entry.shows_unsaved_text(context);
         let replaced = if is_preview { self.take_preview(context) } else { None };
         let index = if is_preview { self.documents.len() } else { self.index_of_new_tab(context) };
-        self.documents.insert(index, OpenDocument { color, is_preview, ..Self::follow(entry, context) });
+        self.documents.insert(index, OpenDocument { is_preview, color, ..Self::follow(entry, context) });
         self.make_active(path, focus, context);
         if let Some(closed) = replaced {
             self.forget(&[closed], context);

@@ -500,7 +500,7 @@ fn preview_selected_items_when_switched_on_should_show_each_selected_file() {
             shown_window.run_until_parked();
             shown_window.update(|_, app| {
                 let well = documents.read(app);
-                let name = |entry: &&DocumentEntry| entry.path().file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                let name = |entry: &&DocumentEntry| entry.path().file_name().map_or_default(|name| name.to_string_lossy().into_owned());
                 well.documents().iter().map(|entry| (name(entry), well.is_preview(entry.path()))).collect::<Vec<_>>()
             })
         };

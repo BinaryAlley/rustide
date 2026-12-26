@@ -163,7 +163,6 @@ impl fmt::Debug for DocumentEntry {
 impl DocumentEntry {
     /// Creates the entry of the document shown by `view`.
     pub fn new<V: DocumentView>(view: &Entity<V>, app: &App) -> Self {
-        let dirty_view = view.clone();
         let save_view = view.clone();
         let written_view = view.clone();
         let renewed_view = view.clone();
@@ -183,7 +182,7 @@ impl DocumentEntry {
             guarded_title: reader(view, V::guarded_title),
             tooltip: reader(view, V::tooltip),
             icon_name: reader(view, V::icon_name),
-            is_dirty: Rc::new(move |reader_app| dirty_view.read(reader_app).is_dirty()),
+            is_dirty: reader(view, V::is_dirty),
             shows_unsaved_text: reader(view, V::shows_unsaved_text),
             loss_on_closing: reader_in_app(view, V::loss_on_closing),
             state: reader_in_app(view, V::state),

@@ -1045,11 +1045,6 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         OPEN => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::File, app)),
         EDIT_PROJECT_FILE => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::Project, app)),
         SET_AS_STARTUP_PROJECT => Rc::new(move |arguments, app| set_as_startup_project(&explorer, arguments, app)),
-        SELECT_NODE => Rc::new(move |arguments, app| {
-            explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context))?;
-            preview_selected_file(&explorer, app);
-            Ok(())
-        }),
         EXPAND_NODE => Rc::new(move |arguments, app| {
             explorer.update(app, |this, context| this.set_node_expanded(arguments.get("node").unwrap_or_default(), true, context))
         }),
@@ -1079,13 +1074,6 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
             SettingsRegistry::set(app, &SEARCHES_EXTERNAL_ITEMS, !is_on);
             Ok(())
         }),
-        PREVIEW_SELECTED_ITEMS => Rc::new(move |_, app| {
-            let is_on = SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES);
-            SettingsRegistry::set(app, &PREVIEWS_SELECTED_FILES, !is_on);
-            explorer.update(app, |_, context| context.notify());
-            preview_selected_file(&explorer, app);
-            Ok(())
-        }),
         BACK => Rc::new(move |_, app| explorer.update(app, |this, context| this.go_in_search_history(SearchHistoryDirection::Back, context))),
         FORWARD => Rc::new(move |_, app| explorer.update(app, |this, context| this.go_in_search_history(SearchHistoryDirection::Forward, context))),
         HOME => Rc::new(move |_, app| {
@@ -1098,6 +1086,26 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         CANCEL_NEW_ITEM => Rc::new(move |_, app| cancel_new_item(&explorer, app)),
         STOP_FILE_OPERATION => Rc::new(move |arguments, app| explorer.read(app).stop_file_operation(arguments.get("number"))),
         PENDING_CHANGES_FILTER => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::toggle_pending_changes_filter)),
+        _ => return handler_for_selection(id, explorer),
+    };
+    Some(handler)
+}
+
+/// Returns the handler of the command `id` when it is one that selects a node or shows what is selected, acting on `explorer`, or that of another command.
+fn handler_for_selection(id: CommandId, explorer: Entity<SolutionExplorer>) -> Option<CommandHandler> {
+    let handler: CommandHandler = match id {
+        SELECT_NODE => Rc::new(move |arguments, app| {
+            explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context))?;
+            preview_selected_file(&explorer, app);
+            Ok(())
+        }),
+        PREVIEW_SELECTED_ITEMS => Rc::new(move |_, app| {
+            let is_on = SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES);
+            SettingsRegistry::set(app, &PREVIEWS_SELECTED_FILES, !is_on);
+            explorer.update(app, |_, context| context.notify());
+            preview_selected_file(&explorer, app);
+            Ok(())
+        }),
         _ => return handler_for_references(id, explorer),
     };
     Some(handler)

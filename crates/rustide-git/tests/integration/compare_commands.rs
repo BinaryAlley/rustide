@@ -79,9 +79,9 @@ fn double_click_when_the_file_is_modified_should_compare_it() {
 /// Returns the open documents as `shell.documents` lists them: whether each is a comparison, and whether it is the preview.
 fn previews(changes: &ChangesWindow) -> Vec<(bool, bool)> {
     let state = changes.git.shell.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
-    let documents = state["documents"].as_array().cloned().unwrap_or_default();
-    let is_comparison = |document: &Value| document["path"].as_str().is_some_and(|path| path.starts_with("comparison:"));
-    documents.iter().map(|document| (is_comparison(document), document["isPreview"] == json!(true))).collect()
+    let documents = state.get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
+    let is_comparison = |document: &Value| document.get("path").and_then(Value::as_str).is_some_and(|path| path.starts_with("comparison:"));
+    documents.iter().map(|document| (is_comparison(document), document.get("isPreview") == Some(&json!(true)))).collect()
 }
 
 /// Covers GITCHANGES-054, COMPARE-013 and DOCWELL-052: what a double click opens is a preview, a comparison or a file, and the next one takes its place.

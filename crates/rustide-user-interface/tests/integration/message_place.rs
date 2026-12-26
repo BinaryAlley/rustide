@@ -229,7 +229,7 @@ fn go_to_place_when_the_focus_stays_should_open_a_preview_as_the_settings_say() 
             choose(&shell.context, name, json!(false));
         }
         let path = env::temp_dir().join("shown.txt");
-        let go_to = |focus| shell.context.update(|app| go_to_place(&shell.documents, &path, None, focus, app));
+        let go_to = |wanted| shell.context.update(|app| go_to_place(&shell.documents, &path, None, wanted, app));
         let is_preview = || shell.context.read(|app| shell.documents.read(app).is_preview(&path));
 
         // Act

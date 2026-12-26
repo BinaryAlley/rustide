@@ -1910,8 +1910,11 @@ fn preview(context: &TestAppContext, name: &str) -> CommandOutcome {
 /// Returns the names of the open documents in tab order, each with whether it is the preview.
 fn previews(context: &TestAppContext) -> Vec<(String, bool)> {
     let state = state(context);
-    let documents = state["documents"].as_array().cloned().unwrap_or_default();
-    documents.iter().map(|document| (document["title"].as_str().unwrap_or_default().to_owned(), document["isPreview"] == json!(true))).collect()
+    let documents = state.get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
+    documents
+        .iter()
+        .map(|document| (document.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(), document.get("isPreview") == Some(&json!(true))))
+        .collect()
 }
 
 /// Returns `expected` as [`previews`] returns it.
@@ -2116,7 +2119,7 @@ fn render_when_a_preview_is_open_should_show_it_alone_at_the_right_end() {
         let list = bounds_of(&mut window, "document-tab-list".to_owned()).expect("the tab list button is drawn");
         assert!(shown.right() <= list.left() && list.left() - shown.right() < shown.size.width / 2.0, "{case}: {shown:?} before {list:?}");
         let state = window_state(&mut window);
-        let last_row = state["rows"].as_array().and_then(|rows| rows.last()).map(paths_in).unwrap_or_default();
+        let last_row = state.get("rows").and_then(Value::as_array).and_then(|rows| rows.last()).map_or_default(paths_in);
         assert_eq!(last_row.last(), Some(&file("look.txt")), "{case}");
         assert!(!paths_in(&state["hidden"]).contains(&file("look.txt")), "{case}");
         for other in last_row.iter().rev().skip(1).filter_map(|path| path.file_name()?.to_str()) {
