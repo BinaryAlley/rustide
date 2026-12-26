@@ -18,7 +18,7 @@ use crate::{RequestId, Utf16Offset};
 ///   is answered as cancelled.
 /// - A position in no body gives a completed list without entries.
 /// - It fails when the position is behind the end of the document, when the caret is behind the end of the input or between the two halves of a character, and
-///   when the input has more than 65,536 characters. The message repeats nothing of the input.
+///   when the input has more than 65,536 characters or is nested deeper than 500 levels. The message repeats nothing of the input.
 ///
 /// Neither the document nor what is answered about it later changes through an input.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

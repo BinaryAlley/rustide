@@ -218,6 +218,7 @@ being completed, "the place" is where the program is paused.
   | `position` is behind the end of the document | `failed` |
   | `caret` is behind the end of the input, or between the two halves of a character | `failed` |
   | The input has more than 65,536 characters, counted as in IMMEDIATE-022 | `failed` |
+  | The input is nested deeper than 500 levels, such as with 501 open brackets | `failed` |
   | The place is in no body of a method, an accessor, a lambda or an initializer, such as an empty line between members | `completed`, without entries |
   | The caret is in a string or a comment of the input, or behind a number | `completed`, without entries |
 

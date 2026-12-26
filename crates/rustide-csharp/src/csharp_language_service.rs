@@ -11,8 +11,8 @@ use std::{
 
 use rustide_host_protocol::{
     ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
-    CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest, DescribeSymbolOutcome,
-    DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DiagnosticsOutcome, DiagnosticsRequest, DocumentChange, EntryAccessibility,
+    CompletionEntry, CompletionEntryKind, CompletionInput, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest,
+    DescribeSymbolOutcome, DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DiagnosticsOutcome, DiagnosticsRequest, DocumentChange, EntryAccessibility,
     FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
     InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
     InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
@@ -140,27 +140,18 @@ impl LanguageDocument for CSharpLanguageDocument {
     }
 
     fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {
-        let path = self.path.to_string_lossy().into_owned();
-        let version = snapshot.version().get();
-        let position = utf16_offset(snapshot, caret);
-        let trigger = match trigger {
-            CompletionTrigger::Invoked => rustide_host_protocol::CompletionTrigger::Invoked,
-            CompletionTrigger::Typed(character) => rustide_host_protocol::CompletionTrigger::Typed { character },
-        };
-        let pending =
-            self.host.request(|request_id| MessageToHost::CompletionRequest(CompletionRequest { request_id, path, version, position, trigger, input: None }));
-        let snapshot = snapshot.clone();
-        answer(pending, move |answered| {
-            let MessageFromHost::CompletionResponse(response) = answered else { return None };
-            Some(match response.outcome {
-                CompletionOutcome::Completed { entries, .. } if entries.is_empty() => Ok(None),
-                CompletionOutcome::Completed { start, end, entries, is_suggestion_mode_required } => {
-                    list_of(&snapshot, start, end, entries, is_suggestion_mode_required).map(Some)
-                }
-                CompletionOutcome::Cancelled => Err(LanguageServiceError::Outdated),
-                CompletionOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
-            })
-        })
+        self.request_list(snapshot, caret, None, trigger)
+    }
+
+    fn complete_input(
+        &mut self,
+        snapshot: &TextSnapshot,
+        place: ByteOffset,
+        input: &TextSnapshot,
+        caret: ByteOffset,
+        trigger: CompletionTrigger,
+    ) -> PendingCompletion {
+        self.request_list(snapshot, place, Some((input, caret)), trigger)
     }
 
     fn count_references(&mut self, snapshot: &TextSnapshot, name: ByteOffset, limit: u32) -> PendingReferenceCount {
@@ -595,6 +586,39 @@ fn commit_of(snapshot: &TextSnapshot, edits: &[DocumentChange], caret: Option<Ut
 }
 
 impl CSharpLanguageDocument {
+    /// Asks the host for the completion list at `position` in `snapshot`, or for that of `input`, a text with its caret, as if it stood there. The list belongs
+    /// to the text that is completed.
+    fn request_list(
+        &self,
+        snapshot: &TextSnapshot,
+        position: ByteOffset,
+        input: Option<(&TextSnapshot, ByteOffset)>,
+        trigger: CompletionTrigger,
+    ) -> PendingCompletion {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let position = utf16_offset(snapshot, position);
+        let trigger = match trigger {
+            CompletionTrigger::Invoked => rustide_host_protocol::CompletionTrigger::Invoked,
+            CompletionTrigger::Typed(character) => rustide_host_protocol::CompletionTrigger::Typed { character },
+        };
+        let completed = input.map_or(snapshot, |(text, _)| text).clone();
+        let input = input.map(|(text, caret)| CompletionInput { text: text.to_text(), caret: utf16_offset(text, caret) });
+        let pending =
+            self.host.request(|request_id| MessageToHost::CompletionRequest(CompletionRequest { request_id, path, version, position, trigger, input }));
+        answer(pending, move |answered| {
+            let MessageFromHost::CompletionResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                CompletionOutcome::Completed { entries, .. } if entries.is_empty() => Ok(None),
+                CompletionOutcome::Completed { start, end, entries, is_suggestion_mode_required } => {
+                    list_of(&completed, start, end, entries, is_suggestion_mode_required).map(Some)
+                }
+                CompletionOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                CompletionOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
     /// Returns `change`, which made `snapshot` from the previous text, in the host's UTF-16 terms; `None` when it does not
     /// fit the texts.
     fn document_change(&self, snapshot: &TextSnapshot, change: TextChange) -> Option<DocumentChange> {
