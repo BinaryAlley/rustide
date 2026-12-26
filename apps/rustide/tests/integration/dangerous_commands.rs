@@ -796,6 +796,7 @@ const HARMLESS: &[&str] = &[
     "window.float",
     "window.float-document",
     "window.go-to-active-document",
+    "window.keep-tab-open",
     "window.manage-window-layouts",
     "window.move-comparison-divider",
     "window.move-split",
