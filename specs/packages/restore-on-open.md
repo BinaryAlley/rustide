@@ -114,6 +114,9 @@ both of 2026-12-19.
     its packages came after they had loaded the solution, they load it once more, also when the project is read only after the
     restore. Rustide waits a quarter of a second then for others that are read, so that projects added together cost one load.
     If the packages were there already, nothing is loaded again.
+- **RESTORE-055** — **A remembered restore can be seen.** While a restore is remembered (RESTORE-045), `packages.restore` has
+  `isAnotherRemembered` as `true`, for a person and an agent alike; who asked for it and for which project is not said
+  (decision, 2026-12-26). What only an agent has asked for runs with that agent's permissions as they are when its turn comes.
 
 ### Settings
 
