@@ -14,14 +14,14 @@ use serde_json::{Value, json};
 use crate::file_command_shell::FileCommandShell;
 
 /// The command that opens one.
-const OPEN_RECENT: &str = "file.open-recent-solution";
+pub(crate) const OPEN_RECENT: &str = "file.open-recent-solution";
 
 /// A shell that keeps its list in a folder of the test, beside folders with solutions.
-struct RecentShell {
+pub(crate) struct RecentShell {
     /// The shell.
-    shell: FileCommandShell,
+    pub(crate) shell: FileCommandShell,
     /// Where the list and the solutions are.
-    folder: tempfile::TempDir,
+    pub(crate) folder: tempfile::TempDir,
 }
 
 impl RecentShell {
@@ -30,7 +30,7 @@ impl RecentShell {
     /// # Errors
     ///
     /// Returns why that was not possible.
-    fn new(stored: &[&str]) -> Result<Self, String> {
+    pub(crate) fn new(stored: &[&str]) -> Result<Self, String> {
         let shell = FileCommandShell::new()?;
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         let this = Self { shell, folder };
@@ -47,7 +47,7 @@ impl RecentShell {
     }
 
     /// Returns the path of the solution in the folder `name`.
-    fn path(&self, name: &str) -> PathBuf {
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.folder.path().join(name).join("Sample.slnx")
     }
 
@@ -56,40 +56,40 @@ impl RecentShell {
     /// # Errors
     ///
     /// Returns why that was not possible.
-    fn add(&self, name: &str) -> Result<(), String> {
+    pub(crate) fn add(&self, name: &str) -> Result<(), String> {
         fs::create_dir_all(self.folder.path().join(name)).map_err(|error| error.to_string())?;
         fs::write(self.path(name), "<Solution />").map_err(|error| error.to_string())?;
         self.file().change(&RecentSolutionChange::Opened(self.path(name))).map(drop).map_err(|error| error.to_string())
     }
 
     /// Begins to keep the list, as the application does at its start.
-    fn start(&self) {
+    pub(crate) fn start(&self) {
         self.shell.context.update(|app| RecentSolutions::start(app, Some(self.folder.path().to_path_buf())));
         self.shell.context.run_until_parked();
     }
 
     /// Opens the solution in the folder `name`, which exists then, with File > Open.
-    fn open(&self, name: &str) -> Result<(), String> {
+    pub(crate) fn open(&self, name: &str) -> Result<(), String> {
         fs::create_dir_all(self.folder.path().join(name)).map_err(|error| error.to_string())?;
         self.shell.open_solution_in(&self.folder.path().join(name))
     }
 
     /// Returns the folders of the solutions in the state, the one opened last first.
-    fn listed(&self) -> Vec<String> {
+    pub(crate) fn listed(&self) -> Vec<String> {
         let state = self.shell.state("shell.recentSolutions");
         let paths = state.as_array().into_iter().flatten().filter_map(|row| row.get("path")?.as_str().map(PathBuf::from));
         paths.filter_map(|path| Some(path.parent()?.file_name()?.to_string_lossy().into_owned())).collect()
     }
 
     /// Returns the rows of the submenu.
-    fn rows(&self) -> Vec<Value> {
+    pub(crate) fn rows(&self) -> Vec<Value> {
         let menu = self.shell.file_menu();
         let submenu = menu.as_array().into_iter().flatten().find(|row| row.get("label") == Some(&json!("Recent Projects and Solutions")));
         submenu.and_then(|row| row.get("rows")?.as_array().cloned()).unwrap_or_default()
     }
 
     /// Returns the path of the open solution.
-    fn open_solution(&self) -> Option<PathBuf> {
+    pub(crate) fn open_solution(&self) -> Option<PathBuf> {
         self.shell.context.read(|app| self.shell.solution.read(app).session().map(|session| session.solution().path().to_path_buf()))
     }
 

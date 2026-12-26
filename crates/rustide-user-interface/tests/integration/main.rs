@@ -116,6 +116,7 @@ mod queued_work;
 mod quiet_moments;
 mod reading_turns;
 mod recent_solutions;
+mod recent_solutions_for_agents;
 mod recovery_dialog;
 mod recovery_page;
 mod refused_answers;
