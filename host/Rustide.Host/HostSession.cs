@@ -157,6 +157,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case DiscoverTestsRequest or RunTestsRequest:
                 _diagnostics.WriteLine($"Ignored a {message.GetType().Name}: only a host started with the argument `test` finds and runs tests.");
                 break;
+            case ListProjectKindsRequest or CreateProjectRequest:
+                _diagnostics.WriteLine($"Ignored a {message.GetType().Name}: only a host started with the argument `projects` lists kinds of projects and creates projects.");
+                break;
         }
     }
 

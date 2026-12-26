@@ -176,6 +176,7 @@ internal static class MessageCodec
                     throw new InvalidMessageException("the field `testIdentifiers` holds a null");
                 }
             }
+            ProjectRequestCheck.Check(message);
             return message ?? throw new InvalidMessageException("the field `body` is null");
         }
         catch (JsonException exception)
