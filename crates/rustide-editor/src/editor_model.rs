@@ -302,6 +302,15 @@ impl EditorModel {
         characters.saturating_add(self.selections.primary_virtual_space().head)
     }
 
+    /// Returns where the caret stands that is put at `offset`: before the character that this is in, of which a CRLF line break is one, so that it never stands
+    /// past the end of its line (EDITOR-116, OVERWRITE-010).
+    pub fn caret_place_at(&self, offset: ByteOffset) -> ByteOffset {
+        let snapshot = self.snapshot();
+        let place = snapshot.floor_to_character(offset);
+        let is_inside_line_break = snapshot.character_before(place) == Some('\r') && snapshot.character_after(place) == Some('\n');
+        if is_inside_line_break { previous_boundary(&snapshot, ByteOffset::new(place.get().saturating_add(1))) } else { place }
+    }
+
     /// Selects `selection` as the only caret, kept inside the text and on character boundaries. A caret placed on a
     /// line that is empty, or holds white space shorter than the indentation the line needs, stands at that
     /// indentation, past the line's end, without changing the text (EDITOR-130).

@@ -1858,15 +1858,15 @@ fn apply_caret(model: &mut EditorModel, action: CaretAction, arguments: &Command
             true
         }
         CaretAction::SetSelection => {
-            model.set_selection(selection_argument(arguments)?);
+            model.set_selection(selection_argument(model, arguments)?);
             true
         }
         CaretAction::AddSelection => {
-            model.add_selection(selection_argument(arguments)?);
+            model.add_selection(selection_argument(model, arguments)?);
             true
         }
         CaretAction::SetPrimarySelection => {
-            model.set_primary_selection(selection_argument(arguments)?);
+            model.set_primary_selection(selection_argument(model, arguments)?);
             true
         }
         CaretAction::ColumnRectangle => {
@@ -1903,11 +1903,11 @@ const fn refusal_of(action: CaretAction) -> &'static str {
     }
 }
 
-/// Returns the selection given as the arguments `anchor` and `head`, the head being the anchor when left out.
-fn selection_argument(arguments: &CommandArguments) -> Result<Selection, String> {
+/// Returns the selection given as the arguments `anchor` and `head`, the head being the anchor when left out, both where a caret of `model` can stand.
+fn selection_argument(model: &EditorModel, arguments: &CommandArguments) -> Result<Selection, String> {
     let anchor = offset_argument(arguments, "anchor")?;
     let head = arguments.get("head").map_or(Ok(anchor), |_| offset_argument(arguments, "head"))?;
-    Ok(Selection::new(anchor, head))
+    Ok(Selection::new(model.caret_place_at(anchor), model.caret_place_at(head)))
 }
 
 /// Selects the column rectangle the arguments give, as lines and visual columns from 1 (EDITOR-104).

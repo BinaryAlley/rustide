@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     editor_fixture::EditorFixture,
     sticky_scroll::{code, put_caret_on, scroll_down, shell_with_code, sticky_numbers},
+    text_editor::selections,
     text_surface_shell::{SurfaceShell, line_range, place_of},
 };
 
@@ -112,6 +113,32 @@ fn move_selection_when_the_offset_is_inside_a_line_break_should_drop_before_the_
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(fixture.text(), "twoone \r\nthree\r\n");
+}
+
+/// Covers EDITOR-116 and OVERWRITE-010: the caret never stands past the end of its line, and a CRLF line break is one character, so an offset inside it is the
+/// place before it, for the caret and for both ends of a selection.
+#[test]
+fn set_selection_when_an_offset_is_inside_a_line_break_should_stand_before_the_line_break() {
+    let cases = [
+        ("editor.set-selection", "8", "8", vec![(7, 7)]),
+        ("editor.set-selection", "8", "12", vec![(7, 12)]),
+        ("editor.set-selection", "2", "8", vec![(2, 7)]),
+        ("editor.set-selection", "7", "9", vec![(7, 9)]),
+        ("editor.set-primary-selection", "8", "8", vec![(7, 7)]),
+        ("edit.insert-caret", "8", "8", vec![(0, 0), (7, 7)]),
+    ];
+    for (command, anchor, head, expected) in cases {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        fixture.open("Text.txt", "one two\r\nthree\r\n").expect("the file opens");
+
+        // Act
+        let outcome = fixture.run(command, &[("anchor", anchor), ("head", head)]);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "{command} from {anchor} to {head}");
+        assert_eq!(selections(&fixture), expected, "{command} from {anchor} to {head}");
+    }
 }
 
 /// Covers TEXTDRAG-023: of several selections, a move takes out those with text, puts them down as one, and one step of undo brings all back.

@@ -517,7 +517,7 @@ fn toggle_all_outlining_when_the_view_is_scrolled_should_keep_its_top_line() {
 }
 
 /// Returns the selections of the state as (anchor, head).
-fn selections(fixture: &EditorFixture) -> Vec<(u64, u64)> {
+pub(crate) fn selections(fixture: &EditorFixture) -> Vec<(u64, u64)> {
     let state = fixture.state();
     let all = state.get("selections").and_then(Value::as_array).cloned().unwrap_or_default();
     all.iter()
