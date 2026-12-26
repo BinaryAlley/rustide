@@ -69,7 +69,7 @@ fn adding_commands_when_a_person_adds_outside_should_not_name_the_place_nor_the_
         }
         assert!(operations.to_string().contains(SECRET), "{case}: a person reads the target: {operations}");
         let failures = if is_taken { json!([{ "item": "an item outside the folders AI agents may use", "reason": NOT_ADDED }]) } else { json!([]) };
-        let field = |name: &str| told.pointer(&format!("/operations/0/{name}")).cloned().unwrap_or_default();
+        let field = |wanted: &str| told.pointer(&format!("/operations/0/{wanted}")).cloned().unwrap_or_default();
         assert_eq!(field("target"), json!("a folder outside the folders AI agents may use"), "{case}: {told}");
         assert_eq!((field("result"), field("failures")), (json!(result), failures), "{case}: {told}");
         assert!(
