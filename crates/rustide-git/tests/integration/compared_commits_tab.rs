@@ -16,6 +16,7 @@ use crate::{
     compared_commits::repository_with_parted_branches,
     git_shell::{GitShell, field},
     git_window::GitWindow,
+    repository_window::{RepositoryWindow, example_repository},
 };
 
 /// Returns the state `name` of `shell`.
@@ -375,6 +376,7 @@ fn tab_when_it_compares_commits_should_draw_no_choice() {
 
 /// Compares `main` with `feature` while the solution is in `folder`, so that agents may use only the files there. Beside those of
 /// [`repository_with_parted_branches`], `folder/open.txt` and `other/closed.txt` differ.
+#[expect(clippy::expect_used, reason = "the repository and the shell must be possible to create, or the test that asks for them fails")]
 fn compare_with_the_solution_in_a_folder() -> (TestRepository, GitShell) {
     let repository = repository_with_parted_branches();
     repository.git(["checkout", "--quiet", "feature"]).expect("git works");
@@ -428,4 +430,28 @@ fn toggle_compared_folder_when_run_should_collapse_only_a_folder_that_is_there_a
     assert_eq!(known, [CommandOutcome::Completed, CommandOutcome::Completed]);
     assert!(matches!(unknown, CommandOutcome::Failed { .. }), "{unknown:?}");
     assert!(matches!(&closed, CommandOutcome::Failed { message } if message.contains(OUTSIDE_REFUSAL)), "{closed:?}");
+}
+
+/// Covers COMPARE-073 and GITHISTORY-060: a click on the history's row Compare Commits... compares both selected commits.
+#[test]
+fn compare_commits_row_when_two_commits_are_selected_should_compare_both() {
+    // Arrange
+    let repository = example_repository();
+    let [newer, older] = ["HEAD", "HEAD~1"].map(|name| repository.git(["rev-parse", name]).map_or_default(|id| id.trim().to_owned()));
+    let mut window = RepositoryWindow::open(repository).expect("the window opens");
+    drop(window.settle());
+    for id in [&newer, &older] {
+        drop(window.run("git.toggle-commit-selection", &[("commit", id)]));
+    }
+    window.right_click("git-history-row-2");
+    let is_compare = |row: &Value| row.get("command").and_then(Value::as_str) == Some("git.compare-commits");
+    let index = window.context_menu().iter().position(is_compare).expect("the menu has the row");
+
+    // Act
+    let is_drawn = window.click(format!("menu-0-row-{index}").leak());
+
+    // Assert
+    let files = finish(&window.git.shell);
+    assert!(is_drawn, "the row is drawn");
+    assert_eq!((&files["base"]["commit"], &files["compare"]["commit"]), (&json!(older), &json!(newer)));
 }
