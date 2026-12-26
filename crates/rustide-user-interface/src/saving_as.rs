@@ -13,7 +13,7 @@ use rustide_platform::{PathDestination, is_same_path, plain_path, plain_path_on_
 use crate::{
     AgentPermissions, BreakpointService, CommandDispatcher, DELETE_FILES, DocumentEdits, DocumentEntry, DocumentError, DocumentSaveAs, DocumentWell,
     FileAccess, MaybeStartingCommandHandler, PathDialog, SaveTarget, SolutionService, StatusMessage,
-    document_commands::{SAVE_RESULT_NOTE, SAVED_MESSAGE, save_failure_message},
+    document_commands::{NOT_SAVED, SAVE_RESULT_NOTE, SAVED_MESSAGE, save_failure_message},
     document_editors::main_document_well,
     options_window::OptionsWindow,
     permission_refusal,
@@ -84,20 +84,21 @@ fn save_as(document: DocumentEntry, arguments: &CommandArguments, app: &mut App)
         None => choose_file(&document, app)?,
     };
     app.spawn(async move |task_app| {
+        let mut named = Vec::new();
         let saved = match choosing.await {
             Ok(Some(path)) => {
+                named.push(path.clone());
                 let target = SaveTarget { path, may_replace };
                 task_app.update(|save_app| CommandDispatcher::run_for(save_app, origin, |origin_app| save_to_file(document, target, origin_app))).await
             }
             Ok(None) => return,
             Err(message) => Err(SaveProblem::Failed(message)),
         };
-        let message = match saved {
-            Ok(()) => SAVED_MESSAGE.to_owned(),
-            Err(SaveProblem::Failed(message)) => message,
-            Err(SaveProblem::Cancelled(_)) => return,
-        };
-        task_app.update(|status_app| StatusMessage::set(status_app, message));
+        task_app.update(|status_app| match saved {
+            Ok(()) => StatusMessage::set(status_app, SAVED_MESSAGE),
+            Err(SaveProblem::Failed(message)) => StatusMessage::set_naming_files(status_app, message, named, NOT_SAVED),
+            Err(SaveProblem::Cancelled(_)) => {}
+        });
     })
     .detach();
     Ok(())

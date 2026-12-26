@@ -651,3 +651,42 @@ fn save_when_it_fails_for_a_person_outside_the_folders_of_an_agent_should_not_na
         assert_eq!(told.contains("The file could not be saved."), is_outside, "{case}: {told}");
     }
 }
+
+/// Covers FILECMD-053 with FILECMD-030 and QUESTION-023: a person saves two documents with Save All, or on the way to closing the solution or its document, and
+/// one of them fails. An agent reads which one when it may use that file, whatever other files were saved, and else a text that names none.
+#[test]
+fn save_all_or_closing_when_one_file_fails_for_a_person_should_name_it_only_to_an_agent_that_may_use_it() {
+    for (is_closing, does_outside_fail) in [(false, true), (false, false), (true, true), (true, false)] {
+        // Arrange
+        let (shell, folder, inside) = shell_with_a_document().expect("the shell can be set up");
+        let other_folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let outside = other_folder.path().join("Zanzibar.txt");
+        fs::write(&outside, "old").expect("the folder is writable");
+        shell.run("file.open-file", &[("path", &outside.to_string_lossy())]);
+        shell.change(&outside);
+        shell.context.update(|app| {
+            switch_mcp(app, true);
+            AgentFolders::give(app, AGENT, vec![FolderPlace::new(folder.path()).follow()]);
+        });
+        let failing = if does_outside_fail { &outside } else { &inside };
+        shell.fail_saving(failing, "Quagga holds it");
+
+        // Act
+        if is_closing {
+            shell.run("window.close-document", &[("path", &failing.to_string_lossy())]);
+            answer_question(&shell, "save");
+        } else {
+            shell.run(SAVE_ALL, &[]);
+        }
+        shell.settle();
+
+        // Assert
+        let case = format!("closing: {is_closing}, outside fails: {does_outside_fail}");
+        let read = |app: &mut App| StateRegistry::read(app, "shell.status-bar").unwrap_or_default().to_string();
+        let told = shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(AGENT)), read));
+        assert!(shell.status().contains("Quagga"), "{case}: the person reads why: {}", shell.status());
+        assert_eq!(told.contains("Quagga"), !does_outside_fail, "{case}: {told}");
+        assert_eq!(told.contains("The file could not be saved."), does_outside_fail, "{case}: {told}");
+        assert!(!told.contains("Zanzibar"), "{case}: {told}");
+    }
+}

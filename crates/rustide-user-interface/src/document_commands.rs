@@ -65,6 +65,9 @@ const NOT_OPENED: &str = "The file could not be opened.";
 /// What an agent reads there when nobody could find out where the path of such a file leads (FILECMD-053).
 const NOT_FOUND: &str = "The file could not be found.";
 
+/// What an agent reads there when a person could not save such a file (FILECMD-053).
+pub(crate) const NOT_SAVED: &str = "The file could not be saved.";
+
 /// What the save commands tell an agent about where it reads how a save went (FILECMD-045).
 pub const SAVE_RESULT_NOTE: &str = "\"Started\" means that the files are still being saved, and \"completed\" that nothing had to be saved. How the save went is read as state: shell.documents tells which documents still have unsaved changes, shell.status-bar has the message that all is saved or what could not be, and shell.question has the question that is asked before a file is written over that another program has changed.";
 
@@ -450,7 +453,7 @@ fn save_entries_and_files(
         return Task::ready(Ok(origin));
     }
     let has_files = !extra.is_empty();
-    let saving = save_documents(entries, purpose, app);
+    let saving = save_documents(entries.clone(), purpose, app);
     app.spawn(async move |task_app| {
         let saved = saving.await;
         let mut failures = Vec::new();
@@ -471,7 +474,7 @@ fn save_entries_and_files(
         };
         if !failures.is_empty() {
             let message = failures.join("; ");
-            task_app.update(|status_app| StatusMessage::set(status_app, message.clone()));
+            task_app.update(|status_app| show_failed_saves(message.clone(), &entries, (origin, has_files), status_app));
             return Err(message);
         }
         if let Some(message) = cancelled {
@@ -482,6 +485,19 @@ fn save_entries_and_files(
         }
         Ok(responsible)
     })
+}
+
+/// Shows `message` in the status bar, which names those of `entries` that could not be saved for `origin`, and, if it `has_files`, the changed files of other
+/// features. They still have their changes. An agent that may not use all of them reads a text that names none (FILECMD-053).
+pub(crate) fn show_failed_saves(message: String, entries: &[DocumentEntry], (origin, has_files): (CommandOrigin, bool), app: &mut App) {
+    // A message for an agent has no title of a document without a file in it, but one for a person has.
+    let has_title = !matches!(origin, CommandOrigin::Agent(_));
+    let is_named = |entry: &&DocumentEntry| entry.is_dirty(app) && (entry.is_file_document() || has_title);
+    let mut files: Vec<PathBuf> = entries.iter().filter(is_named).map(|entry| entry.path().to_path_buf()).collect();
+    if has_files {
+        files.extend(changed_files(app));
+    }
+    StatusMessage::set_naming_files(app, message, files, NOT_SAVED);
 }
 
 /// Returns the status bar message saying that the document `name` could not be saved, and why: `error`.

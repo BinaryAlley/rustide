@@ -14,7 +14,7 @@ use crate::{
     OPEN_SOLUTIONS, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, StatusMessage,
     changed_files::{changed_files, save_changed_files},
     closing_solution::ClosingSolution,
-    document_commands::SAVED_MESSAGE,
+    document_commands::{SAVED_MESSAGE, show_failed_saves},
     exiting::exit_rustide,
     options_window::OptionsWindow,
     saving_as::document_of,
@@ -420,6 +420,7 @@ impl Leaving {
         };
         let has_files = !unsaved.files.is_empty();
         let saving_files = if has_files { save_changed_files(app) } else { Vec::new() };
+        let (origin, documents) = (CommandDispatcher::origin(app), unsaved.documents.clone());
         let saving = save_documents(unsaved.documents, purpose, app);
         app.spawn(async move |task_app| {
             let mut failures = Vec::new();
@@ -436,7 +437,7 @@ impl Leaving {
                         CommandDispatcher::run_for(saved_app, saved.origin, |origin_app| self.leave_or_show_why_not(origin_app));
                     }
                 }
-                None => StatusMessage::set(saved_app, failures.join("; ")),
+                None => show_failed_saves(failures.join("; "), &documents, (origin, has_files), saved_app),
             });
         })
         .detach();
