@@ -2,11 +2,11 @@
 
 use std::ops::Range;
 
-use gpui::{Bounds, Pixels, Point, ScrollEvent, px};
+use gpui::{Bounds, Pixels, Point, ScrollEvent, point, px};
 use rustide_editor::{offset_at_column, text_columns};
 use rustide_workspace::OUTPUT_TAB_SIZE;
 
-use crate::{OutputPlace, OutputScroll, OutputViewport, TextLines, to_count, to_float};
+use crate::{OutputPlace, OutputReading, OutputScroll, OutputViewport, TextLines, to_count, to_float};
 
 /// Where the rows and columns of a text of [`TextLines`] are in the window, as they were drawn last.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,6 +70,16 @@ impl TextGeometry {
     pub fn caret_in(&self, offset: usize, text: &str, scroll: OutputScroll) -> Option<f32> {
         let column = columns_before(text, offset);
         (scroll.column..self.end_column(scroll)).contains(&column).then(|| self.column_left(column, scroll))
+    }
+
+    /// Returns where in the window the context menu opens that a key asks for ([`crate::is_context_menu_key`]) in `text`, which is read as `reading` says:
+    /// directly below the caret, or in the upper left corner of the area when the caret is not drawn (CTXMENU-010).
+    pub fn menu_place(&self, reading: &OutputReading, text: &impl TextLines) -> Point<Pixels> {
+        let (caret, scroll) = (reading.caret(text), reading.scroll(text));
+        let line = text.line_text(caret.line).filter(|_| reading.visible_lines(text).contains(&caret.line));
+        let left = line.and_then(|shown| self.caret_in(caret.offset, shown, scroll));
+        let below = |across: f32| self.area.origin + point(px(across), px(self.row_top(caret.line, scroll) + self.row_height));
+        left.map_or(self.area.origin, below)
     }
 
     /// Returns how many rows and columns to scroll for a drag whose pointer is at `position`: none while it is over the text, and one towards it otherwise.

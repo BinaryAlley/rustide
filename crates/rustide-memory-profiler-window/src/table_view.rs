@@ -7,8 +7,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, ColumnSorting, MenuPopup, MenuPopupEvent, SettingsRegistry,
-    SortDirection, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, is_context_menu_key,
-    tool_window_toolbar,
+    SortDirection, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, tool_window_toolbar,
 };
 use serde_json::{Map, Value};
 
@@ -213,19 +212,11 @@ impl TableView {
         self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
     }
 
-    /// Handles a key pressed in the table, but not in its filter box: those that open the menu of the selected row (MEMPROF-069), and the list has the others.
+    /// Passes a key pressed in the table, but not in its filter box, on to the list.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if !self.focus_handle.is_focused(window) {
-            return;
+        if self.focus_handle.is_focused(window) && self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
+            context.stop_propagation();
         }
-        if is_context_menu_key(&event.keystroke) {
-            let selected = self.analysis.read(context).table().and_then(ShownTable::selected);
-            self.pending_row_menu = Some((self.list.read(context).menu_place(selected, context), selected.is_some()));
-            context.notify();
-        } else if !self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
-            return;
-        }
-        context.stop_propagation();
     }
 
     /// Handles Esc in the filter box before the box gets it: it empties the box, and goes back to the list when that is empty (MEMPROF-062).

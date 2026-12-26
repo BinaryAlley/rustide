@@ -717,3 +717,65 @@ fn render_when_a_row_has_a_dimmed_suffix_and_highlights_should_paint_a_box_behin
     assert!(width(in_name) > width(in_suffix) && width(in_suffix) > 0.0, "five letters, then four: {highlights:?}");
     assert!(highlights.iter().all(|highlight| (highlight.center().y.as_f32() / scale_factor) >= row_bounds.top().as_f32()), "{highlights:?}");
 }
+
+/// Covers CTXMENU-010: Shift+F10 and the menu key ask for the context menu of the selected row, directly below it at the left edge of the tree. A row that is
+/// out of view is scrolled into it first.
+#[test]
+fn key_down_when_the_context_menu_is_asked_for_should_ask_for_it_below_the_selected_row() {
+    for (key, selected) in [("shift-f10", 2), ("menu", 2), ("menu", 500), ("shift-f10", 999)] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+        let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&events);
+        window.update(|_, app| {
+            app.subscribe(&tree_view, move |_, event: &TreeViewEvent, _| recorded.borrow_mut().push(*event)).detach();
+            tree_view.update(app, |view, view_context| {
+                view.set_rows(rows(1_000), Some(selected), view_context);
+                view.scroll_to_row(503);
+            });
+        });
+        window.simulate_resize(size(px(400.0), px(205.0)));
+        window.run_until_parked();
+
+        // Act
+        let keystroke = Keystroke::parse(key).expect("the key is written right");
+        let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+        let is_taken = window.update(|_, app| tree_view.update(app, |view, view_context| view.key_down(&event, view_context)));
+        window.run_until_parked();
+
+        // Assert
+        let events = events.take();
+        let [TreeViewEvent::ContextMenuRequested { index, position }] = events[..] else { panic!("{key} on {selected}: {events:?}") };
+        let row = window.debug_bounds(Box::leak(format!("tree-row-{selected}").into_boxed_str())).expect("the row is drawn");
+        assert!(row.top() >= px(0.0) && row.bottom() <= px(205.0), "{key} on {selected}: the row is not wholly in view: {row:?}");
+        assert_eq!((is_taken, index, position.x), (true, selected, px(0.0)), "{key} on {selected}");
+        assert!((position.y - row.bottom()).abs() < px(1.0), "{key} on {selected}: {position:?} is not below {row:?}");
+    }
+}
+
+/// Covers CTXMENU-010: without a selected row, and with other keys held, the keys ask for no menu.
+#[test]
+fn key_down_when_no_row_is_selected_or_other_keys_are_held_should_ask_for_no_menu() {
+    for (key, selected) in [("menu", None), ("shift-f10", None), ("f10", Some(1)), ("ctrl-shift-f10", Some(1)), ("alt-menu", Some(1)), ("cmd-menu", Some(1))] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&events);
+        window.update(|_, app| {
+            app.subscribe(&tree_view, move |_, event: &TreeViewEvent, _| recorded.borrow_mut().push(*event)).detach();
+            tree_view.update(app, |view, view_context| view.set_rows(rows(5), selected, view_context));
+        });
+        window.run_until_parked();
+
+        // Act
+        let keystroke = Keystroke::parse(key).expect("the key is written right");
+        let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+        let is_taken = window.update(|_, app| tree_view.update(app, |view, view_context| view.key_down(&event, view_context)));
+
+        // Assert
+        assert_eq!((is_taken, events.take()), (false, Vec::new()), "key: {key}");
+    }
+}

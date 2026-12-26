@@ -461,7 +461,8 @@ Each stage is useful alone, after the ones before it.
   Test Log has an icon, a page with a blue arrow that points out of it to the right (observed, operator's capture of
   2026-12-22, 2026-12-22-15-28-56.png). The product writes that row "Open test log"; Rustide writes it like its other
   rows (decision). Where Expand and Collapse stand in a group's menu was seen on 2026-12-19 and not captured: after
-  Add to Playlist, as a group of their own (inferred).
+  Add to Playlist, as a group of their own (inferred). Shift+F10 and the menu key open the menu directly below the row
+  that was selected last (CTXMENU-010).
 
 ### Options
 

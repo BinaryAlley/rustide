@@ -313,3 +313,26 @@ fn details_when_a_table_was_cut_should_say_so_below_it() {
     let row = bounds_of(&mut window, "containers-details-row-0-name").expect("the first row is drawn");
     assert!(notice.top() >= row.bottom(), "the sentence stands below the rows");
 }
+
+/// Covers CONTAINERS-053 and CTXMENU-010: Shift+F10 and the menu key open the menu of the selected container, and none for a group.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_be_that_of_the_selected_container() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let mut shell = ContainersShell::with_samples().expect("the shell can be set up");
+        let mut window = shell.open_window();
+
+        // Act
+        let group_was_clicked = click(&mut window, GROUP_ROW);
+        press(&mut window, key);
+        let menu_of_group = bounds_of(&mut window, "menu-0");
+        let was_clicked = click(&mut window, DATABASE_ROW);
+        press(&mut window, key);
+
+        // Assert
+        assert!(group_was_clicked && was_clicked, "the rows are drawn");
+        assert_eq!(menu_of_group, None, "a group has no menu, case: {key}");
+        assert!(bounds_of(&mut window, "menu-0").is_some(), "the menu of the container is open, case: {key}");
+        assert_eq!(shell.state(WINDOW_STATE)["selected"]["name"], json!("shop-database"), "case: {key}");
+    }
+}

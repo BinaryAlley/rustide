@@ -217,7 +217,7 @@ a service that Rustide does not have yet; each such requirement says what is mis
   them, the priority as its word (decision). It is disabled while no task is selected.
 - **TASKLIST-044** (stage 1) — **Context menu** of a task and, the same, of a heading and of the empty part of the list
   (observed): Show Columns ▸, Grouping ▸, Lock column widths, a separator, Copy "Ctrl+C", a separator, Next Task,
-  Previous Task.
+  Previous Task. Shift+F10 and the menu key open it too (CTXMENU-010).
 - **TASKLIST-045** (stage 1) — **Places in the navigation history**, as with the Error List (BUILDBASE-005;
   decision). Going to a task is a jump (NAVHIST-020). The window takes part as Solution Explorer does (NAVHIST-024):
   activating it records a place for it, with the task selected last, and going to a task from it records the window

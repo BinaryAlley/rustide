@@ -289,7 +289,7 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
 - **CONTAINERS-053** (stage 2) — **Context menu of a container** (observed): Start, Stop, Open Terminal Window, Attach
   to Process, Remove, each with its glyph and enabled as in the toolbar. A right click selects the row first.
   **Context menu of an image** (public documentation names Remove; the rest is a decision): Copy Full Tag, Remove.
-  A group has no context menu (decision).
+  A group has no context menu (decision). Shift+F10 and the menu key open the menu of the selected row (CTXMENU-010).
 
 ### Actions
 

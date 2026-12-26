@@ -475,3 +475,48 @@ fn render_when_the_rows_do_not_fit_should_keep_the_headings_over_the_columns() {
         assert_eq!(has_scroll_bar, count > 3);
     }
 }
+
+/// Covers CTXMENU-010: Shift+F10 and the menu key ask for the context menu of the row that was selected last, directly below it at the left edge of the list. A
+/// row that is out of view is scrolled into it first.
+#[test]
+fn key_down_when_the_context_menu_is_asked_for_should_ask_for_it_below_the_selected_row() {
+    for (key, number) in [("shift-f10", 3), ("menu", 3), ("menu", 701), ("shift-f10", 999), ("menu", 999)] {
+        // Arrange
+        let mut shown = ShownList::new(0..1000).expect("the window opens");
+        let list = shown.bounds("numbers-rows");
+        shown.scroll_to(705);
+        shown.select(number, SelectionChange::Only);
+        let _before = shown.take_events();
+
+        // Act
+        shown.window.simulate_keystrokes(key);
+        shown.window.run_until_parked();
+
+        // Assert
+        let events = shown.take_events();
+        let [ColumnListEvent::ContextMenuRequested { key: Some(asked), position }] = events[..] else { panic!("{key} on {number}: {events:?}") };
+        let top = shown.row_top(number).expect("the row is in view");
+        let bottom = top + px(Theme::dark().metrics.list_row_height.get());
+        assert!(top >= list.top() && bottom <= list.bottom(), "{key} on {number}: the row at {top:?} is not wholly in {list:?}");
+        assert_eq!((asked, position.x), (number, list.left()), "{key} on {number}");
+        assert!((position.y - bottom).abs() < px(1.0), "{key} on {number}: {position:?} is not below the row, which ends at {bottom:?}");
+    }
+}
+
+/// Covers CTXMENU-010: while nothing is selected the menu is that of no row, at the top of the rows, and with other keys held nothing is asked for.
+#[test]
+fn key_down_when_nothing_is_selected_or_other_keys_are_held_should_ask_for_no_row() {
+    // Arrange
+    let mut shown = ShownList::new(0..1000).expect("the window opens");
+    let list = shown.bounds("numbers-rows");
+
+    // Act
+    shown.window.simulate_keystrokes("menu");
+    let without_selection = shown.take_events();
+    shown.select(3, SelectionChange::Only);
+    shown.window.simulate_keystrokes("f10 ctrl-shift-f10 alt-shift-f10 ctrl-menu alt-menu cmd-menu");
+
+    // Assert
+    assert_eq!(without_selection, [ColumnListEvent::ContextMenuRequested { key: None, position: list.origin }]);
+    assert_eq!(shown.take_events(), []);
+}

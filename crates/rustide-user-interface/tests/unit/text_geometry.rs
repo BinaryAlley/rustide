@@ -3,7 +3,7 @@
 use gpui::{Bounds, point, px, size};
 use rustide_workspace::{OutputEntry, OutputLimits, OutputSnapshot, OutputText};
 
-use crate::{OutputScroll, TextGeometry};
+use crate::{OutputPlace, OutputReading, OutputScroll, TextGeometry};
 
 /// An area of five rows and a half with room for twenty columns, away from the window's corner.
 fn geometry() -> TextGeometry {
@@ -63,4 +63,26 @@ fn place_at_when_the_position_is_outside_the_text_should_give_the_nearest_place(
         // Assert
         assert_eq!((place.line, place.offset), expected, "position: {position:?}");
     }
+}
+
+/// Covers CTXMENU-010: the menu that a key asks for opens below the caret, or in the corner of the text while the caret is not drawn.
+#[test]
+fn menu_place_when_the_caret_is_drawn_or_not_should_be_below_it_or_in_the_corner() {
+    // Arrange
+    let (geometry, snapshot) = (geometry(), lines());
+    let caret = OutputPlace { line: 2, offset: 4 };
+    let mut reading = OutputReading::default().caught_up(&snapshot, geometry.viewport());
+    reading.place_caret(caret, false, &snapshot);
+    reading.reveal(caret, &snapshot);
+    let scroll = reading.scroll(&snapshot);
+
+    // Act
+    let below_the_caret = geometry.menu_place(&reading, &snapshot);
+    reading.scroll_by(20.0, 0, &snapshot);
+    let in_the_corner = geometry.menu_place(&reading, &snapshot);
+
+    // Assert
+    let row_bottom = geometry.row_top(caret.line, scroll) + geometry.row_height;
+    assert_eq!(below_the_caret, geometry.area.origin + point(px(geometry.column_left(4, scroll)), px(row_bottom)));
+    assert_eq!(in_the_corner, geometry.area.origin);
 }

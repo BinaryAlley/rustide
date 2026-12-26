@@ -32,6 +32,15 @@ submenu open.
   differ in width.
 - **CTXMENU-009** — Some labels end with three dots (for example "Batch Build..."). The dots are part of the label
   text, drawn like the rest of it, not a separate glyph or column.
+- **CTXMENU-010** — **Opening by a key.** Shift+F10 and the menu key, without Ctrl, Alt or the system key, open the
+  context menu wherever a list, a tree or a text that has the keyboard focus has one by the right mouse button (observed
+  in the Solution Explorer, open question 4; decision for the others, 2026-12-26). In a list or a tree it is the menu of
+  the row that was selected last: that row is scrolled into view first, and the menu stands directly below it, at the
+  left edge (observed in the Solution Explorer, open question 3). While no row is selected, a list opens the menu that a
+  right click beside the rows opens, at the top of the rows, if there is one, and a tree opens none. In a text the menu
+  stands directly below the caret, which is scrolled into view first; the caret and what is selected stay as they are
+  (decision, 2026-12-26). What cannot have the keyboard focus has its menu by the right button only: tabs, title bars,
+  headings, margins and toolbars.
 
 ## Icons
 

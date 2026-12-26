@@ -149,3 +149,20 @@ fn commands_when_registered_should_need_a_permission_only_for_the_browser() {
         }
     }
 }
+
+/// Covers ERRORLIST-046 and CTXMENU-010: Shift+F10 and the menu key open the menu for the selected entry.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_be_for_the_selected_entry() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let (shell, mut window) = shell_and_window().expect("the shell can be set up");
+        click(&mut window, shell.row_of("second"));
+
+        // Act
+        press(&mut window, key);
+
+        // Assert
+        let is_drawn = window.debug_bounds("menu-0").is_some();
+        assert_eq!((shell.window_state("isContextMenuOpen"), is_drawn, shell.selected()), (json!(true), true, vec!["second".to_owned()]), "case: {key}");
+    }
+}

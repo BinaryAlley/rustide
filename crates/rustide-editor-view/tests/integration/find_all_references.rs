@@ -818,3 +818,27 @@ fn search_box_when_its_cross_is_clicked_should_be_empty_and_keep_the_focus() {
     assert_eq!((filtered.clone(), emptied, text), (vec![false, true, true], vec![true; 3], json!("")));
     assert_eq!(shell.shown(), filtered, "what is typed next goes into the box");
 }
+
+/// Covers FINDREF-020 and CTXMENU-010: Shift+F10 and the menu key open the menu for the selected row.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_be_for_the_selected_row() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let (shell, mut window) = drawn_shell().expect("the search runs");
+        let row = window.debug_bounds("symbol-results-row-3").expect("the row is drawn");
+        let position = row.origin + point(px(150.0), row.size.height / 2.0);
+        window.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
+        window.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+        let before = shell.field("isContextMenuOpen");
+
+        // Act
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+
+        // Assert
+        let after = (shell.field("isContextMenuOpen"), shell.field("selectedRow"), window.debug_bounds("menu-0").is_some());
+        assert_eq!((before, after), (json!(false), (json!(true), json!(1), true)), "case: {key}");
+    }
+}

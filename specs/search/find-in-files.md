@@ -204,7 +204,7 @@ Examples use the solution `Shop`.
 - **FINDFILES-040** (stage 2) — **Context menu** of the list (observed): Show Columns ▸, Grouping ▸, Lock column widths;
   Copy (Ctrl+C); Go To Previous Location (Shift+F8), Go To Next Location (F8). Ctrl+C copies the selected rows. In List
   View the first two are not there, and Copy is not there while no row is selected. The headings have the same menu
-  (observed, 2026-12-20).
+  (observed, 2026-12-20). Shift+F10 and the menu key open it too (CTXMENU-010).
 
 - **FINDFILES-041** (stage 1) — **Results in detail** (decision, 2026-12-19):
   - A result is one line of a file, however many matches it has; a match over several lines belongs to the first. An empty

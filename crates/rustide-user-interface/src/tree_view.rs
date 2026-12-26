@@ -13,8 +13,13 @@ use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton, icon, icon_of_size, list_scroll_bar::ListScrollBar,
-    side_scroll::SideScroll, to_color, to_pixels, triangle::triangle,
+    ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton,
+    context_menu_key::{is_context_menu_key, show_row_for_menu},
+    icon, icon_of_size,
+    list_scroll_bar::ListScrollBar,
+    side_scroll::SideScroll,
+    to_color, to_pixels,
+    triangle::triangle,
 };
 
 /// The space left of the chevron slot of a row at depth 0.
@@ -45,11 +50,12 @@ pub enum TreeViewEvent {
         /// The command the button stands for.
         command: CommandId,
     },
-    /// The row at `index` was right-clicked at `position` in the window.
+    /// The context menu of the row at `index` is to open at `position` in the window: the row was right-clicked there, or Shift+F10 or the menu key was pressed
+    /// while it was selected (CTXMENU-010).
     ContextMenuRequested {
         /// The row's index.
         index: usize,
-        /// Where the pointer was, in window coordinates.
+        /// Where the pointer was, or the place directly below the row, in window coordinates.
         position: Point<Pixels>,
     },
     /// The heading of the column `id` of a tree shown with headings was clicked (GITCHANGES-081).
@@ -430,9 +436,13 @@ impl TreeView {
     /// Does what the key of `event` means in the tree, and returns whether the tree used it. The keys that move the selection emit [`TreeViewEvent::Selected`]
     /// for the row to select and scroll it into view; Enter emits [`TreeViewEvent::Activated`] for the selected row; Right on a collapsed row and Left on an
     /// expanded one emit [`TreeViewEvent::Toggled`]; Right on an expanded row selects its first child, and Left on a row that is not expanded selects its
-    /// parent. The tree changes nothing itself: its owner changes the selection or what is expanded when it handles the event. Keys with modifiers, keys the
-    /// tree does not use, Left and Right without a selected row, and any key while the tree has no rows, are left to the owner.
+    /// parent; Shift+F10 and the menu key scroll the selected row into view and emit [`TreeViewEvent::ContextMenuRequested`] for it. The tree changes nothing
+    /// itself: its owner changes the selection or what is expanded when it handles the event. Other keys with modifiers, keys the tree does not use, Left,
+    /// Right and the keys for the menu without a selected row, and any key while the tree has no rows, are left to the owner.
     pub fn key_down(&mut self, event: &KeyDownEvent, context: &mut Context<'_, Self>) -> bool {
+        if is_context_menu_key(&event.keystroke) {
+            return self.ask_for_context_menu(context);
+        }
         if event.keystroke.modifiers.modified() || self.rows.row_count == 0 {
             return false;
         }
@@ -489,6 +499,15 @@ impl TreeView {
         let theme = ActiveTheme::of(app);
         let row_height = self.row_geometry(&theme).row_height;
         usize::from(px(self.scroll.0.borrow().base_handle.bounds().size.height / px(row_height.get()))).max(1)
+    }
+
+    /// Asks the owner for the context menu of the selected row, directly below it, and returns whether there is one (CTXMENU-010).
+    fn ask_for_context_menu(&self, context: &mut Context<'_, Self>) -> bool {
+        let Some(index) = self.selected.filter(|index| *index < self.rows.row_count) else { return false };
+        let row_height = to_pixels(self.row_geometry(&ActiveTheme::of(context)).row_height);
+        context.emit(TreeViewEvent::ContextMenuRequested { index, position: show_row_for_menu(&self.scroll, index, row_height) });
+        context.notify();
+        true
     }
 
     /// Reports the row at `index` as the one a key selected, and scrolls it into view, without changing the tree's selection.

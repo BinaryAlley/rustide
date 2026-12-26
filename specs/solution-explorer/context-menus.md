@@ -26,7 +26,8 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
 ### General
 
 - **SECTX-001** — Right-clicking a node opens that node's context menu at the pointer. While the menu is open, the node's
-  row has the context-menu row look (see `tree.md`, SETREE-031).
+  row has the context-menu row look (see `tree.md`, SETREE-031). Shift+F10 and the menu key open the menu of the
+  selected node, directly below its row (observed; CTXMENU-010).
 - **SECTX-002** — The menu's items depend on the kind of node, as listed below. Short labels are as shown.
 - **SECTX-003** — **Collapse All Descendants** (shortcut text "Ctrl+Left Arrow", collapse icon) is in the menu of every
   node kind that can have children. It is enabled when the node is expanded and disabled when the node is collapsed

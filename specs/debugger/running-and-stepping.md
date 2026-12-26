@@ -741,7 +741,7 @@ The stages are shared by the three specs of this folder.
   - **The context menu** (observed): Add, Delete, Edit Conditions, Restore Defaults; a line; Continue When Unhandled in User
     Code, with a check mark when it is on for the row; a line; Show Columns with Additional Actions.
   - **Keys**: Space turns the check box of the selected row around, Del deletes the type, Right and Left expand and collapse
-    a group, and Enter does so too (decision).
+    a group, and Enter does so too (decision). Shift+F10 and the menu key open the context menu (CTXMENU-010).
 - **DEBUGRUN-065** (stage 2) — **A checked type pauses the program where it is thrown**, whether or not something handles it
   (documentation). An unchecked one does not: then only DEBUGRUN-063 and DEBUGRUN-067 hold. At first nothing is checked
   (decision; the captures show one type of a vendor's framework checked, which Rustide does not list).

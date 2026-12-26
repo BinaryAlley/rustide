@@ -9,7 +9,7 @@ use std::{
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, point, px, relative,
+    Styled as _, Subscription, Window, div, px, relative,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
@@ -456,9 +456,12 @@ impl TestExplorerWindow {
         }
         let Some(menu) = self.open_menu else { return };
         let origin = match menu {
+            // Shift+F10 is the shortcut of the command, so it does not come through the list as the menu key does (CTXMENU-010).
             OpenMenu::Context { .. } => self.context_menu_position.or_else(|| {
-                let heading = self.list.read(context).heading_bounds("test")?;
-                Some(point(heading.left(), heading.bottom()))
+                let list = self.list.read(context);
+                list.heading_bounds("test")?;
+                let service = self.service.read(context);
+                Some(list.show_for_menu(service.selection().current_selected(service.rows()), context))
             }),
             OpenMenu::Run | OpenMenu::Playlist | OpenMenu::Options => self.buttons.origin(menu),
         };

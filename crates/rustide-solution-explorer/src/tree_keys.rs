@@ -2,6 +2,7 @@
 
 use gpui::{Context, KeyDownEvent, Keystroke, Window};
 use rustide_commands::CommandId;
+use rustide_user_interface::is_context_menu_key;
 use rustide_workspace::NodeId;
 
 use crate::{
@@ -34,13 +35,18 @@ fn typed_text(keystroke: &Keystroke) -> Option<&str> {
 
 impl SolutionExplorer {
     /// Handles a key pressed in the tree: the keys that go through it, Enter (SETREE-033 to SETREE-036), Esc (FILEOP-004, SESEARCH-023) and letters
-    /// (SETREE-037). The search box is inside the tree's focus, but handles these keys itself.
+    /// (SETREE-037). The keys for the context menu are those of the tree control (SECTX-001). The search box is inside the tree's focus, but handles these keys
+    /// itself.
     pub(crate) fn tree_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if !self.focus_handle.is_focused(window) {
             return;
         }
         let keystroke = &event.keystroke;
-        let is_used = !keystroke.modifiers.modified() && self.press_key(&keystroke.key, window, context);
+        let is_used = if is_context_menu_key(keystroke) {
+            self.tree_view.update(context, |tree_view, tree_context| tree_view.key_down(event, tree_context))
+        } else {
+            !keystroke.modifiers.modified() && self.press_key(&keystroke.key, window, context)
+        };
         if is_used || typed_text(keystroke).is_some_and(|text| self.type_text(text, &keystroke.key, context)) {
             context.stop_propagation();
         }

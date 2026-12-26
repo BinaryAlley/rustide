@@ -403,7 +403,7 @@ pub use command_dispatcher::{
 };
 pub use compared_content::ComparedContent;
 pub use compared_version::ComparedVersion;
-pub use context_menu_key::is_context_menu_key;
+pub use context_menu_key::{is_context_menu_key, show_row_for_menu};
 pub use corner_box::CornerBox;
 pub use debug_phase::DebugPhase;
 pub use debug_progress::DebugProgress;

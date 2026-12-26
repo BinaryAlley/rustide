@@ -214,3 +214,22 @@ fn column_commands_when_run_should_arrange_the_columns_for_good() {
     assert_eq!(columns.iter().map(|column| text_in(column, "column")).collect::<Vec<_>>(), ["conditions", "break-when-thrown"]);
     assert_eq!(shell.setting("debug.exception-settings-columns").pointer("/widths/conditions"), Some(&json!(300.0)));
 }
+
+/// Covers DEBUGRUN-064 and CTXMENU-010: Shift+F10 and the menu key open the context menu for the selected row.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_be_for_the_selected_row() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let mut shell = ExceptionShell::new().expect("the shell can be set up");
+        let mut window = shell.open_window();
+        click(&mut window, "exception-settings-row-0-fold");
+        click(&mut window, "exception-settings-row-1");
+
+        // Act
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!((shell.window_state("isContextMenuOpen"), shell.selected()), (json!(true), Some("*".to_owned())), "case: {key}");
+    }
+}

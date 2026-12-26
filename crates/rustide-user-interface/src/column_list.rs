@@ -16,6 +16,7 @@ use crate::{
     ActiveTheme, CheckState, ColumnArrangement, ColumnListPointerEvent, ColumnSorting, ColumnWidth, CommandDispatcher, HeadingTone, ListCell, ListColumn,
     ListRows, ListSelection, RowExpansion, SelectionChange, SortDirection, TooltipView,
     check_box::{mixed_check_box, outlined_check_box},
+    context_menu_key::{is_context_menu_key, place_below_row},
     dotted_line::dotted_outline,
     drop_in_background, editor_font, icon,
     list_scroll_bar::ListScrollBar,
@@ -483,14 +484,19 @@ impl<R: ListRows> ColumnList<R> {
         }
     }
 
-    /// Returns where in the window the context menu opens that a key asks for ([`crate::is_context_menu_key`]): at the left edge, directly below the row `key`,
-    /// or at the top of the rows when there is no such row. For a row out of sight it is the edge of the list next to that.
+    /// Returns where in the window the context menu opens that a key asks for ([`is_context_menu_key`]): at the left edge, directly below the row `key`, or at
+    /// the top of the rows when there is no such row. For a row out of sight it is the place below it once [`Self::show_for_menu`] has scrolled to it.
     pub fn menu_place(&self, key: Option<R::Key>, app: &App) -> Point<Pixels> {
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        let bounds = handle.bounds();
-        let below = |position: usize| bounds.top() + handle.offset().y + self.row_height(app) * position.saturating_add(1);
-        let top = key.and_then(|row| self.rows.position(row)).map_or_else(|| bounds.top(), below);
-        point(bounds.left(), top.max(bounds.top()).min(bounds.bottom()))
+        let position = key.and_then(|row| self.rows.position(row));
+        position.map_or_else(|| self.scroll.0.borrow().base_handle.bounds().origin, |index| place_below_row(&self.scroll, index, self.row_height(app)))
+    }
+
+    /// Scrolls just as far as it takes to show the row `key`, if it is there, and returns where its context menu opens ([`Self::menu_place`]).
+    pub fn show_for_menu(&self, key: Option<R::Key>, app: &App) -> Point<Pixels> {
+        if let Some(position) = key.and_then(|row| self.rows.position(row)) {
+            self.scroll.scroll_to_item(position, ScrollStrategy::Nearest);
+        }
+        self.menu_place(key, app)
     }
 
     /// Scrolls to the first row, for rows that have nothing to do with the ones before. [`Self::set_rows`] alone stays as far down as the list was.
@@ -502,8 +508,15 @@ impl<R: ListRows> ColumnList<R> {
         context.notify();
     }
 
-    /// Does what the pressed key means in the list, and returns whether it means something there.
+    /// Does what the pressed key means in the list, and returns whether it means something there. Shift+F10 and the menu key emit
+    /// [`ColumnListEvent::ContextMenuRequested`] for the row that was selected last, or for none (CTXMENU-010).
     pub fn key_down(&mut self, event: &KeyDownEvent, context: &mut Context<'_, Self>) -> bool {
+        if is_context_menu_key(&event.keystroke) {
+            let key = (self.selection)(context).current_selected(&self.rows);
+            context.emit(ColumnListEvent::ContextMenuRequested { key, position: self.show_for_menu(key, context) });
+            context.notify();
+            return true;
+        }
         let modifiers = event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
             return false;

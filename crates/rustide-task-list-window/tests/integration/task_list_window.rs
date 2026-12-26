@@ -374,3 +374,24 @@ fn click_when_the_scope_box_is_clicked_should_open_the_list_of_the_scopes() {
     assert_eq!((is_open, check_mark), (json!(true), None));
     assert_eq!((shell.window_state("scope"), shell.window_state("isScopeListOpen")), (json!("open-documents"), json!(false)));
 }
+
+/// Covers TASKLIST-044 and CTXMENU-010: Shift+F10 and the menu key open the context menu for the selected task.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_be_for_the_selected_task() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let files = shop();
+        let mut shell = TaskListShell::new(&files).expect("the shell can be set up");
+        let mut window = shell.open_window();
+        click(&mut window, row_selector(2));
+        shell.settle();
+
+        // Act
+        press(&mut window, key);
+        shell.settle();
+
+        // Assert
+        assert_eq!(shell.window_state("isContextMenuOpen"), json!(true), "case: {key}");
+        assert_eq!(shell.selected(), SHOP_TASKS.get(2..3).unwrap_or_default(), "case: {key}");
+    }
+}

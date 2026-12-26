@@ -391,3 +391,24 @@ fn right_click_when_on_a_heading_should_open_the_menu_and_select_nothing() {
     let enabled = ["Copy", "Go To Previous Location", "Go To Next Location"].map(enabled);
     assert_eq!(enabled, [Some(json!(false)), Some(json!(true)), Some(json!(true))]);
 }
+
+/// Covers FINDFILES-040 and CTXMENU-010: Shift+F10 and the menu key open the menu for the selected result.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_be_for_the_selected_result() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let (windows, _files) = searched().expect("the shell can be set up");
+        let mut main = windows.main.clone();
+        right_click(&mut main, windows.result_row(1));
+        press(&mut main, "escape");
+        let before = windows.results_window("isContextMenuOpen");
+
+        // Act
+        press(&mut main, key);
+
+        // Assert
+        let is_drawn = main.debug_bounds(MENUS[0]).is_some();
+        let after = windows.results_window("isContextMenuOpen");
+        assert_eq!((before, after, is_drawn, selected(&windows)), (json!(false), json!(true), true, vec![1]), "case: {key}");
+    }
+}

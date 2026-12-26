@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, ListRows as _, MenuPopup, MenuPopupEvent,
-    RegistrationError, SettingsRegistry, StateRegistry, ToolWindowEntry, ToolWindowId, dim_headings_while_running, follow_column_setting, is_context_menu_key,
-    menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    RegistrationError, SettingsRegistry, StateRegistry, ToolWindowEntry, ToolWindowId, dim_headings_while_running, follow_column_setting, menu_rows_state,
+    register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -160,7 +160,8 @@ impl CallStackWindow {
                 if let Some(row) = key.filter(|clicked| !self.service.read(context).selection().contains(*clicked)) {
                     run_on_row(SELECT_ROW, row, &[], context);
                 }
-                self.request_context_menu(position, context);
+                self.pending_context_menu = Some(position);
+                context.notify();
             }
             // There are no check boxes, and the headings neither sort nor filter. What the user does with the columns goes into their setting.
             ColumnListEvent::CheckClicked(_)
@@ -169,12 +170,6 @@ impl CallStackWindow {
             | ColumnListEvent::WidthsChanged
             | ColumnListEvent::ColumnMoved => {}
         }
-    }
-
-    /// Has the context menu opened at `position` in the window with the next render.
-    fn request_context_menu(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) {
-        self.pending_context_menu = Some(position);
-        context.notify();
     }
 
     /// Opens the context menu at `position` in the window.
@@ -192,19 +187,11 @@ impl CallStackWindow {
         self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
     }
 
-    /// Handles a key pressed in the window: those that open the context menu of what is selected, and the list has the others.
+    /// Passes a key pressed in the window on to the list.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if !self.focus_handle.is_focused(window) {
-            return;
+        if self.focus_handle.is_focused(window) && self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
+            context.stop_propagation();
         }
-        if is_context_menu_key(&event.keystroke) {
-            let service = self.service.read(context);
-            let place = self.list.read(context).menu_place(service.selection().current_selected(service.rows()), context);
-            self.request_context_menu(place, context);
-        } else if !self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
-            return;
-        }
-        context.stop_propagation();
     }
 
     /// Returns what a person sees of the window. Rows are on the screen only while the window is.

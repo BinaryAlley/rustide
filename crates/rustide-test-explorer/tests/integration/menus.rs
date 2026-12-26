@@ -3,12 +3,12 @@
 
 use std::path::Path;
 
-use gpui::{Modifiers, MouseButton};
+use gpui::{Modifiers, MouseButton, px};
 use rustide_commands::{CommandId, CommandOutcome, shortcut_keystrokes};
 use rustide_user_interface::CommandDispatcher;
 use serde_json::{Value, json};
 
-use crate::test_explorer_shell::{TestExplorerShell, press, press_on, sample_tests};
+use crate::test_explorer_shell::{TestExplorerShell, bounds_of, press, press_on, sample_tests};
 
 /// What a row of a menu is expected to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,4 +395,30 @@ fn run_when_options_is_chosen_should_open_the_options_window_at_the_page_of_test
     assert_eq!(closed, Value::Null, "nothing was opened");
     assert_eq!(with_the_page, CommandOutcome::Completed);
     assert_eq!(shell.state("options.window").get("selected"), Some(&json!("test.general")));
+}
+
+/// Covers TESTEXP-060 and CTXMENU-010: Shift+F10, the menu key and the command open the context menu of the selected row, directly below that row.
+#[test]
+fn context_menu_when_opened_without_the_mouse_should_stand_below_the_selected_row() {
+    for key in [Some("shift-f10"), Some("menu"), None] {
+        // Arrange
+        let mut shell = TestExplorerShell::with_sample_tests().expect("the shell can be set up");
+        let mut window = shell.open_window();
+        let row = shell.row_of("Starts_at_zero");
+        press_on(&mut window, row, MouseButton::Left, Modifiers::none(), 1);
+        let row_bottom = bounds_of(&mut window, row).bottom();
+
+        // Act
+        if let Some(pressed) = key {
+            press(&mut window, pressed);
+        } else {
+            shell.run("test.open-context-menu", &[]);
+            window.run_until_parked();
+        }
+
+        // Assert
+        assert_eq!((open_kind(&shell), shell.selected()), (json!("context"), vec!["Starts_at_zero".to_owned()]), "case: {key:?}");
+        let menu = bounds_of(&mut window, "menu-0");
+        assert!((menu.top() - row_bottom).abs() < px(2.0), "case: {key:?}: {menu:?} is not below the row, which ends at {row_bottom:?}");
+    }
 }

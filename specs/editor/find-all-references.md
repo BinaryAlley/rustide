@@ -141,7 +141,8 @@ Each requirement names its source: **observed**, **documented** (public document
   all columns (inferred). Headings without results go, the others count what is left. Esc or the cross in the box empties
   it, and the focus stays in the box.
 - **FINDREF-020** — **Context menu of the list** (observed): Show Columns ▸, Grouping ▸, Lock column widths — Copy (Ctrl+C) — Go
-  To Previous Location (Shift+F8), Go To Next Location (F8), as FINDFILES-040.
+  To Previous Location (Shift+F8), Go To Next Location (F8), as FINDFILES-040. Shift+F10 and the menu key open it too
+  (CTXMENU-010).
 - **FINDREF-021** — **Settings** (decision). Group by is remembered between runs, one for references and one for
   implementations (`references.grouping`, `project-then-definition` by default); the scope begins as "Entire solution" with
   every search. No row of `specs/options/` belongs to this feature. The setting for implementations is

@@ -806,3 +806,36 @@ fn show_tree_when_another_solution_is_opened_while_a_tree_is_built_should_show_o
     assert_eq!(texts, ["Solution 'Other' (1 of 1 projects)", "docs", "Project000"]);
     assert_eq!(state.get("selectedNode"), Some(&serde_json::Value::Null), "state: {state}");
 }
+
+/// Covers SECTX-001 and CTXMENU-010: Shift+F10 and the menu key open the context menu of the selected node, directly below its row.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_stand_below_the_selected_node() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join("Sample.slnx");
+        fs::write(&path, "<Solution><Folder Name=\"/docs/\"><File Path=\"readme.md\" /></Folder><Folder Name=\"/src/\" /></Solution>")
+            .expect("the solution file can be written");
+        let service = loaded_service(&mut context, path);
+        let explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+        let (_root, window) = context.add_window_view(|_, _| ExplorerHost(explorer.clone()));
+        window.run_until_parked();
+        window.simulate_click(point(px(60.0), row_middle(1)), Modifiers::none());
+        window.run_until_parked();
+        let is_open = |visual: &mut gpui::VisualTestContext| {
+            visual.update(|_, app| StateRegistry::read(app, "solution-explorer.tree"))?.get("isContextMenuOpen")?.as_bool()
+        };
+        let before = is_open(window);
+
+        // Act
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!((before, is_open(window)), (Some(false), Some(true)), "case: {key}");
+        let menu = window.debug_bounds("menu-0").expect("the menu is drawn");
+        let row_bottom = row_middle(1) + px(9.5);
+        assert!((menu.top() - row_bottom).abs() < px(2.0), "case: {key}: {menu:?} is not below the row, which ends at {row_bottom:?}");
+    }
+}

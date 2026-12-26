@@ -206,7 +206,7 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   "Ctrl+Shift+C" (2), Show Error Help "F1" (2), a separator, Next Error "Ctrl+Shift+F12" (2), Previous Error (2). In the
   product Show Error Help was missing for entries of a build and is known from the documentation; its row "Search the
   web for help" with Ctrl+F1 is left out (ERRORLIST-030). Suppressing an error in the code or in a file is not listed
-  until live analysis brings it (decision).
+  until live analysis brings it (decision). Shift+F10 and the menu key open the menu too (CTXMENU-010).
 
 ### Live analysis: the place kept free
 
