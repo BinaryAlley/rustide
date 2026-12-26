@@ -11,6 +11,7 @@ mod call_stack_in_parts;
 mod call_stack_limits_for_agents;
 mod call_stack_limits_shell;
 mod call_stack_places_and_agents;
+mod changed_by_rustide;
 mod changing_large_texts;
 mod choosing_versions;
 mod closed_folders;
