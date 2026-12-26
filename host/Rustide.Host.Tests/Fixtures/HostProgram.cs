@@ -74,6 +74,16 @@ internal abstract class HostProgram : IDisposable
         }
     }
 
+    /// <summary>The priority the program runs at.</summary>
+    public ProcessPriorityClass Priority
+    {
+        get
+        {
+            _process.Refresh();
+            return _process.PriorityClass;
+        }
+    }
+
     public void SendCancellation() => SendLine(JsonSerializer.Serialize(new { type = "cancelRequestNotification", body = new { requestId = RequestId } }));
 
     /// <summary>Writes <paramref name="line"/> as it is, for what no well-behaved frontend writes.</summary>
