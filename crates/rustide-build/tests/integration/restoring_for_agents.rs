@@ -22,10 +22,10 @@ use crate::{
 };
 
 /// The beginning of what the status bar says while Rustide waits for a person (MCPOPTIONS-065).
-const WAITING: &str = "Rustide has not read the projects again";
+pub(crate) const WAITING: &str = "Rustide has not read the projects again";
 
 /// What the user is told to have done when MCP itself was switched off (MCPOPTIONS-043).
-const MCP_IS_OFF: &str = "This did not run. MCP was switched off meanwhile.";
+pub(crate) const MCP_IS_OFF: &str = "This did not run. MCP was switched off meanwhile.";
 
 /// An agent that has said nothing about its folders.
 const AGENT: CommandOrigin = CommandOrigin::Agent(None);
@@ -48,7 +48,7 @@ const REQUESTS: [(&str, Request); 3] =
 /// # Errors
 ///
 /// Returns why it was refused.
-fn run_command(app: &mut App, id: &'static str) -> Result<(), String> {
+pub(crate) fn run_command(app: &mut App, id: &'static str) -> Result<(), String> {
     match CommandDispatcher::run(CommandId::new(id), &CommandArguments::default(), app) {
         CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => Err(message),
         CommandOutcome::Unknown => Err("the command is unknown".to_owned()),
@@ -57,7 +57,7 @@ fn run_command(app: &mut App, id: &'static str) -> Result<(), String> {
 }
 
 /// Switches MCP on, and of the permissions of agents only those called `names`, as the user does in the options window.
-fn allow(restoring: &RestoringShell, names: &[&'static str]) {
+pub(crate) fn allow(restoring: &RestoringShell, names: &[&'static str]) {
     restoring.shell.context.update(|app| {
         switch_mcp(app, true);
         switch_agent_permissions_off(app, &[OPEN_SOLUTIONS.name, RUN_PROGRAMS.name]);
@@ -66,7 +66,7 @@ fn allow(restoring: &RestoringShell, names: &[&'static str]) {
 }
 
 /// Runs `work` for an agent that has the permissions called `names`, which stay on for what is left for later, and lets what it started settle.
-fn run_as_agent<T>(restoring: &RestoringShell, names: &[&'static str], work: impl FnOnce(&mut App) -> T) -> T {
+pub(crate) fn run_as_agent<T>(restoring: &RestoringShell, names: &[&'static str], work: impl FnOnce(&mut App) -> T) -> T {
     allow(restoring, names);
     let names_on: BTreeSet<&'static str> = names.iter().copied().collect();
     let result = restoring.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, AGENT, names_on, work));
@@ -75,7 +75,7 @@ fn run_as_agent<T>(restoring: &RestoringShell, names: &[&'static str], work: imp
 }
 
 /// Has an agent write the project `Shop.Web`.
-fn write_as_agent(restoring: &RestoringShell) {
+pub(crate) fn write_as_agent(restoring: &RestoringShell) {
     let written = AgentChange::of_files([restoring.project_path("Shop.Web")]);
     restoring.shell.context.update(|app| CommandDispatcher::run_for(app, AGENT, |agent_app| drop(Evaluations::note_writing(agent_app, written))));
     restoring.shell.context.run_until_parked();
@@ -96,7 +96,7 @@ fn open_with_a_project_of_an_agent() -> Result<RestoringShell, String> {
 }
 
 /// Returns whether what an agent wrote still waits for a person.
-fn is_waiting(restoring: &RestoringShell) -> bool {
+pub(crate) fn is_waiting(restoring: &RestoringShell) -> bool {
     restoring.shell.context.update(|app| Evaluations::clear_for_rustide(app, EvaluationWork::Load).is_err())
 }
 
@@ -106,7 +106,7 @@ fn told(restoring: &RestoringShell) -> String {
 }
 
 /// Returns the state `id` as an agent without any permission reads it.
-fn read_as_agent(restoring: &RestoringShell, id: &str) -> Value {
+pub(crate) fn read_as_agent(restoring: &RestoringShell, id: &str) -> Value {
     run_as_agent(restoring, &[], |app| StateRegistry::read(app, id)).unwrap_or_default()
 }
 

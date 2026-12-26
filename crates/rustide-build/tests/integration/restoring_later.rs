@@ -17,7 +17,7 @@ use crate::{
 /// # Errors
 ///
 /// Returns why that was refused.
-fn ask(restoring: &RestoringShell) -> Result<(), String> {
+pub(crate) fn ask(restoring: &RestoringShell) -> Result<(), String> {
     let asked = restoring.shell.context.update(restore_packages);
     restoring.shell.context.run_until_parked();
     asked
@@ -28,7 +28,7 @@ fn ask(restoring: &RestoringShell) -> Result<(), String> {
 /// # Errors
 ///
 /// Returns what did not happen.
-fn ask_during_a_restore() -> Result<(RestoringShell, PlayedBuild), String> {
+pub(crate) fn ask_during_a_restore() -> Result<(RestoringShell, PlayedBuild), String> {
     let restoring = RestoringShell::new(&["Shop.Core", "Shop.Web"])?;
     let restore = restoring.open_and_restore()?;
     ask(&restoring)?;
@@ -55,7 +55,7 @@ fn ask_during_a_build() -> Result<(RestoringShell, PlayedBuild), String> {
 /// # Errors
 ///
 /// Returns what did not happen.
-fn take_next_restore(restoring: &RestoringShell) -> Result<PlayedBuild, String> {
+pub(crate) fn take_next_restore(restoring: &RestoringShell) -> Result<PlayedBuild, String> {
     // The first one still counts as running until Rustide has heard of its end.
     if restoring.shell.wait_until_shown(|_| restoring.state().get("startedBy") == Some(&json!("command"))) {
         restoring.take_restore()
@@ -86,7 +86,7 @@ fn load_start(restoring: &RestoringShell) -> Option<SystemTime> {
 }
 
 /// Has the open solution take in that `Shop.Web` references `Shop.Core` from now on, without asking for packages.
-fn change_references(restoring: &RestoringShell) {
+pub(crate) fn change_references(restoring: &RestoringShell) {
     let [web, core] = ["Shop.Web", "Shop.Core"].map(|name| restoring.project_path(name));
     restoring.shell.context.update(|app| restoring.shell.solution.update(app, |service, context| service.change_references(&web, &[core], &[], context)));
     restoring.shell.context.run_until_parked();
