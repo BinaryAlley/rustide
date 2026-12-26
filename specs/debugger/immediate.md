@@ -88,7 +88,6 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   in view when it was. IMMEDIATE-020 to
   IMMEDIATE-029 say which commands and fields there are, and what of it is for agents; IMMEDIATE-036 has those of
   completion.
-
 - **IMMEDIATE-038** (stage 1) — **All lines of one text run in one place** (decision, 2026-12-26): in the pause and in the
   call in which the first of them ran, for a person's text as for an agent's. When another call is chosen meanwhile, the
   lines behind still run in the first one. When the program has run on meanwhile, also when it is paused again by then,

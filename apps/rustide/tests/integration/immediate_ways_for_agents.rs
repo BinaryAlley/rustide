@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     call_stack_limits_shell::{CallStackLimitsShell, tells_of_a_hidden_frame},
-    debug_limits_shell::{AGENT, OUTSIDE_LINE, failure},
+    debug_limits_shell::{AGENT, DebugLimitsShell, OUTSIDE_LINE, failure},
     immediate_limits_shell::{
         ANSWER_TO_AGENT, ANSWER_TO_PERSON, BOTH, EVALUATE, MCP, READING, RUNNING, SENT, SHEET, TYPED, begin_as_a_person, begin_for, enter_as_a_person,
         evaluate_as_an_agent, evaluated, give_values, last_line, line, lines, lines_of, run_as_a_person, sheet_shell, switch_everything_on, tells_a_secret,
@@ -297,4 +297,29 @@ fn set_last_line_when_the_text_ends_with_a_period_should_ask_the_debugger_nothin
         // Assert
         assert_eq!((last_line(&paused.shell).as_deref(), text_in(&read, "lastLine"), paused.request_count()), (Some(text), text, before));
     }
+}
+
+/// Covers IMMEDIATE-038 with IMMEDIATE-025: an agent runs two lines, and the person takes a step before the first is answered. The program is at another
+/// statement then, so the second line is not run there, and the sheet says so.
+#[test]
+fn evaluate_immediate_when_the_person_steps_between_two_lines_should_not_run_the_second() {
+    // Arrange
+    let paused = sheet_shell().expect("the program pauses");
+    switch_everything_on(&paused).expect("the user switches the permissions on");
+    paused.shell.fake_adapter.hold_next_value(SENT, ANSWER_TO_AGENT);
+    let number = begin_for(&paused.shell, AGENT, &format!("{SENT}\n{TYPED}")).expect("the text is run");
+    let is_asked = paused.wait_until(|waiting| evaluated(&waiting.program) == [SENT]);
+    let pause_count = |shell: &DebugLimitsShell| shell.state("debug.session").get("pauseCount").and_then(Value::as_u64);
+    let first_pause = pause_count(&paused.shell);
+
+    // Act
+    let stepped = run_as_a_person(&paused.shell, "debug.step-over", &[]);
+    let has_paused_again = paused.wait_until(|waiting| pause_count(&waiting.shell) > first_pause);
+    wait_for_the_answer(&paused.shell).expect("the text is over");
+
+    // Assert
+    assert_eq!((is_asked, stepped, has_paused_again), (true, Ok(()), true), "{}", paused.shell.state("debug.session"));
+    assert_eq!(evaluated(&paused.program), [SENT], "a line of an earlier pause was run at another statement");
+    let of_second = lines_of(&lines(&paused.shell), number + 1);
+    assert_eq!(of_second.last().map(|(_, kind, _)| kind.as_str()), Some("message"), "{of_second:?}");
 }
