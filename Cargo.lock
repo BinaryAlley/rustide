@@ -4844,6 +4844,7 @@ dependencies = [
  "rustide-editor-view",
  "rustide-host-protocol",
  "rustide-platform",
+ "rustide-testkit",
  "rustide-text",
  "rustide-theme",
  "rustide-user-interface",

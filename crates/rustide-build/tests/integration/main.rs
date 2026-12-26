@@ -81,3 +81,4 @@ mod status_bar;
 mod symbol_file;
 mod taskbar_button;
 mod telling_other_features;
+mod unsaved_files_for_agents;
