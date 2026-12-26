@@ -9,10 +9,10 @@ use std::{
 use rustide_commands::CommandOutcome;
 use rustide_testkit::link_folder;
 use rustide_user_interface::{
-    DELETE_FILES, StateRegistry,
+    DELETE_FILES, Evaluations, StateRegistry,
     fixtures::{switch_agent_permissions_off, switch_mcp},
 };
-use rustide_workspace::fixtures::SampleSolutionFolder;
+use rustide_workspace::{EvaluationWork, fixtures::SampleSolutionFolder};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -355,5 +355,50 @@ fn add_project_reference_when_the_solution_goes_at_any_moment_should_not_touch_t
             steps += 1;
         }
         assert!(steps > 1, "the operation takes more than one step");
+    }
+}
+
+/// Covers REFS-053 and REFS-057, as NEWPROJ-072 has it for added projects: an agent adds a reference, and a person answers the question about the unsaved
+/// edits. The change stays the agent's, so it waits for a person before Rustide evaluates it. One that a person has begun does not.
+#[test]
+fn answer_question_when_a_person_answers_for_a_reference_of_an_agent_should_leave_it_the_agents() {
+    for is_an_agents in [true, false] {
+        // Arrange
+        let shell = ReferenceShell::new(0, &[]).expect("the shell can be set up");
+        edit_the_project_file(&shell);
+        shell.switch_on(&[]);
+        let key = shell.files.key(LIBRARY);
+        let arguments = [("node", key.as_str()), ("projects", STANDARD)];
+        let asked = if is_an_agents { shell.run_as_an_agent(ADD_PROJECT_REFERENCE, &arguments) } else { shell.run(ADD_PROJECT_REFERENCE, &arguments) };
+
+        // Act
+        shell.run(ANSWER_QUESTION, &[("question", &open_question(&shell)), ("answer", "save")]);
+
+        // Assert
+        assert!(matches!(asked, CommandOutcome::Asked { .. }), "an agent's: {is_an_agents}: {asked:?}");
+        assert_eq!(shell.referenced(LIBRARY), [STANDARD], "an agent's: {is_an_agents}");
+        let is_waiting = shell.files.shell.context.update(|app| Evaluations::clear_for_rustide(app, EvaluationWork::Load).is_err());
+        assert_eq!(is_waiting, is_an_agents, "an agent's: {is_an_agents}");
+    }
+}
+
+/// Covers REFS-055 and MCPOPTIONS-041: an agent takes a reference away, and Delete Files is off by the time a person answers the question about the unsaved
+/// edits. The person's answer lends the agent nothing: nothing is written, also not the edits.
+#[test]
+fn answer_question_when_a_person_answers_for_an_agent_without_delete_files_should_write_nothing() {
+    for way in WAYS_TO_REMOVE {
+        // Arrange
+        let shell = shell_about_to_remove(way).expect("the shell can be set up");
+        edit_the_project_file(&shell);
+        let before = shell.text(LIBRARY);
+        let key = shell.reference_key(LIBRARY, STANDARD);
+        let asked = shell.run_as_an_agent_with(&[DELETE_FILES.name], way, &arguments_of(way, &key));
+
+        // Act
+        let answered = shell.run(ANSWER_QUESTION, &[("question", &open_question(&shell)), ("answer", "save")]);
+
+        // Assert
+        assert!(matches!(asked, CommandOutcome::Asked { .. }), "case: {way}: {asked:?}");
+        assert_eq!(shell.text(LIBRARY), before, "case: {way}: {answered:?}");
     }
 }
