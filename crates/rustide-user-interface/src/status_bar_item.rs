@@ -3,14 +3,21 @@
 use std::{cell::Cell, fmt, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, Global, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Div, ElementId, Global, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
+    Point, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px, relative,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
-use crate::{CommandDispatcher, TooltipMemory, icon, menu_rows_state, text_measure::text_width, to_color, toolbar::DISABLED_ICON_OPACITY, triangle::triangle};
+use crate::{
+    CommandDispatcher, TooltipMemory, icon, menu_rows_state,
+    moving_line::{RETURNING_ROUND, returning_left},
+    text_measure::text_width,
+    to_color,
+    toolbar::DISABLED_ICON_OPACITY,
+    triangle::triangle,
+};
 
 /// The menu a status bar item asked to open above the bar, for the main window to show (GITBAR-012).
 #[derive(Debug, Clone)]
@@ -105,9 +112,10 @@ impl StatusBarItem {
         Self::with_value(Some(ItemValue::Progress { completed, total }))
     }
 
-    /// Creates an item that shows a progress bar for something whose end is not known (RESTORE-010): a part of the bar is filled, and that part moves.
+    /// Creates an item that shows a progress bar for something whose end is not known (RESTORE-010): a part of the bar is filled, and that part moves to the
+    /// right end and back again.
     pub fn from_endless_progress() -> Self {
-        Self::with_value(None)
+        Self::with_value(Some(ItemValue::EndlessProgress))
     }
 
     /// Creates an item that shows `value`.
@@ -241,7 +249,7 @@ impl StatusBarItem {
         let value_width = self.value.as_ref().map_or(0.0, |value| match value {
             // gpui rounds the width of a text up.
             ItemValue::Text(text) => self.gap_before_value(theme) + f32::from(text_width(window, theme, text)).ceil(),
-            ItemValue::Progress { .. } => self.gap_before_value(theme) + metrics.status_bar_progress_width.get(),
+            ItemValue::Progress { .. } | ItemValue::EndlessProgress => self.gap_before_value(theme) + metrics.status_bar_progress_width.get(),
         });
         let triangle_width = if self.has_triangle { metrics.status_bar_triangle_gap.get() + metrics.status_bar_triangle_width.get() } else { 0.0 };
         px(2.0 * metrics.status_bar_item_padding.get() + icon_width + value_width + triangle_width)
@@ -253,6 +261,7 @@ impl StatusBarItem {
         let (text, progress) = match &self.value {
             Some(ItemValue::Text(text)) => (Some(text.as_ref()), None),
             Some(ItemValue::Progress { completed, total }) => (None, Some(json!({ "completed": completed, "total": total }))),
+            Some(ItemValue::EndlessProgress) => (None, Some(json!({ "completed": null, "total": null }))),
             None => (None, None),
         };
         let is_actionable = self.command.is_some() || self.menu.is_some();
@@ -358,6 +367,8 @@ enum ItemValue {
         /// How many there are.
         total: usize,
     },
+    /// A progress bar of something whose end is not known.
+    EndlessProgress,
 }
 
 impl ItemValue {
@@ -383,8 +394,29 @@ impl ItemValue {
                     .children(filled)
                     .children(rest)
             }
+            Self::EndlessProgress => render_endless_progress(key, theme),
         }
     }
+}
+
+/// Returns the progress bar of the item known by `key` for something whose end is not known: as large as one whose end is known, with a filled part that moves
+/// and is always wholly there.
+fn render_endless_progress(key: &SharedString, theme: &Theme) -> Div {
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    let part_share = metrics.search_progress_width_fraction;
+    let rest = div().absolute().inset_0().bg(to_color(colors.status_bar_progress_rest)).border_1().border_color(to_color(colors.status_bar_progress_border));
+    let part = div().absolute().top_0().h_full().w(relative(part_share)).bg(to_color(colors.status_bar_progress_filled)).with_animation(
+        ElementId::Name(format!("{key}-status-bar-progress-part").into()),
+        Animation::new(RETURNING_ROUND).repeat(),
+        move |moving, progress| moving.left(relative(returning_left(progress, part_share))),
+    );
+    div()
+        .debug_selector(|| format!("{key}-status-bar-progress"))
+        .relative()
+        .w(px(metrics.status_bar_progress_width.get()))
+        .h(px(metrics.status_bar_progress_height.get()))
+        .child(rest)
+        .child(part)
 }
 
 /// Runs `command` after a click on the status bar.

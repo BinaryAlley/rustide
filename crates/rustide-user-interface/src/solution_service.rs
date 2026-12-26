@@ -20,7 +20,7 @@ use rustide_workspace::{
 use crate::{
     AgentFolders, CommandDispatcher, DebugService, ErrorListService, Evaluations, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService,
     OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage, UnfinishedSaves,
-    check_no_program_is_debugged, drop_in_background,
+    check_no_program_is_debugged, drop_in_background, workspace_load::WorkspaceLoad,
 };
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
@@ -75,8 +75,8 @@ pub struct SolutionService {
     /// The solution file that the language host is to load for its language services, until the load has read it: before that its text may be one of a save
     /// that was cut off (FILECMD-042).
     unread_workspace: Option<(PathBuf, EvaluationClearance)>,
-    /// The language host's load of the solution for its language services; dropping it cancels the load.
-    workspace_task: Option<Task<()>>,
+    /// The language host's load of the solution for its language services.
+    workspace_load: Option<WorkspaceLoad>,
     /// The tasks that wait for the projects that the language host reads again, by the path of the project's file; dropping one cancels its request.
     readings: HashMap<PathBuf, Task<()>>,
     /// Whether all projects are to be read again, and by the language services too, once a person goes on (MCPOPTIONS-065).
@@ -112,7 +112,7 @@ impl SolutionService {
             load_task: None,
             build_task: None,
             unread_workspace: None,
-            workspace_task: None,
+            workspace_load: None,
             readings: HashMap::new(),
             is_load_put_off: false,
             put_off_projects: HashSet::new(),
@@ -347,20 +347,26 @@ impl SolutionService {
 
     /// Has the language host behind `client` load the solution at `path` for its language services, in the place of what it has loaded, as `clearance` allows.
     fn load_workspace(&mut self, path: &Path, client: &LanguageHostClient, clearance: EvaluationClearance, context: &mut Context<'_, Self>) {
-        let opened = client.open_workspace(path, clearance);
-        self.workspace_task = Some(context.spawn(async move |_, task_context: &mut AsyncApp| {
-            match opened.await {
-                Ok(response) => tracing::debug!(?response, "the language host loaded the solution"),
-                Err(error) => tracing::warn!(%error, "the language host could not load the solution"),
-            }
-            task_context.update(|app| LanguageKnowledge::set_loading(app, false));
-        }));
+        // The host is told of the end of the load before it is asked for the next one, so that two never run at once (RESTORE-012).
+        self.workspace_load = None;
+        self.workspace_load = Some(WorkspaceLoad::start(client, path, clearance, context));
     }
 
     /// Has the language host load the open solution again, because its packages have changed (RESTORE-012). What it knew before stays in use until then. A load
-    /// that is still going on is cancelled first, so that two never run at once.
-    #[expect(clippy::unused_self, reason = "nothing is loaded again yet")]
-    pub fn load_language_services_again(&mut self, _context: &mut Context<'_, Self>) {}
+    /// that is still going on is cancelled first, so that two never run at once. The projects are read again as well, because packages bring properties and
+    /// items of their own. Nobody asks for this just then, so it waits for a person when an agent has changed what the projects are made from
+    /// (MCPOPTIONS-065).
+    pub fn load_language_services_again(&mut self, context: &mut Context<'_, Self>) {
+        let Some(client) = LanguageHost::client(context).filter(|_| self.session.is_some()) else { return };
+        match Evaluations::clear_for_rustide(context, EvaluationWork::Load) {
+            Ok(clearance) => self.load_again(&client, &clearance, context),
+            Err(refusal) => {
+                tracing::debug!(refusal, "the packages have changed, and the language services go without them for now");
+                self.put_off_load(context);
+            }
+        }
+        context.notify();
+    }
 
     /// Closes the open solution, if any, and follows `load`, which is under way already. The language host does not open the
     /// solution for its language services, as it does for [`Self::open`]. Whoever runs this has opened the solution: a person or an agent. `load` has got its
@@ -389,10 +395,11 @@ impl SolutionService {
         ErrorListService::clear(context);
         SolutionBuilds::forget_running(context);
         if self.session.is_some() || self.load.is_some() {
-            self.workspace_task = None;
             if let Some(client) = LanguageHost::client(context) {
                 client.close_workspace();
             }
+            // Given up behind that, so that the host does not say of a load that it was cancelled while the solution still counts as open.
+            self.workspace_load = None;
         }
         self.access_task = None;
         self.load_task = None;

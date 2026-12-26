@@ -299,3 +299,44 @@ fn now_when_an_agent_is_behind_it_should_note_what_is_written() {
         assert_eq!(is_waiting, is_noted, "case: {origin:?}");
     }
 }
+
+/// Covers RESTORE-012: two loads never run at once. The one that goes on is given up before the next one is asked for, and the host is never told that the
+/// solution was closed, so it goes on answering from what it knows.
+#[test]
+fn load_language_services_again_when_a_load_goes_on_should_give_it_up_before_the_next() {
+    // Arrange
+    let solution = EvaluatedSolution::new().expect("the solution can be opened");
+    let load_again = || solution.run_for(CommandOrigin::Rustide, |app| solution.shell.solution.update(app, SolutionService::load_language_services_again));
+    let is_load = |message: &MessageToHost| matches!(message, MessageToHost::OpenWorkspaceRequest(_));
+    load_again();
+    let mut host = solution.ready_host().expect("the language host is started");
+    let Some(MessageToHost::OpenWorkspaceRequest(first)) = host.receive_until(is_load) else { panic!("the solution was not loaded") };
+
+    // Act
+    load_again();
+
+    // Assert
+    let Some(MessageToHost::OpenWorkspaceRequest(second)) = host.receive_until(is_load) else { panic!("the solution was not loaded again") };
+    assert_eq!(second.solution_path, first.solution_path);
+    let is_end_of_first = |message: &MessageToHost| matches!(message, MessageToHost::CancelRequestNotification(ended) if ended.request_id == first.request_id);
+    assert!(host.received().iter().any(is_end_of_first), "the first load went on beside the second");
+    assert!(!host.received().iter().any(|message| matches!(message, MessageToHost::WorkspaceClosedNotification(_))), "the solution was closed");
+}
+
+/// Covers RESTORE-043 and MCPOPTIONS-065: new packages are no reason to read what an agent wrote. A person lets it go on.
+#[test]
+fn load_language_services_again_when_an_agent_has_written_a_project_file_should_wait_for_a_person() {
+    // Arrange
+    let solution = EvaluatedSolution::new().expect("the solution can be opened");
+    solution.write_library_as_an_agent();
+
+    // Act
+    solution.run_for(CommandOrigin::Rustide, |app| solution.shell.solution.update(app, SolutionService::load_language_services_again));
+
+    // Assert
+    assert_eq!(solution.status(), WAITING);
+    assert!(solution.host.try_next_start().is_none(), "the projects were read without a person");
+    solution.run_for(CommandOrigin::User, |app| Evaluations::clear(app, EvaluationWork::Build).map(drop)).expect("a person may build");
+    let mut host = solution.ready_host().expect("the language host is started");
+    assert!(host.receive_until(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_))).is_some(), "nothing went on");
+}

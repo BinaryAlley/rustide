@@ -85,10 +85,20 @@ impl SharedErrorList {
 
     /// Begins a run of `source` with the number `number`, as [`ErrorList::begin_run`] does. Call it off the user interface thread.
     pub fn begin_run(&self, source: &'static str, number: u64) {
+        self.begin(|list| list.begin_run(source, number));
+    }
+
+    /// Begins a run of `source` that is no build, as [`ErrorList::begin_run_without_number`] does. Call it off the user interface thread.
+    pub fn begin_run_without_number(&self, source: &'static str) {
+        self.begin(|list| list.begin_run_without_number(source));
+    }
+
+    /// Makes `begin` begin a run.
+    fn begin(&self, begin: impl FnOnce(&mut ErrorList)) {
         let mut back = self.shared.back.lock();
         // The run reads the files with the edits made so far, so these come first.
         self.take_over(&mut back);
-        back.list.begin_run(source, number);
+        begin(&mut back.list);
         back.is_changed = true;
     }
 

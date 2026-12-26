@@ -55,6 +55,23 @@ fn begin_run_when_an_edit_was_made_just_before_should_not_map_the_places_of_the_
     assert!(!list.has_pending_changes());
 }
 
+/// Covers RESTORE-014 and AGENTS.md rule 25: a restore reads the files as they are when it begins, and is no build.
+#[test]
+fn begin_run_without_number_when_an_edit_was_made_just_before_should_not_map_the_places_of_the_run_through_it() {
+    // Arrange
+    let list = SharedErrorList::new();
+    insert_lines(&list, FILE, 10);
+
+    // Act
+    list.begin_run_without_number(SOURCE);
+
+    // Assert
+    list.add(SOURCE, entry(5));
+    list.publish();
+    let snapshot = list.snapshot();
+    assert_eq!((lines(&snapshot), snapshot.run_number()), (vec![5], None));
+}
+
 /// Covers ERRORLIST-033: an entry that is opened right after an edit is opened at its code, although the list does not show the edit yet.
 #[test]
 fn current_place_when_edits_are_pending_should_follow_them() {

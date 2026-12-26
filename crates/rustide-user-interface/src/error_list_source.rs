@@ -29,6 +29,12 @@ impl ErrorListSource {
         self.list.begin_run(self.name, number);
     }
 
+    /// Begins a run as [`Self::begin_run`] does, but of one that is no build, such as a restore of packages. The state `error-list.entries` goes on naming the
+    /// last build.
+    pub fn begin_run_without_number(&self) {
+        self.list.begin_run_without_number(self.name);
+    }
+
     /// Adds `entry`, unless this source added the same one already (ERRORLIST-034). Its place is the one in the file as it was when the run began, or
     /// as it is now when this source never began one.
     pub fn add(&self, entry: ErrorListEntry) {

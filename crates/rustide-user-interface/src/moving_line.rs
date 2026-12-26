@@ -10,6 +10,9 @@ use crate::{ActiveTheme, to_color, to_pixels};
 /// How long the line takes to run from the left end to the right one.
 const RUN: Duration = Duration::from_millis(1_500);
 
+/// How long a part that goes to the right end and back takes for both.
+pub(crate) const RETURNING_ROUND: Duration = RUN.saturating_mul(2);
+
 /// Returns the line that runs across the element it is in while something takes long and nobody knows how long, such as a search. `name` tells it apart from
 /// others, and is its debug selector.
 pub fn moving_line(name: &'static str, app: &App) -> AnyElement {
@@ -24,10 +27,14 @@ pub fn moving_line(name: &'static str, app: &App) -> AnyElement {
 /// Returns the line as [`moving_line`] does, `height` high, for places where it must never look as if it had stopped: its part goes to the right end and back
 /// again, and is always wholly there.
 pub fn returning_line(name: &'static str, height: LogicalPixels, app: &App) -> AnyElement {
-    line_with_part(name, (height, RUN.saturating_mul(2)), app, |progress, width| {
-        let share_of_way = 1.0 - progress.mul_add(2.0, -1.0).abs();
-        share_of_way * (1.0 - width)
-    })
+    line_with_part(name, (height, RETURNING_ROUND), app, returning_left)
+}
+
+/// Returns where the left end of a part is that goes to the right end and back again, from how much of the round is over and how wide the part is. All are
+/// shares of the whole width.
+pub(crate) fn returning_left(progress: f32, width: f32) -> f32 {
+    let share_of_way = 1.0 - progress.mul_add(2.0, -1.0).abs();
+    share_of_way * (1.0 - width)
 }
 
 /// Returns the line that says that a search for results goes on (FINDFILES-031, FINDREF-004), along the lower edge of the element it is in. `name` and the name

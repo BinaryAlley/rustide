@@ -37,6 +37,24 @@ fn lines(snapshot: &ErrorListSnapshot) -> Vec<Option<u32>> {
     snapshot.entries().iter().map(|listed| Some(listed.entry.place.as_ref()?.start?.line)).collect()
 }
 
+/// Covers RESTORE-014: a restore replaces its own entries and is no build.
+#[test]
+fn begin_run_without_number_when_a_build_ran_should_leave_the_build_alone() {
+    // Arrange
+    let mut list = ErrorList::new();
+    list.begin_run(SOURCE, 7);
+    list.add(SOURCE, entry(Severity::Error, 5));
+    insert_lines(&mut list, 2);
+
+    // Act
+    list.begin_run_without_number("Packages");
+    list.add("Packages", entry(Severity::Error, 20));
+
+    // Assert
+    let snapshot = list.snapshot();
+    assert_eq!((lines(&snapshot), snapshot.run_number()), (vec![Some(7), Some(20)], Some(7)));
+}
+
 /// Covers ERRORLIST-033: the edits of a document that was closed without saving are gone, also for what is reported later.
 #[test]
 fn forget_edits_when_called_should_put_entries_back_to_where_they_were_reported() {

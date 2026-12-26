@@ -197,6 +197,7 @@ mod output_reading;
 mod output_scroll;
 mod output_service;
 mod output_viewport;
+mod package_restore;
 mod path_dialog;
 mod pin;
 mod place_starter;
@@ -362,6 +363,7 @@ mod window_menu;
 mod window_placing;
 mod withheld_texts;
 mod work_in_progress;
+mod workspace_load;
 
 pub use active_theme::ActiveTheme;
 pub use agent_connections::{AgentAcceptance, AgentConnections};
@@ -530,6 +532,7 @@ pub use output_reading::OutputReading;
 pub use output_scroll::OutputScroll;
 pub use output_service::OutputService;
 pub use output_viewport::OutputViewport;
+pub use package_restore::{RESTORE_PACKAGES, restore_packages};
 pub use path_dialog::PathDialog;
 #[cfg(any(test, feature = "fixtures"))]
 pub use path_dialog::fail_path_dialogs;

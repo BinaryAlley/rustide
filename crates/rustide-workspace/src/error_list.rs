@@ -192,9 +192,14 @@ impl ErrorList {
     /// until [`Self::finish_project`] (ERRORLIST-031). Places that are added from now on are those of the files as they are now, so they follow the edits made
     /// until they are added.
     pub fn begin_run(&mut self, source: &'static str, number: u64) {
+        self.begin_run_without_number(source);
+        self.run_number = Some(number);
+    }
+
+    /// Begins a run of `source` as [`Self::begin_run`] does, but of one that is no build, such as a restore of packages: the number of the last build stays.
+    pub fn begin_run_without_number(&mut self, source: &'static str) {
         let ordinal = self.runs.get(source).map_or(1, |run| run.ordinal.saturating_add(1));
         self.runs.insert(source, SourceRun { ordinal, first_edit: self.edits.next_number() });
-        self.run_number = Some(number);
         if let Some(first_edit) = self.runs.values().map(|run| run.first_edit).min() {
             self.edits.forget_before(first_edit);
         }
