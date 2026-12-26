@@ -14,6 +14,9 @@ const PROJECT: &str = "work/Zeta.csproj";
 /// The project that is added.
 const ADDED: &str = "work/Added/Added.csproj";
 
+/// Changes a file through Rustide, and returns the end of what the file names afterwards.
+type Change = fn(&SavingShell) -> &'static str;
+
 /// Adds the project [`ADDED`], whose file is made first, to the solution, and returns the end of what it is to be named by afterwards.
 fn add_project(shell: &SavingShell) -> &'static str {
     let path = shell.path(ADDED);
@@ -34,7 +37,7 @@ fn add_reference(shell: &SavingShell) -> &'static str {
 /// from before back as an unsaved change. Otherwise the user goes on writing in a text that is not the one of the file.
 #[test]
 fn seen_when_rustide_changed_an_open_solution_or_project_file_should_follow_the_file() {
-    let changes: [(&str, fn(&SavingShell) -> &'static str); 2] = [(SOLUTION, add_project), (PROJECT, add_reference)];
+    let changes: [(&str, Change); 2] = [(SOLUTION, add_project), (PROJECT, add_reference)];
     let mut wrong = Vec::new();
     for (name, change) in changes {
         // Arrange
