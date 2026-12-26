@@ -1,6 +1,7 @@
 using System.Text;
 using Rustide.Host;
 using Rustide.Host.Building;
+using Rustide.Host.Projects;
 using Rustide.Host.Protocol;
 using Rustide.Host.Testing;
 
@@ -23,6 +24,13 @@ if (args is ["test"])
     // The test platform and the test frameworks write to standard error too, from their own threads.
     await new TestSession(input, output, TextWriter.Synchronized(Console.Error)).RunAsync();
     // A test platform that did not react to being ended may still have threads; they must not keep the process.
+    Environment.Exit(0);
+}
+if (args is ["projects"])
+{
+    // The template engine of the .NET SDK logs from its own threads.
+    await new ProjectSession(input, output, TextWriter.Synchronized(Console.Error)).RunAsync();
+    // An engine that did not react to being cancelled may still have threads; they must not keep the process.
     Environment.Exit(0);
 }
 await new HostSession(input, output, Console.Error).RunAsync();

@@ -55,6 +55,9 @@ internal static class MessageCodec
             TestOutputNotification => ("testOutputNotification", ProtocolJsonContext.Default.TestOutputNotification),
             DiscoverTestsResponse => ("discoverTestsResponse", ProtocolJsonContext.Default.DiscoverTestsResponse),
             RunTestsResponse => ("runTestsResponse", ProtocolJsonContext.Default.RunTestsResponse),
+            ListProjectKindsResponse => ("listProjectKindsResponse", ProtocolJsonContext.Default.ListProjectKindsResponse),
+            ProjectCreationPlannedNotification => ("projectCreationPlannedNotification", ProtocolJsonContext.Default.ProjectCreationPlannedNotification),
+            CreateProjectResponse => ("createProjectResponse", ProtocolJsonContext.Default.CreateProjectResponse),
             _ => throw new ArgumentException($"{message.GetType()} is not a message of the protocol.", nameof(message)),
         };
         ArrayBufferWriter<byte> buffer = new();
@@ -109,6 +112,8 @@ internal static class MessageCodec
                 "buildOutputTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.BuildOutputTakenNotification),
                 "discoverTestsRequest" => body.Deserialize(ProtocolJsonContext.Default.DiscoverTestsRequest),
                 "runTestsRequest" => body.Deserialize(ProtocolJsonContext.Default.RunTestsRequest),
+                "listProjectKindsRequest" => body.Deserialize(ProtocolJsonContext.Default.ListProjectKindsRequest),
+                "createProjectRequest" => body.Deserialize(ProtocolJsonContext.Default.CreateProjectRequest),
                 _ => throw new InvalidMessageException($"unknown message type `{messageType}`"),
             };
             // The JSON reader checks that fields are not null, but not the elements of lists.
