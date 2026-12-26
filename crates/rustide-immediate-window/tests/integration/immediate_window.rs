@@ -414,7 +414,8 @@ fn typing_when_the_selection_was_made_upwards_should_replace_its_part_in_the_las
     assert_eq!((shell.last_line().as_str(), shell.lines()), ("geta", before));
 }
 
-/// Covers IMMEDIATE-009 and IMMEDIATE-028: Clear All, by a person or by an agent, leaves the last line with the caret where it is, so that typing goes on there.
+/// Covers IMMEDIATE-009 and IMMEDIATE-028: Clear All, by a person or by an agent, leaves the last line with the caret where it is, so that typing goes on
+/// there.
 #[test]
 fn clear_when_the_caret_is_inside_the_last_line_should_leave_it_there() {
     // Arrange
@@ -431,7 +432,8 @@ fn clear_when_the_caret_is_inside_the_last_line_should_leave_it_there() {
     assert_eq!((shell.last_line().as_str(), shell.lines()), ("bexta", Vec::new()));
 }
 
-/// Covers IMMEDIATE-039: the caret is on an input that has run, and several lines are pasted. They are run, and the input that has run already is not run again.
+/// Covers IMMEDIATE-039: the caret is on an input that has run, and several lines are pasted. They are run, and the input that has run already is not run
+/// again.
 #[test]
 fn paste_when_the_caret_is_on_an_earlier_input_should_not_run_that_again() {
     // Arrange

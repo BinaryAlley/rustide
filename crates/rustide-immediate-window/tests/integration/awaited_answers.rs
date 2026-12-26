@@ -111,18 +111,21 @@ fn paste_when_the_text_has_several_lines_should_run_them_one_after_the_other() {
     assert_eq!((evaluated(&program), shell.last_line()), (vec!["Slow()".to_owned(), "name".to_owned()], String::new()));
 }
 
-/// Covers IMMEDIATE-038: a person pastes two lines and chooses another call while the first is evaluated. The second one runs in the call that the first ran in,
-/// where its names mean what they meant when the text was pasted.
+/// Covers IMMEDIATE-038: a person pastes two lines and chooses another call while the first is evaluated. The second one runs in the call that the first ran
+/// in, where its names mean what they meant when the text was pasted.
 #[test]
 fn paste_when_another_call_is_chosen_between_two_lines_should_run_both_in_the_same_call() {
     // Arrange
     let (shell, program) = ImmediateShell::paused().expect("the program pauses");
-    let frame = |id: u32, name: &str, line: u32| json!({"id": id, "name": name, "line": line, "column": 1, "source": {"name": "Program.cs", "path": "Program.cs"}});
+    let frame =
+        |id: u32, name: &str, line: u32| json!({"id": id, "name": name, "line": line, "column": 1, "source": {"name": "Program.cs", "path": "Program.cs"}});
     shell.fake_adapter.set_frames(vec![frame(1, "Grow", 5), frame(2, "Main", 9)]);
     program.report("continued", json!({"threadId": 1, "allThreadsContinued": true}));
     program.pause("breakpoint");
     let has_two_calls = shell.wait_until(|waiting| {
-        waiting.context.update(|app| matches!(DebugService::global(app).read(app).paused_frames(), Some((_, PausedFrames::Listed { frames, .. })) if frames.len() == 2))
+        waiting
+            .context
+            .update(|app| matches!(DebugService::global(app).read(app).paused_frames(), Some((_, PausedFrames::Listed { frames, .. })) if frames.len() == 2))
     });
     shell.fake_adapter.hold_next_value("Slow()", "1");
     shell.set_clipboard("Slow()\ndepth");

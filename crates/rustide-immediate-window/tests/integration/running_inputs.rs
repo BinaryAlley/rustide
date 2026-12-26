@@ -175,8 +175,8 @@ fn state_when_the_sheet_has_lines_should_give_the_part_that_was_asked_for() {
     assert_eq!(labels, ["Cut", "Copy", "Paste", "Clear All"]);
 }
 
-/// Covers IMMEDIATE-005 with AGENTS.md rule 30: a debugger that gives a hundred members and does not say how many there are leaves open whether there are more. A
-/// line below them says so.
+/// Covers IMMEDIATE-005 with AGENTS.md rule 30: a debugger that gives a hundred members and does not say how many there are leaves open whether there are more.
+/// A line below them says so.
 #[test]
 fn run_last_line_when_the_number_of_members_is_not_known_should_say_that_there_can_be_more() {
     // Arrange
