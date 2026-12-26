@@ -4,6 +4,8 @@ use std::ops::Range;
 
 use quick_xml::{Reader, events::Event};
 
+use crate::xml_elements::attribute_place;
+
 /// The character that some programs write at the beginning of a file to tell its encoding.
 const BYTE_ORDER_MARK: char = '\u{feff}';
 
@@ -157,21 +159,4 @@ fn note_other_content(open: &mut [OpenElement]) {
 /// Returns how far `reader` is in its text.
 fn position(reader: &Reader<&[u8]>) -> usize {
     usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX)
-}
-
-/// Returns where the value of the attribute `wanted` is that the tag at `tag` of `text` has, without the quotes.
-fn attribute_place(text: &str, tag: &Range<usize>, wanted: &str) -> Option<Range<usize>> {
-    let source = text.get(tag.clone())?;
-    let mut position = source.find(|character: char| character.is_ascii_whitespace())?;
-    loop {
-        let (before_value, value) = source.get(position..)?.split_once('=')?;
-        let quoted = value.trim_start();
-        let quote = quoted.chars().next().filter(|character| matches!(character, '"' | '\''))?;
-        let length = quoted.get(1..)?.find(quote)?;
-        let start = source.len() - quoted.len() + 1;
-        if before_value.trim() == wanted {
-            return Some(tag.start + start..tag.start + start + length);
-        }
-        position = start + length + 1;
-    }
 }

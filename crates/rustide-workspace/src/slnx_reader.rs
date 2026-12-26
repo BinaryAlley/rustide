@@ -151,18 +151,13 @@ fn mappings_of(
     platforms: &[String],
     rules: &HashMap<PathBuf, Vec<SlnxRule>>,
 ) -> HashMap<PathBuf, ProjectMapping> {
-    let defaults = SolutionConfigurations::new(Vec::new(), Vec::new(), HashMap::new());
-    let (configurations, platforms) = if configurations.is_empty() || platforms.is_empty() {
-        (defaults.configurations().to_vec(), defaults.platforms().to_vec())
-    } else {
-        (configurations.to_vec(), platforms.to_vec())
-    };
+    let names = SolutionConfigurations::new(configurations.to_vec(), platforms.to_vec(), HashMap::new());
     let mut mappings = HashMap::new();
     for path in project_paths {
         let Some(project_rules) = rules.get(path) else { continue };
         let mut mapping = ProjectMapping::default();
-        for configuration in &configurations {
-            for platform in &platforms {
+        for configuration in names.configurations() {
+            for platform in names.platforms() {
                 let pair = (configuration.clone(), platform.clone());
                 let mut selection = ProjectSelection { configuration: pair.0.clone(), platform: pair.1.clone(), is_built: true };
                 for rule in project_rules {

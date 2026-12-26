@@ -1975,3 +1975,93 @@ fn manager_commands_when_an_agent_runs_them_while_the_options_window_is_open_sho
     assert_eq!(of_the_user, CommandOutcome::Completed);
     assert_ne!(manager_field(&shell, "newConfiguration"), Value::Null, "the user gets the dialog");
 }
+
+/// Builds App in `configuration` in the active pair of `shell` and saves all, and returns whether everything was saved.
+fn build_app_in(shell: &ConfigShell, configuration: &str) -> bool {
+    let app = shell.path_of("App/App.csproj").to_string_lossy().into_owned();
+    let arguments = [("project", app.as_str()), ("configuration", configuration), ("platform", "AnyCPU"), ("build", "true")];
+    let changed = run_with(shell, "build.set-project-context", &arguments);
+    let saved = shell.run("file.save-all");
+    let is_done = shell.wait_until(|shell| configurations(shell).get("hasUnsavedChanges") == Some(&json!(false)));
+    is_done && (changed, saved) == (CommandOutcome::Completed, CommandOutcome::Completed)
+}
+
+/// Covers BUILDCONFIG-055: when one project is built otherwise in one pair, one rule is written, and nothing else in the solution file changes.
+#[test]
+fn save_all_when_one_project_is_built_otherwise_should_write_one_rule() {
+    // Arrange
+    let shell = standard_shell();
+
+    // Act
+    let is_saved = build_app_in(&shell, "Release");
+
+    // Assert
+    let written = fs::read_to_string(shell.path_of("Shop.slnx")).expect("the solution file can be read");
+    let app = "<Project Path=\"App/App.csproj\">\n    <BuildType Solution=\"Debug|Any CPU\" Project=\"Release\" />\n  </Project>";
+    assert!(is_saved, "{}", shell.state("shell.status-bar"));
+    assert_eq!(written, SOLUTION.replace("<Project Path=\"App/App.csproj\" />", app));
+}
+
+/// Covers BUILDCONFIG-053 and BUILDCONFIG-055: a name and a rule that another program has written since the solution was opened stay when something else is
+/// changed.
+#[test]
+fn save_all_when_another_program_added_a_name_and_a_rule_should_keep_both() {
+    // Arrange
+    let shell = standard_shell();
+    let path = shell.path_of("Shop.slnx");
+    let lib = "<Project Path=\"Lib/Lib.csproj\">\n    <Build Solution=\"Release|x64\" Project=\"false\" />\n  </Project>";
+    let name = "    <BuildType Name=\"Nightly\" />\n";
+    let pulled = SOLUTION.replace("<Project Path=\"Lib/Lib.csproj\" />", lib).replace("    <Platform Name=\"Any CPU\" />\n", &format!("{name}    <Platform Name=\"Any CPU\" />\n"));
+    fs::write(&path, pulled).expect("the solution file can be written");
+
+    // Act
+    let is_saved = build_app_in(&shell, "Release");
+
+    // Assert
+    let written = fs::read_to_string(&path).expect("the solution file can be read");
+    assert!(is_saved, "{}", shell.state("shell.status-bar"));
+    assert!(written.contains("<BuildType Solution=\"Debug|Any CPU\" Project=\"Release\" />"), "{written}");
+    assert!(written.contains(lib) && written.contains(name), "{written}");
+}
+
+/// Covers BUILDCONFIG-055: what counts as changed is what differs from the file as it was saved last, so a change that is taken back after a save is written.
+#[test]
+fn save_all_when_a_saved_change_is_taken_back_should_write_that() {
+    // Arrange
+    let shell = standard_shell();
+    let was_saved = build_app_in(&shell, "Release");
+
+    // Act
+    let is_saved = build_app_in(&shell, "Debug");
+
+    // Assert
+    let written = fs::read_to_string(shell.path_of("Shop.slnx")).expect("the solution file can be read");
+    assert!(was_saved && is_saved, "{}", shell.state("shell.status-bar"));
+    assert!(!written.contains("Project=\"Release\""), "{written}");
+}
+
+/// Covers BUILDCONFIG-056: a solution or project file that is no valid one any more is not written, and the status bar names it and says why. The change stays
+/// unsaved.
+#[test]
+fn save_all_when_a_file_is_no_valid_one_any_more_should_leave_it_and_say_why() {
+    for (file, broken) in [("Shop.slnx", SOLUTION.replace("</Configurations>", "")), ("App/App.csproj", PROJECT.replacen("</PropertyGroup>", "", 1))] {
+        // Arrange
+        let shell = standard_shell();
+        run_with(&shell, "build.create-configuration", &[("name", "Staging"), ("createInProjects", "true")]);
+        let path = shell.path_of(file);
+        fs::write(&path, &broken).expect("the file can be written");
+
+        // Act
+        shell.run("file.save-all");
+
+        // Assert
+        let is_told = |shell: &ConfigShell| {
+            let state = shell.state("shell.status-bar");
+            let text = state.get("text").and_then(Value::as_str).unwrap_or_default();
+            text.contains(&*path.to_string_lossy()) && text.contains("could not be saved: it is no valid")
+        };
+        assert!(shell.wait_until(is_told), "case: {file}: {}", shell.state("shell.status-bar"));
+        assert_eq!(fs::read_to_string(&path).expect("the file can be read"), broken, "case: {file}");
+        assert_eq!(configurations(&shell).get("hasUnsavedChanges"), Some(&json!(true)), "case: {file}");
+    }
+}

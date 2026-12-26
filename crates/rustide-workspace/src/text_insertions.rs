@@ -1,39 +1,50 @@
 //! The [`TextInsertions`] type.
 
-/// New lines for a text that stays as it is everywhere else, also where its line endings are mixed (FILEOP-090).
+use std::ops::Range;
+
+/// New lines and other changes for a text that stays as it is everywhere else, also where its line endings are mixed (FILEOP-090).
 #[derive(Debug, Clone)]
-pub(crate) struct TextInsertions<'text> {
+pub struct TextInsertions<'text> {
     /// The text.
     text: &'text str,
-    /// The places in it, with what is inserted there, in the order in which it was added.
-    inserted: Vec<(usize, String)>,
+    /// The places in it, with what takes the place of what is there, in the order in which it was added.
+    inserted: Vec<(Range<usize>, String)>,
 }
 
 impl<'text> TextInsertions<'text> {
     /// Creates the insertions for `text`, of which there are none yet.
-    pub(crate) const fn new(text: &'text str) -> Self {
+    pub const fn new(text: &'text str) -> Self {
         Self { text, inserted: Vec::new() }
     }
 
     /// Adds `lines` at the byte `place`, which is the start of a line or the end of the text. They end as the lines around them do. When the last line of the
     /// text has no line ending, the last new one gets none either.
-    pub(crate) fn add_lines(&mut self, place: usize, lines: &[String]) {
+    pub fn add_lines(&mut self, place: usize, lines: &[String]) {
         let ending = ending_at(self.text, place);
         let joined = lines.join(ending);
         let is_after_an_ending = self.text.get(..place).is_none_or(|before| before.is_empty() || before.ends_with('\n'));
         let block = if is_after_an_ending { format!("{joined}{ending}") } else { format!("{ending}{joined}") };
-        self.inserted.push((place, block));
+        self.inserted.push((place..place, block));
     }
 
-    /// Returns the text with everything inserted. What was added at the same place comes in the order in which it was added.
-    pub(crate) fn finish(mut self) -> String {
-        self.inserted.sort_by_key(|(place, _)| *place);
+    /// Puts `new` in the place of what is at `place`. Nothing at all takes it out.
+    pub fn replace(&mut self, place: Range<usize>, new: String) {
+        self.inserted.push((place, new));
+    }
+
+    /// Returns the text with everything inserted. What was added at the same place comes in the order in which it was added. Of two changes of the same part
+    /// only the first one counts.
+    pub fn finish(mut self) -> String {
+        self.inserted.sort_by_key(|(place, _)| (place.start, place.end));
         let mut result = String::with_capacity(self.text.len());
         let mut copied = 0;
-        for (place, block) in &self.inserted {
-            result.push_str(self.text.get(copied..*place).unwrap_or_default());
+        for (place, block) in self.inserted.iter().filter(|(place, _)| place.start <= place.end) {
+            if place.start < copied {
+                continue;
+            }
+            result.push_str(self.text.get(copied..place.start).unwrap_or_default());
             result.push_str(block);
-            copied = *place;
+            copied = place.end;
         }
         result.push_str(self.text.get(copied..).unwrap_or_default());
         result

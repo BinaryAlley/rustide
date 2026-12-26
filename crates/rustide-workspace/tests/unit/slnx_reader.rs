@@ -130,3 +130,19 @@ fn read_slnx_with_configurations_when_there_is_no_configurations_element_should_
     assert_eq!(configurations.platforms(), ["Any CPU"]);
     assert_eq!((selection.is_built, selection.platform.as_str()), (true, "x64"));
 }
+
+/// Covers BUILDCONFIG-020 and BUILDCONFIG-055: a file that names its configurations but no platform has the usual platform, and its rules count for the pairs
+/// that the solution has.
+#[test]
+fn read_slnx_with_configurations_when_no_platform_is_named_should_apply_rules_to_the_named_configurations() {
+    // Arrange
+    let text = "<Solution><Configurations><BuildType Name=\"Live\" /></Configurations><Project Path=\"App.csproj\"><Build Project=\"false\" /></Project></Solution>";
+    let folder = Path::new("Folder");
+
+    // Act
+    let (_, configurations) = read_slnx_with_configurations(folder, text).expect("the solution can be read");
+
+    // Assert
+    assert_eq!((configurations.configurations(), configurations.platforms()), (&["Live".to_owned()][..], &["Any CPU".to_owned()][..]));
+    assert!(!configurations.selection_for(&folder.join("App.csproj"), "Live", "Any CPU").is_built);
+}

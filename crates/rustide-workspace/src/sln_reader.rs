@@ -52,6 +52,69 @@ pub(crate) fn folder_identifier(text: &str, names: &[String]) -> Option<String> 
     current.cloned()
 }
 
+/// The declaration of a project or solution folder, as it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DeclaredProject<'text> {
+    /// The identifier of its type.
+    pub(crate) project_type: &'text str,
+    /// Its name.
+    pub(crate) name: &'text str,
+    /// Its path.
+    pub(crate) path: &'text str,
+    /// Its identifier.
+    pub(crate) identifier: &'text str,
+}
+
+/// Returns what `line` declares, or `None` when it is no declaration with all four parts.
+pub(crate) fn declared_project(line: &str) -> Option<DeclaredProject<'_>> {
+    let quoted: Vec<&str> = line.trim_start().strip_prefix("Project(")?.split('"').skip(1).step_by(2).collect();
+    if let [project_type, name, path, identifier] = quoted.as_slice() { Some(DeclaredProject { project_type, name, path, identifier }) } else { None }
+}
+
+/// A line that says how a project is built in one pair of the solution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RuleLine {
+    /// The identifier of the project, without braces and in upper case.
+    pub(crate) identifier: String,
+    /// The configuration of the solution.
+    pub(crate) configuration: String,
+    /// The platform of the solution.
+    pub(crate) platform: String,
+    /// What the line sets.
+    pub(crate) kind: RuleLineKind,
+    /// What it sets that to.
+    pub(crate) value: String,
+}
+
+/// What a [`RuleLine`] sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RuleLineKind {
+    /// The project's own configuration and platform.
+    Active,
+    /// That the project takes part in a build.
+    Build,
+    /// Something that Rustide does not know, such as whether the project is deployed.
+    Other,
+}
+
+impl RuleLine {
+    /// Reads `line`, or returns `None` when it is no such line.
+    pub(crate) fn parse(line: &str) -> Option<Self> {
+        let (key, value) = line.split_once('=')?;
+        let (identifier, rest) = key.trim().split_once('.')?;
+        let active = rest.strip_suffix(".ActiveCfg").map(|pair| (pair, RuleLineKind::Active));
+        let built = || rest.strip_suffix(".Build.0").map(|pair| (pair, RuleLineKind::Build));
+        let (pair, kind) = active.or_else(built).unwrap_or((rest, RuleLineKind::Other));
+        let (configuration, platform) = parse_mapped_pair(pair)?;
+        Some(Self { identifier: normalize_identifier(identifier), configuration, platform, kind, value: value.trim().to_owned() })
+    }
+
+    /// Returns whether the line is about the pair of `configuration` and `platform` of the solution.
+    pub(crate) fn is_for(&self, configuration: &str, platform: &str) -> bool {
+        self.configuration.eq_ignore_ascii_case(configuration) && self.platform.eq_ignore_ascii_case(platform)
+    }
+}
+
 /// Returns the entries of the `.sln` text `text`, resolving paths against `folder`.
 #[cfg(test)]
 pub(crate) fn read_sln(folder: &Path, text: &str) -> Result<Vec<SolutionEntry>, String> {
@@ -122,15 +185,13 @@ fn parse_lines(folder: &Path, text: &str) -> Result<ParsedSolution, String> {
     for (line_index, raw_line) in text.lines().enumerate() {
         let line = raw_line.trim();
         if line.starts_with("Project(") {
-            let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
-            let [project_type, name, relative_path, identifier] = quoted.as_slice() else {
+            let Some(declared) = declared_project(line) else {
                 return Err(format!("line {} declares a project without a type, name, path and identifier", line_index.saturating_add(1)));
             };
-            let identifier = normalize_identifier(identifier);
-            let is_folder = normalize_identifier(project_type) == SOLUTION_FOLDER_TYPE;
-            parsed
-                .items
-                .insert(identifier.clone(), ParsedItem { is_folder, name: (*name).to_owned(), path: resolve_path(folder, relative_path), files: Vec::new() });
+            let identifier = normalize_identifier(declared.identifier);
+            let is_folder = normalize_identifier(declared.project_type) == SOLUTION_FOLDER_TYPE;
+            let path = resolve_path(folder, declared.path);
+            parsed.items.insert(identifier.clone(), ParsedItem { is_folder, name: declared.name.to_owned(), path, files: Vec::new() });
             parsed.order.push(identifier.clone());
             current_item = Some(identifier);
         } else if line == "EndProject" {
@@ -173,31 +234,13 @@ fn parse_lines(folder: &Path, text: &str) -> Result<ParsedSolution, String> {
 
 /// Adds one line of `ProjectConfigurationPlatforms` to `parsed`, when it is one this reader uses.
 fn read_project_rule(parsed: &mut ParsedSolution, line: &str) {
-    let Some((left, right)) = line.split_once('=') else { return };
-    let left = left.trim();
-    let Some((identifier, rest)) = left.split_once('.') else { return };
-    let Some((pair_text, suffix)) =
-        rest.strip_suffix(".ActiveCfg").map(|pair| (pair, "ActiveCfg")).or_else(|| rest.strip_suffix(".Build.0").map(|pair| (pair, "Build.0")))
-    else {
-        return;
-    };
-    let Some((configuration, platform)) = pair_text.split_once('|') else { return };
-    let (configuration, platform) = (configuration.trim(), platform.trim());
-    if configuration.is_empty() || platform.is_empty() {
-        return;
-    }
-    let identifier = normalize_identifier(identifier);
-    let rules = parsed.project_rules.entry(identifier).or_default();
-    let key = format!("{}|{}", configuration.to_lowercase(), platform.to_lowercase());
-    let rule = rules.pairs.entry(key).or_default();
-    match suffix {
-        "ActiveCfg" => {
-            if let Some(mapped) = parse_mapped_pair(right) {
-                rule.active = Some(mapped);
-            }
-        }
-        "Build.0" => rule.is_built = true,
-        _ => {}
+    let Some(read) = RuleLine::parse(line).filter(|read| read.kind != RuleLineKind::Other) else { return };
+    let rules = parsed.project_rules.entry(read.identifier).or_default();
+    let rule = rules.pairs.entry(format!("{}|{}", read.configuration.to_lowercase(), read.platform.to_lowercase())).or_default();
+    match read.kind {
+        RuleLineKind::Active => rule.active = parse_mapped_pair(&read.value).or_else(|| rule.active.take()),
+        RuleLineKind::Build => rule.is_built = true,
+        RuleLineKind::Other => {}
     }
 }
 

@@ -91,6 +91,14 @@ impl SolutionConfigurations {
     }
 }
 
+impl ProjectSelection {
+    /// Returns whether both say the same, whatever the letter case of the names.
+    pub fn is_same_as(&self, other: &Self) -> bool {
+        let has_same_names = self.configuration.eq_ignore_ascii_case(&other.configuration) && self.platform.eq_ignore_ascii_case(&other.platform);
+        has_same_names && self.is_built == other.is_built
+    }
+}
+
 impl ProjectMapping {
     /// Creates a mapping from `selections`, each for a solution pair.
     pub fn new(selections: impl IntoIterator<Item = (String, String, ProjectSelection)>) -> Self {

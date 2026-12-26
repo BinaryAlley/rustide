@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::{
     SolutionEntry,
-    sln_reader::{read_sln, read_sln_with_configurations},
+    sln_reader::{RuleLine, RuleLineKind, read_sln, read_sln_with_configurations},
     solution_file::resolve_path,
 };
 
@@ -162,4 +162,20 @@ fn read_sln_with_configurations_when_mapping_lines_are_incomplete_should_ignore_
 
     // Assert
     assert_eq!(selection, crate::ProjectSelection { configuration: "Debug".to_owned(), platform: "x64".to_owned(), is_built: true });
+}
+
+/// Covers BUILDCONFIG-055: a line that says how a project is built is read whatever its spelling, one of an unknown kind is told as such, and anything else is
+/// none.
+#[test]
+fn parse_when_a_line_is_a_rule_should_tell_its_parts() {
+    // Act
+    let read = ["\t{ab}.Debug|Any CPU.ActiveCfg=Live|x64", "{AB}.Debug|Any CPU.Build.0 = Live|x64", "AB.Debug|Any CPU.Deploy.0 = Live|x64"].map(RuleLine::parse);
+    let others = ["{AB}.Debug.ActiveCfg = A|B", "{AB} = {CD}", "# note", ""].map(RuleLine::parse);
+
+    // Assert
+    let kinds: Vec<RuleLineKind> = read.iter().flatten().map(|line| line.kind).collect();
+    assert_eq!(kinds, [RuleLineKind::Active, RuleLineKind::Build, RuleLineKind::Other]);
+    assert!(read.iter().flatten().all(|line| line.identifier == "AB" && line.value == "Live|x64"), "{read:?}");
+    assert_eq!(read.map(|line| line.is_some_and(|line| line.is_for("debug", "ANY CPU"))), [true, true, false]);
+    assert_eq!(others, [None, None, None, None]);
 }

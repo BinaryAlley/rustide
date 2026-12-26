@@ -36,3 +36,21 @@ fn line_start_when_a_place_is_in_a_line_should_return_where_it_begins() {
     assert_eq!(line_start("ab\ncd", 4), 3);
     assert_eq!(line_start("ab\ncd", 1), 0);
 }
+
+/// Covers BUILDCONFIG-055: a part of the text gives way to another one or to nothing, what is inserted at its beginning comes before it, and of two changes of
+/// the same part only the first counts.
+#[test]
+fn finish_when_parts_were_replaced_should_keep_everything_around_them() {
+    // Arrange
+    let mut changes = TextInsertions::new("one two three");
+    changes.replace(8..13, String::new());
+    changes.replace(4..7, "2".to_owned());
+    changes.replace(5..6, "lost".to_owned());
+    changes.replace(4..4, "and ".to_owned());
+
+    // Act
+    let result = changes.finish();
+
+    // Assert
+    assert_eq!(result, "one and 2 ");
+}

@@ -70,6 +70,15 @@ pub enum SolutionFileEditError {
         /// The name of the section.
         header: &'static str,
     },
+    /// The text is no solution file, so that nothing in it can be told for certain.
+    #[error("it is no valid solution file: {reason}.")]
+    Invalid {
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// The changed text does not have everything that the old one has, or does not say what it is to say.
+    #[error("it is written in a way in which something else in it would be lost.")]
+    WouldLose,
 }
 
 /// Why a project cannot be added to a solution file. The texts are the ones the user sees (NEWPROJ-051).

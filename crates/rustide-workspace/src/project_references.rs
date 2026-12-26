@@ -11,7 +11,7 @@ use rustide_platform::{is_same_path, part_key};
 use rustide_text::LineEnding;
 
 use crate::{
-    ProjectReferencesError,
+    ProjectReferencesError, TextInsertions,
     project_layout::{ProjectLayout, ReferenceEntry},
     solution_file::{file_stem_text, resolve_path},
 };
@@ -227,20 +227,12 @@ impl ProjectReferences {
     }
 
     /// Returns the text with each of `edits` made: a place, and what stands there afterwards. One that overlaps an earlier one is left out.
-    fn with_edits(&self, mut edits: Vec<(Range<usize>, String)>) -> String {
-        edits.sort_by_key(|(place, _)| place.start);
-        let mut edited = String::with_capacity(self.text.len());
-        let mut position = 0;
+    fn with_edits(&self, edits: Vec<(Range<usize>, String)>) -> String {
+        let mut changes = TextInsertions::new(&self.text);
         for (place, new_text) in edits {
-            if place.start < position {
-                continue;
-            }
-            edited.push_str(self.text_at(position..place.start));
-            edited.push_str(&new_text);
-            position = place.end;
+            changes.replace(place, new_text);
         }
-        edited.push_str(self.text_at(position..self.text.len()));
-        edited
+        changes.finish()
     }
 
     /// Returns the line break and the spaces before `position`, or `None` when something else stands before it in its line, or no line does.

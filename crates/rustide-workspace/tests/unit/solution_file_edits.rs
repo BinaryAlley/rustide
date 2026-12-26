@@ -5,7 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{ProjectMapping, ProjectSelection, SolutionConfigurations, solution_file_edits::edit_solution_file};
+use proptest::prelude::*;
+
+use crate::{
+    ProjectMapping, ProjectSelection, SolutionConfigurations, SolutionFile, SolutionFileEditError, change_solution_file, solution_file_edits::edit_solution_file,
+};
 
 /// A project with what it is built as in some pairs of a configuration and a platform of the solution.
 type MappedProject<'name> = (PathBuf, Vec<(&'name str, &'name str, ProjectSelection)>);
@@ -538,5 +542,180 @@ fn edit_solution_file_when_line_endings_are_mixed_should_keep_each() {
 
         // Assert
         assert!(edited.contains(kept), "case: {name}: {edited:?}");
+    }
+}
+
+/// Returns the configurations of the solution file at `path`, whose text is `text`.
+fn read_configurations(path: &Path, text: &str) -> SolutionConfigurations {
+    SolutionFile::parse(path, text).expect("the solution can be read").configurations().clone()
+}
+
+/// Returns `configurations` with the project at `project` built as `chosen` in the pair of `configuration` and `platform`.
+fn with_selection(configurations: &SolutionConfigurations, project: &Path, pair: (&str, &str), chosen: ProjectSelection) -> SolutionConfigurations {
+    let mut mappings = configurations.mappings().clone();
+    mappings.entry(project.to_path_buf()).or_default().insert(pair.0, pair.1, chosen);
+    SolutionConfigurations::new(configurations.configurations().to_vec(), configurations.platforms().to_vec(), mappings)
+}
+
+/// Covers BUILDCONFIG-056: a file that is no valid solution file is refused with the reason, and so nothing is written.
+#[test]
+fn change_solution_file_when_the_file_is_broken_should_say_why() {
+    let cases = [
+        ("Demo.slnx", "<Solution><Configurations></Solution>", "it is no valid solution file: "),
+        ("Demo.slnx", "<Other />", "it is no valid solution file: there is no <Solution> element."),
+        ("Demo.slnx", "<Solution><Project Path=\"a", "it is no valid solution file: "),
+        ("Demo.sln", "Project(\"{A}\") = \"App\"\nEndProject\n", "it is no valid solution file: line 1 "),
+        ("Demo.txt", "", "it is no valid solution file: its kind is not known."),
+        ("Demo.sln", "Global\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\nEndGlobal\n", "the section SolutionConfigurationPlatforms has no end."),
+    ];
+    for (name, text, expected) in cases {
+        // Arrange
+        let opened = configurations_with(&["Debug"], &["Any CPU"], Vec::new());
+        let wanted = configurations_with(&["Debug", "Staging"], &["Any CPU"], Vec::new());
+
+        // Act
+        let result = change_solution_file(Path::new(name), text, &opened, &wanted);
+
+        // Assert
+        let error = result.expect_err("a broken file is not changed");
+        assert!(error.to_string().starts_with(expected), "case: {text}: {error}");
+    }
+}
+
+/// Covers BUILDCONFIG-056: when the changed text would not say what it is to say, as when a project is in the file twice in a way that the last one decides,
+/// the file is refused instead of written.
+#[test]
+fn change_solution_file_when_the_result_would_not_say_what_is_wanted_should_refuse() {
+    // Arrange
+    let path = Path::new("Folder").join("Demo.slnx");
+    let nested = "<Solution>\n  <Project Path=\"App.csproj\">\n    <Group><BuildType Project=\"Special\" /></Group>\n  </Project>\n</Solution>\n";
+    let opened = read_configurations(&path, nested);
+    let app = Path::new("Folder").join("App.csproj");
+    let wanted = with_selection(&opened, &app, ("Debug", "Any CPU"), selection("Special", "Any CPU", false));
+    let wanted = with_selection(&wanted, &app, ("Release", "Any CPU"), selection("Release", "Any CPU", true));
+
+    // Act
+    let result = change_solution_file(&path, nested, &opened, &wanted);
+
+    // Assert
+    assert_eq!(result, Err(SolutionFileEditError::WouldLose));
+}
+
+/// Covers BUILDCONFIG-053 and BUILDCONFIG-055: what another program has changed since the file was read stays: a name, a name that is gone, and a rule.
+#[test]
+fn change_solution_file_when_another_program_changed_the_file_should_merge_both() {
+    // Arrange
+    let path = Path::new("Folder").join("Demo.slnx");
+    let file = |names: &str, rule: &str| format!("<Solution>\n  <Configurations>\n{names}  </Configurations>\n  <Project Path=\"App.csproj\">\n{rule}  </Project>\n</Solution>\n");
+    let name = |name: &str| format!("    <BuildType Name=\"{name}\" />\n");
+    let platform = "    <Platform Name=\"Any CPU\" />\n";
+    let opened = read_configurations(&path, &file(&[name("Debug").as_str(), &name("Old"), &name("Release"), platform].concat(), ""));
+    let wanted = SolutionConfigurations::new(owned(&["Debug", "Old", "Live", "Staging"]), owned(&["Any CPU"]), opened.mappings().clone());
+    let rule = "    <BuildType Solution=\"Debug|Any CPU\" Project=\"Nightly\" />\n";
+    let pulled = file(&[name("Debug").as_str(), &name("Release"), &name("Nightly"), platform].concat(), rule);
+
+    // Act
+    let edited = change_solution_file(&path, &pulled, &opened, &wanted).expect("the file can be changed");
+
+    // Assert
+    assert_eq!(edited, file(&[name("Debug").as_str(), &name("Live"), &name("Staging"), &name("Nightly"), platform].concat(), rule));
+}
+
+/// Returns the lines of a project's rules, each with white space and quotes of some kind.
+fn rule_line() -> impl Strategy<Value = String> {
+    let kind = prop::sample::select(vec!["BuildType", "Platform", "Build", "Deploy", "Properties"]);
+    let pattern = prop::sample::select(vec!["Debug|x64", "*|x64", "Release|*", "*|*", "Release|Any CPU"]);
+    let value = prop::sample::select(vec!["Debug", "x64", "false", "Any CPU"]);
+    let layout = prop::sample::select(vec![("\"", " "), ("'", "\n      "), ("\"", "  ")]);
+    (kind, pattern, value, layout, prop::sample::select(vec!["/>", " /> <!-- note -->"])).prop_map(|(kind, pattern, value, (quote, space), end)| {
+        format!("    <{kind}{space}Project={quote}{value}{quote}{space}Solution = {quote}{pattern}{quote}{end}")
+    })
+}
+
+/// Returns the text of a `.slnx` file from parts in unusual spellings, with the projects App and Other.
+fn slnx_text() -> impl Strategy<Value = String> {
+    let rules = prop::collection::vec(rule_line(), 0..4);
+    let between = prop::sample::select(vec!["  <!-- <Project Path=\"App.csproj\" /> -->", "  <Folder Name='/Docs/'><File Path=\"a.md\" /></Folder>", ""]);
+    let names = prop::sample::select(vec![
+        "  <Configurations><BuildType Name='Debug'/><BuildType Name=\"Release\" />\n<Platform Name=\"Any CPU\" /><Platform Name=\"x64\" /></Configurations>",
+        "  <Configurations>\n    <BuildType Name=\"Debug\" />\n    <!-- a --><BuildType Name=\"Release\" />\n    <Platform Name=\"Any CPU\" />\n    <Platform Name=\"x64\" />\n  </Configurations>",
+    ]);
+    let ending = prop::sample::select(vec!["\n", "\r\n"]);
+    (prop::sample::select(vec!["", "\u{FEFF}"]), names, between, rules, ending).prop_map(|(mark, names, between, rules, ending)| {
+        let project = [vec!["  <Project\n    Path=\"App.csproj\" >".to_owned()], rules, vec!["  </Project>".to_owned()]].concat().join("\n");
+        let other = "  <Project Path='Other.csproj'/>";
+        // Only some of the lines end differently.
+        format!("{mark}<Solution>{ending}{names}\n{between}{ending}{project}\n{other}{ending}</Solution>")
+    })
+}
+
+/// Returns the text of a `.sln` file from parts in unusual spellings, with the project App.
+fn sln_text() -> impl Strategy<Value = String> {
+    let rule = prop::sample::select(vec![
+        "\t\t{B}.Debug|x64.ActiveCfg=Release|x64",
+        "  {b}.Debug|x64.Build.0 = Release|x64",
+        "\t\t{B}.Release|Any CPU.ActiveCfg = Release|Any CPU",
+        "\t\t{B}.Debug|x64.Deploy.0 = Debug|x64",
+        "\t\t# note",
+        "",
+    ]);
+    (prop::collection::vec(rule, 0..6), prop::sample::select(vec!["\n", "\r\n"])).prop_map(|(rules, ending)| {
+        let rules: String = rules.into_iter().flat_map(|line| [line, ending]).collect();
+        format!(
+            "{ending}Project(\"{{A}}\") = \"App\", \"App.csproj\", \"{{B}}\"\nEndProject{ending}Global\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution{ending}\t\tDebug|x64=Debug|x64\n\t\tRelease|Any CPU = Release|Any CPU{ending}\tEndGlobalSection\n\tGlobalSection(ProjectConfigurationPlatforms) = postSolution\n{rules}\tEndGlobalSection{ending}\tGlobalSection(Other) = preSolution\n\t\tKept = 1\n\tEndGlobalSection\nEndGlobal"
+        )
+    })
+}
+
+proptest! {
+    /// Covers BUILDCONFIG-055: writing what was read changes no byte, however the file is written.
+    #[test]
+    fn change_solution_file_when_nothing_differs_should_change_no_byte(slnx in slnx_text(), sln in sln_text()) {
+        for (name, text) in [("Demo.slnx", slnx), ("Demo.sln", sln)] {
+            // Arrange
+            let path = Path::new("Folder").join(name);
+            let configurations = read_configurations(&path, &text);
+
+            // Act
+            let changed = change_solution_file(&path, &text, &configurations, &configurations);
+            let edited = edit_solution_file(&path, &text, &configurations);
+
+            // Assert
+            prop_assert_eq!((changed.as_ref(), edited.as_ref()), (Ok(&text), Ok(&text)));
+        }
+    }
+
+    /// Covers BUILDCONFIG-055 and BUILDCONFIG-056: when one project is built otherwise in one pair, the file says that afterwards, and every line that is no
+    /// rule of the project stays, byte for byte.
+    #[test]
+    fn change_solution_file_when_one_rule_changes_should_keep_every_other_line(
+        slnx in slnx_text(),
+        sln in sln_text(),
+        own in prop::sample::select(vec!["Debug", "Release", "A \"b\" & <c>"]),
+        is_built in any::<bool>(),
+    ) {
+        for (name, text) in [("Demo.slnx", slnx), ("Demo.sln", sln)] {
+            // Arrange
+            let path = Path::new("Folder").join(name);
+            let app = Path::new("Folder").join("App.csproj");
+            let opened = read_configurations(&path, &text);
+            let chosen = selection(own, "x64", is_built);
+            let wanted = with_selection(&opened, &app, ("Debug", "x64"), chosen.clone());
+
+            // Act
+            let edited = change_solution_file(&path, &text, &opened, &wanted).expect("the file can be changed");
+
+            // Assert
+            let read = read_configurations(&path, &edited);
+            prop_assert_eq!(read.selection_for(&app, "Debug", "x64"), chosen);
+            for configuration in ["Debug", "Release"] {
+                let pair = (configuration, "Any CPU");
+                prop_assert_eq!(read.selection_for(&app, pair.0, pair.1), opened.selection_for(&app, pair.0, pair.1));
+            }
+            let mut lines = edited.split_inclusive('\n');
+            for line in text.split_inclusive('\n').filter(|line| !["<B", "<P", "{B}", "{b}", "Project=", "Solution = "].iter().any(|part| line.contains(part))) {
+                prop_assert!(lines.any(|other| other == line), "{:?} is lost: {:?}", line, edited);
+            }
+        }
     }
 }
