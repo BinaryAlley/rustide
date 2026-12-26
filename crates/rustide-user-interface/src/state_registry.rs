@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
-use gpui::{App, Global};
+use gpui::{App, Global, Task};
 use serde_json::Value;
 
 use crate::StatePart;
@@ -16,6 +16,13 @@ pub type StateReader = Rc<dyn Fn(&App) -> Value>;
 /// for, and every other field in full (LONGSTATE-020). The work for it must not grow with the length of the list or the position of the part (LONGSTATE-030).
 /// It makes its list with [`StatePart::read_items`], which keeps the answer small enough to send (LONGSTATE-012).
 pub type LongStateReader = Rc<dyn Fn(&App, StatePart) -> Value>;
+
+/// Does in the background what a state needs before an agent reads it, for the agent on whose behalf it is called. The task ends when that is done.
+///
+/// A state is read on the user interface thread, which never waits. A feature whose answer for agents depends on the disk, such as on where a link leads now,
+/// looks there with this and keeps what it found for the reading that follows. Automation waits for the task before each reading by an agent. Nobody else
+/// does, so a reader has to be on the safe side when nothing was prepared.
+pub type StatePreparation = Rc<dyn Fn(&mut App) -> Task<()>>;
 
 /// Every piece of state that features show to the user, readable by identifier, so that agents and tests can see
 /// what a human sees (AGENTS.md rule 61). Built-in features and extensions register theirs the same way.
@@ -34,6 +41,8 @@ struct RegisteredState {
     description: &'static str,
     /// What reads it.
     reader: RegisteredReader,
+    /// What is done before an agent reads it, if something is.
+    preparation: Option<StatePreparation>,
 }
 
 /// What reads a registered state.
@@ -60,7 +69,7 @@ impl StateRegistry {
     ///
     /// Returns the identifier when a state with it is already registered.
     pub fn register(app: &mut App, id: &'static str, description: &'static str, reader: StateReader) -> Result<(), &'static str> {
-        Self::insert(app, id, RegisteredState { description, reader: RegisteredReader::Whole(reader) })
+        Self::insert(app, id, RegisteredState { description, reader: RegisteredReader::Whole(reader), preparation: None })
     }
 
     /// Registers the long state `id`, described by `description`, whose parts are read by `reader` (LONGSTATE-001).
@@ -69,7 +78,20 @@ impl StateRegistry {
     ///
     /// Returns the identifier when a state with it is already registered.
     pub fn register_long(app: &mut App, id: &'static str, description: &'static str, reader: LongStateReader) -> Result<(), &'static str> {
-        Self::insert(app, id, RegisteredState { description, reader: RegisteredReader::Long(reader) })
+        Self::insert(app, id, RegisteredState { description, reader: RegisteredReader::Long(reader), preparation: None })
+    }
+
+    /// Lets `preparation` run before each reading of the state `id` by an agent. It replaces an earlier one, and does nothing when no such state is registered.
+    pub fn set_preparation(app: &mut App, id: &str, preparation: StatePreparation) {
+        if let Some(state) = app.default_global::<Self>().states.get_mut(id) {
+            state.preparation = Some(preparation);
+        }
+    }
+
+    /// Prepares the state `id` for the agent on whose behalf this happens. The task ends when it can be read, which is at once for a state that needs nothing.
+    pub fn prepare(app: &mut App, id: &str) -> Task<()> {
+        let preparation = app.try_global::<Self>().and_then(|registry| registry.states.get(id)?.preparation.clone());
+        preparation.map_or_else(|| Task::ready(()), |prepare| prepare(app))
     }
 
     /// Returns the identifier and description of every registered state, sorted by identifier.

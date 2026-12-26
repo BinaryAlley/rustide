@@ -15,7 +15,7 @@ use gpui::{App, AppContext as _, AsyncApp, Global, Task};
 use parking_lot::Mutex;
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_user_interface::{
-    AgentConnections, AgentFolders, AgentPermissions, CommandDispatcher, ExitWork, FolderPlace, WorkGuard, WorkInProgress, register_exit_work,
+    AgentConnections, AgentFolders, AgentPermissions, CommandDispatcher, ExitWork, FolderPlace, StateRegistry, WorkGuard, WorkInProgress, register_exit_work,
 };
 
 use crate::{AutomationClient, AutomationError, AutomationRequest, AutomationResponse, automation_host::answer_request_of};
@@ -131,11 +131,15 @@ pub fn start_automation(app: &mut App) -> (ChannelAutomationClient, Task<()>) {
 /// Answers the `request` that came through `connection`. Before a command runs and before a state is read, the settings file is consulted in the background, so
 /// that what the user has switched off in another Rustide is off here too (MCPOPTIONS-044). That is one look at a small file for each of them, and none while
 /// MCP is off. The whole update is the agent's (MCPOPTIONS-055), also one that only reads a state: what is kept from agents is kept by whom it is read for
-/// (DEBUGRUN-082). Returns nothing when the connection has ended, or MCP is off, whether it was when the request came or has been switched off meanwhile.
+/// (DEBUGRUN-082). A state that needs something done in the background first gets that before each reading ([`StateRegistry::prepare`]). Returns nothing when
+/// the connection has ended, or MCP is off, whether it was when the request came or has been switched off meanwhile.
 async fn answer_agent(connection: AgentConnectionId, request: AutomationRequest, app: &mut AsyncApp) -> Option<AutomationResponse> {
     let agent = CommandOrigin::Agent(Some(connection));
     if matches!(request, AutomationRequest::RunCommand { .. } | AutomationRequest::ReadState { .. }) {
         app.update(AgentPermissions::follow_settings_file).await;
+    }
+    if let AutomationRequest::ReadState { state, .. } = &request {
+        CommandDispatcher::update_for(app, agent, |update_app| StateRegistry::prepare(update_app, state)).await;
     }
     CommandDispatcher::update_for(app, agent, |update_app| {
         let has_ended = AgentConnections::has_ended(update_app, agent);

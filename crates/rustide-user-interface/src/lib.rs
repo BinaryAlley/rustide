@@ -608,7 +608,7 @@ pub use solution_service::{SolutionEvent, SolutionService};
 pub use solution_state::SolutionState;
 pub use splitter_share::{share_argument, share_number};
 pub use state_part::StatePart;
-pub use state_registry::{LongStateReader, StateReader, StateRegistry};
+pub use state_registry::{LongStateReader, StatePreparation, StateReader, StateRegistry};
 pub use statement_button::{StatementButton, StatementButtonPresence, StatementButtonPress, register_statement_button};
 pub use statement_highlighting::{HIGHLIGHT_STATEMENTS, REQUIRE_MATCHING_SOURCE, register_statement_highlighting};
 pub use status_bar_group::{StatusBarGroup, StatusBarItemsReader, StatusBarSide, register_status_bar_group};

@@ -1,11 +1,14 @@
 //! Unit tests for [`StateRegistry`].
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use gpui::{App, TestAppContext};
+use gpui::{App, Task, TestAppContext};
 use serde_json::json;
 
-use crate::{LongStateReader, StatePart, StateRegistry};
+use crate::{LongStateReader, StatePart, StatePreparation, StateRegistry};
 
 /// The parts that the reader of a long state was asked for, in order.
 type AskedParts = Rc<RefCell<Vec<StatePart>>>;
@@ -158,4 +161,43 @@ fn read_part_when_no_long_state_has_the_id_should_return_none_without_reading_an
     // Assert
     assert_eq!((before_any, values), (None, [None, None]));
     assert_eq!(*reads.borrow(), 0);
+}
+
+/// What an agent reads can need a look at the disk first, which the user interface thread may not take (COMPARE-105).
+#[test]
+fn prepare_when_a_preparation_is_set_should_end_when_that_ends() {
+    // Arrange
+    let context = TestAppContext::single();
+    let count = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&count);
+    let preparation: StatePreparation = Rc::new(move |app: &mut App| {
+        let done = Rc::clone(&counted);
+        app.spawn(async move |_| done.set(done.get() + 1))
+    });
+    context.update(|app| {
+        StateRegistry::register(app, "test.state", "A state.", Rc::new(|_| json!(1))).expect("the id is new");
+        StateRegistry::set_preparation(app, "test.state", preparation);
+    });
+
+    // Act
+    let preparing: Task<()> = context.update(|app| StateRegistry::prepare(app, "test.state"));
+
+    // Assert
+    context.foreground_executor().block_test(preparing);
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn prepare_when_there_is_nothing_to_prepare_should_be_done_at_once() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(|app| StateRegistry::register(app, "test.state", "A state.", Rc::new(|_| json!(1)))).expect("the id is new");
+
+    for id in ["test.state", "test.unknown"] {
+        // Act
+        let preparing = context.update(|app| StateRegistry::prepare(app, id));
+
+        // Assert
+        assert!(preparing.is_ready(), "case: {id}");
+    }
 }
