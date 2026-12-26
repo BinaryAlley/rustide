@@ -183,6 +183,11 @@ fn creation_limits() -> Vec<(&'static str, usize, SizedMessage)> {
             Limits::NAME_LENGTH,
             Box::new(move |size| refused(CreationRefusal::NoSdk { requested_version: Some(text(size)), global_json_path: None })),
         ),
+        (
+            "the file that brings an SDK along",
+            Limits::PATH_LENGTH,
+            Box::new(move |size| refused(CreationRefusal::SdkBroughtAlong { global_json_path: text(size) })),
+        ),
     ]
 }
 

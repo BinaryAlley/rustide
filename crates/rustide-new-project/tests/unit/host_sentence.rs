@@ -31,6 +31,7 @@ fn refused_when_it_names_a_place_should_tell_it_only_to_whom_may_use_it() {
         |missing| CreationRefusal::NotOffered { missing, name: "wild".to_owned(), sdk_version: "11.0.101".to_owned(), global_json_path: Some(place.clone()) };
     let refusals = [
         (CreationRefusal::NoSdk { requested_version: Some("99.0.100".to_owned()), global_json_path: Some(place.clone()) }, "99.0.100"),
+        (CreationRefusal::SdkBroughtAlong { global_json_path: place.clone() }, "only with an installed SDK"),
         (not_offered(MissingOffer::Kind), "the kind of project wild"),
         (not_offered(MissingOffer::Framework), "the framework wild"),
         (not_offered(MissingOffer::Option), "the option wild"),
@@ -109,6 +110,7 @@ fn tells_of_kind_when_the_reason_is_in_the_kind_should_say_so() {
         (CreationRefusal::InvalidOptionValue { name: name() }, true),
         (CreationRefusal::MissingOption { name: name() }, true),
         (CreationRefusal::NoSdk { requested_version: None, global_json_path: None }, false),
+        (CreationRefusal::SdkBroughtAlong { global_json_path: name() }, false),
         (CreationRefusal::InvalidName { name: name() }, false),
         (CreationRefusal::AlreadyExists { path: name() }, false),
         (CreationRefusal::NoProject, false),

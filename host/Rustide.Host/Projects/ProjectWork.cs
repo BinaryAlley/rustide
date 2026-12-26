@@ -26,6 +26,10 @@ internal sealed class ProjectWork(MessageWriter output, TextWriter diagnostics)
             CheckAbsolute(request.Folder);
             CheckAbsolute(request.CacheFolder);
             CheckAbsolute(request.UserSettingsFolder);
+            if (RequestedSdk.FindFileThatNamesPlaces(request.Folder) is { } naming)
+            {
+                return new ListProjectKindsOutcome.SdkBroughtAlong(naming);
+            }
             if (await FindSdkAsync(request.Folder, cancellationToken).ConfigureAwait(false) is not { } sdkFolder)
             {
                 (string? globalJson, string? version) = RequestOf(request.Folder);
@@ -59,6 +63,10 @@ internal sealed class ProjectWork(MessageWriter output, TextWriter diagnostics)
             }
             CheckAbsolute(request.CacheFolder);
             CheckAbsolute(request.UserSettingsFolder);
+            if (RequestedSdk.FindFileThatNamesPlaces(request.ProjectFolder) is { } naming)
+            {
+                return new CreateProjectOutcome.Refused(new CreationRefusal.SdkBroughtAlong(naming));
+            }
             (string? globalJson, string? version) = RequestOf(request.ProjectFolder);
             if (await FindSdkAsync(request.ProjectFolder, cancellationToken).ConfigureAwait(false) is not { } sdkFolder)
             {

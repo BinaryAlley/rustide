@@ -32,6 +32,11 @@ pub enum ListProjectKindsOutcome {
         /// The absolute path of that `global.json`; `None` exactly when `requested_version` is.
         global_json_path: Option<String>,
     },
+    /// The `global.json` that counts for the folder names places of SDKs, and none that lies there is run (NEWPROJ-114).
+    SdkBroughtAlong {
+        /// The absolute path of that `global.json`.
+        global_json_path: String,
+    },
     /// The frontend cancelled the request.
     Cancelled,
     /// The kinds could not be listed.

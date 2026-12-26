@@ -62,6 +62,10 @@ fn serialize_when_the_request_was_refused_should_produce_the_wire_format_of_each
             r#"{"kind":"noSdk","requestedVersion":"99.0.100","globalJsonPath":"C:/global.json"}"#,
         ),
         (
+            CreationRefusal::SdkBroughtAlong { global_json_path: "C:/global.json".to_owned() },
+            r#"{"kind":"sdkBroughtAlong","globalJsonPath":"C:/global.json"}"#,
+        ),
+        (
             not_offered(MissingOffer::Kind, Some("C:/global.json")),
             r#"{"kind":"notOffered","missing":"kind","name":"a","sdkVersion":"11.0.101","globalJsonPath":"C:/global.json"}"#,
         ),
@@ -147,6 +151,7 @@ fn outcome() -> impl Strategy<Value = CreateProjectOutcome> {
             (missing, "\\PC{0,8}", "\\PC{0,8}", option::of("\\PC{0,16}"))
                 .prop_map(|(missing, name, sdk_version, global_json_path)| CreationRefusal::NotOffered { missing, name, sdk_version, global_json_path }),
             "\\PC{0,8}".prop_map(|name| CreationRefusal::MissingOption { name }),
+            "\\PC{0,16}".prop_map(|global_json_path| CreationRefusal::SdkBroughtAlong { global_json_path }),
             "\\PC{0,16}".prop_map(|path| CreationRefusal::OutsideFolder { path }),
             Just(CreationRefusal::TooManyFiles),
         ];

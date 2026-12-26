@@ -3,7 +3,7 @@
 use std::{
     env,
     io::{BufRead, BufReader},
-    path::{Path, PathBuf},
+    path::{self, Path, PathBuf},
     process::{Command, Stdio},
     thread,
 };
@@ -38,7 +38,8 @@ pub struct HostLaunchOptions {
 }
 
 impl HostLaunchOptions {
-    /// Creates options that run `host_assembly_path` with `dotnet_path`.
+    /// Creates options that run `host_assembly_path` with `dotnet_path`. The assembly is an absolute path, and so is the program unless it is only a name for the
+    /// `PATH`: the host starts in the folder of its assembly, from which another path would count.
     pub const fn new(dotnet_path: PathBuf, host_assembly_path: PathBuf) -> Self {
         Self { dotnet_path, host_assembly_path, mode: None }
     }
@@ -54,7 +55,7 @@ impl HostLaunchOptions {
             },
             PathBuf::from,
         );
-        Self::new(dotnet_path, host_assembly_path)
+        Self::new(from_every_folder(dotnet_path), path::absolute(&host_assembly_path).unwrap_or(host_assembly_path))
     }
 
     /// Returns the options that start the same program for one build, in a process of its own (BUILDBASE-021). Such a host takes one
@@ -122,8 +123,24 @@ impl HostLaunchOptions {
         if let Some(mode) = self.mode {
             command.arg(mode);
         }
+        command.current_dir(self.host_folder());
         command
     }
+
+    /// Returns the folder of the host's assembly, in which the host starts (NEWPROJ-115): files of the folder in which Rustide was started, such as a `global.json`
+    /// that names an SDK beside it, must not count for the host. Without such a folder this is the assembly, in which nothing starts.
+    fn host_folder(&self) -> PathBuf {
+        let assembly = path::absolute(&self.host_assembly_path).ok();
+        assembly.as_deref().and_then(Path::parent).map_or_else(|| self.host_assembly_path.clone(), Path::to_path_buf)
+    }
+}
+
+/// Returns `program` so that it means the same from every folder. A name without a folder does already, because it is looked for in the `PATH`.
+fn from_every_folder(program: PathBuf) -> PathBuf {
+    if program.components().count() < 2 {
+        return program;
+    }
+    path::absolute(&program).unwrap_or(program)
 }
 
 #[cfg(test)]

@@ -41,6 +41,50 @@ public sealed class RequestedSdkTests : IDisposable
         Assert.StartsWith("No .NET SDK is installed", message, StringComparison.Ordinal);
     }
 
+    /// <summary>Covers NEWPROJ-114: any place but that of the installed .NET counts, also beside it, and when the file says something twice.</summary>
+    [Theory]
+    [InlineData("""{ "sdk": { "version": "11.0.101", "paths": [ "own" ] } }""", true)]
+    [InlineData("""{ "sdk": { "paths": [ "$host$", "own" ] } }""", true)]
+    [InlineData("""{ /* why */ "sdk": { "paths": [ "own", ], }, }""", true)]
+    [InlineData("""{ "sdk": { "paths": [ "own" ] }, "sdk": { "version": "11.0.101" } }""", true)]
+    [InlineData("""{ "sdk": { "paths": [ "own" ], "paths": [] } }""", true)]
+    [InlineData("""{ "sdk": { "paths": "own" } }""", true)]
+    [InlineData("""{ "sdk": { "paths": [ 1 ] } }""", true)]
+    [InlineData("""{ "sdk": { "paths": [ "$host$" ] } }""", false)]
+    [InlineData("""{ "sdk": { "paths": [] } }""", false)]
+    [InlineData("""{ "sdk": { "version": "11.0.101", "rollForward": "latestMajor" } }""", false)]
+    [InlineData("""{ "paths": [ "own" ], "sdk": 1 }""", false)]
+    [InlineData("[]", false)]
+    [InlineData("not JSON", false)]
+    public void FindFileThatNamesPlaces_WhenAFileAboveCounts_ShouldReturnItOnlyWhenItNamesPlaces(string content, bool isNamed)
+    {
+        // Arrange
+        string file = Path.Combine(_folder.FullName, "global.json");
+        File.WriteAllText(file, content);
+
+        // Act
+        string? found = RequestedSdk.FindFileThatNamesPlaces(Path.Combine(_folder.FullName, "Shop", "New"));
+
+        // Assert
+        Assert.Equal(isNamed ? file : null, found);
+    }
+
+    /// <summary>Covers NEWPROJ-114: the .NET runtime looks at the nearest file only.</summary>
+    [Fact]
+    public void FindFileThatNamesPlaces_WhenANearerFileNamesNone_ShouldReturnNull()
+    {
+        // Arrange
+        File.WriteAllText(Path.Combine(_folder.FullName, "global.json"), """{ "sdk": { "paths": [ "own" ] } }""");
+        string nearer = _folder.CreateSubdirectory("Shop").FullName;
+        File.WriteAllText(Path.Combine(nearer, "global.json"), "{ }");
+
+        // Act
+        string? found = RequestedSdk.FindFileThatNamesPlaces(nearer);
+
+        // Assert
+        Assert.Null(found);
+    }
+
     /// <summary>Covers SYNTAX-082.</summary>
     [Fact]
     public void DescribeMissingForLoading_WhenTheFileIsInTheSolutionsFolder_ShouldNameTheVersionAndTheFile()

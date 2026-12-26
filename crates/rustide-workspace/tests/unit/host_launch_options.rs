@@ -1,8 +1,11 @@
 //! Unit tests for [`HostLaunchOptions`].
 
-use std::path::{Path, PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
-use crate::HostLaunchOptions;
+use crate::{HostLaunchOptions, host_launch_options::from_every_folder};
 
 #[test]
 fn command_when_called_should_run_the_host_assembly_with_dotnet() {
@@ -39,6 +42,49 @@ fn getters_when_created_should_return_the_given_paths() {
 
     // Assert
     assert_eq!(paths, (Path::new("dotnet"), Path::new("Rustide.Host.dll")));
+}
+
+/// Covers NEWPROJ-115: in each mode the host starts in its own folder, and not in the one in which Rustide was started, whose files would count for it.
+#[test]
+fn command_when_called_should_start_the_host_in_its_own_folder() {
+    // Arrange
+    let folder = env::temp_dir().join("Water").join("host");
+    let options = HostLaunchOptions::new(PathBuf::from("dotnet"), folder.join("Rustide.Host.dll"));
+    let relative = HostLaunchOptions::new(PathBuf::from("dotnet"), PathBuf::from("Rustide.Host.dll"));
+    let started = env::current_dir().expect("the tests have a current folder");
+    let cases = [
+        (options.clone(), &folder),
+        (options.clone().for_builds(), &folder),
+        (options.clone().for_tests(), &folder),
+        (options.for_projects(), &folder),
+        (relative, &started),
+    ];
+
+    for (options, expected) in cases {
+        // Act
+        let command = options.command();
+
+        // Assert
+        assert_eq!(command.get_current_dir(), Some(expected.as_path()), "case: {options:?}");
+    }
+}
+
+/// Covers NEWPROJ-115: a program that is named with a folder is the same one from every folder, and one without a folder is looked for in the `PATH`.
+#[test]
+fn from_every_folder_when_the_program_is_named_should_make_only_a_place_absolute() {
+    // Arrange
+    let started = env::current_dir().expect("the tests have a current folder");
+    let absolute = env::temp_dir().join("dotnet");
+    let place = PathBuf::from("tools").join("dotnet");
+    let cases = [(PathBuf::from("dotnet"), PathBuf::from("dotnet")), (place.clone(), started.join(place)), (absolute.clone(), absolute)];
+
+    for (program, expected) in cases {
+        // Act
+        let found = from_every_folder(program.clone());
+
+        // Assert
+        assert_eq!(found, expected, "case: {}", program.display());
+    }
 }
 
 /// A build runs in a process of its own, started by the same program in another mode (BUILDBASE-021).

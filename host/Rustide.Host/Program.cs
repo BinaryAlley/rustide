@@ -6,6 +6,10 @@ using Rustide.Host.Projects;
 using Rustide.Host.Protocol;
 using Rustide.Host.Testing;
 
+// The .NET runtime looks for SDKs in the places that a `global.json` of the current folder names, whichever folder is asked
+// about, and what lies there would run in this process (NEWPROJ-115). So that folder is this program's own, whoever started it.
+Environment.CurrentDirectory = AppContext.BaseDirectory;
+
 // Standard output carries protocol lines and nothing else. Everything else that writes to the console, such as MSBuild
 // or a library, goes to standard error instead.
 Stream protocolOutput = Console.OpenStandardOutput();

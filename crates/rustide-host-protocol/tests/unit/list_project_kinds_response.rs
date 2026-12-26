@@ -39,6 +39,10 @@ fn serialize_when_called_should_produce_the_wire_format_of_each_outcome() {
             ListProjectKindsOutcome::NoSdk { requested_version: None, global_json_path: None },
             r#"{"kind":"noSdk","requestedVersion":null,"globalJsonPath":null}"#,
         ),
+        (
+            ListProjectKindsOutcome::SdkBroughtAlong { global_json_path: "C:/Water/global.json".to_owned() },
+            r#"{"kind":"sdkBroughtAlong","globalJsonPath":"C:/Water/global.json"}"#,
+        ),
         (ListProjectKindsOutcome::Cancelled, r#"{"kind":"cancelled"}"#),
         (ListProjectKindsOutcome::Failed { message: "no kinds: é𝄞".to_owned() }, r#"{"kind":"failed","message":"no kinds: é𝄞"}"#),
     ];
@@ -96,6 +100,7 @@ fn outcome() -> impl Strategy<Value = ListProjectKindsOutcome> {
         }),
         (option::of("\\PC{0,16}"), option::of("\\PC{0,32}"))
             .prop_map(|(requested_version, global_json_path)| ListProjectKindsOutcome::NoSdk { requested_version, global_json_path }),
+        "\\PC{0,32}".prop_map(|global_json_path| ListProjectKindsOutcome::SdkBroughtAlong { global_json_path }),
         Just(ListProjectKindsOutcome::Cancelled),
         "\\PC{0,32}".prop_map(|message| ListProjectKindsOutcome::Failed { message }),
     ]

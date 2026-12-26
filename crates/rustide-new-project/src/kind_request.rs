@@ -7,7 +7,7 @@ use rustide_host_protocol::{ListProjectKindsOutcome, ListProjectKindsRequest, Me
 
 use crate::{
     error::CreationProblem,
-    host_sentence::{broken_off, no_sdk, sdk_failed},
+    host_sentence::{broken_off, no_sdk, sdk_brought_along, sdk_failed},
     project_creation_options::ProjectCreationOptions,
     project_host::{ProjectHost, REQUEST},
     stop_signal::StopSignal,
@@ -58,6 +58,7 @@ pub(crate) async fn request_kinds(
         Ok(ListProjectKindsOutcome::NoSdk { requested_version, global_json_path }) => {
             Err(CreationProblem::Failed(no_sdk(requested_version.as_deref(), global_json_path)))
         }
+        Ok(ListProjectKindsOutcome::SdkBroughtAlong { global_json_path }) => Err(CreationProblem::Failed(sdk_brought_along(global_json_path))),
         Ok(ListProjectKindsOutcome::Cancelled) => {
             Err(CreationProblem::Failed(broken_off("The language host broke off listing the kinds of projects.".to_owned())))
         }

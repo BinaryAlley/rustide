@@ -31,6 +31,7 @@ fn check_list_outcome(outcome: &ListProjectKindsOutcome) -> Result<(), ProtocolE
             kinds.iter().try_for_each(check_kind)
         }
         ListProjectKindsOutcome::NoSdk { requested_version, global_json_path } => check_missing_sdk(requested_version.as_deref(), global_json_path.as_deref()),
+        ListProjectKindsOutcome::SdkBroughtAlong { global_json_path } => check_path("globalJsonPath", global_json_path),
         ListProjectKindsOutcome::Cancelled => Ok(()),
         ListProjectKindsOutcome::Failed { message } => check_length("message", message, ProjectMessageLimits::TEXT_LENGTH),
     }
@@ -131,6 +132,7 @@ fn check_step(step: &LeftOutStep) -> Result<(), ProtocolError> {
 fn check_refusal(reason: &CreationRefusal) -> Result<(), ProtocolError> {
     match reason {
         CreationRefusal::NoSdk { requested_version, global_json_path } => check_missing_sdk(requested_version.as_deref(), global_json_path.as_deref()),
+        CreationRefusal::SdkBroughtAlong { global_json_path } => check_path("globalJsonPath", global_json_path),
         CreationRefusal::NotOffered { name, sdk_version, global_json_path, .. } => {
             check_name("name", name)?;
             check_name("sdkVersion", sdk_version)?;

@@ -209,6 +209,7 @@ public sealed class ProjectMessageCodecTests
         [
             (new ListProjectKindsOutcome.NoSdk("99.0.100", "C:/global.json"), """{"kind":"noSdk","requestedVersion":"99.0.100","globalJsonPath":"C:/global.json"}"""),
             (new ListProjectKindsOutcome.NoSdk(null, null), """{"kind":"noSdk","requestedVersion":null,"globalJsonPath":null}"""),
+            (new ListProjectKindsOutcome.SdkBroughtAlong("C:/global.json"), """{"kind":"sdkBroughtAlong","globalJsonPath":"C:/global.json"}"""),
             (new ListProjectKindsOutcome.Cancelled(), """{"kind":"cancelled"}"""),
             (new ListProjectKindsOutcome.Failed("no kinds"), """{"kind":"failed","message":"no kinds"}"""),
         ];
@@ -248,6 +249,7 @@ public sealed class ProjectMessageCodecTests
             (new CreateProjectOutcome.Cancelled(), """{"kind":"cancelled"}"""),
             (new CreateProjectOutcome.Failed("the disk is full"), """{"kind":"failed","message":"the disk is full"}"""),
             Refusal(new CreationRefusal.NoSdk("99.0.100", "C:/global.json"), """{"kind":"noSdk","requestedVersion":"99.0.100","globalJsonPath":"C:/global.json"}"""),
+            Refusal(new CreationRefusal.SdkBroughtAlong("C:/global.json"), """{"kind":"sdkBroughtAlong","globalJsonPath":"C:/global.json"}"""),
             Refusal(new CreationRefusal.NotOffered(MissingOffer.Kind, "a", "11.0.101", "C:/global.json"),
                 """{"kind":"notOffered","missing":"kind","name":"a","sdkVersion":"11.0.101","globalJsonPath":"C:/global.json"}"""),
             Refusal(new CreationRefusal.NotOffered(MissingOffer.Framework, "a", "11.0.101", null), """{"kind":"notOffered","missing":"framework","name":"a","sdkVersion":"11.0.101","globalJsonPath":null}"""),

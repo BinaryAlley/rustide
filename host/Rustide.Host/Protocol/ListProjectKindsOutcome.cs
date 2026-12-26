@@ -6,6 +6,7 @@ namespace Rustide.Host.Protocol;
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(Listed), "listed")]
 [JsonDerivedType(typeof(NoSdk), "noSdk")]
+[JsonDerivedType(typeof(SdkBroughtAlong), "sdkBroughtAlong")]
 [JsonDerivedType(typeof(Cancelled), "cancelled")]
 [JsonDerivedType(typeof(Failed), "failed")]
 internal abstract record ListProjectKindsOutcome
@@ -24,6 +25,10 @@ internal abstract record ListProjectKindsOutcome
     /// <param name="RequestedVersion">The version that a <c>global.json</c> asks for, or <see langword="null"/> when none asks for one.</param>
     /// <param name="GlobalJsonPath">The absolute path of that <c>global.json</c>; <see langword="null"/> exactly when <paramref name="RequestedVersion"/> is.</param>
     public sealed record NoSdk(string? RequestedVersion, string? GlobalJsonPath) : ListProjectKindsOutcome;
+
+    /// <summary>The <c>global.json</c> that counts for the folder names places of SDKs, and none that lies there is run (NEWPROJ-114).</summary>
+    /// <param name="GlobalJsonPath">The absolute path of that <c>global.json</c>.</param>
+    public sealed record SdkBroughtAlong(string GlobalJsonPath) : ListProjectKindsOutcome;
 
     /// <summary>The frontend cancelled the request.</summary>
     public sealed record Cancelled : ListProjectKindsOutcome;

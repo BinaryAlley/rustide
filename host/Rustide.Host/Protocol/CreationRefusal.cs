@@ -5,6 +5,7 @@ namespace Rustide.Host.Protocol;
 /// <summary>Why the host refused to create a project. Written as an object whose <c>kind</c> names the case.</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(NoSdk), "noSdk")]
+[JsonDerivedType(typeof(SdkBroughtAlong), "sdkBroughtAlong")]
 [JsonDerivedType(typeof(NotOffered), "notOffered")]
 [JsonDerivedType(typeof(InvalidOptionValue), "invalidOptionValue")]
 [JsonDerivedType(typeof(MissingOption), "missingOption")]
@@ -24,6 +25,10 @@ internal abstract record CreationRefusal
     /// <param name="RequestedVersion">The version that a <c>global.json</c> asks for, or <see langword="null"/> when none asks for one.</param>
     /// <param name="GlobalJsonPath">The absolute path of that <c>global.json</c>; <see langword="null"/> exactly when <paramref name="RequestedVersion"/> is.</param>
     public sealed record NoSdk(string? RequestedVersion, string? GlobalJsonPath) : CreationRefusal;
+
+    /// <summary>The <c>global.json</c> that counts for the project's folder names places of SDKs, and none that lies there is run (NEWPROJ-114).</summary>
+    /// <param name="GlobalJsonPath">The absolute path of that <c>global.json</c>.</param>
+    public sealed record SdkBroughtAlong(string GlobalJsonPath) : CreationRefusal;
 
     /// <summary>The .NET SDK that the project's folder chooses does not offer what was asked for.</summary>
     /// <param name="Missing">What is missing, one of <see cref="MissingOffer"/>.</param>

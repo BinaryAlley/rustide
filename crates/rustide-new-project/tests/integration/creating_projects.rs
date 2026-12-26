@@ -363,9 +363,10 @@ fn new_project_when_the_host_says_no_should_tell_a_person_why() {
         sdk_version: "11.0.101".to_owned(),
         global_json_path: Some(global_json.to_owned()),
     };
-    let cases: [(CreationRefusal, &[&str]); 8] = [
+    let cases: [(CreationRefusal, &[&str]); 9] = [
         (CreationRefusal::NoSdk { requested_version: Some("99.0.100".to_owned()), global_json_path: Some(global_json.to_owned()) }, &["99.0.100", global_json]),
         (CreationRefusal::NoSdk { requested_version: None, global_json_path: None }, &[".NET SDK"]),
+        (CreationRefusal::SdkBroughtAlong { global_json_path: global_json.to_owned() }, &["installed SDK", global_json]),
         (not_offered(MissingOffer::Framework, "net99.0"), &["net99.0", "11.0.101", global_json]),
         (not_offered(MissingOffer::Option, "Cold"), &["Cold", "11.0.101"]),
         (CreationRefusal::InvalidOptionValue { name: "Warm".to_owned() }, &["Warm"]),

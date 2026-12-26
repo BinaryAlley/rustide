@@ -62,6 +62,11 @@ pub enum CreationRefusal {
         /// The absolute path of that `global.json`; `None` exactly when `requested_version` is.
         global_json_path: Option<String>,
     },
+    /// The `global.json` that counts for the project's folder names places of SDKs, and none that lies there is run (NEWPROJ-114).
+    SdkBroughtAlong {
+        /// The absolute path of that `global.json`.
+        global_json_path: String,
+    },
     /// The .NET SDK that the project's folder chooses does not offer what was asked for.
     NotOffered {
         /// What is missing.

@@ -122,7 +122,8 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(ProjectBuildOutcome.Failed), TypeInfoPropertyName = "ProjectBuildFailed")]
 [JsonSerializable(typeof(CompletionTrigger.Invoked), TypeInfoPropertyName = "CompletionTriggerInvoked")]
 [JsonSerializable(typeof(ListProjectKindsOutcome.NoSdk), TypeInfoPropertyName = "ListProjectKindsNoSdk")]
-[JsonSerializable(typeof(ListProjectKindsOutcome.Failed), TypeInfoPropertyName = "ListProjectKindsFailed")]
+[JsonSerializable(typeof(ListProjectKindsOutcome.SdkBroughtAlong), TypeInfoPropertyName = "ListProjectKindsSdkBroughtAlong")]
+[JsonSerializable(typeof(ListProjectKindsOutcome.Failed),TypeInfoPropertyName = "ListProjectKindsFailed")]
 [JsonSerializable(typeof(ListProjectKindsOutcome.Cancelled), TypeInfoPropertyName = "ListProjectKindsCancelled")]
 [JsonSerializable(typeof(ProjectKindOptionType.Choice), TypeInfoPropertyName = "ProjectKindOptionTypeChoice")]
 [JsonSerializable(typeof(ProjectKindOptionType.YesNo), TypeInfoPropertyName = "ProjectKindOptionTypeYesNo")]
@@ -131,4 +132,5 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(CreateProjectOutcome.Failed), TypeInfoPropertyName = "CreateProjectFailed")]
 [JsonSerializable(typeof(CreateProjectOutcome.Cancelled), TypeInfoPropertyName = "CreateProjectCancelled")]
 [JsonSerializable(typeof(CreationRefusal.NoSdk), TypeInfoPropertyName = "CreationRefusalNoSdk")]
+[JsonSerializable(typeof(CreationRefusal.SdkBroughtAlong), TypeInfoPropertyName = "CreationRefusalSdkBroughtAlong")]
 internal sealed partial class ProtocolJsonContext : JsonSerializerContext;

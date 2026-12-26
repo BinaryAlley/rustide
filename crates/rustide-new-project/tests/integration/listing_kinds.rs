@@ -136,7 +136,8 @@ fn kinds_when_the_listing_fails_should_tell_an_agent_no_place_outside() {
     let no_sdk = ListProjectKindsOutcome::NoSdk { requested_version: Some("99.0.100".to_owned()), global_json_path: Some(secret.to_owned()) };
     let failed = ListProjectKindsOutcome::Failed { message: format!("{secret} cannot be read") };
     let mut problems = Vec::new();
-    for (outcome, told_to_all) in [(no_sdk, "99.0.100"), (failed, "")] {
+    let brought_along = ListProjectKindsOutcome::SdkBroughtAlong { global_json_path: secret.to_owned() };
+    for (outcome, told_to_all) in [(no_sdk, "99.0.100"), (brought_along, "only with an installed SDK"), (failed, "")] {
         for is_an_agents in [false, true] {
             let creation = CreationShell::new().expect("the shell can be set up");
 

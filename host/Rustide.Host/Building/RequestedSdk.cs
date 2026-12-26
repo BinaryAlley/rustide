@@ -5,6 +5,9 @@ namespace Rustide.Host.Building;
 /// <summary>Finds out which .NET SDK a folder asks for, and explains why there is none for a solution.</summary>
 internal static class RequestedSdk
 {
+    // What a `global.json` calls the place of the .NET that runs.
+    private const string InstalledPlace = "$host$";
+
     private static readonly JsonDocumentOptions DocumentOptions = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
     /// <summary>Says which .NET SDK is missing for <paramref name="solutionFolder"/>, and how to get it.</summary>
@@ -71,6 +74,37 @@ internal static class RequestedSdk
         }
         return null;
     }
+
+    /// <summary>
+    /// Returns the absolute path of the <c>global.json</c> that counts for <paramref name="folder"/> when it names a place where SDKs are to be looked for, other
+    /// than that of the installed .NET (NEWPROJ-114), and else <see langword="null"/>.
+    /// </summary>
+    /// <param name="folder">The folder the SDK is looked for in. It need not exist.</param>
+    public static string? FindFileThatNamesPlaces(string folder)
+    {
+        if (FindFile(folder) is not { } file)
+        {
+            return null;
+        }
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(file), DocumentOptions);
+            // The .NET runtime takes the first of two properties with the same name and a lookup here the last, so all of them count.
+            return Values(document.RootElement, "sdk").SelectMany(sdk => Values(sdk, "paths")).Any(NamesPlace) ? file : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            // The .NET runtime leaves out a file that it cannot read. Should it read this one all the same, it looks only in places that the current folder's file names.
+            return null;
+        }
+    }
+
+    // What is no list of texts counts as a place, since nobody can say what it means.
+    private static bool NamesPlace(JsonElement places) =>
+        places.ValueKind != JsonValueKind.Array || places.EnumerateArray().Any(place => place.ValueKind != JsonValueKind.String || place.GetString() != InstalledPlace);
+
+    private static IEnumerable<JsonElement> Values(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object ? element.EnumerateObject().Where(property => property.NameEquals(name)).Select(property => property.Value) : [];
 
     private static string DescribeMissing(string version, string file) =>
         $"The .NET SDK {version}, which {file} asks for, is not installed. Install it from https://dotnet.microsoft.com/download, or name another version in that file.";

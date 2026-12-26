@@ -35,6 +35,16 @@ pub(crate) fn no_sdk(requested_version: Option<&str>, global_json_path: Option<S
     }
 }
 
+/// Returns the sentence that the `global.json` at `global_json_path` names places of SDKs, none of which is run (NEWPROJ-114).
+pub(crate) fn sdk_brought_along(global_json_path: String) -> TextByReader {
+    let text = |file: &str| {
+        format!(
+            "{file} names places where .NET SDKs are to be looked for. Rustide creates projects only with an installed SDK, so that no program from such a place runs."
+        )
+    };
+    TextByReader::new(text(&global_json_path)).or_without(vec![global_json_path.into()], text("A global.json"))
+}
+
 /// Returns the sentence about a kind of project that the SDK `sdk_version` does not have: the one called `kind`, or it in `language` when it has another one.
 pub(crate) fn no_kind(kind: &str, language: Option<&str>, sdk_version: &str) -> TextByReader {
     TextByReader::new(match language {
@@ -51,6 +61,7 @@ pub(crate) fn refused(refusal: CreationRefusal) -> TextByReader {
     };
     match refusal {
         CreationRefusal::NoSdk { requested_version, global_json_path } => no_sdk(requested_version.as_deref(), global_json_path),
+        CreationRefusal::SdkBroughtAlong { global_json_path } => sdk_brought_along(global_json_path),
         CreationRefusal::NotOffered { missing, name, sdk_version, global_json_path } => not_offered(missing, &name, &sdk_version, global_json_path),
         CreationRefusal::InvalidOptionValue { name } => TextByReader::new(format!("The option {name} cannot have this value.")),
         CreationRefusal::MissingOption { name } => TextByReader::new(format!("This kind of project needs the option {name}.")),
@@ -78,6 +89,7 @@ pub(crate) const fn tells_of_kind(refusal: &CreationRefusal) -> bool {
     match refusal {
         CreationRefusal::NotOffered { .. } | CreationRefusal::InvalidOptionValue { .. } | CreationRefusal::MissingOption { .. } => true,
         CreationRefusal::NoSdk { .. }
+        | CreationRefusal::SdkBroughtAlong { .. }
         | CreationRefusal::InvalidName { .. }
         | CreationRefusal::InvalidFolder { .. }
         | CreationRefusal::OutsideFolder { .. }
