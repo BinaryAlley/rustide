@@ -39,6 +39,7 @@ mod replace_next;
 mod replace_shell;
 mod replace_window;
 mod replacing_agents;
+mod replacing_build_files;
 mod result_columns;
 mod result_filters;
 mod result_grouping;

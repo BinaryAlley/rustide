@@ -24,7 +24,7 @@ const EVERYWHERE: [(&str, &str); 3] = [("text", "Total"), ("newText", "Sum"), ("
 /// # Errors
 ///
 /// Returns why the shell could not be set up.
-fn with_permission(files: &SolutionOnDisk) -> Result<(FindShell, TempDir), String> {
+pub(crate) fn with_permission(files: &SolutionOnDisk) -> Result<(FindShell, TempDir), String> {
     let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
     let settings = json!({ "mcp.enabled": true, "mcp.allow-change-closed-files": true });
     fs::write(folder.path().join("settings.json"), settings.to_string()).map_err(|error| error.to_string())?;
