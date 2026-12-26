@@ -400,10 +400,18 @@ impl SolutionExplorer {
         if self.search.is_running() || self.search.update.is_some() {
             return;
         }
-        let Some(base) = self.base_tree() else { return };
+        let shown = self.base_tree().zip(self.search.results());
+        if shown.is_some_and(|(base, results)| !Arc::ptr_eq(base.solution_tree(), results.solution_tree())) {
+            self.find_results_again(context);
+        }
+    }
+
+    /// Searches the tree beneath the results shown for them again, and shows what is found once it is complete, in place of an update under way.
+    fn find_results_again(&mut self, context: &mut Context<'_, Self>) {
+        self.search.update = None;
+        let Some((base, results)) = self.base_tree().zip(self.search.results()) else { return };
         let (tree, included) = (base.solution_tree(), base.filtered_included().cloned());
-        let Some(results) = self.search.results() else { return };
-        let Some(query) = results.searched().map(SearchedTree::query).filter(|_| !Arc::ptr_eq(tree, results.solution_tree())) else { return };
+        let Some(query) = results.searched().map(SearchedTree::query) else { return };
         let mut searched = match included {
             Some(included) => SearchedTree::within(Arc::clone(tree), query.clone(), included),
             None => SearchedTree::new(Arc::clone(tree), query.clone()),
@@ -600,11 +608,13 @@ impl SolutionExplorer {
         drop_in_background(results, context);
     }
 
-    /// Runs the search shown again when the tree beneath it changed, such as when the pending changes filter rebuilt it or the provider changed what
-    /// it names as changed (GITLINK-024). Nothing happens when no search is shown or runs.
+    /// Brings the search up to date when the tree beneath it changed, such as when the pending changes filter rebuilt it or the provider changed what it names
+    /// as changed (GITLINK-024). A search that runs starts again. Results that are shown keep what is selected and collapsed in them (SESEARCH-056). Nothing
+    /// happens when no search is shown or runs.
     pub(crate) fn refresh_search_for_base(&mut self, context: &mut Context<'_, Self>) {
-        if let Some(query) = self.search.query().cloned() {
-            self.run_search(query, true, context);
+        match self.search.running.as_ref().map(|running| running.query.clone()) {
+            Some(query) => self.run_search(query, true, context),
+            None => self.find_results_again(context),
         }
     }
 }

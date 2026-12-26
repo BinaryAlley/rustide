@@ -9,7 +9,7 @@ use rustide_user_interface::{CommandDispatcher, TreeStatus};
 use serde_json::{Value, json};
 
 use crate::{
-    search_shell::{CLEAR_SEARCH, SOLUTION_ROW, SearchShell, rows_of},
+    search_shell::{CLEAR_SEARCH, SOLUTION_ROW, SearchShell, outline, rows_of, selected_text},
     source_control_shell::{FakeSource, STAGE, SourceControlShell, UNDO, project_file, register_source, sample_path, solution_file},
 };
 
@@ -409,6 +409,106 @@ fn state_when_no_provider_is_registered_should_show_no_status_and_an_empty_git_s
     assert_eq!(row.get("status"), Some(&Value::Null), "no glyphs without a provider: {row}");
     assert_eq!(menu, Vec::<Value>::new());
     assert_eq!(git_row.get("isImplemented"), Some(&json!(false)), "an empty Git submenu offers nothing that works: {git_row}");
+}
+
+/// Returns the shell with four changed files in the sample solution and the pending changes filter on.
+fn shell_with_filter() -> SourceControlShell {
+    let files = [("Sample.App", "Models/Customer.cs"), ("Sample.Library", "Services/OrderService.cs")];
+    let further = [("Sample.Library", "customer.json"), ("Sample.Library", "CUSTOMERUPPER.txt")];
+    let changed: Vec<PathBuf> = files.into_iter().chain(further).map(|(project, file)| project_file(project, file)).collect();
+    let statuses: Vec<_> = changed.iter().map(|path| (path.clone(), TreeStatus::Modified)).collect();
+    let shell = SourceControlShell::with_source(FakeSource::with(statuses, changed)).expect("the shell can be set up");
+    shell.shell.run("solution-explorer.pending-changes-filter", &[]);
+    shell.settle();
+    shell
+}
+
+/// Covers OUTSIDE-062, OUTSIDE-064 and SESEARCH-056: in the pending changes filter, and in a search inside it, a new tree keeps the selected item and the
+/// collapsed nodes, and the rows are never gone in between.
+#[test]
+fn evaluated_project_when_the_pending_changes_filter_is_on_should_keep_what_is_selected_and_collapsed() {
+    for searched in ["", "customer"] {
+        // Arrange
+        let shell = shell_with_filter();
+        if !searched.is_empty() {
+            shell.shell.search_for(searched);
+        }
+        shell.shell.run_on("solution-explorer.collapse-node", "Models");
+        shell.shell.run_on("solution-explorer.select-node", "customer.json");
+        let before = shell.shell.rows();
+
+        // Act
+        shell.shell.load.evaluate_project_with("Sample.Library", &["Services/OrderService.cs", "customer.json", "CUSTOMERUPPER.txt", "New.cs"]);
+        let mut steps = Vec::new();
+        shell.shell.at_each_step(|state| steps.push((outline(state), selected_text(state))));
+
+        // Assert
+        assert_eq!(shell.shell.expansion("Models").as_deref(), Some("collapsed"), "searched: {searched}");
+        assert!(before.iter().any(|row| row.contains("Models")), "searched: {searched}: {before:?}");
+        for (rows, selected) in steps {
+            assert_eq!(rows, before, "searched: {searched}");
+            assert_eq!(selected.as_deref(), Some("customer.json"), "searched: {searched}");
+        }
+    }
+}
+
+/// Covers OUTSIDE-062 and OUTSIDE-064: when the selected item is no longer among the rows of the pending changes filter, or of a search inside it, the next
+/// item is selected, whether the solution has lost it or it has no changes anymore.
+#[test]
+fn evaluated_project_when_the_selected_item_leaves_the_pending_changes_filter_should_select_the_next_one() {
+    for (searched, is_deleted) in [("", true), ("", false), ("customer", true), ("customer", false)] {
+        // Arrange
+        let shell = shell_with_filter();
+        if !searched.is_empty() {
+            shell.shell.search_for(searched);
+        }
+        shell.shell.run_on("solution-explorer.select-node", "customer.json");
+        let selected_before = shell.shell.selected();
+
+        // Act
+        if is_deleted {
+            shell.shell.load.evaluate_project_with("Sample.Library", &["Services/OrderService.cs", "CUSTOMERUPPER.txt"]);
+            shell.settle();
+        } else {
+            shell.change_source(|source| source.changed.retain(|path| !path.ends_with("customer.json")));
+        }
+
+        // Assert
+        assert_eq!(selected_before.as_deref(), Some("customer.json"), "searched: {searched}, deleted: {is_deleted}");
+        assert_eq!(shell.shell.selected().as_deref(), Some("CUSTOMERUPPER.txt"), "searched: {searched}, deleted: {is_deleted}");
+    }
+}
+
+/// Covers OUTSIDE-062: nobody knows what is in a project that cannot be read, or what has changed while no provider says so, so the selected item of the
+/// pending changes filter is remembered for that time.
+#[test]
+fn state_when_nothing_is_known_of_the_selected_item_for_a_while_should_select_it_again_in_the_pending_changes_filter() {
+    for is_provider_silent in [false, true] {
+        // Arrange
+        let shell = shell_with_filter();
+        shell.shell.run_on("solution-explorer.collapse-node", "Models");
+        shell.shell.run_on("solution-explorer.select-node", "customer.json");
+        if is_provider_silent {
+            shell.change_source(|source| source.is_ready = false);
+        } else {
+            shell.shell.load.fail_project("Sample.Library");
+            shell.settle();
+        }
+        let selected_meanwhile = shell.shell.selected();
+
+        // Act
+        if is_provider_silent {
+            shell.change_source(|source| source.is_ready = true);
+        } else {
+            shell.shell.load.evaluate_project("Sample.Library");
+            shell.settle();
+        }
+
+        // Assert
+        assert_eq!(selected_meanwhile, None, "silent provider: {is_provider_silent}");
+        assert_eq!(shell.shell.selected().as_deref(), Some("customer.json"), "silent provider: {is_provider_silent}");
+        assert_eq!(shell.shell.expansion("Models").as_deref(), Some("collapsed"), "silent provider: {is_provider_silent}");
+    }
 }
 
 /// Covers GITLINK-024: a pending changes filter with no provider shows no files.

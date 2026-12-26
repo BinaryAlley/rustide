@@ -361,24 +361,18 @@ impl SolutionExplorer {
                 if Arc::ptr_eq(&tree, full_tree.solution_tree()) {
                     return;
                 }
-                let replacement = Arc::clone(&tree);
                 let replaced = full_tree.follow(tree);
-                let is_filtered = self.is_pending_changes_filter_on;
-                if is_filtered {
-                    self.filtered_tree = Some(empty_filtered_tree(replacement));
-                }
                 if self.search.results().is_none() {
                     self.follow_selection(context);
                     self.refresh_rows(context);
                 }
                 drop_in_background(replaced, context);
-                if is_filtered {
-                    self.refresh_sources(context);
-                } else {
+                // The pending changes filter shows what it showed until its rows of the new tree are worked out, and so do the results of a search in it.
+                if !self.is_pending_changes_filter_on {
                     self.update_results(context);
                     self.select_new_item(context);
-                    self.refresh_sources(context);
                 }
+                self.refresh_sources(context);
             }
         }
     }
@@ -412,10 +406,8 @@ impl SolutionExplorer {
         if !is_ready {
             self.changes_task = None;
             self.changes = None;
-            self.filtered_tree = self.is_pending_changes_filter_on.then(|| empty_filtered_tree(Arc::clone(&tree)));
             if self.is_pending_changes_filter_on {
-                self.refresh_search_for_base(context);
-                self.follow_selection(context);
+                self.show_filtered_rows(empty_filtered_rows(tree), context);
             }
             self.refresh_rows(context);
             context.notify();
@@ -455,21 +447,28 @@ impl SolutionExplorer {
         }
         if self.is_pending_changes_filter_on {
             if let Some(rows) = rows {
-                match self.filtered_tree.as_mut() {
-                    Some(filtered) => {
-                        let replaced = filtered.replace_rows(rows, &Expansion::all());
-                        drop_in_background(replaced, context);
-                    }
-                    None => self.filtered_tree = Some(ExplorerTree::results(rows)),
-                }
+                self.show_filtered_rows(rows, context);
             }
-            self.refresh_search_for_base(context);
-            self.follow_selection(context);
         } else if let Some(rows) = rows {
             drop_in_background(rows, context);
         }
         self.refresh_rows(context);
         context.notify();
+    }
+
+    /// Shows `rows`, which were built with every node expanded, in the pending changes filter, keeping what is expanded and selected there, or selecting what
+    /// is beside a selected node that they no longer have (OUTSIDE-062, OUTSIDE-064). The search in the filter follows.
+    fn show_filtered_rows(&mut self, rows: VisibleRows, context: &mut Context<'_, Self>) {
+        match self.filtered_tree.as_mut() {
+            Some(filtered) => {
+                let replaced = filtered.replace_rows(rows, &Expansion::all());
+                filtered.select_beside_gone(&replaced);
+                drop_in_background(replaced, context);
+            }
+            None => self.filtered_tree = Some(ExplorerTree::results(rows)),
+        }
+        self.refresh_search_for_base(context);
+        self.follow_selection(context);
     }
 
     /// Turns the pending changes filter on or off (GITLINK-024, SETOOL-011). Its rows are worked out in the background only while it is on.
@@ -870,8 +869,12 @@ fn compute_changes(tree: Arc<SolutionTree>, changed_files: &[Arc<[PathBuf]>], in
 
 /// Returns an empty filtered tree over `tree`, which shows no rows until the changed files are worked out.
 fn empty_filtered_tree(tree: Arc<SolutionTree>) -> ExplorerTree {
-    let filtered = Arc::new(FilteredTree::new(tree, Arc::default()));
-    ExplorerTree::results(VisibleRows::new(ShownTree::Filtered(filtered), &Expansion::all()))
+    ExplorerTree::results(empty_filtered_rows(tree))
+}
+
+/// Returns the rows of a filtered tree over `tree` that shows none.
+fn empty_filtered_rows(tree: Arc<SolutionTree>) -> VisibleRows {
+    VisibleRows::new(ShownTree::Filtered(Arc::new(FilteredTree::new(tree, Arc::default()))), &Expansion::all())
 }
 
 /// What a command opens the file of.

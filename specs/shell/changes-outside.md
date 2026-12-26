@@ -284,8 +284,10 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 - **OUTSIDE-063** (stage 3) — A rename on disk is a row that goes and one that comes. If the system reported both names
   together, the node keeps its selection and expansion under the new name (decision; in the product a renamed folder is
   collapsed afterwards and the selection moves to its next sibling, observed).
-- **OUTSIDE-064** (stage 3) — While a search is shown, its results follow in the same way (decision). While a name is
-  being edited in the tree (FILEOP-070), rows change around it, and the edit goes on unless its item has gone.
+- **OUTSIDE-064** (stage 3) — While a search or the pending changes filter (SETOOL-011) is shown, its rows follow in
+  the same way, also when only the state of the files in Git has changed: an item that is no longer among its rows
+  counts as gone there (decision; for the filter 2026-12-26). While a name is being edited in the tree (FILEOP-070),
+  rows change around it, and the edit goes on unless its item has gone.
 - **OUTSIDE-065** (stage 3) — Changes in folders that no project shows, above all build output and package folders,
   cause no evaluation, and a build does not make the tree flicker (decision).
 - **OUTSIDE-066** (stage 3) — **What a Git operation of Rustide adds and removes** (all of it a decision, 2026-12-26). The
