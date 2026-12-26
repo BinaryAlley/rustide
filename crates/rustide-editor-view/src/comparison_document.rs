@@ -187,7 +187,7 @@ impl ComparisonWithFile {
         self.open_in_tab(identifier, RightText::Missing, app)
     }
 
-    /// Shows the comparison in the tab kept as `identifier`.
+    /// Shows the comparison in the tab kept as `identifier`, a new one as a preview (COMPARE-013).
     fn open_in_tab(self, identifier: PathBuf, right: RightText, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
         let access = FileAccess::now(app);
         access.check(&self.earlier_path, None)?;
@@ -205,7 +205,7 @@ impl ComparisonWithFile {
         };
         let view = app.new(|context| ComparisonDocument::new(self, identifier, document, &well, context));
         let entry = DocumentEntry::new(&view, app);
-        well.update(app, |open, context| open.open(entry, context));
+        well.update(app, |open, context| open.open_as_preview(entry, context));
         Ok(view.downgrade())
     }
 }
@@ -862,6 +862,10 @@ impl DocumentView for ComparisonDocument {
 
     fn is_dirty(&self) -> bool {
         false
+    }
+
+    fn shows_unsaved_text(&self) -> bool {
+        self.is_unsaved
     }
 
     fn save(&mut self, _: &mut Context<'_, Self>) -> Task<Result<(), String>> {

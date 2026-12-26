@@ -157,6 +157,37 @@ fn open_when_the_comparison_is_open_should_show_its_tab() {
     assert_eq!(fixture.context.read(|app| fixture.documents.read(app).documents().len()), 2);
 }
 
+/// Covers COMPARE-013 and DOCWELL-051: a comparison is a preview, also when it is opened again, until the text at its right is changed.
+#[test]
+fn open_when_called_should_show_a_preview_that_editing_keeps() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let file = fixture.open("Sample.cs", "one\ntwo new\n").expect("the file opens");
+    let is_preview = || {
+        fixture.context.read(|app| {
+            let well = fixture.documents.read(app);
+            well.active().map(|entry| well.is_preview(entry.path()))
+        })
+    };
+
+    // Act
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let opened = fixture.context.update(|app| comparison_of(file.clone(), "one\ntwo old\n").open(app));
+        fixture.wait_for_structure();
+        seen.push((opened, is_preview()));
+    }
+    let typed = fixture.run("editor.insert-text", &[("text", "x")]);
+    fixture.wait_for_structure();
+
+    // Assert
+    assert_eq!(typed, CommandOutcome::Completed);
+    assert_eq!(title(&fixture).expect("a tab is open"), "Diff - Sample.cs*");
+    assert_eq!(seen, [(Ok(()), Some(true)), (Ok(()), Some(true))]);
+    assert_eq!(is_preview(), Some(false));
+    assert!(active_comparison(&fixture).is_ok(), "the comparison stays the active tab");
+}
+
 /// Covers COMPARE-049: an open document is what is compared, with the text that is not saved yet.
 #[test]
 fn open_when_the_document_has_unsaved_text_should_compare_that() {
