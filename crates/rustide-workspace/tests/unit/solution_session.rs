@@ -455,7 +455,7 @@ fn app_path() -> PathBuf {
 fn project_at(session: &SolutionSession, path: &Path) -> Option<Arc<LoadedProject>> {
     match session.project_state(path) {
         Some(ProjectState::Loaded(project)) => Some(Arc::clone(project)),
-        Some(ProjectState::Loading | ProjectState::Failed { .. }) | None => None,
+        Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => None,
     }
 }
 
@@ -707,4 +707,103 @@ fn replace_solution_when_a_project_is_gone_should_forget_it() {
     let is_known = session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Failed { message: "late".to_owned() });
     assert_eq!(added, Vec::<PathBuf>::new());
     assert_eq!((is_known, session.project_state(&library_path())), (false, None));
+}
+
+/// Returns the sample's session, with the library made from `inputs` beside its own file, and the app of which nobody knows it.
+fn session_with_inputs(inputs: &[&str]) -> SolutionSession {
+    let mut session = SolutionSession::new(sample_solution());
+    let own = [library_path()].into_iter().chain(inputs.iter().map(|input| resolve_path(Path::new("/solutions"), input)));
+    let input_files = Some(own.map(|path| path.to_string_lossy().into_owned()).collect());
+    let library = EvaluatedProject { input_files, ..project_of(&[]) };
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(library) });
+    let app = EvaluatedProject { input_files: None, ..project_of(&[]) };
+    session.apply_project_outcome(&app_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(app) });
+    session
+}
+
+/// Covers OUTSIDE-070: a project is made from its own file and from those that its last evaluation read; of one of which nobody knows them every file counts
+/// that a build takes by its name, except those of the solution and its projects.
+#[test]
+fn projects_made_from_when_files_changed_should_name_the_projects_that_use_them() {
+    let cases: [(&str, &str, &[PathBuf]); 7] = [
+        ("its own file", "Sample.Library/Sample.Library.csproj", &[library_path()]),
+        ("a file that it imports", "shared/versions.xml", &[library_path()]),
+        ("a file for every project", "Directory.Build.props", &[app_path()]),
+        ("the file of a project of which nothing is known", "src/Sample.App/Sample.App.csproj", &[app_path()]),
+        ("the solution file", "SampleSolution.slnx", &[]),
+        ("a file that is not read", "shared/other.xml", &[]),
+        ("a source file", "Sample.Library/Order.cs", &[]),
+    ];
+    let session = session_with_inputs(&["shared/versions.xml"]);
+    for (case, name, expected) in cases {
+        let path = resolve_path(Path::new("/solutions"), name);
+        for files in [ChangedFiles::new([path.clone()], []), ChangedFiles::new([], [path])] {
+            // Act
+            let projects = session.projects_made_from(&files);
+
+            // Assert
+            assert_eq!(projects, expected, "case: {case}");
+        }
+    }
+}
+
+/// Covers OUTSIDE-072: a project that cannot be evaluated any more keeps its contents, its place and its key, is marked, and does not count as loaded. The next
+/// evaluation that works takes that away.
+#[test]
+fn mark_unreadable_when_the_project_was_loaded_should_keep_its_contents() {
+    // Arrange
+    let mut session = loaded_session();
+    let before = session.build_tree();
+    let project = project_at(&session, &library_path()).expect("the library is loaded");
+
+    // Act
+    session.mark_unreadable(&library_path(), "broken".to_owned());
+
+    // Assert
+    let after = session.build_tree();
+    let library = after.find(&NodeKey::of_project(&library_path())).expect("the tree has the library");
+    let node = after.node(library).expect("the tree has the library");
+    assert_eq!(session.project_state(&library_path()), Some(&ProjectState::Outdated { project: Arc::clone(&project), message: "broken".to_owned() }));
+    assert_eq!((node.kind(), node.text()), (NodeKind::FailedProject, "Sample.Library (unloaded)"));
+    assert_eq!(texts_under(&after, &library_path(), ""), texts_under(&before, &library_path(), ""));
+    assert_eq!(after.node(after.root()).map(SolutionNode::text), Some("Solution 'SampleSolution' (1 of 2 projects)"));
+    session.mark_unreadable(&library_path(), "still broken".to_owned());
+    assert_eq!(session.project_state(&library_path()), Some(&ProjectState::Outdated { project: Arc::clone(&project), message: "still broken".to_owned() }));
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(EvaluatedProject::clone(&project)) });
+    assert_eq!(project_at(&session, &library_path()), Some(project));
+}
+
+/// Covers OUTSIDE-073 and AGENTS.md rule 25: whether the solution file was replaced since a clone was made can be told.
+#[test]
+fn has_solution_of_when_the_solution_file_was_replaced_should_return_false() {
+    // Arrange
+    let mut session = loaded_session();
+    let earlier = session.clone();
+    session.mark_unreadable(&library_path(), "broken".to_owned());
+    let has_same_before = session.has_solution_of(&earlier);
+    session.replace_solution(sample_solution());
+
+    // Act
+    let has_same = session.has_solution_of(&earlier);
+
+    // Assert
+    assert_eq!((has_same_before, has_same), (true, false));
+}
+
+/// Covers OUTSIDE-072: a project of which nothing was known has failed, and an unknown one changes nothing.
+#[test]
+fn mark_unreadable_when_nothing_was_known_should_have_no_contents() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let before = session.clone();
+
+    // Act
+    session.mark_unreadable(Path::new("/elsewhere/Other.csproj"), "broken".to_owned());
+    let after_unknown = session.clone();
+    session.mark_unreadable(&library_path(), "broken".to_owned());
+
+    // Assert
+    assert_eq!(after_unknown, before);
+    assert_eq!(session.project_state(&library_path()), Some(&ProjectState::Failed { message: "broken".to_owned() }));
+    assert!(session.version() > before.version());
 }

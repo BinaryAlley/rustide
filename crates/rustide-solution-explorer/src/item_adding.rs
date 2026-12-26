@@ -433,9 +433,10 @@ impl SolutionExplorer {
         }
     }
 
-    /// Selects and expands the project that `event` says was added to the solution, as soon as the tree has it (NEWPROJ-050).
+    /// Selects and expands the project that `event` says was added to the solution, as soon as the tree has it (NEWPROJ-050). What something else changed
+    /// leaves the selection alone (OUTSIDE-073).
     pub(crate) fn follow_added_project(&mut self, event: &SolutionEvent) {
-        let SolutionEvent::ProjectAdded { path } = event;
+        let SolutionEvent::ProjectAdded { path } = event else { return };
         let place = NodeKey::of_project(path);
         self.new_selection = Some(NewSelection { folders_to_expand: BTreeSet::new(), place, folders: Vec::new(), file: None });
     }

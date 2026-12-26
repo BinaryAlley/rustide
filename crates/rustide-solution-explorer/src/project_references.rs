@@ -88,7 +88,9 @@ impl SolutionExplorer {
         let loaded = match session.project_state(&project.path) {
             Some(ProjectState::Loaded(_)) => Ok(()),
             Some(ProjectState::Loading) => Err(format!("{} is still loading.", project.name)),
-            Some(ProjectState::Failed { .. }) | None => Err(format!("{} is not loaded, so it cannot get references.", project.name)),
+            Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => {
+                Err(format!("{} is not loaded, so it cannot get references.", project.name))
+            }
         };
         Ok(FoundProject { project, loaded })
     }

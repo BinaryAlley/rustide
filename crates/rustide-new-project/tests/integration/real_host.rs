@@ -45,7 +45,7 @@ fn has_its_file(shell: &NewProjectShell, name: &str) -> bool {
                 let tree = session.map(|opened| opened.build_tree());
                 return tree.is_some_and(|built| built.project_of(&path).is_some_and(|node| built.files_below(node).any(|file| file.ends_with("Code.cs"))));
             }
-            Some(ProjectState::Failed { .. }) => return false,
+            Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) => return false,
             Some(ProjectState::Loading) | None => thread::park_timeout(Duration::from_millis(20)),
         }
     }

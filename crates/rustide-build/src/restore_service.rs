@@ -15,8 +15,8 @@ use rustide_commands::{Command, CommandError, CommandId, CommandOrigin, Guarded,
 use rustide_host_protocol::{BuildSolutionRequest, RestoreChoice};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, ExitProgress, ExitWork, GroupPlace, OPEN_SOLUTIONS, RESTORE_PACKAGES, RegistrationError,
-    SettingsRegistry, SolutionService, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background, exit_progress,
-    register_exit_work, register_status_bar_group, set_restore_reminder,
+    SettingsRegistry, SolutionEvent, SolutionService, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background,
+    exit_progress, register_exit_work, register_status_bar_group, set_restore_reminder,
 };
 use rustide_workspace::{EvaluationClearance, EvaluationRefusal, EvaluationWork, OutputText, ProjectState, SolutionSession};
 use serde_json::{Value, json};
@@ -59,7 +59,7 @@ enum Look {
     Running,
     /// Packages are missing, and restoring them waits for a person, because an agent has changed what the projects are made from (RESTORE-043).
     PutOff,
-    /// Nothing more is done by itself for this opening.
+    /// Nothing more is done by itself until something else changes what the projects are made from (RESTORE-004).
     Done,
 }
 
@@ -103,6 +103,8 @@ pub(crate) struct RestoreService {
     later: LaterRestore,
     /// The part of that in whose place the build that runs restores.
     in_build: LaterRestore,
+    /// Whether something else has changed what the projects are made from while the build that runs did (RESTORE-004).
+    is_changed_in_build: bool,
     /// The projects that nobody had read yet when packages last came. Whether some came for them is found out once they are read (RESTORE-054).
     unread: Vec<PathBuf>,
     /// Looks at those of them that were read meanwhile, if some were.
@@ -129,6 +131,7 @@ impl RestoreService {
         let reporter = Arc::new(Mutex::new(reporter));
         let subscriptions = vec![
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
+            context.subscribe(solution, |this, _, event, subscriber_context| this.follow_change(event, subscriber_context)),
             context.observe(documents, |this, _, observer_context| this.look_when_ready(observer_context)),
             context.on_app_quit(|this, _| {
                 this.end_current();
@@ -154,6 +157,7 @@ impl RestoreService {
             build_start: None,
             later: LaterRestore::default(),
             in_build: LaterRestore::default(),
+            is_changed_in_build: false,
             unread: Vec::new(),
             reading_look: None,
             _following: context.spawn(async move |service, task_context| {
@@ -480,6 +484,7 @@ impl RestoreService {
             self.build_start = None;
             self.later = LaterRestore::default();
             self.in_build = LaterRestore::default();
+            self.is_changed_in_build = false;
             self.unread.clear();
             self.reading_look = None;
             // The output and the Error List were emptied before this was told, so something may have been written in between.
@@ -490,6 +495,19 @@ impl RestoreService {
             context.notify();
         }
         self.look_at_read_projects(context);
+        self.look_when_ready(context);
+    }
+
+    /// Looks once more whether packages are missing when `event` says that something else has changed what the projects are made from (RESTORE-004).
+    fn follow_change(&mut self, event: &SolutionEvent, context: &mut Context<'_, Self>) {
+        if !matches!(event, SolutionEvent::ProjectsReadAgain { .. }) || exit_progress(context) != ExitProgress::Running {
+            return;
+        }
+        self.is_changed_in_build = self.build_start.is_some();
+        if matches!(self.look, Look::Running | Look::Done) {
+            drop(self.looking.take());
+            self.look = Look::Due;
+        }
         self.look_when_ready(context);
     }
 
@@ -653,7 +671,7 @@ impl RestoreService {
                 read.extend(loaded.restore.clone().map(|files| (project.clone(), files)));
                 false
             }
-            Some(ProjectState::Failed { .. }) | None => false,
+            Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => false,
         });
         Some(context.background_spawn(async move { load_start.is_some_and(|time| RestoredPackages::have_come_since(&read, time)) }))
     }
@@ -689,7 +707,8 @@ impl RestoreService {
             return;
         };
         let was_missing = mem::take(&mut self.is_missing);
-        self.look = Look::Done;
+        // The build may have restored before the change.
+        self.look = if mem::take(&mut self.is_changed_in_build) { Look::Due } else { Look::Done };
         let looking = context.background_spawn(async move {
             let projects = projects_to_restore(&session);
             let is_missing = restore_need(&projects).is_some();
@@ -713,6 +732,7 @@ impl RestoreService {
             }
         });
         taking_in.detach();
+        self.look_when_ready(context);
     }
 }
 

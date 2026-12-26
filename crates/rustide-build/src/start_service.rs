@@ -133,7 +133,7 @@ impl StartService {
                 loaded.start_target.clone().ok_or_else(|| format!("{name} cannot be started: it builds no program that runs by itself."))
             }
             Some(ProjectState::Loading) => Err(format!("{name} cannot be started yet: the project is still being loaded.")),
-            Some(ProjectState::Failed { .. }) => Err(format!("{name} cannot be started: the project could not be loaded.")),
+            Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) => Err(format!("{name} cannot be started: the project could not be loaded.")),
             None => Err(format!("{name} is not a project of the open solution.")),
         }
     }

@@ -44,7 +44,7 @@ fn reporting_when_a_solution_is_loaded_should_give_each_project_its_files() {
         .iter()
         .map(|project_path| match session.project_state(project_path) {
             Some(ProjectState::Loaded(project)) => Some(project.items.len()),
-            Some(ProjectState::Loading | ProjectState::Failed { .. }) | None => None,
+            Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => None,
         })
         .collect();
     assert_eq!(item_counts, [Some(1), Some(0)]);
@@ -105,7 +105,7 @@ fn reporting_programs_when_a_solution_is_loaded_should_tell_the_programs_from_th
         .iter()
         .map(|project_path| match session.project_state(project_path) {
             Some(ProjectState::Loaded(project)) => Some((project.start_target.clone(), project.can_be_started())),
-            Some(ProjectState::Loading | ProjectState::Failed { .. }) | None => None,
+            Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => None,
         })
         .collect();
     assert_eq!(start_targets, [Some((Some(target), true)), Some((None, false))]);

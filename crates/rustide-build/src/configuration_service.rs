@@ -18,11 +18,12 @@ use rustide_theme::LogicalPixels;
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler,
     DELETE_FILES, DebugService, DialogError, FileAccess, GroupPlace, ModalDialog, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem,
-    QuestionKind, QuestionService, RegistrationError, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton, ToolbarButtonBounds,
-    ToolbarDropDownBox, ToolbarGroup, ToolbarItem, register_changed_files, register_toolbar_group,
+    QuestionKind, QuestionService, RegistrationError, SolutionEvent, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton,
+    ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem, register_changed_files, register_toolbar_group,
 };
 use rustide_workspace::{
-    ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile, change_solution_file,
+    ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, SolutionSession, TextFile,
+    change_solution_file,
 };
 use serde_json::{Value, json};
 
@@ -422,6 +423,7 @@ impl ConfigurationService {
             }
             let subscriptions: Vec<Subscription> = vec![
                 context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
+                context.subscribe(solution, |this, _, event, subscriber_context| this.follow_change(event, subscriber_context)),
                 context.observe(build, |this, _, observer_context| this.follow_build(observer_context)),
             ];
             Self {
@@ -512,13 +514,12 @@ impl ConfigurationService {
         let session_info = self.solution.read(context).session().map(|session| {
             let solution = session.solution().clone();
             let paths = solution.project_paths();
-            let startable: Vec<bool> =
-                paths.iter().map(|project| matches!(session.project_state(project), Some(ProjectState::Loaded(loaded)) if loaded.can_be_started())).collect();
+            let startable: Vec<bool> = paths.iter().map(|project| can_be_started(session, project)).collect();
             let states: Vec<(PathBuf, bool)> = paths
                 .into_iter()
                 .map(|project| {
-                    let is_usable = !matches!(session.project_state(&project), Some(ProjectState::Failed { .. }));
-                    (project, is_usable)
+                    let can_be_used = is_usable(session, &project);
+                    (project, can_be_used)
                 })
                 .collect();
             (solution.path().to_path_buf(), solution, states, startable)
@@ -553,6 +554,76 @@ impl ConfigurationService {
         self.open_list = None;
         self.projects_being_read = HashSet::new();
         self.spawn_project_configuration_reads(project_paths, context);
+        self.apply_pair_to_solution(&configuration, &platform, context);
+        refresh_window_overlays(context);
+        context.notify();
+    }
+
+    /// Takes in what something else changed in the solution file or in files that projects are made from (OUTSIDE-070, OUTSIDE-073).
+    fn follow_change(&mut self, event: &SolutionEvent, context: &mut Context<'_, Self>) {
+        match event {
+            SolutionEvent::SolutionFileChanged => {
+                let Some(model) = &self.model else { return };
+                let known: HashSet<&Path> = model.projects.iter().map(|project| project.path.as_path()).collect();
+                let paths = self.solution.read(context).session().map_or_else(Vec::new, |session| session.solution().project_paths());
+                let added: Vec<PathBuf> = paths.into_iter().filter(|path| !known.contains(path.as_path())).collect();
+                self.rebuild_model(HashMap::new(), context);
+                self.read_configurations_again(added, context);
+            }
+            SolutionEvent::ProjectsReadAgain { projects } => self.read_configurations_again(projects.clone(), context),
+            SolutionEvent::ProjectAdded { .. } => {}
+        }
+    }
+
+    /// Reads the configurations of the projects at `paths` in the background, and takes in what is new then.
+    fn read_configurations_again(&self, paths: Vec<PathBuf>, context: &mut Context<'_, Self>) {
+        let Some(solution_path) = self.model.as_ref().map(|model| model.solution_path.clone()).filter(|_| !paths.is_empty()) else { return };
+        let read = context.background_spawn(async move { read_projects(paths) });
+        let reading = context.spawn(async move |service, task_context| {
+            let (own, destinations) = read.await;
+            if service.update(task_context, |this, update| this.take_configurations_read_again(&solution_path, own, destinations, update)).is_err() {
+                tracing::debug!("the configurations of a changed project arrived after the configuration service was gone");
+            }
+        });
+        reading.detach();
+    }
+
+    /// Takes in the configurations `own` of projects of the solution at `solution_path` that something else has changed, with where their paths led when they
+    /// were read.
+    fn take_configurations_read_again(
+        &mut self,
+        solution_path: &Path,
+        own: HashMap<PathBuf, ProjectConfigurations>,
+        destinations: HashMap<PathBuf, PathDestination>,
+        context: &mut Context<'_, Self>,
+    ) {
+        let Some(model) = self.model.as_ref().filter(|model| model.solution_path == solution_path) else { return };
+        let is_new = own.iter().any(|(path, read)| model.project(path).is_some_and(|project| project.own != *read));
+        self.project_destinations.extend(destinations);
+        if is_new {
+            self.rebuild_model(own, context);
+        }
+    }
+
+    /// Makes the model anew from the solution file as it is now and from the projects' own configurations, of which those in `read` were just read. The active
+    /// pair and the startup project stay as long as the solution has them (OUTSIDE-073). When something is not saved yet, the model stays as it is.
+    fn rebuild_model(&mut self, read: HashMap<PathBuf, ProjectConfigurations>, context: &mut Context<'_, Self>) {
+        let Some(model) = self.model.as_ref().filter(|model| !model.has_unsaved_changes()) else { return };
+        let Some(session) = self.solution.read(context).session().filter(|session| session.solution().path() == model.solution_path) else { return };
+        let solution = session.solution();
+        let names = project_names(solution.entries());
+        let paths = solution.project_paths();
+        let startable: Vec<bool> = paths.iter().map(|project| can_be_started(session, project)).collect();
+        let usable = paths.into_iter().map(|project| (is_usable(session, &project), project)).map(|(can_be_used, project)| (project, can_be_used)).collect();
+        let mut own: HashMap<PathBuf, ProjectConfigurations> = model.projects.iter().map(|project| (project.path.clone(), project.own.clone())).collect();
+        own.extend(read);
+        let rebuilt = ConfigurationModel::from_solution(solution, &names, &own, &usable, Some((&model.active_configuration, &model.active_platform)));
+        let candidates = startup_candidates_of(solution, &names, &startable);
+        let (configuration, platform) = (rebuilt.active_configuration.clone(), rebuilt.active_platform.clone());
+        self.model = Some(rebuilt);
+        self.replace_startup_candidates(candidates);
+        // A list that is open can show what is not there any more.
+        self.open_list = None;
         self.apply_pair_to_solution(&configuration, &platform, context);
         refresh_window_overlays(context);
         context.notify();
@@ -614,12 +685,11 @@ impl ConfigurationService {
     }
 
     /// Brings the startup item's projects up to date with `startable`, which says of each project of `solution`, in the order of the solution file, whether
-    /// it can be started now, and returns whether that changed anything. The startup project stays when projects were added, also one that nobody chose
-    /// (NEWPROJ-050).
+    /// it can be started now, and returns whether that changed anything. The startup project stays when projects came or went, also one that nobody chose
+    /// (NEWPROJ-050, OUTSIDE-073).
     fn update_startup_candidates(&mut self, solution: &SolutionFile, startable: &[bool]) -> bool {
-        if self.startup_candidates.len() != startable.len() {
-            self.chosen_startup_project = startup_project(self.chosen_startup_project.as_deref(), &self.startup_candidates).map(|project| project.path.clone());
-            self.startup_candidates = startup_candidates_of(solution, &project_names(solution.entries()), startable);
+        if !self.startup_candidates.iter().map(|candidate| &candidate.path).eq(&solution.project_paths()) {
+            self.replace_startup_candidates(startup_candidates_of(solution, &project_names(solution.entries()), startable));
             return true;
         }
         let mut changed = false;
@@ -630,6 +700,15 @@ impl ConfigurationService {
             }
         }
         changed
+    }
+
+    /// Puts `candidates` in the place of the projects of the startup item. A project that nobody chose stays the startup project, and a chosen one that is gone
+    /// is it again when it comes back, unless another one was chosen (OUTSIDE-073).
+    fn replace_startup_candidates(&mut self, candidates: Vec<StartupCandidate>) {
+        if self.chosen_startup_project.is_none() {
+            self.chosen_startup_project = self.startup_project().map(|project| project.path.clone());
+        }
+        self.startup_candidates = candidates;
     }
 
     /// Reads the configurations and platforms of the projects at `paths` in the background, finds out there where the paths lead, and updates the model when
@@ -1643,6 +1722,16 @@ fn read_projects(paths: Vec<PathBuf>) -> (HashMap<PathBuf, ProjectConfigurations
         (path, configurations)
     };
     (paths.into_iter().map(read).collect(), destinations)
+}
+
+/// Returns whether Start can start the project at `path` of `session` now.
+fn can_be_started(session: &SolutionSession, path: &Path) -> bool {
+    matches!(session.project_state(path), Some(ProjectState::Loaded(loaded)) if loaded.can_be_started())
+}
+
+/// Returns whether the project at `path` of `session` can be used, as far as it is known.
+fn is_usable(session: &SolutionSession, path: &Path) -> bool {
+    !session.project_state(path).is_some_and(ProjectState::has_failed)
 }
 
 /// Returns the project names of `entries`, by project path.

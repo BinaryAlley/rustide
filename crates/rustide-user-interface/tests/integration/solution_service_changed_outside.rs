@@ -1,12 +1,15 @@
-//! Integration tests for [`SolutionService::follow_files`] with files that projects or the solution are made from: how what a Git operation changed in them gets
-//! into the open solution, its tree and the language host (specs/shell/changes-outside.md, "Project and solution files").
+//! Integration tests for [`SolutionService::follow_files`] with files that projects or the solution are made from: how what a Git operation changed in them
+//! gets into the open solution, its tree and the language host (specs/shell/changes-outside.md, "Project and solution files").
 
 use std::{cell::RefCell, fs, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{EvaluateProjectsResponse, EvaluationCompletion, MessageFromHost, MessageToHost, ProjectEvaluationOutcome};
-use rustide_user_interface::{CommandDispatcher, DocumentWell, Evaluations, LanguageHost, SolutionEvent, SolutionService, StatusMessage, fixtures::expect_other_threads, register_shell_commands};
+use rustide_user_interface::{
+    CommandDispatcher, DocumentWell, Evaluations, LanguageHost, SolutionEvent, SolutionService, StatusMessage, fixtures::expect_other_threads,
+    register_shell_commands,
+};
 use rustide_workspace::{
     AgentChange, EvaluationWork, HostLaunchOptions, LanguageHostClient, NodeKey, NodeKind, ProjectState, SolutionSession,
     fixtures::{FakeHostProcess, FakeLanguageHost, SampleSolutionFolder},
@@ -43,8 +46,8 @@ struct Opened {
 }
 
 impl Opened {
-    /// Opens the solution with `further_project_count` projects beside [`PROJECTS`]. Each of [`PROJECTS`] was made from its own file and from those that `inputs`
-    /// names for it, relative to the solution's folder; of the others nobody knows it.
+    /// Opens the solution with `further_project_count` projects beside [`PROJECTS`]. Each of [`PROJECTS`] was made from its own file and from those that
+    /// `inputs` names for it, relative to the solution's folder; of the others nobody knows it.
     #[expect(clippy::expect_used, reason = "the files must be written and the stand-in for the host must start, or the test that asks for it fails")]
     fn new(further_project_count: usize, inputs: &[(&str, &str)]) -> Self {
         let mut context = TestAppContext::single();
@@ -124,7 +127,9 @@ impl Opened {
         self.context.read(|app| {
             let tree = self.service.read(app).tree();
             let rows = tree.as_ref().and_then(|shown| Some((shown, shown.node(shown.root())?)));
-            rows.map_or_else(Vec::new, |(shown, root)| root.children().iter().filter_map(|child| shown.node(*child)).map(|child| child.text().to_owned()).collect())
+            rows.map_or_else(Vec::new, |(shown, root)| {
+                root.children().iter().filter_map(|child| shown.node(*child)).map(|child| child.text().to_owned()).collect()
+            })
         })
     }
 
@@ -348,7 +353,8 @@ fn follow_files_when_an_agent_has_written_a_project_file_should_wait_for_a_perso
     opened.pause();
     let is_reading_before = opened.context.read(|app| opened.service.read(app).is_reading_projects());
     let status = opened.status();
-    let person = opened.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::User, |user_app| Evaluations::clear(user_app, EvaluationWork::Load)));
+    let person =
+        opened.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::User, |user_app| Evaluations::clear(user_app, EvaluationWork::Load)));
     opened.context.run_until_parked();
 
     // Assert
@@ -393,5 +399,7 @@ fn follow_files_when_the_host_gives_no_answer_should_leave_the_project_as_it_was
     // Assert
     let path = opened.files.project_path(LIBRARY);
     assert_eq!(opened.node(LIBRARY), before);
-    assert!(opened.context.read(|app| matches!(opened.service.read(app).session().and_then(|session| session.project_state(&path)), Some(ProjectState::Loaded(_)))));
+    assert!(
+        opened.context.read(|app| matches!(opened.service.read(app).session().and_then(|session| session.project_state(&path)), Some(ProjectState::Loaded(_))))
+    );
 }

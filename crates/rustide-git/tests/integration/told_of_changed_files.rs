@@ -1,7 +1,7 @@
 //! Behavior tests for what the language host hears of the files that Git operations change (DIAG-016 in specs/editor/diagnostics.md): every file of the working
 //! folder that is another one afterwards, whichever command did it, and nothing when no file changed. They run the installed Git in repositories of their own.
 
-use std::{collections::BTreeSet, fs, io, thread};
+use std::{collections::BTreeSet, fs, io, thread, time::Duration};
 
 use parking_lot::Mutex;
 use rustide_commands::CommandOutcome;
@@ -407,6 +407,41 @@ fn checkout_branch_when_a_solution_is_open_should_bring_its_files_into_the_proje
         assert_eq!(has_evaluated, !is_agent, "by an agent: {is_agent}");
         assert_eq!(status.contains("because an AI agent changed files"), is_agent, "{status}");
     }
+}
+
+/// Covers OUTSIDE-070 and OUTSIDE-073: a checkout that changes the solution file and a project file brings the new project into the solution, and only the new
+/// and the changed one are read again.
+#[test]
+fn checkout_branch_when_it_changes_the_solution_and_a_project_should_read_both_again() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    let solution = |further: &str| format!("<Solution><Project Path=\"Shop.csproj\" />{further}</Solution>");
+    repository.write("Shop.slnx", &solution("")).expect("the file can be written");
+    repository.commit_file("Shop.csproj", "<Project />\n").expect("git works");
+    run_all(&repository, &["checkout --quiet -b feature"]).expect("git works");
+    repository.write("Shop.slnx", &solution("<Project Path=\"Added.csproj\" />")).expect("the file can be written");
+    repository.write("Added.csproj", "<Project />\n").expect("the file can be written");
+    repository.commit_file("Shop.csproj", "<Project><!-- changed --></Project>\n").expect("git works");
+    run_all(&repository, &["checkout --quiet main"]).expect("git works");
+    let mut told_shell = ToldShell::new(&repository);
+    let load = one_project_load(&repository.folder(), &[]);
+    told_shell.shell.solution.update(&mut told_shell.shell.context, |service, context| service.open_load(load, context));
+    told_shell.shell.finish_reading();
+    load_branches(&mut told_shell.shell);
+    told_shell.shell.run("git.close-branch-picker", &[]);
+
+    // Act
+    told_shell.run("git.checkout-branch", &[("branch", "feature")]);
+    told_shell.shell.context.executor().advance_clock(Duration::from_secs(1));
+    told_shell.shell.context.run_until_parked();
+
+    // Assert
+    told_shell.host.told_changes(&told_shell.client).expect("the client's messages arrive");
+    let mut read = told_shell.host.asked_evaluations();
+    read.sort();
+    let paths = told_shell.shell.context.read(|app| told_shell.shell.solution.read(app).session().map(|session| session.solution().project_paths()));
+    assert_eq!(paths.map(|named| named.len()), Some(2));
+    assert_eq!(read, ["Added.csproj", "Shop.csproj"].map(|name| repository.path(name).to_string_lossy().into_owned()));
 }
 
 /// Covers DIAG-016: a file that is open has its text from the editor, so only the others are named.

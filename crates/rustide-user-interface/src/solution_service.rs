@@ -1,11 +1,11 @@
 //! The [`SolutionService`] type: the open solution, loaded in the background.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     iter, mem,
     path::{self, Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity};
@@ -13,7 +13,7 @@ use rustide_commands::CommandOrigin;
 use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::{PathSet, SaveRecovery};
 use rustide_workspace::{
-    ChangedFiles, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, HostLaunchOptions, LanguageHostClient, LoadedProject,
+    ChangedFiles, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, HostLaunchOptions, LanguageHostClient, LoadedProject, OutsideChange,
     PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree,
     WorkspaceError,
 };
@@ -24,11 +24,17 @@ use crate::{
     check_no_program_is_debugged, drop_in_background, workspace_load::WorkspaceLoad,
 };
 
+/// Why a project cannot be read without a language host.
+const NO_HOST: &str = "There is no language host that could read the project.";
+
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
 const EVENTS_PER_TURN: usize = 64;
 
 /// How many new source files the language services are told of one by one. With more, reading the whole solution again takes them less time (OUTSIDE-066).
 const TOLD_SOURCES_LIMIT: usize = 1_000;
+
+/// How long the changes of a project file can lie apart that make one evaluation (OUTSIDE-070).
+const READING_DELAY: Duration = Duration::from_millis(500);
 
 /// The application's solution service.
 struct MainSolution(Entity<SolutionService>);
@@ -42,6 +48,15 @@ pub enum SolutionEvent {
     ProjectAdded {
         /// The file of the project.
         path: PathBuf,
+    },
+    /// Something else, such as a Git operation, changed the solution file. The session has what the file names now, with the new projects as loading
+    /// (OUTSIDE-073).
+    SolutionFileChanged,
+    /// The projects were read again, because something else, such as a Git operation, changed the solution file or files that projects are made from
+    /// (OUTSIDE-070).
+    ProjectsReadAgain {
+        /// The files of the projects that were read, in order.
+        projects: Vec<PathBuf>,
     },
 }
 
@@ -91,6 +106,13 @@ pub struct SolutionService {
     unfollowed_files: Vec<Arc<[PathBuf]>>,
     /// The comparison of files with the projects, while one runs; dropping it drops what it finds.
     follow_task: Option<Task<()>>,
+    /// The projects that are read again as soon as [`Self::reading_delay`] ends, because something else changed what they are made from (OUTSIDE-070).
+    changed_projects: BTreeSet<PathBuf>,
+    /// What waits for further changes before the changed projects are read.
+    reading_delay: Option<Task<()>>,
+    /// The projects of which nobody was told yet that they were read again ([`SolutionEvent::ProjectsReadAgain`]), once something else has changed them or the
+    /// solution file.
+    untold_projects: Option<BTreeSet<PathBuf>>,
     /// The active solution configuration told to the language services.
     configuration: Option<String>,
     /// The active solution platform told to the language services.
@@ -99,7 +121,7 @@ pub struct SolutionService {
     opener: CommandOrigin,
     /// How often [`Self::close`] has made room for something else, which tells whether the open solution is still the same one.
     closing_count: u64,
-    /// How often Rustide itself has added projects or changed references so far.
+    /// How often projects were added, or what they are made from was changed, so far.
     package_change_count: u64,
 }
 
@@ -125,6 +147,9 @@ impl SolutionService {
             put_off_projects: HashSet::new(),
             unfollowed_files: Vec::new(),
             follow_task: None,
+            changed_projects: BTreeSet::new(),
+            reading_delay: None,
+            untold_projects: None,
             configuration: None,
             platform: None,
             opener: CommandOrigin::Rustide,
@@ -159,9 +184,9 @@ impl SolutionService {
         self.load.is_some() || self.access_task.is_some()
     }
 
-    /// Returns whether the language host is still reading projects again, such as for another configuration and platform (BUILDCONFIG-021).
+    /// Returns whether the language host is still reading projects again, or is about to, such as for another configuration and platform (BUILDCONFIG-021).
     pub fn is_reading_projects(&self) -> bool {
-        !self.readings.is_empty()
+        !self.readings.is_empty() || self.reading_delay.is_some()
     }
 
     /// Returns the active solution configuration and platform, once the solution file was read or a pair was chosen.
@@ -211,11 +236,18 @@ impl SolutionService {
         self.is_load_put_off = false;
         self.is_load_outdated = true;
         self.put_off_projects.clear();
+        self.forget_changed_projects();
         self.load_workspace(&path, client, clearance.clone(), context);
         self.readings.clear();
         for project in &project_paths {
             self.evaluate(project, client, clearance.clone(), context);
         }
+    }
+
+    /// Gives up reading the changed projects, because all are read.
+    fn forget_changed_projects(&mut self) {
+        self.changed_projects.clear();
+        self.reading_delay = None;
     }
 
     /// Takes in that the language services go without the solution, or that its projects were not read, until a person goes on (MCPOPTIONS-065).
@@ -365,8 +397,9 @@ impl SolutionService {
         self.closing_count
     }
 
-    /// Returns a number that differs once Rustide itself has added a project or changed references, all of which are on the disk by then. What restores
-    /// packages compares it to find out whether it knew the solution as it is now (RESTORE-054).
+    /// Returns a number that differs once Rustide itself has added a project or changed references, or something else has changed the solution file or what
+    /// projects are made from, all of which is on the disk by then. What restores packages compares it to find out whether it knew the solution as it is now
+    /// (RESTORE-054).
     pub const fn package_change_count(&self) -> u64 {
         self.package_change_count
     }
@@ -463,6 +496,8 @@ impl SolutionService {
         self.put_off_projects.clear();
         self.unfollowed_files.clear();
         self.follow_task = None;
+        self.forget_changed_projects();
+        self.untold_projects = None;
         self.load = None;
         self.is_load_outdated = false;
         self.outcome = None;
@@ -540,15 +575,8 @@ impl SolutionService {
     /// that done, it is put off until a person goes on, and the new ones are loading until then (MCPOPTIONS-065). A project that cannot be read, or that no
     /// language host is there to read, stays as one that failed.
     pub fn take_changed_solution(&mut self, solution: SolutionFile, context: &mut Context<'_, Self>) {
-        let Some(session) = &mut self.session else { return };
         let path = solution.path().to_path_buf();
-        let added = session.replace_solution(solution);
-        self.package_change_count += 1;
-        let gate = Evaluations::gate(context);
-        for project in &added {
-            // Nobody knows yet what is read for it, so every file that an agent writes counts for it (MCPOPTIONS-061).
-            gate.set_inputs(project, None);
-        }
+        let Some(added) = self.replace_solution(solution, context) else { return };
         if let Some(client) = LanguageHost::client(context) {
             for project in &added {
                 self.read_again(project, &client, context);
@@ -556,7 +584,7 @@ impl SolutionService {
             self.load_changed_workspace(&path, &client, context);
         } else {
             for project in &added {
-                self.fail_loading(project, "There is no language host that could read the project.");
+                self.fail_loading(project, NO_HOST);
             }
         }
         self.catch_up(context);
@@ -564,6 +592,18 @@ impl SolutionService {
         for project in added {
             context.emit(SolutionEvent::ProjectAdded { path: project });
         }
+    }
+
+    /// Puts `solution` in the place of the solution file as it was, and returns the projects that are new; `None` when no solution is open.
+    fn replace_solution(&mut self, solution: SolutionFile, context: &mut Context<'_, Self>) -> Option<Vec<PathBuf>> {
+        let added = self.session.as_mut()?.replace_solution(solution);
+        self.package_change_count += 1;
+        let gate = Evaluations::gate(context);
+        for project in &added {
+            // Nobody knows yet what is read for it, so every file that an agent writes counts for it (MCPOPTIONS-061).
+            gate.set_inputs(project, None);
+        }
+        Some(added)
     }
 
     /// Records that the project at `project` could not be read because of `reason`, if it is still loading. One that was read before stays as it was then.
@@ -577,7 +617,9 @@ impl SolutionService {
     /// Takes in that something else than a file operation of the Solution Explorer has made, changed or removed the files at `paths`, all absolute, such as a
     /// Git operation (OUTSIDE-066). They are looked at and compared with the projects in the background, once the solution is loaded. Then the projects whose
     /// patterns take them get those that are there and lose those that are gone, the tree follows, and only what changed is read again, as Rustide's own doing
-    /// (MCPOPTIONS-065). Tell the language host of changed files by [`LanguageHost::tell_of_changed_files`]; this does not.
+    /// (MCPOPTIONS-065). Half a second later so are the projects that are made from one of the files, and the language services load the solution again then
+    /// (OUTSIDE-070). When the solution file is among them, its projects come and go with it, and what is known of the others stays (OUTSIDE-073). Tell the
+    /// language host of changed files by [`LanguageHost::tell_of_changed_files`]; this does not.
     pub fn follow_files(&mut self, paths: Arc<[PathBuf]>, context: &mut Context<'_, Self>) {
         if paths.is_empty() || (self.session.is_none() && self.load.is_none()) {
             return;
@@ -595,20 +637,27 @@ impl SolutionService {
         let Some(session) = self.session.clone() else { return };
         let compared = context.background_spawn(async move {
             let changed = ChangedFiles::on_disk(files.iter().flat_map(|paths| paths.iter()).map(PathBuf::as_path));
-            (session.compare(&changed), files)
+            (OutsideChange::find(&session, &changed), session, files)
         });
         self.follow_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let (revisions, compared_files) = compared.await;
-            if service.update(task_context, |this, update_context| this.take_over(revisions, compared_files, update_context)).is_err() {
+            let (change, compared_session, compared_files) = compared.await;
+            if service.update(task_context, |this, update_context| this.take_over(change, compared_session, compared_files, update_context)).is_err() {
                 tracing::debug!("files were compared with the projects after their service was gone");
             }
         }));
     }
 
-    /// Takes over the `revisions` that comparing `files` gave, and has those projects read again that changed. When one of them was read again meanwhile, the
-    /// files are compared once more, which finds nothing new for the others.
-    fn take_over(&mut self, revisions: Vec<ProjectRevision>, files: Vec<Arc<[PathBuf]>>, context: &mut Context<'_, Self>) {
+    /// Takes over the `change` that comparing `files` with `compared`, the session as it was then, gave, and has those projects read again that changed. When
+    /// one of them was read again meanwhile, or Rustide itself changed the solution file, the files are compared once more, which finds nothing new for the
+    /// others.
+    fn take_over(&mut self, change: OutsideChange, compared: SolutionSession, files: Vec<Arc<[PathBuf]>>, context: &mut Context<'_, Self>) {
         self.follow_task = None;
+        let OutsideChange { revisions, remade_projects, solution } = change;
+        let is_same_solution = self.session.as_ref().is_some_and(|session| session.has_solution_of(&compared));
+        if solution.is_some() && !is_same_solution {
+            self.unfollowed_files.extend(files.iter().cloned());
+        }
+        self.follow_projects(remade_projects, solution.filter(|_| is_same_solution), context);
         let Some(session) = &mut self.session else { return };
         let (taken, outdated): (Vec<_>, Vec<_>) = revisions.into_iter().partition(|revision| session.revise(revision));
         if !outdated.is_empty() {
@@ -621,7 +670,95 @@ impl SolutionService {
         }
         self.compare_files(context);
         // The projects as they were before can be large.
-        drop_in_background((taken, outdated), context);
+        drop_in_background((taken, outdated, compared), context);
+    }
+
+    /// Takes in that something else changed what the projects `remade` are made from, and that the solution file is `solution` now, when that changed too. The
+    /// projects are read again soon, and so are those that are new in the solution (OUTSIDE-070, OUTSIDE-073).
+    fn follow_projects(&mut self, remade: Vec<PathBuf>, solution: Option<Result<SolutionFile, WorkspaceError>>, context: &mut Context<'_, Self>) {
+        let added = match solution {
+            Some(Ok(changed)) => self.replace_solution(changed, context),
+            Some(Err(error)) => {
+                let path = self.session.as_ref().map(|session| session.solution().path().to_path_buf());
+                let text = format!("The solution stays as it was, because its file could not be read again: {error}");
+                StatusMessage::set_naming_files(
+                    context,
+                    text,
+                    path.into_iter().collect(),
+                    "The solution stays as it was, because its file could not be read again.",
+                );
+                None
+            }
+            None => None,
+        };
+        if added.is_none() && remade.is_empty() {
+            return;
+        }
+        let Some(session) = &self.session else { return };
+        self.package_change_count += 1;
+        let is_known = |project: &Path| session.project_state(project).is_some();
+        self.readings.retain(|project, _| is_known(project));
+        self.put_off_projects.retain(|project| is_known(project));
+        let is_solution_changed = added.is_some();
+        let projects: Vec<PathBuf> = remade.into_iter().chain(added.into_iter().flatten()).filter(|project| is_known(project)).collect();
+        self.untold_projects.get_or_insert_default().extend(projects.iter().cloned());
+        if is_solution_changed {
+            context.emit(SolutionEvent::SolutionFileChanged);
+        }
+        self.read_soon(projects, context);
+        self.catch_up(context);
+        context.notify();
+    }
+
+    /// Has `projects` read again, and the solution loaded again for the language services, once no further change is to be expected (OUTSIDE-070).
+    fn read_soon(&mut self, projects: Vec<PathBuf>, context: &mut Context<'_, Self>) {
+        if LanguageHost::client(context).is_none() {
+            for project in &projects {
+                self.fail_loading(project, NO_HOST);
+            }
+            self.tell_of_read_projects(context);
+            return;
+        }
+        for project in &projects {
+            // An answer that is still to come is about the project as it was before.
+            self.readings.remove(project);
+        }
+        self.changed_projects.extend(projects);
+        if self.reading_delay.is_none() {
+            let delay = context.background_executor().timer(READING_DELAY);
+            self.reading_delay = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                delay.await;
+                if service.update(task_context, Self::read_changed_projects).is_err() {
+                    tracing::debug!("changed projects were to be read after their service was gone");
+                }
+            }));
+        }
+    }
+
+    /// Reads the projects that something else has changed, and has the solution loaded again for the language services.
+    fn read_changed_projects(&mut self, context: &mut Context<'_, Self>) {
+        self.reading_delay = None;
+        let projects = mem::take(&mut self.changed_projects);
+        let path = self.session.as_ref().map(|session| session.solution().path().to_path_buf());
+        if let Some((path, client)) = path.zip(LanguageHost::client(context)) {
+            for project in &projects {
+                self.read_again(project, &client, context);
+            }
+            self.load_changed_workspace(&path, &client, context);
+        }
+        self.tell_of_read_projects(context);
+        context.notify();
+    }
+
+    /// Tells that the projects that something else has changed were read again, once all were.
+    fn tell_of_read_projects(&mut self, context: &mut Context<'_, Self>) {
+        let is_put_off = self.is_load_put_off || !self.put_off_projects.is_empty();
+        if is_put_off || self.is_reading_projects() {
+            return;
+        }
+        if let Some(projects) = self.untold_projects.take() {
+            context.emit(SolutionEvent::ProjectsReadAgain { projects: projects.into_iter().collect() });
+        }
     }
 
     /// Tells the language services of the new source files in `revisions` and has their projects read again, or the whole solution when there are too many.
@@ -634,6 +771,7 @@ impl SolutionService {
             } else {
                 // What the projects are read for now lacks the new files.
                 self.readings.clear();
+                self.forget_changed_projects();
                 self.put_off_load(context);
             }
             return;
@@ -642,7 +780,9 @@ impl SolutionService {
             if !revision.new_sources().is_empty() {
                 client.add_source_files(revision.project_path(), revision.new_sources());
             }
-            self.read_again(revision.project_path(), &client, context);
+            if !self.changed_projects.contains(revision.project_path()) {
+                self.read_again(revision.project_path(), &client, context);
+            }
         }
     }
 
@@ -720,23 +860,43 @@ impl SolutionService {
         })
     }
 
-    /// Takes in the `outcome` of reading the project at `project` again. One without an answer leaves what was expected, and a project of which nothing was
-    /// known yet has failed then.
+    /// Takes in the `outcome` of reading the project at `project` again. A project that cannot be evaluated any more keeps what was expected of it, but counts
+    /// as failed (OUTSIDE-072). Without an answer it is left as it was, and a project of which nothing was known yet has failed then.
     fn finish_reading(&mut self, project: &Path, outcome: Result<ProjectEvaluationOutcome, WorkspaceError>, context: &mut Context<'_, Self>) {
         self.readings.remove(project);
         note_inputs(project, outcome.as_ref().ok(), context);
         match outcome {
             Ok(evaluated @ ProjectEvaluationOutcome::Evaluated { .. }) => {
                 if let Some(session) = &mut self.session {
+                    if let Some(ProjectState::Outdated { message, .. }) = session.project_state(project) {
+                        StatusMessage::take_back(context, &not_read_again_message(project, message));
+                    }
                     session.apply_project_outcome(project, evaluated);
                     self.catch_up(context);
                     context.notify();
                 }
             }
-            Ok(ProjectEvaluationOutcome::Failed { message }) => self.keep_expected(project, &message, context),
+            Ok(ProjectEvaluationOutcome::Failed { message }) => self.mark_unreadable(project, message, context),
             Err(WorkspaceError::NotCleared(_)) => self.put_off_reading(project, context),
             Err(error) => self.keep_expected(project, &error.to_string(), context),
         }
+        self.tell_of_read_projects(context);
+    }
+
+    /// Takes in that the project at `project` cannot be evaluated because of `message`, and says so in the status bar when it could be before, or something
+    /// else has changed it (OUTSIDE-072).
+    fn mark_unreadable(&mut self, project: &Path, message: String, context: &mut Context<'_, Self>) {
+        tracing::warn!(?project, message, "a changed project cannot be evaluated");
+        let Some(session) = &mut self.session else { return };
+        let was_evaluated = session.project_state(project).is_some_and(|state| state.last_evaluated().is_some());
+        let is_changed_outside = self.untold_projects.as_ref().is_some_and(|projects| projects.contains(project));
+        if was_evaluated || is_changed_outside {
+            let text = not_read_again_message(project, &message);
+            StatusMessage::set_naming_files(context, text, vec![project.to_path_buf()], "A changed project could not be read again.");
+        }
+        session.mark_unreadable(project, message);
+        self.catch_up(context);
+        context.notify();
     }
 
     /// Leaves what was expected of the project at `project`, which could not be read because of `reason`.
@@ -822,10 +982,12 @@ impl SolutionService {
     fn take_in(&mut self, save: RecoveredSave, context: &mut Context<'_, Self>) {
         if save.recovery == SaveRecovery::Finished && self.session.is_some() {
             LanguageHost::tell_of_changed_files(context, vec![save.target.clone()]);
-            self.follow_files(Arc::from([save.target.clone()]), context);
         }
         let state = self.session.as_ref().and_then(|session| session.project_state(&save.target));
-        let is_read_project = matches!(state, Some(ProjectState::Loaded(_) | ProjectState::Failed { .. }));
+        let is_read_project = matches!(state, Some(ProjectState::Loaded(_) | ProjectState::Failed { .. } | ProjectState::Outdated { .. }));
+        if save.recovery == SaveRecovery::Finished && !is_read_project {
+            self.follow_files(Arc::from([save.target.clone()]), context);
+        }
         if save.recovery == SaveRecovery::Finished
             && is_read_project
             && let Some(client) = LanguageHost::client(context)
@@ -868,6 +1030,12 @@ impl SolutionService {
             drop_in_background(replaced, context);
         }
     }
+}
+
+/// Returns what the status bar says when the project at `project`, which has changed, cannot be evaluated because of `message` (OUTSIDE-072).
+fn not_read_again_message(project: &Path, message: &str) -> String {
+    let name = project.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name} could not be read again: {message}")
 }
 
 /// Returns what the status bar says when a solution cannot be loaded because of `error`.

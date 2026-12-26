@@ -52,7 +52,9 @@ impl NewItemPlace {
         let project_path = project_node.path().filter(|_| is_project).ok_or_else(refusal)?;
         let project = match session.project_state(project_path) {
             Some(ProjectState::Loaded(project)) => Arc::clone(project),
-            Some(ProjectState::Failed { .. }) => return Err(format!("Nothing can be added to {}, because it could not be loaded.", project_node.text())),
+            Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) => {
+                return Err(format!("Nothing can be added to {}, because it could not be loaded.", project_node.text()));
+            }
             Some(ProjectState::Loading) | None => return Err(format!("{} is still loading.", project_node.text())),
         };
         let folder = if folder_names.is_empty() { project_path.parent() } else { place.path().map(PathBuf::as_path) };

@@ -48,7 +48,7 @@ fn write_and_add(context: &mut TestAppContext, service: &Entity<SolutionService>
 pub(crate) fn loaded_project(service: &SolutionService, files: &SampleSolutionFolder, project: &str) -> Option<Arc<LoadedProject>> {
     match service.session()?.project_state(&files.project_path(project))? {
         ProjectState::Loaded(loaded) => Some(Arc::clone(loaded)),
-        ProjectState::Loading | ProjectState::Failed { .. } => None,
+        ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } => None,
     }
 }
 

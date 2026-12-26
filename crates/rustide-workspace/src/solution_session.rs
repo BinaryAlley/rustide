@@ -7,11 +7,11 @@ use std::{
 };
 
 use rustide_host_protocol::ProjectEvaluationOutcome;
-use rustide_platform::{is_in_rustide_folder, normalize_lexically};
+use rustide_platform::{PathSet, is_in_rustide_folder, normalize_lexically};
 
 use crate::{
     ChangedFiles, FileKind, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectRevision, SolutionEntry, SolutionFile, SolutionNode, SolutionTree,
-    name_order::NameOrder, project_tree_builder::add_project_contents, solution_tree::SharedFiles,
+    is_build_file, name_order::NameOrder, project_tree_builder::add_project_contents, solution_tree::SharedFiles,
 };
 
 /// An open solution and what is known so far about each of its projects.
@@ -42,6 +42,29 @@ pub enum ProjectState {
         /// Why, in the words of the tool that failed.
         message: String,
     },
+    /// The project was evaluated before, and could not be any more after it had changed. It is shown as it was, but nothing that needs it as it is now can be
+    /// done with it (OUTSIDE-072).
+    Outdated {
+        /// The project as it was evaluated last.
+        project: Arc<LoadedProject>,
+        /// Why it cannot be evaluated, in the words of the tool that failed.
+        message: String,
+    },
+}
+
+impl ProjectState {
+    /// Returns whether the project could not be loaded, or could not be read again.
+    pub const fn has_failed(&self) -> bool {
+        matches!(self, Self::Failed { .. } | Self::Outdated { .. })
+    }
+
+    /// Returns the project as it was evaluated last, or `None` when it never was.
+    pub const fn last_evaluated(&self) -> Option<&Arc<LoadedProject>> {
+        match self {
+            Self::Loaded(project) | Self::Outdated { project, .. } => Some(project),
+            Self::Loading | Self::Failed { .. } => None,
+        }
+    }
 }
 
 impl SolutionSession {
@@ -106,6 +129,17 @@ impl SolutionSession {
         true
     }
 
+    /// Records that the project at `project_path` was read again after it had changed, and cannot be evaluated because of `message`. What was known of it
+    /// stays, and it counts as failed (OUTSIDE-072). An unknown project changes nothing.
+    pub fn mark_unreadable(&mut self, project_path: &Path, message: String) {
+        let Some(state) = self.project_states.get_mut(project_path) else { return };
+        *state = match state.last_evaluated() {
+            Some(project) => ProjectState::Outdated { project: Arc::clone(project), message },
+            None => ProjectState::Failed { message },
+        };
+        self.version = self.version.saturating_add(1);
+    }
+
     /// Records that `files` and the empty `folders`, all given as absolute paths, were just made on the disk, in every loaded project whose patterns take them,
     /// so that the next tree shows them before the project has been evaluated again (FILEOP-012). Returns the paths of the projects that changed. What no
     /// project takes or a project has already changes nothing.
@@ -140,11 +174,35 @@ impl SolutionSession {
     pub fn compare(&self, files: &ChangedFiles) -> Vec<ProjectRevision> {
         let revision = |(path, state): (&Arc<Path>, &ProjectState)| match state {
             ProjectState::Loaded(project) => ProjectRevision::of(path, project, files),
-            ProjectState::Loading | ProjectState::Failed { .. } => None,
+            ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } => None,
         };
         let mut revisions: Vec<ProjectRevision> = self.project_states.iter().filter_map(revision).collect();
         revisions.sort_unstable_by(|first, second| first.project_path().cmp(second.project_path()));
         revisions
+    }
+
+    /// Returns the projects that are made from one of `files`, in the order of their paths (OUTSIDE-070). When nobody knows what a project is made from,
+    /// because it could not be read or is not read yet, every file counts that a build takes by its name, except those of the solution and of the other
+    /// projects. It takes time that grows with the projects, so it belongs on a background thread, with a clone of the session.
+    pub fn projects_made_from(&self, files: &ChangedFiles) -> Vec<PathBuf> {
+        let changed: PathSet = files.paths().map(Path::to_path_buf).collect();
+        let own: PathSet = self.project_states.keys().map(|path| path.to_path_buf()).chain([self.solution.path().to_path_buf()]).collect();
+        let is_any_shared = files.paths().any(|path| is_build_file(path) && !own.contains(path));
+        let is_made_from = |(path, state): &(&Arc<Path>, &ProjectState)| {
+            let inputs = state.last_evaluated().and_then(|project| project.input_files.as_deref());
+            let is_unknown = inputs.is_none() || state.has_failed();
+            changed.contains(path)
+                || (is_unknown && is_any_shared)
+                || inputs.is_some_and(|input_files| input_files.iter().any(|input| changed.contains(Path::new(input))))
+        };
+        let mut projects: Vec<PathBuf> = self.project_states.iter().filter(is_made_from).map(|(path, _)| path.to_path_buf()).collect();
+        projects.sort_unstable();
+        projects
+    }
+
+    /// Returns whether the solution file is still the one that `earlier`, a clone of this session, has.
+    pub fn has_solution_of(&self, earlier: &Self) -> bool {
+        Arc::ptr_eq(&self.solution, &earlier.solution)
     }
 
     /// Takes over `revision`, so that the next tree shows it before the project has been evaluated again (FILEOP-012). Returns `false`, and changes nothing,
@@ -169,7 +227,7 @@ impl SolutionSession {
     /// Builds the tree the Solution Explorer shows for the session as it is now.
     pub fn build_tree(&self) -> SolutionTree {
         let total = self.project_states.len();
-        let failed = self.project_states.values().filter(|state| matches!(state, ProjectState::Failed { .. })).count();
+        let failed = self.project_states.values().filter(|state| state.has_failed()).count();
         let text = format!("Solution '{}' ({} of {total} projects)", self.solution.name(), total.saturating_sub(failed));
         let root_key = NodeKey::new(self.solution.path().to_string_lossy().into_owned());
         let mut tree =
@@ -181,7 +239,7 @@ impl SolutionSession {
     }
 
     /// Adds `entries` under `parent`: solution folders, then projects, then those that failed to load, then files, each group in the order of names
-    /// (SETREE-027, SETREE-038).
+    /// (SETREE-027, SETREE-038). A project that could not be read again keeps its place (OUTSIDE-072).
     fn add_entries(&self, tree: &mut SolutionTree, parent: NodeId, parent_key: &NodeKey, entries: &[SolutionEntry]) {
         let mut sorted: Vec<&SolutionEntry> = entries.iter().collect();
         sorted.sort_by_cached_key(|entry| match entry {
@@ -214,20 +272,19 @@ impl SolutionSession {
     fn add_project(&self, tree: &mut SolutionTree, parent: NodeId, name: &str, path: &Path) {
         let key = NodeKey::of_project(path);
         let node = match self.project_states.get(path) {
-            Some(ProjectState::Loaded(project)) => {
-                let node = tree.add_child(
-                    parent,
-                    key.clone(),
-                    NodeKind::Project(ProjectKind::of_project(path, Some(project))),
-                    name.to_owned(),
-                    Some(path.to_path_buf()),
-                );
+            Some(state @ (ProjectState::Loaded(project) | ProjectState::Outdated { project, .. })) => {
+                let (kind, text) = if state.has_failed() {
+                    (NodeKind::FailedProject, unloaded_text(name))
+                } else {
+                    (NodeKind::Project(ProjectKind::of_project(path, Some(project))), name.to_owned())
+                };
+                let node = tree.add_child(parent, key.clone(), kind, text, Some(path.to_path_buf()));
                 add_project_contents(tree, node, &key, path, project);
                 tree.set_project_files(node, SharedFiles::clone(project.files()));
                 node
             }
             Some(ProjectState::Failed { .. }) => {
-                let text = format!("{name} (unloaded)");
+                let text = unloaded_text(name);
                 let node = tree.add_child(parent, key.clone(), NodeKind::FailedProject, text.clone(), Some(path.to_path_buf()));
                 tree.add_child(node, key.child("|unloaded"), NodeKind::UnloadedProjectText, text, None);
                 node
@@ -238,6 +295,11 @@ impl SolutionSession {
         };
         tree.add_named_project(node, name, path);
     }
+}
+
+/// Returns the text of the project `name` while it is not loaded (SETREE-042).
+fn unloaded_text(name: &str) -> String {
+    format!("{name} (unloaded)")
 }
 
 /// Returns the file of `solution` and the files that it names itself, except what Rustide keeps beside it.

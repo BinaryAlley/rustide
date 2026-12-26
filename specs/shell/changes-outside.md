@@ -335,6 +335,8 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   its place, its key and the rows below it, and has no row that repeats its text. Commands that need the project as it is
   are refused as for one that failed to load. An evaluation that gives no answer at all, because the language host
   stopped, changes nothing.
+  A file that a project imports and that is broken does not count as such a failure: the project is read without it, as
+  when the solution is opened, and nothing says so yet.
 - **OUTSIDE-073** (stage 3) — **The solution file** is read again in the same way, without a question: projects and
   solution folders appear, go or move, and all others keep their state (decision). The product asks "Reload" or
   "Ignore", with Reload as the default; it then opens the solution again: the tabs and the expanded nodes come back, the

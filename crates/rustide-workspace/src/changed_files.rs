@@ -34,6 +34,11 @@ impl ChangedFiles {
         Self { present: NamedFile::sorted(present), gone: NamedFile::sorted(gone) }
     }
 
+    /// Returns the paths of all the files, whether they are there or gone.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.present.iter().chain(&self.gone).map(NamedFile::path)
+    }
+
     /// Returns the files that are there, sorted.
     pub(crate) fn present(&self) -> &[NamedFile] {
         &self.present

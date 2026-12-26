@@ -8,7 +8,7 @@ use std::{
 use rustide_build::BuildOptions;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::MessageFromHost;
-use rustide_user_interface::{CommandDispatcher, LanguageHost};
+use rustide_user_interface::{CommandDispatcher, LanguageHost, StatusMessage};
 use rustide_workspace::{
     HostLaunchOptions, LanguageHostClient, LanguageHostEvent, ProjectState,
     fixtures::{FakeLanguageHost, persons_clearance},
@@ -79,7 +79,7 @@ fn build_solution_when_one_project_does_not_compile_should_show_its_error_and_bu
 fn program_of(shell: &BuildShell, project: &Path) -> Option<PathBuf> {
     shell.context.read(|app| match shell.solution.read(app).session()?.project_state(project)? {
         ProjectState::Loaded(loaded) => loaded.start_target.as_ref().map(|target| PathBuf::from(&target.command)),
-        ProjectState::Loading | ProjectState::Failed { .. } => None,
+        ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } => None,
     })
 }
 
@@ -270,4 +270,55 @@ fn set_configuration_when_a_person_chooses_should_load_the_solution_with_the_tar
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
     assert!(shell.wait_until(|_| marker.exists()), "the language host did not run the target of the project file");
+}
+
+/// Covers OUTSIDE-070, OUTSIDE-072 and OUTSIDE-074 as a user meets them: a `Directory.Build.props` that a checkout brings, changes or takes away counts for the
+/// project that takes it. While the project file is broken or gone the project keeps its contents, and the status bar says why.
+#[test]
+fn follow_files_when_shared_and_project_files_change_should_read_the_project_with_them() {
+    // Arrange
+    let host = real_host().expect("the host was built");
+    let client = LanguageHostClient::start(host.clone());
+    let solution = r#"<Solution><Project Path="Library/Library.csproj" /></Solution>"#;
+    let shell = BuildShell::with_options(FakeLanguageHost::default(), BuildOptions::new(host), solution).expect("the shell can be set up");
+    write_library(&shell, "Library", "public class Library;", "").expect("the project can be written");
+    shell.context.update(|app| LanguageHost::set(app, client));
+    shell.open_solution().expect("the solution can be opened");
+    let (project, shared) = (shell.path_of("Library").join("Library.csproj"), shell.path_of("Directory.Build.props"));
+    let with_namespace = |name: &str| format!("<Project><PropertyGroup><RootNamespace>{name}</RootNamespace></PropertyGroup></Project>");
+    let seen = |asked: &BuildShell| {
+        asked.context.read(|app| {
+            let state = asked.solution.read(app).session()?.project_state(&project)?;
+            Some((state.has_failed(), state.last_evaluated()?.root_namespace.clone()?))
+        })
+    };
+    let follow = |path: &Path| {
+        let paths = vec![path.to_path_buf()];
+        shell.context.update(|app| shell.solution.update(app, |service, context| service.follow_files(paths.into(), context)));
+    };
+    follow(&project);
+    assert!(shell.wait_until(|waiting| seen(waiting) == Some((false, "Library".to_owned()))), "the project was not read");
+    let project_text = fs::read_to_string(&project).expect("the project file can be read");
+    for (case, path, text, is_broken, namespace) in [
+        ("the shared file comes", &shared, Some(with_namespace("First")), false, "First"),
+        ("the shared file changes", &shared, Some(with_namespace("Second")), false, "Second"),
+        ("the project file breaks", &project, Some("<<<<<<< HEAD\n<Project>".to_owned()), true, "Second"),
+        ("the project file is gone", &project, None, true, "Second"),
+        ("the project file is back", &project, Some(project_text), false, "Second"),
+        ("the shared file is gone", &shared, None, false, "Library"),
+    ] {
+        // The language host may still be reading the file for its language services.
+        let is_changed = shell.wait_until(|_| text.as_ref().map_or_else(|| fs::remove_file(path), |written| fs::write(path, written)).is_ok());
+        assert!(is_changed, "case: {case}");
+
+        // Act
+        follow(path);
+        let is_followed = shell.wait_until(|waiting| seen(waiting) == Some((is_broken, namespace.to_owned())));
+
+        // Assert
+        shell.settle();
+        let status = shell.context.read(StatusMessage::text);
+        assert!(is_followed, "case: {case}: {:?}: {status}", seen(&shell));
+        assert_eq!(status.contains("Library.csproj could not be read again"), is_broken, "case: {case}: {status}");
+    }
 }

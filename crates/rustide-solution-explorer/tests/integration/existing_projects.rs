@@ -1,11 +1,11 @@
 //! Integration tests for Add > Existing Project in the menus of the solution and of a solution folder, with a stand-in for the feature that adds projects, and
 //! for what the tree shows of a project that was added (NEWPROJ-050, NEWPROJ-065, NEWPROJ-067).
 
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{cell::RefCell, fs, path::Path, rc::Rc};
 
 use rustide_commands::{AgentAccess, Command, CommandId, CommandOutcome, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{CommandDispatcher, OPEN_SOLUTIONS};
-use rustide_workspace::SolutionFile;
+use rustide_workspace::{NodeKey, SolutionFile, fixtures::SampleSolutionFolder};
 use serde_json::{Value, json};
 
 use crate::search_shell::{SOLUTION_ROW, SearchShell};
@@ -156,4 +156,34 @@ fn take_solution(shell: &SearchShell, text: &str) {
         });
     });
     shell.context.run_until_parked();
+}
+
+/// Covers OUTSIDE-062 and OUTSIDE-073: a project that something else added to the solution file, such as a checkout, is there, and the selection stays.
+#[test]
+fn show_tree_when_something_else_added_a_project_should_keep_the_selection() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    shell.context.update(|app| shell.solution.update(app, |service, context| service.open_load(files.load(), context)));
+    files.finish_everything();
+    shell.context.run_until_parked();
+    shell.run_on(SELECT_NODE, "Sample.Library");
+    let selected = || {
+        let rows = shell.state().get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+        rows.into_iter().find(|row| row.get("isSelected") == Some(&json!(true)))
+    };
+    let before = selected();
+    let path = files.path("SampleSolution.slnx");
+    let text = fs::read_to_string(&path).expect("the solution file can be read");
+    fs::write(&path, text.replace("</Solution>", "<Project Path=\"Added/Added.csproj\" /></Solution>")).expect("the solution file can be written");
+
+    // Act
+    shell.context.update(|app| shell.solution.update(app, |service, context| service.follow_files(vec![path].into(), context)));
+    shell.context.run_until_parked();
+
+    // Assert
+    let tree = shell.context.read(|app| shell.solution.read(app).tree());
+    assert!(tree.is_some_and(|shown| shown.find(&NodeKey::of_project(&files.project_path("Added"))).is_some()), "the tree has the project");
+    assert!(before.is_some());
+    assert_eq!(selected(), before);
 }

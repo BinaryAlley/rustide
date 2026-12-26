@@ -78,7 +78,8 @@ fn follow_change_when_configurations_are_not_saved_should_keep_them() {
     run(&shell, "build.set-project-context", &[("project", &app_path), ("configuration", "Release"), ("platform", "x64"), ("build", "false")]);
     let changed_row = row(&shell, "App");
     let path = shell.path_of("Shop.slnx");
-    fs::write(&path, SOLUTION.replace("<BuildType Name=\"Debug\" />", "<BuildType Name=\"Debug\" />\n    <BuildType Name=\"Staging\" />")).expect("the file can be written");
+    fs::write(&path, SOLUTION.replace("<BuildType Name=\"Debug\" />", "<BuildType Name=\"Debug\" />\n    <BuildType Name=\"Staging\" />"))
+        .expect("the file can be written");
 
     // Act
     follow(&shell, vec![path]);
