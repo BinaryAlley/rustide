@@ -10,7 +10,7 @@ use rustide_user_interface::{CommandDispatcher, ToolbarButton, TooltipView, to_c
 
 use crate::{
     ComparisonDocument,
-    comparison_moving::{NEXT_DIFFERENCE, PREVIOUS_DIFFERENCE, READ_AGAIN, in_comparison},
+    comparison_moving::{NEXT_DIFFERENCE, NEXT_DIFFERENCE_ICON, PREVIOUS_DIFFERENCE, PREVIOUS_DIFFERENCE_ICON, READ_AGAIN, in_comparison},
 };
 
 /// Chooses how the texts are shown (COMPARE-052), which is not built yet.
@@ -19,8 +19,14 @@ const SET_VIEW_MODE: CommandId = CommandId::new("comparison.set-view-mode");
 /// Shows only what differs (COMPARE-055), which is not built yet.
 const TOGGLE_SUMMARY: CommandId = CommandId::new("comparison.toggle-summary");
 
+/// The icon of [`TOGGLE_SUMMARY`], a page with a plus and a minus (COMPARE-020).
+const SUMMARY_ICON: &str = "comparison-summary";
+
 /// Shows or hides what stages single differences (COMPARE-084), which is not built yet.
 const TOGGLE_STAGING_CONTROLS: CommandId = CommandId::new("comparison.toggle-staging-controls");
+
+/// The icon of [`TOGGLE_STAGING_CONTROLS`], a square with a slash (COMPARE-020).
+const STAGING_CONTROLS_ICON: &str = "staging-controls";
 
 impl ComparisonDocument {
     /// Returns what the upper line says about the number of differences: that it is not known yet (COMPARE-015), the number, or that there are none
@@ -46,8 +52,7 @@ impl ComparisonDocument {
     /// Returns the upper line.
     pub(crate) fn render_upper_line(&self, theme: &Theme, app: &App) -> Div {
         let metrics = &theme.metrics;
-        let step = |command: CommandId, icon: &'static str, tooltip: &'static str| ToolbarButton::new(command, icon, tooltip).keeping_focus();
-        let text_button = |command: CommandId, text: &'static str, tooltip: &'static str| ToolbarButton::without_icon(command, text, tooltip).keeping_focus();
+        let button = |command: CommandId, icon: &'static str, tooltip: &'static str| ToolbarButton::new(command, icon, tooltip).keeping_focus();
         let changes =
             div().debug_selector(|| "comparison-changes".to_owned()).flex_none().px(to_pixels(metrics.comparison_names_inset)).child(self.counts_text(app));
         // How wide the line is was seen when the texts below it were drawn.
@@ -65,8 +70,8 @@ impl ComparisonDocument {
             .items_center()
             .min_w_0()
             .overflow_hidden()
-            .child(text_button(TOGGLE_STAGING_CONTROLS, "Show Staging Controls", "Toggle staging controls visibility"))
-            .child(text_button(TOGGLE_SUMMARY, "Summary", "Show Only What Differs (Ctrl+\\, Ctrl+5)"));
+            .child(button(TOGGLE_STAGING_CONTROLS, STAGING_CONTROLS_ICON, "Toggle staging controls visibility").with_text("Show Staging Controls"))
+            .child(button(TOGGLE_SUMMARY, SUMMARY_ICON, "Show Only What Differs (Ctrl+\\, Ctrl+5)").with_text("Summary"));
         div()
             .debug_selector(|| "comparison-upper-line".to_owned())
             .flex_none()
@@ -75,14 +80,14 @@ impl ComparisonDocument {
             .flex()
             .items_center()
             .overflow_hidden()
-            .child(step(PREVIOUS_DIFFERENCE, "previous-message", "Previous Difference (Shift+F8)"))
-            .child(step(NEXT_DIFFERENCE, "next-message", "Next Difference (F8)"))
+            .child(button(PREVIOUS_DIFFERENCE, PREVIOUS_DIFFERENCE_ICON, "Previous Difference (Shift+F8)"))
+            .child(button(NEXT_DIFFERENCE, NEXT_DIFFERENCE_ICON, "Next Difference (F8)"))
             .child(changes)
             .children(line_counts.into_iter().flatten().flatten())
             .child(div().flex_1())
             .child(not_built)
             .child(toolbar_separator(app))
-            .child(step(SET_VIEW_MODE, "gear", "Comparison Options").with_drop_down())
+            .child(button(SET_VIEW_MODE, "gear", "Comparison Options").with_drop_down())
     }
 }
 
@@ -117,8 +122,8 @@ fn line_count(selector: &'static str, text: Option<String>, ground: ThemeColor, 
 pub(crate) fn register_upper_line(app: &mut App) -> Result<(), CommandError> {
     let commands = [
         Command::new(SET_VIEW_MODE, "Comparison Options"),
-        Command::new(TOGGLE_SUMMARY, "Summary").with_shortcut("Ctrl+\\, Ctrl+5"),
-        Command::new(TOGGLE_STAGING_CONTROLS, "Show Staging Controls"),
+        Command::new(TOGGLE_SUMMARY, "Summary").with_shortcut("Ctrl+\\, Ctrl+5").with_icon(SUMMARY_ICON),
+        Command::new(TOGGLE_STAGING_CONTROLS, "Show Staging Controls").with_icon(STAGING_CONTROLS_ICON),
     ];
     commands.into_iter().try_for_each(|command| CommandDispatcher::register_placeholder(app, in_comparison(command)))
 }

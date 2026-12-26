@@ -18,8 +18,14 @@ use crate::{
 /// Goes to the next difference.
 pub(crate) const NEXT_DIFFERENCE: CommandId = CommandId::new("comparison.next-difference");
 
+/// The icon of [`NEXT_DIFFERENCE`], an arrow down (COMPARE-020).
+pub(crate) const NEXT_DIFFERENCE_ICON: &str = "next-difference";
+
 /// Goes to the previous difference.
 pub(crate) const PREVIOUS_DIFFERENCE: CommandId = CommandId::new("comparison.previous-difference");
+
+/// The icon of [`PREVIOUS_DIFFERENCE`], an arrow up (COMPARE-020).
+pub(crate) const PREVIOUS_DIFFERENCE_ICON: &str = "previous-difference";
 
 /// Goes to the difference with a number.
 const GO_TO_DIFFERENCE: CommandId = CommandId::new("comparison.go-to-difference");
@@ -171,8 +177,8 @@ fn not_compared() -> String {
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
     let steps = [
-        (NEXT_DIFFERENCE, "Next Difference", "F8", "next-message", StepDirection::Next),
-        (PREVIOUS_DIFFERENCE, "Previous Difference", "Shift+F8", "previous-message", StepDirection::Previous),
+        (NEXT_DIFFERENCE, "Next Difference", "F8", NEXT_DIFFERENCE_ICON, StepDirection::Next),
+        (PREVIOUS_DIFFERENCE, "Previous Difference", "Shift+F8", PREVIOUS_DIFFERENCE_ICON, StepDirection::Previous),
     ];
     for (id, label, shortcut, icon, direction) in steps {
         let command = in_comparison(Command::new(id, label).with_shortcut(shortcut).with_icon(icon));

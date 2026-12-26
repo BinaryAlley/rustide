@@ -1,6 +1,9 @@
 //! Integration tests for the tab that shows an earlier version of a file beside the file itself (COMPARE-010 to COMPARE-015, COMPARE-030 to COMPARE-050).
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use gpui::{App, Entity, Focusable as _, Modifiers, VisualTestContext, px, size};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
@@ -607,6 +610,29 @@ fn commands_when_their_stage_is_not_built_should_not_be_implemented() {
     // Assert
     assert_eq!(is_implemented, [false; 3]);
     assert!(fixture.context.read(|app| ids.iter().all(|id| CommandDispatcher::command(app, *id).is_some())));
+}
+
+/// Covers COMPARE-020 and AGENTS.md rule 16: the arrows point up and down, and each of these parts has an icon of its own that was drawn.
+#[test]
+fn command_when_it_is_in_the_upper_line_should_have_its_drawn_icon() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source");
+    let expected = [
+        ("comparison.previous-difference", "previous-difference"),
+        ("comparison.next-difference", "next-difference"),
+        ("comparison.toggle-staging-controls", "staging-controls"),
+        ("comparison.toggle-summary", "comparison-summary"),
+    ];
+
+    for (id, icon) in expected {
+        // Act
+        let command = fixture.context.read(|app| CommandDispatcher::command(app, CommandId::new(id)));
+
+        // Assert
+        assert_eq!(command.and_then(|found| found.icon), Some(icon), "{id}");
+        assert!(sources.join(format!("{icon}.pcraft")).is_file(), "{icon} was not drawn");
+    }
 }
 
 /// Covers COMPARE-104 until agents may move in a comparison: nothing moves for them.
