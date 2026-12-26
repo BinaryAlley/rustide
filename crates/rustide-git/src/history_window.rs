@@ -11,18 +11,18 @@ use std::{
 
 use async_channel::Sender;
 use gpui::{
-    AnyElement, App, AppContext as _, AsyncApp, Bounds, ClickEvent, ClipboardItem, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, Image,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle, WeakEntity, Window, canvas, div, img,
+    AnyElement, AnyView, App, AppContext as _, AsyncApp, Bounds, ClickEvent, ClipboardItem, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    Image, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle, WeakEntity, Window, canvas, div, img,
     prelude::FluentBuilder as _, px, transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentView, DocumentWell, FileAccess, ListScrollBar, MenuPopup, MenuPopupEvent,
-    ModalDialog, RowExpansion, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolbarButton, ToolbarButtonBounds,
-    ToolbarItem, TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, dialog_text_field_style, icon, icon_of_size, is_context_menu_key,
-    menu_rows_state, pointer_capture, show_row_for_menu, to_color, to_pixels, toolbar_state,
+    ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, FileAccess, ListScrollBar, MenuPopup,
+    MenuPopupEvent, ModalDialog, RowExpansion, SecondView, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, TextPart,
+    ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, dialog_text_field_style, icon, icon_of_size,
+    is_context_menu_key, menu_rows_state, pointer_capture, show_row_for_menu, to_color, to_pixels, toolbar_state,
 };
 
 use crate::{
@@ -44,6 +44,7 @@ use crate::{
         TOGGLE_TAG_LABELS, TOGGLE_UNSYNCED_ONLY, VIEW_FILE_HISTORY, VIEW_GIT_REPOSITORY as OPEN_GIT_REPOSITORY, branch_context_menu, commit_context_menu,
         commit_file_context_menu, details_changes_menu, details_more_menu, remote_folder_context_menu, reset_submenu, tag_context_menu, window_commands,
     },
+    history_comparison::DetailsComparison,
     history_details_tab::open_commit_details_tab,
     history_dialogs::{open_new_tag_dialog, open_squash_dialog},
     history_filter::{EarlierFilters, HistoryFilter, HistoryFilterField},
@@ -158,7 +159,7 @@ pub(crate) struct SquashForm {
 )]
 pub struct GitRepositoryWindow {
     /// The Git service of the open solution.
-    service: Entity<GitService>,
+    pub(crate) service: Entity<GitService>,
     /// The open documents, among which the window is a tab.
     documents: Entity<DocumentWell>,
     /// The document identifier that the well keeps the tab under.
@@ -259,6 +260,8 @@ pub struct GitRepositoryWindow {
     details_collapsed: BTreeSet<String>,
     /// The selected file of the commit details.
     details_selected_file: Option<RepositoryPath>,
+    /// The comparison of that file with the version before (COMPARE-072).
+    pub(crate) details_comparison: DetailsComparison,
     /// Whether the branches part at the left is collapsed to its strip (GITHISTORY-003).
     is_left_collapsed: bool,
     /// How wide the branches part is while it is not collapsed (GITHISTORY-003).
@@ -428,6 +431,7 @@ impl GitRepositoryWindow {
             details_files_commit: None,
             details_collapsed: BTreeSet::new(),
             details_selected_file: None,
+            details_comparison: DetailsComparison::new(),
             is_left_collapsed: false,
             left_width: ActiveTheme::of(context).metrics.git_history_left_width.get(),
             divider_drag: None,
@@ -1325,6 +1329,7 @@ impl GitRepositoryWindow {
             self.details_selected_file = None;
         }
         self.sync_details_tree(context);
+        self.follow_selected_file(context);
         context.notify();
     }
 
@@ -1353,6 +1358,7 @@ impl GitRepositoryWindow {
                     self.details_selected_file = Some(path.clone());
                     let selected_index = (*index < rows.len()).then_some(*index);
                     self.details_tree.update(context, |tree, tree_context| tree.set_selected(selected_index, tree_context));
+                    self.follow_selected_file(context);
                 }
             }
             TreeViewEvent::Toggled(index) => {
@@ -1391,6 +1397,11 @@ impl GitRepositoryWindow {
     fn absolute_path(&self, app: &App, path: &RepositoryPath) -> Option<PathBuf> {
         let top = self.top_folder(app)?;
         rustide_platform::path_from_bytes(path.as_bytes()).map(|relative| top.join(relative))
+    }
+
+    /// Returns the commit whose details are shown, with the file that is selected in them, if there is one.
+    pub(crate) fn selected_file_of_details(&self) -> Option<(String, RepositoryPath)> {
+        self.details_commit.clone().zip(self.details_selected_file.clone())
     }
 
     /// Returns the commit whose details are shown, if it is among the commits read.
@@ -1556,6 +1567,22 @@ impl DocumentView for GitRepositoryWindow {
 
     fn state(&self, _app: &App) -> serde_json::Value {
         serde_json::json!({ "kind": "git-repository" })
+    }
+
+    fn held_view(&self, _: &App) -> Option<AnyView> {
+        self.details_comparison.view().map(|comparison| comparison.clone().into())
+    }
+
+    fn text_parts(&self, app: &App) -> Vec<TextPart> {
+        self.details_comparison.view().map_or_else(Vec::new, |comparison| comparison.read(app).text_parts(app))
+    }
+
+    fn second_view(&self, app: &App) -> Option<SecondView> {
+        self.details_comparison.view()?.read(app).second_view(app)
+    }
+
+    fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
+        self.set_comparison_visibility(visibility, context);
     }
 }
 
@@ -1776,6 +1803,7 @@ impl GitRepositoryWindow {
                 self.details_files_commit = None;
                 self.details_collapsed.clear();
                 self.details_selected_file = None;
+                self.follow_selected_file(context);
                 self.is_editing_message = false;
                 self.edit_message_field = None;
                 context.notify();
@@ -3581,19 +3609,6 @@ impl GitRepositoryWindow {
                         run_command_later(click_context, CLOSE_COMMIT_DETAILS, CommandArguments::default());
                     })),
             );
-        let selected_file = self.details_selected_file.as_ref().map_or_default(RepositoryPath::to_shown_text);
-        let comparison = div()
-            .debug_selector(|| "git-details-comparison".to_owned())
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(to_pixels(metrics.git_history_gap_small))
-            .text_color(to_color(colors.text_secondary))
-            .child(if selected_file.is_empty() { String::new() } else { selected_file })
-            .child(div().text_color(to_color(colors.not_implemented_text)).child("Comparing a file with its previous version is not available yet."));
         // The right part, 355 px wide.
         let label = |text: &'static str| div().flex_none().text_color(to_color(colors.text_primary)).child(text);
         let revert_arguments = CommandArguments::default().with("commit", commit.id.clone());
@@ -3877,7 +3892,7 @@ impl GitRepositoryWindow {
             .children(committer_row)
             .child(changes_header)
             .child(changes_tree);
-        let details_area = div().flex_1().min_h_0().w_full().flex().flex_row().child(comparison).child(right);
+        let details_area = div().flex_1().min_h_0().w_full().flex().flex_row().child(self.details_comparison.render(theme)).child(right);
         div()
             .debug_selector(|| "git-commit-details".to_owned())
             .flex_1()
@@ -4017,6 +4032,7 @@ impl Render for GitRepositoryWindow {
             context.defer_in(window, move |_, focus_window, focus_context| focus_window.focus(&focus, focus_context));
         }
         self.open_pending_context_menu(window, context);
+        self.keep_keyboard_of_comparison(window, context);
         let theme = ActiveTheme::of(context);
         let state = self.service.read(context).state();
         let message_bar = self.render_message_bar(&theme, window, context);

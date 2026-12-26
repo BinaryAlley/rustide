@@ -5,17 +5,18 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, Context, Entity};
+use gpui::{App, AppContext as _, Context, Entity, Task};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandParameter, ParameterKind};
+use rustide_editor_view::ComparisonOfVersions;
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{CommandDispatcher, FileAccess, SystemEncoding};
 
 use crate::{
-    ChangeKind, CommitFile, GitService, HistoryCommit, RepositoryPath, RepositoryReader,
+    ChangeKind, CommitFile, GitService, HistoryCommit, RepositoryPath, RepositoryReader, RepositorySnapshot,
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
     changes_window::short_id,
-    compared_versions::{AskedComparison, WantedRight, WantedVersion, WantedVersions},
+    compared_versions::{AskedComparison, ReadComparison, WantedRight, WantedVersion, WantedVersions},
 };
 
 /// The input of the command.
@@ -81,20 +82,46 @@ impl GitService {
         access.check(&file, None)?;
         let commit =
             commit.or_else(|| self.commit_files().commit.as_deref()).ok_or_else(|| "No commit is named, and the files of none are shown.".to_owned())?;
-        let committed = CommittedFile {
-            top_folder: snapshot.top_folder.clone(),
-            commit: commit.to_owned(),
-            place,
-            is_stash: snapshot.stashes.iter().any(|stash| stash.id == commit),
-            detection: SystemEncoding::detection(context),
-        };
+        let committed = CommittedFile::new(snapshot, place, commit, context);
         let asked = AskedComparison { top_folder: snapshot.top_folder.clone(), file, in_index: None };
         self.show_versions(asked, move |reader| committed.find(reader), context);
         Ok(())
     }
+
+    /// Reads the file at `place` in the repository as `commit` has it, and the version before, in the background, for whoever shows them in a view of its own.
+    /// The result is why there is nothing to compare when that is so.
+    pub(crate) fn read_with_previous(&self, place: &RepositoryPath, commit: &str, app: &App) -> Task<Result<ComparisonOfVersions, String>> {
+        let found = self.state().usable_snapshot().and_then(|snapshot| {
+            let file = on_this_computer(&snapshot.top_folder, place)?;
+            Ok((file, CommittedFile::new(snapshot, place.clone(), commit, app)))
+        });
+        let (file, committed) = match found {
+            Ok(known) => known,
+            Err(sentence) => return Task::ready(Err(sentence)),
+        };
+        let (reader, access) = (self.versions_reader(), FileAccess::now(app));
+        app.background_spawn(async move {
+            let (_, versions) = reader.find_and_read((&committed.top_folder, &file), |known| committed.find(known), &access)?;
+            match versions.comparison {
+                ReadComparison::Both(comparison) => Ok(comparison),
+                ReadComparison::WithFile(_) | ReadComparison::WithDeletedFile(_) => Err("A commit is not compared with a file.".to_owned()),
+            }
+        })
+    }
 }
 
 impl CommittedFile {
+    /// Returns the file at `place` of `commit` in the repository of `snapshot`.
+    fn new(snapshot: &RepositorySnapshot, place: RepositoryPath, commit: &str, app: &App) -> Self {
+        Self {
+            top_folder: snapshot.top_folder.clone(),
+            commit: commit.to_owned(),
+            place,
+            is_stash: snapshot.stashes.iter().any(|stash| stash.id == commit),
+            detection: SystemEncoding::detection(app),
+        }
+    }
+
     /// Asks Git for the commit and its files, and returns which versions are compared. Blocks, so it is called on a background thread (AGENTS.md rule 24).
     ///
     /// # Errors

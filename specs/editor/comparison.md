@@ -379,6 +379,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     parent". One that Git did not know before the stash does not exist at the left.
   - For an agent both the path in the commit and the one before are checked, by name and on the disk, before a text is
     read (COMPARE-105).
+  - Selecting a file in the commit's details shows its comparison there, and a double click opens it in a tab. While the
+    details are shown, the commands and the state of comparisons are about the one in them. Until the next one is read,
+    the one before stays.
 - **COMPARE-073** (CMP-4) — **Two commits or two branches** open one tab, "Comparing A with B" (published), where A is
   Base and B is Compare. At its left is the comparison of the chosen file, at first the topmost. At its right is a part
   headed "Comparing Branches" or "Comparing Commits" with (published): "Base:" and "Compare:", each with the name and

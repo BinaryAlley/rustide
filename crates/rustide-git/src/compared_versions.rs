@@ -152,6 +152,25 @@ impl WantedVersions {
 }
 
 impl VersionsReader {
+    /// Reads the versions of the file at `file`, in the repository at `top_folder`, that `find` returns, for whoever has `access`. The path is followed before
+    /// `find` asks Git (COMPARE-105). Blocks, so it is called on a background thread (AGENTS.md rule 24).
+    ///
+    /// # Errors
+    ///
+    /// Returns what `find` returns, that `access` does not allow a path, or that Git may not read.
+    pub(crate) fn find_and_read(
+        &self,
+        (top_folder, file): (&Path, &Path),
+        find: impl FnOnce(&dyn RepositoryReader) -> Result<WantedVersions, String>,
+        access: &FileAccess,
+    ) -> Result<(WantedVersions, ReadVersions), String> {
+        access.check_on_disk(file)?;
+        may_read(&self.guard, top_folder)?;
+        let wanted = find(&*self.reader)?;
+        let read = self.read(&wanted, access)?;
+        Ok((wanted, read))
+    }
+
     /// Reads what `wanted` names for whoever has `access`. Blocks, so it is called on a background thread (AGENTS.md rule 24).
     ///
     /// # Errors
@@ -277,13 +296,7 @@ impl GitService {
     ) {
         let AskedComparison { top_folder, file, in_index } = asked;
         let (origin, access, reader) = (CommandDispatcher::origin(context), FileAccess::now(context), self.versions_reader());
-        let reading = context.background_spawn(async move {
-            access.check_on_disk(&file)?;
-            may_read(&reader.guard, &top_folder)?;
-            let wanted = find(&*reader.reader)?;
-            let read = reader.read(&wanted, &access)?;
-            Ok::<_, String>((wanted, read))
-        });
+        let reading = context.background_spawn(async move { reader.find_and_read((&top_folder, &file), find, &access) });
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                 let shown = reading.await.and_then(|(wanted, versions)| {

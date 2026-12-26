@@ -178,12 +178,61 @@ fn compare_with_previous_when_no_commit_is_named_should_take_the_one_that_is_sho
     drop(window.run("git.show-commit-details", &[("commit", head.trim())]));
     drop(window.wait_state("git.commit-files", |files| files.get("fileCount") == Some(&json!(1))));
     let outcome = window.run(COMPARE, &[("path", &path)]);
+    wait_for_tab(&window);
     let state = window.wait_state("comparison.active", |state| state.get("differenceCount").is_some_and(Value::is_number));
 
     // Assert
     assert!(matches!(without, CommandOutcome::Failed { .. }), "{without:?}");
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!((&state["left"]["version"], &state["addedLineCount"]), (&json!("Does not exist"), &json!(1)), "{state}");
+}
+
+/// Waits until a comparison is the active tab.
+fn wait_for_tab(window: &RepositoryWindow) {
+    window.git.shell.wait_until("a comparison is the active tab", |shell| {
+        let active = shell.context.read(|app| active_document(app).map(|entry| entry.path().to_path_buf()));
+        active.is_some_and(|path| path.to_string_lossy().starts_with("comparison:"))
+    });
+}
+
+/// Covers COMPARE-072 and GITHISTORY-050: the details of a commit hold the comparison of the topmost file, then that of the file that is selected, and none
+/// once they are closed. It is no tab, and the commands and the state of comparisons act on it.
+#[test]
+fn commit_details_when_shown_should_hold_the_comparison_of_the_chosen_file() {
+    // Arrange
+    let repository = example_repository();
+    repository.write("src/Order.cs", "order\nsecond\n").expect("the file can be written");
+    repository.write("src/Zone.cs", "zone\n").expect("the file can be written");
+    repository.git(["add", "--all"]).expect("git works");
+    repository.git(["commit", "--quiet", "--message", "two files"]).expect("git works");
+    let commit = repository.git(["rev-parse", "HEAD"]).expect("the head").trim().to_owned();
+    let mut window = open(repository).expect("the window opens");
+    let is_of = |state: &Value, name: &str| state["right"]["name"] == json!(name) && state["differenceCount"].is_number();
+
+    // Act
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    let first = window.wait_state("comparison.active", |state| is_of(state, "Order.cs"));
+    let is_drawn = window.is_drawn("git-details-comparison-view");
+    window.click_at("git-commit-files-row-2");
+    let second = window.wait_state("comparison.active", |state| is_of(state, "Zone.cs"));
+    let went = window.run("comparison.go-to-difference", &[("index", "0")]);
+    let documents = window.git.state("shell.documents");
+    drop(window.run("git.close-commit-details", &[]));
+    let closed = window.wait_state("comparison.active", Value::is_null);
+
+    // Assert
+    assert_eq!((&first["left"]["version"], &first["addedLineCount"]), (&json!(short_parent(&window)), &json!(1)), "{first}");
+    assert_eq!(first["right"]["version"].as_str(), commit.get(..8), "{first}");
+    assert!(is_drawn, "the comparison is drawn in the details");
+    assert_eq!(second["left"]["version"], json!("Does not exist"), "{second}");
+    assert_eq!(went, CommandOutcome::Completed);
+    assert_eq!(documents["documents"].as_array().map(Vec::len), Some(1), "{documents}");
+    assert_eq!(closed, Value::Null);
+}
+
+/// Returns the short id of the commit before the newest one.
+fn short_parent(window: &RepositoryWindow) -> String {
+    window.repo.git(["rev-parse", "HEAD~1"]).unwrap_or_default().trim().chars().take(8).collect()
 }
 
 /// Covers COMPARE-072 and GITHISTORY-050: a double click on a file in the details of a commit compares it as that commit has it, and so does the row of its
@@ -210,6 +259,7 @@ fn details_file_when_double_clicked_or_chosen_in_the_menu_should_be_compared_wit
         } else {
             window.double_click("git-commit-files-row-1");
         }
+        wait_for_tab(&window);
         let state = window.wait_state("comparison.active", |state| state.get("differenceCount").is_some_and(Value::is_number));
 
         // Assert

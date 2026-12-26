@@ -67,6 +67,7 @@ mod git_version;
 mod github_commit;
 mod history_author;
 mod history_commands;
+mod history_comparison;
 mod history_details_tab;
 mod history_dialogs;
 mod history_filter;
