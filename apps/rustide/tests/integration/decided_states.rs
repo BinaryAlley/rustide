@@ -65,6 +65,7 @@ const READABLE: &[&str] = &[
     "options.settings",
     "options.window",
     "output.text",
+    "packages.restore",
     "quick-find.boxes",
     "quick-find.incremental-search",
     "shell.docking",

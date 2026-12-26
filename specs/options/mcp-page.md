@@ -213,9 +213,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   feature. It names the permissions that are missing and no other: one that the command needs and that is on is not
   named, because the text says of each permission in it that it is off (decision). When it is MCP itself that was
   switched off before something that waited could start (MCPOPTIONS-041), the text is "This did not run. MCP was switched
-  off meanwhile." (decision, 2026-12-25). What a command always needs is checked first. When one of these permissions is
-  off, the text does not say yet that the projects would need Open Solutions too, because an agent has written what they
-  are built from (MCPOPTIONS-061): the agent is told that when it runs the command again (decision, 2026-12-26).
+  off meanwhile." (decision, 2026-12-25). When an agent has written what the projects are built from (MCPOPTIONS-061),
+  a build and a restore name Open Solutions together with Run Programs (RESTORE-048). A start and a run of tests name Run
+  Programs first, and Open Solutions when the agent runs the command again (decision, 2026-12-26).
 - **MCPOPTIONS-044** (stage 1) — **Several Rustides.** They share one settings file, and agents may be working in one
   without a window. Switching MCP or a permission off must reach them all: before a dangerous command runs for an agent, and
   before an agent is given a state, the settings file is consulted, in the background, and if it holds the permission as
