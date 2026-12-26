@@ -219,7 +219,13 @@ fn rewrite_slnx_projects(path: &Path, lines: &mut Vec<String>, configurations: &
     }
 }
 
-/// Returns the mapping elements of the project at `project` in a `.slnx` file, including only those pairs that differ from the same names.
+/// Returns whether `platform` is the one that a build takes of a project without a rule, in the spelling of solutions or of projects.
+fn is_any_cpu(platform: &str) -> bool {
+    platform.eq_ignore_ascii_case("Any CPU") || platform.eq_ignore_ascii_case("AnyCPU")
+}
+
+/// Returns the mapping elements of the project at `project` in a `.slnx` file, including only those that a build needs. Without one it takes the configuration
+/// of the solution's name and the platform Any CPU, whatever the platform of the solution is.
 fn slnx_mapping_lines(configurations: &SolutionConfigurations, project: &Path) -> Vec<String> {
     let mut lines = Vec::new();
     for configuration in configurations.configurations() {
@@ -229,7 +235,7 @@ fn slnx_mapping_lines(configurations: &SolutionConfigurations, project: &Path) -
             if !selection.configuration.eq_ignore_ascii_case(configuration) {
                 lines.push(format!("<BuildType Solution=\"{}\" Project=\"{}\" />", escape_xml(&pair), escape_xml(&selection.configuration)));
             }
-            if !selection.platform.eq_ignore_ascii_case(platform) {
+            if !selection.platform.eq_ignore_ascii_case(platform) || !is_any_cpu(platform) {
                 lines.push(format!("<Platform Solution=\"{}\" Project=\"{}\" />", escape_xml(&pair), escape_xml(&selection.platform)));
             }
             if !selection.is_built {

@@ -286,3 +286,23 @@ fn edit_solution_file_when_slnx_has_no_place_for_configurations_should_still_add
     assert!(before_close.find("<Configurations>").is_some_and(|at| before_close.find("</Solution>").is_some_and(|end| at < end)), "{before_close}");
     assert!(empty.contains("<BuildType Name=\"Debug\" />"), "{empty}");
 }
+
+/// Covers BUILDCONFIG-050: without a rule a build takes the platform Any CPU of a project, whatever the platform of the solution is, so a platform of the same
+/// name is written too. Any CPU itself needs no rule.
+#[test]
+fn edit_solution_file_when_a_slnx_project_has_the_platform_of_the_solution_should_write_a_rule_for_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Demo.slnx");
+    let app = folder.path().join("App").join("App.csproj");
+    let of_app = vec![("Debug", "Any CPU", selection("Debug", "Any CPU", true)), ("Debug", "x64", selection("Debug", "x64", true))];
+    let configurations = configurations_with(&["Debug"], &["Any CPU", "x64"], vec![(app, of_app)]);
+
+    // Act
+    let edited =
+        edit_solution_file(&path, "<Solution>\n  <Project Path=\"App/App.csproj\" />\n</Solution>\n", &configurations).expect("the file can be edited");
+
+    // Assert
+    let expected = "  <Project Path=\"App/App.csproj\">\n    <Platform Solution=\"Debug|x64\" Project=\"x64\" />\n  </Project>\n";
+    assert!(edited.contains(expected), "{edited}");
+}

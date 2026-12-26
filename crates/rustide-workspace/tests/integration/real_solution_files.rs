@@ -6,7 +6,7 @@ use std::{
     process::Command,
 };
 
-use rustide_workspace::{AddedProject, ProjectConfigurations};
+use rustide_workspace::{AddedProject, ProjectConfigurations, ProjectMapping, ProjectSelection, SolutionConfigurations, edit_solution_file};
 
 /// An empty solution in the older format, with the platforms Any CPU and x64.
 const TEXT_SOLUTION: &str = concat!(
@@ -80,4 +80,27 @@ fn add_to_when_projects_were_added_should_be_listed_and_built_by_the_sdk() {
         assert!(root.path().join("Other Things/bin/Debug/net11.0/Built.dll").exists(), "{file}: the plain project is built for any processor\n{edited}");
         assert!(folder.join("Wide/bin/x64/Debug/net11.0/Built.dll").exists(), "{file}: the other one is built for its x64\n{edited}");
     }
+}
+
+/// Covers BUILDCONFIG-050: the SDK builds a project for the platform that the Configuration Manager has written for it, also when it is that of the solution.
+#[test]
+fn edit_solution_file_when_a_project_has_the_platform_of_the_solution_should_be_built_for_it() {
+    // Arrange
+    let root = tempfile::tempdir().expect("a temporary folder can be created");
+    fs::write(root.path().join("nuget.config"), "<configuration><packageSources><clear /></packageSources></configuration>").expect("it can be written");
+    let project = write_library(&root.path().join("Wide"), "Wide.csproj", "<Platforms>x64;AnyCPU</Platforms>").expect("the project can be written");
+    let path = root.path().join("Shop.slnx");
+    let selection = ProjectSelection { configuration: "Debug".to_owned(), platform: "x64".to_owned(), is_built: true };
+    let mapping = ProjectMapping::new([("Debug".to_owned(), "x64".to_owned(), selection)]);
+    let configurations = SolutionConfigurations::new(vec!["Debug".to_owned()], vec!["x64".to_owned()], [(project, mapping)].into());
+
+    // Act
+    let edited = edit_solution_file(&path, "<Solution>\n  <Project Path=\"Wide/Wide.csproj\" />\n</Solution>\n", &configurations).expect("it can be edited");
+    fs::write(&path, &edited).expect("the solution can be written");
+    let arguments = ["build", "Shop.slnx", "--nologo", "--disable-build-servers", "-nodeReuse:false", "-maxcpucount:4", "-c", "Debug", "-p:Platform=x64"];
+    let built = run_dotnet(root.path(), &arguments);
+
+    // Assert
+    assert!(built.is_ok(), "{built:?}\n{edited}");
+    assert!(root.path().join("Wide/bin/x64/Debug/net11.0/Built.dll").exists(), "the project is built for its x64\n{edited}");
 }
