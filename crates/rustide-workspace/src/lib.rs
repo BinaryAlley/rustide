@@ -122,6 +122,8 @@ mod profiled_program;
 mod program_listing;
 mod program_names;
 mod project_change;
+mod project_choices;
+mod project_choices_file;
 mod project_configurations;
 mod project_creation_record;
 mod project_index;
@@ -225,8 +227,8 @@ pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
     AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, MemoryQueryError,
-    MemorySessionError, MemorySnapshotError, NewItemNameError, ProjectAdditionError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError,
-    RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError,
+    MemorySessionError, MemorySnapshotError, NewItemNameError, ProjectAdditionError, ProjectChoicesFileError, ProjectReferencesError, RecentSolutionsFileError,
+    RecoveryError, RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError,
     WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
@@ -292,6 +294,8 @@ pub use profiled_program::ProfiledProgram;
 pub use program_listing::{ProgramListing, ProgramListingEvent};
 pub use program_names::shown_program_name;
 pub use project_change::ProjectChange;
+pub use project_choices::{ProjectChoices, UsedProjectKind};
+pub use project_choices_file::ProjectChoicesFile;
 pub use project_configurations::ProjectConfigurations;
 pub use project_creation_record::{ProjectCreationProgress, ProjectCreationRecord};
 pub use project_index::ProjectIndex;

@@ -25,6 +25,7 @@ use crate::{
     followed_creation::{FollowedCreation, KeptFiles},
     host_sentence::{NOT_CREATED, broken_off, no_kind, refused, sdk_failed, tells_of_kind},
     kind_listings::{is_called, is_for_language},
+    kind_name::KindName,
     kind_request::{ListedKinds, request_kinds},
     open_solution_work::{NEEDS, OpenSolutionWork},
     project_creation_options::ProjectCreationOptions,
@@ -53,6 +54,8 @@ pub(crate) struct CreationRun {
     pub origin: Rc<Cell<CommandOrigin>>,
     /// Whether a person began it.
     pub is_a_persons: bool,
+    /// The kind, once the .NET SDK has said that it offers it.
+    pub kind: Option<KindName>,
     /// What happens to the solution.
     pub solution: SolutionStep,
     /// Stops it.
@@ -155,6 +158,7 @@ impl CreationRun {
         self.check_disk(app).await?;
         let listed = request_kinds(&self.options, &self.wanted.project_folder, self.is_an_agents(), &self.stop, app).await?;
         let kind = self.kind_among(listed)?;
+        self.kind = Some(KindName::of(&kind));
         let language = kind.language.clone();
         app.update(|log_app| self.creations.update(log_app, |creations, _| creations.log_mut().set_language(language)));
         self.save_unsaved(app).await?;

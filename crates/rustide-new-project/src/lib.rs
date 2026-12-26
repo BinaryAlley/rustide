@@ -7,6 +7,7 @@
 
 mod addition_log;
 mod addition_run;
+mod choices_keeper;
 mod creation_ground;
 mod creation_log;
 mod creation_run;
@@ -49,6 +50,8 @@ mod project_creations;
 mod project_host;
 mod project_work;
 mod remembered_choices;
+mod remembered_creations;
+mod remembered_kinds;
 mod remembered_options;
 mod remembered_places;
 mod solution_writing;

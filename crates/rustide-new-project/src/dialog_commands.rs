@@ -28,6 +28,9 @@ pub(crate) const CLEAR_FILTERS: CommandId = CommandId::new("new-project.clear-fi
 /// Selects a kind (NEWPROJ-017).
 pub(crate) const SELECT_KIND: CommandId = CommandId::new("new-project.select-kind");
 
+/// Selects one of the kinds used last (NEWPROJ-018).
+pub(crate) const SELECT_USED_KIND: CommandId = CommandId::new("new-project.select-used-kind");
+
 /// Goes on from the first page to the second one (NEWPROJ-020).
 pub(crate) const NEXT: CommandId = CommandId::new("new-project.next");
 
@@ -109,6 +112,14 @@ const KIND_COMMANDS: &[(Command, DialogAction)] = &[
             &[parameter("kind", "A short name of the kind."), optional("language", "The language of the kind, unless it is for none.")],
         ),
         |dialog, arguments, context| dialog.select_kind(&kind_named(arguments), context),
+    ),
+    (
+        command(
+            SELECT_USED_KIND,
+            "Select Kind of Project Used Last",
+            &[parameter("kind", "A short name of the kind."), optional("language", "The language of the kind, unless it is for none.")],
+        ),
+        |dialog, arguments, context| dialog.select_used_kind(&kind_named(arguments), context),
     ),
 ];
 
@@ -209,7 +220,10 @@ pub(crate) fn register_dialog(app: &mut App, dialog: &Entity<NewProjectDialog>) 
         app,
         DIALOG_STATE,
         description,
-        Rc::new(move |read_app, part| dialog_state(read.read(read_app), &FileAccess::now(read_app), part)),
+        Rc::new(move |read_app, part| {
+            let shown = read.read(read_app);
+            dialog_state(shown, &shown.used_kinds(read_app), &FileAccess::now(read_app), part)
+        }),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
 }

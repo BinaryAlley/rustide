@@ -15,9 +15,9 @@ use crate::{
     place_page::PlacePage,
 };
 
-/// Returns the part `part` of `dialog` as state for the one who has `access`, or null while the dialog is closed. An agent reads that it is open and on which
-/// page, and nothing of the kinds, among which the user's own can be, nor of what the user looks for or types.
-pub(crate) fn dialog_state(dialog: &NewProjectDialog, access: &FileAccess, part: StatePart) -> Value {
+/// Returns the part `part` of `dialog`, with the kinds `used` last, as state for the one who has `access`, or null while the dialog is closed. An agent reads
+/// that it is open and on which page, and nothing of the kinds, among which the user's own can be, nor of what the user looks for or types.
+pub(crate) fn dialog_state(dialog: &NewProjectDialog, used: &KindRows, access: &FileAccess, part: StatePart) -> Value {
     let Some(form) = dialog.form() else { return Value::Null };
     let is_a_persons = access.is_unrestricted();
     let page = &form.kinds;
@@ -34,6 +34,7 @@ pub(crate) fn dialog_state(dialog: &NewProjectDialog, access: &FileAccess, part:
         "search": for_person(json!(page.search_text())),
         "filters": for_person(filters_state(page.filters())),
         "filterValues": for_person(values_state(page.rows())),
+        "usedKinds": for_person(used.shown_rows().map(|row| name_state(&row.name)).collect()),
         "selectedKind": for_person(json!(dialog.selected_kind().map(|row| name_state(&row.name)))),
         // After the first page it says something about the disk.
         "canGoOn": (is_a_persons || form.page == DialogPage::Kind).then(|| dialog.can_go_on()),

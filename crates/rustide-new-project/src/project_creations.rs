@@ -1,17 +1,22 @@
 //! The [`ProjectCreations`] type.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc};
 
-use gpui::{App, AsyncApp, Entity};
+use gpui::{App, AsyncApp, Context, Entity, Task};
 use rustide_commands::{CommandArguments, CommandOrigin};
-use rustide_user_interface::{CommandDispatcher, FileAccess, SolutionReplacement, SolutionService, StatusMessage};
+use rustide_user_interface::{
+    CommandDispatcher, ExitWork, FileAccess, RegistrationError, SolutionReplacement, SolutionService, StatusMessage, register_exit_work,
+};
 
 use crate::{
+    choices_keeper::{ChoicesKeeper, FileResult, WRITING_PATIENCE},
     creation_log::{CreationEnd, CreationLog},
     creation_run::{CreationRun, SolutionStep},
     open_solution_work::OpenSolutionWork,
     project_creation_options::ProjectCreationOptions,
     project_work::ProjectWork,
+    remembered_creations::{NotedCreation, RememberedCreations},
+    remembered_kinds::RememberedKinds,
     remembered_options::RememberedOptions,
     remembered_places::RememberedPlaces,
     stop_signal::{StopReason, StopSignal},
@@ -27,8 +32,10 @@ pub(crate) struct ProjectCreations {
     options: ProjectCreationOptions,
     /// The last creations.
     log: CreationLog,
-    /// Where a person's new solutions were created.
-    places: RememberedPlaces,
+    /// Where a person's new solutions were created, and of which kinds the projects were.
+    remembered: RememberedCreations,
+    /// What keeps that in a file, if it is kept.
+    keeper: Option<ChoicesKeeper>,
     /// With which framework and options a person's projects were created.
     chosen_options: RememberedOptions,
 }
@@ -40,9 +47,27 @@ impl ProjectCreations {
             solution: solution.clone(),
             options,
             log: CreationLog::default(),
-            places: RememberedPlaces::default(),
+            remembered: RememberedCreations::default(),
+            keeper: None,
             chosen_options: RememberedOptions::default(),
         }
+    }
+
+    /// Begins to read what `creations` remember from the file in `folder`, and from then on keeps it there (NEWPROJ-113).
+    ///
+    /// # Errors
+    ///
+    /// Returns that this was done before.
+    pub(crate) fn keep_choices(creations: &Entity<Self>, folder: PathBuf, app: &mut App) -> Result<(), RegistrationError> {
+        let finishing = creations.clone();
+        let finish = move |exit_app: &mut App| match &finishing.read(exit_app).keeper {
+            Some(keeper) => keeper.finish(exit_app),
+            None => Task::ready(Ok(())),
+        };
+        register_exit_work(app, ExitWork { name: "Choices for new projects", limit: WRITING_PATIENCE, finish: Rc::new(finish) })?;
+        let keeper = ChoicesKeeper::start(folder, creations, app);
+        creations.update(app, |this, _| this.keeper = Some(keeper));
+        Ok(())
     }
 
     /// Returns the last creations.
@@ -57,7 +82,20 @@ impl ProjectCreations {
 
     /// Returns where a person's new solutions were created (NEWPROJ-030).
     pub(crate) const fn places(&self) -> &RememberedPlaces {
-        &self.places
+        &self.remembered.places
+    }
+
+    /// Returns the kinds that a person has created projects of (NEWPROJ-018).
+    pub(crate) const fn used_kinds(&self) -> &RememberedKinds {
+        &self.remembered.kinds
+    }
+
+    /// Takes over what came of reading or writing the file.
+    pub(crate) fn take_choices(&mut self, result: FileResult, context: &mut Context<'_, Self>) {
+        if let Some(remembered) = self.keeper.as_mut().and_then(|keeper| keeper.take(result)) {
+            self.remembered = remembered;
+            context.notify();
+        }
     }
 
     /// Returns with which framework and options a person's projects were created (NEWPROJ-109).
@@ -125,6 +163,7 @@ impl ProjectCreations {
             wanted,
             origin,
             is_a_persons,
+            kind: None,
             solution,
             stop,
             planned: Vec::new(),
@@ -161,8 +200,10 @@ impl ProjectCreations {
                 ProjectWork::end(end_app);
                 run.creations.update(end_app, |this, context| {
                     if run.is_a_persons && matches!(end, CreationEnd::Succeeded { .. }) {
-                        this.places.note(&run.wanted);
                         this.chosen_options.note(&run.wanted);
+                        if let Some(kind) = run.kind.clone() {
+                            this.remember(NotedCreation { wanted: run.wanted.clone(), kind });
+                        }
                     }
                     this.log.finish(end);
                     if let SolutionStep::Extend(work) = &run.solution
@@ -188,6 +229,14 @@ impl ProjectCreations {
             }
         })
         .detach();
+    }
+
+    /// Remembers `creation`, which a person has made, for the next dialog.
+    fn remember(&mut self, creation: NotedCreation) {
+        self.remembered.note(&creation);
+        if let Some(keeper) = &mut self.keeper {
+            keeper.note(creation);
+        }
     }
 
     /// Shows in the status bar what there is to say about the last creation.

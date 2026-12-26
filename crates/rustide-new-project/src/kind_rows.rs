@@ -39,6 +39,11 @@ impl KindRows {
         self.search = Arc::clone(search);
     }
 
+    /// Returns the rows of the kinds called `names`, in that order, without those that are not among these kinds. The keys are the same.
+    pub(crate) fn only(&self, names: &[KindName]) -> Self {
+        Self { all: Arc::clone(&self.all), shown: names.iter().filter_map(|name| self.find(name)).collect(), search: Arc::default() }
+    }
+
     /// Returns the row `key`, also when it is not shown.
     pub(crate) fn row(&self, key: usize) -> Option<&KindRow> {
         self.all.get(key)

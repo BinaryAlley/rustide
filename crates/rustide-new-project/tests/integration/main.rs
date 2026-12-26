@@ -22,6 +22,7 @@ mod listing_kinds;
 mod new_project_shell;
 mod new_solution_that_does_not_load;
 mod real_host;
+mod remembered_creations;
 mod restoring_after_adding;
 mod restoring_after_creating;
 mod solution_goes_meanwhile;

@@ -24,6 +24,8 @@ pub struct ProjectCreationOptions {
     pub(crate) end_limit: Duration,
     /// Where the dialog puts new solutions until the user has chosen a place, if one is known.
     pub(crate) projects_folder: Option<PathBuf>,
+    /// The folder of the file that keeps what the next dialog begins with, or `None` when that lasts only as long as Rustide runs.
+    pub(crate) choices_folder: Option<PathBuf>,
 }
 
 impl ProjectCreationOptions {
@@ -41,7 +43,7 @@ impl ProjectCreationOptions {
         cache_folder: PathBuf,
         user_settings_folder: Option<PathBuf>,
     ) -> Self {
-        Self { connect: Arc::new(connect), cache_folder, user_settings_folder, end_limit: DEFAULT_END_LIMIT, projects_folder: None }
+        Self { connect: Arc::new(connect), cache_folder, user_settings_folder, end_limit: DEFAULT_END_LIMIT, projects_folder: None, choices_folder: None }
     }
 
     /// Returns the options with `limit` as the time that a host gets to end by itself before it is ended by force. It is two seconds otherwise.
@@ -55,6 +57,14 @@ impl ProjectCreationOptions {
     #[must_use]
     pub fn with_projects_folder(mut self, folder: PathBuf) -> Self {
         self.projects_folder = Some(folder);
+        self
+    }
+
+    /// Returns the options with `folder` as the one in which the places and kinds that were used last are kept (NEWPROJ-113). It is to be closed to AI agents,
+    /// as the folder of the settings is.
+    #[must_use]
+    pub fn with_choices_folder(mut self, folder: PathBuf) -> Self {
+        self.choices_folder = Some(folder);
         self
     }
 
@@ -72,6 +82,7 @@ impl fmt::Debug for ProjectCreationOptions {
             .field("user_settings_folder", &self.user_settings_folder)
             .field("end_limit", &self.end_limit)
             .field("projects_folder", &self.projects_folder)
+            .field("choices_folder", &self.choices_folder)
             .finish_non_exhaustive()
     }
 }

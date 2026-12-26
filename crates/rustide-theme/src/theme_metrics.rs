@@ -529,6 +529,8 @@ pub struct ThemeMetrics {
     pub project_kind_row_height: LogicalPixels,
     /// The height of a kind in the list when some description needs two lines.
     pub project_kind_tall_row_height: LogicalPixels,
+    /// The height of a kind in the list of those used last.
+    pub project_used_kind_row_height: LogicalPixels,
     /// How far the picture of a kind stands from the left edge of its row.
     pub project_kind_picture_left: LogicalPixels,
     /// How far the texts of a kind begin behind the left edge of its row.

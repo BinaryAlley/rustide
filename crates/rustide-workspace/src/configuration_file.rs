@@ -228,6 +228,8 @@ pub(crate) enum ConfigurationFileKind {
     RememberedConfigurations,
     /// The breakpoints of each solution ([`crate::BreakpointsFile`]).
     Breakpoints,
+    /// What was chosen for the projects that were created last ([`crate::ProjectChoicesFile`]).
+    ProjectChoices,
 }
 
 impl ConfigurationFileKind {
@@ -239,6 +241,7 @@ impl ConfigurationFileKind {
             Self::WindowLayout => "window-layout.json",
             Self::RememberedConfigurations => "solution-configurations.json",
             Self::Breakpoints => "breakpoints.json",
+            Self::ProjectChoices => "new-project.json",
         }
     }
 
@@ -250,6 +253,7 @@ impl ConfigurationFileKind {
             Self::WindowLayout => "window-layout.broken.json",
             Self::RememberedConfigurations => "solution-configurations.broken.json",
             Self::Breakpoints => "breakpoints.broken.json",
+            Self::ProjectChoices => "new-project.broken.json",
         }
     }
 
@@ -257,11 +261,13 @@ impl ConfigurationFileKind {
     fn check(self, values: &Map<String, Value>) -> Result<(), String> {
         match self {
             Self::Settings => Ok(()),
-            Self::RecentSolutions | Self::WindowLayout | Self::RememberedConfigurations | Self::Breakpoints => match values.get(FORMAT) {
-                Some(format) if format.as_u64().is_some_and(|number| number > 0) => Ok(()),
-                Some(format) => Err(format!("{format} is no format that a Rustide has written")),
-                None => Err("it does not say its format".to_owned()),
-            },
+            Self::RecentSolutions | Self::WindowLayout | Self::RememberedConfigurations | Self::Breakpoints | Self::ProjectChoices => {
+                match values.get(FORMAT) {
+                    Some(format) if format.as_u64().is_some_and(|number| number > 0) => Ok(()),
+                    Some(format) => Err(format!("{format} is no format that a Rustide has written")),
+                    None => Err("it does not say its format".to_owned()),
+                }
+            }
         }
     }
 }

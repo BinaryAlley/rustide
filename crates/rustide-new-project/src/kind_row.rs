@@ -33,7 +33,7 @@ impl KindRow {
         let of_author = || kind.description.as_deref().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
         Self {
             kind: kind.clone(),
-            name: KindName { kind: kind.short_names.first().cloned().unwrap_or_default(), language: kind.language.clone() },
+            name: KindName::of(kind),
             picture: picture_of(kind),
             mark: kind.language.as_deref().and_then(language_mark),
             description: usual.map_or_else(of_author, |known| known.sentence.to_owned()),

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     creation_shell::NEW,
-    dialog_shell::{DialogShell, SEARCH, offered},
+    dialog_shell::{BACK, DialogShell, SEARCH, offered},
 };
 
 /// Opens a main window and the dialog over it, whose window is returned.
@@ -216,6 +216,54 @@ fn list_when_it_is_clicked_or_gets_arrow_keys_should_select() {
     // Assert
     assert_eq!((from_the_box.as_str(), clicked.as_str(), last.as_str()), ("classlib C#", "console F#", "river"));
     assert!(is_there);
+}
+
+/// Covers NEWPROJ-010, NEWPROJ-105 and NEWPROJ-112: the kinds used last stand at the left below the heading. A click there selects, a double click goes on, and
+/// Tab and the arrow keys reach them.
+#[test]
+fn used_kinds_when_they_are_clicked_or_get_keys_should_select() {
+    // Arrange
+    let mut dialog = DialogShell::new().expect("the shell can be set up");
+    for (kind, name) in [("classlib", "One"), ("winforms", "Two")] {
+        dialog.use_kind(false, (kind, "C#"), name).expect("the project is created");
+    }
+    let mut window = opened(&mut dialog).expect("the window opens");
+    let names = ["project-dialog-heading", "used-project-kinds-row-1", "project-kinds-row-0", "dialog-button-Next"];
+    let [heading, used, kind, next] = names.map(|name| place_of(&mut window, name).expect("it is drawn"));
+
+    // Act
+    click(&mut window, "used-project-kinds-row-1", 1);
+    let clicked = dialog.selected();
+    window.simulate_keystrokes("up");
+    window.run_until_parked();
+    let from_the_keys = dialog.selected();
+    window.simulate_keystrokes("alt-s tab tab tab tab tab tab down");
+    window.run_until_parked();
+    let from_tab = dialog.selected();
+    click(&mut window, "used-project-kinds-row-0", 2);
+
+    // Assert
+    assert!(heading.bottom() < used.top() && used.right() < kind.left() && used.bottom() < next.top(), "{heading:?} {used:?} {kind:?} {next:?}");
+    assert_eq!((clicked.as_str(), from_the_keys.as_str(), from_tab.as_str()), ("classlib C#", "winforms C#", "classlib C#"));
+    assert_eq!((dialog.field("/page"), dialog.selected().as_str()), (json!("place"), "winforms C#"));
+}
+
+/// Covers NEWPROJ-105 and NEWPROJ-112: before any kind was used a sentence stands in the place of the list, and Tab does not stop there.
+#[test]
+fn used_kinds_when_there_are_none_should_say_what_will_stand_there() {
+    // Arrange
+    let mut dialog = DialogShell::new().expect("the shell can be set up");
+    let mut window = opened(&mut dialog).expect("the window opens");
+
+    // Act
+    window.simulate_keystrokes("tab tab tab tab tab tab enter");
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(dialog.field("/page"), json!("place"), "Tab has reached Next");
+    dialog.act(BACK, &[]).expect("the first page opens again");
+    assert!(place_of(&mut window, "used-project-kinds-message").is_some());
+    assert!(place_of(&mut window, "used-project-kinds-row-0").is_none());
 }
 
 /// Covers NEWPROJ-003: Esc and the cross close the dialog with its window, and no command is needed twice to open it again.

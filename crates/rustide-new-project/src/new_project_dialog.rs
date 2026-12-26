@@ -377,6 +377,28 @@ impl NewProjectDialog {
         Ok(())
     }
 
+    /// Returns the rows of the kinds used last, as far as the .NET SDK offers them now (NEWPROJ-112).
+    pub(crate) fn used_kinds(&self, app: &App) -> KindRows {
+        self.form.as_ref().map_or_default(|form| form.kinds.rows().only(self.creations.read(app).used_kinds().names()))
+    }
+
+    /// Selects the kind called `name`, which is one of those used last. When the search or the filters hide it, they are set back (NEWPROJ-112).
+    ///
+    /// # Errors
+    ///
+    /// Returns that the first page is not shown, or that the kind is not one of those used last.
+    pub(crate) fn select_used_kind(&mut self, name: &KindName, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.page_form(DialogPage::Kind)?;
+        let used = self.used_kinds(context);
+        let key = used.find(name).filter(|key| used.position(*key).is_some());
+        let key = key.ok_or_else(|| format!("No kind of project called {} is among those used last.", name.kind))?;
+        if self.page_form(DialogPage::Kind)?.kinds.rows().position(key).is_none() {
+            self.clear_filters(context)?;
+        }
+        self.select(Some(key), context);
+        Ok(())
+    }
+
     /// Returns the form for a command that changes it.
     ///
     /// # Errors

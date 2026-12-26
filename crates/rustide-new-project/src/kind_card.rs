@@ -45,6 +45,23 @@ pub(crate) fn kind_card(rows: &KindRows, position: usize, window: &Window, app: 
     div().relative().size_full().child(picture).child(texts).into_any_element()
 }
 
+/// Returns what stands in the row at `position` of `rows`, which are the kinds used last: the name and the language (NEWPROJ-112).
+pub(crate) fn used_kind_card(rows: &KindRows, position: usize, _window: &Window, app: &App) -> AnyElement {
+    let Some(row) = rows.row_at(position) else { return div().into_any_element() };
+    let theme = ActiveTheme::of(app);
+    let language = row.kind.language.clone().map(|name| kind_label(name, &theme).flex_none());
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(to_pixels(theme.metrics.project_kind_label_gap))
+        .px(to_pixels(theme.metrics.project_kind_row_inset))
+        .child(div().min_w_0().truncate().child(row.kind.name.clone()))
+        .children(language)
+        .into_any_element()
+}
+
 /// Returns a small label of a kind with `text` in it.
 pub(crate) fn kind_label(text: impl IntoElement, theme: &Theme) -> Div {
     let metrics = &theme.metrics;

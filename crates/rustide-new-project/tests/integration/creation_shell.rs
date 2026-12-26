@@ -80,14 +80,29 @@ impl CreationShell {
         Self::around(NewProjectShell::with_nothing_open()?, Duration::from_millis(50))
     }
 
+    /// Sets up the shell with the solution open, which keeps in `folder` what the next dialog begins with.
+    ///
+    /// # Errors
+    ///
+    /// Returns why that was not possible.
+    pub(crate) fn with_choices_in(folder: &Path) -> Result<Self, String> {
+        Self::with_options(NewProjectShell::new()?, |options| options.with_choices_folder(folder.to_path_buf()))
+    }
+
     /// Lets projects be created in `shell`, whose hosts get `end_limit` to end by themselves.
     fn around(shell: NewProjectShell, end_limit: Duration) -> Result<Self, String> {
+        Self::with_options(shell, |options| options.with_end_limit(end_limit))
+    }
+
+    /// Lets projects be created in `shell`, with what `change` makes of the usual options.
+    fn with_options(shell: NewProjectShell, change: impl FnOnce(ProjectCreationOptions) -> ProjectCreationOptions) -> Result<Self, String> {
         expect_other_threads(&shell.context);
         let host = FakeLanguageHost::default();
         let (cache, settings) = (shell.files.path("Cache"), shell.files.path("Settings"));
         let options = ProjectCreationOptions::with_connection(host.connector(), cache, Some(settings))
-            .with_end_limit(end_limit)
+            .with_end_limit(Duration::from_millis(50))
             .with_projects_folder(shell.files.path("Projects"));
+        let options = change(options);
         shell.context.update(|app| register_project_creation(app, &shell.solution, &options)).map_err(|error| error.to_string())?;
         Ok(Self { shell, host })
     }

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     creation_shell::{ADD_NEW, CREATIONS, KINDS, LIST_KINDS, NEW, listed},
-    dialog_shell::{CLEAR_FILTERS, CLOSE, DIALOG, DialogShell, SEARCH, SELECT_KIND, SET_FILTER, offered},
+    dialog_shell::{CLEAR_FILTERS, CLOSE, DIALOG, DialogShell, NEXT, SEARCH, SELECT_KIND, SELECT_USED_KIND, SET_FILTER, offered},
     new_project_shell::failure,
 };
 
@@ -222,6 +222,74 @@ fn select_kind_when_the_kind_is_shown_should_select_it() {
     assert_eq!([of_a_language.as_str(), of_none.as_str()], ["console F#", "river"]);
     assert!(!failure(&unknown).is_empty() && !failure(&hidden).is_empty(), "{unknown:?} {hidden:?}");
     assert_eq!(dialog.selected(), "console C#");
+}
+
+/// Covers NEWPROJ-018 and NEWPROJ-112: the kinds that a person has created projects of are listed, the last one first and each once, whatever the letter case
+/// that they were named in. What an agent has created does not count, and neither does what the .NET SDK does not offer now.
+#[test]
+fn dialog_when_projects_were_created_should_list_their_kinds_the_last_one_first() {
+    // Arrange
+    let dialog = DialogShell::new().expect("the shell can be set up");
+    for (is_an_agents, kind, name) in
+        [(false, ("classlib", "C#"), "One"), (false, ("console", "F#"), "Two"), (true, ("winforms", "C#"), "Three"), (false, ("CLASSLIB", "c#"), "Four")]
+    {
+        dialog.use_kind(is_an_agents, kind, name).expect("the project is created");
+    }
+
+    // Act
+    dialog.open(NEW).expect("the dialog opens");
+    let used = dialog.used();
+    dialog.act(CLOSE, &[]).expect("the dialog closes");
+    dialog.run(NEW, &[]);
+    dialog.tell(offered().into_iter().filter(|kind| kind.name != "Class Library").collect()).expect("the kinds are taken");
+
+    // Assert
+    assert_eq!(used, ["classlib C#", "console F#"]);
+    assert_eq!(dialog.used(), ["console F#"]);
+}
+
+/// Covers NEWPROJ-018 and NEWPROJ-112: one of the kinds used last is selected in the main list, for which a search or a filter that hides it is set back, and
+/// one that does not hide it stays. No other kind can be chosen this way.
+#[test]
+fn select_used_kind_when_the_list_hides_the_kind_should_set_the_search_and_the_filters_back() {
+    for (search, filter, is_hidden) in [("console", "F#", true), ("library", "C#", false)] {
+        // Arrange
+        let dialog = DialogShell::new().expect("the shell can be set up");
+        dialog.use_kind(false, ("classlib", "C#"), "One").expect("the project is created");
+        dialog.open(NEW).expect("the dialog opens");
+        dialog.act(SET_FILTER, &[("filter", "language"), ("value", filter)]).expect("the filter is there");
+        dialog.act(SEARCH, &[("text", search)]).expect("the search runs");
+
+        // Act
+        let unused = dialog.run(SELECT_USED_KIND, &[("kind", "console"), ("language", "F#")]);
+        let used = dialog.run(SELECT_USED_KIND, &[("kind", "classlib"), ("language", "C#")]);
+
+        // Assert
+        assert!(!failure(&unused).is_empty(), "case: {search}: {unused:?}");
+        assert_eq!((used, dialog.selected().as_str()), (CommandOutcome::Completed, "classlib C#"), "case: {search}");
+        let expected = if is_hidden { (json!(""), Value::Null) } else { (json!(search), json!(filter)) };
+        assert_eq!((dialog.field("/search"), dialog.field("/filters/language")), expected, "case: {search}");
+        assert!(dialog.shown().contains(&"classlib C#".to_owned()), "case: {search}");
+        dialog.act(NEXT, &[]).expect("the second page opens");
+        assert!(!failure(&dialog.run(SELECT_USED_KIND, &[("kind", "classlib"), ("language", "C#")])).is_empty(), "another page is shown");
+    }
+}
+
+/// Covers NEWPROJ-102 and NEWPROJ-112: an agent does not read which kinds were used, and cannot choose among them.
+#[test]
+fn select_used_kind_when_an_agent_runs_it_should_fail_and_tell_nothing() {
+    // Arrange
+    let dialog = DialogShell::new().expect("the shell can be set up");
+    dialog.use_kind(false, ("classlib", "C#"), "One").expect("the project is created");
+    dialog.open(NEW).expect("the dialog opens");
+
+    // Act
+    let outcome = dialog.creation.shell.run_as_an_agent(SELECT_USED_KIND, &[("kind", "classlib"), ("language", "C#")]);
+
+    // Assert
+    let told = dialog.creation.shell.state_for_an_agent(DIALOG);
+    assert!(!failure(&outcome).contains("classlib"), "{outcome:?}");
+    assert_eq!((told.get("usedKinds"), dialog.selected().as_str()), (Some(&Value::Null), "console C#"));
 }
 
 /// Covers NEWPROJ-019: the filters are there again when the dialog opens the next time, also after it was only closed, and the search is not.

@@ -101,6 +101,9 @@ pub fn register_project_creation(app: &mut App, solution: &Entity<SolutionServic
     let listings = app.new(|_| KindListings::new(solution, options.clone()));
     let dialog = app.new(|context| NewProjectDialog::new(solution, (&creations, &listings), options.clone(), context));
     register_remembered_choices(app)?;
+    if let Some(folder) = options.choices_folder.clone() {
+        ProjectCreations::keep_choices(&creations, folder, app)?;
+    }
     register_dialog(app, &dialog)?;
     let note = "The state new-project.creations says under the number of the operation whether the project was created.";
     let new = Command::new(NEW_PROJECT, "New Project...").with_shortcut("Ctrl+Shift+N").with_icon("new-project").with_parameters(NEW_PARAMETERS);

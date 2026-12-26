@@ -206,6 +206,10 @@ fn register_projects(app: &mut App, solution: &Entity<SolutionService>, host_opt
         Some(home) => options.with_projects_folder(home.join("source").join("repos")),
         None => options,
     };
+    let options = match configuration_folder(app) {
+        Some(folder) => options.with_choices_folder(folder),
+        None => options,
+    };
     register_project_creation(app, solution, &options)?;
     Ok(())
 }

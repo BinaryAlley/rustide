@@ -18,6 +18,7 @@ mod memory_session_limits;
 mod navigation_history;
 mod output_line_kinds;
 mod output_text;
+mod project_choices_file;
 mod real_debugger;
 mod real_debugger_breakpoints;
 mod real_debugger_columns;

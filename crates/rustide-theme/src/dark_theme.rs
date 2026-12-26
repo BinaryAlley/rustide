@@ -696,6 +696,7 @@ const fn dark_metrics() -> ThemeMetrics {
         project_kind_picture_size: LogicalPixels::new(28.0),
         project_kind_row_height: LogicalPixels::new(79.0),
         project_kind_tall_row_height: LogicalPixels::new(94.0),
+        project_used_kind_row_height: LogicalPixels::new(32.0),
         project_kind_picture_left: LogicalPixels::new(15.0),
         project_kind_text_left: LogicalPixels::new(52.0),
         project_kind_row_inset: LogicalPixels::new(7.0),

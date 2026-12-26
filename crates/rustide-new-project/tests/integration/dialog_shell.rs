@@ -7,7 +7,10 @@ use rustide_host_protocol::{
 };
 use serde_json::Value;
 
-use crate::creation_shell::{CreationShell, listed, started};
+use crate::{
+    creation_shell::{ADD_NEW, CreationShell, listed, started},
+    new_project_shell::succeeded,
+};
 
 /// The state of the dialog.
 pub(crate) const DIALOG: &str = "new-project.dialog";
@@ -23,6 +26,9 @@ pub(crate) const CLEAR_FILTERS: &str = "new-project.clear-filters";
 
 /// Selects a kind.
 pub(crate) const SELECT_KIND: &str = "new-project.select-kind";
+
+/// Selects one of the kinds used last.
+pub(crate) const SELECT_USED_KIND: &str = "new-project.select-used-kind";
 
 /// Goes on from the first page to the second one.
 pub(crate) const NEXT: &str = "new-project.next";
@@ -191,6 +197,25 @@ impl DialogShell {
     /// Returns the kinds in the list, each as its short name and its language.
     pub(crate) fn shown(&self) -> Vec<String> {
         self.field("/kinds").as_array().map_or_else(Vec::new, |kinds| kinds.iter().map(name_of).collect())
+    }
+
+    /// Creates a project called `name` of `kind` in `language` in the open solution, for an agent when it `is_an_agents`, and waits for its end.
+    ///
+    /// # Errors
+    ///
+    /// Returns what did not work.
+    pub(crate) fn use_kind(&self, is_an_agents: bool, (kind, language): (&str, &str), name: &str) -> Result<(), String> {
+        self.creation.begin(is_an_agents, ADD_NEW, &[("kind", kind), ("language", language), ("name", name)])?;
+        let (mut listing, request) = self.creation.listing_host()?;
+        listing.send(&listed(request.request_id, offered())).map_err(|error| error.to_string())?;
+        self.creation.asked_to_create()?.create();
+        let ended = self.creation.ended();
+        if ended.get("result") == Some(&succeeded()) { Ok(()) } else { Err(format!("the project was not created: {ended}")) }
+    }
+
+    /// Returns the kinds used last, each as [`Self::shown`] has them.
+    pub(crate) fn used(&self) -> Vec<String> {
+        self.field("/usedKinds").as_array().map_or_else(Vec::new, |kinds| kinds.iter().map(name_of).collect())
     }
 
     /// Returns the selected kind as [`Self::shown`] has them, or an empty text.

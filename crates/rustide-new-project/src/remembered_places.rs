@@ -1,11 +1,13 @@
 //! The [`RememberedPlaces`] type.
 
+use rustide_workspace::ProjectChoicesFile;
+
 use crate::wanted_creation::{SolutionPlace, WantedCreation};
 
 /// How many locations the list on the second page of the dialog has at most.
-const LOCATION_COUNT: usize = 10;
+const LOCATION_COUNT: usize = ProjectChoicesFile::CAPACITY;
 
-/// Where a person's new solutions were created in this session, which is where the next one begins (NEWPROJ-030).
+/// Where a person's new solutions were created, which is where the next one begins (NEWPROJ-030).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RememberedPlaces {
     /// The locations, the last one first, each once.
@@ -15,6 +17,11 @@ pub(crate) struct RememberedPlaces {
 }
 
 impl RememberedPlaces {
+    /// Creates what is remembered from the `locations`, the last one first, and whether the last solution and its project went into the same directory.
+    pub(crate) const fn new(locations: Vec<String>, is_same_directory: bool) -> Self {
+        Self { locations, is_same_directory }
+    }
+
     /// Returns the locations, the last one first.
     pub(crate) fn locations(&self) -> &[String] {
         &self.locations

@@ -7,17 +7,17 @@ use gpui::{
     MouseButton, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, canvas, div,
     prelude::FluentBuilder as _, transparent_black,
 };
-use rustide_commands::CommandArguments;
+use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{Theme, ThemeMetrics};
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListContent, ColumnListEvent, ColumnWidth, ListCell, ListColumn, MenuChoice, TextField, TextFieldEvent, ToolbarSearchBox,
-    dialog_drop_down_box, dialog_text_field_style, text_width, to_color, to_pixels,
+    ActiveTheme, ColumnList, ColumnListContent, ColumnListEvent, ColumnWidth, ListCell, ListColumn, ListRows as _, MenuChoice, TextField, TextFieldEvent,
+    ToolbarSearchBox, dialog_drop_down_box, dialog_text_field_style, text_width, to_color, to_pixels,
 };
 
 use crate::{
-    dialog_commands::{CLEAR_FILTERS, NEXT, SEARCH, SELECT_KIND, SET_FILTER, run_later},
+    dialog_commands::{CLEAR_FILTERS, NEXT, SEARCH, SELECT_KIND, SELECT_USED_KIND, SET_FILTER, run_later},
     dialog_window::dialog_heading,
-    kind_card::kind_card,
+    kind_card::{kind_card, used_kind_card},
     kind_filters::KindFilter,
     kind_rows::KindRows,
     new_project_dialog::NewProjectDialog,
@@ -48,14 +48,18 @@ pub(crate) struct KindPageView {
     list: Entity<ColumnList<KindRows>>,
     /// The focus of that list.
     list_focus: FocusHandle,
+    /// The list of the kinds used last. Its rows have the keys of the other list, so that both show the same kind as selected.
+    used_list: Entity<ColumnList<KindRows>>,
+    /// The focus of that list.
+    used_focus: FocusHandle,
     /// The open list of a filter.
     open_filter: Option<OpenList>,
     /// Where each filter was drawn last.
     filter_places: Rc<RefCell<[Bounds<Pixels>; 3]>>,
     /// The kind that was selected when the page was refreshed last, to show another one once it is.
     selected: Option<usize>,
-    /// The subscriptions to the dialog, the list and the search box.
-    _subscriptions: [Subscription; 3],
+    /// The subscriptions to the dialog, the lists and the search box.
+    _subscriptions: [Subscription; 4],
 }
 
 impl KindPageView {
@@ -66,7 +70,15 @@ impl KindPageView {
         window.focus(&field.focus_handle(context), context);
         let list_focus = context.focus_handle();
         let (selecting, focus) = (dialog.clone(), list_focus.clone());
-        let row_height = ActiveTheme::of(context).metrics.project_kind_row_height;
+        let used_focus = context.focus_handle();
+        let (used_selecting, used_list_focus) = (dialog.clone(), used_focus.clone());
+        let theme = ActiveTheme::of(context);
+        let (row_height, used_row_height) = (theme.metrics.project_kind_row_height, theme.metrics.project_used_kind_row_height);
+        let used_list = context.new(|_| {
+            ColumnList::new("used-project-kinds", list_content(), KindRows::default(), move |app| used_selecting.read(app).selection(), used_list_focus)
+                .with_cards(used_kind_card)
+                .with_row_height(used_row_height)
+        });
         let list = context.new(|_| {
             ColumnList::new("project-kinds", list_content(), KindRows::default(), move |app| selecting.read(app).selection(), focus)
                 .with_cards(kind_card)
@@ -74,7 +86,10 @@ impl KindPageView {
         });
         let subscriptions = [
             context.observe(&dialog, |this, _, dialog_context| this.refresh(dialog_context)),
-            context.subscribe(&list, |this, _, event: &ColumnListEvent<usize>, list_context| this.handle_list_event(*event, list_context)),
+            context.subscribe(&list, |this, _, event: &ColumnListEvent<usize>, list_context| this.handle_list_event(*event, SELECT_KIND, list_context)),
+            context.subscribe(&used_list, |this, _, event: &ColumnListEvent<usize>, used_context| {
+                this.handle_list_event(*event, SELECT_USED_KIND, used_context);
+            }),
             context.subscribe(&field, |this, _, event: &TextFieldEvent, field_context| match event {
                 TextFieldEvent::Changed => this.take_typed_text(field_context),
                 TextFieldEvent::Submitted(_) | TextFieldEvent::Cancelled => {}
@@ -87,6 +102,8 @@ impl KindPageView {
             clear_focus: context.focus_handle(),
             list,
             list_focus,
+            used_list,
+            used_focus,
             open_filter: None,
             filter_places: Rc::default(),
             selected: None,
@@ -109,7 +126,8 @@ impl KindPageView {
     /// Returns the focus of each control, in the order of Tab.
     pub(crate) fn controls(&self, app: &App) -> Vec<FocusHandle> {
         let filters = self.filter_focuses.iter().cloned();
-        [self.search_focus(app), self.clear_focus.clone()].into_iter().chain(filters).chain([self.list_focus.clone()]).collect()
+        let used = (self.dialog.read(app).used_kinds(app).row_count() > 0).then(|| self.used_focus.clone());
+        [self.search_focus(app), self.clear_focus.clone()].into_iter().chain(filters).chain([self.list_focus.clone()]).chain(used).collect()
     }
 
     /// Returns whether the list of a filter is open, which gets the keys then.
@@ -134,6 +152,9 @@ impl KindPageView {
         }
         let is_searching = self.search_focus(context).is_focused(window) && is_plain && KEYS_OF_THE_LIST.contains(&key);
         // Enter goes on, from wherever the focus is.
+        if key != "enter" && self.used_focus.is_focused(window) {
+            return self.used_list.update(context, |list, list_context| list.key_down(event, list_context));
+        }
         let is_for_list = key != "enter" && (self.list_focus.is_focused(window) || is_searching);
         is_for_list && self.list.update(context, |list, list_context| list.key_down(event, list_context))
     }
@@ -143,10 +164,17 @@ impl KindPageView {
         context.notify();
         let dialog = self.dialog.read(context);
         let Some(form) = dialog.form() else { return };
-        let (rows, searched) = (form.kinds.rows().clone(), form.kinds.search_text().to_owned());
+        let (rows, searched, used) = (form.kinds.rows().clone(), form.kinds.search_text().to_owned(), dialog.used_kinds(context));
         let selected = dialog.selection().current_selected(&rows);
         let moved_to = selected.filter(|_| selected != self.selected);
         self.selected = selected;
+        self.used_list.update(context, |list, list_context| {
+            let is_among_them = moved_to.filter(|key| used.position(*key).is_some());
+            list.set_rows(used, None, list_context);
+            if let Some(key) = is_among_them {
+                list.scroll_to(key, list_context);
+            }
+        });
         self.list.update(context, |list, list_context| {
             list.set_rows(rows, None, list_context);
             if let Some(key) = moved_to {
@@ -168,12 +196,12 @@ impl KindPageView {
         }
     }
 
-    /// Runs the commands that the mouse and the keys in the list stand for.
-    fn handle_list_event(&self, event: ColumnListEvent<usize>, context: &mut Context<'_, Self>) {
+    /// Runs the commands that the mouse and the keys in a list stand for, whose kinds the command `selecting` selects.
+    fn handle_list_event(&self, event: ColumnListEvent<usize>, selecting: CommandId, context: &mut Context<'_, Self>) {
         match event {
-            ColumnListEvent::Selected { key, .. } => self.select(key, context),
+            ColumnListEvent::Selected { key, .. } => self.select(key, selecting, context),
             ColumnListEvent::Activated(key) => {
-                self.select(key, context);
+                self.select(key, selecting, context);
                 run_later(NEXT, CommandArguments::default(), context);
             }
             ColumnListEvent::CheckClicked(_)
@@ -185,13 +213,13 @@ impl KindPageView {
         }
     }
 
-    /// Selects the kind with the key `key`.
-    fn select(&self, key: usize, context: &mut Context<'_, Self>) {
+    /// Selects the kind with the key `key` with the command `selecting`.
+    fn select(&self, key: usize, selecting: CommandId, context: &mut Context<'_, Self>) {
         let form = self.dialog.read(context).form();
         if let Some(row) = form.and_then(|form| form.kinds.rows().row(key)) {
             let named = CommandArguments::default().with("kind", row.name.kind.clone());
             let arguments = row.name.language.iter().fold(named, |known, language| known.with("language", language.clone()));
-            run_later(SELECT_KIND, arguments, context);
+            run_later(selecting, arguments, context);
         }
     }
 
@@ -305,6 +333,24 @@ impl KindPageView {
     }
 }
 
+impl KindPageView {
+    /// Returns what is beside the list: the heading, and below it the kinds used last or a sentence that says what will stand there (NEWPROJ-010, NEWPROJ-112).
+    fn render_side(&self, theme: &Theme, context: &Context<'_, Self>) -> Div {
+        let dialog = self.dialog.read(context);
+        let heading = dialog.form().map_or("", |form| form.heading());
+        let is_listing = dialog.form().is_some_and(|form| form.kinds.is_listing());
+        let place = div().flex_1().min_h_0().w_full();
+        let used = if dialog.used_kinds(context).row_count() > 0 {
+            place.track_focus(&self.used_focus).child(self.used_list.clone())
+        } else {
+            let sentence = "The kinds of projects that you have used stand here.";
+            let message = div().debug_selector(|| "used-project-kinds-message".to_owned()).text_color(to_color(theme.colors.text_dim)).child(sentence);
+            place.when(!is_listing, |empty| empty.child(message))
+        };
+        div().h_full().flex().flex_col().gap(to_pixels(theme.metrics.project_dialog_filter_gap)).child(dialog_heading(heading, theme)).child(used)
+    }
+}
+
 impl Render for KindPageView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
@@ -315,13 +361,12 @@ impl Render for KindPageView {
         let tallest = self.dialog.read(context).form().map(|form| needs_tall_rows(form.kinds.rows(), list_width, &theme, window));
         let row_height = if tallest.unwrap_or_default() { metrics.project_kind_tall_row_height } else { metrics.project_kind_row_height };
         self.list.update(context, |list, list_context| list.set_row_height(row_height, list_context));
-        let heading = self.dialog.read(context).form().map_or("", |form| form.heading());
         let main_part = div().flex_1().min_w_0().flex().flex_col().child(self.render_top(&theme, window, context)).child(self.render_list(&theme, context));
         div()
             .size_full()
             .flex()
             .gap(margin)
-            .child(div().flex_none().w(side_width).child(dialog_heading(heading, &theme)))
+            .child(self.render_side(&theme, context).flex_none().w(side_width))
             .child(main_part)
             .children(self.open_filter.as_ref().map(|(popup, _)| popup.clone()))
     }

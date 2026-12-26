@@ -1195,6 +1195,7 @@ const USER_ONLY: &[&str] = &[
     "new-project.next",
     "new-project.search",
     "new-project.select-kind",
+    "new-project.select-used-kind",
     "new-project.set-filter",
     "new-project.set-framework",
     "new-project.set-location",
