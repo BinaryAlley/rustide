@@ -405,3 +405,19 @@ fn repository_root_when_called_should_be_the_folder_with_the_workspace_manifest(
     assert!(has_manifest, "the root holds the workspace manifest: {}", root.display());
     assert!(root.join("perf").join("budgets.toml").is_file());
 }
+
+/// Covers COMPARE-110: the budgets for a comparison on the screen are in the repository's file and are measured by one mode of their own.
+#[test]
+fn needed_modes_when_the_comparison_view_budgets_are_measured_should_run_the_comparison_view_mode_once() {
+    // Arrange
+    let budgets = parse_budgets(include_str!("../../../../perf/budgets.toml")).expect("perf/budgets.toml is valid");
+    let of_view: Vec<Budget> = budgets.into_iter().filter(|budget| budget.measurement().starts_with("comparison_view.")).collect();
+
+    // Act
+    let modes = needed_modes(&of_view, Platform::Windows);
+
+    // Assert
+    assert_eq!(modes, ["comparison-view"]);
+    let targets: Vec<Option<f64>> = of_view.iter().map(Budget::target).collect();
+    assert_eq!(targets, [Some(100.0), Some(350.0), Some(16.0), Some(0.0)]);
+}

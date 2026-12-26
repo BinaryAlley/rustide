@@ -304,3 +304,18 @@ proptest! {
         prop_assert_eq!(lines, expected);
     }
 }
+
+/// Covers COMPARE-111: clones and equal texts of one version are equal, and other texts and versions are not.
+#[test]
+fn eq_when_the_text_or_the_version_differs_should_not_hold() {
+    // Arrange
+    let first = snapshot("one\ntwo");
+    let later = TextVersion::default().next();
+
+    // Act
+    let equal = [first.clone(), snapshot("one\ntwo")].map(|other| first == other);
+    let different = [snapshot("one\ntwp"), TextSnapshot::new("one\ntwo", later)].map(|other| first == other);
+
+    // Assert
+    assert_eq!((equal, different), ([true, true], [false, false]));
+}

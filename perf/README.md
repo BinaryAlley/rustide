@@ -191,6 +191,20 @@ it. Each comparison runs five times and the slowest counts.
   themselves and three together, and removed ones. The budget is 300 ms.
 - **`comparison.nothing_equal_100k_ms`.** Two texts without an equal line. The budget is 1 second.
 
+### `comparison-view` — `comparison_view.*`
+
+The tab with both of those texts, 1,000 differences between them, in the main window of the editor shell (COMPARE-110). The file is
+open in the editor before, and the earlier text is given, so reading either is not part of it.
+
+- **`comparison_view.open_100k_ms`.** From opening the comparison to the end of the update that draws both texts, five times; the
+  slowest counts. The budget is 100 ms.
+- **`comparison_view.new_differences_100k_ms`.** After an edit in the right text, the pause on the virtual clock and the work on the
+  real one until the new differences are drawn. The work of the background runs on one thread here, so the file is one of no
+  language: with one, the time would be mostly that of reading the whole file for its colors, which a user does not wait for. The
+  budget is 350 ms.
+- **`comparison_view.typing_p99_ms`.** 120 keys in the right text, spread over its lines. The budget is 16 ms.
+- **`comparison_view.dropped_frames`.** 120 wheel steps over the right text; the left one goes along. The budget is 0.
+
 ## Not measured yet
 
 The budgets of MEMPROF-131 for 10 million objects, and those for snapshots in files, are in `budgets.toml` with the reason why they

@@ -396,3 +396,43 @@ target = 1000
 unit = "ms"
 platforms = ["windows", "linux", "macos"]
 status = "measured"
+
+[[budget]]
+id = "comparison_view.open_100k"
+description = "From the command to both texts on the screen, for two texts of 100,000 lines whose file is open."
+source = "COMPARE-110"
+measurement = "comparison_view.open_100k_ms"
+target = 100
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "comparison_view.new_differences_100k"
+description = "From the end of an edit to the new differences on the screen, in a comparison of two texts of 100,000 lines."
+source = "COMPARE-110"
+measurement = "comparison_view.new_differences_100k_ms"
+target = 350
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "comparison_view.typing"
+description = "Typing in the right text of a comparison of 100,000 lines with 1,000 differences: keystroke to painted frame at the 99th percentile."
+source = "COMPARE-110"
+measurement = "comparison_view.typing_p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "comparison_view.scrolling"
+description = "Scrolling both texts of a comparison of 100,000 lines together: dropped frames at 60 Hz."
+source = "COMPARE-110"
+measurement = "comparison_view.dropped_frames"
+target = 0
+unit = "frames"
+platforms = ["windows", "linux", "macos"]
+status = "measured"

@@ -23,18 +23,28 @@ pub(crate) struct ComparisonFigures {
     pub(crate) nothing_equal: f64,
 }
 
+/// Returns two texts with [`DIFFERENCE_COUNT`] differences. The first of them has lines that only the second text has.
+pub(crate) fn compared_texts() -> anyhow::Result<(String, String)> {
+    Ok((edited_text()?.to_text(), made_text(|_| Some("total"))?.to_text()))
+}
+
 /// Compares both pairs of texts.
 pub(crate) fn measure_comparisons() -> anyhow::Result<ComparisonFigures> {
     let left = made_text(|_| Some("total"))?;
-    let edited = made_text(|line| match (line % (LINE_COUNT / DIFFERENCE_COUNT), line / (LINE_COUNT / DIFFERENCE_COUNT) % 4) {
-        (50, 0) => None,
-        (50..53, 1) | (50, _) => Some("changedSum"),
-        _ => Some("total"),
-    })?;
+    let edited = edited_text()?;
     let other = made_text(|_| Some("changedSum"))?;
     let all_differences = slowest(&left, &edited, DIFFERENCE_COUNT)?;
     let nothing_equal = slowest(&left, &other, 1)?;
     Ok(ComparisonFigures { all_differences, nothing_equal })
+}
+
+/// Returns the text that differs from the plain one in [`DIFFERENCE_COUNT`] places: in every fourth a line is missing, and in the others words are changed.
+fn edited_text() -> anyhow::Result<TextSnapshot> {
+    made_text(|line| match (line % (LINE_COUNT / DIFFERENCE_COUNT), line / (LINE_COUNT / DIFFERENCE_COUNT) % 4) {
+        (50, 0) => None,
+        (50..53, 1) | (50, _) => Some("changedSum"),
+        _ => Some("total"),
+    })
 }
 
 /// Returns the longest time that comparing `left` with `right` took. It has to find `difference_count` differences.

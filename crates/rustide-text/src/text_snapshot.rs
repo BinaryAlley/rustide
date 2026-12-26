@@ -13,12 +13,20 @@ use crate::{ByteOffset, LineIndex, TextError, TextPosition, TextVersion};
 ///
 /// Cloning a snapshot is cheap: clones share the same rope, so a snapshot can be handed to a background task while the
 /// buffer moves on.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct TextSnapshot {
     /// The text.
     rope: Rope,
     /// The version this snapshot was taken at.
     version: TextVersion,
+}
+
+impl PartialEq for TextSnapshot {
+    /// Two clones of one snapshot are found equal without a look at their texts, however long these are, so that whoever keeps something for a text can ask
+    /// for each frame whether it is still the same one.
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version && (self.rope.is_instance(&other.rope) || self.rope == other.rope)
+    }
 }
 
 impl TextSnapshot {

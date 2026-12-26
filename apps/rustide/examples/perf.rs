@@ -1,13 +1,15 @@
 //! The measurement harness behind `cargo xtask perf`: it measures the editor typing and scrolling budgets (AGENTS.md rule 46), typing while the Task List
 //! follows the document (TASKLIST-024), typing above many breakpoints (BREAKPOINT-070), huge answers in the Immediate window (IMMEDIATE-005), the Git
-//! state budgets (GITBASE-021), those of the Memory Profiler (MEMPROF-131) and finding the differences between two texts (COMPARE-110) in a headless
-//! Rustide, and prints what it measured as JSON.
+//! state budgets (GITBASE-021), those of the Memory Profiler (MEMPROF-131) and finding and showing the differences between two texts (COMPARE-110) in a
+//! headless Rustide, and prints what it measured as JSON.
 //!
 //! Every mode runs the real views and services of Rustide in the test application context (a deterministic, headless platform), in a release build. What is
 //! timed in each mode is described in `perf/README.md`.
 
 #[path = "perf/comparison.rs"]
 mod comparison;
+#[path = "perf/comparison_view.rs"]
+mod comparison_view;
 #[path = "perf/immediate_window.rs"]
 mod immediate_window;
 #[path = "perf/memory_profiler.rs"]
@@ -55,6 +57,7 @@ use tempfile::TempDir;
 
 use crate::{
     comparison::measure_comparisons,
+    comparison_view::measure_comparison_view,
     immediate_window::measure_huge_answers,
     memory_profiler::{HeapShape, measure_snapshot},
 };
@@ -113,7 +116,7 @@ const DEBUGGER_PATIENCE: Duration = Duration::from_secs(600);
 fn main() -> anyhow::Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let mode = arguments.first().ok_or_else(|| {
-        anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler or comparison")
+        anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler, comparison or comparison-view")
     })?;
     let options = Options::parse(arguments.get(1..).unwrap_or_default())?;
     let output = match mode.as_str() {
@@ -126,9 +129,10 @@ fn main() -> anyhow::Result<()> {
         "git-state" => measure_git_state(&options)?,
         "memory-profiler" => measure_memory_profiler()?,
         "comparison" => measure_comparison()?,
+        "comparison-view" => measure_shown_comparison()?,
         unknown => {
             bail!(
-                "unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler or comparison"
+                "unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler, comparison or comparison-view"
             )
         }
     };
@@ -430,6 +434,17 @@ fn measure_comparison() -> anyhow::Result<MeasurementOutput> {
     let mut output = MeasurementOutput::default();
     output.set("comparison.all_differences_100k_ms", figures.all_differences);
     output.set("comparison.nothing_equal_100k_ms", figures.nothing_equal);
+    Ok(output)
+}
+
+/// Measures opening, editing and scrolling the comparison of two texts of 100,000 lines (COMPARE-110).
+fn measure_shown_comparison() -> anyhow::Result<MeasurementOutput> {
+    let figures = measure_comparison_view()?;
+    let mut output = MeasurementOutput::default();
+    output.set("comparison_view.open_100k_ms", figures.open);
+    output.set("comparison_view.new_differences_100k_ms", figures.new_differences);
+    output.set("comparison_view.typing_p99_ms", figures.typing_p99);
+    output.set("comparison_view.dropped_frames", count_to_f64(figures.dropped_frames));
     Ok(output)
 }
 
