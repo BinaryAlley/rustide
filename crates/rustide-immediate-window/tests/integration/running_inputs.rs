@@ -174,3 +174,22 @@ fn state_when_the_sheet_has_lines_should_give_the_part_that_was_asked_for() {
     let labels: Vec<String> = rows.map(|row| text_in(row, "label")).filter(|label| !label.is_empty()).collect();
     assert_eq!(labels, ["Cut", "Copy", "Paste", "Clear All"]);
 }
+
+/// Covers IMMEDIATE-005 with AGENTS.md rule 30: a debugger that gives a hundred members and does not say how many there are leaves open whether there are more. A
+/// line below them says so.
+#[test]
+fn run_last_line_when_the_number_of_members_is_not_known_should_say_that_there_can_be_more() {
+    // Arrange
+    let (shell, _program) = ImmediateShell::paused().expect("the program pauses");
+    shell.fake_adapter.set_values("many", &["Count = 250"]);
+    shell.fake_adapter.set_value_members("many", 9);
+    let first_hundred: Vec<Value> = (0..100).map(|index| member(&format!("[{index}]"), "0")).collect();
+    shell.fake_adapter.answer_set_with(9, json!({"variables": first_hundred}));
+
+    // Act
+    let written = shell.enter("many");
+
+    // Assert
+    assert_eq!(written.get(101), Some(&line("    [99]: 0", "answer")));
+    assert_eq!(written.get(102).map(|(_, kind)| kind.as_str()), Some("message"), "nothing says that there can be more: {:?}", written.last());
+}

@@ -393,3 +393,59 @@ fn typing_when_the_text_is_hostile_should_leave_the_line() {
     assert_eq!((shell.last_line().as_str(), reason.as_str()), ("half", refused.as_str()));
     assert!(!refused.is_empty(), "no reason");
 }
+
+/// Covers IMMEDIATE-008: a selection that reaches from the last line up into an earlier input begins above the last line too, whichever end the caret is at.
+/// Typing replaces the part of it that is in the last line, and what stands behind that part stays.
+#[test]
+fn typing_when_the_selection_was_made_upwards_should_replace_its_part_in_the_last_line() {
+    // Arrange
+    let (shell, _program, mut window) = opened().expect("the program pauses");
+    shell.enter("depth");
+    let before = shell.lines();
+    shell.run("immediate.set-last-line", &[("text", "beta")]);
+    let input = start_of(&mut window, 0);
+
+    // Act
+    window.simulate_keystrokes("home right");
+    window.simulate_click(input, Modifiers::shift());
+    window.simulate_input("g");
+
+    // Assert
+    assert_eq!((shell.last_line().as_str(), shell.lines()), ("geta", before));
+}
+
+/// Covers IMMEDIATE-009 and IMMEDIATE-028: Clear All, by a person or by an agent, leaves the last line with the caret where it is, so that typing goes on there.
+#[test]
+fn clear_when_the_caret_is_inside_the_last_line_should_leave_it_there() {
+    // Arrange
+    let (shell, _program, mut window) = opened().expect("the program pauses");
+    shell.enter("depth");
+    window.simulate_input("beta");
+    window.simulate_keystrokes("left left");
+
+    // Act
+    shell.run("immediate.clear", &[]);
+    window.simulate_input("x");
+
+    // Assert
+    assert_eq!((shell.last_line().as_str(), shell.lines()), ("bexta", Vec::new()));
+}
+
+/// Covers IMMEDIATE-039: the caret is on an input that has run, and several lines are pasted. They are run, and the input that has run already is not run again.
+#[test]
+fn paste_when_the_caret_is_on_an_earlier_input_should_not_run_that_again() {
+    // Arrange
+    let (shell, program, mut window) = opened().expect("the program pauses");
+    shell.enter("depth");
+    let input = start_of(&mut window, 0);
+    window.simulate_click(input, Modifiers::none());
+    window.simulate_keystrokes("end");
+    shell.set_clipboard("\nname\nname\n");
+
+    // Act
+    window.simulate_keystrokes("ctrl-v");
+    let is_over = shell.wait_for_the_answer();
+
+    // Assert
+    assert_eq!((is_over, evaluated(&program)), (true, ["depth", "name", "name"].map(str::to_owned).to_vec()));
+}

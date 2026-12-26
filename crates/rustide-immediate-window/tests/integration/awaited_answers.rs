@@ -2,6 +2,9 @@
 //! (IMMEDIATE-012).
 
 use rustide_commands::CommandOutcome;
+use rustide_debug_adapter::AdapterRequest;
+use rustide_user_interface::DebugService;
+use rustide_workspace::PausedFrames;
 use serde_json::json;
 
 use crate::immediate_shell::{ImmediateShell, evaluated, line};
@@ -106,4 +109,37 @@ fn paste_when_the_text_has_several_lines_should_run_them_one_after_the_other() {
     assert_eq!((is_asked, meanwhile, is_over), (true, (vec![line("Slow()", "input")], Some(json!(true))), true));
     assert_eq!(shell.lines(), [line("Slow()", "input"), line("1", "answer"), line("name", "input"), line("\"Tamsel\"", "answer")]);
     assert_eq!((evaluated(&program), shell.last_line()), (vec!["Slow()".to_owned(), "name".to_owned()], String::new()));
+}
+
+/// Covers IMMEDIATE-038: a person pastes two lines and chooses another call while the first is evaluated. The second one runs in the call that the first ran in,
+/// where its names mean what they meant when the text was pasted.
+#[test]
+fn paste_when_another_call_is_chosen_between_two_lines_should_run_both_in_the_same_call() {
+    // Arrange
+    let (shell, program) = ImmediateShell::paused().expect("the program pauses");
+    let frame = |id: u32, name: &str, line: u32| json!({"id": id, "name": name, "line": line, "column": 1, "source": {"name": "Program.cs", "path": "Program.cs"}});
+    shell.fake_adapter.set_frames(vec![frame(1, "Grow", 5), frame(2, "Main", 9)]);
+    program.report("continued", json!({"threadId": 1, "allThreadsContinued": true}));
+    program.pause("breakpoint");
+    let has_two_calls = shell.wait_until(|waiting| {
+        waiting.context.update(|app| matches!(DebugService::global(app).read(app).paused_frames(), Some((_, PausedFrames::Listed { frames, .. })) if frames.len() == 2))
+    });
+    shell.fake_adapter.hold_next_value("Slow()", "1");
+    shell.set_clipboard("Slow()\ndepth");
+    shell.run("immediate.paste", &[]);
+    let is_asked = shell.wait_until(|_| evaluated(&program) == ["Slow()"]);
+
+    // Act
+    let chosen = shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.choose_frame(1, context)));
+    program.answer_late();
+    let is_over = shell.wait_for_the_answer();
+
+    // Assert
+    assert_eq!((has_two_calls, is_asked, chosen.is_ok(), is_over), (true, true, true, true));
+    let calls: Vec<(String, i64)> = program
+        .requests()
+        .into_iter()
+        .filter_map(|request| if let AdapterRequest::Evaluate { expression, frame_id, .. } = request { Some((expression, frame_id.get())) } else { None })
+        .collect();
+    assert_eq!(calls, [("Slow()".to_owned(), 1), ("depth".to_owned(), 1)]);
 }
