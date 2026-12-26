@@ -320,7 +320,8 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   - **What follows.** From then on, whatever an agent starts evaluates and loads nothing without Open Solutions. A
     command that would is refused before it changes anything, with the text of MCPOPTIONS-043. This holds for building,
     running tests and starting too, which need Open Solutions beside Run Programs then. Adding an item with such a
-    name needs Open Solutions from the start, since it writes and evaluates in one step.
+    name needs Open Solutions from the start, since it writes and evaluates in one step. Changing the references of a
+    project is not refused: it writes the project file, and only what would be evaluated because of it waits (REFS-053).
   - **When it ends.** When a person lets the solution be evaluated as a whole: by opening it, loading it again, choosing
     another configuration or platform, or building it. An agent's doing so with Open Solutions does not end it, and
     neither does what evaluates only some projects, such as a person adding an item, or closing a document.

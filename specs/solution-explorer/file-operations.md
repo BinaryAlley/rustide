@@ -615,7 +615,7 @@ operations must look and work the same.
   | | `delete-unsaved`, the same button when the list has unsaved edits | Delete Files and Discard Unsaved Work |
   | `solution-explorer.replace-files` | `replace`, `replace-unsaved` | the same two |
   | | `keep-existing` | harmless |
-  | `solution-explorer.save-project-file` | `save` | harmless |
+  | `solution-explorer.save-project-file` | `save` | harmless; Delete Files when a reference is taken away after it (REFS-055) |
   | `solution-explorer.remove` | `remove` | Delete Files |
 
 ## Icons

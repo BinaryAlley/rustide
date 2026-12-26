@@ -72,7 +72,7 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   describe them, of the kind `change-project-references`: one at a time, listed in the state
   `solution-explorer.file-operations`. The dialog stays open until the file is written; when that fails, it says why and
   keeps the checks. FILEOP-094 and FILEOP-095 hold: a project file with unsaved edits is asked about first, by the
-  question `solution-explorer.save-project-file`, whose answer `save` is harmless.
+  question `solution-explorer.save-project-file`, whose answer `save` is harmless, except as REFS-055 has it.
 - **REFS-014** (stage 1) — **The table** (decision) has its columns resized and arranged like every other table. "Name"
   stays the first. Up, Down, Home, End and the page keys move the selection; Ctrl+E goes to the search box; Enter is OK.
 - **REFS-015** (stage 1) — **What the dialog knows when** (decision). It opens at once with what the solution has in
@@ -170,6 +170,45 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   "a project outside the folders AI agents may use" in place of its name. While the text that an agent searches for is not
   empty, its state leaves such rows out altogether, so that a search cannot find out their names. A message of the dialog
   that may name such a project reads "The references could not be changed." for an agent.
+- **REFS-053** (stage 1) — **What an agent changes is not evaluated for it** (decision, 2026-12-26). A project file whose
+  references an agent has changed counts as written by an agent (MCPOPTIONS-061) from the moment the writing begins,
+  whichever way it was done: with projects, with OK in a dialog that anybody opened, or with Remove. The change itself
+  needs no Open Solutions, because it is what the agent could type into the file and save. The tree has it at once. The
+  project, those that reference it and the solution are read again only when a person goes on, or at once when the agent
+  has Open Solutions. Until then it waits, and the status bar says so, as MCPOPTIONS-065 has it; the command and its
+  operation have succeeded all the same. This also holds when an agent has written something else before that the build
+  reads. **One rule holds for this and for adding an item:** what an agent writes is its own to write, and what would be
+  evaluated because of it takes Open Solutions. Adding an item asks for it beforehand and refuses, because it promises
+  the item as the evaluated project has it. A reference is told by the text of the file alone, so here only the
+  evaluation is left for later. A person's change of references loads the solution again, and so ends the waiting as
+  every loading by a person does.
+- **REFS-054** (stage 1) — **Names, spellings and links for an agent** (decision, 2026-12-26). For an agent only the
+  projects in its folders count: a name that one of them has means that one, also when a project outside has it too, and
+  a name or a path that only a project outside has is answered with the same sentence as one that no project has. A path
+  leads to the same project whatever its `..` are and, where the system makes no difference, its letter case; it counts
+  where it leads, so one that begins in the agent's folders and ends outside is outside. Where a link leads out, the
+  operation fails with the sentence of MCPOPTIONS-059, both for the project file and for an added project, and nothing is
+  written (FILEOP-212).
+- **REFS-055** (stage 1) — **Taking a reference away needs Delete Files in every way** (decision, 2026-12-26): Remove in
+  the tree, Edit > Delete while it means that, OK in the dialog, whoever unchecked the project, and an agent's answer
+  `save` to the question of FILEOP-094 when a reference is taken away after it, also when a person caused the question.
+  An answer that is refused leaves the question open. The permission is looked at once more right before the file is
+  written (MCPOPTIONS-041). If it was switched off by then, or MCP was, nothing is written, and the operation has failed
+  with the text of MCPOPTIONS-043.
+- **REFS-056** (stage 1) — **What a person does and an agent reads** (decision, 2026-12-26). Nothing that a person does
+  with references tells an agent the name or the path of a project outside its folders, and no permission opens it:
+  - while the dialog lists such a project, a text that a person has typed in its search box is withheld: `searchText` is
+    null, and `withheld` says why. What the agent has typed itself it reads as it is;
+  - when such a project is selected, the selected row is null. That it is checked can be read;
+  - a dialog that a person opened for such a project tells an agent neither its name nor its path, and its OK is refused;
+  - in the status bar and in `solution-explorer.file-operations`, a reason that may name such a project reads "The
+    references could not be changed.", as in the dialog, and a target that is one reads "a project outside the folders AI
+    agents may use". A person reads all of it in full.
+- **REFS-057** (stage 1) — **Whose operation it is, and when the solution goes** (decision, 2026-12-26). An agent's OK in
+  a person's dialog is the agent's: its folders and permissions count, and so does REFS-053. When the solution is closed
+  or another one is opened while an operation goes on, whoever does it, the operation stops: a project file that is not
+  yet written is left as it is, and one that is written stays written. The solution that is open afterwards takes nothing
+  of it in, and nothing is read again because of it.
 
 ## Measurements
 
