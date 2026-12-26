@@ -33,14 +33,14 @@ const REMOVE: &str = "command_solution-explorer_remove";
 const REFUSAL: &str = "This did not run. It needs the permission Open Solutions, which is off for AI agents. Only the user can turn it on, in Tools > Options > MCP > Dangerous Actions.";
 
 /// What the status bar says while Rustide waits for a person (MCPOPTIONS-065).
-const WAITING: &str =
+pub(crate) const WAITING: &str =
     "Rustide has not read the projects again, because an AI agent changed files that they are built from. Build the solution or open it again to go on.";
 
 /// The project whose references change.
 const LIBRARY: &str = "Sample.Library";
 
 /// The project that it references, which a person adds to, whose evaluation shows that none was asked for before.
-const STANDARD: &str = "Sample.Standard";
+pub(crate) const STANDARD: &str = "Sample.Standard";
 
 /// The key of the reference below the project.
 const REFERENCE: &str = "/|dependencies/Projects/Sample.Standard";
@@ -110,7 +110,7 @@ const REFERENCING: &str = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n 
 
 /// Returns what `host` was asked to read, in this order, until it was asked for all of `wanted`: the names of the projects of an evaluation, or `solution` for
 /// a load. `None` when that does not come.
-fn read_until(host: &FakeLanguageHost, wanted: &[&str]) -> Option<Vec<String>> {
+pub(crate) fn read_until(host: &FakeLanguageHost, wanted: &[&str]) -> Option<Vec<String>> {
     let mut process = host.next_start()?;
     process.send_ready().ok()?;
     let mut read = Vec::new();
@@ -137,7 +137,7 @@ fn run_as_an_agent(session: &FilesSession, names_on: &[&'static str], id: &'stat
 }
 
 /// Has the agent of `session` add the file `name` to [`LIBRARY`], and returns whether it was refused because it lacks Open Solutions.
-fn is_refused_to_add(session: &FilesSession, files: &SampleSolutionFolder, name: &str) -> bool {
+pub(crate) fn is_refused_to_add(session: &FilesSession, files: &SampleSolutionFolder, name: &str) -> bool {
     let (text, is_error) = session.call(ADD_NEW_ITEM, &json!({ "node": node(files, LIBRARY, ""), "name": name }));
     is_error && text.contains(REFUSAL)
 }
