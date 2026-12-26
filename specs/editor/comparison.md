@@ -201,7 +201,16 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-041** (CMP-4) — **On to the next file** (decision). In a comparison that belongs to a list of files
   (COMPARE-073), F8 at the last difference says "Press F8 again for the next file.", and the second press opens that
   one. Shift+F8 does the same backwards and arrives at the last difference. After the last file it says that there are
-  no more.
+  no more. In detail (decisions):
+  - Backwards it says "Press Shift+F8 again for the previous file.". After the last file, and before the first one, it
+    says "There are no more differences.", as in any comparison.
+  - The files are those that the tree shows, in its order. Those in collapsed folders are left out; from a file in one,
+    it goes on from the folder.
+  - A press is the second one only when it goes the same way and the caret has not moved since the first.
+  - A file without differences to go to, because its texts are equal or a version has no text, says at the first press
+    how to go on. So F8 and Shift+F8 are disabled only when there is neither a difference nor another file that way.
+  - The keyboard goes along when it was in the text, and stays where it is otherwise.
+  - For an agent, files that are closed to it are passed over without a word (COMPARE-105).
 - **COMPARE-042** (CMP-2) — **Scrolling together.** While "Auto-Synchronize Views" is on, which it is at first
   (observed), both sides show the same rows, whichever is scrolled and however; sideways too (decision). Filler rows
   make both sides equally high.
