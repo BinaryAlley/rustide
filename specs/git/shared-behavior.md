@@ -500,7 +500,9 @@ All of this is a decision of 2026-12-18.
     form for which Git would run a program.
   - **What waits.** Every read that nobody has asked for just then: after a change on the disk, a save, or the window
     becoming active, the first one after opening the solution, and the last commit's text for the marks in the editor
-    margin (GITLINK-030), which stay away for a file that was not read yet. What was read last stays.
+    margin (GITLINK-030), which stay away for a file that was not read yet. What was read last stays. When another
+    repository is shown by the time an operation has ended, reading its own once more for the files that it changed
+    (DIAG-016) waits as well.
   - **What is said.** The message bar and the status bar say "Rustide has not read the Git repository again, because an
     AI agent changed files and Git would run a program that lies among them. Refresh to go on." In `git.repository`
     the field `waitsForPerson` is true, which marks the state as old; `isReading` is true while Rustide looks up whether
@@ -510,6 +512,10 @@ All of this is a decision of 2026-12-18.
     written up to then no longer counts. What an agent writes afterwards counts again. Typing, saving, opening a window
     or a file, and showing the Git windows are not going on, nor is opening or building the solution, which says nothing
     about Git. Going on here does not end the notes of MCPOPTIONS-067 for the build either.
+  - **What a person can do meanwhile.** While Rustide waits, a person's Git commands stay enabled, although what was read
+    is old or nothing was read yet: they are the way to go on. When what is known offers a command nothing to do, it
+    reads the repository in place of its work, and the status bar says "Rustide reads the Git repository again first,
+    because what it knew was old. Try this again after that."
   - **Agents.** `git.refresh` of an agent needs Run Programs while this holds, and is refused with the text of
     MCPOPTIONS-043; when it is not known yet, it waits as Rustide's own reading does. While Run Programs is on for
     agents, nothing waits, and nothing is ended by that: when it is switched off again, what was written still counts.

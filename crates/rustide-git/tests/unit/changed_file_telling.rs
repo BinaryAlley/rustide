@@ -3,12 +3,13 @@
 use std::{fs, path::PathBuf, slice, sync::Arc};
 
 use gpui::TestAppContext;
-use rustide_workspace::fixtures::FakeLanguageHost;
+use rustide_workspace::{AgentChange, EvaluationGate, fixtures::FakeLanguageHost};
 
 use crate::{
     RepositoryReader, RepositoryReading, RepositorySnapshot,
     changed_file_telling::{ChangedFileTelling, ToldFiles},
     fixtures::{RepositorySnapshotFixture, TestRepository},
+    reading_guard::ReadingGuard,
     repository_state::RepositoryState,
     untold_operations::UntoldOperations,
     work_tree_before::WorkTreeBefore,
@@ -84,4 +85,33 @@ fn finish_when_the_repository_cannot_be_read_should_leave_the_operation() {
 
     // Assert
     assert_eq!((told.numbers.len(), told.paths.len()), (0, 0));
+}
+
+/// Covers GITBASE-103 and DIAG-016: Git would run a program for reading the other repository that an agent could have changed, so the files of the operation
+/// there wait until a person has gone on in it.
+#[test]
+fn finish_when_the_other_repository_may_not_be_read_should_leave_the_operation_until_a_person_goes_on() {
+    // Arrange
+    let (repository, operations) = ended_operation(&[]);
+    repository.git(["config", "filter.words.clean", "sh tools/program.sh"]).expect("git works");
+    let gate = EvaluationGate::default();
+    let guard = ReadingGuard::new(gate.clone(), Arc::new(repository.program()));
+    gate.begin_writing(AgentChange::of_files([repository.path("a.txt")])).end();
+    let other = RepositorySnapshotFixture::default().create();
+    let context = TestAppContext::single();
+    context.executor().allow_parking();
+    let tell_guarded = || {
+        let reader: Arc<dyn RepositoryReader> = Arc::new(repository.program());
+        let telling = ChangedFileTelling::start(FakeLanguageHost::default().client(), &reader, operations.ended(), &context.executor());
+        context.foreground_executor().block_test(telling.guarded_by(Arc::clone(&guard)).finish(Some(&other)))
+    };
+
+    // Act
+    let waiting = tell_guarded();
+    guard.go_on([repository.folder()]);
+    let gone_on = tell_guarded();
+
+    // Assert
+    assert_eq!((waiting.numbers.len(), waiting.paths.len()), (0, 0));
+    assert_eq!((gone_on.numbers, gone_on.paths.to_vec()), (vec![1], vec![repository.path("a.cs")]));
 }

@@ -1998,7 +1998,7 @@ impl GitService {
             return None;
         }
         let client = LanguageHost::client(context)?;
-        Some(ChangedFileTelling::start(client, &self.reader, ended, context.background_executor()))
+        Some(ChangedFileTelling::start(client, &self.reader, ended, context.background_executor()).guarded_by(Arc::clone(&self.guard)))
     }
 
     /// Takes over the result of the read that was started at `started`, when the last rename report had the epoch `read_rename_epoch`: `state`, or nothing
