@@ -174,8 +174,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-037** (CMP-2) — **Rows of different height** (published for hints). When one side has something above a line,
   such as a reference hint, the other side leaves the same room there, so lines stay level. Text is not wrapped in a
   comparison while two texts are side by side (decision).
-- **COMPARE-038** (CMP-2) — **Folding.** A comparison has no outlining marks, and nothing in it is collapsed (observed).
-  What is collapsed in the document's own tab stays so there. Sticky headers are not shown (decision).
+- **COMPARE-038** (CMP-2) — **Folding.** A comparison has no outlining marks, and nothing in it is collapsed (observed),
+  but for the equal lines that Summary hides (COMPARE-055). What is collapsed in the document's own tab stays so there. Sticky headers are not shown (decision).
 - **COMPARE-039** (CMP-2) — **Marks on the scroll bar** (observed; published for the left side). Each difference has a
   mark over the whole width of the vertical scroll bar, at the place of its lines: green at the right side, red at the
   left. It has a border at half strength and a fill at about a third, and is at least 3 px high. The caret's mark is
@@ -255,6 +255,18 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   stay; what is hidden between is one row that says, for example, "42 equal lines" and shows them when clicked or with
   Enter (decision). It works in all four modes. F8 and Find work as ever: Find opens what hides a hit (decision).
   Summary belongs to the tab and is off when a comparison opens (decision).
+  Further decisions:
+  - Two equal lines or more are hidden as one row; a single one stays, as its row would take the same room. At the start
+    and the end of the texts nothing differs beyond, so no equal lines stay there. Equal texts are one row.
+  - The hidden lines are the same ones for both texts, and so are those that were opened. The row that stands for them
+    has no line number and no sign, and is no difference for the marks of the scroll bar.
+  - The caret can stand in that row. Enter there shows the lines and changes nothing. Typing there shows them and types
+    at the caret.
+  - F8, Go To, an undone step and whatever else puts the caret in a hidden line shows the lines around it. Moving the
+    caret by a row does not. What shows a line without the caret in it, such as a breakpoint, leaves it hidden.
+  - What was opened stays open while texts are edited and compared again, until Summary is switched off or the left text
+    becomes another version. A line that holds the caret and is seen is not hidden by a new comparison.
+  - Outlining stays off, as in every comparison (COMPARE-038); Summary is the one thing that hides lines there.
 - **COMPARE-056** (CMP-3) — The caret's place, the selection and unsaved edits survive every change of mode and option
   (decision).
 

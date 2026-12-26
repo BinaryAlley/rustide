@@ -21,6 +21,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`ComparedRow`), with their differences and the changed words in them (`TextComparison`).
 - **Difference**: neighboring lines that differ between two texts, with an equal line or an end of the texts on both
   sides of them (`TextDifference`).
+- **Summary** of a comparison: it shows only what differs with some equal lines around it (`ComparisonSummary`). The
+  equal lines that it hides between are **folded** to one row (`FoldedLines`), until they are opened.
 - **Hidden line** of a comparison: one that is equal only because white space at the ends of lines is ignored
   (`WhiteSpaceAtEnds`).
 
