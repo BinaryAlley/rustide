@@ -403,3 +403,26 @@ fn answer_request_when_an_agent_tries_to_change_a_setting_of_the_containers_wind
         assert_eq!(shell.protected(), before, "{setting}");
     }
 }
+
+/// Covers RESTORE-032 and OPTIONS-081: both settings about restoring packages say that they are the user's alone, and an agent that tries to change one in
+/// either way changes none, to neither value.
+#[test]
+fn answer_request_when_an_agent_tries_to_change_a_setting_about_packages_should_change_none() {
+    // Arrange
+    let shell = AgentShell::new().expect("the workbench opens");
+    let before = shell.protected();
+
+    for setting in ["packages.download-missing", "packages.restore-before-build"] {
+        let listed = before.1.as_array().into_iter().flatten().find(|listed| listed.get("name") == Some(&json!(setting))).cloned().unwrap_or_default();
+        assert_eq!(listed.get("isForUserOnly"), Some(&json!(true)), "{setting}: {listed}");
+        for (command, value) in [("options.change-setting", "false"), ("options.set-value", "false"), ("options.set-value", "true")] {
+            // Act
+            let outcome = shell.run_as_an_agent(command, arguments(&[("setting", setting), ("name", setting), ("value", value)]));
+
+            // Assert
+            shell.settle();
+            assert!(!matches!(outcome, RunOutcome::Completed { .. }), "{command}, {setting}: {outcome:?}");
+            assert_eq!(shell.protected(), before, "{command}, {setting}");
+        }
+    }
+}

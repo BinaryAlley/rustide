@@ -283,3 +283,24 @@ fn serve_mcp_when_an_agent_deletes_the_selected_reference_should_need_delete_fil
     assert!(is_there_after_the_refusal, "nothing is written after a refusal");
     assert!(!removed.1 && Way::Remove.is_done(&files), "with the permission it goes: {removed:?}");
 }
+
+/// Covers RESTORE-051 and RESTORE-048: a reference that an agent adds is a project file that an agent has written. Nothing is restored after it, and with Run
+/// Programs alone the agent cannot have it restored either.
+#[test]
+fn serve_mcp_when_an_agent_added_a_reference_should_need_open_solutions_to_restore() {
+    // Arrange
+    let files = Way::Command.files().expect("the files can be written");
+    let host = FakeLanguageHost::default();
+    let session = FilesSession::with_host(&files, &host).expect("the session can be set up");
+    session.context.update(|app| switch_agent_permissions_on(app, &[RUN_PROGRAMS.name]));
+
+    // Act
+    let added = Way::Command.change(&session, &files);
+    let (refusal, is_refused) = session.call("command_packages_restore", &json!({}));
+
+    // Assert
+    assert!(!added.1 && Way::Command.is_done(&files), "{added:?}");
+    assert!(is_refused && refusal.contains(REFUSAL), "{refusal}");
+    let (state, _) = session.call("state_packages_restore", &json!({}));
+    assert!(state.contains("\"isRunning\":false") && state.contains("\"startedBy\":null"), "something was restored: {state}");
+}
