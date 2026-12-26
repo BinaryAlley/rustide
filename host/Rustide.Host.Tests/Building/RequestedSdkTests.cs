@@ -56,6 +56,11 @@ public sealed class RequestedSdkTests : IDisposable
     [InlineData("""{ "paths": [ "own" ], "sdk": 1 }""", false)]
     [InlineData("[]", false)]
     [InlineData("not JSON", false)]
+    [InlineData("", false)]
+    [InlineData("""{ "sdk": { "version": "11.0.101" } } x""", true)]
+    [InlineData("{ \"a\": 1 // \r /* \n , \"sdk\": { \"paths\": [ \"own\" ] } // \r */ \n }", true)]
+    [InlineData("// \u2028 \n { \"sdk\": { \"paths\": [ \"own\" ] } }", true)]
+    [InlineData("{ // why\r\n \"sdk\": { \"version\": \"11.0.101\" }\r\n}\r\n", false)]
     public void FindFileThatNamesPlaces_WhenAFileAboveCounts_ShouldReturnItOnlyWhenItNamesPlaces(string content, bool isNamed)
     {
         // Arrange

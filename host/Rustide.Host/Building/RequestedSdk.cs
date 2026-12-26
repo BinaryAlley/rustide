@@ -104,7 +104,7 @@ internal static class RequestedSdk
 
     /// <summary>
     /// Returns the absolute path of the <c>global.json</c> that counts for <paramref name="folder"/> when it names a place where SDKs are to be looked for, other
-    /// than that of the installed .NET (NEWPROJ-114), and else <see langword="null"/>.
+    /// than that of the installed .NET, or when it cannot be read as a whole, so that nobody can say what it names (NEWPROJ-114), and else <see langword="null"/>.
     /// </summary>
     /// <param name="folder">The folder the SDK is looked for in. It need not exist.</param>
     public static string? FindFileThatNamesPlaces(string folder)
@@ -113,16 +113,26 @@ internal static class RequestedSdk
         {
             return null;
         }
+        string content;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(file), DocumentOptions);
+            content = File.ReadAllText(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return file;
+        }
+        try
+        {
+            // For the .NET runtime a comment ends only with a line feed. The reader here lets it end with a carriage return too, behind which a file could hide its places.
+            using JsonDocument document = JsonDocument.Parse(content.Replace('\r', ' '), DocumentOptions);
             // The .NET runtime takes the first of two properties with the same name and a lookup here the last, so all of them count.
             return Values(document.RootElement, "sdk").SelectMany(sdk => Values(sdk, "paths")).Any(NamesPlace) ? file : null;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            // The .NET runtime leaves out a file that it cannot read. Should it read this one all the same, it looks only in places that the current folder's file names.
-            return null;
+            // The .NET runtime reads some files that are no JSON for the reader here, but nothing in a file without an object.
+            return content.Contains('{', StringComparison.Ordinal) ? file : null;
         }
     }
 

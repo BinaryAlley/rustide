@@ -35,11 +35,12 @@ pub(crate) fn no_sdk(requested_version: Option<&str>, global_json_path: Option<S
     }
 }
 
-/// Returns the sentence that the `global.json` at `global_json_path` names places of SDKs, none of which is run (NEWPROJ-114).
+/// Returns the sentence that the `global.json` at `global_json_path` can bring an SDK along, which is not run (NEWPROJ-114, NEWPROJ-115): it names places
+/// of SDKs, cannot be read as a whole, or lies above the language host.
 pub(crate) fn sdk_brought_along(global_json_path: String) -> TextByReader {
     let text = |file: &str| {
         format!(
-            "{file} names places where .NET SDKs are to be looked for. Rustide creates projects only with an installed SDK, so that no program from such a place runs."
+            "{file} can name places where .NET SDKs are to be looked for. Rustide creates projects only with an installed SDK, so that no program from such a place runs."
         )
     };
     TextByReader::new(text(&global_json_path)).or_without(vec![global_json_path.into()], text("A global.json"))
