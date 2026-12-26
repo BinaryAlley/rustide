@@ -68,6 +68,15 @@ impl HostLaunchOptions {
         Self { mode: Some(TEST_MODE), ..self }
     }
 
+    /// Returns the options that start the same program to list the kinds of projects or to create one, in a process of its own (NEWPROJ-080). Such a host takes
+    /// one [`rustide_host_protocol::ListProjectKindsRequest`] or one [`rustide_host_protocol::CreateProjectRequest`] and nothing else.
+    ///
+    /// The mode is not set yet, so the program that starts is the one with the language services.
+    #[must_use]
+    pub const fn for_projects(self) -> Self {
+        self
+    }
+
     /// Returns the `dotnet` program that runs the host.
     pub fn dotnet_path(&self) -> &Path {
         &self.dotnet_path

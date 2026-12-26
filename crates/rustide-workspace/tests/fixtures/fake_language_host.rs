@@ -9,7 +9,7 @@ use std::{
     pin::pin,
     sync::{
         Arc,
-        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     },
     task::{Context, Poll, Wake, Waker},
     thread::{self, Thread, ThreadId},
@@ -189,6 +189,24 @@ impl FakeHostProcess {
             let message = self.receive()?;
             if is_wanted(&message) {
                 return Some(message);
+            }
+        }
+    }
+
+    /// Returns the client's next message if it has arrived, without waiting, and `None` otherwise.
+    pub fn try_receive(&mut self) -> Option<MessageToHost> {
+        let message = self.messages.try_recv().ok()?;
+        self.received.push(message.clone());
+        Some(message)
+    }
+
+    /// Returns whether the client has closed the connection by now, without waiting. What it had sent before that is among [`Self::received`].
+    pub fn is_closed(&mut self) -> bool {
+        loop {
+            match self.messages.try_recv() {
+                Ok(message) => self.received.push(message),
+                Err(TryRecvError::Disconnected) => return true,
+                Err(TryRecvError::Empty) => return false,
             }
         }
     }

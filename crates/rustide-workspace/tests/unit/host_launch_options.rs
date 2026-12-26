@@ -69,3 +69,18 @@ fn command_when_the_options_are_for_tests_should_add_the_mode() {
     assert_eq!(for_tests.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "test"]);
     assert_eq!(for_tests_after_builds.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "test"]);
 }
+
+/// Covers NEWPROJ-080: the kinds of projects are listed and a project is created in a process of its own, started by the same program in a fourth mode.
+#[test]
+fn command_when_the_options_are_for_projects_should_add_the_mode() {
+    // Arrange
+    let options = HostLaunchOptions::new(PathBuf::from("custom-dotnet"), PathBuf::from("host/Rustide.Host.dll"));
+
+    // Act
+    let (for_projects, for_projects_after_tests) = (options.clone().for_projects().command(), options.for_tests().for_projects().command());
+
+    // Assert
+    assert_eq!(for_projects.get_program(), "custom-dotnet");
+    assert_eq!(for_projects.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "projects"]);
+    assert_eq!(for_projects_after_tests.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "projects"]);
+}

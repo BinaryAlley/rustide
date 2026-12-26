@@ -250,6 +250,49 @@ fn decode_message_from_host_when_a_message_about_projects_leaves_out_what_there_
     assert!(read.is_empty(), "read although something is missing: {read:?}");
 }
 
+/// Returns the answer that lists an option that depends on `name_count` others, with one combination if `has_combination` says so, and with none otherwise.
+fn listed_dependent_option(name_count: usize, has_combination: bool) -> MessageFromHost {
+    let combination = vec!["true".to_owned(); name_count];
+    let option_use =
+        ProjectKindOptionUse { option_names: vec!["Other".to_owned(); name_count], value_combinations: vec![combination; usize::from(has_combination)] };
+    listed_option(ProjectKindOption { usable_with: Some(option_use), ..option() })
+}
+
+/// Covers NEWPROJ-082 and NEWPROJ-088: an option depends on at most 100 others, and one that can never be used has no combination.
+#[test]
+fn decode_message_from_host_when_an_option_depends_on_as_many_as_it_may_should_return_it() {
+    for (name_count, has_combination) in [(1, false), (100, true), (100, false)] {
+        // Arrange
+        let message = listed_dependent_option(name_count, has_combination);
+        let line = encode_message_line(&message).expect("a message always encodes");
+
+        // Act
+        let decoded = decode_message_from_host(&line);
+
+        // Assert
+        assert!(decoded.as_ref() == Ok(&message), "case: {name_count} names, with a combination: {has_combination}");
+    }
+}
+
+/// Covers NEWPROJ-082 and NEWPROJ-088: more than 100 names, or none, are no message. Without this a host could send names without end.
+#[test]
+fn decode_message_from_host_when_an_option_depends_on_too_many_or_on_none_should_refuse_it() {
+    // Arrange
+    let mut read = Vec::new();
+    for (name_count, has_combination) in [(101, true), (101, false), (0, false), (0, true)] {
+        let line = encode_message_line(&listed_dependent_option(name_count, has_combination)).expect("a message always encodes");
+
+        // Act
+        let decoded = decode_message_from_host(&line);
+
+        // Assert
+        if !matches!(decoded, Err(ProtocolError::InvalidMessage { .. })) {
+            read.push(format!("{name_count} names, with a combination: {has_combination}"));
+        }
+    }
+    assert!(read.is_empty(), "read although the names are too many or missing: {read:?}");
+}
+
 /// Covers NEWPROJ-081 to NEWPROJ-085: a line that is cut off, says something twice or belongs to the other direction is no message.
 #[test]
 fn decode_message_from_host_when_a_line_about_projects_is_malformed_should_refuse_it() {

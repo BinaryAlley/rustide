@@ -240,6 +240,42 @@ fn take_when_the_creation_says_more_than_its_plan_should_break_off() {
     }
 }
 
+/// Covers NEWPROJ-087: the response has the planned solution file exactly when a solution was asked for. Another planned file in its place would be changed as
+/// a solution file, and a missing one would leave a solution that nobody opens.
+#[test]
+fn take_when_the_solution_of_the_response_is_not_the_one_asked_for_should_break_off_and_keep_the_plan() {
+    // Arrange
+    let without_solution = || ProjectCreationRecord::new(CreateProjectRequest { solution: None, ..record().request().clone() });
+    let plan_without_solution = plan_of(3, places(&["River/Gate/Gate.csproj", "River/Gate/River.slnx"]), places(&["River/Gate"]));
+    let with_solution = |solution: Option<&str>| CreateProjectOutcome::Created {
+        project_paths: places(&["River/Gate/Gate.csproj"]),
+        solution_path: solution.map(place),
+        file_to_open: None,
+        left_out_steps: Vec::new(),
+    };
+    let cases = [
+        ("none although one was asked for", record(), plan(), None),
+        ("a planned code file", record(), plan(), Some("River/Gate/Source/Gate.cs")),
+        ("the project file", record(), plan(), Some("River/Gate/Gate.csproj")),
+        ("a solution file of the kind although none was asked for", without_solution(), plan_without_solution.clone(), Some("River/Gate/River.slnx")),
+        ("the project file although none was asked for", without_solution(), plan_without_solution, Some("River/Gate/Gate.csproj")),
+    ];
+    let mut problems = Vec::new();
+
+    for (case, mut record, plan, solution) in cases {
+        record.take(planned(plan.clone()));
+
+        // Act
+        let progress = record.take(ended(3, with_solution(solution)));
+
+        // Assert
+        if !matches!(progress, ProjectCreationProgress::Broken { .. }) || record.plan() != Some(&plan) {
+            problems.push(format!("case: {case}: {progress:?}"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 /// Covers NEWPROJ-087: a refusal says that nothing was written, which nobody believes after a plan.
 #[test]
 fn take_when_the_creation_is_refused_after_its_plan_should_break_off_and_keep_the_plan() {

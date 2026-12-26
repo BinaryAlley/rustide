@@ -338,7 +338,7 @@ The dialog and agents use the same commands and states. Everything here is a dec
   (what the status bar says), `leftOutSteps` (NEWPROJ-060, objects of `description` and `instructions`), and `keptFiles`, the first 100 files that were not taken away after a
   failure (NEWPROJ-095), with their number in `keptFileCount`.
 - **NEWPROJ-094** (stage 1) — **The order.** (1) What NEWPROJ-090 checks. (2) What is on the disk: the project's folder must not be there or be empty, nobody's file may
-  stand where a folder has to go, and the solution's folder must hold no `.slnx` or `.sln` with the solution's name. (3) A host lists the kinds for the project's folder, which gives the kind that
+  stand where a folder has to go, and the solution's folder must hold no `.slnx` or `.sln` with the solution's name; the file of the open solution must be one that can be written. (3) A host lists the kinds for the project's folder, which gives the kind that
   `kind` and `language` mean; when there is none, the creation fails and names what is missing. (4) What is unsaved is asked about: for a new solution as RECENTSLN-009 says,
   for the open one as FILEOP-094 says. Cancel ends the creation as cancelled. (5) A second host creates the project. (6) The projects are written into the solution file. (7) The new
   solution is opened, or the open one takes the projects in (NEWPROJ-043). Until (7) the open solution and its documents stay as they are, also after "Don't Save", so
@@ -358,7 +358,7 @@ The dialog and agents use the same commands and states. Everything here is a dec
   closed or after a cancellation is ended by force. What stays is in `keptFiles`, and the message says how many files stayed. Once the solution
   file has the projects, nothing is taken away any more: the creation has succeeded, and the message says what was not done after it.
 - **NEWPROJ-096** (stage 1) — **Cancelling.** `new-project.cancel` cancels the creation that goes on, and with `listing` as `true` the own listing instead; without one it fails. A question of the creation
-  closes. The host gets NEWPROJ-086 and two seconds. Then NEWPROJ-095 holds, and the result is `cancelled`, also when the host says `created` after all. Once the writing of the solution
+  closes. The host gets NEWPROJ-086 and two seconds. Then NEWPROJ-095 holds, and the result is `cancelled`, also when the host says `created` after all. A host that says `cancelled` although nobody cancelled has broken off, and the creation has failed. Once the writing of the solution
   file has begun it is too late, and the command says so. When the open solution is closed or replaced meanwhile, `file.add-new-project` is
   cancelled in the same way (NEWPROJ-075).
 - **NEWPROJ-097** (stage 1) — **Kinds for agents.** Listing needs no permission: no code of a kind and no program runs for it, and `folder` has to be in the agent's folders, by name and

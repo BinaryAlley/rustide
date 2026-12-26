@@ -102,6 +102,27 @@ public sealed class ProjectKindEngineTests(MadeProjectKinds kinds) : IClassFixtu
         }
     }
 
+    /// <summary>Covers NEWPROJ-082: an option that can never have an effect says so with no combination, and still names what it depends on.</summary>
+    [Fact]
+    public async Task List_WhenAnOptionCanNeverBeUsed_ShouldNameNoCombination()
+    {
+        // Arrange
+        string settings = await InstallAsync("""
+            "Warm": { "type": "parameter", "datatype": "bool", "defaultValue": "false" },
+            "Never": { "type": "parameter", "datatype": "bool", "defaultValue": "false", "isEnabled": "(Warm && !Warm)" }
+            """);
+
+        // Act
+        ListProjectKindsOutcome.Listed listed = await ListAsync(kinds.ListRequest(kinds.NewFolder()) with { UserSettingsFolder = settings });
+
+        // Assert
+        IReadOnlyList<ProjectKindOption> options = Assert.Single(listed.Kinds, kind => kind.Group == "River.Conditions").Editions[0].Options;
+        ProjectKindOptionUse? use = Assert.Single(options, option => option.Name == "Never").UsableWith;
+        Assert.NotNull(use);
+        Assert.Equal(["Warm"], use.OptionNames);
+        Assert.Empty(use.ValueCombinations);
+    }
+
     /// <summary>Covers NEWPROJ-057 and NEWPROJ-085: a <c>global.json</c> that asks for an installed SDK, and that is named when the SDK does not offer something.</summary>
     [Fact]
     public async Task Create_WhenAGlobalJsonChoosesTheSdk_ShouldUseItAndNameTheFile()
