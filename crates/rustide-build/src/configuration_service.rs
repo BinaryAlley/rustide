@@ -19,7 +19,8 @@ use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler,
     DELETE_FILES, DebugService, DialogError, FileAccess, GroupPlace, ModalDialog, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem,
     QuestionKind, QuestionService, RegistrationError, SolutionEvent, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton,
-    ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem, register_changed_files, register_toolbar_group,
+    ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem, follow_changed_files, main_document_well, register_changed_files,
+    register_toolbar_group,
 };
 use rustide_workspace::{
     ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, SolutionSession, TextFile,
@@ -1439,6 +1440,7 @@ impl ConfigurationService {
                 if this_service
                     .update(task_context, |this, update_context| {
                         this.finish_save(&saved_snapshot, &outcome.written);
+                        this.follow_save(outcome.written, update_context);
                         update_context.notify();
                     })
                     .is_err()
@@ -1467,6 +1469,14 @@ impl ConfigurationService {
                 project.initial_platforms = saved.own.platforms().to_vec();
             }
         }
+    }
+
+    /// Lets the open tabs and the solution follow the files `written`, as after a Git operation that changed them (BUILDCONFIG-057).
+    fn follow_save(&self, written: Vec<PathBuf>, context: &mut Context<'_, Self>) {
+        if let Some(documents) = main_document_well(context) {
+            follow_changed_files(&documents, &written, context);
+        }
+        self.solution.update(context, |solution, solution_context| solution.follow_files(written.into(), solution_context));
     }
 
     /// Opens the Configuration Manager dialog.
