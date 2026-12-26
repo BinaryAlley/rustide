@@ -149,6 +149,16 @@ fn with_more_shortcuts_when_called_should_keep_the_shortcut_menus_show() {
     assert_eq!((command.shortcut, command.more_shortcuts), (Some("Ctrl+Z"), ["Alt+Backspace"].as_slice()));
 }
 
+/// Covers IMMEDIATE-036: the keys of the completion list work in the editor and in the Immediate window.
+#[test]
+fn with_further_context_when_called_should_keep_the_first_context() {
+    // Act
+    let command = Command::new(CommandId::new("test.next"), "Next").with_shortcut("Down Arrow").with_shortcut_context("Editor").with_further_context("Sheet");
+
+    // Assert
+    assert_eq!((command.shortcut_context, command.further_context), (Some("Editor"), Some("Sheet")));
+}
+
 /// Covers FINDFILES-021: a command says where its shortcut is meant for it first. It stays a shortcut for everywhere.
 #[test]
 fn with_preferred_context_when_called_should_not_limit_the_shortcut_to_it() {

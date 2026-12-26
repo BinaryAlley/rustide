@@ -28,6 +28,8 @@ pub struct RunCommandAction {
 ///    the editor.
 /// 3. The one that belongs to views which do not hold the focus.
 ///
+/// Where [`Command::further_context`] holds, the command has the same right as in its own context.
+///
 /// Commands of lists that share their keys are passed over too, unless theirs is the list that was used last ([`ListUsedLast`]).
 ///
 /// When all are disabled, the key does nothing here and goes on to the view that has the focus.
@@ -72,7 +74,8 @@ fn key_places(command: &Command) -> impl Iterator<Item = (KeyRank, Option<Rc<Key
     // gpui ranks a binding by how deep its context holds, and one without a context as if it held at the focus itself. This one holds there too, however deep
     // in the views the focus is.
     let preferred = command.preferred_context.map(|context| (KeyRank::Preferred, parsed(&format!("{context} || ({context} > !{NO_CONTEXT})"))));
-    [(general, command.shortcut_context.and_then(parsed))].into_iter().chain(preferred)
+    let further = command.further_context.map(|context| (general, parsed(context)));
+    [(general, command.shortcut_context.and_then(parsed))].into_iter().chain(further).chain(preferred)
 }
 
 /// Runs the command of `action`, whose shortcut was pressed in a window. While it is disabled or its keys belong to another list, the next

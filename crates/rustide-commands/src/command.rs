@@ -20,6 +20,9 @@ pub struct Command {
     /// Where the shortcuts work: `None` everywhere, or the key context of the view that must hold the focus, such as
     /// `SolutionExplorer`.
     pub shortcut_context: Option<&'static str>,
+    /// Another key context where the shortcuts work, with the same right to them as in [`Command::shortcut_context`]: that of views which have the same thing
+    /// as the one there, such as the completion list outside the editor. `None` for a command that has one place or works everywhere.
+    pub further_context: Option<&'static str>,
     /// Where the command has the first right to its shortcuts when other commands have them too: the key context of the views it belongs to, while one of
     /// these or something in them holds the focus. Elsewhere it comes after the others. `None` for a command that belongs to no view.
     pub preferred_context: Option<&'static str>,
@@ -49,6 +52,7 @@ impl Command {
             shortcut: None,
             more_shortcuts: &[],
             shortcut_context: None,
+            further_context: None,
             preferred_context: None,
             parameters: &[],
             feature_parameters: &[],
@@ -92,6 +96,13 @@ impl Command {
     #[must_use]
     pub const fn with_shortcut_context(mut self, context: &'static str) -> Self {
         self.shortcut_context = Some(context);
+        self
+    }
+
+    /// Returns the command whose shortcuts also work while a view with the key context `context` holds the focus, besides [`Command::shortcut_context`].
+    #[must_use]
+    pub const fn with_further_context(mut self, context: &'static str) -> Self {
+        self.further_context = Some(context);
         self
     }
 

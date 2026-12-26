@@ -25,6 +25,7 @@ mod find_all_references;
 mod followed_settings;
 mod go_to_line;
 mod horizontal_scroll_bar;
+mod hosted_completion_list;
 mod hostile_input;
 mod indicator_margin;
 mod inheritance_margin;

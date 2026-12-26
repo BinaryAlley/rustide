@@ -112,6 +112,8 @@ pub struct CompletionSession {
     opening: CompletionOpening,
     /// The word typed so far.
     filter_text: String,
+    /// Whether only the user chooses an item fully ([`Self::outlining_only`]).
+    is_outlining_only: bool,
     /// The items shown, in order.
     shown_items: Vec<ShownItem>,
     /// The selected item, if any.
@@ -143,6 +145,7 @@ impl CompletionSession {
             mode,
             opening,
             filter_text: filter_text.to_owned(),
+            is_outlining_only: false,
             shown_items: Vec::new(),
             selection: None,
             first_visible_row: 0,
@@ -152,6 +155,15 @@ impl CompletionSession {
         };
         session.refilter(history, None);
         session
+    }
+
+    /// Returns the list selecting softly whatever it selects by itself, in every mode, so that only the item that the user chose is ever committed by Enter or
+    /// punctuation (IMMEDIATE-035).
+    #[must_use]
+    pub fn outlining_only(mut self) -> Self {
+        self.is_outlining_only = true;
+        self.selection = self.selection_index().map(CompletionSelection::Soft);
+        self
     }
 
     /// Returns the list as the language service gave it.
@@ -465,8 +477,8 @@ impl CompletionSession {
         let preselected = positions.iter().copied().find(|position| self.shown_item_at(*position).is_some_and(|item| item.is_preselected));
         let remembered = previous.and_then(|item_index| self.position_of(item_index)).or_else(|| self.most_recent(history, &positions));
         self.selection = match (preselected, remembered) {
-            (Some(position), _) if self.mode == CompletionMode::Completion => Some(CompletionSelection::Full(position)),
-            (Some(position), _) | (None, Some(position)) => Some(CompletionSelection::Soft(position)),
+            (Some(position), _) => Some(self.selection_of_best(position)),
+            (None, Some(position)) => Some(CompletionSelection::Soft(position)),
             (None, None) => (!self.shown_items.is_empty()).then_some(CompletionSelection::Soft(0)),
         };
     }
@@ -494,11 +506,16 @@ impl CompletionSession {
         let best: Vec<usize> = (0..best_count).collect();
         let preselected = best.iter().copied().find(|position| self.shown_item_at(*position).is_some_and(|item| item.is_preselected));
         let chosen = preselected.or_else(|| self.most_recent(history, &best)).unwrap_or(0);
-        self.selection = Some(match self.mode {
-            CompletionMode::Completion => CompletionSelection::Full(chosen),
-            CompletionMode::Suggestion => CompletionSelection::Soft(chosen),
-        });
+        self.selection = Some(self.selection_of_best(chosen));
         self.first_visible_row = 0;
+    }
+
+    /// Returns how the list selects the shown item at `position` by itself, as the one that fits best.
+    const fn selection_of_best(&self, position: usize) -> CompletionSelection {
+        match self.mode {
+            CompletionMode::Completion if !self.is_outlining_only => CompletionSelection::Full(position),
+            CompletionMode::Completion | CompletionMode::Suggestion => CompletionSelection::Soft(position),
+        }
     }
 
     /// Returns the list's item shown at `position`.

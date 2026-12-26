@@ -8,7 +8,10 @@ use rustide_commands::{Command, CommandError, CommandId, CommandParameter, Param
 use rustide_language::CompletionItemKind;
 use rustide_user_interface::{CommandDispatcher, CommandHandler};
 
-use crate::editor_commands::{KEY_CONTEXT, target_editor};
+use crate::{
+    completion_hosts::{HOSTED_LIST_KEY_CONTEXT, run_on_host},
+    editor_commands::{KEY_CONTEXT, target_editor},
+};
 
 /// The key context of the commands that work while the completion list is open: the editor's, with the list's.
 pub(crate) const LIST_KEY_CONTEXT: &str = "Editor && CompletionList";
@@ -155,12 +158,16 @@ pub(crate) fn completion_commands() -> Vec<(Command, CompletionAction)> {
             if !shortcut.is_empty() {
                 command = command.with_shortcut(shortcut);
             }
+            if *context == LIST_KEY_CONTEXT {
+                command = command.with_further_context(HOSTED_LIST_KEY_CONTEXT);
+            }
             (command, *action)
         })
         .collect()
 }
 
-/// Registers every completion command with its handler. Those that work without an open list are enabled while the text editor shows the active document
+/// Registers every completion command with its handler. Those of an open list go to a view outside the editor that has one open
+/// ([`crate::register_completion_host`]). Those that work without an open list are enabled while the text editor shows the active document
 /// (MENUBAR-030).
 ///
 /// # Errors
@@ -176,9 +183,12 @@ pub(crate) fn register_completion_commands(app: &mut App) -> Result<(), CommandE
     Ok(())
 }
 
-/// Returns the handler that runs `action` on the target editor.
+/// Returns the handler that runs `action` on the list that a view outside the editor has open, or else on the target editor.
 fn handler_for(action: CompletionAction) -> CommandHandler {
     Rc::new(move |arguments, app| {
+        if let Some(outcome) = run_on_host(action, arguments, app) {
+            return outcome;
+        }
         let editor = target_editor(arguments.get("path"), app)?;
         editor.update(app, |view, context| view.run_completion_action(action, arguments, context))
     })

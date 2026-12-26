@@ -21,8 +21,8 @@ use crate::{
     awaited_commits::AwaitedCommits,
     committed_edits::ListOrigin,
     completion_commands::CompletionAction,
-    completion_settings::{DEFAULT_COMPLETION_MODE, DefaultCompletionMode, LAST_COMPLETION_MODE, SHOW_AFTER_DELETING, register_completion_settings},
-    completion_words::{CompletedWords, WordStart, is_name_character, word_end_after, word_start_before},
+    completion_settings::{DEFAULT_COMPLETION_MODE, DefaultCompletionMode, LAST_COMPLETION_MODE, register_completion_settings},
+    completion_words::{CompletedWords, WordStart, is_name_character, opens_after_deleting, opens_after_typing, word_start_before},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction},
     editor_view::report,
     shown_completion_list::{ShownCompletionList, answered_completion_list, open_completion_session},
@@ -226,8 +226,7 @@ impl EditorView {
         if self.list_waits_for_commit(character, has_committed) {
             return;
         }
-        let starts_name = is_name_character(character) && !previous.is_some_and(is_name_character);
-        if (!is_name_character(character) || starts_name)
+        if opens_after_typing(character, previous)
             && let Err(message) = self.ask_for_completion(CompletionTrigger::Typed(character), CompletionOpening::Typed, context)
         {
             tracing::debug!(%message, "no completion list was asked for");
@@ -237,16 +236,12 @@ impl EditorView {
     /// Asks for a list after a character was deleted, when the user wants that, none is open or on its way, no item is awaited, and the caret is beside or in
     /// a word (COMPLETION-012).
     fn after_deleting(&mut self, context: &mut Context<'_, Self>) {
-        if self.completion.open.is_some()
-            || self.completion.pending.is_some()
-            || !self.completion.commits.is_empty()
-            || !SettingsRegistry::get(context, &SHOW_AFTER_DELETING)
-        {
+        if self.completion.open.is_some() || self.completion.pending.is_some() || !self.completion.commits.is_empty() {
             return;
         }
         let is_at_word = self.model().is_some_and(|model| {
-            let (snapshot, selection) = (model.snapshot(), model.selection());
-            selection.is_empty() && word_start_before(&snapshot, selection.head) != word_end_after(&snapshot, selection.head)
+            let selection = model.selection();
+            selection.is_empty() && opens_after_deleting(&model.snapshot(), selection.head, context)
         });
         if is_at_word && let Err(message) = self.ask_for_completion(CompletionTrigger::Invoked, CompletionOpening::Typed, context) {
             tracing::debug!(%message, "no completion list was asked for after deleting");

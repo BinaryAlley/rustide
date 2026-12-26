@@ -251,6 +251,30 @@ fn complete_when_the_owner_asks_should_ask_the_document() {
     assert_eq!((service.complete_calls().len(), service.describe_calls().len(), service.commit_calls().len()), (1, 1, 1));
 }
 
+/// Covers IMMEDIATE-030: the list belongs to the input, so owner and follower ask for it, about the text that the document has.
+#[test]
+fn complete_input_when_owner_and_follower_ask_should_ask_the_document_about_the_text_the_owner_gave() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut document = owner(&service);
+    let mut follower = document.follower();
+    let input = snapshot("Tar", 7);
+    let (place, caret) = (ByteOffset::new(6), ByteOffset::new(3));
+
+    // Act
+    let owned = answer_now(document.complete_input(&snapshot(TEXT, 1), place, &input, caret, CompletionTrigger::Invoked));
+    let passed_on = answer_now(follower.complete_input(&snapshot(TEXT, 30), place, &input, caret, CompletionTrigger::Typed('r')));
+    let outdated = answer_now(follower.complete_input(&snapshot("class Longer;\n\n", 31), place, &input, caret, CompletionTrigger::Invoked));
+
+    // Assert
+    assert!(matches!((owned, passed_on), (Some(Ok(_)), Some(Ok(_)))));
+    assert!(matches!(outdated, Some(Err(LanguageServiceError::Outdated))));
+    let asked: Vec<_> =
+        service.input_completions().into_iter().map(|call| (call.snapshot.version(), call.place, call.input.to_text(), call.caret, call.trigger)).collect();
+    let expected = |trigger| (TextVersion::new(1), place, "Tar".to_owned(), caret, trigger);
+    assert_eq!(asked, [expected(CompletionTrigger::Invoked), expected(CompletionTrigger::Typed('r'))]);
+}
+
 /// Covers PEEK-007 for FORMAT-001: only the editor that owns the document formats it, since a follower changes no text.
 #[test]
 fn format_when_owner_and_follower_ask_should_ask_the_document_for_the_owner_only() {

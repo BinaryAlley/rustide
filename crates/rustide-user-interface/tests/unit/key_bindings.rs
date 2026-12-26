@@ -108,6 +108,38 @@ fn install_key_bindings_when_two_contexts_hold_for_the_same_keys_should_run_the_
     assert_eq!((narrow_calls.get(), wide_calls.get()), (1, 0), "the command bound in the narrower context wins, though bound by id first");
 }
 
+/// Covers IMMEDIATE-036: a command works in its further context too, before one that has the same keys in the view there, and nowhere else.
+#[test]
+fn install_key_bindings_when_a_command_has_a_further_context_should_run_it_there_before_those_of_the_view() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let list_calls = Rc::new(Cell::new(0));
+    let view_calls = Rc::new(Cell::new(0));
+    let handler_calls = Rc::clone(&list_calls);
+    let bound = context.update(|app| {
+        let handler: CommandHandler = Rc::new(move |_, _| {
+            handler_calls.set(handler_calls.get() + 1);
+            Ok(())
+        });
+        let command = Command::new(CommandId::new("test.a-list"), "Counted").with_shortcut("F3").with_shortcut_context("Editor && List");
+        CommandDispatcher::register(app, command.with_further_context("Narrow"), Some(handler)).expect("the id is new");
+        register_counted(app, CommandId::new("test.b-view"), "F3", Some("Inner"), &view_calls);
+        install_key_bindings(app)
+    });
+    let (target, window) = context.add_window_view(|_, view_context| NarrowKeyTarget { inner_focus: view_context.focus_handle() });
+    let inner_focus = window.update(|_, app| target.read(app).inner_focus.clone());
+
+    // Act
+    window.simulate_keystrokes("f3");
+    let outside = (list_calls.get(), view_calls.get());
+    window.update(|window, app| window.focus(&inner_focus, app));
+    window.simulate_keystrokes("f3");
+
+    // Assert
+    assert_eq!((bound, outside), (3, (0, 0)));
+    assert_eq!((list_calls.get(), view_calls.get()), (1, 0));
+}
+
 /// Covers UNDOREDO-009: each of a command's shortcuts runs it, in the same context as the first.
 #[test]
 fn install_key_bindings_when_a_command_has_more_shortcuts_should_run_it_for_each_in_its_context() {

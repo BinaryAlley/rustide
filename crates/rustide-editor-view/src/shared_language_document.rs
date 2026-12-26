@@ -126,6 +126,19 @@ impl LanguageDocument for SharedLanguageDocument {
         }
     }
 
+    fn complete_input(
+        &mut self,
+        snapshot: &TextSnapshot,
+        place: ByteOffset,
+        input: &TextSnapshot,
+        caret: ByteOffset,
+        trigger: rustide_language::CompletionTrigger,
+    ) -> rustide_language::PendingCompletion {
+        // The list belongs to the input, so whoever shows the text of the document can ask for it.
+        self.ask(snapshot, |document, text| document.complete_input(text, place, input, caret, trigger))
+            .unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
+    }
+
     fn count_references(&mut self, snapshot: &TextSnapshot, name: ByteOffset, limit: u32) -> rustide_language::PendingReferenceCount {
         self.ask(snapshot, |document, text| document.count_references(text, name, limit))
             .unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))

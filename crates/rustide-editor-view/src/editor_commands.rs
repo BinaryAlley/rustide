@@ -506,8 +506,12 @@ pub(crate) fn document_editor(path: Option<&str>, app: &App) -> Result<Entity<Ed
     }
 }
 
-/// Returns the text editor that shows the document `entry`, or why there is none: another editor shows it.
-pub(crate) fn editor_of(entry: &DocumentEntry) -> Result<Entity<EditorView>, String> {
+/// Returns the text editor that shows the document `entry`.
+///
+/// # Errors
+///
+/// Returns why there is none: another editor shows it.
+pub fn editor_of(entry: &DocumentEntry) -> Result<Entity<EditorView>, String> {
     entry.view().clone().downcast::<EditorView>().map_err(|_| format!("{} is not open in the text editor.", entry.path().display()))
 }
 

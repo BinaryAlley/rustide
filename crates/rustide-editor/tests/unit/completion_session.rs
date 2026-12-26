@@ -94,6 +94,46 @@ fn open_when_two_names_differ_only_in_case_should_show_the_lowercase_one_first()
     assert_eq!(shown_names(&session), ["plot", "Plot"]);
 }
 
+/// Covers IMMEDIATE-035: whatever the mode is, the list only outlines what it selects by itself, also a preselected item, until the user chooses.
+#[test]
+fn outlining_only_when_the_word_changes_should_select_fully_only_what_the_user_chose() {
+    for mode in [CompletionMode::Completion, CompletionMode::Suggestion] {
+        for is_preselected in [false, true] {
+            // Arrange
+            let mut item_fixture = CompletionItemFixture::default();
+            let items = ["plot", "plank"].map(|name| {
+                item_fixture.create_with(CompletionItemOverrides {
+                    display_text: Override::Fixed(name.to_owned()),
+                    is_from_unimported_namespace: Override::Fixed(false),
+                    is_preselected: Override::Fixed(is_preselected && name == "plot"),
+                    ..CompletionItemOverrides::default()
+                })
+            });
+            let mut list_fixture = CompletionListFixture::default();
+            let list = list_fixture.create_with(CompletionListOverrides {
+                items: Override::Fixed(items.into()),
+                is_suggestion_mode_required: Override::Fixed(false),
+                ..CompletionListOverrides::default()
+            });
+            let history = CompletionHistory::new();
+
+            // Act
+            let mut session = CompletionSession::open(list, "p", CompletionOpening::Typed, mode, &history).outlining_only();
+            let mut selections = vec![session.selection()];
+            session.select_next();
+            let chosen = session.selection();
+            for filter_text in ["pl", "plo", ""] {
+                session.set_filter_text(filter_text, &history);
+                selections.push(session.selection());
+            }
+
+            // Assert
+            assert!(selections.iter().all(|selection| matches!(selection, Some(CompletionSelection::Soft(_)))), "{mode:?}: {selections:?}");
+            assert!(matches!(chosen, Some(CompletionSelection::Full(_))), "{mode:?}: {chosen:?}");
+        }
+    }
+}
+
 /// Covers COMPLETION-031.
 #[test]
 fn open_when_filter_text_is_given_should_order_the_matches_by_how_well_they_match() {

@@ -2,8 +2,12 @@
 
 use std::ops::Range;
 
+use gpui::App;
 use rustide_editor::EditorModel;
 use rustide_text::{Bias, ByteOffset, TextEdit, TextSnapshot, TextVersion};
+use rustide_user_interface::SettingsRegistry;
+
+use crate::completion_settings::SHOW_AFTER_DELETING;
 
 /// Where the word being completed starts, in the text at a version: moved forward as the text changes.
 #[derive(Debug, Clone, Copy)]
@@ -63,19 +67,31 @@ pub(crate) fn is_joined_before(edits: &[TextEdit], offset: ByteOffset) -> bool {
     edits.get(first).is_some_and(|edit| edit.range.start < offset)
 }
 
+/// Returns whether a list opens when `character` is typed behind `previous` while none is open: when it is no part of a name, or begins one (COMPLETION-001,
+/// COMPLETION-002).
+pub fn opens_after_typing(character: char, previous: Option<char>) -> bool {
+    !is_name_character(character) || !previous.is_some_and(is_name_character)
+}
+
+/// Returns whether a list opens when a character was deleted at `caret` while none is open: when the user wants that and the caret is beside or in a word of
+/// `snapshot` (COMPLETION-012).
+pub fn opens_after_deleting(snapshot: &TextSnapshot, caret: ByteOffset, app: &App) -> bool {
+    SettingsRegistry::get(app, &SHOW_AFTER_DELETING) && word_start_before(snapshot, caret) != word_end_after(snapshot, caret)
+}
+
 /// Returns whether `character` can be part of a name, so typing it filters the list rather than committing it.
-pub(crate) fn is_name_character(character: char) -> bool {
+pub fn is_name_character(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
 /// Returns where the word that ends at `caret` starts.
-pub(crate) fn word_start_before(snapshot: &TextSnapshot, caret: ByteOffset) -> ByteOffset {
+pub fn word_start_before(snapshot: &TextSnapshot, caret: ByteOffset) -> ByteOffset {
     let length: usize = snapshot.chars_before(caret).take_while(|character| is_name_character(*character)).map(char::len_utf8).sum();
     ByteOffset::new(caret.get().saturating_sub(length))
 }
 
 /// Returns where the word that starts at `start` ends.
-pub(crate) fn word_end_after(snapshot: &TextSnapshot, start: ByteOffset) -> ByteOffset {
+pub fn word_end_after(snapshot: &TextSnapshot, start: ByteOffset) -> ByteOffset {
     let length: usize = snapshot.chars_after(start).take_while(|character| is_name_character(*character)).map(char::len_utf8).sum();
     ByteOffset::new(start.get().saturating_add(length))
 }
