@@ -386,7 +386,7 @@ about that product's development.
   | Pinned Tabs | Show Pin button on unpinned tabs | check box | on | — | — | as on (DOCWELL-011) |
   | Pinned Tabs | Maintain pin status if document is removed from well | check box | off | — | — | not decided |
   | Preview Tab | Allow new files to be opened in the preview tab | check box | on | — | — | setting `document-well.open-new-files-as-preview` (DOCWELL-053) |
-  | Preview Tab | ↳ Preview selected files in Solution Explorer (Alt+click to avoid previewing) | check box | off | depends on the one above | — | setting `solution-explorer.preview-selected-files` (SETOOL-014) |
+  | Preview Tab | ↳ Preview selected files in Solution Explorer (Alt+click to avoid previewing) | check box | off | depends on the one above | — | setting `solution-explorer.preview-selected-files` (SETOOL-014), on by default in Rustide |
   | Preview Tab | ↳ Preview selected files in Find Results | check box | on | as above | — | setting `document-well.preview-files-in-find-results` (DOCWELL-053) |
   | Preview Tab | ↳ Preview selected files in Navigate To | check box | on | as above | — | nothing to decide: the results open ordinary tabs (GOTOALL-015) |
   | Tool Windows | Show auto-hidden windows on mouse over | check box | off | — | — | as off (DOCK-033) |

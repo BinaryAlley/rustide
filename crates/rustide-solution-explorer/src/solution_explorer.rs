@@ -58,7 +58,7 @@ const OPENS_PROJECT_FILES: Setting<bool> = Setting {
 /// Whether a file that is selected shows in the preview tab (SETOOL-014).
 const PREVIEWS_SELECTED_FILES: Setting<bool> = Setting {
     name: "solution-explorer.preview-selected-files",
-    default: false,
+    default: true,
     description: "Whether selecting a file in the Solution Explorer shows it in the preview tab. It counts only while document-well.open-new-files-as-preview is on.",
 };
 

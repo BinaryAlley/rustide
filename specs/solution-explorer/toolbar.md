@@ -80,7 +80,7 @@ does not include.
 - **SETOOL-013** — **Properties** (Alt+Enter) shows the selected node's properties. In milestone 1 it is shown and
   marked unsupported.
 - **SETOOL-014** — **Preview Selected Items** switches the setting `solution-explorer.preview-selected-files` (OPTENV-014),
-  off by default, and looks pressed while it is on (decision). While it is on, selecting a file in the tree, by a click or
+  on by default (decision of the operator; the captured page shows it off), and looks pressed while it is on (decision). While it is on, selecting a file in the tree, by a click or
   with the arrow keys, shows it in the preview tab (DOCWELL-050), and the focus stays in the tree. Switching it on shows
   the file that is selected (decision). Opening a file as before, such as by a double click, gives it an ordinary tab. That a
   click with Alt selects without showing, as the product's option says, is not built yet. For an agent the command

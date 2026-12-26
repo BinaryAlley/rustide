@@ -467,10 +467,11 @@ fn open_when_a_file_is_opened_from_the_explorer_should_record_the_explorer_with_
     assert_eq!(rows.get(1).and_then(|row| row.get("text")), Some(&serde_json::json!("Solution Explorer")));
 }
 
-/// Covers SETOOL-014 and DOCWELL-053: while the button is on, a selected file shows in the preview tab, the next one takes its place and the focus stays in the
-/// tree; a double click gives the file an ordinary tab. Without previews at all, selecting shows nothing.
+/// Covers SETOOL-014 and DOCWELL-053: from the start a selected file shows in the preview tab, the next one takes its place and the focus stays in the tree.
+/// Switched off, selecting shows nothing more; switched on again, the selected file shows. Opening it gives it an ordinary tab. Without previews at all,
+/// selecting shows nothing.
 #[test]
-fn preview_selected_items_when_switched_on_should_show_each_selected_file() {
+fn preview_selected_items_when_nobody_switched_it_off_should_show_each_selected_file() {
     for are_previews_allowed in [true, false] {
         // Arrange
         let mut context = TestAppContext::single();
@@ -504,16 +505,20 @@ fn preview_selected_items_when_switched_on_should_show_each_selected_file() {
                 well.documents().iter().map(|entry| (name(entry), well.is_preview(entry.path()))).collect::<Vec<_>>()
             })
         };
+        let switch = |switched_window: &mut gpui::VisualTestContext| {
+            switched_window
+                .update(|_, app| CommandDispatcher::run(CommandId::new("solution-explorer.preview-selected-items"), &CommandArguments::default(), app))
+        };
         window.simulate_click(point(px(28.0), row_middle(1)), Modifiers::none());
-        window.simulate_click(point(px(80.0), row_middle(2)), Modifiers::none());
-        let while_off = shown(window);
 
         // Act
-        let switched =
-            window.update(|_, app| CommandDispatcher::run(CommandId::new("solution-explorer.preview-selected-items"), &CommandArguments::default(), app));
-        let at_once = shown(window);
+        window.simulate_click(point(px(80.0), row_middle(2)), Modifiers::none());
+        let from_the_start = shown(window);
+        let switched_off = switch(window);
         window.simulate_keystrokes("down");
-        let after_down = shown(window);
+        let while_off = shown(window);
+        let switched_on = switch(window);
+        let at_once = shown(window);
         window.simulate_keystrokes("up");
         let after_up = shown(window);
         window.simulate_keystrokes("enter");
@@ -521,10 +526,10 @@ fn preview_selected_items_when_switched_on_should_show_each_selected_file() {
 
         // Assert
         let tab = |name: &str, is_preview: bool| if are_previews_allowed { vec![(name.to_owned(), is_preview)] } else { Vec::new() };
-        assert_eq!(switched, CommandOutcome::Completed);
-        assert_eq!(while_off, Vec::new());
-        assert_eq!(at_once, tab("a.md", true), "allowed: {are_previews_allowed}");
-        assert_eq!(after_down, tab("b.md", true), "allowed: {are_previews_allowed}");
+        assert_eq!((switched_off, switched_on), (CommandOutcome::Completed, CommandOutcome::Completed));
+        assert_eq!(from_the_start, tab("a.md", true), "allowed: {are_previews_allowed}");
+        assert_eq!(while_off, tab("a.md", true), "allowed: {are_previews_allowed}");
+        assert_eq!(at_once, tab("b.md", true), "allowed: {are_previews_allowed}");
         assert_eq!(after_up, tab("a.md", true), "allowed: {are_previews_allowed}");
         assert_eq!(after_enter, [("a.md".to_owned(), false)], "allowed: {are_previews_allowed}");
         let state = window.update(|_, app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
