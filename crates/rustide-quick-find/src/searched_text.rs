@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use gpui::App;
 use rustide_commands::ReadingNeeds;
-use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, TextMarkKind, TextPart, TextSurfaceHandle, ToolWindowId, ToolWindowText, open_document};
+use rustide_user_interface::{
+    DocumentEntry, DocumentWell, FileAccess, JoinedText, TextMarkKind, TextPart, TextSurfaceHandle, ToolWindowId, ToolWindowText, open_document,
+};
 
 use crate::{box_place::BoxPlace, document_search::CANNOT_BE_CHANGED};
 
@@ -107,9 +109,22 @@ impl SearchedText {
         }
     }
 
-    /// Returns whether a tool window has no text any more, so that nothing can be searched there. A document that was closed takes its search with it.
-    pub(crate) fn is_gone(&self, app: &App) -> bool {
-        self.tool_window().is_some_and(|id| ToolWindowText::of_tool_window(app, id).is_none_or(|text| text.name(app).is_none()))
+    /// Returns whether a tool window has no text any more, or a comparison does not show this one by itself any more, so that nothing can be searched there. A
+    /// document that was closed takes its search with it.
+    pub(crate) fn is_gone(&self, documents: &DocumentWell, app: &App) -> bool {
+        match self {
+            Self::Document(_) => false,
+            Self::Part(path, name) => documents.find(path).is_some_and(|entry| {
+                // Its removed lines are shown in the other text.
+                entry.text_parts(app).iter().any(|part| part.joined.is_some() && part.name != *name)
+            }),
+            Self::ToolWindow(id) => ToolWindowText::of_tool_window(app, *id).is_none_or(|text| text.name(app).is_none()),
+        }
+    }
+
+    /// Returns the removed lines that are shown in the text, if there are any and whoever asks may use it (COMPARE-053).
+    pub(crate) fn joined(&self, documents: &DocumentWell, app: &App) -> Option<JoinedText> {
+        if matches!(self, Self::Part(..)) { self.part(documents, app).ok()?.joined } else { None }
     }
 
     /// Returns whether it is the text that the user works in, or for a document the active one of `documents`.

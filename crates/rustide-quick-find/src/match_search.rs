@@ -1,6 +1,7 @@
 //! The [`MatchSearch`] type.
 
 use std::{
+    borrow::Cow,
     ops::Range,
     sync::{Arc, atomic::AtomicBool},
 };
@@ -8,7 +9,7 @@ use std::{
 use rustide_text::ByteOffset;
 use rustide_text_search::SnapshotSearch;
 
-use crate::search_step::StepDirection;
+use crate::{joined_layout::JoinedLayout, search_step::StepDirection};
 
 /// Finds the match that a step goes to (QUICKFIND-011). It looks at the matches in parts, from the start of the text, because only the first 1,000,000 of them
 /// are kept.
@@ -22,6 +23,8 @@ pub(crate) struct MatchSearch {
     ends_before_origin: bool,
     /// What is selected, which is not gone to again unless there is no other match.
     selected: Option<Range<ByteOffset>>,
+    /// Where the lines of both texts of a comparison are, when a match with something of a removed line does not count.
+    only_replaceable: Option<Arc<JoinedLayout>>,
     /// The first match of the text.
     first: Option<Range<ByteOffset>>,
     /// The last match seen before the origin.
@@ -46,7 +49,7 @@ pub(crate) struct MatchInStep {
 impl MatchSearch {
     /// Creates the search for the match that lies in `direction` from `origin` and is not `selected`.
     pub(crate) const fn new(direction: StepDirection, origin: ByteOffset, selected: Option<Range<ByteOffset>>) -> Self {
-        Self { direction, origin, ends_before_origin: false, selected, first: None, before: None, last: None }
+        Self { direction, origin, ends_before_origin: false, selected, only_replaceable: None, first: None, before: None, last: None }
     }
 
     /// Makes a previous match one that lies before the origin with all of it, and not only with its start.
@@ -54,6 +57,18 @@ impl MatchSearch {
     pub(crate) const fn ending_before_origin(mut self) -> Self {
         self.ends_before_origin = true;
         self
+    }
+
+    /// Makes it pass over matches with something of a removed line, which `layout` tells. Those given to [`Self::look_at`] have to be without them already.
+    #[must_use]
+    pub(crate) fn passing_over_removed_lines(mut self, layout: Option<&Arc<JoinedLayout>>) -> Self {
+        self.only_replaceable = layout.cloned();
+        self
+    }
+
+    /// Returns where a search in this direction begins.
+    pub(crate) const fn origin(&self) -> ByteOffset {
+        self.origin
     }
 
     /// Looks at `places`, the matches that follow those it has seen. It returns the match once it is certain, and then needs no more.
@@ -102,15 +117,23 @@ impl MatchSearch {
         rest: &Arc<SnapshotSearch>,
         is_stopped: &AtomicBool,
     ) -> Result<Option<MatchInStep>, SearchStopped> {
-        let mut found = self.look_at(counted);
+        let mut found = self.look_at(&self.counting(counted));
         let mut last = counted.last().cloned();
         while found.is_none() {
             let Some(previous) = last else { break };
             let more = rest.matches_after(&previous, is_stopped).ok_or(SearchStopped)?;
-            found = self.look_at(&more.ranges);
+            found = self.look_at(&self.counting(&more.ranges));
             last = more.ranges.last().filter(|_| more.has_more).cloned();
         }
         Ok(found.or_else(|| self.finish()))
+    }
+
+    /// Returns those of `places` that count.
+    fn counting<'places>(&self, places: &'places [Range<ByteOffset>]) -> Cow<'places, [Range<ByteOffset>]> {
+        match &self.only_replaceable {
+            Some(layout) => places.iter().filter(|place| layout.can_replace(place)).cloned().collect(),
+            None => places.into(),
+        }
     }
 }
 

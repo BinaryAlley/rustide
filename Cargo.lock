@@ -5294,6 +5294,7 @@ name = "rustide-quick-find"
 version = "0.0.0"
 dependencies = [
  "gpui",
+ "proptest",
  "rustide-commands",
  "rustide-editor",
  "rustide-editor-view",

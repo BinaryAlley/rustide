@@ -16,6 +16,7 @@ mod find_commands;
 mod found;
 mod incremental_commands;
 mod incremental_search;
+mod joined_layout;
 mod last_step;
 mod match_search;
 mod ongoing_work;

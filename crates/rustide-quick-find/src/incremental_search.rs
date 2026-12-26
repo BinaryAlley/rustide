@@ -1,15 +1,16 @@
 //! The [`IncrementalSearch`] type, and how [`DocumentSearch`] runs it (QUICKFIND-032, QUICKFIND-037): what is typed in the text goes into the small form of the
 //! box, and each letter selects the first match from where the search began.
 
-use gpui::{App, AppContext as _, Context, Global};
+use gpui::{App, AppContext as _, Context, Entity, Global};
 use rustide_commands::Guarded;
-use rustide_text::{Bias, ByteOffset};
+use rustide_text::{ByteOffset, ComparedSide};
 use rustide_text_search::{TextPattern, TextQuery};
 use rustide_user_interface::{AgentPermissions, SharedSearch, TextSurfaceFocus, TypingReceiver};
 use serde_json::{Value, json};
 
 use crate::{
     document_search::{DocumentSearch, SeenText},
+    joined_layout::TextPlace,
     search_step::{SearchStep, StepDirection, StepGoal, StepStart},
 };
 
@@ -22,7 +23,7 @@ pub(crate) struct IncrementalSearch {
     /// Which way it goes.
     pub(crate) direction: StepDirection,
     /// Where it began, in the text as the search saw it last.
-    pub(crate) origin: ByteOffset,
+    pub(crate) origin: TextPlace,
     /// Whether it has selected a match.
     pub(crate) has_selected: bool,
 }
@@ -51,6 +52,13 @@ fn query_of(text: Guarded<String>) -> Guarded<TextQuery> {
     text.map(|wanted| TextQuery { text: wanted, should_match_case: false, should_match_whole_word: false, should_use_expressions: false })
 }
 
+/// Returns the end of what is selected in `seen` that a search in `direction` begins at, which can be in a removed line.
+fn edge_of_selection(direction: StepDirection, seen: &SeenText) -> TextPlace {
+    let removed = seen.selected_removed().filter(|_| seen.is_in_removed_lines());
+    let of_text = || direction.edge_of(&seen.selected).into();
+    removed.map_or_else(of_text, |selected| TextPlace { side: ComparedSide::Left, offset: direction.edge_of(selected) })
+}
+
 impl DocumentSearch {
     /// Begins a search in `direction`, forwards at the end of the selection and backwards at its start. An open box gives way to the small form.
     pub(crate) fn begin_incremental(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) {
@@ -59,7 +67,7 @@ impl DocumentSearch {
         if self.open.is_some() {
             self.close(false, context);
         }
-        let origin = direction.edge_of(&self.surface.selected_range(context).unwrap_or_default());
+        let origin = self.text_now(context).map_or_else(|| ByteOffset::default().into(), |now| edge_of_selection(direction, &now));
         self.incremental = Some(IncrementalSearch { direction, origin, has_selected: false });
         self.open_in(self.text.whole(), (query_of(Guarded::default()), Some(origin)), false, context);
         let search = context.weak_entity();
@@ -70,8 +78,15 @@ impl DocumentSearch {
                 }
             })
         });
-        self.surface.set_typing_receiver(Some(receiver), context);
+        self.set_typing_receiver(Some(&receiver), context);
         self.surface.focus(TextSurfaceFocus::Text, context);
+    }
+
+    /// Gives what is typed in the text, or in the removed lines in it, to `receiver`, or to the text again without one.
+    fn set_typing_receiver(&self, receiver: Option<&Entity<TypingReceiver>>, context: &mut Context<'_, Self>) {
+        for surface in [ComparedSide::Left, ComparedSide::Right].into_iter().filter_map(|side| self.surface_of(side)) {
+            surface.set_typing_receiver(receiver.cloned(), context);
+        }
     }
 
     /// Adds `typed` to the text of the search that runs, and selects the first match of it.
@@ -141,10 +156,10 @@ impl DocumentSearch {
                 context.set_global(LastText(text));
             }
         }
-        self.surface.set_typing_receiver(None, context);
+        self.set_typing_receiver(None, context);
         let leaves_the_match = matches!(end, IncrementalEnd::Cancelled | IncrementalEnd::CaretMoved);
-        if let Some(selected) = self.surface.selected_range(context).filter(|_| leaves_the_match && search.has_selected) {
-            self.surface.select_range(selected.end..selected.end, context);
+        if let Some((surface, selected)) = self.selected_text(context).filter(|_| leaves_the_match && search.has_selected) {
+            surface.select_range(selected.end..selected.end, context);
         }
         self.close(false, context);
     }
@@ -154,10 +169,11 @@ impl DocumentSearch {
     pub(crate) fn follow_incremental(&mut self, before: Option<&SeenText>, now: Option<&SeenText>, context: &mut Context<'_, Self>) {
         let Some((search, seen)) = self.incremental.as_ref().zip(now) else { return };
         let origin = match before {
+            Some(earlier) if earlier.has_selection_of(seen) => self.place_now(search.origin, earlier, context),
             Some(earlier) if earlier.version == seen.version => return self.end_incremental(IncrementalEnd::Other, context),
-            Some(earlier) => self.surface.map_offset(search.origin, earlier.version, Bias::Right, context),
+            Some(earlier) => self.place_now(search.origin, earlier, context),
             // An output can be searched only a moment after it got the focus.
-            None => Some(search.direction.edge_of(&seen.selected)),
+            None => Some(edge_of_selection(search.direction, seen)),
         };
         if let Some((running, moved)) = self.incremental.as_mut().zip(origin) {
             running.origin = moved;
@@ -169,7 +185,7 @@ impl DocumentSearch {
     pub(crate) fn finds_incrementally(&self, app: &App) -> Option<bool> {
         self.incremental.as_ref()?;
         let open = self.open.as_ref()?;
-        let matches = self.text_now(app).and_then(|now| open.matches_at(now.version));
+        let matches = self.text_now(app).and_then(|now| open.matches_at(&now));
         Some(!open.query.unguarded().text.is_empty() && matches.is_none_or(|found| !found.ranges().is_empty()))
     }
 

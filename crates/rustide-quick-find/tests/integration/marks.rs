@@ -19,7 +19,7 @@ pub(crate) struct Marks {
     /// Behind the text, for the selected match.
     selected: usize,
     /// In the scroll bar.
-    in_scroll_bar: usize,
+    pub(crate) in_scroll_bar: usize,
 }
 
 impl Marks {

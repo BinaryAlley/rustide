@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gpui::{App, Global};
 use rustide_commands::{CommandOrigin, Guarded};
-use rustide_text::{ByteOffset, TextVersion};
+use rustide_text::{ByteOffset, ComparedSide, TextVersion};
 use rustide_text_search::{ReplacementText, TextPattern, TextQuery};
 
 use crate::{document_search::SeenText, searched_area::SearchedArea};
@@ -128,8 +128,8 @@ pub(crate) enum StepStart {
     Caret,
     /// The place where the incremental search began. The match there is selected, also when it is already.
     Incremental,
-    /// Beside this place in the text at this version, which is itself not gone to.
-    Beside(Range<ByteOffset>, TextVersion),
+    /// Beside this place in the text at this version, which is itself not gone to. It is in a removed line when the side is the left one.
+    Beside(ComparedSide, Range<ByteOffset>, TextVersion),
 }
 
 impl SearchStep {
@@ -146,6 +146,11 @@ impl SearchStep {
     /// Returns the area that the step has for itself, to move it.
     pub(crate) fn area_mut(&mut self) -> Option<&mut SearchedArea> {
         if let StepPlace::Area(area) = &mut self.place { Some(area) } else { None }
+    }
+
+    /// Returns whether the step passes over matches with something of a removed line, as after a replacement, because they cannot be replaced (COMPARE-053).
+    pub(crate) const fn passes_over_removed_lines(&self) -> bool {
+        matches!(self.goal, StepGoal::Select { replacement_count: Some(_), .. })
     }
 
     /// Returns whether the step replaces what is selected.

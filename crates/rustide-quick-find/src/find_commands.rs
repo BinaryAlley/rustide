@@ -7,7 +7,7 @@ use rustide_commands::{
     AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandOutcome, CommandParameter, Guarded, ParameterKind,
 };
 use rustide_editor::place_at_hand;
-use rustide_text::ByteOffset;
+use rustide_text::ComparedSide;
 use rustide_text_search::{MAXIMUM_TEXT_LENGTH, TextPattern, TextQuery};
 use rustide_user_interface::{
     CommandDispatcher, CommandEnablement, CommandHandler, MaybeStartingCommandHandler, NewText, SharedSearch, StartingCommandHandler,
@@ -19,6 +19,7 @@ use crate::{
     document_area::without_line_break,
     document_search::{CANNOT_BE_CHANGED, DocumentSearch},
     incremental_commands::register_incremental_commands,
+    joined_layout::TextPlace,
     ongoing_work::BoxUsed,
     quick_find::QuickFind,
     quick_find_settings::{keep_box_width, limits_to_selection},
@@ -221,12 +222,15 @@ pub(crate) fn is_for_an_agent(app: &App) -> bool {
 }
 
 /// Returns the text that is selected where `search` looks or the word at the caret there, and where that begins and ends. Of one whole line it is that without
-/// the line break (QUICKFIND-034). Out of a sensitive output or a closed file it comes with what an agent needs to read that (DEBUGRUN-082, MCPOPTIONS-054).
-fn text_at_caret(search: &DocumentSearch, app: &App) -> Option<(Guarded<String>, (ByteOffset, ByteOffset))> {
-    let (text, selected) = (search.surface.text_snapshot(app)?, search.surface.selected_range(app)?);
+/// the line break (QUICKFIND-034). It can be in a removed line (COMPARE-053). Out of a sensitive output or a closed file it comes with what an agent needs to
+/// read that (DEBUGRUN-082, MCPOPTIONS-054).
+fn text_at_caret(search: &DocumentSearch, app: &App) -> Option<(Guarded<String>, [TextPlace; 2])> {
+    let (surface, selected) = search.selected_text(app)?;
+    let text = surface.text_snapshot(app)?;
+    let side = if surface.id() == search.surface.id() { ComparedSide::Right } else { ComparedSide::Left };
     let in_line = without_line_break(&text, &selected);
     let place = place_at_hand(&text, (text.position_of(in_line.start), text.position_of(in_line.end)), MAXIMUM_TEXT_LENGTH)?;
-    let ends = (place.start, place.end);
+    let ends = [place.start, place.end].map(|offset| TextPlace { side, offset });
     Some((Guarded::new(text.text_in(place).ok()?.into_owned(), search.text.needs(app)), ends))
 }
 
@@ -260,7 +264,7 @@ fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) 
     // An open box keeps its own text where the editor has none for it (QUICKFIND-006).
     let last = search.read(app).box_query().cloned().unwrap_or_else(|| SharedSearch::last_query(app));
     let (query, start) = match at_caret {
-        Some((text, (start, _))) => (with_text(&last, text), (!is_at_end_of_tool_window(search.read(app), app)).then_some(start)),
+        Some((text, [start, _])) => (with_text(&last, text), (!is_at_end_of_tool_window(search.read(app), app)).then_some(start)),
         None => (last, None),
     };
     let place = search.read(app).place_to_open(begins_with_selection, quick_find.read(app).last_place(), app);
@@ -359,13 +363,14 @@ fn replace_matches(quick_find: &Entity<QuickFind>, scope: ReplacementScope, argu
 /// It returns the number of the operation.
 fn find_selected(quick_find: &Entity<QuickFind>, direction: StepDirection, app: &mut App) -> Result<u64, String> {
     let search = QuickFind::search_text_in_use(quick_find, app)?;
-    let version = search.read(app).surface.text_snapshot(app).map_or_default(|text| text.version());
-    let Some((text, (start, end))) = text_at_caret(search.read(app), app) else {
+    let Some((text, [start, end])) = text_at_caret(search.read(app), app) else {
         // That there is nothing tells something of a sensitive output.
         let reason = "Nothing in a single line is selected, and there is no word at the caret.".to_owned();
         let guarded = Guarded::new(reason, search.read(app).text.needs(app));
         return Err(CommandDispatcher::reason_for(app, guarded));
     };
+    let searched_text = search.read(app).surface_of(start.side).and_then(|surface| surface.text_snapshot(app));
+    let version = searched_text.map_or_default(|snapshot| snapshot.version());
     let known = if is_for_an_agent(app) { text } else { SharedSearch::note_withheld(app, &text) };
     let chosen = with_text(&SharedSearch::last_query(app), known);
     let query = chosen.clone().map(|wanted| TextQuery { should_use_expressions: false, ..wanted });
@@ -374,7 +379,7 @@ fn find_selected(quick_find: &Entity<QuickFind>, direction: StepDirection, app: 
         SharedSearch::keep_text(app, chosen.clone().map(|wanted| wanted.text));
         search.update(app, |this, context| this.look_for(chosen, false, context));
     }
-    Ok(start_step(quick_find, &search, select(direction), (query, pattern, StepStart::Beside(start..end, version)), app))
+    Ok(start_step(quick_find, &search, select(direction), (query, pattern, StepStart::Beside(start.side, start.offset..end.offset, version)), app))
 }
 
 /// Returns what makes the goal of a step that selects the match in `direction`, of the number of its operation and whoever asks for it.
