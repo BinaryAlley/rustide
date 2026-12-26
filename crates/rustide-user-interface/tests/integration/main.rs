@@ -117,6 +117,7 @@ mod quiet_moments;
 mod reading_turns;
 mod recent_solutions;
 mod recent_solutions_for_agents;
+mod recent_solutions_in_closed_folders;
 mod recovery_dialog;
 mod recovery_page;
 mod refused_answers;
