@@ -57,8 +57,15 @@ pub(crate) fn runnable_lines(text: &str) -> Vec<String> {
 /// Returns what the debugger is asked for `line`: the line without the question mark that can stand in front, which the debugger does not know. It is empty
 /// when there is nothing to run.
 pub(crate) fn expression_of(line: &str) -> &str {
-    let trimmed = line.trim();
-    trimmed.strip_prefix('?').map_or(trimmed, str::trim_start)
+    line.get(input_start(line)..).unwrap_or_default().trim_end()
+}
+
+/// Returns where in `line` that begins which the debugger is asked: behind the white space in front and the question mark that can stand there. It is the end
+/// of a line with nothing to run.
+pub(crate) fn input_start(line: &str) -> usize {
+    let trimmed = line.trim_start();
+    let input = trimmed.strip_prefix('?').map_or(trimmed, str::trim_start);
+    line.len().saturating_sub(input.len())
 }
 
 #[cfg(test)]

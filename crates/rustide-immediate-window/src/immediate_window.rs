@@ -3,16 +3,18 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Pixels, Point, Render, Styled as _, Subscription, Window, canvas, div, point, px,
+    AnyElement, App, AppContext as _, Context, ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Window, WindowId, canvas, div, point, px,
 };
-use rustide_commands::{Command, CommandArguments, CommandId, Guarded};
-use rustide_editor::{character_length_after, character_length_before, word_deletion_length_after, word_step_before};
+use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin, Guarded};
+use rustide_editor::{character_length_after, character_length_before, text_columns, word_deletion_length_after, word_step_before};
+use rustide_editor_view::CompletedWordPlace;
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, MenuPopup, MenuPopupEvent, OutputReading,
     READ_PROGRAM_OUTPUT, RegistrationError, StatePart, StateRegistry, StatusMessage, TextGeometry, TextKey, ToolWindowEntry, ToolWindowId, TypingReceiver,
     VisibleRows, is_context_menu_key, menu_rows_state, register_tool_window, text_key, to_count, tool_window,
 };
+use rustide_workspace::OUTPUT_TAB_SIZE;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -20,8 +22,8 @@ use crate::{
     sheet::{Sheet, SheetLine},
     sheet_pointer::PointerDrag,
     window_commands::{
-        CANCEL_EVALUATION, CLEAR_LAST_LINE, COPY, CUT, IMMEDIATE_KEY_CONTEXT, NEXT_INPUT, PASTE, PREVIOUS_INPUT, RUN_LAST_LINE, SELECT_ALL, context_menu,
-        register_commands,
+        CANCEL_EVALUATION, CLEAR_LAST_LINE, CLOSE_LIST, COPY, CUT, IMMEDIATE_KEY_CONTEXT, NEXT_INPUT, OPEN_LIST_KEY_CONTEXT, PASTE, PREVIOUS_INPUT,
+        RUN_LAST_LINE, SELECT_ALL, context_menu, register_commands,
     },
 };
 
@@ -40,7 +42,7 @@ const EDIT_COMMANDS: &[(CommandId, CommandId)] = &[
 ];
 
 /// What the state `debug.immediate` holds, for whoever reads it.
-const STATE_DESCRIPTION: &str = "The Immediate window: what was run in the paused program and the answers, as lines with their text, their kind (input, answer, error for the debugger's words when it refused, or message for a sentence of Rustide's own), the number of the input that they belong to and whether that came from an AI agent. Also the number of all lines and of the older ones that are not kept, the text of the last line, which the user types in, whether an answer is awaited, and the context menu. What the program holds is kept from AI agents without a permission: withheld says so instead and names it.";
+const STATE_DESCRIPTION: &str = "The Immediate window: what was run in the paused program and the answers, as lines with their text, their kind (input, answer, error for the debugger's words when it refused, or message for a sentence of Rustide's own), the number of the input that they belong to and whether that came from an AI agent. Also the number of all lines and of the older ones that are not kept, the text of the last line, which the user types in, whether an answer is awaited, and the context menu. The user also reads completionList, the list of names that is open in the last line, or null; AI agents have no part in that. What the program holds is kept from AI agents without a permission: withheld says so instead and names it.";
 
 /// Adds the Immediate window to `app`: its commands, the state `debug.immediate`, and the tool window in `docking`, which Debug > Windows > Immediate shows.
 ///
@@ -86,6 +88,8 @@ pub(crate) struct ImmediateWindow {
     pub(crate) pending_context_menu: Option<Point<Pixels>>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// Tells when the window loses the keyboard, with the operating system's window that it is for.
+    keyboard_loss: Option<(WindowId, Subscription)>,
     /// The subscriptions to the text and the theme.
     _subscriptions: [Subscription; 2],
 }
@@ -110,6 +114,7 @@ impl ImmediateWindow {
             typing_receiver,
             pending_context_menu: None,
             context_menu: None,
+            keyboard_loss: None,
             _subscriptions: subscriptions,
         }
     }
@@ -140,6 +145,7 @@ impl ImmediateWindow {
         let is_in_last_line = service.reading().caret(service.sheet()).line == service.sheet().last_index();
         match (keystroke.key.as_str(), modifiers.control, modifiers.shift) {
             ("enter", false, _) => Self::run_command(RUN_LAST_LINE, context),
+            ("escape", false, false) if service.completion.is_awaited() => Self::run_command(CLOSE_LIST, context),
             ("escape", false, false) if service.is_evaluating() => Self::run_command(CANCEL_EVALUATION, context),
             ("escape", false, false) if !service.sheet().last_line().is_empty() => Self::run_command(CLEAR_LAST_LINE, context),
             ("up", false, false) if is_in_last_line => Self::run_command(PREVIOUS_INPUT, context),
@@ -192,6 +198,40 @@ impl ImmediateWindow {
         left.map_or(geometry.area.origin, below)
     }
 
+    /// Closes the completion list, or gives up the one that is awaited, whenever the sheet loses the keyboard from now on (IMMEDIATE-034).
+    fn follow_keyboard_loss(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let id = window.window_handle().window_id();
+        if self.keyboard_loss.as_ref().is_none_or(|(followed, _)| *followed != id) {
+            let loss = context.on_blur(&self.focus_handle, window, |this, _, blur_context| {
+                this.service.update(blur_context, ImmediateService::close_completion);
+            });
+            self.keyboard_loss = Some((id, loss));
+        }
+    }
+
+    /// Returns the open completion list at its word in the last line, or `None` while none is open, the line is not in view, or nothing was drawn yet.
+    fn render_completion_list(&self, window: &Window, app: &App) -> Option<AnyElement> {
+        let geometry = self.geometry?;
+        let service = self.service.read(app);
+        let (list, word) = service.open_completion_list()?;
+        let (sheet, reading) = (service.sheet(), service.reading());
+        let index = sheet.last_index();
+        if !reading.visible_lines(sheet).contains(&index) {
+            return None;
+        }
+        let scroll = reading.scroll(sheet);
+        let column = text_columns(sheet.last_line().get(..word.start).unwrap_or_default(), OUTPUT_TAB_SIZE);
+        let line_top = geometry.area.top() + px(geometry.row_top(index, scroll));
+        let place = CompletedWordPlace {
+            left: geometry.area.left() + px(geometry.column_left(column, scroll)),
+            line_top,
+            line_bottom: line_top + px(geometry.row_height),
+            area_bottom: geometry.area.bottom(),
+            scale: 1.0,
+        };
+        Some(list.render(place, &ActiveTheme::of(app), window, app))
+    }
+
     /// Opens the context menu at `position` in the window (IMMEDIATE-009).
     fn open_context_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
         let popup = context.new(|popup_context| MenuPopup::new(context_menu(), position, window, popup_context));
@@ -221,6 +261,10 @@ impl ImmediateWindow {
         state.insert("removedLineCount".to_owned(), json!(sheet.removed_count()));
         state.insert("lastLine".to_owned(), json!(sheet.last_line()));
         state.insert("isEvaluating".to_owned(), json!(service.is_evaluating()));
+        // An agent is not even told that there is no list (IMMEDIATE-036).
+        if !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
+            state.insert("completionList".to_owned(), service.completion_state());
+        }
         state.insert("contextMenu".to_owned(), menu_rows_state(&context_menu(), app));
         state.insert("isContextMenuOpen".to_owned(), json!(self.context_menu.is_some()));
         Value::Object(state)
@@ -239,6 +283,8 @@ impl Render for ImmediateWindow {
             self.open_context_menu(position, window, context);
         }
         self.caret_blink.follow_focus(self.focus_handle.is_focused(window), |this| &mut this.caret_blink, context);
+        self.follow_keyboard_loss(window, context);
+        let is_list_open = self.service.read(context).completion.is_open();
         let (view, receiver, typed_in) = (context.entity(), self.typing_receiver.clone(), self.focus_handle.clone());
         // What is visible depends on the size of the text area, which is known once the window is laid out.
         let text = canvas(
@@ -254,18 +300,19 @@ impl Render for ImmediateWindow {
         );
         div()
             .id("immediate-window")
-            .key_context(IMMEDIATE_KEY_CONTEXT)
+            .key_context(if is_list_open { OPEN_LIST_KEY_CONTEXT } else { IMMEDIATE_KEY_CONTEXT })
             .track_focus(&self.focus_handle)
             .size_full()
             .on_key_down(context.listener(Self::key_down))
             .child(text.size_full())
+            .children(self.render_completion_list(window, context))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }
 
 /// Puts `text`, which was typed, into the sheet of `service`. When the sheet cannot have it, the status bar says why.
 fn type_text(service: &Entity<ImmediateService>, text: &str, app: &mut App) {
-    if let Err(reason) = service.update(app, |typed_into, context| typed_into.insert(text, context)) {
+    if let Err(reason) = service.update(app, |typed_into, context| typed_into.type_text(text, context)) {
         StatusMessage::set_guarded(app, Guarded::new(reason, Some(&READ_PROGRAM_OUTPUT)));
     }
 }

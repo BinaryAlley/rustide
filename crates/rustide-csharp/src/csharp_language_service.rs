@@ -12,8 +12,8 @@ use std::{
 use rustide_host_protocol::{
     ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
     CompletionEntry, CompletionEntryKind, CompletionInput, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest,
-    DescribeSymbolOutcome, DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DiagnosticsOutcome, DiagnosticsRequest, DocumentChange, EntryAccessibility,
-    FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
+    DescribeSymbolOutcome, DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DiagnosticsOutcome, DiagnosticsRequest, DocumentChange,
+    EntryAccessibility, FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
     InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
     InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
     SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation,

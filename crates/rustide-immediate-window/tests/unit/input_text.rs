@@ -38,6 +38,20 @@ fn expression_of_when_a_question_mark_is_in_front_should_leave_it_out() {
     }
 }
 
+/// Covers IMMEDIATE-034: what is completed begins where the expression does, and keeps the white space behind it.
+#[test]
+fn input_start_when_a_question_mark_or_white_space_is_in_front_should_be_behind_it() {
+    for (line, expected) in [("", ""), ("a ", "a "), (" ?\t\u{e9} + ", "\u{e9} + "), ("??a", "?a"), (" ? ", ""), ("  ", "")] {
+        // Arrange
+
+        // Act
+        let start = input_start(line);
+
+        // Assert
+        assert_eq!(line.get(start..), Some(expected), "{line:?}");
+    }
+}
+
 /// Covers IMMEDIATE-022: tabs and line breaks are the only control characters that a text can have, and a line has no line break.
 #[test]
 fn check_line_when_a_character_cannot_be_seen_should_return_an_error() {

@@ -2,12 +2,12 @@
 
 use std::{collections::VecDeque, ops::Range};
 
-use gpui::{App, Context, Subscription, Task};
+use gpui::{App, Context, Entity, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_editor::Movement;
 use rustide_user_interface::{
     AgentConnections, AgentPermissions, CommandDispatcher, DebugPhase, DebugService, DebuggedExpression, OutputPlace, OutputReading, OutputViewport,
-    READ_PROGRAM_OUTPUT, RUN_PROGRAMS, text_between,
+    READ_PROGRAM_OUTPUT, RUN_PROGRAMS, main_document_well, text_between,
 };
 use rustide_workspace::ExpressionAnswer;
 
@@ -15,7 +15,9 @@ use crate::{
     input_history::InputHistory,
     input_text::{check_line, check_text, expression_of, has_line_break, runnable_lines},
     line_kind::LineKind,
+    pause_places::{CurrentCall, PausePlaces, PlaceInDocument},
     sheet::{InputMark, Sheet},
+    sheet_completion::SheetCompletion,
 };
 
 /// The Immediate window without its window: the sheet, how the user reads and changes it, and the inputs, which run one after the other in the paused program.
@@ -33,8 +35,16 @@ pub(crate) struct ImmediateService {
     input_count: u64,
     /// What is run now.
     running: Option<RunningInputs>,
-    /// The subscription to the answers.
-    _answers: Subscription,
+    /// The completion list of the last line.
+    pub(crate) completion: SheetCompletion,
+    /// The debugging session.
+    debugger: Entity<DebugService>,
+    /// The call that the program was paused in when the session told of it last.
+    call: Option<CurrentCall>,
+    /// Where the paused program is in the open documents.
+    places: PausePlaces,
+    /// The subscriptions to the answers, to the session and to the open documents.
+    _subscriptions: Vec<Subscription>,
 }
 
 /// The inputs of one text while they are run.
@@ -65,7 +75,13 @@ impl ImmediateService {
     /// Creates the service with an empty sheet. It takes the answers of the debugger from then on.
     pub(crate) fn new(context: &mut Context<'_, Self>) -> Self {
         let debugger = DebugService::global(context);
-        let answers = context.subscribe(&debugger, |this, _, event: &DebuggedExpression, answer_context| this.take_answer(event, answer_context));
+        let mut subscriptions = vec![
+            context.subscribe(&debugger, |this, _, event: &DebuggedExpression, answer_context| this.take_answer(event, answer_context)),
+            context.observe(&debugger, |this, _, observer_context| this.follow_session(observer_context)),
+        ];
+        subscriptions.extend(
+            main_document_well(context).map(|documents| context.observe(&documents, |this, _, observer_context| this.follow_documents(observer_context))),
+        );
         Self {
             sheet: Sheet::default(),
             reading: OutputReading::default(),
@@ -73,7 +89,11 @@ impl ImmediateService {
             history: InputHistory::default(),
             input_count: 0,
             running: None,
-            _answers: answers,
+            completion: SheetCompletion::default(),
+            debugger,
+            call: None,
+            places: PausePlaces::default(),
+            _subscriptions: subscriptions,
         }
     }
 
@@ -101,7 +121,18 @@ impl ImmediateService {
     /// Changes where the caret is, what is selected or what is on the screen.
     pub(crate) fn change_reading(&mut self, change: impl FnOnce(&mut OutputReading, &Sheet), context: &mut Context<'_, Self>) {
         change(&mut self.reading, &self.sheet);
+        self.follow_word(context);
         context.notify();
+    }
+
+    /// Returns where the paused program is in the text of an open document (IMMEDIATE-034).
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no such place, as a sentence: the program is not paused, or its current call has no open source.
+    pub(crate) fn place_of_pause(&self, app: &App) -> Result<PlaceInDocument, String> {
+        check_paused(app)?;
+        self.places.of_current_call(self.debugger.read(app), app)
     }
 
     /// Returns whether text is selected.
@@ -129,6 +160,7 @@ impl ImmediateService {
     /// Returns why the line cannot have this text ([`check_line`]). It stays as it is then.
     pub(crate) fn set_last_line(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         check_line(text)?;
+        self.close_completion(context);
         self.history.leave();
         self.show_last_line(text.to_owned(), text.len(), context);
         Ok(())
@@ -163,12 +195,14 @@ impl ImmediateService {
             }
         });
         self.remove(deleted, context);
+        self.after_deleting(context);
     }
 
     /// Takes away what is selected of the last line and returns it.
     pub(crate) fn cut(&mut self, context: &mut Context<'_, Self>) -> Option<String> {
         let range = self.selection_in_last_line()?;
         let cut = self.sheet.last_line().get(range.clone()).map(str::to_owned)?;
+        self.close_completion(context);
         self.remove(range, context);
         Some(cut)
     }
@@ -181,6 +215,7 @@ impl ImmediateService {
     /// Returns why the sheet cannot have this text, or that there are several lines while an answer is awaited. Nothing changes then.
     pub(crate) fn paste(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         check_text(text)?;
+        self.close_completion(context);
         match runnable_lines(text).as_slice() {
             [] if has_line_break(text) => Ok(()),
             [] => self.insert(text, context),
@@ -239,6 +274,7 @@ impl ImmediateService {
     pub(crate) fn show_previous_input(&mut self, context: &mut Context<'_, Self>) {
         if let Some(input) = self.history.previous(self.sheet.last_line()) {
             let end = input.len();
+            self.close_completion(context);
             self.show_last_line(input, end, context);
         }
     }
@@ -247,12 +283,14 @@ impl ImmediateService {
     pub(crate) fn show_next_input(&mut self, context: &mut Context<'_, Self>) {
         if let Some(input) = self.history.next() {
             let end = input.len();
+            self.close_completion(context);
             self.show_last_line(input, end, context);
         }
     }
 
     /// Empties the last line.
     pub(crate) fn clear_last_line(&mut self, context: &mut Context<'_, Self>) {
+        self.close_completion(context);
         self.history.leave();
         self.show_last_line(String::new(), 0, context);
     }
@@ -262,6 +300,21 @@ impl ImmediateService {
         self.sheet.clear();
         self.reading = self.reading.caught_up(&self.sheet, self.viewport);
         context.notify();
+    }
+
+    /// Takes what the session tells: the list goes with the call that its names are of (IMMEDIATE-034).
+    fn follow_session(&mut self, context: &mut Context<'_, Self>) {
+        let call = CurrentCall::of(self.debugger.read(context));
+        if self.call != call {
+            self.call = call;
+            self.close_completion(context);
+        }
+        self.follow_documents(context);
+    }
+
+    /// Takes the text of each document that was opened or read since the program paused.
+    fn follow_documents(&mut self, context: &mut Context<'_, Self>) {
+        self.places.follow(self.debugger.read(context), context);
     }
 
     /// Checks that a new input can be run.
@@ -294,7 +347,7 @@ impl ImmediateService {
     }
 
     /// Puts `text` in the place of the last line and the caret before its byte `offset`, in view.
-    fn show_last_line(&mut self, text: String, offset: usize, context: &mut Context<'_, Self>) {
+    pub(crate) fn show_last_line(&mut self, text: String, offset: usize, context: &mut Context<'_, Self>) {
         let is_at_end = offset == text.len();
         self.sheet.set_last_line(text);
         if is_at_end {
@@ -465,18 +518,25 @@ pub(crate) enum DeletedSide {
 ///
 /// Returns why not, as a sentence. It has the word for the state of the session when that is the reason (DEBUGRUN-075).
 fn ask(origin: CommandOrigin, line: &str, app: &mut App) -> Result<u64, String> {
-    let phase = DebugService::phase(app);
-    match phase {
-        DebugPhase::Paused => {}
-        DebugPhase::Stopped => return Err("It needs a paused program, and nothing is debugged: the debugging session is stopped.".to_owned()),
-        DebugPhase::Starting | DebugPhase::Running => {
-            return Err(format!("The program has to be paused: the debugging session is {}.", phase.name()));
-        }
-    }
+    check_paused(app)?;
     let expression = expression_of(line).to_owned();
     let debugger = DebugService::global(app);
     let asked = CommandDispatcher::run_for(app, origin, |origin_app| debugger.update(origin_app, |service, context| service.evaluate(expression, context)));
     asked.map_err(|error| format!("The debugger cannot run it now: {error}."))
+}
+
+/// Checks that the program is paused.
+///
+/// # Errors
+///
+/// Returns that it is not, as a sentence with the word for the state of the session (DEBUGRUN-075).
+fn check_paused(app: &App) -> Result<(), String> {
+    let phase = DebugService::phase(app);
+    match phase {
+        DebugPhase::Paused => Ok(()),
+        DebugPhase::Stopped => Err("It needs a paused program, and nothing is debugged: the debugging session is stopped.".to_owned()),
+        DebugPhase::Starting | DebugPhase::Running => Err(format!("The program has to be paused: the debugging session is {}.", phase.name())),
+    }
 }
 
 /// Checks that a further line of the agent `origin` may be run (IMMEDIATE-025).

@@ -4,6 +4,9 @@ use std::rc::Rc;
 
 use gpui::{App, ClipboardItem, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, Guarded, MenuItem, ParameterKind, PermissionNeed};
+use rustide_editor::CompletionOpening;
+use rustide_editor_view::register_completion_host;
+use rustide_language::CompletionTrigger;
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, CommandHandler, DISCARD_UNSAVED_WORK, OutputReading, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, StartingCommandHandler,
 };
@@ -24,6 +27,12 @@ pub(crate) const PREVIOUS_INPUT: CommandId = CommandId::new("immediate.previous-
 pub(crate) const NEXT_INPUT: CommandId = CommandId::new("immediate.next-input");
 /// Esc.
 pub(crate) const CLEAR_LAST_LINE: CommandId = CommandId::new("immediate.clear-last-line");
+/// Finishes the word at the caret, or opens the list.
+const COMPLETE_WORD: CommandId = CommandId::new("immediate.complete-word");
+/// Opens the list of every name.
+const LIST_MEMBERS: CommandId = CommandId::new("immediate.list-members");
+/// Closes the open completion list: the command of the editor's list.
+pub(crate) const CLOSE_LIST: CommandId = CommandId::new("completion.close");
 /// Context menu: Cut.
 pub(crate) const CUT: CommandId = CommandId::new("immediate.cut");
 /// Context menu: Copy.
@@ -37,6 +46,9 @@ const CLEAR: CommandId = CommandId::new("immediate.clear");
 
 /// The key context of the window, where the shortcuts for its text work.
 pub(crate) const IMMEDIATE_KEY_CONTEXT: &str = "ImmediateWindow";
+
+/// The key contexts of the window while its completion list is open: its own with [`rustide_editor_view::HOSTED_LIST_KEY_CONTEXT`].
+pub(crate) const OPEN_LIST_KEY_CONTEXT: &str = "ImmediateWindow HostedCompletionList";
 
 /// What an agent needs for a command that acts on what the sheet holds.
 const READS_PROGRAM: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]);
@@ -65,6 +77,7 @@ const LINE_TEXT: &[CommandParameter] =
 pub(crate) fn register_commands(app: &mut App, service: &Entity<ImmediateService>) -> Result<(), CommandError> {
     register_evaluation_commands(app, service)?;
     register_line_commands(app, service)?;
+    register_completion_commands(app, service)?;
     register_text_commands(app, service)
 }
 
@@ -131,6 +144,27 @@ fn register_line_commands(app: &mut App, service: &Entity<ImmediateService>) -> 
         });
         CommandDispatcher::register(app, of_line(id, label), Some(handler))?;
     }
+    Ok(())
+}
+
+/// Registers the commands that ask for a completion list in the last line, which are for the user only, and has the commands of the open list work there
+/// (IMMEDIATE-036).
+fn register_completion_commands(app: &mut App, service: &Entity<ImmediateService>) -> Result<(), CommandError> {
+    let commands = [
+        (COMPLETE_WORD, "Complete Word in Immediate Window", "Ctrl+Space", CompletionOpening::CompleteWord),
+        (LIST_MEMBERS, "List Members in Immediate Window", "Ctrl+J", CompletionOpening::ListMembers),
+    ];
+    for (id, label, shortcut, opening) in commands {
+        let command = Command::new(id, label).with_shortcut(shortcut).with_shortcut_context(IMMEDIATE_KEY_CONTEXT).with_agent_access(LINE_IS_THE_USERS);
+        let handler = acting(service, move |this, _, context| this.ask_for_completion(CompletionTrigger::Invoked, opening, context));
+        CommandDispatcher::register(app, command, Some(handler))?;
+    }
+    let hosting = service.clone();
+    let host = move |action, arguments: &CommandArguments, host_app: &mut App| {
+        let outcome = hosting.update(host_app, |this, context| this.run_completion_action(action, arguments, context))?;
+        Some(outcome.map_err(|reason| guarded_reason(reason, host_app)))
+    };
+    register_completion_host(app, Rc::new(host));
     Ok(())
 }
 

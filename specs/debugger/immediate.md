@@ -239,6 +239,8 @@ being completed, "the place" is where the program is paused.
     line is run, emptied or replaced, or the window loses the keyboard. An answer for a line that has changed is moved
     forward to what the line is now, or dropped, as in the editor (AGENTS.md rule 25).
   - A failure that typing met with is not told, as with COMPLETION-186.
+  - A name that begins while an answer is awaited, such as that for the space before it, is asked for by itself: after
+    the space there may be no list.
 - **IMMEDIATE-035** — **Working with the list.** It looks, filters, sorts, scrolls and describes like that of the
   editor, and follows the same settings, with these differences:
   - **No row is chosen** when it opens and after each typed or deleted character: the best match, or the first row, has
@@ -252,7 +254,9 @@ being completed, "the place" is where the program is paused.
   - **Esc** closes the list and leaves the text, also while an answer is awaited; only the next Esc does what
     IMMEDIATE-006 and IMMEDIATE-012 say.
   - **Taking a row** replaces the word at the caret in the last line, with the caret behind it. It runs nothing, does
-    not enter the history, and asks the debugger nothing.
+    not enter the history, and asks the debugger nothing. Lists prefer what was committed in the editor
+    (COMPLETION-033), but what is taken here is not remembered: an agent reads the lists of the editor, and their order
+    would tell it what a person has typed in the sheet.
 - **IMMEDIATE-036** — **Commands and state of the list.** `immediate.complete-word` (Ctrl+Space) and
   `immediate.list-members` (Ctrl+J) do in the last line what COMPLETION-010 and COMPLETION-011 say. Like the other
   commands of the last line they are for the user only. While a person has a list open in the sheet, the commands
