@@ -5,6 +5,7 @@ use std::{
     mem,
     path::{Path, PathBuf},
     rc::Rc,
+    slice,
 };
 
 use gpui::{App, AsyncApp, Entity, Subscription};
@@ -13,7 +14,7 @@ use rustide_host_protocol::{CreateProjectOutcome, LeftOutStep, MessageToHost, Of
 use rustide_platform::PathSet;
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DocumentEntry, Evaluations, FileAccess, OpenSolutionSaves, SaveProblem, SettingsRegistry, SolutionReplacement,
-    SolutionService, TextByReader, WaitingAccess, changed_files, main_document_well, open_main_at_place,
+    SolutionService, TextByReader, WaitingAccess, changed_files, follow_changed_files, main_document_well, open_main_at_place,
 };
 use rustide_workspace::{AddedProject, AgentChange, AgentWriting, ProjectConfigurations, ProjectCreationProgress, SolutionFile};
 
@@ -349,6 +350,12 @@ impl CreationRun {
                 }
             }
             SolutionStep::Extend(work) => {
+                app.update(|tab_app| {
+                    if let Some(documents) = main_document_well(tab_app) {
+                        // A tab with the solution file shows what is in it now (FILEOP-094).
+                        follow_changed_files(&documents, slice::from_ref(&created.solution), tab_app);
+                    }
+                });
                 let taken = solution.map(|changed| {
                     app.update(|taking_app| {
                         let is_open = work.is_solution_open(taking_app);

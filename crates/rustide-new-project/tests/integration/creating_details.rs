@@ -50,6 +50,29 @@ fn add_new_project_when_it_is_created_should_only_add_a_line_and_a_document() {
     }
 }
 
+/// Covers NEWPROJ-044 and FILEOP-094: a tab with the solution file shows the line of the project that was created, without unsaved edits. Otherwise the user
+/// goes on writing in a text that is not the one of the file.
+#[test]
+fn add_new_project_when_the_solution_file_is_in_a_tab_should_follow_the_file_there() {
+    // Arrange
+    let creation = CreationShell::new().expect("the shell can be set up");
+    let path = creation.shell.files.solution_path().to_string_lossy().into_owned();
+    creation.shell.run("file.open-file", &[("path", &path)]);
+    creation.begin_gate(false, false).expect("the creation starts");
+
+    // Act
+    creation.creating_host().expect("the host is asked to create").create();
+    let ended = creation.ended();
+
+    // Assert
+    let state = creation.shell.state("shell.documents");
+    let documents = state.get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
+    let tab = documents.into_iter().find(|document| document.get("path") == Some(&json!(path))).unwrap_or_default();
+    let on_disk = creation.shell.solution_text();
+    assert!(ended["result"] == succeeded() && on_disk.contains("Gate.csproj"), "{ended}: {on_disk}");
+    assert_eq!((tab.pointer("/state/text"), tab.get("isDirty")), (Some(&json!(on_disk)), Some(&json!(false))), "{tab}");
+}
+
 /// Covers NEWPROJ-046, NEWPROJ-057 and NEWPROJ-100: no state that an agent reads names a place that only the host has named.
 #[test]
 fn creations_when_the_host_names_a_place_outside_should_have_it_in_no_state_of_an_agent() {
