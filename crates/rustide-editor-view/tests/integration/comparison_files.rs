@@ -3,6 +3,7 @@
 use std::{fs, path::Path};
 
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_editor_view::MAXIMUM_COMPARED_BYTES;
 use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, OUTSIDE_REFUSAL, StateRegistry};
 use serde_json::{Value, json};
 
@@ -99,6 +100,34 @@ fn compare_files_when_a_file_cannot_be_compared_should_say_why() {
     assert_eq!(missing, CommandOutcome::Completed, "the disk is looked at in the background");
     assert!(status(&fixture).contains("Gone.cs"), "{}", status(&fixture));
     assert_eq!(read(&fixture, "comparison.active"), Value::Null);
+}
+
+/// Covers COMPARE-062 and COMPARE-066: a left file without a text, or with more than 16 MiB, is told in place of its text, and both are compared byte by byte.
+#[test]
+fn compare_files_when_the_left_file_has_no_text_to_show_should_compare_them_as_a_whole() {
+    let large = vec![b'x'; MAXIMUM_COMPARED_BYTES.saturating_add(1)];
+    let cases = [
+        ("no text", b"\xFF\x00\x01".to_vec(), b"\xFF\x00\x01".to_vec(), "The versions are the same.", "UTF-8"),
+        ("the last byte", b"\xFF\x00\x01".to_vec(), b"\xFF\x00\x02".to_vec(), "The versions differ.", "UTF-8"),
+        ("the length", b"\xFF\x00\x01".to_vec(), b"\xFF\x00\x01\x02".to_vec(), "The versions differ.", "UTF-8"),
+        ("too large", large, b"one".to_vec(), "The versions differ.", "16 MiB"),
+    ];
+    for (case, earlier, now, expected, reason) in cases {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let left = fixture.file("Old.cs", &earlier).expect("the file can be written");
+        let right = fixture.file("New.cs", &now).expect("the file can be written");
+
+        // Act
+        let outcome = compare_files(&fixture, &left, &right);
+
+        // Assert
+        let state = read(&fixture, "comparison.active");
+        let without = &state["left"]["withoutText"];
+        assert_eq!((outcome, &state["message"]), (CommandOutcome::Completed, &json!(expected)), "case: {case}, {state}");
+        assert_eq!(without["size"], json!(earlier.len()), "case: {case}, {state}");
+        assert!(without["reason"].as_str().is_some_and(|text| text.contains(reason)) && without["date"].is_u64(), "case: {case}, {state}");
+    }
 }
 
 /// Covers COMPARE-104 and COMPARE-105: an agent compares files of its folders, and is refused with the sentence of the closed place when one is outside.

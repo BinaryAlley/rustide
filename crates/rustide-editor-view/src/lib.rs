@@ -129,6 +129,7 @@ mod unnecessary_code;
 mod using_directives;
 mod white_space_marks;
 mod whole_text_request;
+mod whole_versions;
 mod written_file;
 
 pub use comparison_document::{ComparisonDocument, ComparisonWithFile};

@@ -16,6 +16,7 @@ use crate::{
     comparison_moving::{NEXT_DIFFERENCE, NEXT_DIFFERENCE_ICON, PREVIOUS_DIFFERENCE, PREVIOUS_DIFFERENCE_ICON, READ_AGAIN, in_comparison},
     comparison_options::TOGGLE_IGNORE_TRIM_WHITESPACE,
     comparison_summary::{SUMMARY_ICON, ShownLines, TOGGLE_SUMMARY},
+    whole_versions::COMPARING,
 };
 
 /// Shows or hides what stages single differences (COMPARE-084), which is not built yet.
@@ -25,14 +26,14 @@ const TOGGLE_STAGING_CONTROLS: CommandId = CommandId::new("comparison.toggle-sta
 const STAGING_CONTROLS_ICON: &str = "staging-controls";
 
 impl ComparisonDocument {
-    /// Returns what the upper line says about the number of differences: that it is not known yet (COMPARE-015), the number, or that there are none
-    /// (COMPARE-060).
+    /// Returns what the upper line says about the number of differences: that it is not known yet (COMPARE-015), the number, that there are none
+    /// (COMPARE-060), or whether versions without a text differ (COMPARE-062).
     pub fn counts_text(&self, app: &App) -> SharedString {
-        if self.failure(app).is_some() {
-            return "Not compared".into();
+        if let Some(whole) = self.whole_text(app) {
+            return whole;
         }
         match self.comparison(app).filter(|_| !self.is_comparing()).map(|comparison| comparison.difference_count()) {
-            None => "Comparing...".into(),
+            None => COMPARING.into(),
             Some(0) => "No changes".into(),
             Some(1) => "1 change".into(),
             Some(count) => format!("{count} changes").into(),

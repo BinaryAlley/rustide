@@ -601,6 +601,11 @@ impl EditorView {
         }
     }
 
+    /// Returns the fingerprint of what the file holds on the disk as far as this editor knows, once its text was read or saved.
+    pub(crate) fn disk_fingerprint(&self) -> Option<FileFingerprint> {
+        *self.disk_content.lock()
+    }
+
     /// Lets the file be written like `written_as` from now on.
     pub(crate) fn set_written_as(&mut self, written_as: WrittenAs) {
         if let DocumentState::Ready { model, encoding } = &mut self.state {

@@ -1,6 +1,8 @@
 //! The comparison of two files of the user (COMPARE-066), from the command `comparison.compare-files`.
 
 use std::{
+    fs::{self, File},
+    io::{self, BufRead as _, BufReader, ErrorKind},
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -8,13 +10,17 @@ use std::{
 use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_platform::{PathDestination, is_same_path};
+use rustide_text::EncodingDetection;
 use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage, SystemEncoding, TextByReader};
-use rustide_workspace::TextFile;
+use rustide_workspace::{TextFile, TextFileError};
 
-use crate::{ComparisonWithFile, comparison_document::file_name};
+use crate::{ComparisonWithFile, EarlierText, MAXIMUM_COMPARED_BYTES, SameVersionCheck, VersionReading, VersionWithoutText, comparison_document::file_name};
 
 /// Compares two files. Other features run it too, such as the Solution Explorer for the file that the user chooses.
 const COMPARE_FILES: CommandId = CommandId::new("comparison.compare-files");
+
+/// How many bytes of a file are read at once to compare it as a whole.
+const READ_SIZE: usize = 64 * 1024;
 
 /// The input of [`COMPARE_FILES`].
 const PARAMETERS: &[CommandParameter] = &[
@@ -53,16 +59,18 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
     let reading = app.background_executor().spawn(async move {
         // What refuses an agent names no file.
         access.check_on_disk(&left).and_then(|()| access.check_on_disk(&right)).map_err(TextByReader::new)?;
-        match TextFile::read_as(&left, detection) {
-            Ok(earlier_text) => Ok(ComparisonWithFile { file: right, earlier_path: left, earlier_version: "".into(), earlier_text: earlier_text.into(), version: "".into() }),
-            Err(error) => {
-                tracing::warn!(%error, "a file to compare cannot be read");
-                let message = format!("{} cannot be compared, because it cannot be read as text.", file_name(&left));
-                // The name of a file that is closed to agents is not told to them with the reason, nor that of one that leads to such a place.
-                let destination = PathDestination::of(&left);
-                Err(TextByReader::new(message).or_without(vec![left], NOT_COMPARED).or_without_place(destination, NOT_COMPARED))
+        let why_not = match fs::metadata(&left) {
+            Ok(metadata) if !metadata.is_file() => "it is no file",
+            Err(error) if error.kind() == ErrorKind::NotFound => "it is not there",
+            Ok(_) | Err(_) => {
+                let earlier_text = read_file(&left, detection);
+                return Ok(ComparisonWithFile { file: right, earlier_path: left, earlier_version: "".into(), earlier_text, version: "".into() });
             }
-        }
+        };
+        let message = format!("{} cannot be compared, because {why_not}.", file_name(&left));
+        // The name of a file that is closed to agents is not told to them with the reason, nor that of one that leads to such a place.
+        let destination = PathDestination::of(&left);
+        Err(TextByReader::new(message).or_without(vec![left], NOT_COMPARED).or_without_place(destination, NOT_COMPARED))
     });
     app.spawn(async move |task_context| {
         let read = reading.await;
@@ -77,6 +85,59 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
     })
     .detach();
     Ok(())
+}
+
+/// Returns what the file at `path` is, with its text in the encoding that `detection` finds. Blocks, so it is called on a background thread (AGENTS.md rule
+/// 24).
+fn read_file(path: &Path, detection: EncodingDetection) -> EarlierText {
+    let metadata = fs::metadata(path).ok();
+    let size = metadata.as_ref().map(fs::Metadata::len);
+    let without_text = |reason: String| {
+        let compared = path.to_path_buf();
+        let check = SameVersionCheck::new(move |file| {
+            have_same_bytes(&compared, file).inspect_err(|error| tracing::debug!(%error, "two files cannot be compared")).ok()
+        });
+        EarlierText::NotShown(VersionWithoutText { reason: reason.into(), size, date: metadata.and_then(|found| found.modified().ok()), check })
+    };
+    if size.is_some_and(|size| usize::try_from(size).map_or(true, |size| size > MAXIMUM_COMPARED_BYTES)) {
+        return without_text(VersionWithoutText::TOO_LARGE.to_owned());
+    }
+    match TextFile::read_as(path, detection) {
+        Ok(file) => file.into(),
+        Err(error @ TextFileError::NotText { .. }) => without_text(VersionWithoutText::reason_of_no_text(&error.reason())),
+        Err(error) => {
+            let again = path.to_path_buf();
+            EarlierText::Unreadable {
+                reason: format!("{} cannot be read: {}", file_name(path), error.reason()).into(),
+                reading: VersionReading::new(move || read_file(&again, detection)),
+            }
+        }
+    }
+}
+
+/// Returns whether the files at `left` and `right` hold the same bytes. Of files with the same length it reads as much as is the same.
+///
+/// # Errors
+///
+/// Returns why one of them cannot be read.
+fn have_same_bytes(left: &Path, right: &Path) -> io::Result<bool> {
+    let (left, right) = (File::open(left)?, File::open(right)?);
+    if left.metadata()?.len() != right.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut left, mut right) = (BufReader::with_capacity(READ_SIZE, left), BufReader::with_capacity(READ_SIZE, right));
+    loop {
+        let (of_left, of_right) = (left.fill_buf()?, right.fill_buf()?);
+        let length = of_left.len().min(of_right.len());
+        if length == 0 {
+            return Ok(of_left.len() == of_right.len());
+        }
+        if of_left.get(..length) != of_right.get(..length) {
+            return Ok(false);
+        }
+        left.consume(length);
+        right.consume(length);
+    }
 }
 
 /// Returns the full path that `arguments` have under `name`.

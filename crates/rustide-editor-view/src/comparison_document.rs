@@ -20,7 +20,7 @@ use rustide_commands::{
 };
 use rustide_editor::{ComparedRows, DisplayRow, EditorModel, RowGap, Selection, ZoomLevel};
 use rustide_platform::is_same_path;
-use rustide_text::{ComparedSide, ComparisonSummary, LineEnding, TextComparison, TextEncoding, TextPosition, TextVersion, WhiteSpaceAtEnds};
+use rustide_text::{ComparedSide, ComparisonSummary, TextComparison, TextPosition, TextVersion, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SecondView, SettingsRegistry,
@@ -38,11 +38,11 @@ use crate::{
     comparison_state::lines_on,
     comparison_summary::{ShownLines, compared_rows},
     comparison_upper_line::render_failure,
-    earlier_text::{EarlierSide, EarlierText, empty_text},
-    editor_navigation::NavigationReport,
+    earlier_text::{EarlierSide, EarlierText, HiddenDifference, empty_text},
     editor_view::PlaceToShow,
     held_documents::{document_to_compare, give_tab, hold_document},
     joined_selection::JoinedSelection,
+    whole_versions::WholeVersions,
 };
 
 /// Moves the line between the two texts, as dragging it does (COMPARE-044).
@@ -103,10 +103,10 @@ enum RightText {
 type SeenView = (f32, f32, Option<ZoomLevel>);
 
 /// The version of a text, with the hints, the gap and the folded lines that its rows have.
-type PlacedRows = (TextVersion, Arc<[DisplayRow]>, Option<RowGap>, Option<ComparisonSummary>);
+pub(crate) type PlacedRows = (TextVersion, Arc<[DisplayRow]>, Option<RowGap>, Option<ComparisonSummary>);
 
 /// Two texts that are compared, the left one first, and how.
-type ComparedVersions = (TextVersion, TextVersion, WhiteSpaceAtEnds);
+pub(crate) type ComparedVersions = (TextVersion, TextVersion, WhiteSpaceAtEnds);
 
 /// The two editors of a comparison with what is above them.
 pub struct ComparisonDocument {
@@ -129,10 +129,12 @@ pub struct ComparisonDocument {
     right_text: RightText,
     /// What the version at the left is, beside its text.
     pub(crate) earlier: EarlierSide,
+    /// What is known of the versions as a whole, when one has no text to show.
+    pub(crate) whole: WholeVersions,
     /// Which lines are shown (COMPARE-055).
     pub(crate) shown_lines: ShownLines,
     /// Whether the left text is a new one whose differences are not known, so that the rows known until now do not fit it.
-    is_left_text_new: bool,
+    pub(crate) is_left_text_new: bool,
     /// The editors, the left one first.
     editors: [Entity<EditorView>; 2],
     /// Which side has the keyboard.
@@ -142,13 +144,13 @@ pub struct ComparisonDocument {
     /// How far each editor was scrolled when both were brought together last.
     seen: [SeenView; 2],
     /// The rows of the right text that the left one was last placed beside: its version, the hints, the gap and what the summary folds.
-    placed_beside: Option<PlacedRows>,
+    pub(crate) placed_beside: Option<PlacedRows>,
     /// The versions of both texts whose differences are found or being looked for, and whether white space at the ends of lines counts for them.
-    compared: Option<ComparedVersions>,
+    pub(crate) compared: Option<ComparedVersions>,
     /// What looks for the differences, and what stops it.
-    comparing: Option<(Task<()>, Arc<AtomicBool>)>,
+    pub(crate) comparing: Option<(Task<()>, Arc<AtomicBool>)>,
     /// Whether the first difference is still to be shown, which it is when it is found, unless somebody has scrolled by then (COMPARE-015).
-    shows_first_difference: bool,
+    pub(crate) shows_first_difference: bool,
     /// The left text's part of the width (COMPARE-044).
     left_share: f32,
     /// How far right of its left edge the pointer holds the line between the texts, while it is dragged.
@@ -256,11 +258,7 @@ impl ComparisonDocument {
         let keyboard = Rc::new(Cell::new(ComparedSide::Right));
         let (earlier, earlier_text) = earlier_text.into_side();
         let role = |side: ComparedSide| ComparedRole::new(side, Rc::clone(&keyboard));
-        let (text, reason) = earlier_text.map_or_else(|reason| (empty_text(), Some(reason)), |text| (text, None));
-        let left = EditorView::open_compared_text(earlier_path.clone(), text, role(ComparedSide::Left), context);
-        if let Some(reason) = reason {
-            left.update(context, |view, editor_context| view.finish_load(Err(reason), editor_context));
-        }
+        let left = open_earlier_text(&earlier_path, earlier_text, role(ComparedSide::Left), context);
         let (document, right) = if let Some(open) = document {
             hold_document(&open, context);
             let right = EditorView::open_compared_document(&open, Rc::clone(&keyboard), context);
@@ -296,6 +294,7 @@ impl ComparisonDocument {
             document,
             right_text,
             earlier,
+            whole: WholeVersions::default(),
             shown_lines: ShownLines::default(),
             is_left_text_new: false,
             editors: [left, right],
@@ -312,6 +311,7 @@ impl ComparisonDocument {
             _subscriptions: subscriptions,
         };
         view.follow_paths(context);
+        view.look_at_whole_versions(context);
         view.compare(context);
         view
     }
@@ -353,40 +353,18 @@ impl ComparisonDocument {
         *left_version = earlier_version;
         self.earlier_path = earlier_path;
         self.follow_paths(context);
-        context.notify();
-        let left = self.editor(ComparedSide::Left).clone();
-        let (earlier, earlier_text) = earlier_text.into_side();
-        self.earlier = earlier;
-        let known = left.read(context).model().map(|model| (model.snapshot(), model.snapshot().position_of(model.selection().head)));
-        if known.as_ref().zip(earlier_text.as_ref().ok()).is_some_and(|((shown, _), file)| shown.has_text(&file.text)) {
-            return;
-        }
-        self.compared = None;
-        self.is_left_text_new = true;
-        self.shows_first_difference = false;
-        left.update(context, |view, editor_context| {
-            view.finish_load(earlier_text, editor_context);
-            if let Some((_, caret)) = known {
-                view.go_to_place(caret..caret, PlaceToShow::Caret, NavigationReport::Nothing, editor_context);
-            }
-        });
-        self.compare(context);
+        self.take_earlier_text(earlier_text, context);
     }
 
-    /// Returns what is said about equal texts of which something that is not shown differs (COMPARE-061): their line endings and white space that is
-    /// ignored.
+    /// Returns what is said about equal texts of which something that is not shown differs (COMPARE-061): their line endings, their encoding and white
+    /// space that is ignored.
     pub fn message(&self, app: &App) -> Option<SharedString> {
         let hidden = self.lines_hidden_in_equal_texts(app)?;
-        let (_, line_ending) = self.document.read(app).written_as()?;
-        let endings = self.earlier.line_ending().filter(|earlier| *earlier != line_ending).map(|earlier| (earlier.name(), line_ending.name()));
-        let lines = if hidden == 1 { "1 line".to_owned() } else { format!("{hidden} lines") };
-        let what_differs = match (endings, hidden) {
-            (None, 0) => return None,
-            (Some((earlier, now)), 0) => format!("the line endings differ: {earlier} and {now}."),
-            (None, _) => format!("white space at the start or end of {lines} differs."),
-            (Some((earlier, now)), _) => format!("the line endings, {earlier} and {now}, and white space at the start or end of {lines} differ."),
-        };
-        Some(format!("The texts are the same. Only {what_differs}").into())
+        let mut differences = self.earlier.differences_from(self.document.read(app).written_as()?);
+        if hidden > 0 {
+            differences.push(HiddenDifference::of_white_space(hidden));
+        }
+        HiddenDifference::sentence(&differences).map(|what_differs| format!("The texts are the same. Only {what_differs}").into())
     }
 
     /// Returns how many lines of texts without any difference are equal only because white space at their ends is ignored, or `None` when the texts differ or
@@ -394,25 +372,6 @@ impl ComparisonDocument {
     pub(crate) fn lines_hidden_in_equal_texts(&self, app: &App) -> Option<usize> {
         let comparison = self.comparison(app).filter(|_| self.has_document() && !self.is_comparing())?;
         (comparison.difference_count() == 0).then(|| comparison.hidden_line_count())
-    }
-
-    /// Returns why the text at the right cannot be read, when it cannot (COMPARE-063).
-    pub fn failure(&self, app: &App) -> Option<SharedString> {
-        self.document.read(app).load_error().map(|reason| reason.to_owned().into())
-    }
-
-    /// Reads the text at the right again after that failed.
-    ///
-    /// # Errors
-    ///
-    /// Returns that it was read, because reading it again would give up what was changed in it since.
-    pub(crate) fn read_again(&self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        if self.failure(context).is_none() {
-            return Err("The texts of this comparison were read already.".to_owned());
-        }
-        self.document.update(context, EditorView::load);
-        context.notify();
-        Ok(())
     }
 
     /// Returns which side has the keyboard: what commands act on (COMPARE-046).
@@ -437,7 +396,7 @@ impl ComparisonDocument {
 
     /// Returns whether the differences are still being looked for.
     pub const fn is_comparing(&self) -> bool {
-        self.comparing.is_some()
+        self.comparing.is_some() || self.whole.is_busy()
     }
 
     /// Returns how far each text is scrolled, in rows and columns, and its zoom in percent, the left one first.
@@ -471,6 +430,7 @@ impl ComparisonDocument {
             // The document has another file since.
             self.follow_paths(context);
         }
+        self.look_at_whole_versions(context);
         let is_unsaved = self.document.read(context).is_dirty();
         if is_unsaved == self.is_unsaved {
             return;
@@ -657,10 +617,11 @@ impl ComparisonDocument {
 
     /// Returns what of the two texts the mode shows, below their names.
     fn render_texts(&self, theme: &Theme, context: &Context<'_, Self>) -> [Div; 2] {
-        let shown = match self.mode {
+        let mode = self.drawn_mode(context);
+        let shown = match mode {
             ComparisonMode::SideBySide => {
                 let gap = div().flex_none().w(to_pixels(theme.metrics.splitter_width)).into_any_element();
-                let names = self.beside(self.render_name(ComparedSide::Left, theme), gap, self.render_name(ComparedSide::Right, theme), theme);
+                let names = self.beside(self.render_name(ComparedSide::Left, mode, theme), gap, self.render_name(ComparedSide::Right, mode, theme), theme);
                 let divider = Self::render_divider(theme, context);
                 return [names, self.beside(self.render_text(ComparedSide::Left, context), divider, self.render_text(ComparedSide::Right, context), theme)];
             }
@@ -668,7 +629,7 @@ impl ComparisonDocument {
             // The removed lines are drawn over the room for them in the editor of the right text.
             ComparisonMode::Inline | ComparisonMode::RightOnly => ComparedSide::Right,
         };
-        [div().w_full().child(self.render_name(shown, theme)), div().w_full().child(self.render_text(shown, context))]
+        [div().w_full().child(self.render_name(shown, mode, theme)), div().w_full().child(self.render_text(shown, context))]
     }
 
     /// Gives the left text `share` of the width. How little each side can have depends on how wide they are drawn ([`Self::kept_share`]).
@@ -722,15 +683,15 @@ impl ComparisonDocument {
         ))
     }
 
-    /// Returns the line with the name of the text on `side` (COMPARE-012), as wide as that text.
-    fn render_name(&self, side: ComparedSide, theme: &Theme) -> AnyElement {
+    /// Returns the line with the name of the text on `side` (COMPARE-012), as wide as that text, when both are drawn in `mode`.
+    fn render_name(&self, side: ComparedSide, mode: ComparisonMode, theme: &Theme) -> AnyElement {
         let [left, right] = &self.names;
         let ((name, full_path), selector) = match side {
             ComparedSide::Left => (left.clone(), "comparison-name-left"),
             ComparedSide::Right => (right.clone(), "comparison-name-right"),
         };
         // One editor for both files has both names above it (COMPARE-012).
-        let is_of_both = self.is_of_two_files() && self.mode == ComparisonMode::Inline;
+        let is_of_both = self.is_of_two_files() && mode == ComparisonMode::Inline;
         let name = if is_of_both { format!("{} vs. {name}", self.name(ComparedSide::Left)).into() } else { name };
         div()
             .id(selector)
@@ -766,13 +727,15 @@ impl ComparisonDocument {
             this.give_keyboard(side);
             press_context.notify();
         });
-        let failure = (side == ComparedSide::Right).then(|| self.failure(context)).flatten();
-        let shown = failure.map_or_else(
+        let theme = ActiveTheme::of(context);
+        let failure = self.failure_of(side, context).map(|reason| render_failure(reason, &theme));
+        let in_its_place = failure.or_else(|| self.without_text(side, context).map(|version| version.render(side, &theme)));
+        let shown = in_its_place.map_or_else(
             || self.editor(side).clone().into_any_element(),
-            |reason| {
+            |told| {
                 // The editor is not drawn, but it has the keyboard. A focus that nothing in the window holds would be given back for ever.
                 let focus = self.editor(side).focus_handle(context);
-                div().size_full().track_focus(&focus).child(render_failure(reason, &ActiveTheme::of(context))).into_any_element()
+                div().size_full().track_focus(&focus).child(told).into_any_element()
             },
         );
         div().debug_selector(move || selector.to_owned()).size_full().capture_any_mouse_down(press).child(shown).into_any_element()
@@ -852,6 +815,18 @@ fn run_move(share: f32, app: &mut App) {
     let share = share.clamp(f32::EPSILON, 1.0 - f32::EPSILON);
     let outcome = CommandDispatcher::run(MOVE_COMPARISON_DIVIDER, &CommandArguments::default().with("share", share.to_string()), app);
     tracing::trace!(?outcome, "the line between two compared texts was dragged");
+}
+
+/// Returns an editor with `text`, that of the earlier version, which was called `path`, or one that says why there is none.
+fn open_earlier_text(path: &Path, text: Result<TextFile, String>, role: ComparedRole, app: &mut App) -> Entity<EditorView> {
+    match text {
+        Ok(file) => EditorView::open_compared_text(path.to_path_buf(), file, role, app),
+        Err(reason) => {
+            let editor = EditorView::open_compared_text(path.to_path_buf(), empty_text(), role, app);
+            editor.update(app, |view, context| view.finish_load(Err(reason), context));
+            editor
+        }
+    }
 }
 
 /// Returns how far `editor` is scrolled, and its zoom once it has a text.

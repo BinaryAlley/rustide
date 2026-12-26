@@ -2,7 +2,7 @@
 
 use gpui::{App, Entity, Task};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
+use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EarlierText, SameVersionCheck, VersionWithoutText};
 use rustide_text::TextEncoding;
 use rustide_user_interface::{AgentFolders, CommandDispatcher, DocumentEntry, FolderPlace, GIT_FOLDER_REFUSAL, OUTSIDE_REFUSAL, StateRegistry};
 use rustide_workspace::TextFile;
@@ -105,6 +105,38 @@ fn read_when_a_comparison_is_active_should_describe_both_sides() {
     assert!(of_side("right", "snapshotVersion").is_u64(), "{state}");
     assert_eq!((state.get("keyboardSide"), state.get("currentDifference")), (Some(&json!("right")), Some(&json!(0))), "{state}");
     assert_eq!((state.get("addedLineCount"), state.get("removedLineCount")), (Some(&json!(1)), Some(&json!(1))), "{state}");
+}
+
+/// Covers COMPARE-105 and COMPARE-062: of a version without a text that is closed to it an agent reads neither the reason nor the size, nor that there is one.
+#[test]
+fn read_when_a_version_without_a_text_is_closed_to_an_agent_should_tell_nothing_of_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let file = fixture.file("Sample.cs", "new\n").expect("the file can be written");
+    let version = VersionWithoutText { reason: "secret".into(), size: Some(81_234), date: None, check: SameVersionCheck::new(|_| Some(true)) };
+    let comparison = ComparisonWithFile {
+        earlier_path: file.clone(),
+        file,
+        earlier_version: "a1b2c3d4".into(),
+        earlier_text: EarlierText::NotShown(version),
+        version: "Working tree".into(),
+    };
+    fixture.context.update(|app| comparison.open(app)).expect("the comparison opens");
+    let looking = prepare_as(&fixture, OTHER_AGENT);
+    fixture.wait_for_structure();
+
+    // Act
+    let state = read_as(&fixture, OTHER_AGENT);
+
+    // Assert
+    drop(looking);
+    assert_eq!(state, json!({ "withheld": true }));
+    let read_again = fixture.context.update(|app| {
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(OTHER_AGENT)), |agent_app| {
+            CommandDispatcher::run(CommandId::new("comparison.read-again"), &CommandArguments::default(), agent_app)
+        })
+    });
+    assert!(matches!(&read_again, CommandOutcome::Failed { message } if message == OUTSIDE_REFUSAL), "{read_again:?}");
 }
 
 /// Covers COMPARE-101: a difference has its lines on both sides, with the changed words as ranges in bytes of their line.

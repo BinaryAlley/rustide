@@ -135,6 +135,9 @@ impl ComparisonDocument {
 
     /// Returns the differences of the texts as they are now, once they were found.
     pub(crate) fn comparison(&self, app: &App) -> Option<TextComparison> {
+        if self.whole_text(app).is_some() {
+            return None;
+        }
         let model = self.editor(ComparedSide::Right).read(app).model()?;
         Some(model.outlining().display_map().compared_rows()?.comparison().clone())
     }

@@ -367,6 +367,18 @@ impl EditorView {
         context.notify();
     }
 
+    /// Lets the text have its own rows only, because there is no other text beside it any more (COMPARE-062).
+    pub(crate) fn leave_other_text(&mut self, context: &mut Context<'_, Self>) {
+        if let Ok(model) = self.model_mut() {
+            model.set_compared_rows(None);
+        }
+        if let Some(role) = self.embedding.compared_role_mut() {
+            role.marks.clear();
+        }
+        self.follow_rows();
+        context.notify();
+    }
+
     /// Returns where the differences are in the vertical scroll bar, which shows `visible` rows and whose track is `track` high, and how
     /// thick the border of each is (COMPARE-039).
     pub(crate) fn difference_marks(&self, model: &EditorModel, (visible, track): (usize, f32), theme: &Theme) -> (Rc<[Range<f32>]>, f32) {

@@ -12,6 +12,9 @@ pub const MAXIMUM_COMPARED_BYTES: usize = 16 * 1024 * 1024;
 /// What the commands of an editor say whose version has no text.
 const NO_TEXT: &str = "This version has no text that can be shown.";
 
+/// Answers whether the file at a path is the same as an earlier version, or `None` when that cannot be found out.
+type AskWhetherSame = dyn Fn(&Path) -> Option<bool> + Send + Sync;
+
 /// What whoever has read an earlier version of a file found.
 #[derive(Debug, Clone)]
 pub enum EarlierText {
@@ -43,13 +46,23 @@ pub struct VersionWithoutText {
     pub check: SameVersionCheck,
 }
 
+impl VersionWithoutText {
+    /// The reason of a version with more than [`MAXIMUM_COMPARED_BYTES`].
+    pub const TOO_LARGE: &str = "Its lines are not compared, because it has more than 16 MiB.";
+
+    /// Returns the reason of a version whose bytes are no text, as `error` says.
+    pub fn reason_of_no_text(error: &str) -> String {
+        format!("Its lines cannot be compared: {error}.")
+    }
+}
+
 /// Reads an earlier version again. It blocks, so the comparison calls it on a background thread (AGENTS.md rule 24).
 #[derive(Clone)]
 pub struct VersionReading(Arc<dyn Fn() -> EarlierText + Send + Sync>);
 
 /// Finds out whether a file holds the same as an earlier version. It blocks, so the comparison calls it on a background thread (AGENTS.md rule 24).
 #[derive(Clone)]
-pub struct SameVersionCheck(Arc<dyn Fn(&Path) -> Option<bool> + Send + Sync>);
+pub struct SameVersionCheck(Arc<AskWhetherSame>);
 
 /// What a comparison keeps of the version at its left beside the text, which its editor has.
 #[derive(Debug, Clone)]
@@ -93,12 +106,73 @@ impl EarlierText {
 }
 
 impl EarlierSide {
+    /// Returns the encoding of the text, if there is one.
+    pub(crate) const fn encoding(&self) -> Option<TextEncoding> {
+        match self {
+            Self::Text { encoding, .. } => Some(*encoding),
+            Self::Missing | Self::NotShown(_) | Self::Unreadable { .. } => None,
+        }
+    }
+
+    /// Returns how the text was written otherwise than one that is written with `encoding` and `line_ending` (COMPARE-061).
+    pub(crate) fn differences_from(&self, (encoding, line_ending): (TextEncoding, LineEnding)) -> Vec<HiddenDifference> {
+        let endings = self.line_ending().filter(|earlier| *earlier != line_ending);
+        let endings = endings.map(|earlier| HiddenDifference::between("the line endings differ", "the line endings", (earlier.name(), line_ending.name())));
+        let encodings = self.encoding().filter(|earlier| *earlier != encoding).map(|earlier| match (earlier, encoding) {
+            (TextEncoding::Utf8WithByteOrderMark, TextEncoding::Utf8) => HiddenDifference::of_byte_order_mark("left"),
+            (TextEncoding::Utf8, TextEncoding::Utf8WithByteOrderMark) => HiddenDifference::of_byte_order_mark("right"),
+            (earlier, now) => HiddenDifference::between("the encoding differs", "the encoding", (earlier.name(), now.name())),
+        });
+        endings.into_iter().chain(encodings).collect()
+    }
+
     /// Returns the line ending of the text, unless there is none or it has a single line.
     pub(crate) const fn line_ending(&self) -> Option<LineEnding> {
         match self {
             Self::Text { line_ending, .. } => *line_ending,
             Self::Missing | Self::NotShown(_) | Self::Unreadable { .. } => None,
         }
+    }
+}
+
+/// Something that differs between equal texts and is not shown (COMPARE-061).
+#[derive(Debug)]
+pub(crate) struct HiddenDifference {
+    /// What is said of it when nothing else differs.
+    alone: String,
+    /// What is said of it among others.
+    among_others: String,
+}
+
+impl HiddenDifference {
+    /// Creates the one between the two names in `names`, that of the left text first, of something that `differs` says alone and `what` among others.
+    fn between(differs: &str, what: &str, (left, right): (&str, &str)) -> Self {
+        Self { alone: format!("{differs}: {left} and {right}."), among_others: format!("{what}, {left} and {right},") }
+    }
+
+    /// Creates the one that only the text on `side` has a byte order mark.
+    fn of_byte_order_mark(side: &str) -> Self {
+        Self {
+            alone: format!("the byte order mark differs: the {side} text has one."),
+            among_others: format!("the byte order mark, which the {side} text has,"),
+        }
+    }
+
+    /// Creates the one of white space at the ends of `line_count` lines.
+    pub(crate) fn of_white_space(line_count: usize) -> Self {
+        let lines = if line_count == 1 { "1 line".to_owned() } else { format!("{line_count} lines") };
+        let what = format!("white space at the start or end of {lines}");
+        Self { alone: format!("{what} differs."), among_others: what }
+    }
+
+    /// Returns what is said of `differences` after the word "Only", or `None` when there are none.
+    pub(crate) fn sentence(differences: &[Self]) -> Option<String> {
+        let (last, before) = differences.split_last()?;
+        if before.is_empty() {
+            return Some(last.alone.clone());
+        }
+        let before: Vec<&str> = before.iter().map(|difference| difference.among_others.as_str()).collect();
+        Some(format!("{} and {} differ.", before.join(" "), last.among_others))
     }
 }
 

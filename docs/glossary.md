@@ -442,6 +442,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`RepositoryPath`). Its **quoted form** names such a path exactly; its **shown text** is for people.
 - **Committed version**: what Git tells of a file in a commit, as a checkout would write it: a text, or why there is none
   (`CommittedVersion`).
+- **Version without a text**: a version in a comparison that is there but is no text, or too large to compare its lines
+  (`VersionWithoutText`). It is compared **as a whole**: the same or not.
 - **Section**: where a changed file is listed: **unmerged**, **staged**, or **changes** that are not staged
   (`ChangeSection`). A file can be in two.
 - **Ongoing operation**: a merge, rebase, cherry-pick or revert that was started and is not finished

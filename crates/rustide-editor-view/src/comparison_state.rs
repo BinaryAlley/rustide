@@ -4,7 +4,7 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{App, Task};
 use rustide_commands::{CommandError, CommandId};
-use rustide_text::{ComparedSide, LineEnding, LineIndex, TextComparison, TextDifference};
+use rustide_text::{ComparedSide, LineEnding, LineIndex, TextComparison, TextDifference, TextEncoding};
 use rustide_user_interface::{StatePart, StateRegistry};
 use serde_json::{Value, json};
 
@@ -18,7 +18,7 @@ use crate::{
 const ACTIVE_COMPARISON: &str = "comparison.active";
 
 /// What the state shows.
-const DESCRIPTION: &str = "The comparison in the active tab, or null. Its list is `differences`: each with its index, its kind (added, removed or changed) and, for the left and the right text, the first line, counted from 1 (without lines there, the line before which they would be), the number of lines, and their texts with the changed words as ranges in bytes of the line. Of a very long difference only the first lines are given, and isCutOff says so. Both texts have their name, path, version, the version of the snapshot, whether they can be edited, the line ending, the encoding (null when it is not known), and the caret and selection. differenceCount is null until the texts were compared; while isComputing is true, the differences are those from before the last change. An agent is told a comparison only when the files of both versions are in its folders. Otherwise the state holds withheld and nothing else.";
+const DESCRIPTION: &str = "The comparison in the active tab, or null. Its list is `differences`: each with its index, its kind (added, removed or changed) and, for the left and the right text, the first line, counted from 1 (without lines there, the line before which they would be), the number of lines, and their texts with the changed words as ranges in bytes of the line. Of a very long difference only the first lines are given, and isCutOff says so. Both texts have their name, path, version, the version of the snapshot, whether they can be edited, the line ending, the encoding (null when it is not known), withoutText (null, or the reason, size in bytes and date in seconds since 1970 of a version whose text cannot be shown), and the caret and selection. differenceCount is null until the texts were compared; while isComputing is true, the differences are those from before the last change. An agent is told a comparison only when the files of both versions are in its folders. Otherwise the state holds withheld and nothing else.";
 
 /// The most lines of a text that are given for one difference, so that the work for it has a limit (LONGSTATE-030).
 const MAXIMUM_LINE_COUNT: usize = 1_000;
@@ -47,7 +47,7 @@ impl ComparisonDocument {
             "addedLineCount": line_count(ComparedSide::Right),
             "hiddenLineCount": comparison.as_ref().map(TextComparison::hidden_line_count),
             "isComputing": self.is_comparing(),
-            "message": self.failure(app).or_else(|| self.message(app)).map(|message| message.to_string()),
+            "message": self.failure(app).or_else(|| self.whole_text(app)).or_else(|| self.message(app)).map(|message| message.to_string()),
             "mode": self.mode.name(),
             "ignoresTrimWhitespace": self.options.ignores_white_space(),
             "synchronizesViews": self.options.synchronizes_views,
@@ -76,9 +76,9 @@ impl ComparisonDocument {
         };
         let has_document = side == ComparedSide::Right && self.has_document();
         let written_as = has_document.then(|| self.document().read(app).written_as()).flatten();
-        let line_ending = match side {
-            ComparedSide::Left => self.earlier.line_ending(),
-            ComparedSide::Right => written_as.map(|(_, line_ending)| line_ending),
+        let (encoding, line_ending) = match side {
+            ComparedSide::Left => (self.earlier.encoding(), self.earlier.line_ending()),
+            ComparedSide::Right => (written_as.map(|(encoding, _)| encoding), written_as.map(|(_, line_ending)| line_ending)),
         };
         let model = self.editor(side).read(app).model();
         json!({
@@ -88,7 +88,8 @@ impl ComparisonDocument {
             "snapshotVersion": model.map(|text| text.version().get()),
             "canEdit": has_document && model.is_some(),
             "lineEnding": line_ending.map(LineEnding::name),
-            "encoding": written_as.map(|(encoding, _)| encoding.name()),
+            "encoding": encoding.map(TextEncoding::name),
+            "withoutText": self.without_text(side, app).map(|told| told.state()),
             "caret": model.map(|text| {
                 json!({ "line": text.caret_line().get().saturating_add(1), "character": text.caret_character_column().saturating_add(1) })
             }),
