@@ -88,7 +88,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   last). The left side of a comparison with the last commit has its short id too (decision; the product has "HEAD",
   published). With one editor for both, the line reads "left vs. right" for two files (published), and the name and
   version of the right text for two versions of one file (observed). A renamed file has its old name at the left
-  (decision). With one editor for both, the line of a file that was renamed or moved names both versions,
+  (decision). With one editor for both, the line of a file that got another name names both versions,
   "Ledger.cs (6f29268) → Accounts.cs (fe18f17b)", also when the texts are equal, because nothing else would say what
   differs then (decision).
 - **COMPARE-013** (CMP-2) — **Preview and reuse.** A comparison opened from a list or a menu is a preview tab (observed;
