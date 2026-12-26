@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Rustide.Host.Projects;
 using Rustide.Host.Protocol;
 using Rustide.Host.Tests.Fixtures;
 
@@ -370,10 +371,14 @@ public sealed class CreateProjectProgramTests(MadeProjectKinds kinds) : IClassFi
     public async Task Create_WhenTheKindMakesTooMuch_ShouldRefuse()
     {
         // Arrange
+        const int FileLength = 8 * 1024 * 1024;
+        IEnumerable<string> copies = Enumerable.Range(0, (int)(ProducedFiles.MaximumContentLength / FileLength) + 1).Select(number => $$"""{ "source": "copied/", "target": "copy{{number}}/" }""");
+        string sources = $$"""[ { "source": "./", "target": "./", "exclude": [ "copied/**", ".template.config/**" ] }, {{string.Join(", ", copies)}} ]""";
+        string settings = await InstalledKind.InstallAsync(kinds.NewFolder(), "{}", sources, ("copied/large.txt", new string('w', FileLength)));
         string folder = kinds.NewFolder();
 
         // Act
-        CreationRefusal refusal = await RefusedAsync(folder, kinds.CreateRequest("TooLarge", folder));
+        CreationRefusal refusal = await RefusedAsync(folder, kinds.CreateRequest("Installed", folder) with { UserSettingsFolder = settings });
 
         // Assert
         Assert.Equal(new CreationRefusal.TooManyFiles(), refusal);

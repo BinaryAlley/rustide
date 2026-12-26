@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-using Rustide.Host.Projects;
 using Rustide.Host.Protocol;
 
 namespace Rustide.Host.Tests.Fixtures;
@@ -15,7 +14,7 @@ namespace Rustide.Host.Tests.Fixtures;
 /// <item><c>Editions</c> has an older edition for net10.0 and a newer one for net11.0; the file <c>edition.txt</c> says which was used.</item>
 /// <item><c>Escaping</c> writes beside the folder of the project.</item>
 /// <item><c>Text</c> makes no project file.</item>
-/// <item><c>Many</c> makes <see cref="ManyFileCount"/> files and has a description that is too long, <c>TooMany</c> makes more files than a plan can hold, and <c>TooLarge</c> few files with too much in them together.</item>
+/// <item><c>Many</c> makes <see cref="ManyFileCount"/> files and has a description that is too long, and <c>TooMany</c> makes more files than a plan can hold.</item>
 /// <item><c>Broken</c> makes a file with a name that no disk can hold, after others.</item>
 /// <item><c>Long</c> has a name that is too long; <c>Elsewhere</c> is only for another operating system; <c>Item</c> is no project.</item>
 /// </list>
@@ -28,10 +27,7 @@ public sealed class MadeProjectKinds : IAsyncLifetime
     // The folder names of the sources that write the same files again, so that a kind has many files without being large itself.
     private const int CopiedFileCount = 100;
 
-    // The length of the one file that the kind <c>TooLarge</c> writes again and again.
-    private const int LargeFileLength = 8 * 1024 * 1024;
-
-    private const string Project ="""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>""";
+    private const string Project = """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>""";
 
     private readonly string _root = Directory.CreateTempSubdirectory("rustide-project-kinds-").FullName;
     private int _workFolderCount;
@@ -139,7 +135,6 @@ public sealed class MadeProjectKinds : IAsyncLifetime
             "description": "{new string('d', ProjectMessageLimits.DescriptionLength + 1)}", {Copies(ManyFileCount / CopiedFileCount)}
             """, [("Water1.csproj", Project), .. CopiedFiles()]);
         WriteKind("TooMany", Copies((ProjectMessageLimits.PlannedPathCount / CopiedFileCount) + 1), [("Water1.csproj", Project), .. CopiedFiles()]);
-        WriteKind("TooLarge", Copies((int)(ProducedFiles.MaximumContentLength / LargeFileLength) + 1), [("Water1.csproj", Project), ("copied/large.txt", new string('w', LargeFileLength))]);
         WriteKind("Broken", $$"""
             "sources": [ { "modifiers": [ { "rename": { "z-last.txt": "{{new string('z', 300)}}.txt" } } ] } ]
             """, ("Water1.csproj", Project), ("a-first.txt", "a"), ("z-last.txt", "z"));
