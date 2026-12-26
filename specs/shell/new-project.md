@@ -59,6 +59,7 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-012** (stage 1) — **A row** (observed) has an icon at the left, the name, below it the description, which wraps to a second line when
   it is long, and below that a line of small labels: the language, the platforms and the types of project. The name is not
   bold. A kind that exists in several languages has one row for each, with the language in the icon and as the first label.
+  All rows of a list have the same height (decision, 2026-12-26): that for two lines of description when one of the shown kinds needs them, or else that for one.
 - **NEWPROJ-070** (stage 1) — **Pictures and sentences of the usual kinds** (decision, 2026-12-26). A kind is known by the short name that it has for
   `dotnet new`; its row shows the picture and, in the place of the author's description, the sentence of the table below. The language is
   a mark that is laid over the lower right corner of the picture: "C#" on green, "F#" on blue, "VB" on violet. Another language has

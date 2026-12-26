@@ -693,6 +693,43 @@ fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_mea
     }
 }
 
+/// Covers NEWPROJ-003, NEWPROJ-012 and NEWPROJ-017.
+#[test]
+fn dark_theme_when_called_should_color_the_dialog_for_new_projects_with_its_measured_values() {
+    // Arrange
+    let cases: [(&str, ColorToken, ThemeColor); 4] = [
+        ("fill of the dialog", |colors| colors.wide_dialog_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
+        ("fill of the list", |colors| colors.card_list_fill, ThemeColor::rgb(0x24, 0x24, 0x24)),
+        ("selected row without the focus", |colors| colors.card_unfocused_selection_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
+        ("fill of a label", |colors| colors.card_label_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, color_token, expected) in cases {
+        assert_eq!(color_token(&theme.colors), expected, "case: {case}");
+    }
+}
+
+/// Covers NEWPROJ-003 and NEWPROJ-012: what lies in the dialog and in a row has room there.
+#[test]
+fn dark_theme_when_called_should_give_the_dialog_for_new_projects_room_for_its_parts() {
+    // Arrange, Act
+    let theme = dark_theme();
+
+    // Assert
+    let metrics = &theme.metrics;
+    assert!(metrics.project_dialog_minimum_width < metrics.project_dialog_width);
+    assert!(metrics.project_dialog_minimum_height < metrics.project_dialog_height);
+    assert!(metrics.project_dialog_side_width < metrics.project_dialog_minimum_width);
+    assert!(metrics.project_kind_row_height < metrics.project_kind_tall_row_height);
+    assert!(metrics.project_kind_picture_left < metrics.project_kind_text_left);
+    assert!(metrics.project_kind_label_height < metrics.project_kind_row_height);
+    assert!(theme.fonts.dialog_heading_size > theme.fonts.user_interface_size);
+}
+
 /// Covers OPTIONS-010, THEMEDARK-206, THEMEDARK-240 to THEMEDARK-243 and THEMEDARK-245. Only the two borders and the check boxes are values of their own.
 #[test]
 fn dark_theme_when_called_should_color_the_options_window_with_its_specified_values() {
