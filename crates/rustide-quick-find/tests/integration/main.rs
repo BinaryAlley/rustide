@@ -8,6 +8,7 @@ mod box_zoom;
 mod buttons;
 mod changed_text;
 mod closing;
+mod compared_texts;
 mod current_paragraph;
 mod expressions;
 mod find_all;

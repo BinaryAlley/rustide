@@ -154,10 +154,7 @@ fn register_replacements(app: &mut App, quick_find: &Entity<QuickFind>) -> Resul
         let replace: StartingCommandHandler = Rc::new(move |arguments, handler_app| replace_matches(&replaced, scope, arguments, handler_app));
         CommandDispatcher::register_starting(app, command.with_parameters(&REPLACE_PARAMETERS), replace)?;
         // A document without a text that can be changed has the buttons disabled (QUICKFIND-022).
-        enable_while(app, id, quick_find, |this, enabled_app| {
-            let is_document = this.text_in_use(enabled_app).is_some_and(|text| text.path().is_some());
-            is_document && this.active_document(enabled_app).is_some_and(|entry| entry.text_snapshot(enabled_app).is_some())
-        });
+        enable_while(app, id, quick_find, |this, enabled_app| this.can_replace(enabled_app));
     }
     Ok(())
 }

@@ -11,8 +11,8 @@ use rustide_workspace::{DocumentPlace, FileFingerprint, FileKind};
 use serde_json::Value;
 
 use crate::{
-    DocumentEntry, DocumentSave, DocumentSaveAs, DocumentVisibility, RecoveredText, SaveTarget, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection,
-    UnsavedText, file_icon,
+    DocumentEntry, DocumentSave, DocumentSaveAs, DocumentVisibility, RecoveredText, SaveTarget, TextFromDisk, TextPart, TextStep, TextSurfaceHandle,
+    UndoDirection, UnsavedText, file_icon,
 };
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
@@ -211,6 +211,12 @@ pub trait DocumentView: Render + Focusable {
         Self: Sized,
     {
         None
+    }
+
+    /// Returns the texts that the view shows beside each other, when it shows several, the one with the keyboard first. Each can be searched by itself. A view
+    /// with one text keeps the default and has [`Self::text_surface`].
+    fn text_parts(&self, _app: &App) -> Vec<TextPart> {
+        Vec::new()
     }
 
     /// Returns the document that the view shows a text of beside something else, as a comparison does, so that a person's Undo, Redo and Save act on that

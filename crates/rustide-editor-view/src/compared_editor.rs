@@ -7,10 +7,10 @@
 use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
 
 use gpui::{App, Context, Entity};
-use rustide_editor::{ComparedRows, EditorModel, PaneCarets, Selections, TypingMode, ZoomLevel};
+use rustide_editor::{ComparedRows, EditorModel, PaneCarets, Selections, StepId, TypingMode, ZoomLevel};
 use rustide_text::{ComparedSide, LineIndex};
 use rustide_theme::Theme;
-use rustide_user_interface::FileAccess;
+use rustide_user_interface::{FileAccess, TextStep};
 use rustide_workspace::TextFile;
 
 use crate::{EditorView, change_tracking::ScrollBarLayout, comparison_marks::ComparisonMarks, editor_view::TextSource, embedded_editor::Embedding};
@@ -116,6 +116,27 @@ impl EditorView {
         self.restart_caret_blink(context);
         context.notify();
         outcome
+    }
+
+    /// Makes `step`, which is for the text of this editor, in the document of which this one is a second view.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: the document is closed to whoever wants this, it is not open, or its text has changed since.
+    pub(crate) fn make_step_in_document(&mut self, step: TextStep, context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        if let Some(document) = self.embedding.followed_editor() {
+            self.follow_source_change(&document, context);
+        }
+        if self.model_mut()?.version() != step.version {
+            return Err("The text was edited meanwhile.".to_owned());
+        }
+        let mut made = None;
+        self.change_document(context, |view, document_context| {
+            let version = view.model_mut()?.version();
+            made = view.make_step(TextStep { version, ..step }, document_context)?;
+            Ok(())
+        })?;
+        Ok(made)
     }
 
     /// Lets `change` change this document with `foreign` in the place of its own carets, and puts into `foreign` where that left them.

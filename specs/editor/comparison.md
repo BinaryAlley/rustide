@@ -217,7 +217,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   leaves the other's selection alone (decision).
 - **COMPARE-047** (CMP-2) — **Find** (Ctrl+F) opens the find box in the side with the keyboard and searches that text
   (decision). Replace works only in a text that can be edited. Each side has a box, a search text and marks of its own, so
-  a search in one goes on while the other has the keyboard.
+  a search in one goes on while the other has the keyboard. In the state `quick-find.boxes` each side has an entry, whose
+  `side` is `left` or `right`.
 - **COMPARE-048** (CMP-2) — **Which side can be edited** (documented). The left text never. The right one when it is a
   file on the disk: the working file, or the file the user began from (COMPARE-066). Versions that Git keeps are
   read-only. A key that would change a read-only text does nothing, and the status bar says why (decision, as PEEK-007).

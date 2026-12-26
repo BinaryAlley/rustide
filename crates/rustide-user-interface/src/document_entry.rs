@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 
 use crate::{
     AgentPermissions, CommandDispatcher, DocumentEdits, DocumentSave, DocumentSaveAs, DocumentView, DocumentVisibility, Evaluations, FileAccess, QuestionItem,
-    RecoveredText, SaveTarget, SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText, WorkInProgress, disk_state::DiskState,
-    document_changer::DocumentChanger,
+    RecoveredText, SaveTarget, SystemEncoding, TextFromDisk, TextPart, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText, WorkInProgress,
+    disk_state::DiskState, document_changer::DocumentChanger,
 };
 
 /// Reads something from a document's view.
@@ -124,6 +124,8 @@ pub struct DocumentEntry {
     go_to_position_in_middle: DocumentSetter<TextPosition>,
     /// The text for features that mark it or put a box over it, or `None` when the editor shows none.
     text_surface: Option<TextSurfaceHandle>,
+    /// Reads which texts the view shows beside each other.
+    text_parts: DocumentReader<Vec<TextPart>>,
     /// Reads which document the view shows a text of.
     shown_document: DocumentReader<Option<Self>>,
     /// Reads how many steps can be undone or redone.
@@ -200,6 +202,7 @@ impl DocumentEntry {
             select_range: setter(view, V::select_range),
             go_to_position_in_middle: setter(view, V::go_to_position_in_middle),
             text_surface: V::text_surface(view),
+            text_parts: reader_in_app(view, V::text_parts),
             shown_document: reader_in_app(view, V::shown_document),
             step_count: Rc::new(move |direction, reader_app| counted_view.read(reader_app).step_count(direction)),
             step_names: Rc::new(move |direction, range, reader_app| named_view.read(reader_app).step_names(direction, range)),
@@ -520,6 +523,12 @@ impl DocumentEntry {
     pub fn text_surface(&self, app: &App) -> Result<Option<TextSurfaceHandle>, String> {
         self.check_access(app)?;
         Ok(self.text_surface.clone())
+    }
+
+    /// Returns the texts that the tab shows beside each other, when it shows several, the one with the keyboard first ([`DocumentView::text_parts`]). There are
+    /// none for whoever the tab is closed to.
+    pub fn text_parts(&self, app: &App) -> Vec<TextPart> {
+        if self.check_access(app).is_err() { Vec::new() } else { (self.text_parts)(app) }
     }
 
     /// Returns how many of the document's steps can be undone, or redone.

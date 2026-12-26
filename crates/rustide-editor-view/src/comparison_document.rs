@@ -21,8 +21,8 @@ use rustide_platform::is_same_path;
 use rustide_text::{ComparedSide, TextComparison, TextPosition, TextVersion, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, TooltipView, active_document,
-    main_document_well, open_document, pointer_capture, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, TextPart, TextSurfaceHandle, TooltipView,
+    active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
 };
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
@@ -450,12 +450,17 @@ impl ComparisonDocument {
     }
 
     /// Returns the editor of the text on `side`, which fills its place.
-    fn render_text(&self, side: ComparedSide) -> AnyElement {
+    fn render_text(&self, side: ComparedSide, context: &Context<'_, Self>) -> AnyElement {
         let selector = match side {
             ComparedSide::Left => "comparison-text-left",
             ComparedSide::Right => "comparison-text-right",
         };
-        div().debug_selector(move || selector.to_owned()).size_full().child(self.editor(side).clone()).into_any_element()
+        // A press on anything of a side, such as its find box, lets commands act on that side.
+        let press = context.listener(move |this, _: &MouseDownEvent, _, press_context| {
+            this.give_keyboard(side);
+            press_context.notify();
+        });
+        div().debug_selector(move || selector.to_owned()).size_full().capture_any_mouse_down(press).child(self.editor(side).clone()).into_any_element()
     }
 
     /// Returns the line between the texts, which can be dragged (COMPARE-044).
@@ -534,6 +539,14 @@ fn view_of(editor: &Entity<EditorView>, app: &App) -> SeenView {
     (view.scroll_top, view.scroll_left, view.model().map(EditorModel::zoom))
 }
 
+/// Returns what `side` is called in the state.
+const fn side_name(side: ComparedSide) -> &'static str {
+    match side {
+        ComparedSide::Left => "left",
+        ComparedSide::Right => "right",
+    }
+}
+
 /// Returns the name of the file at `path`.
 fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
@@ -547,7 +560,7 @@ impl Render for ComparisonDocument {
         let gap = div().flex_none().w(to_pixels(theme.metrics.splitter_width)).into_any_element();
         let names = self.beside(self.render_name(ComparedSide::Left, &theme), gap, self.render_name(ComparedSide::Right, &theme), &theme);
         let divider = Self::render_divider(&theme, context);
-        let texts = self.beside(self.render_text(ComparedSide::Left), divider, self.render_text(ComparedSide::Right), &theme);
+        let texts = self.beside(self.render_text(ComparedSide::Left, context), divider, self.render_text(ComparedSide::Right, context), &theme);
         div()
             .key_context(COMPARISON_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
@@ -608,6 +621,19 @@ impl DocumentView for ComparisonDocument {
 
     fn save(&mut self, _: &mut Context<'_, Self>) -> Task<Result<(), String>> {
         Task::ready(Ok(()))
+    }
+
+    fn text_parts(&self, app: &App) -> Vec<TextPart> {
+        if check_not_agent(app).is_err() {
+            return Vec::new();
+        }
+        let with_keyboard = self.keyboard_side();
+        let part = |side: ComparedSide| {
+            let editor = self.editor(side);
+            let changes = (side == ComparedSide::Right).then(|| DocumentEntry::new(editor, app));
+            TextPart { name: side_name(side), surface: TextSurfaceHandle::new(editor), changes }
+        };
+        vec![part(with_keyboard), part(with_keyboard.other())]
     }
 
     fn shown_document(&self, app: &App) -> Option<DocumentEntry> {

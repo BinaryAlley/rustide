@@ -73,6 +73,11 @@ impl PreparedChange {
         self.edits.is_empty()
     }
 
+    /// Returns the edits, for another model with the same text, for which nothing else of the change was worked out.
+    pub fn into_edits(self) -> Vec<TextEdit> {
+        self.edits
+    }
+
     /// Returns the text before the change.
     pub const fn before(&self) -> &TextSnapshot {
         self.edited.before()

@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use gpui::App;
 use rustide_commands::ReadingNeeds;
-use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, TextMarkKind, TextSurfaceHandle, ToolWindowId, ToolWindowText, open_document};
+use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, TextMarkKind, TextPart, TextSurfaceHandle, ToolWindowId, ToolWindowText, open_document};
 
-use crate::box_place::BoxPlace;
+use crate::{box_place::BoxPlace, document_search::CANNOT_BE_CHANGED};
 
 /// The marks of all matches in a document (QUICKFIND-014).
 static MATCHES: TextMarkKind = TextMarkKind {
@@ -57,6 +57,8 @@ static SELECTED_MATCH_IN_TOOL_WINDOW: TextMarkKind = TextMarkKind {
 pub(crate) enum SearchedText {
     /// The open document at this path.
     Document(PathBuf),
+    /// One of the texts that the open document at this path shows beside each other, by its name there, such as a side of a comparison (COMPARE-047).
+    Part(PathBuf, &'static str),
     /// The text that this tool window shows, such as the chosen output (QUICKFIND-036). It can be searched but not changed.
     ToolWindow(ToolWindowId),
 }
@@ -68,10 +70,15 @@ impl From<&DocumentEntry> for SearchedText {
 }
 
 impl SearchedText {
+    /// Returns the text of `entry` that commands are about: that with the keyboard when it shows several.
+    pub(crate) fn in_use_of(entry: &DocumentEntry, app: &App) -> Self {
+        entry.text_parts(app).first().map_or_else(|| Self::from(entry), |part| Self::Part(entry.path().to_path_buf(), part.name))
+    }
+
     /// Returns the path of the document, or `None` for a tool window.
     pub(crate) fn path(&self) -> Option<&Path> {
         match self {
-            Self::Document(path) => Some(path),
+            Self::Document(path) | Self::Part(path, _) => Some(path),
             Self::ToolWindow(_) => None,
         }
     }
@@ -79,7 +86,7 @@ impl SearchedText {
     /// Returns the tool window, or `None` for a document.
     pub(crate) const fn tool_window(&self) -> Option<ToolWindowId> {
         match self {
-            Self::Document(_) => None,
+            Self::Document(_) | Self::Part(..) => None,
             Self::ToolWindow(id) => Some(*id),
         }
     }
@@ -87,7 +94,7 @@ impl SearchedText {
     /// Returns the place that is all of the text.
     pub(crate) const fn whole(&self) -> BoxPlace {
         match self {
-            Self::Document(_) => BoxPlace::CurrentDocument,
+            Self::Document(_) | Self::Part(..) => BoxPlace::CurrentDocument,
             Self::ToolWindow(_) => BoxPlace::CurrentWindow,
         }
     }
@@ -95,7 +102,7 @@ impl SearchedText {
     /// Returns the marks of all matches and that of the selected one.
     pub(crate) const fn mark_kinds(&self) -> [&'static TextMarkKind; 2] {
         match self {
-            Self::Document(_) => [&MATCHES, &SELECTED_MATCH],
+            Self::Document(_) | Self::Part(..) => [&MATCHES, &SELECTED_MATCH],
             Self::ToolWindow(_) => [&MATCHES_IN_TOOL_WINDOW, &SELECTED_MATCH_IN_TOOL_WINDOW],
         }
     }
@@ -109,6 +116,7 @@ impl SearchedText {
     pub(crate) fn is_in_front(&self, documents: &DocumentWell, app: &App) -> bool {
         match self {
             Self::Document(path) => documents.active().is_some_and(|entry| entry.path() == path),
+            Self::Part(..) => documents.active().is_some_and(|entry| Self::in_use_of(entry, app) == *self),
             Self::ToolWindow(id) => ToolWindowText::in_use(app) == Some(*id),
         }
     }
@@ -124,6 +132,7 @@ impl SearchedText {
                 let entry = documents.find(path).ok_or("The document was closed.")?;
                 entry.text_surface(app)?.ok_or_else(|| "This document shows no text that can be searched.".to_owned())
             }
+            Self::Part(..) => Ok(self.part(documents, app)?.surface),
             Self::ToolWindow(id) => {
                 let text = ToolWindowText::of_tool_window(app, *id).filter(|text| text.name(app).is_some()).ok_or("The tool window shows no text.")?;
                 text.check_reading(app)?;
@@ -132,10 +141,36 @@ impl SearchedText {
         }
     }
 
+    /// Returns this text among those that its document shows beside each other.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the document was closed, or that it is closed to whoever asks.
+    fn part(&self, documents: &DocumentWell, app: &App) -> Result<TextPart, String> {
+        let Self::Part(path, name) = self else { return Err("This text is the only one of its document.".to_owned()) };
+        let entry = documents.find(path).ok_or("The document was closed.")?;
+        entry.text_parts(app).into_iter().find(|part| part.name == *name).ok_or_else(|| "This document shows no text that can be searched.".to_owned())
+    }
+
+    /// Returns the document that changes the text.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it was closed, or that nobody can change the text.
+    pub(crate) fn document(&self, documents: &DocumentWell, app: &App) -> Result<DocumentEntry, String> {
+        match self {
+            Self::Document(path) => documents.find(path).cloned().ok_or_else(|| "The document was closed.".to_owned()),
+            Self::Part(..) => self.part(documents, app)?.changes.ok_or_else(|| "This version of the text cannot be changed.".to_owned()),
+            Self::ToolWindow(_) => Err(CANNOT_BE_CHANGED.to_owned()),
+        }
+    }
+
     /// Returns what an agent needs to read what was taken from the text or found in it: the permission for a sensitive output (DEBUGRUN-082), and what no agent
     /// has for a document from a folder that is closed to agents (MCPOPTIONS-054).
     pub(crate) fn needs(&self, app: &App) -> ReadingNeeds {
         match self {
+            // A text of a comparison is as closed as a file outside all folders until agents may read comparisons (COMPARE-105).
+            Self::Part(..) => ReadingNeeds::of_closed_file(),
             Self::Document(path) => {
                 let destination = open_document(app, path).and_then(|entry| entry.destination(app));
                 FileAccess::needs_of(app, path, destination.as_ref())

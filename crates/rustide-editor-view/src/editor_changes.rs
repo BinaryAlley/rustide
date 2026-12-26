@@ -30,6 +30,9 @@ impl EditorView {
     /// Returns why nothing changed: the document is closed to the agent that wants this, the file is not open, the text was edited since the edits were worked
     /// out, or they do not fit it.
     pub(crate) fn make_step(&mut self, step: TextStep, context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        if self.changes_document() {
+            return self.make_step_in_document(step, context);
+        }
         let top_line = self.top_line();
         let model = self.model_to_change(context)?;
         let version = model.version();
@@ -47,6 +50,13 @@ impl EditorView {
     ///
     /// Returns why nothing changed: the document is closed to the agent that wants this, the file is not open, or the document has changed since.
     pub(crate) fn make_prepared_step(&mut self, change: PreparedChange, name: SharedString, context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        if self.changes_document() {
+            if !self.model().is_some_and(|model| model.takes(&change)) {
+                return Err("The text was edited meanwhile.".to_owned());
+            }
+            let version = self.model_mut()?.version();
+            return self.make_step_in_document(TextStep { name, version, edits: change.into_edits() }, context);
+        }
         let top_line = self.top_line();
         let model = self.model_to_change(context)?;
         let version = model.version();

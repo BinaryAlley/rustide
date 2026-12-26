@@ -62,7 +62,7 @@ impl QuickFind {
     fn new(documents: &Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
         let subscription = context.subscribe(documents, |this, _, event, well_context| match event {
             DocumentWellEvent::Closed(path) => {
-                this.searches.remove(&SearchedText::Document(path.clone()));
+                this.searches.retain(|text, _| text.path() != Some(path));
                 this.used_tool_window = this.used_tool_window.take().filter(|used| this.searches.contains_key(used));
                 this.show_number(well_context);
                 stop_outdated_steps(&well_context.entity(), well_context);
@@ -157,7 +157,13 @@ impl QuickFind {
     /// (QUICKFIND-011, QUICKFIND-036). For an agent it is always the active document.
     pub(crate) fn text_in_use(&self, app: &App) -> Option<SearchedText> {
         let in_tool_window = if is_for_an_agent(app) { None } else { ToolWindowText::in_use(app) };
-        in_tool_window.map(SearchedText::ToolWindow).or_else(|| self.active_document(app).map(SearchedText::from))
+        in_tool_window.map(SearchedText::ToolWindow).or_else(|| self.active_document(app).map(|entry| SearchedText::in_use_of(entry, app)))
+    }
+
+    /// Returns whether the text that commands are about can be changed.
+    pub(crate) fn can_replace(&self, app: &App) -> bool {
+        let document = self.text_in_use(app).and_then(|text| text.document(self.documents.read(app), app).ok());
+        document.is_some_and(|entry| entry.text_snapshot(app).is_some())
     }
 
     /// Returns the search in the text that commands are about, if it was searched before.
@@ -181,7 +187,7 @@ impl QuickFind {
     ///
     /// Returns why it cannot be searched, as [`Self::search_text_in_use`] does.
     pub(crate) fn search_active_document(this: &Entity<Self>, app: &mut App) -> Result<Entity<DocumentSearch>, String> {
-        let text = this.read(app).active_document(app).map(SearchedText::from).ok_or("No document is open.")?;
+        let text = this.read(app).active_document(app).map(|entry| SearchedText::in_use_of(entry, app)).ok_or("No document is open.")?;
         Self::search_text(this, text, app)
     }
 
@@ -224,7 +230,7 @@ impl QuickFind {
     /// Returns the text that the number in the status bar is about: the document in front, or the text of a tool window while its box was used last
     /// (QUICKFIND-013).
     fn numbered_text(&self, app: &App) -> Option<SearchedText> {
-        self.used_tool_window.clone().or_else(|| self.active_document(app).map(SearchedText::from))
+        self.used_tool_window.clone().or_else(|| self.active_document(app).map(|entry| SearchedText::in_use_of(entry, app)))
     }
 
     /// Shows the number of matches in the text that it is about in the status bar, or none when that has no open box or nothing to count. That an open box has
@@ -259,7 +265,11 @@ impl QuickFind {
     fn boxes_state(&self, app: &App) -> Value {
         let documents = self.documents.read(app).documents();
         let usable = documents.into_iter().filter(|entry| entry.check_access(app).is_ok());
-        let of_documents = usable.map(|entry| self.box_state(&entry.into(), ("path", &entry.path().display().to_string()), app));
+        let of_documents = usable.flat_map(|entry| {
+            let path = entry.path().display().to_string();
+            let parts: Vec<Value> = entry.text_parts(app).iter().map(|part| self.box_of_part(entry, part.name, app)).collect();
+            if parts.is_empty() { vec![self.box_state(&entry.into(), ("path", &path), app)] } else { parts }
+        });
         let of_tool_windows = ToolWindowText::all(app).filter_map(|(id, text)| {
             let name = text.name(app)?;
             Some(match text.check_reading(app) {
@@ -268,6 +278,16 @@ impl QuickFind {
             })
         });
         of_documents.chain(of_tool_windows).collect()
+    }
+
+    /// Returns the state of the box of the text called `name` that `entry` shows beside others, with its name as the side.
+    fn box_of_part(&self, entry: &DocumentEntry, name: &'static str, app: &App) -> Value {
+        let text = SearchedText::Part(entry.path().to_path_buf(), name);
+        let mut state = self.box_state(&text, ("path", &entry.path().display().to_string()), app);
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("side".to_owned(), name.into());
+        }
+        state
     }
 
     /// Returns the state of the box of `text`, with the field that says which text it is. While what the box looks for is kept from whoever reads, it has
