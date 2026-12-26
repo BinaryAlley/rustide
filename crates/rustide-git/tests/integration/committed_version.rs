@@ -33,7 +33,7 @@ fn repository_with(files: &[(&str, &[u8])]) -> io::Result<TestRepository> {
 /// Returns what the installed Git tells of the file `name` in the commit that is checked out.
 fn version_in(repository: &TestRepository, name: &str) -> CommittedVersion {
     let path = RepositoryPath::from_bytes(name.as_bytes().to_vec());
-    repository.program().read_committed_version(&repository.folder(), "HEAD", &path, EncodingDetection::default())
+    repository.program().read_committed_version(&repository.folder(), "HEAD", &path, EncodingDetection::default(), MAXIMUM_CHANGE_MARK_BYTES)
 }
 
 /// Returns when the commit that is checked out was made.
@@ -86,7 +86,7 @@ fn read_committed_version_when_the_system_has_a_code_page_should_decide_as_openi
         let path = RepositoryPath::from_bytes(name.as_bytes().to_vec());
 
         // Act
-        let version = repository.program().read_committed_version(&repository.folder(), "HEAD", &path, detection);
+        let version = repository.program().read_committed_version(&repository.folder(), "HEAD", &path, detection, MAXIMUM_CHANGE_MARK_BYTES);
 
         // Assert
         let opened = TextFile::read_as(&repository.path(name), detection).ok();
@@ -277,9 +277,58 @@ fn read_committed_version_when_git_cannot_read_it_should_say_why() {
         let path = RepositoryPath::from_bytes(name.as_bytes().to_vec());
 
         // Act
-        let version = program.read_committed_version(&repository.folder(), commit, &path, EncodingDetection::default());
+        let version = program.read_committed_version(&repository.folder(), commit, &path, EncodingDetection::default(), MAXIMUM_CHANGE_MARK_BYTES);
 
         // Assert
         assert!(matches!(&version, CommittedVersion::Unreadable { message } if !message.as_str().is_empty()), "case: {case}, {version:?}");
     }
+}
+
+/// Covers GITLINK-027: whoever asks sets the limit, so that a comparison gets a text that is too large for the change marks.
+#[test]
+fn read_committed_version_when_the_limit_is_larger_should_tell_a_larger_text() {
+    // Arrange
+    let length = MAXIMUM_CHANGE_MARK_BYTES.saturating_add(1);
+    let repository = repository_with(&[("Larger.txt", "x".repeat(length).as_bytes())]).expect("git works");
+    let path = RepositoryPath::from_bytes(b"Larger.txt".to_vec());
+
+    // Act
+    let version = repository.program().read_committed_version(&repository.folder(), "HEAD", &path, EncodingDetection::default(), length);
+
+    // Assert
+    assert!(matches!(&version, CommittedVersion::Text { file, .. } if file.text.len() == length));
+}
+
+/// Covers GITLINK-027 and COMPARE-062: a file is the same as a committed version when Git would store both under one id, under whichever name it is now.
+#[test]
+fn is_same_as_committed_when_asked_should_compare_what_git_stores() {
+    // Arrange
+    let picture: &[u8] = b"\x89PNG\r\n\x1A\n\0\0\0\rIHDR";
+    let repository = repository_with(&[(".gitattributes", b"*.txt text\n"), ("Picture.png", picture), ("Lines.txt", b"a\nb\n")]).expect("git works");
+    let folder = repository.folder();
+    let files: [(&str, &[u8]); 4] =
+        [("Same.png", picture), ("Other.png", b"\x89PNG\r\n\x1A\n\0\0\0\rIHDS"), ("Windows.txt", b"a\r\nb\r\n"), ("-Odd [name].png", picture)];
+    for (name, bytes) in files {
+        fs::write(folder.join(name), bytes).expect("the file can be written");
+    }
+    let cases = [
+        ("the same bytes", "Picture.png", "Same.png", Some(true)),
+        ("the file itself", "Picture.png", "Picture.png", Some(true)),
+        ("an unusual name", "Picture.png", "-Odd [name].png", Some(true)),
+        ("other bytes of the same length", "Picture.png", "Other.png", Some(false)),
+        ("line endings that Git converts", "Lines.txt", "Windows.txt", Some(true)),
+        ("no such file on the disk", "Picture.png", "Gone.png", None),
+        ("no such file in the commit", "Gone.png", "Same.png", None),
+    ];
+
+    for (case, committed, name, expected) in cases {
+        // Act
+        let path = RepositoryPath::from_bytes(committed.as_bytes().to_vec());
+        let is_same = repository.program().is_same_as_committed(&folder, "HEAD", &path, &folder.join(name));
+
+        // Assert
+        assert_eq!(is_same, expected, "case: {case}");
+    }
+    let path = RepositoryPath::from_bytes(b"Picture.png".to_vec());
+    assert_eq!(repository.program().is_same_as_committed(&folder, "--help", &path, &folder.join("Same.png")), None, "an option is no commit");
 }

@@ -4,22 +4,22 @@
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandOrigin, CommandParameter, ParameterKind};
-use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
-use rustide_text::{EncodingDetection, TextEncoding};
+use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EarlierText, MAXIMUM_COMPARED_BYTES, SameVersionCheck, VersionReading, VersionWithoutText};
+use rustide_text::EncodingDetection;
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, FileAccess, SettingsRegistry, SystemEncoding, active_document};
-use rustide_workspace::TextFile;
 
 use crate::{
-    ChangeKind, CommittedVersion, GitService, RepositoryPath,
+    ChangeKind, CommittedVersion, GitService, RepositoryPath, RepositoryReader,
     changes_commands::{COMPARE_WITH_UNMODIFIED, TOGGLE_OPEN_AS_DEFAULT_ACTION},
     changes_rows::absolute_os_path,
     changes_window::short_id,
     git_settings::OPEN_FILE_AS_DEFAULT_ACTION,
-    reading_guard::LookedUp,
+    reading_guard::{LookedUp, ReadingGuard},
     repository_snapshot::document_path_in,
 };
 
@@ -33,6 +33,9 @@ const PARAMETERS: &[CommandParameter] = &[CommandParameter {
 
 /// The version of a text that does not exist, as the comparison names it (COMPARE-064).
 const MISSING_VERSION: &str = "Does not exist";
+
+/// What the message bar says when the last commit has no text to compare. Agents can read it, so it says no more than that (GITLINK-027, COMPARE-105).
+const NO_COMMITTED_TEXT: &str = "The last commit has no text of this file that can be compared.";
 
 /// What the tab of a comparison with the last commit is kept as, whichever commit that is (COMPARE-051).
 const LAST_COMMIT: &str = "the last commit";
@@ -73,6 +76,23 @@ struct WantedComparison {
     committed_place: RepositoryPath,
     /// That path on this computer.
     committed_path: PathBuf,
+    /// How the encoding of the file is found.
+    detection: EncodingDetection,
+}
+
+/// Reads the version of a file in a commit for a comparison, as often as that wants it.
+#[derive(Clone)]
+struct CommittedReading {
+    /// What reads it.
+    reader: Arc<dyn RepositoryReader>,
+    /// What decides whether Git may read in the repository.
+    guard: Arc<ReadingGuard>,
+    /// The repository's top folder.
+    top_folder: PathBuf,
+    /// The commit.
+    commit: String,
+    /// The path of the file in it.
+    place: RepositoryPath,
     /// How the encoding of the file is found.
     detection: EncodingDetection,
 }
@@ -142,22 +162,31 @@ impl GitService {
         Ok(())
     }
 
-    /// Reads the version of the last commit that `wanted` names in the background: an empty text for a file that is new, or why there is none. `access` is that
+    /// Reads the version of the last commit that `wanted` names in the background, or why there is nothing to compare. `access` is that
     /// of whoever wants it, for whom both paths are followed first.
-    fn read_committed(&self, wanted: WantedComparison, access: FileAccess, context: &Context<'_, Self>) -> Task<(WantedComparison, Result<TextFile, String>)> {
-        let (reader, guard) = (self.repository_reader(), self.reading_guard());
+    fn read_committed(
+        &self,
+        wanted: WantedComparison,
+        access: FileAccess,
+        context: &Context<'_, Self>,
+    ) -> Task<(WantedComparison, Result<EarlierText, String>)> {
+        let committed = CommittedReading {
+            reader: self.repository_reader(),
+            guard: self.reading_guard(),
+            top_folder: wanted.top_folder.clone(),
+            commit: wanted.commit.clone(),
+            place: wanted.committed_place.clone(),
+            detection: wanted.detection,
+        };
         context.background_spawn(async move {
             if let Err(refusal) = access.check_on_disk(&wanted.file).and_then(|()| access.check_on_disk(&wanted.committed_path)) {
                 return (wanted, Err(refusal));
             }
             if wanted.existing == ExistingVersions::Present {
-                return (wanted, Ok(TextFile { text: String::new(), encoding: TextEncoding::Utf8, line_ending: None }));
+                return (wanted, Ok(EarlierText::Missing));
             }
-            if guard.has_to_look() && matches!(guard.look_up(&wanted.top_folder), LookedUp::Waits) {
-                return (wanted, Err("Git reads nothing until you go on in this repository.".to_owned()));
-            }
-            let version = reader.read_committed_version(&wanted.top_folder, &wanted.commit, &wanted.committed_place, wanted.detection);
-            (wanted, text_to_compare(version))
+            let text = committed.read();
+            (wanted, text)
         })
     }
 
@@ -194,18 +223,22 @@ impl GitService {
         }
     }
 
-    /// Shows `text`, the version of `compared`, in `view`, unless there is yet another commit since.
+    /// Shows `text`, the version of `compared`, in `view`, unless there is yet another commit since. A version without a text does not take the place of a
+    /// text (GITLINK-027).
     fn take_version(
         &mut self,
         view: &WeakEntity<ComparisonDocument>,
         compared: WantedComparison,
-        text: Result<TextFile, String>,
+        text: Result<EarlierText, String>,
         context: &mut Context<'_, Self>,
     ) {
         if !self.open_comparisons.iter().any(|known| known.view == *view && known.commit == compared.commit) {
             return;
         }
+        let shows_text = view.upgrade().is_some_and(|shown| shown.read(context).shows_earlier_text());
+        let is_kept = |found: &EarlierText| shows_text && matches!(found, EarlierText::NotShown(_) | EarlierText::Unreadable { .. });
         match text {
+            Ok(earlier_text) if is_kept(&earlier_text) => self.show_information(NO_COMMITTED_TEXT.to_owned(), context),
             Ok(earlier_text) => {
                 let comparison = compared.into_comparison(earlier_text);
                 if let Err(error) = view.update(context, |shown, view_context| shown.take_earlier_version(comparison, view_context)) {
@@ -261,30 +294,52 @@ impl WantedComparison {
     /// # Errors
     ///
     /// Returns why the editor opened none.
-    fn open(self, earlier_text: TextFile, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
+    fn open(self, earlier_text: EarlierText, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
         let is_deleted = self.existing == ExistingVersions::Committed;
         let comparison = self.into_comparison(earlier_text);
         if is_deleted { comparison.open_deleted(LAST_COMMIT, app) } else { comparison.open_kept_as(LAST_COMMIT, app) }
     }
 
-    /// Returns the comparison for the editor, with `earlier_text` as the text of the last commit.
-    fn into_comparison(self, earlier_text: TextFile) -> ComparisonWithFile {
+    /// Returns the comparison for the editor, with `earlier_text` as what the last commit has.
+    fn into_comparison(self, earlier_text: EarlierText) -> ComparisonWithFile {
         let (earlier, present) = match self.existing {
             ExistingVersions::Both => (short_id(&self.commit).into(), "Working tree".into()),
             ExistingVersions::Present => (MISSING_VERSION.into(), "Working tree".into()),
             ExistingVersions::Committed => (short_id(&self.commit).into(), MISSING_VERSION.into()),
         };
-        ComparisonWithFile { file: self.file, earlier_path: self.committed_path, earlier_version: earlier, earlier_text: earlier_text.into(), version: present }
+        ComparisonWithFile { file: self.file, earlier_path: self.committed_path, earlier_version: earlier, earlier_text, version: present }
     }
 }
 
-/// Returns the text of `version`, or that there is none. The sentence goes to the message bar, which agents can read, so it says no more than that
-/// (GITLINK-027, COMPARE-105).
-fn text_to_compare(version: CommittedVersion) -> Result<TextFile, String> {
-    match version {
-        CommittedVersion::Text { file, .. } => return Ok(file),
-        CommittedVersion::Unreadable { message } => tracing::warn!(reason = message.reason(), "the committed version of a file cannot be read"),
-        CommittedVersion::NotText { .. } | CommittedVersion::TooLarge { .. } | CommittedVersion::NotThere => {}
+impl CommittedReading {
+    /// Reads the version. Blocks, so it is called on a background thread (AGENTS.md rule 24).
+    ///
+    /// # Errors
+    ///
+    /// Returns that the commit has no such file, or that Git may not read. The sentence goes to the message bar, which agents can read, so it says no more than
+    /// that (GITLINK-027, COMPARE-105).
+    fn read(&self) -> Result<EarlierText, String> {
+        if self.guard.has_to_look() && matches!(self.guard.look_up(&self.top_folder), LookedUp::Waits) {
+            return Err("Git reads nothing until you go on in this repository.".to_owned());
+        }
+        let without_text = |reason: String, size, date| {
+            let (compared, reader) = (self.clone(), Arc::clone(&self.reader));
+            let check = SameVersionCheck::new(move |file| reader.is_same_as_committed(&compared.top_folder, &compared.commit, &compared.place, file));
+            Ok(EarlierText::NotShown(VersionWithoutText { reason: reason.into(), size, date, check }))
+        };
+        match self.reader.read_committed_version(&self.top_folder, &self.commit, &self.place, self.detection, MAXIMUM_COMPARED_BYTES) {
+            CommittedVersion::Text { file, .. } => Ok(file.into()),
+            CommittedVersion::NotText { reason, size, date } => without_text(VersionWithoutText::reason_of_no_text(&reason.to_string()), Some(size), date),
+            CommittedVersion::TooLarge { size, date } => without_text(VersionWithoutText::TOO_LARGE.to_owned(), size, date),
+            CommittedVersion::NotThere => Err(NO_COMMITTED_TEXT.to_owned()),
+            CommittedVersion::Unreadable { message } => Ok(self.unreadable(format!("Git cannot read this version: {}", message.reason()))),
+        }
     }
-    Err("The last commit has no text of this file that can be compared.".to_owned())
+
+    /// Returns that the version cannot be read for `reason`, with the way to try it again.
+    fn unreadable(&self, reason: String) -> EarlierText {
+        let again = self.clone();
+        let reading = VersionReading::new(move || again.read().unwrap_or_else(|message| again.unreadable(message)));
+        EarlierText::Unreadable { reason: reason.into(), reading }
+    }
 }

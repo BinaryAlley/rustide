@@ -22,6 +22,9 @@ type CommittedAnswers = HashMap<(String, Vec<u8>), Option<String>>;
 /// What each committed file is told to be, by commit and path, for those of which more than the text counts.
 type VersionAnswers = HashMap<(String, Vec<u8>), CommittedVersion>;
 
+/// Whether a file is the same as a committed one, by commit and path.
+type SameAnswers = HashMap<(String, Vec<u8>), bool>;
+
 /// The files each commit answers with, by commit, or what Git said.
 type CommitFileAnswers = HashMap<String, Result<Vec<CommitFile>, GitMessage>>;
 
@@ -42,6 +45,10 @@ pub struct FakeRepositoryReader {
     committed_answers: Arc<Mutex<CommittedAnswers>>,
     /// What committed files are told to be, by commit and path; a missing entry is told by its text.
     version_answers: Arc<Mutex<VersionAnswers>>,
+    /// The most bytes that a version was wanted with, for each read of one.
+    version_limits: Arc<Mutex<Vec<usize>>>,
+    /// Whether the files are the same as committed ones, by commit and path; a missing entry cannot be told.
+    same_answers: Arc<Mutex<SameAnswers>>,
     /// The commits whose files were asked for, as the top folder and the commit.
     commit_file_reads: Arc<Mutex<Vec<(PathBuf, String)>>>,
     /// The files each commit answers with, or what Git said; a missing entry is a failure that says nothing was answered.
@@ -60,6 +67,8 @@ impl Default for FakeRepositoryReader {
             committed_reads: Arc::new(Mutex::new(Vec::new())),
             committed_answers: Arc::new(Mutex::new(HashMap::new())),
             version_answers: Arc::new(Mutex::new(HashMap::new())),
+            version_limits: Arc::new(Mutex::new(Vec::new())),
+            same_answers: Arc::new(Mutex::new(HashMap::new())),
             commit_file_reads: Arc::new(Mutex::new(Vec::new())),
             commit_file_answers: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -85,6 +94,16 @@ impl FakeRepositoryReader {
     /// Makes every read of what the file `path` is in `commit` answer with `version`. Reading only its text is answered as before.
     pub fn answer_committed_version(&self, commit: &str, path: &str, version: CommittedVersion) {
         self.version_answers.lock().insert((commit.to_owned(), path.as_bytes().to_vec()), version);
+    }
+
+    /// Makes every question whether the file on the disk is the same as the file `path` in `commit` answer with `is_same`.
+    pub fn answer_same_as_committed(&self, commit: &str, path: &str, is_same: bool) {
+        self.same_answers.lock().insert((commit.to_owned(), path.as_bytes().to_vec()), is_same);
+    }
+
+    /// Returns the most bytes that a version was wanted with, for each read of one, in order.
+    pub fn committed_version_limits(&self) -> Vec<usize> {
+        self.version_limits.lock().clone()
     }
 
     /// Returns the reads of committed files that were asked for, in order: the top folder, the commit and the path.
@@ -127,10 +146,15 @@ impl RepositoryReader for FakeRepositoryReader {
         self.committed_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).cloned().flatten()
     }
 
-    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, _detection: EncodingDetection) -> CommittedVersion {
+    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, _detection: EncodingDetection, limit: usize) -> CommittedVersion {
+        self.version_limits.lock().push(limit);
         let text = self.read_committed_file(top_folder, commit, path);
         let answer = self.version_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).cloned();
         answer.or_else(|| text.map(version_of_text)).unwrap_or(CommittedVersion::NotThere)
+    }
+
+    fn is_same_as_committed(&self, _top_folder: &Path, commit: &str, path: &RepositoryPath, _file: &Path) -> Option<bool> {
+        self.same_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).copied()
     }
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {

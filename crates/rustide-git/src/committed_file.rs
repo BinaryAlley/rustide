@@ -15,7 +15,7 @@ use rustide_text::{EncodingDetection, LineEnding};
 use rustide_user_interface::MAXIMUM_CHANGE_MARK_BYTES;
 use rustide_workspace::TextFile;
 
-use crate::{CommittedVersion, GitMessage, GitProgram, RepositoryPath, commit_files::finish_reading, history_read};
+use crate::{CommittedVersion, GitMessage, GitProgram, RepositoryPath, commit_files::finish_reading, history_read, repository_snapshot::document_path_in};
 
 /// How many times larger a text can be in the form that Git stores than in the one that a checkout writes. A character takes at most three bytes in UTF-8 for
 /// each byte in another encoding.
@@ -29,14 +29,19 @@ pub(crate) fn read(program: &GitProgram, top_folder: &Path, commit: &str, (path,
         return None;
     }
     let path = path_from_bytes(path.as_bytes())?;
-    let bytes = read_checked_out(program, top_folder, commit, &path).ok()??;
+    let bytes = read_checked_out(program, top_folder, commit, &path, MAXIMUM_CHANGE_MARK_BYTES).ok()??;
     detection.decode_file(&path, &bytes).ok().map(|decoded| decoded.text)
 }
 
-/// Returns what the version of the file at `path` in `commit` of the repository at `top_folder` is, in the encoding that `detection` finds (GITLINK-027).
-/// Blocks, so it is called on a background thread (AGENTS.md rule 24).
-pub(crate) fn read_version(program: &GitProgram, top_folder: &Path, commit: &str, (path, detection): (&RepositoryPath, EncodingDetection)) -> CommittedVersion {
-    match find_version(program, top_folder, commit, (path, detection)) {
+/// Returns what the version of the file at `path` in `commit` of the repository at `top_folder` is, in the encoding that `detection` finds, unless it has more
+/// than `limit` bytes (GITLINK-027). Blocks, so it is called on a background thread (AGENTS.md rule 24).
+pub(crate) fn read_version(
+    program: &GitProgram,
+    top_folder: &Path,
+    commit: &str,
+    (path, detection, limit): (&RepositoryPath, EncodingDetection, usize),
+) -> CommittedVersion {
+    match find_version(program, top_folder, commit, (path, detection, limit)) {
         Ok(Some(version)) => version,
         Ok(None) => CommittedVersion::NotThere,
         Err(message) => CommittedVersion::Unreadable { message },
@@ -48,23 +53,24 @@ fn find_version(
     program: &GitProgram,
     top_folder: &Path,
     commit: &str,
-    (path, detection): (&RepositoryPath, EncodingDetection),
+    (path, detection, maximum): (&RepositoryPath, EncodingDetection, usize),
 ) -> Result<Option<CommittedVersion>, GitMessage> {
     if program.is_missing() {
         return Err(message("Git was not found on this computer."));
     }
-    if commit.is_empty() || commit.starts_with('-') {
+    if is_no_commit(commit) {
         return Err(message(&format!("{commit} is not a commit.")));
     }
-    let Some((path, stored_size)) = find_file(program, top_folder, commit, path)? else { return Ok(None) };
+    let Some((path, entry)) = find_file(program, top_folder, commit, path)? else { return Ok(None) };
+    let stored_size = entry.size;
     let date = commit_date(program, top_folder, commit);
-    let limit = u64::try_from(MAXIMUM_CHANGE_MARK_BYTES).unwrap_or(u64::MAX);
+    let limit = u64::try_from(maximum).unwrap_or(u64::MAX);
     let too_large = CommittedVersion::TooLarge { size: stored_size.filter(|size| *size > limit), date };
     if stored_size.is_some_and(|size| size > limit.saturating_mul(LARGEST_SHRINKING)) {
         return Ok(Some(too_large));
     }
     let path = path_on_this_computer(&path)?;
-    let Some(bytes) = read_checked_out(program, top_folder, commit, &path)? else { return Ok(Some(too_large)) };
+    let Some(bytes) = read_checked_out(program, top_folder, commit, &path, maximum)? else { return Ok(Some(too_large)) };
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     Ok(Some(match detection.decode_file(&path, &bytes) {
         Ok(decoded) => {
@@ -75,27 +81,48 @@ fn find_version(
     }))
 }
 
-/// Returns the path of the file `path` in `commit` as the commit spells it, with the size that Git stores unless Git cannot tell it, or `None` when there is
-/// no such file.
-fn find_file(program: &GitProgram, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<(RepositoryPath, Option<u64>)>, GitMessage> {
-    if let Some(size) = stored_file(program, top_folder, commit, path)? {
-        return Ok(Some((path.clone(), size)));
-    }
-    let Some(spelled) = ignores_letter_case().then(|| resolve_path(program, top_folder, commit, path)).flatten() else { return Ok(None) };
-    let size = stored_file(program, top_folder, commit, &spelled)?;
-    Ok(size.map(|size| (spelled, size)))
+/// Returns whether Git would store the file at `file` in the repository at `top_folder` under the same id as the version of `path` in `commit`, or `None` when
+/// it cannot tell that (GITLINK-027). Blocks, so it is called on a background thread (AGENTS.md rule 24).
+pub(crate) fn is_same(program: &GitProgram, top_folder: &Path, commit: &str, (path, file): (&RepositoryPath, &Path)) -> Option<bool> {
+    let ids = ids_of(program, top_folder, commit, (path, file)).inspect_err(|said| tracing::debug!(reason = said.reason(), "Git cannot compare a file"));
+    ids.ok().flatten().map(|(committed, now)| committed == now)
 }
 
-/// Returns the size that Git stores of the file spelled exactly `path` in `commit`, which is `None` when Git cannot tell it, or `None` when there is no such
-/// file.
-#[expect(clippy::option_option, reason = "Whether there is a file and whether its size is known are two questions, and only this module asks them.")]
-fn stored_file(program: &GitProgram, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<Option<u64>>, GitMessage> {
+/// Returns the ids under which Git stores the version of `path` in `commit` and would store the file at `file`, or `None` when there is no such version or the
+/// file is not in the repository.
+fn ids_of(program: &GitProgram, top_folder: &Path, commit: &str, (path, file): (&RepositoryPath, &Path)) -> Result<Option<(String, String)>, GitMessage> {
+    if program.is_missing() || is_no_commit(commit) {
+        return Ok(None);
+    }
+    let Some(place) = document_path_in(top_folder, file) else { return Ok(None) };
+    let Some((_, committed)) = find_file(program, top_folder, commit, path)? else { return Ok(None) };
+    let mut command = program.reading_command(&["hash-object", "--"]);
+    let output = finish_reading(command.arg(path_on_this_computer(&place)?).current_dir(top_folder).stdin(Stdio::null()))?;
+    Ok(str::from_utf8(output.trim_ascii()).ok().map(|now| (committed.object, now.to_owned())))
+}
+
+/// Returns whether `commit` cannot name one, so that Git is not asked about it.
+fn is_no_commit(commit: &str) -> bool {
+    commit.is_empty() || commit.starts_with('-')
+}
+
+/// Returns the path of the file `path` in `commit` as the commit spells it, with its entry there, or `None` when there is no such file.
+fn find_file(program: &GitProgram, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<(RepositoryPath, ListedEntry)>, GitMessage> {
+    if let Some(entry) = stored_file(program, top_folder, commit, path)? {
+        return Ok(Some((path.clone(), entry)));
+    }
+    let Some(spelled) = ignores_letter_case().then(|| resolve_path(program, top_folder, commit, path)).flatten() else { return Ok(None) };
+    let entry = stored_file(program, top_folder, commit, &spelled)?;
+    Ok(entry.map(|entry| (spelled, entry)))
+}
+
+/// Returns the entry of the file spelled exactly `path` in `commit`, or `None` when there is no such file.
+fn stored_file(program: &GitProgram, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<ListedEntry>, GitMessage> {
     let mut command = program.reading_command(&["--literal-pathspecs", "ls-tree", "-z", "--long", "--full-tree", "--", commit]);
     let output = finish_reading(command.arg(path_on_this_computer(path)?).current_dir(top_folder).stdin(Stdio::null()))?;
     let mut entries = output.split_inclusive(|byte| *byte == 0).filter_map(parse_tree_entry);
-    Ok(entries.find(|entry| !entry.is_tree && entry.name == path.as_bytes()).map(|entry| entry.size))
+    Ok(entries.find(|entry| !entry.is_tree && entry.name == path.as_bytes()))
 }
-
 /// Returns when `commit` was made, or `None` when Git does not tell it.
 fn commit_date(program: &GitProgram, top_folder: &Path, commit: &str) -> Option<SystemTime> {
     let output = history_read::run(program, top_folder, &["log", "--max-count=1", "--format=%ct", commit, "--"])
@@ -110,9 +137,9 @@ fn path_on_this_computer(path: &RepositoryPath) -> Result<PathBuf, GitMessage> {
     path_from_bytes(path.as_bytes()).ok_or_else(|| message("This computer has no name for the path of the file."))
 }
 
-/// Returns what a checkout would write for the file at `path` in `commit`, or `None` when that is more than [`MAXIMUM_CHANGE_MARK_BYTES`], of which nothing
+/// Returns what a checkout would write for the file at `path` in `commit`, or `None` when that is more than `maximum` bytes, of which nothing
 /// more is read.
-fn read_checked_out(program: &GitProgram, top_folder: &Path, commit: &str, path: &Path) -> Result<Option<Vec<u8>>, GitMessage> {
+fn read_checked_out(program: &GitProgram, top_folder: &Path, commit: &str, path: &Path, maximum: usize) -> Result<Option<Vec<u8>>, GitMessage> {
     let not_run = |error: io::Error| message(&format!("Git could not be run: {error}"));
     let mut object = OsString::from(format!("{commit}:"));
     object.push(path);
@@ -131,14 +158,14 @@ fn read_checked_out(program: &GitProgram, top_folder: &Path, commit: &str, path:
         }
     };
     let mut bytes = Vec::new();
-    let limit = u64::try_from(MAXIMUM_CHANGE_MARK_BYTES).unwrap_or(u64::MAX).saturating_add(1);
+    let limit = u64::try_from(maximum).unwrap_or(u64::MAX).saturating_add(1);
     let read = (&mut stdout).take(limit).read_to_end(&mut bytes);
     drop(stdout);
     if let Err(error) = read {
         end_child(&mut child);
         return Err(message(&format!("What Git printed could not be read: {error}")));
     }
-    if bytes.len() > MAXIMUM_CHANGE_MARK_BYTES {
+    if bytes.len() > maximum {
         // Nobody waits for the errors, because a filter that still runs would keep them open.
         end_child(&mut child);
         return Ok(None);

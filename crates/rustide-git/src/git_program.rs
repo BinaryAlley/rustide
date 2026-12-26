@@ -280,8 +280,12 @@ impl RepositoryReader for GitProgram {
         }
     }
 
-    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection) -> CommittedVersion {
-        committed_file::read_version(self, top_folder, commit, (path, detection))
+    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection, limit: usize) -> CommittedVersion {
+        committed_file::read_version(self, top_folder, commit, (path, detection, limit))
+    }
+
+    fn is_same_as_committed(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, file: &Path) -> Option<bool> {
+        committed_file::is_same(self, top_folder, commit, (path, file))
     }
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {

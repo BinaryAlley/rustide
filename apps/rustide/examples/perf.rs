@@ -771,8 +771,12 @@ impl RepositoryReader for StartRecordingReader {
         self.inner.read_committed_file(top_folder, commit, path)
     }
 
-    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection) -> CommittedVersion {
-        self.inner.read_committed_version(top_folder, commit, path, detection)
+    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection, limit: usize) -> CommittedVersion {
+        self.inner.read_committed_version(top_folder, commit, path, detection, limit)
+    }
+
+    fn is_same_as_committed(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, file: &Path) -> Option<bool> {
+        self.inner.is_same_as_committed(top_folder, commit, path, file)
     }
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {

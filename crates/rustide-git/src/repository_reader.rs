@@ -32,10 +32,15 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     }
 
     /// Reads the version of the file at `path` in `commit` of the repository at `top_folder` and tells what it is, with its size and its date, or why there is
-    /// none (GITLINK-027). The path is found as [`RepositoryReader::read_committed_file`] finds it. This asks Git more than reading the text alone does.
-    /// Blocks, so it is called on a background thread (AGENTS.md rule 24). Whoever tells an agent of the answer checks first that it may read the file
-    /// (COMPARE-105).
-    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection) -> CommittedVersion;
+    /// none (GITLINK-027). One with more than `limit` bytes is told as too large. The path is found as [`RepositoryReader::read_committed_file`] finds it. This
+    /// asks Git more than reading the text alone does. Blocks, so it is called on a background thread (AGENTS.md rule 24). Whoever tells an agent of the answer
+    /// checks first that it may read the file (COMPARE-105).
+    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection, limit: usize) -> CommittedVersion;
+
+    /// Returns whether the file at `file` in the repository at `top_folder` is the same as the version of `path` in `commit`, which it is when Git would store
+    /// both under one id, or `None` when Git cannot tell it (GITLINK-027). Neither is held in memory by Rustide, however large it is. Blocks, so it is called
+    /// on a background thread (AGENTS.md rule 24).
+    fn is_same_as_committed(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, file: &Path) -> Option<bool>;
 
     /// Reads the files that the commit or stash `commit` changes in the repository at `top_folder`, with what happened to each (GITHISTORY-091,
     /// GITSTASH-026). Blocks, so it is called on a background thread (AGENTS.md rule 24).

@@ -87,9 +87,10 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   - The change marks need only the text, so they ask for nothing else. For them every other answer is no committed version
     (GITLINK-031). Undoing changes lets Git write the file itself, whatever it holds (GITCHANGES-062).
   - The comparison shows a version without a text as COMPARE-062 and COMPARE-063 say. When the commit has no such file,
-    nothing is opened, and the message bar says that there is no text to compare. An open comparison keeps the version it
-    has when that of a later commit has no text, and the message bar says the same. It names neither size, date nor
-    reason, because an agent can read the message bar and need not be allowed to read the file (COMPARE-105).
+    nothing is opened, and the message bar says that there is no text to compare. An open comparison that shows a text
+    keeps it when the version of a later commit has none, and the message bar says the same; one that shows no text takes
+    the new version, whatever it is. The message names neither size, date nor reason, because an agent can read the
+    message bar and need not be allowed to read the file (COMPARE-105).
   - Git also tells whether a file on the disk is the same as a committed version: it is when Git would store both under
     one id, with the conversions of the path that the file has now. Not known when Git cannot read one of them.
 

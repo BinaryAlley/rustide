@@ -89,6 +89,12 @@ impl WithoutText {
 }
 
 impl ComparisonDocument {
+    /// Returns whether the version at the left has a text to show, be it that of a file that did not exist. Whoever hands in versions asks it before one
+    /// without a text takes the place of the one that is shown.
+    pub const fn shows_earlier_text(&self) -> bool {
+        matches!(self.earlier, EarlierSide::Text { .. } | EarlierSide::Missing)
+    }
+
     /// Returns why a text cannot be read, when one cannot (COMPARE-063).
     pub fn failure(&self, app: &App) -> Option<SharedString> {
         self.failure_of(ComparedSide::Left, app).or_else(|| self.failure_of(ComparedSide::Right, app))

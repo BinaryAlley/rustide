@@ -569,7 +569,7 @@ fn answer_request_when_a_comparison_is_closed_to_the_agent_should_not_tell_wheth
         let shells = [EARLIER, NOW].map(|earlier_text| {
             let comparison = ComparisonShell::new().expect("the workbench opens");
             let mut wanted = ComparisonShell::comparison(comparison.path(earlier, EARLIER_NAME), comparison.path(now, NOW_NAME)).expect("the file is written");
-            earlier_text.clone_into(&mut wanted.earlier_text.text);
+            wanted.earlier_text = TextFile { text: earlier_text.to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into();
             comparison.shell.context.update(|app| wanted.open(app)).expect("a person opens the comparison");
             comparison.shell.settle();
             comparison
@@ -693,7 +693,7 @@ fn answer_request_when_the_right_file_is_closed_to_the_agent_should_leave_its_te
         let refusal = if place == Place::InGitsFolder { GIT_FOLDER_REFUSAL } else { OUTSIDE_REFUSAL };
         // The first difference is a changed line, so that the caret is at the right (COMPARE-014).
         let mut wanted = ComparisonShell::comparison(comparison.path(place, EARLIER_NAME), file.clone()).expect("the file can be written");
-        wanted.earlier_text.text = NOW.replace("after-7391", "before-5512");
+        wanted.earlier_text = TextFile { text: NOW.replace("after-7391", "before-5512"), encoding: TextEncoding::Utf8, line_ending: None }.into();
         comparison.shell.context.update(|app| wanted.open(app)).expect("a person opens the comparison");
         comparison.shell.settle();
         comparison.shell.run("editor.insert-text", &[("text", "by a person ")]);
@@ -722,7 +722,7 @@ fn answer_request_when_both_files_are_in_its_folders_should_let_an_agent_change_
     let comparison = ComparisonShell::new().expect("the workbench opens");
     let (earlier_path, file) = (comparison.path(Place::Inside, EARLIER_NAME), comparison.path(Place::Inside, NOW_NAME));
     let mut wanted = ComparisonShell::comparison(earlier_path, file).expect("the file can be written");
-    wanted.earlier_text.text = NOW.replace("after-7391", "before-5512");
+    wanted.earlier_text = TextFile { text: NOW.replace("after-7391", "before-5512"), encoding: TextEncoding::Utf8, line_ending: None }.into();
     comparison.shell.context.update(|app| wanted.open(app)).expect("a person opens the comparison");
     comparison.shell.settle();
 

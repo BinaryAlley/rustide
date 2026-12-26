@@ -3,15 +3,16 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use rustide_commands::{CommandOutcome, MenuItem};
-use rustide_editor_view::{ComparisonDocument, EDITOR_GIT_ROWS};
-use rustide_git::{CommittedVersion, GitMessage, OPEN_FILE_AS_DEFAULT_ACTION, RepositoryReading, fixtures::RepositorySnapshotOverrides};
+use rustide_editor_view::{ComparisonDocument, EDITOR_GIT_ROWS, MAXIMUM_COMPARED_BYTES, register_text_editor};
+use rustide_git::{CommittedVersion, GitMessage, OPEN_FILE_AS_DEFAULT_ACTION, RepositoryReading, RepositorySnapshot, fixtures::RepositorySnapshotOverrides};
 use rustide_testkit::{Override, link_folder};
-use rustide_text::{ByteOffset, ComparedSide, LineEnding, TextError};
+use rustide_text::{ByteOffset, ComparedSide, LineEnding, TextEncoding, TextError};
 use rustide_user_interface::{SettingsRegistry, StateRegistry, menu_group_rows};
+use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
 use crate::{
@@ -360,4 +361,120 @@ fn comparison_when_the_version_of_another_commit_has_no_text_should_keep_the_one
         assert_eq!(shown_names(&changes), names, "case: {version:?}");
         assert!(changes.bar_text().contains("last commit"), "case: {version:?}, message bar: {}", changes.bar_text());
     }
+}
+
+/// The commit that [`window_on_disk`] has.
+const COMMIT: &str = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0";
+
+/// Returns the reading of a repository at `folder` whose last commit is `commit` and in which the file `name` is modified.
+fn reading_on_disk(folder: &Path, name: &str, commit: &str) -> RepositorySnapshot {
+    snapshot_of(RepositorySnapshotOverrides {
+        top_folder: Override::Fixed(folder.to_path_buf()),
+        commit: Override::Fixed(Some(commit.to_owned())),
+        files: Override::Fixed(vec![modified(name)]),
+        ..RepositorySnapshotOverrides::default()
+    })
+}
+
+/// Opens the window for a repository at `folder`, in which the file `name` has a text on the disk and is `version` in [`COMMIT`], with the text
+/// editor and its commands. Returns the file too.
+///
+/// # Errors
+///
+/// Returns why that could not be set up.
+fn window_on_disk(folder: &Path, name: &str, version: CommittedVersion) -> Result<(ChangesWindow, PathBuf), String> {
+    let file = folder.join(name);
+    fs::write(&file, "class Cart { }\n").map_err(|error| error.to_string())?;
+    let changes = ChangesWindow::with_snapshot(&reading_on_disk(folder, name, COMMIT))?;
+    changes.git.shell.context.update(register_text_editor).map_err(|error| error.to_string())?;
+    changes.git.shell.reader.answer_committed_version(COMMIT, name, version);
+    Ok((changes, file))
+}
+
+/// Returns the state of the comparison in the active tab.
+fn comparison_state(changes: &ChangesWindow) -> Value {
+    changes.git.shell.context.read(|app| StateRegistry::read(app, "comparison.active")).unwrap_or_default()
+}
+
+/// Covers COMPARE-062, COMPARE-063 and GITLINK-027: a committed version that is no text, too large or not readable is told at the left, with what Git says of
+/// it, and Git tells whether the file differs from it. The message bar says nothing.
+#[test]
+fn compare_with_unmodified_when_the_version_has_no_text_should_show_what_git_tells() {
+    let date = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(1_000));
+    let no_text = CommittedVersion::NotText { reason: TextError::InvalidUtf8 { offset: ByteOffset::new(4_711) }, size: 81_234, date };
+    let too_large = CommittedVersion::TooLarge { size: None, date: None };
+    let unreadable = CommittedVersion::Unreadable { message: GitMessage::from_output(b"fatal: a reason") };
+    let cases = [
+        (no_text.clone(), Some(true), "The versions are the same.", json!({ "size": 81_234, "date": 1_000 }), "4711"),
+        (no_text, Some(false), "The versions differ.", json!({ "size": 81_234, "date": 1_000 }), "4711"),
+        (too_large, None, "Not compared", json!({ "size": null, "date": null }), "16 MiB"),
+        (unreadable, None, "a reason", Value::Null, ""),
+    ];
+    for (version, is_same, message, facts, reason) in cases {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a folder can be created");
+        let (mut changes, file) = window_on_disk(folder.path(), "Cart.cs", version.clone()).expect("the window opens");
+        if let Some(is_same) = is_same {
+            changes.git.shell.reader.answer_same_as_committed(COMMIT, "Cart.cs", is_same);
+        }
+        let before = changes.bar_text();
+
+        // Act
+        changes.run(COMPARE, &[("path", &file.to_string_lossy())]);
+        changes.git.window.run_until_parked();
+
+        // Assert
+        let state = comparison_state(&changes);
+        let told = &state["left"]["withoutText"];
+        assert!(state["message"].as_str().is_some_and(|said| said.contains(message)), "case: {version:?}, {state}");
+        assert_eq!((&told["size"], &told["date"]), (&facts["size"], &facts["date"]), "case: {version:?}, {state}");
+        assert!(told.is_null() || told["reason"].as_str().is_some_and(|said| said.contains(reason)), "case: {version:?}, {state}");
+        assert_eq!(told.is_null(), facts.is_null(), "case: {version:?}, {state}");
+        assert_eq!(changes.bar_text(), before, "case: {version:?}");
+        assert_eq!(changes.git.shell.reader.committed_version_limits(), [MAXIMUM_COMPARED_BYTES], "a comparison takes more than the change marks do");
+    }
+}
+
+/// Covers COMPARE-063: "Try Again" asks Git once more for a version that could not be read.
+#[test]
+fn read_again_when_git_can_read_the_version_now_should_compare_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be created");
+    let unreadable = CommittedVersion::Unreadable { message: GitMessage::from_output(b"fatal: a reason") };
+    let (mut changes, file) = window_on_disk(folder.path(), "Cart.cs", unreadable).expect("the window opens");
+    changes.run(COMPARE, &[("path", &file.to_string_lossy())]);
+    changes.git.window.run_until_parked();
+    let old = TextFile { text: "class Old { }\n".to_owned(), encoding: TextEncoding::Utf8, line_ending: None };
+    changes.git.shell.reader.answer_committed_version(COMMIT, "Cart.cs", CommittedVersion::Text { file: old, size: 14, date: None });
+
+    // Act
+    let outcome = changes.run("comparison.read-again", &[]);
+
+    // Assert
+    changes.git.window.run_until_parked();
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(shown_comparison(&changes).map(|(_, text)| text).as_deref(), Some("class Old { }\n"));
+}
+
+/// Covers GITLINK-027 and COMPARE-051: a comparison that shows no text takes the version of a later commit, whether that is a text or not.
+#[test]
+fn comparison_when_it_shows_no_text_should_take_the_version_of_another_commit() {
+    // Arrange
+    const LATER: &str = "e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4";
+    let folder = tempfile::tempdir().expect("a folder can be created");
+    let picture = |size: u64| CommittedVersion::NotText { reason: TextError::InvalidUtf8 { offset: ByteOffset::new(0) }, size, date: None };
+    let (mut changes, file) = window_on_disk(folder.path(), "Cart.cs", picture(10)).expect("the window opens");
+    changes.git.shell.reader.answer_committed_version(LATER, "Cart.cs", picture(20));
+    changes.run(COMPARE, &[("path", &file.to_string_lossy())]);
+    changes.git.window.run_until_parked();
+
+    // Act
+    changes.git.shell.refresh();
+    let later = reading_on_disk(folder.path(), "Cart.cs", LATER);
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(later))).expect("the read is wanted");
+    changes.git.window.run_until_parked();
+
+    // Assert
+    assert_eq!(comparison_state(&changes)["left"]["withoutText"]["size"], json!(20));
+    assert!(shown_names(&changes).is_some_and(|[left, _]| left.contains("e5f6a7b")), "{:?}", shown_names(&changes));
 }
