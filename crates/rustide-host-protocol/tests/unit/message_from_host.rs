@@ -3,10 +3,11 @@
 use crate::{
     BuildOutcome, BuildOutputNotification, BuildProject, BuildSolutionResponse, BuildStartedNotification, ClassifiedRange, ClassifyOutcome, ClassifyResponse,
     CompletionCommitOutcome, CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
-    CompletionOutcome, CompletionResponse, CountReferencesOutcome, CountReferencesResponse, DescribeSymbolOutcome, DescribeSymbolResponse, DescriptionPart,
-    DocumentChange, EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion, HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse,
-    HighlightedRange, HostReadyNotification, LanguageKnowledgeChangedNotification, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification,
-    ProjectBuildOutcome, ProjectBuildStartedNotification, ProjectNumber, RequestId, SymbolLocation, SymbolLocationOutcome, SymbolLocationResponse, Utf16Offset,
+    CompletionOutcome, CompletionResponse, CountReferencesOutcome, CountReferencesResponse, CreateProjectOutcome, CreateProjectResponse, DescribeSymbolOutcome,
+    DescribeSymbolResponse, DescriptionPart, DocumentChange, EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion, HighlightKind,
+    HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, HostReadyNotification, LanguageKnowledgeChangedNotification, ListProjectKindsOutcome,
+    ListProjectKindsResponse, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome, ProjectBuildStartedNotification,
+    ProjectCreationPlannedNotification, ProjectNumber, RequestId, SymbolLocation, SymbolLocationOutcome, SymbolLocationResponse, Utf16Offset,
 };
 
 #[test]
@@ -450,5 +451,60 @@ fn deserialize_when_a_request_about_tests_comes_from_the_host_should_fail() {
         // Assert
         let error = result.expect_err("a request to the host must be rejected as a message from it");
         assert!(error.to_string().contains(message_type), "case: {message_type}, unexpected error: {error}");
+    }
+}
+
+/// Covers NEWPROJ-082, NEWPROJ-084 and NEWPROJ-085: how the wire names the messages of a host for projects.
+#[test]
+fn serialize_when_message_is_about_creating_projects_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    let request_id = RequestId::new(3);
+    let cases = [
+        (
+            MessageFromHost::ListProjectKindsResponse(ListProjectKindsResponse { request_id, outcome: ListProjectKindsOutcome::Cancelled }),
+            r#"{"type":"listProjectKindsResponse","body":{"requestId":3,"outcome":{"kind":"cancelled"}}}"#,
+        ),
+        (
+            MessageFromHost::ProjectCreationPlannedNotification(ProjectCreationPlannedNotification { request_id, files: Vec::new(), folders: Vec::new() }),
+            r#"{"type":"projectCreationPlannedNotification","body":{"requestId":3,"files":[],"folders":[]}}"#,
+        ),
+        (
+            MessageFromHost::CreateProjectResponse(CreateProjectResponse { request_id, outcome: CreateProjectOutcome::Cancelled }),
+            r#"{"type":"createProjectResponse","body":{"requestId":3,"outcome":{"kind":"cancelled"}}}"#,
+        ),
+    ];
+
+    for (message, expected) in cases {
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+        assert_eq!(serde_json::from_str::<MessageFromHost>(&json).expect("serialized output always deserializes"), message);
+    }
+}
+
+/// Covers NEWPROJ-081 and NEWPROJ-083: a request about projects is no message from the host.
+#[test]
+fn deserialize_when_a_request_about_projects_comes_from_the_host_should_fail() {
+    // Arrange
+    let cases = [
+        ("listProjectKindsRequest", r#"{"requestId":3,"folder":"C:/Water","cacheFolder":"C:/Local","userSettingsFolder":null}"#),
+        (
+            "createProjectRequest",
+            concat!(
+                r#"{"requestId":3,"cacheFolder":"C:/Local","userSettingsFolder":null,"group":"g","language":null,"framework":null,"projectName":"a","#,
+                r#""projectFolder":"C:/a","options":[],"solution":null}"#,
+            ),
+        ),
+    ];
+
+    for (message_type, body) in cases {
+        // Act
+        let result = serde_json::from_str::<MessageFromHost>(&format!(r#"{{"type":"{message_type}","body":{body}}}"#));
+
+        // Assert
+        let error = result.expect_err("a request to the host must be rejected as a message from the host");
+        assert!(error.to_string().contains(message_type), "unexpected error: {error}");
     }
 }

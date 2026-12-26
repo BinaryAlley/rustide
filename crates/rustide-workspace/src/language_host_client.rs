@@ -519,6 +519,8 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         MessageFromHost::BuildSolutionResponse(response) => Some(response.request_id),
         MessageFromHost::DiscoverTestsResponse(response) => Some(response.request_id),
         MessageFromHost::RunTestsResponse(response) => Some(response.request_id),
+        MessageFromHost::ListProjectKindsResponse(response) => Some(response.request_id),
+        MessageFromHost::CreateProjectResponse(response) => Some(response.request_id),
         MessageFromHost::ProjectEvaluatedNotification(notification) => Some(notification.request_id),
         MessageFromHost::LanguageKnowledgeChangedNotification(_)
         | MessageFromHost::HostReadyNotification(_)
@@ -530,6 +532,7 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         | MessageFromHost::TestRunStartedNotification(_)
         | MessageFromHost::TestResultsNotification(_)
         | MessageFromHost::TestOutputNotification(_)
+        | MessageFromHost::ProjectCreationPlannedNotification(_)
         | MessageFromHost::ReferencesFoundNotification(_) => None,
     }
 }
@@ -600,6 +603,8 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::UnnecessaryCodeRequest(_)
         | MessageToHost::DiagnosticsRequest(_)
         | MessageToHost::FormatRequest(_)
+        | MessageToHost::ListProjectKindsRequest(_)
+        | MessageToHost::CreateProjectRequest(_)
         | MessageToHost::CancelRequestNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)
@@ -632,6 +637,8 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::BuildSolutionRequest(request) => request.request_id,
         MessageToHost::DiscoverTestsRequest(request) => request.request_id,
         MessageToHost::RunTestsRequest(request) => request.request_id,
+        MessageToHost::ListProjectKindsRequest(request) => request.request_id,
+        MessageToHost::CreateProjectRequest(request) => request.request_id,
         MessageToHost::CancelRequestNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)

@@ -200,7 +200,10 @@ impl BuildRun {
             | MessageFromHost::TestResultsNotification(_)
             | MessageFromHost::TestOutputNotification(_)
             | MessageFromHost::DiscoverTestsResponse(_)
-            | MessageFromHost::RunTestsResponse(_)) => tracing::warn!(?other, "ignored a message that is not about the build"),
+            | MessageFromHost::RunTestsResponse(_)
+            | MessageFromHost::ListProjectKindsResponse(_)
+            | MessageFromHost::ProjectCreationPlannedNotification(_)
+            | MessageFromHost::CreateProjectResponse(_)) => tracing::warn!(?other, "ignored a message that is not about the build"),
         }
         None
     }

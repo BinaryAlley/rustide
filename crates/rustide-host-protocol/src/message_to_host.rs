@@ -2,10 +2,10 @@
 
 use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
-    CompletionRequest, CountReferencesRequest, DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest, DocumentChangedNotification,
-    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest,
-    InheritanceMarginRequest, OpenWorkspaceRequest, ReferencesTakenNotification, RunTestsRequest, SourceFilesAddedNotification, SourceFilesChangedNotification,
-    SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
+    CompletionRequest, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest,
+    DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, FindReferencesRequest, FormatRequest,
+    HighlightSymbolRequest, InheritanceMarginRequest, ListProjectKindsRequest, OpenWorkspaceRequest, ReferencesTakenNotification, RunTestsRequest,
+    SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.
@@ -66,6 +66,10 @@ pub enum MessageToHost {
     DiscoverTestsRequest(DiscoverTestsRequest),
     /// See [`RunTestsRequest`].
     RunTestsRequest(RunTestsRequest),
+    /// See [`ListProjectKindsRequest`].
+    ListProjectKindsRequest(ListProjectKindsRequest),
+    /// See [`CreateProjectRequest`].
+    CreateProjectRequest(CreateProjectRequest),
 }
 
 #[cfg(test)]

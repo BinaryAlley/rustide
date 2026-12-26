@@ -4,10 +4,10 @@ use std::num::NonZeroU32;
 
 use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
-    CompletionRequest, CompletionTrigger, CountReferencesRequest, DescribeSymbolRequest, DocumentChange, DocumentChangedNotification,
-    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest, MessageToHost, OpenWorkspaceRequest, RequestId,
-    RestoreChoice, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, SymbolRelation, Utf16Offset,
-    WorkspaceClosedNotification,
+    CompletionRequest, CompletionTrigger, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DocumentChange, DocumentChangedNotification,
+    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest, ListProjectKindsRequest, MessageToHost,
+    OpenWorkspaceRequest, RequestId, RestoreChoice, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, SymbolRelation,
+    Utf16Offset, WorkspaceClosedNotification,
 };
 
 #[test]
@@ -505,4 +505,49 @@ fn serialize_when_message_is_an_unnecessary_code_request_should_name_its_type_an
     assert_eq!(json, r#"{"type":"unnecessaryCodeRequest","body":{"requestId":3,"path":"C:/a.cs","version":2}}"#);
     let round_tripped: MessageToHost = serde_json::from_str(&json).expect("serialized output always deserializes");
     assert_eq!(round_tripped, message);
+}
+
+/// Covers NEWPROJ-081 and NEWPROJ-083: how the wire names the requests to a host for projects.
+#[test]
+fn serialize_when_message_is_a_request_about_projects_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    let request_id = RequestId::new(3);
+    let cases = [
+        (
+            MessageToHost::ListProjectKindsRequest(ListProjectKindsRequest {
+                request_id,
+                folder: "C:/Water".to_owned(),
+                cache_folder: "C:/Local".to_owned(),
+                user_settings_folder: None,
+            }),
+            r#"{"type":"listProjectKindsRequest","body":{"requestId":3,"folder":"C:/Water","cacheFolder":"C:/Local","userSettingsFolder":null}}"#,
+        ),
+        (
+            MessageToHost::CreateProjectRequest(CreateProjectRequest {
+                request_id,
+                cache_folder: "C:/Local".to_owned(),
+                user_settings_folder: None,
+                group: "g".to_owned(),
+                language: None,
+                framework: None,
+                project_name: "a".to_owned(),
+                project_folder: "C:/a".to_owned(),
+                options: Vec::new(),
+                solution: None,
+            }),
+            concat!(
+                r#"{"type":"createProjectRequest","body":{"requestId":3,"cacheFolder":"C:/Local","userSettingsFolder":null,"group":"g","language":null,"#,
+                r#""framework":null,"projectName":"a","projectFolder":"C:/a","options":[],"solution":null}}"#,
+            ),
+        ),
+    ];
+
+    for (message, expected) in cases {
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+        assert_eq!(serde_json::from_str::<MessageToHost>(&json).expect("serialized output always deserializes"), message);
+    }
 }

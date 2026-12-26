@@ -2,11 +2,11 @@
 
 use crate::{
     BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse,
-    CompletionResponse, CountReferencesResponse, DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse, EvaluateProjectsResponse,
-    FindReferencesResponse, FormatResponse, HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification,
-    OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification, ProjectEvaluatedNotification, ReferencesFoundNotification,
-    RunTestsResponse, SymbolLocationResponse, TestOutputNotification, TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification,
-    UnnecessaryCodeResponse,
+    CompletionResponse, CountReferencesResponse, CreateProjectResponse, DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse,
+    EvaluateProjectsResponse, FindReferencesResponse, FormatResponse, HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse,
+    LanguageKnowledgeChangedNotification, ListProjectKindsResponse, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification,
+    ProjectCreationPlannedNotification, ProjectEvaluatedNotification, ReferencesFoundNotification, RunTestsResponse, SymbolLocationResponse,
+    TestOutputNotification, TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
 };
 
 /// Any message the host sends to the frontend.
@@ -73,6 +73,12 @@ pub enum MessageFromHost {
     DiscoverTestsResponse(DiscoverTestsResponse),
     /// See [`RunTestsResponse`].
     RunTestsResponse(RunTestsResponse),
+    /// See [`ListProjectKindsResponse`].
+    ListProjectKindsResponse(ListProjectKindsResponse),
+    /// See [`ProjectCreationPlannedNotification`].
+    ProjectCreationPlannedNotification(ProjectCreationPlannedNotification),
+    /// See [`CreateProjectResponse`].
+    CreateProjectResponse(CreateProjectResponse),
 }
 
 #[cfg(test)]

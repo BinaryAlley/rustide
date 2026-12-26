@@ -270,7 +270,9 @@ impl FakeHostProcess {
                 | MessageToHost::BuildSolutionRequest(_)
                 | MessageToHost::BuildOutputTakenNotification(_)
                 | MessageToHost::DiscoverTestsRequest(_)
-                | MessageToHost::RunTestsRequest(_) => {}
+                | MessageToHost::RunTestsRequest(_)
+                | MessageToHost::ListProjectKindsRequest(_)
+                | MessageToHost::CreateProjectRequest(_) => {}
             }
         }
         documents.remove(path).flatten()

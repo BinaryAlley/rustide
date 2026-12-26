@@ -63,7 +63,10 @@ pub(crate) fn run_host_session(
             | MessageFromHost::TestResultsNotification(_)
             | MessageFromHost::TestOutputNotification(_)
             | MessageFromHost::DiscoverTestsResponse(_)
-            | MessageFromHost::RunTestsResponse(_)) => {
+            | MessageFromHost::RunTestsResponse(_)
+            | MessageFromHost::ListProjectKindsResponse(_)
+            | MessageFromHost::ProjectCreationPlannedNotification(_)
+            | MessageFromHost::CreateProjectResponse(_)) => {
                 tracing::warn!(?other, "ignored a host message for another request");
             }
         }
