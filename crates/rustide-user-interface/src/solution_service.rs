@@ -12,8 +12,9 @@ use rustide_commands::CommandOrigin;
 use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::{PathSet, SaveRecovery};
 use rustide_workspace::{
-    EvaluationCause, EvaluationClearance, EvaluationGate, EvaluationRefusal, EvaluationWork, HostLaunchOptions, LanguageHostClient, PendingEvaluation,
-    ProjectState, RecoveredSave, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree, WorkspaceError,
+    ChangedFiles, EvaluationCause, EvaluationClearance, EvaluationGate, EvaluationRefusal, EvaluationWork, HostLaunchOptions, LanguageHostClient,
+    LoadedProject, PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession,
+    SolutionTree, WorkspaceError,
 };
 
 use crate::{
@@ -25,8 +26,8 @@ use crate::{
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
 const EVENTS_PER_TURN: usize = 64;
 
-/// The type of the items that the language services compile.
-const COMPILED_ITEM: &str = "Compile";
+/// How many new source files the language services are told of one by one. With more, reading the whole solution again takes them less time (OUTSIDE-066).
+const TOLD_SOURCES_LIMIT: usize = 1_000;
 
 /// The application's solution service.
 struct MainSolution(Entity<SolutionService>);
@@ -51,7 +52,7 @@ pub enum SolutionEvent {
 /// [`Self::is_loading`] returns `false`.
 ///
 /// What Rustide itself does to the solution's files goes in the same way, through [`Self::add_items`], [`Self::change_references`] and
-/// [`Self::take_changed_solution`].
+/// [`Self::take_changed_solution`], and what a Git operation does to them through [`Self::follow_files`].
 #[derive(Debug)]
 pub struct SolutionService {
     /// How to start the language host.
@@ -82,6 +83,10 @@ pub struct SolutionService {
     is_load_put_off: bool,
     /// The projects that are to be read again once a person goes on.
     put_off_projects: HashSet<PathBuf>,
+    /// The files that are still to be compared with the projects, as they were handed over (OUTSIDE-066).
+    unfollowed_files: Vec<Arc<[PathBuf]>>,
+    /// The comparison of files with the projects, while one runs; dropping it drops what it finds.
+    follow_task: Option<Task<()>>,
     /// The active solution configuration told to the language services.
     configuration: Option<String>,
     /// The active solution platform told to the language services.
@@ -111,6 +116,8 @@ impl SolutionService {
             readings: HashMap::new(),
             is_load_put_off: false,
             put_off_projects: HashSet::new(),
+            unfollowed_files: Vec::new(),
+            follow_task: None,
             configuration: None,
             platform: None,
             opener: CommandOrigin::Rustide,
@@ -388,6 +395,8 @@ impl SolutionService {
         self.readings.clear();
         self.is_load_put_off = false;
         self.put_off_projects.clear();
+        self.unfollowed_files.clear();
+        self.follow_task = None;
         self.load = None;
         self.outcome = None;
         self.unread_workspace = None;
@@ -495,11 +504,83 @@ impl SolutionService {
         }
     }
 
+    /// Takes in that something else than a file operation of the Solution Explorer has made, changed or removed the files at `paths`, all absolute, such as a
+    /// Git operation (OUTSIDE-066). They are looked at and compared with the projects in the background, once the solution is loaded. Then the projects whose
+    /// patterns take them get those that are there and lose those that are gone, the tree follows, and only what changed is read again, as Rustide's own doing
+    /// (MCPOPTIONS-065). Tell the language host of changed files by [`LanguageHost::tell_of_changed_files`]; this does not.
+    pub fn follow_files(&mut self, paths: Arc<[PathBuf]>, context: &mut Context<'_, Self>) {
+        if paths.is_empty() || (self.session.is_none() && self.load.is_none()) {
+            return;
+        }
+        self.unfollowed_files.push(paths);
+        self.compare_files(context);
+    }
+
+    /// Compares the files that wait for it with the projects, unless the solution is still loading or another comparison runs: the end of both comes back here.
+    fn compare_files(&mut self, context: &mut Context<'_, Self>) {
+        if self.load.is_some() || self.follow_task.is_some() || self.unfollowed_files.is_empty() {
+            return;
+        }
+        let files = mem::take(&mut self.unfollowed_files);
+        let Some(session) = self.session.clone() else { return };
+        let compared = context.background_spawn(async move {
+            let changed = ChangedFiles::on_disk(files.iter().flat_map(|paths| paths.iter()).map(PathBuf::as_path));
+            (session.compare(&changed), files)
+        });
+        self.follow_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let (revisions, compared_files) = compared.await;
+            if service.update(task_context, |this, update_context| this.take_over(revisions, compared_files, update_context)).is_err() {
+                tracing::debug!("files were compared with the projects after their service was gone");
+            }
+        }));
+    }
+
+    /// Takes over the `revisions` that comparing `files` gave, and has those projects read again that changed. When one of them was read again meanwhile, the
+    /// files are compared once more, which finds nothing new for the others.
+    fn take_over(&mut self, revisions: Vec<ProjectRevision>, files: Vec<Arc<[PathBuf]>>, context: &mut Context<'_, Self>) {
+        self.follow_task = None;
+        let Some(session) = &mut self.session else { return };
+        let (taken, outdated): (Vec<_>, Vec<_>) = revisions.into_iter().partition(|revision| session.revise(revision));
+        if !outdated.is_empty() {
+            self.unfollowed_files.extend(files);
+        }
+        if !taken.is_empty() {
+            self.read_revised(&taken, context);
+            self.catch_up(context);
+            context.notify();
+        }
+        self.compare_files(context);
+        // The projects as they were before can be large.
+        drop_in_background((taken, outdated), context);
+    }
+
+    /// Tells the language services of the new source files in `revisions` and has their projects read again, or the whole solution when there are too many.
+    fn read_revised(&mut self, revisions: &[ProjectRevision], context: &mut Context<'_, Self>) {
+        let Some(client) = LanguageHost::client(context) else { return };
+        let source_count: usize = revisions.iter().map(|revision| revision.new_sources().len()).sum();
+        if source_count > TOLD_SOURCES_LIMIT {
+            if let Ok(clearance) = Evaluations::clear(context, EvaluationWork::Load) {
+                self.load_again(&client, &clearance, context);
+            } else {
+                // What the projects are read for now lacks the new files.
+                self.readings.clear();
+                self.put_off_load(context);
+            }
+            return;
+        }
+        for revision in revisions {
+            if !revision.new_sources().is_empty() {
+                client.add_source_files(revision.project_path(), revision.new_sources());
+            }
+            self.read_again(revision.project_path(), &client, context);
+        }
+    }
+
     /// Returns those of `files`, which were just added, that the project at `project` compiles.
     fn new_sources(&self, project: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
         let Some(ProjectState::Loaded(loaded)) = self.session.as_ref().and_then(|session| session.project_state(project)) else { return Vec::new() };
         let added: PathSet = files.iter().cloned().collect();
-        let compiled = loaded.items.iter().filter(|item| item.item_type == COMPILED_ITEM).map(|item| Path::new(&item.path));
+        let compiled = loaded.items.iter().filter(|item| item.item_type == LoadedProject::COMPILED_ITEM).map(|item| Path::new(&item.path));
         compiled.filter(|path| added.contains(path)).map(Path::to_path_buf).collect()
     }
 
@@ -632,8 +713,13 @@ impl SolutionService {
         applied_count
     }
 
-    /// Tells what became of `save`, which was cut off in the solution, and reads its project again when that was read before with the old text.
+    /// Tells what became of `save`, which was cut off in the solution, and reads its project again when that was read before with the old text. The language
+    /// host hears of the file, and the file joins its projects when it was missing, unless nothing of the solution can have been read yet (DIAG-016).
     fn take_in(&mut self, save: RecoveredSave, context: &mut Context<'_, Self>) {
+        if save.recovery == SaveRecovery::Finished && self.session.is_some() {
+            LanguageHost::tell_of_changed_files(context, vec![save.target.clone()]);
+            self.follow_files(Arc::from([save.target.clone()]), context);
+        }
         let state = self.session.as_ref().and_then(|session| session.project_state(&save.target));
         let is_read_project = matches!(state, Some(ProjectState::Loaded(_) | ProjectState::Failed { .. }));
         if save.recovery == SaveRecovery::Finished
@@ -664,6 +750,7 @@ impl SolutionService {
         } else if let Some(outcome) = self.outcome.take() {
             self.load = None;
             StatusMessage::set(context, outcome);
+            self.compare_files(context);
         }
     }
 

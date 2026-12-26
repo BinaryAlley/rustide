@@ -2,7 +2,10 @@
 //! itself waits for a person once an agent has written what the projects are made from (specs/options/mcp-page.md, MCPOPTIONS-061, MCPOPTIONS-065 and
 //! MCPOPTIONS-066).
 
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use gpui::App;
 use rustide_commands::CommandOrigin;
@@ -178,6 +181,32 @@ fn add_items_when_an_agent_has_written_a_project_file_should_wait_until_a_person
     assert_eq!((waiting.as_str(), has_started), (WAITING, false));
     assert_eq!(evaluated, [STANDARD, LIBRARY].map(|project| Some(solution.project_text(project))));
     assert_ne!(solution.status(), WAITING);
+}
+
+/// Covers OUTSIDE-066 and MCPOPTIONS-065: what a Git operation added shows, but nothing is read again for it until a person goes on, neither the project nor,
+/// with very many files, the whole solution.
+#[test]
+fn follow_files_when_an_agent_has_written_a_project_file_should_show_the_files_and_wait_for_a_person() {
+    for count in [1, 1_001] {
+        // Arrange
+        let solution = EvaluatedSolution::new().expect("the solution can be opened");
+        solution.write_library_as_an_agent();
+        let paths: Vec<PathBuf> = (0..count).map(|number| solution.files.path(&format!("{LIBRARY}/Many{number}.cs"))).collect();
+        paths.iter().try_for_each(|path| fs::write(path, "")).expect("the files can be written");
+
+        // Act
+        solution.run_for(CommandOrigin::Rustide, |app| solution.shell.solution.update(app, |service, context| service.follow_files(paths.into(), context)));
+
+        // Assert
+        let new_file = solution.files.path(&format!("{LIBRARY}/Many0.cs"));
+        let is_shown = solution.shell.context.read(|app| solution.shell.solution.read(app).tree().is_some_and(|tree| tree.project_of(&new_file).is_some()));
+        assert!(is_shown, "case: {count}");
+        assert_eq!(solution.status(), WAITING, "case: {count}");
+        assert!(solution.host.try_next_start().is_none(), "nothing is evaluated: {count}");
+        solution.run_for(CommandOrigin::User, |app| Evaluations::clear(app, EvaluationWork::Build).map(drop)).expect("a person may always");
+        let mut host = solution.ready_host().expect("a message starts a host");
+        assert!(next_evaluation(&mut host).is_some(), "it goes on for the person: {count}");
+    }
 }
 
 /// Covers MCPOPTIONS-065: another configuration that nobody chose just then is active, but nothing is loaded for it until a person builds.

@@ -1,11 +1,13 @@
-//! Integration tests for [`SolutionService::add_items`]: how files and folders that Rustide made itself get into the open solution, its tree and the language
-//! host (specs/solution-explorer/file-operations.md, "What follows").
+//! Integration tests for [`SolutionService::add_items`] and [`SolutionService::follow_files`]: how files and folders that Rustide made itself, or that a Git
+//! operation added and removed, get into the open solution, its tree and the language host, and leave them (specs/solution-explorer/file-operations.md, "What
+//! follows", and OUTSIDE-066 in specs/shell/changes-outside.md).
 
 use std::{
     cell::RefCell,
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
+    slice,
     sync::Arc,
 };
 
@@ -16,7 +18,7 @@ use rustide_host_protocol::{
 };
 use rustide_user_interface::{LanguageHost, SolutionService, fixtures::expect_other_threads};
 use rustide_workspace::{
-    HostLaunchOptions, LoadedProject, NodeKey, ProjectState,
+    HostLaunchOptions, LanguageHostClient, LoadedProject, NodeKey, ProjectState,
     fixtures::{FakeHostProcess, FakeLanguageHost, SampleSolutionFolder, persons_clearance},
 };
 
@@ -232,6 +234,189 @@ fn add_items_when_an_answer_is_outdated_or_missing_should_never_take_the_new_fil
     wait_until(&context, &service, move |opened| has_item(opened, &waited_files, "Sample.Library/Generated.cs"));
     let seen_at_changes = sightings.borrow().clone();
     assert!(!seen_at_changes.is_empty() && seen_at_changes.iter().all(|&has_both| has_both), "{seen_at_changes:?}");
+}
+
+/// Opens a solution with a language host, and returns the client's host once it runs, with everything loaded.
+#[expect(clippy::expect_used, reason = "the stand-in for the host must start, or the test that asks for it fails")]
+fn solution_with_host(context: &mut TestAppContext, files: &SampleSolutionFolder) -> (Entity<SolutionService>, FakeHostProcess, LanguageHostClient) {
+    let fake_host = FakeLanguageHost::default();
+    expect_other_threads(context);
+    let client = fake_host.client();
+    let host = fake_host.start_with_workspace(&client).expect("the host starts");
+    context.update(|app| LanguageHost::set(app, client.clone()));
+    (service_showing(context, files), host, client)
+}
+
+/// Gives `paths` to `service` as files that a Git operation has changed.
+fn follow(context: &mut TestAppContext, service: &Entity<SolutionService>, paths: Vec<PathBuf>) {
+    service.update(context, |opened, service_context| opened.follow_files(paths.into(), service_context));
+    context.run_until_parked();
+}
+
+/// Returns the messages about new source files that `host` has received so far.
+fn added_sources(host: &FakeHostProcess) -> Vec<SourceFilesAddedNotification> {
+    let messages = host.received().iter();
+    messages.filter_map(|message| if let MessageToHost::SourceFilesAddedNotification(added) = message { Some(added.clone()) } else { None }).collect()
+}
+
+/// Covers OUTSIDE-066: files come and go in the tree at once, the language services hear of the new source file, and only the project is read again.
+#[test]
+fn follow_files_when_files_came_and_went_should_change_their_project_and_read_it_again() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let (service, mut host, _client) = solution_with_host(&mut context, &files);
+    let [order, notes, customer] = ["Order.cs", "notes.txt", "Models/Customer.cs"].map(|name| files.path(&format!("{LIBRARY}/{name}")));
+    fs::write(&order, "").expect("the file can be written");
+    fs::write(&notes, "").expect("the file can be written");
+    fs::remove_file(&customer).expect("the file can be deleted");
+
+    // Act
+    follow(&mut context, &service, vec![customer, order.clone(), notes, files.path("readme.md")]);
+
+    // Assert
+    let shown = ["Order.cs", "notes.txt", "Models/Customer.cs", "Models"].map(|name| context.read(|app| shows(service.read(app), &files, name)));
+    let library_path = files.project_path(LIBRARY).to_string_lossy().into_owned();
+    let (request_id, projects) = next_evaluation(&mut host).expect("the project is read again");
+    assert_eq!(shown, [true, true, false, false]);
+    assert_eq!(projects, slice::from_ref(&library_path));
+    assert_eq!(added_sources(&host), [SourceFilesAddedNotification { project_path: library_path, paths: vec![order.to_string_lossy().into_owned()] }]);
+    answer_evaluation(&mut host, request_id, &files, files.evaluation(LIBRARY)).expect("the client reads the host's messages");
+    wait_until(&context, &service, |opened| !opened.is_reading_projects());
+    assert!(context.read(|app| shows(service.read(app), &files, "Order.cs") && !shows(service.read(app), &files, "Models")));
+}
+
+/// Covers OUTSIDE-066: up to 1,000 new source files are told one by one; with more the solution is read again as a whole, and the tree shows them all the same.
+#[test]
+fn follow_files_when_there_are_more_than_a_thousand_new_sources_should_read_the_solution_again() {
+    for (count, is_loaded_again) in [(1_000, false), (1_001, true)] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let files = SampleSolutionFolder::new(0).expect("the files can be written");
+        let (service, mut host, _client) = solution_with_host(&mut context, &files);
+        let opened_before = host.received().iter().filter(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_))).count();
+        let paths: Vec<PathBuf> = (0..count).map(|number| files.path(&format!("{LIBRARY}/Many{number}.cs"))).collect();
+        paths.iter().try_for_each(|path| fs::write(path, "")).expect("the files can be written");
+
+        // Act
+        follow(&mut context, &service, paths);
+
+        // Assert
+        let is_shown = context.read(|app| shows(service.read(app), &files, "Many999.cs"));
+        service.update(&mut context, SolutionService::close);
+        host.receive_until(|message| matches!(message, MessageToHost::WorkspaceClosedNotification(_))).expect("closing the solution closes the workspace");
+        let opened = host.received().iter().filter(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_))).count();
+        let told: usize = added_sources(&host).iter().map(|added| added.paths.len()).sum();
+        assert!(is_shown, "case: {count}");
+        assert_eq!((opened > opened_before, told), (is_loaded_again, if is_loaded_again { 0 } else { count }), "case: {count}");
+    }
+}
+
+/// Covers OUTSIDE-066: files that change while the solution loads are compared once it is loaded, and closing the solution forgets them.
+#[test]
+fn follow_files_when_the_solution_is_loading_should_wait_until_it_is_loaded() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let service = context.update(|app| app.new(|_| SolutionService::new(options)));
+    let load = files.load();
+    let outdated = files.evaluation(LIBRARY);
+    service.update(&mut context, |opened, service_context| opened.open_load(load, service_context));
+    let order = files.path("Sample.Library/Order.cs");
+    fs::write(&order, "").expect("the file can be written");
+
+    // Act
+    follow(&mut context, &service, vec![order]);
+
+    // Assert
+    files.read_solution();
+    files.report(LIBRARY, outdated);
+    context.run_until_parked();
+    let while_loading = context.read(|app| has_item(service.read(app), &files, "Sample.Library/Order.cs"));
+    files.finish();
+    context.run_until_parked();
+    assert!(!while_loading);
+    assert!(context.read(|app| shows(service.read(app), &files, "Order.cs")));
+}
+
+/// Covers OUTSIDE-066 and AGENTS.md rule 25: when a project changes while the files are compared with it, neither change is lost.
+#[test]
+fn follow_files_when_the_project_changes_meanwhile_should_compare_once_more() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let service = service_showing(&mut context, &files);
+    let [order, invoice] = ["Order.cs", "Invoice.cs"].map(|name| files.path(&format!("{LIBRARY}/{name}")));
+    fs::write(&order, "").expect("the file can be written");
+    fs::write(&invoice, "").expect("the file can be written");
+
+    // Act
+    service.update(&mut context, |opened, service_context| {
+        opened.follow_files(vec![order].into(), service_context);
+        opened.add_items(&[invoice], &[], service_context);
+    });
+    context.run_until_parked();
+
+    // Assert
+    let shown = ["Order.cs", "Invoice.cs"].map(|name| context.read(|app| shows(service.read(app), &files, name)));
+    assert_eq!(shown, [true, true]);
+}
+
+/// Covers OUTSIDE-066: without a solution there is nothing to compare, and what a solution that was closed waited for does not reach the next one.
+#[test]
+fn follow_files_when_no_solution_is_open_should_do_nothing() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let service = service_showing(&mut context, &files);
+    service.update(&mut context, SolutionService::close);
+
+    // Act
+    follow(&mut context, &service, vec![files.path("Sample.Library/Order.cs")]);
+
+    // Assert
+    assert!(context.read(|app| service.read(app).session().is_none() && service.read(app).tree().is_none()));
+}
+
+/// Covers DIAG-016 and OUTSIDE-066: a save that is finished once the solution file was read is told, and brings a file back into its project that was missing.
+#[test]
+fn open_load_when_a_cut_off_save_is_finished_should_tell_the_host_of_the_file() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let (service, mut host, client) = solution_with_host(&mut context, &files);
+    let order = files.path("Sample.Library/Order.cs");
+    fs::write(&order, "").expect("the file can be written");
+
+    // Act
+    files.recover_save("Sample.Library/Order.cs");
+    context.run_until_parked();
+
+    // Assert
+    let told = host.told_changes(&client);
+    assert_eq!(told, Some(vec![vec![order.to_string_lossy().into_owned()]]));
+    assert!(context.read(|app| shows(service.read(app), &files, "Order.cs")));
+}
+
+/// Covers DIAG-016: before the solution file was read the host cannot have read any file of the solution, so nothing is told.
+#[test]
+fn open_load_when_a_save_is_finished_before_the_solution_was_read_should_tell_nothing() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
+    let client = fake_host.client();
+    let mut host = fake_host.start_with_workspace(&client).expect("the host starts");
+    context.update(|app| LanguageHost::set(app, client.clone()));
+
+    // Act
+    files.recover_save("SampleSolution.slnx");
+    let _service = service_showing(&mut context, &files);
+
+    // Assert
+    assert_eq!(host.told_changes(&client), Some(Vec::new()));
 }
 
 /// Covers FILECMD-044: a project that was read already is read again when the save of its project file is finished afterwards, and no other one is.
