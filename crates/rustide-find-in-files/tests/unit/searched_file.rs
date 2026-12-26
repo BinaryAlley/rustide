@@ -129,7 +129,7 @@ fn search_when_the_lines_of_a_tool_window_are_about_files_should_withhold_those_
         // Assert
         let found = searched.as_ref().and_then(SearchedFile::found).expect("the text is found");
         let named: Vec<Option<PathBuf>> = found.lines.results.iter().map(|result| result.file.clone()).collect();
-        assert_eq!(named, expected.iter().map(|index| index.and_then(|known| paths.get(known).cloned())).collect::<Vec<_>>());
+        assert_eq!(named, expected.iter().map(|index| index.and_then(|line| paths.get(line).cloned())).collect::<Vec<_>>());
         for origin in [CommandOrigin::User, CommandOrigin::Agent(None)] {
             let withheld: Vec<bool> = context.read(|app| {
                 let access = FileAccess::of(app, origin);
