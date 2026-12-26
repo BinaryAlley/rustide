@@ -21,8 +21,8 @@ use rustide_platform::is_same_path;
 use rustide_text::{ComparedSide, LineEnding, TextComparison, TextEncoding, TextPosition, TextVersion, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SecondView, SettingsRegistry, TextPart,
-    TextSurfaceHandle, ToolbarButtonBounds, TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SecondView, SettingsRegistry,
+    TextPart, TextSurfaceHandle, TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
 };
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
@@ -31,7 +31,7 @@ use crate::{
     EditorView,
     compared_editor::{ComparedRole, KeyboardSide, join_editors},
     comparison_access::{FollowedPaths, number_of_name},
-    comparison_modes::{ComparisonMode, VIEW_MODE},
+    comparison_modes::{ComparisonMode, DISPLAY_MODE, DifferenceDisplay, OptionsMenu, VIEW_MODE},
     comparison_state::lines_on,
     comparison_upper_line::render_failure,
     editor_navigation::NavigationReport,
@@ -142,12 +142,12 @@ pub struct ComparisonDocument {
     area: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// How the texts are shown.
     pub(crate) mode: ComparisonMode,
+    /// How the differences are marked.
+    pub(crate) display: DifferenceDisplay,
     /// The selection of both texts, while they are in one editor.
     pub(crate) joined_selection: Option<JoinedSelection>,
-    /// Whether the menu of the gear is to open with the next drawing.
-    pub(crate) wants_options: bool,
-    /// Where the gear was drawn last.
-    pub(crate) gear: ToolbarButtonBounds,
+    /// The menu of the gear.
+    pub(crate) options_menu: OptionsMenu,
     /// Whether the document has unsaved changes.
     is_unsaved: bool,
     /// Follow both editors, the document and the open tabs.
@@ -238,7 +238,7 @@ impl ComparisonDocument {
             context.observe(&left, |this, _, observe_context| this.follow_editor(ComparedSide::Left, observe_context)),
             context.observe(&right, |this, _, observe_context| this.follow_editor(ComparedSide::Right, observe_context)),
             context.observe(&document, |this, _, observe_context| this.follow_document(observe_context)),
-            context.observe_global::<SettingsRegistry>(Self::follow_mode),
+            context.observe_global::<SettingsRegistry>(Self::follow_settings),
             context.subscribe(well, |this, _, event: &DocumentWellEvent, event_context| this.follow_tabs(event, event_context)),
         ];
         let mode = SettingsRegistry::get(context, &VIEW_MODE);
@@ -246,9 +246,9 @@ impl ComparisonDocument {
         join_editors(&left, &right, context);
         let mut view = Self {
             mode,
+            display: SettingsRegistry::get(context, &DISPLAY_MODE),
             joined_selection: None,
-            wants_options: false,
-            gear: Rc::default(),
+            options_menu: OptionsMenu::default(),
             identifier,
             title: format!("Diff - {}", file_name(&file)).into(),
             versions: [earlier_version.clone(), version.clone()],

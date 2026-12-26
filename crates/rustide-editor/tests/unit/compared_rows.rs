@@ -106,5 +106,5 @@ fn place_of_when_a_text_is_alone_should_leave_no_room() {
 
     // Assert
     assert_eq!(offsets(&model), [0.0, 1.0, 2.0]);
-    assert!(model.outlining().display_map().filler_rows(0.0..9.0, 0.75).is_empty());
+    assert_eq!(model.outlining().display_map().filler_rows(0.0..9.0, 0.75), Vec::new());
 }

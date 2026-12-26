@@ -177,7 +177,7 @@ pub struct EditorView {
     /// save changes it on its background thread, so that the save that waits for it knows what it wrote.
     disk_content: Arc<Mutex<Option<FileFingerprint>>>,
     /// Where the path was found to lead when the file was read, which decides whether agents may change the document; `None` until then.
-    destination: Option<PathDestination>,
+    pub(crate) destination: Option<PathDestination>,
     /// Whether the file was not read because it is closed to the agent that opened it.
     is_refused: bool,
     /// Whether the file was read and is no text.
@@ -1280,6 +1280,7 @@ impl EditorView {
             // An agent could put the text into a file of its own (MCPOPTIONS-054).
             FileAccess::now(context).check_not_closed(&self.path, self.destination.as_ref())?;
             if let Some(text) = self.mixed_text() {
+                self.check_other_text_not_closed(context)?;
                 write_clipboard(&CopiedText { text, is_whole_line: false }, context);
                 return Ok(());
             }

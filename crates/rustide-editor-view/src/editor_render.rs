@@ -10,10 +10,10 @@ use gpui::{
 };
 use rustide_commands::MenuItem;
 use rustide_editor::EditorModel;
-use rustide_theme::{LogicalPixels, Theme};
+use rustide_theme::{LogicalPixels, Theme, ThemeMetrics};
 use rustide_user_interface::{
-    ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, ScrollArrow, TooltipView, character_width, editor_font, icon, icon_of_size, text_width, to_color,
-    to_pixels,
+    ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, ScrollArrow, SettingsRegistry, TooltipView, character_width, editor_font, icon, icon_of_size,
+    text_width, to_color, to_pixels,
 };
 
 use crate::{
@@ -21,12 +21,13 @@ use crate::{
     caret_position::{caret_position_text, longest_caret_position},
     change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
     comparison_frame::{ComparisonFrame, ComparisonMetrics, removed_lines_of},
+    comparison_modes::DISPLAY_MODE,
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_context_menu::editor_context_menu,
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, horizontal_thumb, marked_part},
-    editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
+    editor_painter::{ChangeMarkMetrics, EditorPaint, PaintedPlace, paint_editor, text_area},
     embedded_editor::EMBEDDED_KEY_CONTEXT,
     followed_settings::EditorSwitch,
     invisible_characters::InvisibleCharacterMarks,
@@ -46,9 +47,7 @@ impl EditorView {
         let (zoom, snapshot) = (model.zoom(), model.snapshot());
         let font_size = px(theme.fonts.editor_size.get() * zoom.factor());
         let cell_width = character_width(&font, font_size, window);
-        let drawn_over = self.drawn_over();
-        // What is drawn over another editor is where that has its text.
-        let geometry = drawn_over.as_ref().and_then(|below| below.read(context).geometry).unwrap_or_else(|| self.geometry_of(model, &theme.metrics, cell_width));
+        let geometry = self.placed_geometry(model, &theme.metrics, cell_width, context);
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
         let viewport = self.viewport(theme, window);
         let frame = self.frame_of(model, &geometry, viewport);
@@ -56,8 +55,7 @@ impl EditorView {
         let scroll_arrows = self.vertical_arrows(metrics, context);
         let scroll_bar_rows = (geometry.rows_in(viewport.height), scroll_arrows.track(viewport.height).length);
         let (change_marks, scroll_bar_change_marks, mark_tooltips) = self.change_mark_frame(theme, model, &frame, &geometry, scroll_bar_rows);
-        let (rests, is_pane_with_focus) = (self.rests_in_comparison(), self.holds_focused_pane() && !self.rests_in_comparison());
-        let is_joined = drawn_over.is_some() || self.removed_lines_editor().is_some();
+        let (rests, is_pane_with_focus) = (self.rests_beside_other_text(), self.holds_focused_pane() && !self.rests_in_comparison());
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
@@ -72,7 +70,7 @@ impl EditorView {
             scroll_bar_change_marks,
             change_mark_metrics: ChangeMarkMetrics::of(metrics),
             difference_marks: self.difference_marks(model, scroll_bar_rows, theme),
-            comparison: ComparisonFrame::build(model, &frame, &geometry, viewport).map(|found| (found, ComparisonMetrics::of(metrics, geometry.scale))),
+            comparison: comparison_in(model, &frame, (&geometry, viewport), theme, context),
             frame,
             sticky_lines: EditorFrame::default(),
             sticky_invisible_characters: Vec::new(),
@@ -92,20 +90,40 @@ impl EditorView {
             scrolled_height: self.scrolled_height(),
             rows: (self.scroll_top, self.offset_of_row(model.outlining().display_map().row_of_line(snapshot.line_of(model.selection().head)))),
             is_pane_with_focus,
-            is_over_other_text: drawn_over.is_some(),
-            is_caret_shown: (rests && !is_joined) || (is_pane_with_focus && self.focus_handle.is_focused(window) && self.caret_blink.is_visible()),
+            place: if self.drawn_over().is_some() { PaintedPlace::OverOtherText } else { PaintedPlace::Own },
+            is_caret_shown: rests || (is_pane_with_focus && self.focus_handle.is_focused(window) && self.caret_blink.is_visible()),
             is_dragging: is_pane_with_focus && self.drag.is_some(),
             view: context.entity(),
             typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
         };
         let paint = Rc::new(self.with_sticky_lines(paint, model, viewport, theme));
-        if drawn_over.is_some() {
+        self.render_painted(paint, mark_tooltips, theme, window, context)
+    }
+
+    /// Returns the text area that `paint` paints, with what lies over it, of which `mark_tooltips` are the lowest.
+    fn render_painted(
+        &mut self,
+        paint: Rc<EditorPaint>,
+        mark_tooltips: Vec<AnyElement>,
+        theme: &Theme,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
+        if paint.place == PaintedPlace::OverOtherText {
             return self.render_removed_lines(paint, scroll_bar_width, context);
         }
+        let Some(model) = self.model() else { return div().into_any_element() };
         let over_text = mark_tooltips.into_iter().chain(self.render_over_text(model, &paint, theme, window, context)).collect();
         let embedded_box = self.render_embedded_box(&paint, scroll_bar_width, theme, window, context);
         self.render_text_container(paint, scroll_bar_width, over_text, embedded_box, context)
+    }
+
+    /// Returns where everything is in this editor of `model`, or in the one that it draws over: its text is where that has its own (COMPARE-053).
+    fn placed_geometry(&self, model: &EditorModel, metrics: &ThemeMetrics, cell_width: f32, app: &App) -> EditorGeometry {
+        let below = self.drawn_over().and_then(|below| below.read(app).geometry);
+        below.unwrap_or_else(|| self.geometry_of(model, metrics, cell_width))
     }
 
     /// Returns the part of the text that the text area shows now, and how large that area is.
@@ -631,10 +649,22 @@ impl Render for EditorView {
     }
 }
 
+/// Returns what a comparison with another text adds to `frame`, that of `model` at `geometry` in `viewport`, with its sizes, while there is one.
+fn comparison_in(
+    model: &EditorModel,
+    frame: &EditorFrame,
+    (geometry, viewport): (&EditorGeometry, Viewport),
+    theme: &Theme,
+    app: &App,
+) -> Option<(ComparisonFrame, ComparisonMetrics)> {
+    let found = ComparisonFrame::build(model, frame, geometry, viewport)?;
+    Some((found, ComparisonMetrics::of(&theme.metrics, geometry.scale, SettingsRegistry::get(app, &DISPLAY_MODE))))
+}
+
 /// Returns the canvas that paints the text area from `paint`, records where the text area is in `recorded`, and shows
 /// the text pointer over the text but not over the margins (EDITOR-059).
 fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
-    let (text_left, is_over_other_text) = (paint.geometry.text_left, paint.is_over_other_text);
+    let (text_left, place) = (paint.geometry.text_left, paint.place);
     let (view, watched_view) = (paint.view.clone(), paint.is_pane_with_focus.then(|| paint.view.clone()));
     let (hint_tops, hint_height) = (paint.frame.hints.iter().map(|hint| hint.top).collect::<Vec<f32>>(), paint.geometry.hint_height);
     canvas(
@@ -652,7 +682,7 @@ fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>
                 });
             }
             let margins = px(text_left).min(area.size.width);
-            let text_height = if is_over_other_text { px(0.0) } else { area.size.height };
+            let text_height = if place == PaintedPlace::OverOtherText { px(0.0) } else { area.size.height };
             let text_part = Bounds::new(point(area.origin.x + margins, area.origin.y), size(area.size.width - margins, text_height));
             let text_hitbox = prepaint_window.insert_hitbox(text_part, HitboxBehavior::Normal);
             // A hint is no text to place the caret in, and no button either (REFHINT-006).

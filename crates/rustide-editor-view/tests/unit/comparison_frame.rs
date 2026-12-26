@@ -8,6 +8,7 @@ use rustide_theme::Theme;
 
 use crate::{
     comparison_frame::{ComparisonFrame, slanted_lines},
+    comparison_modes::DifferenceDisplay,
     editor_frame::{EditorFrame, FrameRectangle, Viewport},
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
 };
@@ -127,4 +128,40 @@ fn slanted_lines_when_the_text_is_scrolled_should_move_with_it() {
     // Assert
     let moved: Vec<_> = before.into_iter().map(|((from_left, from_top), (to_left, to_top))| ((from_left, from_top - 3.0), (to_left, to_top - 3.0))).collect();
     assert_eq!(moved, after);
+}
+
+/// Covers COMPARE-091: each way to mark a difference fills or outlines its lines as it says.
+#[test]
+fn line_marks_when_given_a_display_mode_should_fill_or_outline_the_lines() {
+    // Arrange
+    let [_, (right, row)] = frames("a\nb", "a\nxy\nlonger\nb", VIEWPORT);
+    let area = (100.0, 800.0);
+
+    // Act
+    let marks = [DifferenceDisplay::WholeLine, DifferenceDisplay::CodeContour, DifferenceDisplay::BlockOutline, DifferenceDisplay::MixedOutline]
+        .map(|display| (right.line_fills(display, area), right.line_outlines(display, area)));
+
+    // Assert
+    let [(whole, no_box), (contour, no_contour_box), (no_fill, outline), (no_mixed_fill, mixed_outline)] = marks;
+    assert_eq!(whole.iter().map(|(fill, _)| (fill.top, fill.width)).collect::<Vec<_>>(), [(row, 700.0), (2.0 * row, 700.0)]);
+    let widths: Vec<f32> = contour.iter().map(|(fill, _)| fill.width).collect();
+    assert!(matches!(widths.as_slice(), [short, long] if short < long && *long < 700.0), "{widths:?}");
+    assert_eq!(outline, [FrameRectangle { left: 100.0, top: row, width: 700.0, height: 2.0 * row }], "a run of lines has one outline");
+    assert_eq!(mixed_outline, outline);
+    assert!(no_box.is_empty() && no_contour_box.is_empty() && no_fill.is_empty() && no_mixed_fill.is_empty());
+}
+
+/// Covers COMPARE-091: an outline whose run goes on above the view has no edge at the top of the view.
+#[test]
+fn line_outlines_when_the_run_goes_on_out_of_view_should_go_on_too() {
+    // Arrange
+    let added = "x\n".repeat(200);
+    let [_, (right, _)] = frames("a\nb", &format!("a\n{added}b"), Viewport { scroll_top: 50.0, ..VIEWPORT });
+
+    // Act
+    let outlines = right.line_outlines(DifferenceDisplay::BlockOutline, (100.0, 800.0));
+
+    // Assert
+    let [outline] = outlines.as_slice() else { panic!("there is one run: {outlines:?}") };
+    assert!(outline.top < 0.0 && outline.top + outline.height > VIEWPORT.height, "{outline:?}");
 }

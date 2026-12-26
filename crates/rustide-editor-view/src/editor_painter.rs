@@ -93,9 +93,8 @@ pub(crate) struct EditorPaint {
     pub(crate) is_pane_with_focus: bool,
     /// Whether the carets are drawn: the editor has the focus, of a split editor this pane has it, and the blinking caret is in its shown phase.
     pub(crate) is_caret_shown: bool,
-    /// Whether these are the removed lines of a comparison, painted over the editor of the other text, which has the margins and the scroll bar
-    /// (COMPARE-053).
-    pub(crate) is_over_other_text: bool,
+    /// Whether it has the margins and the scroll bar, or another editor below it.
+    pub(crate) place: PaintedPlace,
     /// Whether the pointer is dragging in the editor: the drag then follows the pointer anywhere in the window.
     pub(crate) is_dragging: bool,
     /// The view, which takes the platform's text input.
@@ -104,6 +103,15 @@ pub(crate) struct EditorPaint {
     pub(crate) typing_receiver: Option<Entity<TypingReceiver>>,
     /// The view's focus handle.
     pub(crate) focus_handle: FocusHandle,
+}
+
+/// Where text is painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PaintedPlace {
+    /// In an editor of its own.
+    Own,
+    /// Over the editor of the other text of a comparison, which has the margins and the scroll bar: the removed lines (COMPARE-053).
+    OverOtherText,
 }
 
 /// The sizes of the change marks, in logical pixels before the zoom, from the theme (EDITOR-133).
@@ -188,9 +196,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         let geometry = paint.geometry;
         let colors = &paint.colors;
         let area_width = f32::from(area.size.width);
-        if !paint.is_over_other_text {
-            window.paint_quad(fill(rectangle(0.0, 0.0, geometry.indicator_right, f32::from(area.size.height)), to_color(colors.indicator_margin)));
-        }
+        paint_indicator_margin(paint, f32::from(area.size.height), &at, window);
         if let Some((comparison, metrics)) = &paint.comparison {
             comparison.paint((&geometry, *metrics, colors), (area_width, paint.rows.0 * geometry.line_height), &at, window);
         }
@@ -220,10 +226,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
             paint_guides(paint, &at, window);
         });
         paint_change_marks(paint, &at, window);
-        // Removed lines among those of the other text have no numbers.
-        for row in paint.frame.rows.iter().filter(|_| !paint.is_over_other_text) {
-            paint_line_number(row, &at, paint, window, app);
-        }
+        paint_line_numbers(paint, &at, window, app);
         for outline in &paint.frame.outlines {
             paint_outline(*outline, &at, paint, window);
         }
@@ -314,6 +317,23 @@ fn paint_rows(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>
         paint_classified_text(row, at(row.text_left, row.top), paint, window, app);
         if let Some(collapsed) = &row.collapsed_box {
             paint_collapsed_box(collapsed, at, paint, window, app);
+        }
+    }
+}
+
+/// Paints the ground of the indicator margin, `height` high.
+fn paint_indicator_margin(paint: &EditorPaint, height: f32, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
+    if paint.place == PaintedPlace::Own {
+        let bounds = Bounds::new(at(0.0, 0.0), size(px(paint.geometry.indicator_right), px(height)));
+        window.paint_quad(fill(bounds, to_color(paint.colors.indicator_margin)));
+    }
+}
+
+/// Paints the numbers of all lines. Removed lines among those of the other text have none (COMPARE-053).
+fn paint_line_numbers(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window, app: &mut App) {
+    if paint.place == PaintedPlace::Own {
+        for row in &paint.frame.rows {
+            paint_line_number(row, at, paint, window, app);
         }
     }
 }
@@ -494,7 +514,7 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
     let (scroll_top, caret_offset) = paint.rows;
     let track = paint.scroll_arrows.track(f32::from(bounds.size.height));
     let bar_left = area.origin.x + area.size.width;
-    if paint.is_over_other_text {
+    if paint.place == PaintedPlace::OverOtherText {
         // The bar is that of the other text, which has the marks of both on it (COMPARE-039).
         let change_at = |x: f32, y: f32| point(bar_left + px(x), bounds.origin.y + px(track.start + y));
         paint_difference_marks(paint, &change_at, window);

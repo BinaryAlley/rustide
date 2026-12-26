@@ -94,7 +94,8 @@ impl ComparisonDocument {
         let selection = selection_on(own, changed);
         let went_on = known.filter(|joined| !selection.is_empty() && selection_on(joined.put, changed).anchor == selection.anchor);
         let head = in_shown_text(&comparison, (changed, selection.head));
-        let anchor = if selection.is_empty() { head } else { went_on.map_or_else(|| in_shown_text(&comparison, (changed, selection.anchor)), |joined| joined.anchor) };
+        let anchor =
+            if selection.is_empty() { head } else { went_on.map_or_else(|| in_shown_text(&comparison, (changed, selection.anchor)), |joined| joined.anchor) };
         let put = [ComparedSide::Left, ComparedSide::Right].map(|side| Selection::new(place_in(&comparison, anchor, side), place_in(&comparison, head, side)));
         let (keyboard_side, _) = head;
         for side in [ComparedSide::Left, ComparedSide::Right] {
@@ -110,9 +111,10 @@ impl ComparisonDocument {
         }
         self.give_keyboard(keyboard_side);
         self.joined_selection = Some(JoinedSelection { anchor, put });
-        let [left, right] = put.map(|selection| selection.range());
+        let [left, right] = put.map(|part| part.range());
         let is_mixed = has_removed_lines(&comparison, &left) && (keyboard_side == ComparedSide::Right || !right.is_empty());
-        self.set_mixed_selection(is_mixed.then(|| MixedSelection { comparison, ranges: [left, right] }), context);
+        let mixed = is_mixed.then(|| MixedSelection { comparison, ranges: [left, right] });
+        self.set_mixed_selection(mixed.as_ref(), context);
     }
 
     /// Returns the differences and the selection of each text, the left one first, unless there are several carets in the one with the keyboard.
@@ -126,9 +128,9 @@ impl ComparisonDocument {
     }
 
     /// Lets both editors know the selection that has lines of both texts, if there is one.
-    fn set_mixed_selection(&self, mixed: Option<MixedSelection>, context: &mut Context<'_, Self>) {
+    fn set_mixed_selection(&self, mixed: Option<&MixedSelection>, context: &mut Context<'_, Self>) {
         for side in [ComparedSide::Left, ComparedSide::Right] {
-            let known = mixed.clone();
+            let known = mixed.cloned();
             self.editor(side).clone().update(context, |view, _| view.set_mixed_selection(known));
         }
     }

@@ -87,7 +87,11 @@ impl ComparisonDocument {
             .child(div().flex_1())
             .child(not_built)
             .child(toolbar_separator(app))
-            .child(button(SHOW_OPTIONS, "gear", "Comparison Options").with_drop_down_arrow_menu(comparison_options_menu(app)).recording_bounds(Rc::clone(&self.gear)))
+            .child(
+                button(SHOW_OPTIONS, "gear", "Comparison Options")
+                    .with_drop_down_arrow_menu(comparison_options_menu(app))
+                    .recording_bounds(Rc::clone(&self.options_menu.gear)),
+            )
     }
 }
 

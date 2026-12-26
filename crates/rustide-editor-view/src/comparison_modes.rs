@@ -1,12 +1,12 @@
 //! The modes of a comparison and the menu of its gear (COMPARE-021, COMPARE-052 to COMPARE-056): the [`ComparisonMode`] type and what choosing one does.
 
-use std::rc::Rc;
+use std::{mem, rc::Rc};
 
 use gpui::{App, Context, Window, point, px};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_editor::RowArrangement;
-use rustide_text::ComparedSide;
-use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry};
+use rustide_text::{ComparedSide, TextPosition};
+use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, ToolbarButtonBounds};
 
 use crate::{
     ComparisonDocument, EditorView,
@@ -56,6 +56,15 @@ const MODE_COMMANDS: [(CommandId, &str, &str, ComparisonMode); 4] = [
     (CommandId::new("comparison.show-left-only"), "Left File Only", "Ctrl+\\, Ctrl+3", ComparisonMode::LeftOnly),
     (CommandId::new("comparison.show-right-only"), "Right File Only", "Ctrl+\\, Ctrl+4", ComparisonMode::RightOnly),
 ];
+
+/// The menu of the gear in the upper line.
+#[derive(Debug, Default)]
+pub(crate) struct OptionsMenu {
+    /// Where the gear was drawn last.
+    pub(crate) gear: ToolbarButtonBounds,
+    /// Whether the menu is to open with the next drawing.
+    is_wanted: bool,
+}
 
 /// How a comparison shows its two texts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -121,9 +130,20 @@ impl ComparisonMode {
 }
 
 impl ComparisonDocument {
+    /// Follows the settings of comparisons, which take effect at once (COMPARE-093).
+    pub(crate) fn follow_settings(&mut self, context: &mut Context<'_, Self>) {
+        let display = SettingsRegistry::get(context, &DISPLAY_MODE);
+        if mem::replace(&mut self.display, display) != display {
+            for side in [ComparedSide::Left, ComparedSide::Right] {
+                self.editor(side).update(context, |_, editor_context| editor_context.notify());
+            }
+        }
+        self.follow_mode(context);
+    }
+
     /// Shows the texts in the mode that the setting says, when that is another one now. The line of the caret stays where it is on the screen when it is in
     /// view, and otherwise the row at the top. A caret in a text that is not shown any more goes to the line beside it (COMPARE-052, COMPARE-056).
-    pub(crate) fn follow_mode(&mut self, context: &mut Context<'_, Self>) {
+    fn follow_mode(&mut self, context: &mut Context<'_, Self>) {
         let mode = SettingsRegistry::get(context, &VIEW_MODE);
         if mode == self.mode {
             return;
@@ -137,7 +157,7 @@ impl ComparisonDocument {
         if to != from {
             let caret = self.editor(from).read(context).model().map(|model| model.snapshot().position_of(model.selection().head));
             if let Some(position) = caret {
-                self.move_caret(to, rustide_text::TextPosition { line: beside(position.line), ..position }, context);
+                self.move_caret(to, TextPosition { line: beside(position.line), ..position }, context);
             }
             self.give_keyboard(to);
         }
@@ -156,10 +176,10 @@ impl ComparisonDocument {
 
     /// Opens the menu of the gear below it, once the tab is drawn (COMPARE-021).
     pub(crate) fn open_wanted_options(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        if !std::mem::take(&mut self.wants_options) {
+        if !mem::take(&mut self.options_menu.is_wanted) {
             return;
         }
-        let position = self.gear.get().map_or_else(|| point(px(0.0), px(0.0)), |gear| point(gear.left(), gear.bottom()));
+        let position = self.options_menu.gear.get().map_or_else(|| point(px(0.0), px(0.0)), |gear| point(gear.left(), gear.bottom()));
         self.editor(self.keyboard_side())
             .clone()
             .update(context, |_, editor_context| EditorView::defer_open_context_menu(comparison_options_menu, position, window, editor_context));
@@ -207,7 +227,7 @@ pub(crate) fn register_modes(app: &mut App) -> Result<(), CommandError> {
     }
     let show = Rc::new(|_: &CommandArguments, run_app: &mut App| {
         active_comparison(run_app)?.update(run_app, |view, context| {
-            view.wants_options = true;
+            view.options_menu.is_wanted = true;
             context.notify();
         });
         Ok(())

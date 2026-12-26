@@ -169,7 +169,7 @@ fn neighbor_alone(comparison: &TextComparison, side: ComparedSide, line: LineInd
     let mut around = (nearest.saturating_sub(2)..nearest.saturating_add(2)).filter_map(|index| comparison.difference(index));
     match direction {
         StepDirection::Next => around.find(|found| stop_line(comparison, found, side) > line),
-        StepDirection::Previous => around.filter(|found| stop_line(comparison, found, side) < line).last(),
+        StepDirection::Previous => around.rfind(|found| stop_line(comparison, found, side) < line),
     }
 }
 

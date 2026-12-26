@@ -102,7 +102,8 @@ impl TextComparison {
         }
         let next = self.first_index_where(|number, stretch| stretch.right.end + self.removed_before(number) + stretch.left.len() > index);
         let removed_before = self.removed_before(next);
-        if let Some((stretch, distance)) = self.stretch(next).and_then(|found| index.checked_sub(found.right.start + removed_before).map(|distance| (found, distance)))
+        if let Some((stretch, distance)) =
+            self.stretch(next).and_then(|found| index.checked_sub(found.right.start + removed_before).map(|distance| (found, distance)))
         {
             return Some(match distance.checked_sub(stretch.left.len()) {
                 None => ComparedRow { left: Some(LineIndex::new(stretch.left.start + distance)), right: None, is_equal: false },

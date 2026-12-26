@@ -1,16 +1,21 @@
 //! Integration tests for the modes of a comparison (COMPARE-021, COMPARE-052 to COMPARE-056, COMPARE-091, COMPARE-093).
 
-use gpui::{Entity, Focusable as _, VisualTestContext, px};
+use std::{cell::Cell, rc::Rc};
+
+use gpui::{App, Entity, Focusable as _, VisualTestContext, px};
 use rustide_commands::{CommandId, CommandOutcome, MenuItem};
 use rustide_editor_view::ComparisonDocument;
 use rustide_text::ComparedSide;
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StateRegistry};
 use serde_json::Value;
 
 use crate::{
     comparison_document::{EARLIER_WITH_THREE, NOW_WITH_THREE, compare, compare_three, keyboard_side, open_main_window, place, side, status},
     editor_fixture::EditorFixture,
 };
+
+/// How a comparison marks what differs, as the settings file has it.
+const DISPLAY_MODE: Setting<String> = Setting { name: "comparison.display-mode", default: String::new(), description: "" };
 
 /// Shows the active comparison in `mode`.
 fn set_mode(fixture: &EditorFixture, mode: &str) -> CommandOutcome {
@@ -126,7 +131,7 @@ fn set_view_mode_when_the_other_text_is_hidden_should_keep_the_caret_beside_its_
     put_caret(&fixture, &comparison, ComparedSide::Right, 3);
     assert_eq!(fixture.run("editor.insert-text", &[("text", "typed ")]), CommandOutcome::Completed);
     fixture.wait_for_structure();
-    let text = side(&fixture, &comparison, ComparedSide::Right).map(|(text, _, _)| text);
+    let before = side(&fixture, &comparison, ComparedSide::Right).map(|(text, _, _)| text);
 
     // Act
     let places = ["rightOnly", "inline", "leftOnly", "sideBySide"].map(|mode| {
@@ -137,7 +142,7 @@ fn set_view_mode_when_the_other_text_is_hidden_should_keep_the_caret_beside_its_
     // Assert
     let right = (ComparedSide::Right, 4);
     assert_eq!(places, [right, right, (ComparedSide::Left, 4), (ComparedSide::Left, 4)], "the edited line is beside the one that was removed above it");
-    assert_eq!(side(&fixture, &comparison, ComparedSide::Right).map(|(text, _, _)| text), text);
+    assert_eq!(side(&fixture, &comparison, ComparedSide::Right).map(|(text, _, _)| text), before);
 }
 
 /// Covers COMPARE-054: F8 stops at every difference, at the line that follows where the text has none.
@@ -213,7 +218,8 @@ fn show_options_when_run_should_open_the_menu() {
     let mut fixture = EditorFixture::new().expect("the shell can be set up");
     let comparison = compare_three(&fixture).expect("the comparison opens");
     let mut window = open_main_window(&mut fixture, &comparison).expect("the window opens");
-    let has_focus = |window: &mut VisualTestContext| window.update(|shown, app| comparison.read(app).editor(ComparedSide::Right).focus_handle(app).is_focused(shown));
+    let has_focus =
+        |asked: &mut VisualTestContext| asked.update(|shown, app| comparison.read(app).editor(ComparedSide::Right).focus_handle(app).is_focused(shown));
     let before = has_focus(&mut window);
 
     // Act
@@ -267,7 +273,7 @@ fn copy_when_the_selection_touches_both_texts_should_copy_what_is_seen() {
 
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
-    let copied = fixture.context.read(|app| app.read_from_clipboard()).and_then(|item| item.text());
+    let copied = fixture.context.read(App::read_from_clipboard).and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("one\ntwo old\ntwo new\nthree\ngone\nfour\nfive old\n"));
 }
 
@@ -306,4 +312,28 @@ fn move_down_when_the_caret_leaves_the_removed_lines_should_go_on_at_the_right()
     // Assert
     assert_eq!((in_removed, outcome), ((ComparedSide::Left, 4), CommandOutcome::Completed));
     assert_eq!(place(&fixture, &comparison), (ComparedSide::Right, 4), "\"four\" is an equal line");
+}
+
+/// Covers COMPARE-091 and COMPARE-093: the setting is there with its default, and the open comparison takes a change.
+#[test]
+fn display_mode_when_it_is_changed_should_be_followed_by_the_open_comparison() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    let comparison = compare_three(&fixture).expect("the comparison opens");
+    let mut window = open_main_window(&mut fixture, &comparison).expect("the window opens");
+    let drawings = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&drawings);
+    let editor = fixture.context.read(|app| comparison.read(app).editor(ComparedSide::Left).clone());
+    let _subscription = window.update(|_, app| app.observe(&editor, move |_, _| counted.set(counted.get() + 1)));
+
+    // Act
+    let changed = ["codeContour", "blockOutline", "mixedOutline", "wholeLine"].map(|value| {
+        let before = drawings.get();
+        window.update(|_, app| SettingsRegistry::set(app, &DISPLAY_MODE, value.to_owned()));
+        window.run_until_parked();
+        drawings.get() > before
+    });
+
+    // Assert
+    assert_eq!(changed, [true; 4]);
 }

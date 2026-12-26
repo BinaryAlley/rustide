@@ -10,6 +10,7 @@ use rustide_theme::{ThemeColor, ThemeColors, ThemeMetrics};
 use rustide_user_interface::to_color;
 
 use crate::{
+    comparison_modes::DifferenceDisplay,
     editor_frame::{EditorFrame, FrameRectangle, FrameRow, Viewport},
     editor_geometry::{EditorGeometry, to_float},
 };
@@ -42,6 +43,12 @@ pub(crate) struct DifferingLine {
     pub(crate) row_top: f32,
     /// Whether some of its words are marked, and the line has the weaker fill therefore.
     pub(crate) has_words: bool,
+    /// Where its visible text ends.
+    pub(crate) text_right: f32,
+    /// Whether the line above it is in the same difference, in view or not.
+    pub(crate) joins_above: bool,
+    /// Whether the line below it is.
+    pub(crate) joins_below: bool,
 }
 
 /// The sizes of a comparison at the zoom, from the theme.
@@ -55,16 +62,19 @@ pub(crate) struct ComparisonMetrics {
     pub(crate) filler_line_width: f32,
     /// How far those lines are from each other.
     pub(crate) filler_line_distance: f32,
+    /// How lines and words are marked.
+    pub(crate) display: DifferenceDisplay,
 }
 
 impl ComparisonMetrics {
-    /// Returns the sizes that `metrics` sets, `scale` times as large.
-    pub(crate) fn of(metrics: &ThemeMetrics, scale: f32) -> Self {
+    /// Returns the sizes that `metrics` sets, `scale` times as large, for differences that are marked as `display` says.
+    pub(crate) fn of(metrics: &ThemeMetrics, scale: f32, display: DifferenceDisplay) -> Self {
         Self {
             sign_strip_width: metrics.comparison_sign_strip_width.get() * scale,
             word_border: metrics.comparison_word_border_width.get(),
             filler_line_width: metrics.comparison_filler_line_width.get(),
             filler_line_distance: metrics.comparison_filler_line_distance.get(),
+            display,
         }
     }
 }
@@ -87,7 +97,16 @@ impl ComparisonFrame {
             // Room for a hint within a difference belongs to it (COMPARE-031).
             let top = line_above.filter(|(above, _)| above.saturating_add(1) == place).map_or(row.top, |(_, bottom_above)| bottom_above);
             let words = found.add_words(model, line, row.top, (geometry, viewport), &comparison.changed_words(side, line));
-            found.lines.push(DifferingLine { top, height: bottom - top, row_top: row.top, has_words: words });
+            let is_changed = |number: Option<usize>| number.is_some_and(|number| comparison.is_changed(side, LineIndex::new(number)));
+            found.lines.push(DifferingLine {
+                top,
+                height: bottom - top,
+                row_top: row.top,
+                has_words: words,
+                text_right: row.text_left + to_float(row.text.chars().count()) * geometry.character_width,
+                joins_above: is_changed(line.get().checked_sub(1)),
+                joins_below: is_changed(line.get().checked_add(1)),
+            });
             line_above = Some((place, bottom));
         }
         if compared.arrangement() == RowArrangement::Joined {
@@ -139,6 +158,38 @@ impl ComparisonFrame {
         !words.is_empty()
     }
 
+    /// Returns the fill of each line that differs, with whether it is the weaker one, in the text that reaches from the first number of `area` to the second
+    /// (COMPARE-091).
+    pub(crate) fn line_fills(&self, display: DifferenceDisplay, (left, right): (f32, f32)) -> Vec<(FrameRectangle, bool)> {
+        let end_of = |line: &DifferingLine| match display {
+            DifferenceDisplay::WholeLine => Some(right),
+            DifferenceDisplay::CodeContour => Some(line.text_right.clamp(left, right)),
+            DifferenceDisplay::BlockOutline | DifferenceDisplay::MixedOutline => None,
+        };
+        let filled = self.lines.iter().filter_map(|line| Some((line, end_of(line)?)));
+        filled.map(|(line, end)| (FrameRectangle { left, top: line.top, width: end - left, height: line.height }, line.has_words)).collect()
+    }
+
+    /// Returns the outline of each run of lines that differ, from the first number of `area` to the second, when lines have outlines. One whose run goes on out
+    /// of view does so too (COMPARE-091).
+    pub(crate) fn line_outlines(&self, display: DifferenceDisplay, (left, right): (f32, f32)) -> Vec<FrameRectangle> {
+        match display {
+            DifferenceDisplay::WholeLine | DifferenceDisplay::CodeContour => return Vec::new(),
+            DifferenceDisplay::BlockOutline | DifferenceDisplay::MixedOutline => {}
+        }
+        let mut outlines: Vec<FrameRectangle> = Vec::new();
+        for line in &self.lines {
+            let bottom = line.top + line.height + if line.joins_below { line.height } else { 0.0 };
+            if let Some(run) = outlines.last_mut().filter(|_| line.joins_above) {
+                run.height = bottom - run.top;
+            } else {
+                let top = if line.joins_above { line.top - line.height } else { line.top };
+                outlines.push(FrameRectangle { left, top, width: right - left, height: bottom - top });
+            }
+        }
+        outlines
+    }
+
     /// Paints the fills, boxes and room, below everything else of the text, whose area is `width` wide and scrolled `scrolled` pixels down.
     pub(crate) fn paint(
         &self,
@@ -149,19 +200,28 @@ impl ComparisonFrame {
     ) {
         let colors = SideColors::of(colors, self.side);
         let strip_left = geometry.text_left - metrics.sign_strip_width;
+        let fill_at =
+            |place: FrameRectangle, color: ThemeColor| fill(Bounds::new(at(place.left, place.top), size(px(place.width), px(place.height))), to_color(color));
+        for (place, has_words) in self.line_fills(metrics.display, (geometry.text_left, width)) {
+            window.paint_quad(fill_at(place, if has_words { colors.line_with_words } else { colors.line }));
+            let strip = FrameRectangle { left: strip_left, width: metrics.sign_strip_width, ..place };
+            window.paint_quad(fill_at(strip, colors.line));
+        }
+        for run in self.line_outlines(metrics.display, (strip_left, width)) {
+            let bounds = Bounds::new(at(run.left, run.top), size(px(run.width), px(run.height)));
+            let border = to_color(colors.word_border);
+            window.paint_quad(quad(bounds, px(0.0), gpui::transparent_black(), px(metrics.word_border), border, gpui::BorderStyle::Solid));
+        }
         for line in &self.lines {
-            let area = |left: f32, right: f32| Bounds::new(at(left, line.top), size(px(right - left), px(line.height)));
-            let of_line = if line.has_words { colors.line_with_words } else { colors.line };
-            window.paint_quad(fill(area(geometry.text_left, width), to_color(of_line)));
-            window.paint_quad(fill(area(strip_left, geometry.text_left), to_color(colors.line)));
             self.paint_sign((strip_left, line.row_top, metrics.sign_strip_width), geometry, colors.sign, at, window);
         }
+        let word_fill = if metrics.display == DifferenceDisplay::BlockOutline { gpui::transparent_black() } else { to_color(colors.word) };
         let text_bounds = Bounds::from_corners(at(geometry.text_left, 0.0), at(width, 1.0e6));
         window.with_content_mask(Some(gpui::ContentMask { bounds: text_bounds }), |masked| {
             for word in &self.words {
                 let bounds = Bounds::new(at(word.left, word.top), size(px(word.width), px(word.height)));
                 let border = to_color(colors.word_border);
-                masked.paint_quad(quad(bounds, px(0.0), to_color(colors.word), px(metrics.word_border), border, gpui::BorderStyle::Solid));
+                masked.paint_quad(quad(bounds, px(0.0), word_fill, px(metrics.word_border), border, gpui::BorderStyle::Solid));
             }
         });
         for filler in &self.fillers {

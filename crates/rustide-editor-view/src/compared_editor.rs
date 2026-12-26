@@ -13,7 +13,10 @@ use rustide_theme::Theme;
 use rustide_user_interface::{DocumentVisibility, FileAccess, TextStep};
 use rustide_workspace::TextFile;
 
-use crate::{EditorView, change_tracking::ScrollBarLayout, comparison_marks::ComparisonMarks, editor_view::TextSource, embedded_editor::Embedding, joined_selection::MixedSelection};
+use crate::{
+    EditorView, change_tracking::ScrollBarLayout, comparison_marks::ComparisonMarks, editor_view::TextSource, embedded_editor::Embedding,
+    joined_selection::MixedSelection,
+};
 
 /// Which side of a comparison has the keyboard, shared by the comparison and its two editors.
 pub(crate) type KeyboardSide = Rc<Cell<ComparedSide>>;
@@ -104,9 +107,27 @@ impl EditorView {
         }
     }
 
+    /// Checks that the file of the other text of the comparison is not closed to whoever asks, as that of this one is checked (COMPARE-105).
+    ///
+    /// # Errors
+    ///
+    /// Returns that it is.
+    pub(crate) fn check_other_text_not_closed(&self, app: &App) -> Result<(), String> {
+        let other = self.embedding.compared_role().and_then(|role| role.other.as_ref()?.upgrade());
+        other.map_or(Ok(()), |editor| {
+            let view = editor.read(app);
+            FileAccess::now(app).check_not_closed(view.file_path(), view.destination.as_ref())
+        })
+    }
+
     /// Returns the selected text when it has lines of both texts.
     pub(crate) fn mixed_text(&self) -> Option<String> {
         self.embedding.compared_role()?.mixed.as_ref().map(MixedSelection::to_text)
+    }
+
+    /// Returns whether the caret of this editor stays visible while the other text of its comparison has the keyboard. Both texts in one editor have one caret.
+    pub(crate) fn rests_beside_other_text(&self) -> bool {
+        self.rests_in_comparison() && self.drawn_over().is_none() && self.removed_lines_editor().is_none()
     }
 
     /// Returns whether this editor is a second view of a document, in which what changes the text is done.
