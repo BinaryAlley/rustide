@@ -1,5 +1,7 @@
 //! The line at the top of a comparison: the arrows, the counts and the options (COMPARE-020 to COMPARE-024).
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
 };
@@ -10,11 +12,9 @@ use rustide_user_interface::{CommandDispatcher, ToolbarButton, TooltipView, to_c
 
 use crate::{
     ComparisonDocument,
+    comparison_modes::{SHOW_OPTIONS, comparison_options_menu},
     comparison_moving::{NEXT_DIFFERENCE, NEXT_DIFFERENCE_ICON, PREVIOUS_DIFFERENCE, PREVIOUS_DIFFERENCE_ICON, READ_AGAIN, in_comparison},
 };
-
-/// Chooses how the texts are shown (COMPARE-052), which is not built yet.
-const SET_VIEW_MODE: CommandId = CommandId::new("comparison.set-view-mode");
 
 /// Shows only what differs (COMPARE-055), which is not built yet.
 const TOGGLE_SUMMARY: CommandId = CommandId::new("comparison.toggle-summary");
@@ -87,7 +87,7 @@ impl ComparisonDocument {
             .child(div().flex_1())
             .child(not_built)
             .child(toolbar_separator(app))
-            .child(button(SET_VIEW_MODE, "gear", "Comparison Options").with_drop_down())
+            .child(button(SHOW_OPTIONS, "gear", "Comparison Options").with_drop_down_arrow_menu(comparison_options_menu(app)).recording_bounds(Rc::clone(&self.gear)))
     }
 }
 
@@ -121,7 +121,6 @@ fn line_count(selector: &'static str, text: Option<String>, ground: ThemeColor, 
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_upper_line(app: &mut App) -> Result<(), CommandError> {
     let commands = [
-        Command::new(SET_VIEW_MODE, "Comparison Options"),
         Command::new(TOGGLE_SUMMARY, "Summary").with_shortcut("Ctrl+\\, Ctrl+5").with_icon(SUMMARY_ICON),
         Command::new(TOGGLE_STAGING_CONTROLS, "Show Staging Controls").with_icon(STAGING_CONTROLS_ICON),
     ];

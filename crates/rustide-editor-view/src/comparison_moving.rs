@@ -11,6 +11,7 @@ use rustide_user_interface::{CommandDispatcher, CommandHandler, StatusMessage};
 use crate::{
     ComparisonDocument,
     comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison, enable_in_comparison},
+    comparison_state::lines_on,
     editor_navigation::NavigationReport,
     editor_view::PlaceToShow,
 };
@@ -64,8 +65,12 @@ impl ComparisonDocument {
     /// Returns that the differences are not known yet.
     fn step(&self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
         let comparison = self.comparison(context).ok_or_else(not_compared)?;
-        match neighbor(&comparison, self.caret_row(&comparison, context), direction) {
-            Some(difference) => self.show_difference(difference, context),
+        let found = match self.mode.only_side() {
+            Some(side) => neighbor_alone(&comparison, side, self.caret_line(context), direction),
+            None => neighbor(&comparison, self.caret_row(&comparison, context), direction),
+        };
+        match found {
+            Some(difference) => self.show_difference(&comparison, difference, context),
             None => StatusMessage::set(context, NO_MORE_DIFFERENCES),
         }
         Ok(())
@@ -79,12 +84,18 @@ impl ComparisonDocument {
     fn go_to_difference(&self, index: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
         let comparison = self.comparison(context).ok_or_else(not_compared)?;
         let difference = comparison.difference(index).ok_or_else(|| format!("There is no difference with the number {index}; the first one is 0."))?;
-        self.show_difference(difference, context);
+        self.show_difference(&comparison, difference, context);
         Ok(())
     }
 
-    /// Puts the caret at the start of `difference`, in the side with the keyboard when it has lines there and otherwise in the other one.
-    fn show_difference(&self, difference: TextDifference, context: &mut Context<'_, Self>) {
+    /// Puts the caret at the start of `difference`, in the side with the keyboard when it has lines there and otherwise in the other one, or where
+    /// it is in the text that is shown alone.
+    fn show_difference(&self, comparison: &TextComparison, difference: TextDifference, context: &mut Context<'_, Self>) {
+        if let Some(side) = self.mode.only_side() {
+            let place = PlaceToShow::CaretAboveRows(difference.rows.len());
+            self.put_caret(side, TextPosition { line: stop_line(comparison, &difference, side), ..TextPosition::default() }, place, context);
+            return;
+        }
         let is_empty_here = match self.keyboard_side() {
             ComparedSide::Left => difference.left_lines.is_empty(),
             ComparedSide::Right => difference.right_lines.is_empty(),
@@ -127,11 +138,14 @@ impl ComparisonDocument {
         Some(model.outlining().display_map().compared_rows()?.comparison().clone())
     }
 
+    /// Returns the line of the caret in the side with the keyboard.
+    fn caret_line(&self, app: &App) -> LineIndex {
+        self.editor(self.keyboard_side()).read(app).model().map_or_default(EditorModel::caret_line)
+    }
+
     /// Returns the row of the caret in the side with the keyboard.
     fn caret_row(&self, comparison: &TextComparison, app: &App) -> usize {
-        let side = self.keyboard_side();
-        let line = self.editor(side).read(app).model().map_or_default(EditorModel::caret_line);
-        comparison.row_of(side, line).unwrap_or_else(|| comparison.row_count())
+        comparison.row_of(self.keyboard_side(), self.caret_line(app)).unwrap_or_else(|| comparison.row_count())
     }
 }
 
@@ -147,9 +161,27 @@ fn neighbor(comparison: &TextComparison, row: usize, direction: StepDirection) -
     }
 }
 
+/// Returns the difference in `direction` from `line` of the text on `side`, which is shown alone, if there is one. Each is at the line that [`stop_line`] says.
+fn neighbor_alone(comparison: &TextComparison, side: ComparedSide, line: LineIndex, direction: StepDirection) -> Option<TextDifference> {
+    // The difference that ends at the line or below it, or one of its neighbors, is the nearest one.
+    let row = comparison.row_of(side, line).unwrap_or_else(|| comparison.row_count());
+    let nearest = comparison.first_difference_after(row);
+    let mut around = (nearest.saturating_sub(2)..nearest.saturating_add(2)).filter_map(|index| comparison.difference(index));
+    match direction {
+        StepDirection::Next => around.find(|found| stop_line(comparison, found, side) > line),
+        StepDirection::Previous => around.filter(|found| stop_line(comparison, found, side) < line).last(),
+    }
+}
+
+/// Returns the line of the text on `side`, shown alone, at which `difference` is stopped at: its first line there, or the line that follows it when it has
+/// none, or the last line when nothing follows (COMPARE-054).
+fn stop_line(comparison: &TextComparison, difference: &TextDifference, side: ComparedSide) -> LineIndex {
+    lines_on(difference, side).start.min(comparison.text(side).last_line())
+}
+
 /// Returns the line of the other text that is beside `line` of the text on `side`. Where the other text has none, that is the line above the room for it, or
 /// the first line when there is none above.
-fn line_beside(comparison: &TextComparison, side: ComparedSide, line: LineIndex) -> LineIndex {
+pub(crate) fn line_beside(comparison: &TextComparison, side: ComparedSide, line: LineIndex) -> LineIndex {
     let in_other = |left: LineIndex, right: LineIndex| match side {
         ComparedSide::Left => right,
         ComparedSide::Right => left,
@@ -195,7 +227,7 @@ pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
     }
     let switch = in_comparison(Command::new(SWITCH_SIDE, "Switch Between the Compared Texts").with_shortcut("Ctrl+\\, Ctrl+Tab"));
     register(app, switch, |view, _, context| view.switch_side(context))?;
-    enable_in_comparison(app, SWITCH_SIDE, |_, _| true);
+    enable_in_comparison(app, SWITCH_SIDE, |view, enabled_app| view.read(enabled_app).mode.only_side().is_none());
     register(app, in_comparison(Command::new(READ_AGAIN, "Read the Compared Text Again")), |view, _, context| view.read_again(context))?;
     enable_in_comparison(app, READ_AGAIN, |view, enabled_app| view.read(enabled_app).failure(enabled_app).is_some());
     Ok(())

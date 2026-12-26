@@ -6,14 +6,14 @@
 
 use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
 
-use gpui::{App, Context, Entity};
-use rustide_editor::{ComparedRows, EditorModel, PaneCarets, PreparedChange, Selections, StepId, TypingMode, ZoomLevel};
+use gpui::{App, Context, Entity, WeakEntity};
+use rustide_editor::{ComparedRows, EditorModel, PaneCarets, PreparedChange, RowArrangement, Selections, StepId, TypingMode, ZoomLevel};
 use rustide_text::{ComparedSide, LineIndex, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{DocumentVisibility, FileAccess, TextStep};
 use rustide_workspace::TextFile;
 
-use crate::{EditorView, change_tracking::ScrollBarLayout, comparison_marks::ComparisonMarks, editor_view::TextSource, embedded_editor::Embedding};
+use crate::{EditorView, change_tracking::ScrollBarLayout, comparison_marks::ComparisonMarks, editor_view::TextSource, embedded_editor::Embedding, joined_selection::MixedSelection};
 
 /// Which side of a comparison has the keyboard, shared by the comparison and its two editors.
 pub(crate) type KeyboardSide = Rc<Cell<ComparedSide>>;
@@ -28,12 +28,16 @@ pub(crate) struct ComparedRole {
     last_carets: Option<Selections>,
     /// Where the differences are in the scroll bar.
     pub(crate) marks: ComparisonMarks,
+    /// The editor of the other text.
+    other: Option<WeakEntity<EditorView>>,
+    /// The selection that has lines of both texts, while they are in one editor and there is one.
+    mixed: Option<MixedSelection>,
 }
 
 impl ComparedRole {
     /// Returns the role of the editor on `side`.
     pub(crate) fn new(side: ComparedSide, keyboard: KeyboardSide) -> Self {
-        Self { side, keyboard, last_carets: None, marks: ComparisonMarks::default() }
+        Self { side, keyboard, last_carets: None, marks: ComparisonMarks::default(), other: None, mixed: None }
     }
 }
 
@@ -76,6 +80,35 @@ impl EditorView {
         self.embedding.compared_role().is_some_and(|role| role.keyboard.get() != role.side)
     }
 
+    /// Returns the editor over which this one draws its removed lines, while both texts of its comparison are in one editor (COMPARE-053).
+    pub(crate) fn drawn_over(&self) -> Option<Entity<Self>> {
+        self.joined_with(ComparedSide::Left)
+    }
+
+    /// Returns the editor that draws the removed lines over this one, while both texts of its comparison are in one editor.
+    pub(crate) fn removed_lines_editor(&self) -> Option<Entity<Self>> {
+        self.joined_with(ComparedSide::Right)
+    }
+
+    /// Returns the editor of the other text when this one is on `side` and both texts are in one editor.
+    fn joined_with(&self, side: ComparedSide) -> Option<Entity<Self>> {
+        let role = self.embedding.compared_role().filter(|role| role.side == side)?;
+        let rows = self.model()?.outlining().display_map().compared_rows()?;
+        if rows.arrangement() == RowArrangement::Joined { role.other.as_ref()?.upgrade() } else { None }
+    }
+
+    /// Notes the selection that has lines of both texts, or that there is none.
+    pub(crate) fn set_mixed_selection(&mut self, mixed: Option<MixedSelection>) {
+        if let Some(role) = self.embedding.compared_role_mut() {
+            role.mixed = mixed;
+        }
+    }
+
+    /// Returns the selected text when it has lines of both texts.
+    pub(crate) fn mixed_text(&self) -> Option<String> {
+        self.embedding.compared_role()?.mixed.as_ref().map(MixedSelection::to_text)
+    }
+
     /// Returns whether this editor is a second view of a document, in which what changes the text is done.
     pub(crate) fn changes_document(&self) -> bool {
         self.compared_side() == Some(ComparedSide::Right)
@@ -92,6 +125,9 @@ impl EditorView {
         context: &mut Context<'_, Self>,
         change: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Result<(), String>,
     ) -> Result<(), String> {
+        if self.embedding.compared_role().is_some_and(|role| role.mixed.is_some()) {
+            return Err("The selection has removed lines in it, which cannot be changed. Select lines of the current text only.".to_owned());
+        }
         let document =
             self.embedding.followed_editor().ok_or_else(|| "The text at the right cannot be changed now, because its file is not open.".to_owned())?;
         // It may have changed since this editor heard of it last.
@@ -292,11 +328,23 @@ impl EditorView {
     }
 
     /// Returns the line that stays where it is, and how far below the top of the view its row is.
-    fn line_to_keep(&self) -> Option<(LineIndex, f32)> {
+    pub(crate) fn line_to_keep(&self) -> Option<(LineIndex, f32)> {
         let model = self.model()?;
         let display = model.outlining().display_map();
         let is_caret_kept = !self.rests_in_comparison() && self.is_caret_row_in_view();
         let line = if is_caret_kept { model.caret_line() } else { display.line_of_row(self.row_at_top()) };
         Some((line, self.offset_of_row(display.row_of_line(line)) - self.scroll_top))
+    }
+}
+
+/// Lets the editors of the two texts of a comparison know each other, so that they can be drawn as one.
+pub(crate) fn join_editors(left: &Entity<EditorView>, right: &Entity<EditorView>, app: &mut App) {
+    for (editor, other) in [(left, right), (right, left)] {
+        let other = other.downgrade();
+        editor.update(app, |view, _| {
+            if let Some(role) = view.embedding.compared_role_mut() {
+                role.other = Some(other);
+            }
+        });
     }
 }

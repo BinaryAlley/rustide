@@ -1,0 +1,222 @@
+//! The modes of a comparison and the menu of its gear (COMPARE-021, COMPARE-052 to COMPARE-056): the [`ComparisonMode`] type and what choosing one does.
+
+use std::rc::Rc;
+
+use gpui::{App, Context, Window, point, px};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
+use rustide_editor::RowArrangement;
+use rustide_text::ComparedSide;
+use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry};
+
+use crate::{
+    ComparisonDocument, EditorView,
+    comparison_document::{active_comparison, enable_in_comparison},
+    comparison_moving::{in_comparison, line_beside},
+};
+
+/// How every comparison shows its texts (COMPARE-090).
+pub(crate) const VIEW_MODE: Setting<ComparisonMode> = Setting {
+    name: "comparison.view-mode",
+    default: ComparisonMode::SideBySide,
+    description: "How a comparison shows its texts: sideBySide, inline for both in one editor, leftOnly or rightOnly.",
+};
+
+/// How a comparison marks what differs (COMPARE-091).
+pub(crate) const DISPLAY_MODE: Setting<DifferenceDisplay> = Setting {
+    name: "comparison.display-mode",
+    default: DifferenceDisplay::WholeLine,
+    description: "How a comparison marks what differs: wholeLine fills lines to the edge of the view, codeContour to their last character, blockOutline draws \
+                  boxes without a fill, and mixedOutline boxes for lines and fills for words.",
+};
+
+/// Shows the texts in the mode that it is given.
+const SET_VIEW_MODE: CommandId = CommandId::new("comparison.set-view-mode");
+
+/// The input of [`SET_VIEW_MODE`].
+const MODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "mode",
+    description: "How the texts are shown: sideBySide, inline, leftOnly or rightOnly.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// Opens the menu of the gear.
+pub(crate) const SHOW_OPTIONS: CommandId = CommandId::new("comparison.show-options");
+
+/// Compares lines without the white space at their ends, which is not built yet (COMPARE-004).
+const TOGGLE_IGNORE_TRIM_WHITESPACE: CommandId = CommandId::new("comparison.toggle-ignore-trim-whitespace");
+
+/// Lets each text scroll by itself, which is not built yet (COMPARE-043).
+const TOGGLE_SYNCHRONIZED_VIEWS: CommandId = CommandId::new("comparison.toggle-synchronized-views");
+
+/// The commands of the modes, each with its label and its key, in the order of the menu.
+const MODE_COMMANDS: [(CommandId, &str, &str, ComparisonMode); 4] = [
+    (CommandId::new("comparison.show-inline"), "Inline Mode", "Ctrl+\\, Ctrl+1", ComparisonMode::Inline),
+    (CommandId::new("comparison.show-side-by-side"), "Side-By-Side Mode", "Ctrl+\\, Ctrl+2", ComparisonMode::SideBySide),
+    (CommandId::new("comparison.show-left-only"), "Left File Only", "Ctrl+\\, Ctrl+3", ComparisonMode::LeftOnly),
+    (CommandId::new("comparison.show-right-only"), "Right File Only", "Ctrl+\\, Ctrl+4", ComparisonMode::RightOnly),
+];
+
+/// How a comparison shows its two texts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ComparisonMode {
+    /// Beside each other.
+    #[default]
+    SideBySide,
+    /// Both in one editor, the removed lines above the added ones.
+    Inline,
+    /// The left text alone.
+    LeftOnly,
+    /// The right text alone.
+    RightOnly,
+}
+
+/// How a comparison marks lines and words that differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum DifferenceDisplay {
+    /// Lines are filled over the width of the view, and words are filled boxes.
+    #[default]
+    WholeLine,
+    /// Lines are filled to their last character.
+    CodeContour,
+    /// Lines and words are boxes without a fill.
+    BlockOutline,
+    /// Lines are boxes without a fill, and words are filled.
+    MixedOutline,
+}
+
+impl ComparisonMode {
+    /// Every mode.
+    const ALL: [Self; 4] = [Self::SideBySide, Self::Inline, Self::LeftOnly, Self::RightOnly];
+
+    /// Returns what the mode is called in the state, the setting and the arguments of commands.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::SideBySide => "sideBySide",
+            Self::Inline => "inline",
+            Self::LeftOnly => "leftOnly",
+            Self::RightOnly => "rightOnly",
+        }
+    }
+
+    /// Returns the side whose text is shown alone, if one is.
+    pub(crate) const fn only_side(self) -> Option<ComparedSide> {
+        match self {
+            Self::SideBySide | Self::Inline => None,
+            Self::LeftOnly => Some(ComparedSide::Left),
+            Self::RightOnly => Some(ComparedSide::Right),
+        }
+    }
+
+    /// Returns how the rows of the texts are arranged.
+    pub(crate) const fn arrangement(self) -> RowArrangement {
+        match self {
+            Self::SideBySide => RowArrangement::Beside,
+            Self::Inline => RowArrangement::Joined,
+            Self::LeftOnly | Self::RightOnly => RowArrangement::Alone,
+        }
+    }
+}
+
+impl ComparisonDocument {
+    /// Shows the texts in the mode that the setting says, when that is another one now. The line of the caret stays where it is on the screen when it is in
+    /// view, and otherwise the row at the top. A caret in a text that is not shown any more goes to the line beside it (COMPARE-052, COMPARE-056).
+    pub(crate) fn follow_mode(&mut self, context: &mut Context<'_, Self>) {
+        let mode = SettingsRegistry::get(context, &VIEW_MODE);
+        if mode == self.mode {
+            return;
+        }
+        let from = self.keyboard_side();
+        let to = mode.only_side().unwrap_or(from);
+        let kept = self.editor(from).read(context).line_to_keep().filter(|_| self.editor(from).read(context).scroll_top > 0.0);
+        let comparison = self.comparison(context);
+        let beside = |line| if to == from { line } else { comparison.as_ref().map_or(line, |known| line_beside(known, from, line)) };
+        self.mode = mode;
+        if to != from {
+            let caret = self.editor(from).read(context).model().map(|model| model.snapshot().position_of(model.selection().head));
+            if let Some(position) = caret {
+                self.move_caret(to, rustide_text::TextPosition { line: beside(position.line), ..position }, context);
+            }
+            self.give_keyboard(to);
+        }
+        self.arrange_rows(context);
+        self.editor(to).clone().update(context, |view, editor_context| {
+            match kept {
+                Some((line, below_top)) => view.keep_line_at(beside(line), below_top),
+                None => view.scroll_to(0.0, view.scroll_left),
+            }
+            editor_context.notify();
+        });
+        self.bring_together(to, context);
+        self.follow_joined_selection(to, context);
+        context.notify();
+    }
+
+    /// Opens the menu of the gear below it, once the tab is drawn (COMPARE-021).
+    pub(crate) fn open_wanted_options(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if !std::mem::take(&mut self.wants_options) {
+            return;
+        }
+        let position = self.gear.get().map_or_else(|| point(px(0.0), px(0.0)), |gear| point(gear.left(), gear.bottom()));
+        self.editor(self.keyboard_side())
+            .clone()
+            .update(context, |_, editor_context| EditorView::defer_open_context_menu(comparison_options_menu, position, window, editor_context));
+    }
+}
+
+/// Returns the rows of the menu of the gear in the upper line of a comparison (COMPARE-021).
+pub fn comparison_options_menu(app: &App) -> Vec<MenuItem> {
+    let chosen = SettingsRegistry::get(app, &VIEW_MODE);
+    let modes = MODE_COMMANDS.into_iter().map(|(id, _, _, mode)| MenuItem::CommandRow(MenuCommandRow::new(id).with_check_mark(mode == chosen)));
+    let options = [TOGGLE_IGNORE_TRIM_WHITESPACE, TOGGLE_SYNCHRONIZED_VIEWS].map(MenuItem::Command);
+    modes.chain([MenuItem::Separator]).chain(options).collect()
+}
+
+/// Registers the settings that every comparison follows.
+fn register_settings(app: &mut App) -> Result<(), CommandError> {
+    SettingsRegistry::register(app, &VIEW_MODE)
+        .and_then(|()| SettingsRegistry::register(app, &DISPLAY_MODE))
+        .map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })
+}
+
+/// Registers the settings of comparisons, the commands that choose a mode, and those of the menu that are not built yet.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+pub(crate) fn register_modes(app: &mut App) -> Result<(), CommandError> {
+    register_settings(app)?;
+    let set = Rc::new(|arguments: &CommandArguments, run_app: &mut App| {
+        let name = arguments.get("mode").unwrap_or_default();
+        let mode = ComparisonMode::ALL.into_iter().find(|mode| mode.name() == name);
+        let mode = mode.ok_or_else(|| format!("A comparison is shown as sideBySide, inline, leftOnly or rightOnly, not as \"{name}\"."))?;
+        SettingsRegistry::set(run_app, &VIEW_MODE, mode);
+        Ok(())
+    });
+    CommandDispatcher::register(app, in_comparison(Command::new(SET_VIEW_MODE, "Set Comparison Mode").with_parameters(MODE_PARAMETERS)), Some(set))?;
+    enable_in_comparison(app, SET_VIEW_MODE, |_, _| true);
+    for (id, label, shortcut, mode) in MODE_COMMANDS {
+        let choose = Rc::new(move |_: &CommandArguments, run_app: &mut App| {
+            SettingsRegistry::set(run_app, &VIEW_MODE, mode);
+            Ok(())
+        });
+        CommandDispatcher::register(app, in_comparison(Command::new(id, label).with_shortcut(shortcut)), Some(choose))?;
+        enable_in_comparison(app, id, |_, _| true);
+    }
+    let show = Rc::new(|_: &CommandArguments, run_app: &mut App| {
+        active_comparison(run_app)?.update(run_app, |view, context| {
+            view.wants_options = true;
+            context.notify();
+        });
+        Ok(())
+    });
+    CommandDispatcher::register(app, in_comparison(Command::new(SHOW_OPTIONS, "Comparison Options").with_icon("gear")), Some(show))?;
+    enable_in_comparison(app, SHOW_OPTIONS, |_, _| true);
+    let not_built = [
+        Command::new(TOGGLE_IGNORE_TRIM_WHITESPACE, "Ignore Trim Whitespace").with_shortcut("Ctrl+\\, Ctrl+Space"),
+        Command::new(TOGGLE_SYNCHRONIZED_VIEWS, "Auto-Synchronize Views").with_shortcut("Ctrl+\\, Ctrl+Down Arrow"),
+    ];
+    not_built.into_iter().try_for_each(|command| CommandDispatcher::register_placeholder(app, in_comparison(command)))
+}

@@ -21,10 +21,10 @@ const EARLIER: &str = "one\ntwo\ngone\nthree\nfour old\nfive\n";
 const NOW: &str = "one\ntwo\nthree\nfour new\nfive\n";
 
 /// An earlier text with three differences from [`NOW_WITH_THREE`]: a changed line, a removed one and a changed one.
-const EARLIER_WITH_THREE: &str = "one\ntwo old\nthree\ngone\nfour\nfive old\nsix\n";
+pub(crate) const EARLIER_WITH_THREE: &str = "one\ntwo old\nthree\ngone\nfour\nfive old\nsix\n";
 
 /// The text that [`EARLIER_WITH_THREE`] is compared with.
-const NOW_WITH_THREE: &str = "one\ntwo new\nthree\nfour\nfive new\nsix\n";
+pub(crate) const NOW_WITH_THREE: &str = "one\ntwo new\nthree\nfour\nfive new\nsix\n";
 
 /// Returns the comparison of `earlier` with the file at `file`.
 fn comparison_of(file: PathBuf, earlier: &str) -> ComparisonWithFile {
@@ -42,7 +42,7 @@ fn comparison_of(file: PathBuf, earlier: &str) -> ComparisonWithFile {
 /// # Errors
 ///
 /// Returns why there is no such tab.
-fn compare(fixture: &EditorFixture, earlier: &str, now: &str) -> Result<(PathBuf, Entity<ComparisonDocument>), String> {
+pub(crate) fn compare(fixture: &EditorFixture, earlier: &str, now: &str) -> Result<(PathBuf, Entity<ComparisonDocument>), String> {
     let file = fixture.file("Sample.cs", now)?;
     fixture.context.update(|app| comparison_of(file.clone(), earlier).open(app))?;
     fixture.wait_for_structure();
@@ -82,7 +82,7 @@ fn title(fixture: &EditorFixture) -> Result<String, String> {
 /// # Errors
 ///
 /// Returns that the text is not there.
-fn side(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>, side: ComparedSide) -> Result<(String, usize, f32), String> {
+pub(crate) fn side(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>, side: ComparedSide) -> Result<(String, usize, f32), String> {
     fixture.context.read(|app| {
         let model = comparison.read(app).editor(side).read(app).model().ok_or("the text is not there")?;
         let display = model.outlining().display_map();
@@ -92,7 +92,7 @@ fn side(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>, side: 
 }
 
 /// Returns which side has the keyboard.
-fn keyboard_side(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) -> ComparedSide {
+pub(crate) fn keyboard_side(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) -> ComparedSide {
     fixture.context.read(|app| comparison.read(app).keyboard_side())
 }
 
@@ -386,18 +386,18 @@ fn state_when_a_comparison_is_open_should_have_no_text() {
 /// # Errors
 ///
 /// Returns why there is none.
-fn compare_three(fixture: &EditorFixture) -> Result<Entity<ComparisonDocument>, String> {
+pub(crate) fn compare_three(fixture: &EditorFixture) -> Result<Entity<ComparisonDocument>, String> {
     compare(fixture, EARLIER_WITH_THREE, NOW_WITH_THREE).map(|(_, comparison)| comparison)
 }
 
 /// Returns the side with the keyboard and the 1-based line of its caret.
-fn place(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) -> (ComparedSide, usize) {
+pub(crate) fn place(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) -> (ComparedSide, usize) {
     let with_keyboard = keyboard_side(fixture, comparison);
     (with_keyboard, side(fixture, comparison, with_keyboard).map_or(0, |(_, line, _)| line))
 }
 
 /// Returns the text in the status bar.
-fn status(fixture: &EditorFixture) -> String {
+pub(crate) fn status(fixture: &EditorFixture) -> String {
     fixture.context.read(|app| StatusMessage::text(app).to_string())
 }
 
@@ -406,7 +406,7 @@ fn status(fixture: &EditorFixture) -> String {
 /// # Errors
 ///
 /// Returns that there is no solution service.
-fn open_main_window(fixture: &mut EditorFixture, comparison: &Entity<ComparisonDocument>) -> Result<VisualTestContext, String> {
+pub(crate) fn open_main_window(fixture: &mut EditorFixture, comparison: &Entity<ComparisonDocument>) -> Result<VisualTestContext, String> {
     let (docking, documents) = (fixture.docking.clone(), fixture.documents.clone());
     let solution = fixture.context.read(SolutionService::main).ok_or("the shell has no solution service")?;
     fixture.context.update(install_key_bindings);
@@ -602,7 +602,7 @@ fn upper_line_when_drawn_should_show_the_counts_that_there_is_room_for() {
 fn commands_when_their_stage_is_not_built_should_not_be_implemented() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
-    let ids = ["comparison.toggle-summary", "comparison.toggle-staging-controls", "comparison.set-view-mode"].map(CommandId::new);
+    let ids = ["comparison.toggle-summary", "comparison.toggle-staging-controls", "comparison.toggle-ignore-trim-whitespace"].map(CommandId::new);
 
     // Act
     let is_implemented = fixture.context.read(|app| ids.map(|id| CommandDispatcher::is_implemented(app, id)));

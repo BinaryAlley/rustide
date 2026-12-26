@@ -16,25 +16,28 @@ use gpui::{
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
-use rustide_editor::{ComparedRows, DisplayRow, EditorModel, RowGap, ZoomLevel};
+use rustide_editor::{ComparedRows, DisplayRow, EditorModel, RowGap, Selection, ZoomLevel};
 use rustide_platform::is_same_path;
 use rustide_text::{ComparedSide, LineEnding, TextComparison, TextEncoding, TextPosition, TextVersion, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SecondView, TextPart,
-    TextSurfaceHandle, TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SecondView, SettingsRegistry, TextPart,
+    TextSurfaceHandle, ToolbarButtonBounds, TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
 };
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
 use crate::{
     EditorView,
-    compared_editor::{ComparedRole, KeyboardSide},
+    compared_editor::{ComparedRole, KeyboardSide, join_editors},
     comparison_access::{FollowedPaths, number_of_name},
+    comparison_modes::{ComparisonMode, VIEW_MODE},
+    comparison_state::lines_on,
     comparison_upper_line::render_failure,
     editor_navigation::NavigationReport,
     editor_view::PlaceToShow,
     held_documents::{document_to_compare, give_tab, hold_document},
+    joined_selection::JoinedSelection,
 };
 
 /// Moves the line between the two texts, as dragging it does (COMPARE-044).
@@ -137,6 +140,14 @@ pub struct ComparisonDocument {
     drag: Option<Pixels>,
     /// Where the texts were drawn last, with the line between them.
     area: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// How the texts are shown.
+    pub(crate) mode: ComparisonMode,
+    /// The selection of both texts, while they are in one editor.
+    pub(crate) joined_selection: Option<JoinedSelection>,
+    /// Whether the menu of the gear is to open with the next drawing.
+    pub(crate) wants_options: bool,
+    /// Where the gear was drawn last.
+    pub(crate) gear: ToolbarButtonBounds,
     /// Whether the document has unsaved changes.
     is_unsaved: bool,
     /// Follow both editors, the document and the open tabs.
@@ -227,9 +238,17 @@ impl ComparisonDocument {
             context.observe(&left, |this, _, observe_context| this.follow_editor(ComparedSide::Left, observe_context)),
             context.observe(&right, |this, _, observe_context| this.follow_editor(ComparedSide::Right, observe_context)),
             context.observe(&document, |this, _, observe_context| this.follow_document(observe_context)),
+            context.observe_global::<SettingsRegistry>(Self::follow_mode),
             context.subscribe(well, |this, _, event: &DocumentWellEvent, event_context| this.follow_tabs(event, event_context)),
         ];
+        let mode = SettingsRegistry::get(context, &VIEW_MODE);
+        keyboard.set(mode.only_side().unwrap_or(ComparedSide::Right));
+        join_editors(&left, &right, context);
         let mut view = Self {
+            mode,
+            joined_selection: None,
+            wants_options: false,
+            gear: Rc::default(),
             identifier,
             title: format!("Diff - {}", file_name(&file)).into(),
             versions: [earlier_version.clone(), version.clone()],
@@ -381,6 +400,7 @@ impl ComparisonDocument {
         self.compare(context);
         self.place_left_beside_right(context);
         self.scroll_together(side, context);
+        self.follow_joined_selection(side, context);
         context.notify();
     }
 
@@ -456,7 +476,7 @@ impl ComparisonDocument {
             let (top, left, _) = view_of(self.editor(*side), context);
             top <= 0.0 && left <= 0.0
         });
-        let rows = ComparedRows::new(comparison.clone(), ComparedSide::Right);
+        let rows = ComparedRows::new(comparison.clone(), ComparedSide::Right).with_arrangement(self.mode.arrangement());
         self.editor(ComparedSide::Right).clone().update(context, |view, editor_context| view.place_beside(rows, editor_context));
         self.placed_beside = None;
         self.place_left_beside_right(context);
@@ -470,9 +490,14 @@ impl ComparisonDocument {
     /// Puts the caret in the first line of the first difference, in the right text, or in the left one when nothing was added there (COMPARE-014).
     fn show_first_difference(&self, comparison: &TextComparison, context: &mut Context<'_, Self>) {
         let Some(difference) = comparison.difference(0) else { return };
+        let difference_shown = difference.clone();
         let (side, lines) =
             if difference.right_lines.is_empty() { (ComparedSide::Left, difference.left_lines) } else { (ComparedSide::Right, difference.right_lines) };
-        self.put_caret(side, TextPosition { line: lines.start, ..TextPosition::default() }, PlaceToShow::CaretInMiddle, context);
+        let (side, line) = match self.mode.only_side() {
+            Some(only) => (only, lines_on(&difference_shown, only).start.min(comparison.text(only).last_line())),
+            None => (side, lines.start),
+        };
+        self.put_caret(side, TextPosition { line, ..TextPosition::default() }, PlaceToShow::CaretInMiddle, context);
     }
 
     /// Places the rows of the left text beside those of the right one, whose comparison has followed each edit, when these have changed.
@@ -483,7 +508,7 @@ impl ComparisonDocument {
         let right = self.editor(ComparedSide::Right).read(context).model();
         let Some((rows, hint_rows, gap, version)) = right.and_then(|model| {
             let display = model.outlining().display_map();
-            Some((display.compared_rows()?.comparison().clone(), display.all_hint_rows(), display.gap(), model.version()))
+            Some((display.compared_rows()?.clone(), display.all_hint_rows(), display.gap(), model.version()))
         }) else {
             return;
         };
@@ -492,14 +517,15 @@ impl ComparisonDocument {
             return;
         }
         self.placed_beside = Some((version, Arc::clone(&hint_rows), gap));
-        let beside = ComparedRows::new(rows, ComparedSide::Left).with_hints_beside(hint_rows).with_gap_beside(gap);
+        let beside = rows.on_side(ComparedSide::Left).with_hints_beside(hint_rows).with_gap_beside(gap);
         self.editor(ComparedSide::Left).clone().update(context, |view, editor_context| view.place_beside(beside, editor_context));
     }
 
     /// Brings the other editor to the rows, the columns and the zoom of the one on `side`, when that has moved since both were brought together
     /// (COMPARE-042, COMPARE-044).
     fn scroll_together(&mut self, side: ComparedSide, context: &mut Context<'_, Self>) {
-        if self.is_left_text_new {
+        // A text that is shown alone has rows of its own, which are not those of the other one.
+        if self.is_left_text_new || self.mode.only_side().is_some() {
             return;
         }
         let moved = view_of(self.editor(side), context);
@@ -521,6 +547,51 @@ impl ComparisonDocument {
         });
         // The other one stops at the end of its text while the differences are not known, which is no scrolling of its own.
         self.seen = SIDES.map(|each| view_of(self.editor(each), context));
+    }
+
+    /// Brings the other editor to where the one on `side` is, whichever was moved last.
+    pub(crate) fn bring_together(&mut self, side: ComparedSide, context: &mut Context<'_, Self>) {
+        self.seen = [(f32::NAN, f32::NAN, None); 2];
+        self.scroll_together(side, context);
+    }
+
+    /// Arranges the rows of both texts as the mode says.
+    pub(crate) fn arrange_rows(&mut self, context: &mut Context<'_, Self>) {
+        let arrangement = self.mode.arrangement();
+        self.editor(ComparedSide::Right).clone().update(context, |view, editor_context| {
+            let rows = view.model().and_then(|model| model.outlining().display_map().compared_rows().cloned());
+            if let Some(rows) = rows {
+                view.place_beside(rows.with_arrangement(arrangement), editor_context);
+            }
+        });
+        self.placed_beside = None;
+        self.place_left_beside_right(context);
+    }
+
+    /// Makes `position` the caret of the text on `side`, without scrolling to it.
+    pub(crate) fn move_caret(&self, side: ComparedSide, position: TextPosition, context: &mut Context<'_, Self>) {
+        self.editor(side).clone().update(context, |view, editor_context| {
+            if let Ok(model) = view.model_mut() {
+                model.set_selection(Selection::caret(model.snapshot().offset_of(position)));
+            }
+            editor_context.notify();
+        });
+    }
+
+    /// Returns what of the two texts the mode shows, below their names.
+    fn render_texts(&self, theme: &Theme, context: &Context<'_, Self>) -> [Div; 2] {
+        let shown = match self.mode {
+            ComparisonMode::SideBySide => {
+                let gap = div().flex_none().w(to_pixels(theme.metrics.splitter_width)).into_any_element();
+                let names = self.beside(self.render_name(ComparedSide::Left, theme), gap, self.render_name(ComparedSide::Right, theme), theme);
+                let divider = Self::render_divider(theme, context);
+                return [names, self.beside(self.render_text(ComparedSide::Left, context), divider, self.render_text(ComparedSide::Right, context), theme)];
+            }
+            ComparisonMode::LeftOnly => ComparedSide::Left,
+            // The removed lines are drawn over the room for them in the editor of the right text.
+            ComparisonMode::Inline | ComparisonMode::RightOnly => ComparedSide::Right,
+        };
+        [div().w_full().child(self.render_name(shown, theme)), div().w_full().child(self.render_text(shown, context))]
     }
 
     /// Gives the left text `share` of the width. How little each side can have depends on how wide they are drawn ([`Self::kept_share`]).
@@ -727,10 +798,8 @@ impl Render for ComparisonDocument {
         self.hand_focus_on(window, context);
         let theme = ActiveTheme::of(context);
         let area = Rc::clone(&self.area);
-        let gap = div().flex_none().w(to_pixels(theme.metrics.splitter_width)).into_any_element();
-        let names = self.beside(self.render_name(ComparedSide::Left, &theme), gap, self.render_name(ComparedSide::Right, &theme), &theme);
-        let divider = Self::render_divider(&theme, context);
-        let texts = self.beside(self.render_text(ComparedSide::Left, context), divider, self.render_text(ComparedSide::Right, context), &theme);
+        self.open_wanted_options(window, context);
+        let [names, texts] = self.render_texts(&theme, context);
         div()
             .key_context(COMPARISON_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
@@ -805,12 +874,13 @@ impl DocumentView for ComparisonDocument {
             return Vec::new();
         }
         let with_keyboard = self.keyboard_side();
+        let hidden = self.mode.only_side().map(ComparedSide::other);
         let part = |side: ComparedSide| {
             let editor = self.editor(side);
             let changes = (side == ComparedSide::Right && self.has_document()).then(|| DocumentEntry::new(editor, app));
             TextPart { name: side_name(side), surface: TextSurfaceHandle::new(editor), changes }
         };
-        vec![part(with_keyboard), part(with_keyboard.other())]
+        [with_keyboard, with_keyboard.other()].into_iter().filter(|side| Some(*side) != hidden).map(part).collect()
     }
 
     fn second_view(&self, app: &App) -> Option<SecondView> {

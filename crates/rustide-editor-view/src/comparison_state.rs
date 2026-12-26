@@ -47,7 +47,7 @@ impl ComparisonDocument {
             "hiddenLineCount": comparison.as_ref().map(TextComparison::hidden_line_count),
             "isComputing": self.is_comparing(),
             "message": self.failure(app).or_else(|| self.message(app)).map(|message| message.to_string()),
-            "mode": "sideBySide",
+            "mode": self.mode.name(),
             "keyboardSide": side_name(self.keyboard_side()),
             "left": self.side_state(ComparedSide::Left, app),
             "right": self.side_state(ComparedSide::Right, app),
@@ -135,7 +135,7 @@ fn told_lines(comparison: &TextComparison, side: ComparedSide, lines: &Range<Lin
 }
 
 /// Returns the lines of `difference` in the text on `side`.
-fn lines_on(difference: &TextDifference, side: ComparedSide) -> Range<LineIndex> {
+pub(crate) fn lines_on(difference: &TextDifference, side: ComparedSide) -> Range<LineIndex> {
     match side {
         ComparedSide::Left => difference.left_lines.clone(),
         ComparedSide::Right => difference.right_lines.clone(),

@@ -1279,6 +1279,10 @@ impl EditorView {
         if matches!(action, EditorAction::Edit(EditAction::Copy)) {
             // An agent could put the text into a file of its own (MCPOPTIONS-054).
             FileAccess::now(context).check_not_closed(&self.path, self.destination.as_ref())?;
+            if let Some(text) = self.mixed_text() {
+                write_clipboard(&CopiedText { text, is_whole_line: false }, context);
+                return Ok(());
+            }
         }
         if self.compared_side().is_some() && matches!(action, EditorAction::Outlining(_)) {
             return Err("All lines of a comparison are shown, so none can be collapsed.".to_owned());

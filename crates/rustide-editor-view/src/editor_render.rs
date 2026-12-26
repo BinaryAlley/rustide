@@ -20,7 +20,7 @@ use crate::{
     EditorView,
     caret_position::{caret_position_text, longest_caret_position},
     change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
-    comparison_frame::{ComparisonFrame, ComparisonMetrics},
+    comparison_frame::{ComparisonFrame, ComparisonMetrics, removed_lines_of},
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_context_menu::editor_context_menu,
@@ -46,7 +46,9 @@ impl EditorView {
         let (zoom, snapshot) = (model.zoom(), model.snapshot());
         let font_size = px(theme.fonts.editor_size.get() * zoom.factor());
         let cell_width = character_width(&font, font_size, window);
-        let geometry = self.geometry_of(model, &theme.metrics, cell_width);
+        let drawn_over = self.drawn_over();
+        // What is drawn over another editor is where that has its text.
+        let geometry = drawn_over.as_ref().and_then(|below| below.read(context).geometry).unwrap_or_else(|| self.geometry_of(model, &theme.metrics, cell_width));
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
         let viewport = self.viewport(theme, window);
         let frame = self.frame_of(model, &geometry, viewport);
@@ -55,6 +57,7 @@ impl EditorView {
         let scroll_bar_rows = (geometry.rows_in(viewport.height), scroll_arrows.track(viewport.height).length);
         let (change_marks, scroll_bar_change_marks, mark_tooltips) = self.change_mark_frame(theme, model, &frame, &geometry, scroll_bar_rows);
         let (rests, is_pane_with_focus) = (self.rests_in_comparison(), self.holds_focused_pane() && !self.rests_in_comparison());
+        let is_joined = drawn_over.is_some() || self.removed_lines_editor().is_some();
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
@@ -89,13 +92,17 @@ impl EditorView {
             scrolled_height: self.scrolled_height(),
             rows: (self.scroll_top, self.offset_of_row(model.outlining().display_map().row_of_line(snapshot.line_of(model.selection().head)))),
             is_pane_with_focus,
-            is_caret_shown: rests || (is_pane_with_focus && self.focus_handle.is_focused(window) && self.caret_blink.is_visible()),
+            is_over_other_text: drawn_over.is_some(),
+            is_caret_shown: (rests && !is_joined) || (is_pane_with_focus && self.focus_handle.is_focused(window) && self.caret_blink.is_visible()),
             is_dragging: is_pane_with_focus && self.drag.is_some(),
             view: context.entity(),
             typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
         };
         let paint = Rc::new(self.with_sticky_lines(paint, model, viewport, theme));
+        if drawn_over.is_some() {
+            return self.render_removed_lines(paint, scroll_bar_width, context);
+        }
         let over_text = mark_tooltips.into_iter().chain(self.render_over_text(model, &paint, theme, window, context)).collect();
         let embedded_box = self.render_embedded_box(&paint, scroll_bar_width, theme, window, context);
         self.render_text_container(paint, scroll_bar_width, over_text, embedded_box, context)
@@ -113,7 +120,63 @@ impl EditorView {
         if !self.followed_settings.is_on(EditorSwitch::HighlightCurrentLine) {
             frame.caret_line_top = None;
         }
+        if self.drawn_over().is_some() {
+            return removed_lines_of(frame, model);
+        }
+        if self.rests_in_comparison() && self.removed_lines_editor().is_some() {
+            // The one caret of both texts is in a removed line.
+            frame.caret_line_top = None;
+        }
         frame
+    }
+
+    /// Returns the removed lines of a comparison over the editor of the other text, which has everything else (COMPARE-053). Only the rows of these lines take
+    /// the mouse, and the wheel goes through them.
+    fn render_removed_lines(&mut self, paint: Rc<EditorPaint>, scroll_bar_width: f32, context: &mut Context<'_, Self>) -> AnyElement {
+        self.geometry = Some(paint.geometry);
+        let recorded = Rc::clone(&self.text_bounds);
+        let row_height = paint.geometry.line_height;
+        let rows: Vec<AnyElement> = paint
+            .frame
+            .rows
+            .iter()
+            .map(|row| {
+                let number = row.number;
+                div()
+                    .debug_selector(move || format!("comparison-removed-row-{number}"))
+                    .absolute()
+                    .left_0()
+                    .right(px(scroll_bar_width))
+                    .top(px(row.top))
+                    .h(px(row_height))
+                    .block_mouse_except_scroll()
+                    .cursor_text()
+                    .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
+                    .on_mouse_down(MouseButton::Right, context.listener(Self::pointer_down_secondary))
+                    .into_any_element()
+            })
+            .collect();
+        // An element without a size has the focus, so that a press beside the rows is none on this editor.
+        let keys = div().absolute().size_0().track_focus(&self.focus_handle).on_key_down(context.listener(Self::context_menu_key_down));
+        let with_keyboard = paint.is_pane_with_focus;
+        let shown = context.entity();
+        let corner = with_keyboard.then(|| {
+            self.corner.render(scroll_bar_width, move |app| {
+                shown.update(app, |view, shown_context| {
+                    view.reveal_waiting_place();
+                    shown_context.notify();
+                });
+            })
+        });
+        div()
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .child(text_canvas(paint, recorded, scroll_bar_width))
+            .children(rows)
+            .child(self.with_key_contexts(keys).absolute().size_0())
+            .children(corner.flatten())
+            .into_any_element()
     }
 
     /// Returns what lies over the text canvas, from the lowest to the uppermost: icons, the notes behind lines, the button beside a statement, the marked
@@ -242,10 +305,11 @@ impl EditorView {
             .on_key_down(context.listener(Self::context_menu_key_down))
             .child(text_canvas(paint, recorded, scroll_bar_width))
             .children(over_text);
+        let removed_lines = self.removed_lines_editor().map(|editor| div().absolute().inset_0().child(editor));
         let area = div().debug_selector(|| "editor-text-area".to_owned()).flex_1().min_h_0().relative();
         if !is_pane_with_focus {
             let text = self.with_key_contexts(text.on_scroll(context.listener(Self::wheel_in_other_pane)));
-            return area.child(text).children(embedded_box).into_any_element();
+            return area.child(text).children(removed_lines).children(embedded_box).into_any_element();
         }
         let text = self.with_key_contexts(text.on_scroll(context.listener(Self::wheel)));
         let shown = context.entity();
@@ -255,7 +319,7 @@ impl EditorView {
                 shown_context.notify();
             });
         });
-        area.child(text).children(embedded_box).children(corner).into_any_element()
+        area.child(text).children(removed_lines).children(embedded_box).children(corner).into_any_element()
     }
 
     /// Returns one pane of the editor: the text area and what is under it.
@@ -537,6 +601,12 @@ impl Render for EditorView {
             self.show_zoom(context);
         }
         self.follow_hint_height(&theme.metrics);
+        if self.drawn_over().is_some() {
+            // The editor below has the bars, the margins and the background.
+            let lines = self.render_text_area(&theme, window, context);
+            let information = self.render_information(&theme, window, context);
+            return div().size_full().child(lines).children(self.context_menu.as_ref().map(|(popup, _)| popup.clone())).children(information);
+        }
         let navigation_bar = self.render_navigation_bar(&theme, window, context);
         let panes = self.render_panes(&theme, window, context);
         let navigation_popup = self.render_navigation_popup(&theme, window, context);
@@ -564,7 +634,7 @@ impl Render for EditorView {
 /// Returns the canvas that paints the text area from `paint`, records where the text area is in `recorded`, and shows
 /// the text pointer over the text but not over the margins (EDITOR-059).
 fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
-    let text_left = paint.geometry.text_left;
+    let (text_left, is_over_other_text) = (paint.geometry.text_left, paint.is_over_other_text);
     let (view, watched_view) = (paint.view.clone(), paint.is_pane_with_focus.then(|| paint.view.clone()));
     let (hint_tops, hint_height) = (paint.frame.hints.iter().map(|hint| hint.top).collect::<Vec<f32>>(), paint.geometry.hint_height);
     canvas(
@@ -582,7 +652,8 @@ fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>
                 });
             }
             let margins = px(text_left).min(area.size.width);
-            let text_part = Bounds::new(point(area.origin.x + margins, area.origin.y), size(area.size.width - margins, area.size.height));
+            let text_height = if is_over_other_text { px(0.0) } else { area.size.height };
+            let text_part = Bounds::new(point(area.origin.x + margins, area.origin.y), size(area.size.width - margins, text_height));
             let text_hitbox = prepaint_window.insert_hitbox(text_part, HitboxBehavior::Normal);
             // A hint is no text to place the caret in, and no button either (REFHINT-006).
             let hint_hitboxes: Vec<_> = hint_tops

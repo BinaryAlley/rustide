@@ -127,7 +127,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-021** (CMP-3) — **The menu of the gear** (observed): "Inline Mode" (Ctrl+\\, Ctrl+1), "Side-By-Side Mode"
   (Ctrl+\\, Ctrl+2), "Left File Only" (Ctrl+\\, Ctrl+3), "Right File Only" (Ctrl+\\, Ctrl+4); a line; "Ignore Trim
   Whitespace" (Ctrl+\\, Ctrl+Space), "Auto-Synchronize Views" (Ctrl+\\, Ctrl+Down Arrow). The chosen mode, and each of
-  the last two that is on, has a frame around its icon. Click on the gear or its arrow opens the menu (decision).
+  the last two that is on, has a frame around its icon. Click on the gear or its arrow opens the menu (decision). Until
+  the icons are drawn, the chosen mode has a check mark in the place of its icon.
 - **COMPARE-022** (CMP-2) — **When it gets narrow** (decision), labels go before parts do: first the texts of the
   buttons, which keep their tooltips, then the counts of lines. The arrows and the gear always stay. A button whose icon
   is not drawn yet keeps its text.
@@ -383,7 +384,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `comparison.go-to-difference` | `index`, from 0 | | CMP-2 |
   | `comparison.switch-side` | | Ctrl+\\, Ctrl+Tab | CMP-2 |
   | `comparison.read-again`, enabled while a text cannot be read | | | CMP-2 |
-  | `comparison.set-view-mode` | `mode` | the four of COMPARE-021 | CMP-3 |
+  | `comparison.set-view-mode` | `mode`, a value of COMPARE-090 | | CMP-3 |
+  | `comparison.show-inline`, `comparison.show-side-by-side`, `comparison.show-left-only`, `comparison.show-right-only`: the rows of the menu | | the four of COMPARE-021 | CMP-3 |
+  | `comparison.show-options`, which opens the menu of the gear | | | CMP-3 |
   | `comparison.toggle-ignore-trim-whitespace` | | Ctrl+\\, Ctrl+Space | CMP-3 |
   | `comparison.toggle-synchronized-views` | | Ctrl+\\, Ctrl+Down Arrow | CMP-3 |
   | `comparison.toggle-summary` | | Ctrl+\\, Ctrl+5 | CMP-3 |

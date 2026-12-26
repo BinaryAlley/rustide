@@ -4,13 +4,13 @@
 use std::ops::Range;
 
 use gpui::{Bounds, PathBuilder, Pixels, Point, Window, fill, point, px, quad, size};
-use rustide_editor::{EditorModel, visual_column};
+use rustide_editor::{EditorModel, RowArrangement, visual_column};
 use rustide_text::{ByteOffset, ComparedSide, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors, ThemeMetrics};
 use rustide_user_interface::to_color;
 
 use crate::{
-    editor_frame::{EditorFrame, FrameRectangle, Viewport},
+    editor_frame::{EditorFrame, FrameRectangle, FrameRow, Viewport},
     editor_geometry::{EditorGeometry, to_float},
 };
 
@@ -89,6 +89,10 @@ impl ComparisonFrame {
             let words = found.add_words(model, line, row.top, (geometry, viewport), &comparison.changed_words(side, line));
             found.lines.push(DifferingLine { top, height: bottom - top, row_top: row.top, has_words: words });
             line_above = Some((place, bottom));
+        }
+        if compared.arrangement() == RowArrangement::Joined {
+            // The removed lines are drawn in the room for them (COMPARE-053).
+            return Some(found);
         }
         let shown = viewport.scroll_top..viewport.scroll_top + viewport.height / geometry.line_height;
         found.fillers = display
@@ -236,6 +240,26 @@ impl SideColors {
                 sign,
             },
         }
+    }
+}
+
+/// Returns of `frame`, that of the left text of `model`, only what belongs to its removed lines, for the editor of both texts, which has the rest itself
+/// (COMPARE-053).
+pub(crate) fn removed_lines_of(frame: EditorFrame, model: &EditorModel) -> EditorFrame {
+    let display = model.outlining().display_map();
+    let Some(compared) = display.compared_rows() else { return EditorFrame::default() };
+    let is_removed = |row: &FrameRow| compared.comparison().is_changed(ComparedSide::Left, LineIndex::new(row.number.saturating_sub(1)));
+    let rows: Vec<FrameRow> = frame.rows.into_iter().filter(is_removed).collect();
+    let tops: Vec<f32> = rows.iter().map(|row| row.top).collect();
+    // The rows and all that is in them were placed by the same sums, so that their tops are the same numbers.
+    let is_in_rows = |top: f32| tops.iter().any(|known| known.to_bits() == top.to_bits());
+    EditorFrame {
+        selection: frame.selection.into_iter().filter(|part| is_in_rows(part.top)).collect(),
+        carets: frame.carets.into_iter().filter(|(_, top)| is_in_rows(*top)).collect(),
+        wide_carets: frame.wide_carets.into_iter().filter(|part| is_in_rows(part.top)).collect(),
+        caret_line_top: frame.caret_line_top.filter(|top| is_in_rows(*top)),
+        rows,
+        ..EditorFrame::default()
     }
 }
 
