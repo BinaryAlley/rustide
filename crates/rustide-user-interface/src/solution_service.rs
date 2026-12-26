@@ -88,6 +88,8 @@ pub struct SolutionService {
     is_load_outdated: bool,
     /// What the status bar says about how the load ended, from the load's last event until the tree covers that event.
     outcome: Option<SharedString>,
+    /// Why the solution that was opened last could not be loaded, until it closes.
+    load_failure: Option<SharedString>,
     /// The task that applies the load's events.
     load_task: Option<Task<()>>,
     /// The build of the next tree, while one runs; dropping it drops its tree.
@@ -139,6 +141,7 @@ impl SolutionService {
             load: None,
             is_load_outdated: false,
             outcome: None,
+            load_failure: None,
             load_task: None,
             build_task: None,
             unread_workspace: None,
@@ -183,6 +186,12 @@ impl SolutionService {
     /// Returns whether a solution is still loading, which it is until the tree shows everything the load reported.
     pub const fn is_loading(&self) -> bool {
         self.load.is_some() || self.access_task.is_some()
+    }
+
+    /// Returns the sentence that says why the solution that was opened last could not be loaded, if that is so, until it closes. A solution whose file was read
+    /// is open all the same (NEWPROJ-101).
+    pub fn load_failure(&self) -> Option<&str> {
+        self.load_failure.as_deref()
     }
 
     /// Returns whether the language host is still reading projects again, or is about to, such as for another configuration and platform (BUILDCONFIG-021).
@@ -361,11 +370,7 @@ impl SolutionService {
         let (access, origin) = (FileAccess::now(context), CommandDispatcher::origin(context));
         let message = opening_message(&path);
         StatusMessage::set(context, message.clone());
-        let look = context.background_spawn(async move {
-            // An agent learns of a file that it may not use only that it may not use it.
-            access.check_on_disk(&path)?;
-            SolutionLoad::check(&path).map_err(|error| not_loaded_message(&error))
-        });
+        let look = context.background_spawn(async move { check_can_open(&path, &access) });
         self.access_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let found = look.await;
             // One update, so that nobody who observes the service sees the old solution as the one that was wanted.
@@ -502,6 +507,7 @@ impl SolutionService {
         self.load = None;
         self.is_load_outdated = false;
         self.outcome = None;
+        self.load_failure = None;
         self.unread_workspace = None;
         self.configuration = None;
         self.platform = None;
@@ -994,7 +1000,9 @@ impl SolutionService {
                     if let Some(session) = &mut self.session {
                         session.fail_loading_projects(&error.to_string());
                     }
-                    self.outcome = Some(not_loaded_message(&error).into());
+                    let message = SharedString::from(not_loaded_message(&error));
+                    self.load_failure = Some(message.clone());
+                    self.outcome = Some(message);
                 }
             }
         }
@@ -1062,6 +1070,17 @@ impl SolutionService {
 fn not_read_again_message(project: &Path, message: &str) -> String {
     let name = project.file_name().unwrap_or_default().to_string_lossy();
     format!("{name} could not be read again: {message}")
+}
+
+/// Checks on the disk that whoever has `access` may open the solution at `path`, and that it can be opened (RECENTSLN-010, RECENTSLN-012). This blocks, so it
+/// belongs on a background thread.
+///
+/// # Errors
+///
+/// Returns why not. An agent learns of a file that it may not use only that it may not use it.
+pub(crate) fn check_can_open(path: &Path, access: &FileAccess) -> Result<(), String> {
+    access.check_on_disk(path)?;
+    SolutionLoad::check(path).map_err(|error| not_loaded_message(&error))
 }
 
 /// Returns what the status bar says when a solution cannot be loaded because of `error`.

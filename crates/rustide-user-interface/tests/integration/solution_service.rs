@@ -840,6 +840,32 @@ fn open_load_when_the_solution_cannot_be_read_should_end_loading_without_a_tree(
     assert!(context.read(StatusMessage::text).contains("could not be loaded"));
 }
 
+/// Covers NEWPROJ-101: why a solution could not be loaded is known until it closes, and nothing is known of one that was loaded.
+#[test]
+fn load_failure_when_a_solution_could_not_be_loaded_should_return_the_reason_until_it_closes() {
+    for is_loaded in [true, false] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let load = FakeSolutionLoad::new("Sample", 0);
+        let service = service_following(&mut context, &load);
+        if is_loaded {
+            load.finish();
+        } else {
+            load.stop();
+        }
+
+        // Act
+        context.run_until_parked();
+        let after_the_load = context.read(|app| service.read(app).load_failure().map(str::to_owned));
+        context.update(|app| service.update(app, SolutionService::close));
+
+        // Assert
+        let is_named = after_the_load.as_ref().map(|reason| reason.contains("could not be loaded"));
+        assert_eq!(is_named, (!is_loaded).then_some(true), "loaded: {is_loaded}: {after_the_load:?}");
+        assert!(context.read(|app| service.read(app).load_failure().is_none()), "loaded: {is_loaded}");
+    }
+}
+
 /// Returns how many projects the session of `service` knows as loaded.
 fn loaded_in_session(context: &TestAppContext, service: &Entity<SolutionService>, load: &FakeSolutionLoad, project_count: usize) -> usize {
     context.read(|app| {

@@ -349,6 +349,7 @@ The dialog and agents use the same commands and states. Everything here is a dec
   for the open one as FILEOP-094 says. Cancel ends the creation as cancelled. (5) A second host creates the project. (6) The projects are written into the solution file. (7) The new
   solution is opened, or the open one takes the projects in (NEWPROJ-043). Until (7) the open solution and its documents stay as they are, also after "Don't Save", so
   a creation that fails costs nobody anything. What was changed after the answer is asked about again before (7); Cancel leaves the new solution on the disk and unopened, and the message says so.
+  So it is when the new solution file cannot be read any more at (7), because another program has damaged it: that is noticed before anything is asked or closes (RECENTSLN-010).
   The status bar says how the creation ended once more when the projects of the new solution were read, because opening a solution says things of its own.
   The paths in the request are absolute, without `.`, `..` or a prefix such as `\\?\`. The host checks the framework and the options; its reason becomes a sentence of ours.
 - **NEWPROJ-095** (stage 1) — **What is taken away** after a creation that did not get as far as a written solution file. Only what the first right plan names, and of that never

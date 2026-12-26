@@ -12,6 +12,7 @@ use crate::{
     AwaitedAnswer, CommandDispatcher, FileAccess, Question, QuestionItem, SaveProblem, SolutionService,
     closing_solution::ClosingSolution,
     saving_before_closing::{CANCEL, LOSE_CONTENTS, Leaving, SAVE, Unsaved, start_saving},
+    solution_service::check_can_open,
 };
 
 /// The opening of a solution that is still being made, in the place of the open one, in two steps (NEWPROJ-094):
@@ -86,8 +87,9 @@ impl SolutionReplacement {
         }
     }
 
-    /// Closes what is open and begins to open the solution file at `path`, once nothing is lost by that which nobody has given up. For an agent it is looked up
-    /// before that where `path` leads (RECENTSLN-012).
+    /// Closes what is open and begins to open the solution file at `path`, once nothing is lost by that which nobody has given up. Before anything is asked,
+    /// and again right before anything closes, it is looked up on the disk whether the file can be opened (RECENTSLN-010) and, for an agent, where `path` leads
+    /// (RECENTSLN-012).
     ///
     /// # Errors
     ///
@@ -95,13 +97,11 @@ impl SolutionReplacement {
     pub async fn open(&mut self, path: PathBuf, app: &mut AsyncApp) -> Result<(), SaveProblem> {
         self.next = path;
         loop {
+            self.check_next(app).await?;
             self.ask_about_unsaved(app).await?;
             self.ask_about_contents(app).await?;
-            let access = app.update(|access_app| FileAccess::of(access_app, self.origin));
-            if !access.is_unrestricted() {
-                let next = self.next.clone();
-                app.background_executor().spawn(async move { access.check_on_disk(&next) }).await.map_err(SaveProblem::Failed)?;
-            }
+            // Somebody may have thought about the answers for long, and an answer can have changed on whose behalf this goes on.
+            self.check_next(app).await?;
             let has_left = self.on_behalf(app, |this, leaving_app| {
                 let leaving = this.leaving(leaving_app)?;
                 if !this.unsaved(&leaving, leaving_app).is_empty() || leaving.losses(leaving_app) != this.given_up_contents {
@@ -115,6 +115,17 @@ impl SolutionReplacement {
                 return Ok(());
             }
         }
+    }
+
+    /// Looks up on the disk whether the new solution can be opened by whoever is behind this.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not.
+    async fn check_next(&self, app: &AsyncApp) -> Result<(), SaveProblem> {
+        let access = app.update(|access_app| FileAccess::of(access_app, self.origin));
+        let next = self.next.clone();
+        app.background_executor().spawn(async move { check_can_open(&next, &access) }).await.map_err(SaveProblem::Failed)
     }
 
     /// Asks whether what documents keep nowhere else may be lost, unless that was answered already (MEMPROF-100).

@@ -1,7 +1,7 @@
 //! Integration tests for [`SolutionReplacement`]: what is asked before a new solution is made, and that nothing is lost until it opens
 //! (specs/shell/new-project.md, NEWPROJ-094 and NEWPROJ-098; specs/shell/recent-solutions.md, RECENTSLN-009 and RECENTSLN-012).
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, fs, rc::Rc};
 
 use gpui::{AsyncApp, Task};
 use rustide_commands::{CommandOrigin, CommandOutcome};
@@ -145,6 +145,38 @@ fn open_when_a_document_keeps_something_nowhere_else_should_ask_about_that() {
         // Assert
         assert_eq!((asked.take(), before.as_str(), kind.as_str()), (Some(Ok(())), "", LOSE_CONTENTS), "case: {answer}");
         assert_eq!((opened.take().map(|outcome| outcome.is_ok()), replacing.open().0.as_deref()), (Some(name == "Two"), Some(name)), "case: {answer}");
+    }
+}
+
+/// Covers NEWPROJ-094 and RECENTSLN-010: a new solution that cannot be read is noticed before anything closes, also when it is damaged while a question is
+/// open. Before the question it is noticed without asking.
+#[test]
+fn open_when_the_new_solution_cannot_be_read_should_leave_everything_open() {
+    for is_damaged_during_the_question in [false, true] {
+        // Arrange
+        let replacing = Replacing::new(CommandOrigin::User).expect("the solutions can be written");
+        replacing.solutions.open_document("One/a.txt");
+        replacing.solutions.open_view("heap", |view| (view.is_file, view.loss_on_closing) = (true, Some("2 snapshots")));
+        let before = replacing.open();
+        let damage = || fs::write(replacing.solutions.path("Two"), "<Solution").expect("the file can be written");
+        if !is_damaged_during_the_question {
+            damage();
+        }
+
+        // Act
+        let (_opening, opened) = replacing.step(true);
+        let kind = replacing.question();
+        if is_damaged_during_the_question {
+            damage();
+            answer_with(&replacing.solutions.shell, "close");
+        }
+
+        // Assert
+        let case = format!("damaged during the question: {is_damaged_during_the_question}");
+        let outcome = opened.take();
+        assert_eq!(kind, if is_damaged_during_the_question { LOSE_CONTENTS } else { "" }, "case: {case}");
+        assert!(matches!(&outcome, Some(Err(SaveProblem::Failed(reason))) if reason.contains("could not be loaded")), "case: {case}: {outcome:?}");
+        assert_eq!(replacing.open(), before, "case: {case}");
     }
 }
 
