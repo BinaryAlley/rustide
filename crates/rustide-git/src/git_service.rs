@@ -1815,6 +1815,9 @@ impl GitService {
             let EndedRead { data_folders, mut state, no_branch, told } = read.await;
             let finished = service.update(task_context, |this, update_context| {
                 if let Some(ToldFiles { numbers, paths }) = told {
+                    if let Some(solution) = SolutionService::main(update_context) {
+                        solution.update(update_context, |opened, solution_context| opened.follow_files(Arc::clone(&paths), solution_context));
+                    }
                     drop_in_background(this.untold_operations.take_told(&numbers, &paths), update_context);
                 }
                 for data_folder in data_folders {

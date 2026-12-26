@@ -4,16 +4,18 @@
 use std::{collections::BTreeSet, fs, io, thread};
 
 use parking_lot::Mutex;
+use rustide_commands::CommandOutcome;
 use rustide_git::fixtures::TestRepository;
 use rustide_text::{TextSnapshot, TextVersion};
-use rustide_user_interface::{LanguageHost, StateRegistry, fixtures::expect_other_threads};
+use rustide_user_interface::{LanguageHost, StateRegistry, StatusMessage, fixtures::expect_other_threads};
 use rustide_workspace::{
     LanguageHostClient,
-    fixtures::{FakeHostProcess, FakeLanguageHost},
+    fixtures::{FakeHostProcess, FakeLanguageHost, one_project_load},
 };
 use serde_json::Value;
 
 use crate::{
+    agent_folders::run_as_agent,
     branches_support::{load_branches, shell_with_repository},
     git_shell::GitShell,
 };
@@ -362,6 +364,49 @@ fn checkout_branch_when_going_there_and_back_should_tell_of_the_files_each_time(
     // Assert
     assert!(repository.path("gone.cs").exists() && !repository.path("made.cs").exists(), "the branches were not checked out");
     assert_eq!((there, back), (expected.clone(), expected));
+}
+
+/// Returns which of the files of [`repository`] the tree shows.
+fn shown_files(shell: &GitShell, repository: &TestRepository) -> Vec<&'static str> {
+    let tree = shell.context.read(|app| shell.solution.read(app).tree());
+    let is_shown = |name: &&str| tree.as_ref().is_some_and(|shown| shown.project_of(&repository.path(name)).is_some());
+    ["a.cs", "gone.cs", "kept.cs", "made.cs"].into_iter().filter(is_shown).collect()
+}
+
+/// Covers OUTSIDE-066, MCPOPTIONS-061 and MCPOPTIONS-065: a checkout brings new files into their project and takes those that are gone out of it. After one
+/// that a person started the project is read again; after one that an agent started this waits for a person, and the status bar says so.
+#[test]
+fn checkout_branch_when_a_solution_is_open_should_bring_its_files_into_the_projects() {
+    for is_agent in [false, true] {
+        // Arrange
+        let repository = repository().expect("git works");
+        let mut told_shell = ToldShell::new(&repository);
+        let load = one_project_load(&repository.folder(), &["a.cs", "gone.cs", "kept.cs"]);
+        told_shell.shell.solution.update(&mut told_shell.shell.context, |service, context| service.open_load(load, context));
+        told_shell.shell.finish_reading();
+        load_branches(&mut told_shell.shell);
+        told_shell.shell.run("git.close-branch-picker", &[]);
+        let before = shown_files(&told_shell.shell, &repository);
+
+        // Act
+        if is_agent {
+            let outcome = run_as_agent(&told_shell.shell, None, &[], "git.checkout-branch", &[("branch", "feature")]);
+            assert!(matches!(outcome, CommandOutcome::Started { .. }), "the agent may check out: {outcome:?}");
+            told_shell.shell.finish_reading();
+        } else {
+            told_shell.run("git.checkout-branch", &[("branch", "feature")]);
+        }
+
+        // Assert
+        told_shell.host.told_changes(&told_shell.client).expect("the client's messages arrive");
+        let has_evaluated = !told_shell.host.asked_evaluations().is_empty();
+        let status = told_shell.shell.context.read(|app| StatusMessage::text(app).to_string());
+        assert!(repository.path("made.cs").exists(), "the branch was not checked out");
+        assert_eq!(before, ["a.cs", "gone.cs", "kept.cs"]);
+        assert_eq!(shown_files(&told_shell.shell, &repository), ["a.cs", "kept.cs", "made.cs"], "by an agent: {is_agent}");
+        assert_eq!(has_evaluated, !is_agent, "by an agent: {is_agent}");
+        assert_eq!(status.contains("because an AI agent changed files"), is_agent, "{status}");
+    }
 }
 
 /// Covers DIAG-016: a file that is open has its text from the editor, so only the others are named.
