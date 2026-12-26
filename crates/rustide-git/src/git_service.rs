@@ -49,7 +49,7 @@ use crate::{
     changes_selection::{SelectedPath, SelectedRows},
     commit_files_state::CommitFilesState,
     commit_messages::{CommitMessages, committed_text},
-    compare_commands::register_compare_with_unmodified,
+    compare_commands::{OpenComparison, register_compare_with_unmodified},
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, COMMIT_FILES, NEEDS_COMMIT, REFRESH, RESTORE_DELETED_BRANCH, SET_COMMIT_MESSAGE},
     git_menu::register_git_menu,
     git_settings::{COMMIT_CHANGES_AFTER_MERGE, register_git_settings},
@@ -223,6 +223,8 @@ pub struct GitService {
     bar_message: Option<BarMessage>,
     /// The content of the files in conflict when they were first seen, to tell when one was edited since the conflict arose (GITCONFLICT-022).
     conflict_baseline: BTreeMap<RepositoryPath, Option<u64>>,
+    /// The comparisons with the last commit that were opened, which follow it (COMPARE-051).
+    pub(crate) open_comparisons: Vec<OpenComparison>,
     /// The numbers of stage operations whose conflict markers the user confirmed to stage anyway (GITCONFLICT-021).
     confirmed_marker_stages: BTreeSet<u64>,
     /// The remote and branch that a push-like operation that runs will push to, for the question after a refused push (GITREMOTE-042).
@@ -803,6 +805,7 @@ impl GitService {
             identity: IdentityState::default(),
             bar_message: None,
             conflict_baseline: BTreeMap::new(),
+            open_comparisons: Vec::new(),
             confirmed_marker_stages: BTreeSet::new(),
             running_push_target: None,
             remotes: RemotesState::default(),
@@ -2031,6 +2034,7 @@ impl GitService {
         }
         if let Some(state) = state {
             self.show(state, context);
+            self.follow_last_commit(context);
         }
         self.refs_epoch = self.refs_epoch.saturating_add(1);
         self.take_over_operations(false, context);

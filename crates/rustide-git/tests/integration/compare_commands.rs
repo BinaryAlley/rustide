@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome, MenuItem};
 use rustide_editor_view::{ComparisonDocument, EDITOR_GIT_ROWS};
-use rustide_git::OPEN_FILE_AS_DEFAULT_ACTION;
+use rustide_git::{OPEN_FILE_AS_DEFAULT_ACTION, RepositoryReading, fixtures::RepositorySnapshotOverrides};
+use rustide_testkit::Override;
 use rustide_text::ComparedSide;
 use rustide_user_interface::{CommandDispatcher, SettingsRegistry, menu_group_rows};
 use serde_json::json;
 
 use crate::{
-    changes_window::{ChangesWindow, row_selector, sample_files},
+    changes_window::{ChangesWindow, row_selector, sample_files, snapshot_of},
     git_shell::work_path,
 };
 
@@ -143,4 +144,77 @@ fn compare_with_unmodified_when_an_agent_asks_should_refuse() {
     assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("not available to agents yet")), "{outcome:?}");
     assert_eq!(changes.git.shell.reader.committed_file_reads().len(), reads);
     assert_eq!(shown_comparison(&changes), None);
+}
+
+/// Returns the names of both texts of the comparison in the active tab, if there is one.
+fn shown_names(changes: &ChangesWindow) -> Option<[String; 2]> {
+    changes.git.shell.context.read(|app| {
+        let entry = changes.git.shell.documents.read(app).active()?.clone();
+        let comparison = entry.view().clone().downcast::<ComparisonDocument>().ok()?;
+        Some([ComparedSide::Left, ComparedSide::Right].map(|side| comparison.read(app).name(side).to_string()))
+    })
+}
+
+/// Covers COMPARE-064 and GITLINK-011: a deleted file shows its text of the last commit beside nothing.
+#[test]
+fn compare_with_unmodified_when_the_file_is_deleted_should_show_what_was_there() {
+    // Arrange
+    let mut changes = window_with_committed(None).expect("the window opens");
+    let commit = changes.git.shell.repository()["commit"].as_str().map(str::to_owned).expect("there is a commit");
+    changes.git.shell.reader.answer_committed_file(&commit, "src/Basket.cs", Some("class Basket { }\n"));
+
+    // Act
+    changes.run(COMPARE, &[("path", &work_path("src/Basket.cs").to_string_lossy())]);
+    changes.git.window.run_until_parked();
+
+    // Assert
+    assert_eq!(shown_comparison(&changes), Some(("Diff - Basket.cs".to_owned(), "class Basket { }\n".to_owned())), "{}", changes.bar_text());
+    assert_eq!(shown_names(&changes).map(|[_, right]| right), Some("Basket.cs (Does not exist)".to_owned()));
+}
+
+/// Covers COMPARE-064 and GITLINK-011: a new file is shown beside nothing, and Git is not asked for a version that is not there.
+#[test]
+fn compare_with_unmodified_when_the_file_is_new_should_show_nothing_at_the_left() {
+    // Arrange
+    let mut changes = window_with_committed(None).expect("the window opens");
+    let reads = changes.git.shell.reader.committed_file_reads().len();
+
+    // Act
+    changes.run(COMPARE, &[("path", &work_path("samples/images/logo.png").to_string_lossy())]);
+    changes.git.window.run_until_parked();
+
+    // Assert
+    assert_eq!(shown_comparison(&changes), Some(("Diff - logo.png".to_owned(), String::new())), "{}", changes.bar_text());
+    assert_eq!(shown_names(&changes).map(|[left, _]| left), Some("logo.png (Does not exist)".to_owned()));
+    assert_eq!(changes.git.shell.reader.committed_file_reads().len(), reads);
+}
+
+/// Covers COMPARE-051: after another commit the open comparison shows the version of that one, in the same tab, and a read without one reads nothing.
+#[test]
+fn comparison_when_there_is_another_commit_should_show_its_version() {
+    // Arrange
+    const LATER: &str = "e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4";
+    let mut changes = window_with_committed(Some("class Cart { }\n")).expect("the window opens");
+    changes.git.shell.reader.answer_committed_file(LATER, "src/Cart.cs", Some("class Cart { int count; }\n"));
+    changes.run(COMPARE, &[("path", &work_path("src/Cart.cs").to_string_lossy())]);
+    changes.git.window.run_until_parked();
+    let later = || {
+        let overrides =
+            RepositorySnapshotOverrides { commit: Override::Fixed(Some(LATER.to_owned())), files: Override::Fixed(sample_files()), ..Default::default() };
+        RepositoryReading::Ready(Box::new(snapshot_of(overrides)))
+    };
+
+    // Act
+    changes.git.shell.refresh();
+    changes.git.shell.answer_next(later()).expect("the read is wanted");
+    changes.git.window.run_until_parked();
+
+    // Assert
+    let reads = changes.git.shell.reader.committed_file_reads().len();
+    assert_eq!(shown_comparison(&changes), Some(("Diff - Cart.cs".to_owned(), "class Cart { int count; }\n".to_owned())));
+    assert!(shown_names(&changes).is_some_and(|[left, _]| left.contains(&LATER[..7])), "{:?}", shown_names(&changes));
+    changes.git.shell.refresh();
+    changes.git.shell.answer_next(later()).expect("the read is wanted");
+    assert_eq!(changes.git.shell.reader.committed_file_reads().len(), reads, "the same commit is not read again");
+    assert_eq!(changes.git.shell.context.read(|app| changes.git.shell.documents.read(app).documents().len()), 1);
 }

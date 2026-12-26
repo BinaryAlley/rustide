@@ -3,9 +3,9 @@
 
 use std::{path::PathBuf, rc::Rc};
 
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandOrigin, CommandParameter, ParameterKind};
-use rustide_editor_view::ComparisonWithFile;
+use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
 use rustide_text::{EncodingDetection, TextEncoding};
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, SettingsRegistry, SystemEncoding, active_document};
 use rustide_workspace::TextFile;
@@ -28,8 +28,38 @@ const PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
+/// The version of a text that does not exist, as the comparison names it (COMPARE-064).
+const MISSING_VERSION: &str = "Does not exist";
+
+/// What the tab of a comparison with the last commit is kept as, whichever commit that is (COMPARE-051).
+const LAST_COMMIT: &str = "the last commit";
+
+/// A comparison with the last commit that was opened.
+#[derive(Debug)]
+pub(crate) struct OpenComparison {
+    /// The view, which ends when its tab is closed.
+    view: WeakEntity<ComparisonDocument>,
+    /// The file.
+    file: PathBuf,
+    /// The commit whose version it shows, or is about to show.
+    commit: String,
+}
+
+/// Which of the two versions of a file exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExistingVersions {
+    /// Both.
+    Both,
+    /// The file is new.
+    Present,
+    /// The file was deleted.
+    Committed,
+}
+
 /// What is compared, worked out on the UI thread and read in the background.
 struct WantedComparison {
+    /// Which versions there are.
+    existing: ExistingVersions,
     /// The repository's top folder.
     top_folder: PathBuf,
     /// The last commit.
@@ -77,25 +107,91 @@ impl GitService {
     /// Returns why nothing is compared: there is no usable repository or no commit, or the path names no file that can be compared.
     fn compare_with_unmodified(&mut self, path: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let wanted = self.wanted_comparison(path, context).inspect_err(|message| self.show_information(message.clone(), context))?;
-        let (reader, guard) = (self.repository_reader(), self.reading_guard());
-        let reading = context.background_spawn(async move {
-            if guard.has_to_look() && matches!(guard.look_up(&wanted.top_folder), LookedUp::Waits) {
-                return (wanted, Err("Git reads nothing until you go on in this repository."));
-            }
-            let text = reader.read_committed_file_as(&wanted.top_folder, &wanted.commit, &wanted.committed_place, wanted.detection);
-            (wanted, text.ok_or("The last commit has no text of this file that can be compared."))
-        });
+        let reading = self.read_committed(wanted, context);
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                 let (compared, text) = reading.await;
-                let shown = text.map_err(str::to_owned).and_then(|earlier_text| task_context.update(|app| compared.into_comparison(earlier_text).open(app)));
-                let Err(message) = shown else { return };
-                if let Err(error) = service.update(task_context, |git, update_context| git.show_information(message, update_context)) {
+                let (file, commit) = (compared.file.clone(), compared.commit.clone());
+                let shown = text.map_err(str::to_owned).and_then(|earlier_text| task_context.update(|app| compared.open(earlier_text, app)));
+                let followed = service.update(task_context, |git, update_context| match shown {
+                    Ok(view) => git.follow_comparison(OpenComparison { view, file, commit }, update_context),
+                    Err(message) => git.show_information(message, update_context),
+                });
+                if let Err(error) = followed {
                     tracing::debug!(%error, "Git ended before a comparison opened");
                 }
             })
             .detach();
         Ok(())
+    }
+
+    /// Reads the version of the last commit that `wanted` names in the background: an empty text for a file that is new, or why there is none.
+    fn read_committed(&self, wanted: WantedComparison, context: &Context<'_, Self>) -> Task<(WantedComparison, Result<String, &'static str>)> {
+        let (reader, guard) = (self.repository_reader(), self.reading_guard());
+        context.background_spawn(async move {
+            if wanted.existing == ExistingVersions::Present {
+                return (wanted, Ok(String::new()));
+            }
+            if guard.has_to_look() && matches!(guard.look_up(&wanted.top_folder), LookedUp::Waits) {
+                return (wanted, Err("Git reads nothing until you go on in this repository."));
+            }
+            let text = reader.read_committed_file_as(&wanted.top_folder, &wanted.commit, &wanted.committed_place, wanted.detection);
+            (wanted, text.ok_or("The last commit has no text of this file that can be compared."))
+        })
+    }
+
+    /// Lets `opened` follow the last commit from now on, also when that is another one already.
+    fn follow_comparison(&mut self, opened: OpenComparison, context: &mut Context<'_, Self>) {
+        self.open_comparisons.retain(|known| known.view != opened.view && known.view.upgrade().is_some());
+        self.open_comparisons.push(opened);
+        self.follow_last_commit(context);
+    }
+
+    /// Reads the version of the last commit again for every open comparison that shows that of another one (COMPARE-051). One whose version cannot be read
+    /// keeps the version it has, whose name says from which commit it is.
+    pub(crate) fn follow_last_commit(&mut self, context: &mut Context<'_, Self>) {
+        let Some(commit) = self.state().snapshot().and_then(|snapshot| snapshot.commit.clone()) else { return };
+        self.open_comparisons.retain(|known| known.view.upgrade().is_some());
+        let mut outdated = Vec::new();
+        for known in self.open_comparisons.iter_mut().filter(|known| known.commit != commit) {
+            known.commit.clone_from(&commit);
+            outdated.push((known.view.clone(), known.file.clone()));
+        }
+        for (view, file) in outdated {
+            let Ok(wanted) = self.wanted_comparison(file.to_str(), context) else { continue };
+            let reading = self.read_committed(wanted, context);
+            context
+                .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                    let (compared, text) = reading.await;
+                    let taken = service.update(task_context, |git, update_context| git.take_version(&view, compared, text, update_context));
+                    if let Err(error) = taken {
+                        tracing::debug!(%error, "Git ended before a comparison was brought up to date");
+                    }
+                })
+                .detach();
+        }
+    }
+
+    /// Shows `text`, the version of `compared`, in `view`, unless there is yet another commit since.
+    fn take_version(
+        &mut self,
+        view: &WeakEntity<ComparisonDocument>,
+        compared: WantedComparison,
+        text: Result<String, &'static str>,
+        context: &mut Context<'_, Self>,
+    ) {
+        if !self.open_comparisons.iter().any(|known| known.view == *view && known.commit == compared.commit) {
+            return;
+        }
+        match text {
+            Ok(earlier_text) => {
+                let comparison = compared.into_comparison(earlier_text);
+                if let Err(error) = view.update(context, |shown, view_context| shown.take_earlier_version(comparison, view_context)) {
+                    tracing::debug!(%error, "the comparison was closed before it was brought up to date");
+                }
+            }
+            Err(message) => self.show_information(message, context),
+        }
     }
 
     /// Returns what [`Self::compare_with_unmodified`] compares.
@@ -115,13 +211,18 @@ impl GitService {
         let name = place.to_shown_text();
         let commit = snapshot.commit.clone().ok_or_else(|| "The repository has no commit to compare with yet.".to_owned())?;
         let changed = snapshot.files.iter().filter(|file| file.path == place);
-        if changed.clone().any(|file| file.kind == ChangeKind::Deleted) {
-            return Err(format!("{name} is deleted, so there is nothing to compare its unmodified version with yet."));
-        }
+        let is_any = |kind: ChangeKind| changed.clone().any(|file| file.kind == kind);
+        // A file that was deleted and is there again has both versions.
+        let existing = match (is_any(ChangeKind::Added), is_any(ChangeKind::Deleted)) {
+            (true, false) => ExistingVersions::Present,
+            (false, true) => ExistingVersions::Committed,
+            (true, true) | (false, false) => ExistingVersions::Both,
+        };
         let committed_place = changed.clone().find_map(|file| file.old_path.clone()).unwrap_or_else(|| place.clone());
         let on_this_computer =
             |of: &RepositoryPath| absolute_os_path(&snapshot.top_folder, of).ok_or_else(|| format!("{name} cannot be opened on this computer."));
         Ok(WantedComparison {
+            existing,
             top_folder: snapshot.top_folder.clone(),
             commit,
             file: on_this_computer(&place)?,
@@ -133,14 +234,30 @@ impl GitService {
 }
 
 impl WantedComparison {
+    /// Shows the comparison with `earlier_text` in its tab.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the editor opened none.
+    fn open(self, earlier_text: String, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
+        let is_deleted = self.existing == ExistingVersions::Committed;
+        let comparison = self.into_comparison(earlier_text);
+        if is_deleted { comparison.open_deleted(LAST_COMMIT, app) } else { comparison.open_kept_as(LAST_COMMIT, app) }
+    }
+
     /// Returns the comparison for the editor, with `earlier_text` as the text of the last commit.
     fn into_comparison(self, earlier_text: String) -> ComparisonWithFile {
+        let (earlier, present) = match self.existing {
+            ExistingVersions::Both => (short_id(&self.commit).into(), "Working tree".into()),
+            ExistingVersions::Present => (MISSING_VERSION.into(), "Working tree".into()),
+            ExistingVersions::Committed => (short_id(&self.commit).into(), MISSING_VERSION.into()),
+        };
         ComparisonWithFile {
             file: self.file,
             earlier_path: self.committed_path,
-            earlier_version: short_id(&self.commit).into(),
+            earlier_version: earlier,
             earlier_text: TextFile { text: earlier_text, encoding: TextEncoding::Utf8, line_ending: None },
-            version: "Working tree".into(),
+            version: present,
         }
     }
 }
