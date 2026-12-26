@@ -118,3 +118,53 @@ fn serve_mcp_when_an_agent_creates_a_solution_with_the_real_host_should_stay_in_
     assert_eq!(solution["name"], json!("River"), "{solution}");
     assert!(files.path("Shop/New/River/Core/Class1.cs").exists());
 }
+
+/// Returns the row of the project `name` that `tree`, a state of the Solution Explorer, has, or null.
+fn project_row(tree: &Value, name: &str) -> Value {
+    let rows = tree.get("rows").and_then(Value::as_array);
+    let is_wanted = |row: &&Value| row.get("text").and_then(Value::as_str).is_some_and(|text| text == name);
+    rows.and_then(|all| all.iter().find(is_wanted).cloned()).unwrap_or_default()
+}
+
+/// Covers NEWPROJ-043: the first project of a new solution is its startup project, selected and expanded in the tree with its code file open. Another project
+/// that is created then is selected in its place, and the startup project stays.
+#[test]
+fn serve_mcp_when_two_projects_are_created_with_the_real_host_should_start_the_first() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.add_project("App", &[]);
+    let shared = SharedWorkbench::with_host(&files, Vec::new(), real_host().expect("the host was built")).expect("the workbench can be created");
+    let is_allowed = allow_opening_solutions(&shared);
+    let wanted = |name: &str, others: Value| {
+        let mut all = json!({ "kind": "console", "name": name });
+        if let (Some(fields), Value::Object(more)) = (all.as_object_mut(), others) {
+            fields.extend(more);
+        }
+        all
+    };
+    // The projects are read once they can be started.
+    let read = |count: usize, selected: &str| {
+        let startup = read_until(&shared, "state_debug_startup-items", |state| state["itemCount"] == json!(count));
+        let tree = read_until(&shared, "state_solution-explorer_tree", |state| project_row(state, selected)["isSelected"] == json!(true));
+        (startup, project_row(&tree, selected))
+    };
+
+    // Act
+    let first = shared.agent_call(NEW, wanted("Walnut", json!({ "solutionName": "River", "location": files.path("Shop/New") })));
+    let after_the_first = read_until(&shared, CREATIONS, |state| state["creations"][0]["result"] != json!("running"));
+    let (startup, first_row) = read(1, "Walnut");
+    let second = shared.agent_call(ADD_NEW, wanted("Acorn", json!({})));
+    let after_the_second = read_until(&shared, CREATIONS, |state| state["creations"][1]["result"] == json!("succeeded"));
+    let (startup_then, second_row) = read(2, "Acorn");
+    let (documents, _) = shared.agent_call("state_shell_documents", json!({}));
+
+    // Assert
+    assert!(is_allowed && !first.1 && !second.1, "{first:?} {after_the_first} {second:?} {after_the_second}");
+    let is_walnut = |state: &Value| state["startupProject"].as_str().is_some_and(|path| path.ends_with("Walnut.csproj"));
+    assert!(is_walnut(&startup) && is_walnut(&startup_then), "{startup} {startup_then}");
+    for row in [&first_row, &second_row] {
+        assert_eq!((&row["isSelected"], &row["expansion"]), (&json!(true), &json!("expanded")), "{first_row} {second_row}");
+    }
+    let open = documents["documents"].as_array().map_or(0, Vec::len);
+    assert_eq!(open, 2, "both code files are open: {documents}");
+}

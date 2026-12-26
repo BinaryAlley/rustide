@@ -343,6 +343,7 @@ The dialog and agents use the same commands and states. Everything here is a dec
   for the open one as FILEOP-094 says. Cancel ends the creation as cancelled. (5) A second host creates the project. (6) The projects are written into the solution file. (7) The new
   solution is opened, or the open one takes the projects in (NEWPROJ-043). Until (7) the open solution and its documents stay as they are, also after "Don't Save", so
   a creation that fails costs nobody anything. What was changed after the answer is asked about again before (7); Cancel leaves the new solution on the disk and unopened, and the message says so.
+  The status bar says how the creation ended once more when the projects of the new solution were read, because opening a solution says things of its own.
   The paths in the request are absolute, without `.`, `..` or a prefix such as `\\?\`. The host checks the framework and the options; its reason becomes a sentence of ours.
 - **NEWPROJ-095** (stage 1) — **What is taken away** after a creation that did not get as far as a written solution file. Only what the first right plan names, and of that never
   - what was there before: right before the request is sent Rustide notes what is in the project's folder and the solution's folder, and which of the folders above
@@ -357,6 +358,7 @@ The dialog and agents use the same commands and states. Everything here is a dec
   It begins only when the host has ended, so that nothing is written behind it: a host that does not end by itself in two seconds after its response, after its input was
   closed or after a cancellation is ended by force. What stays is in `keptFiles`, and the message says how many files stayed. Once the solution
   file has the projects, nothing is taken away any more: the creation has succeeded, and the message says what was not done after it.
+  When the host cannot be ended, nothing is taken away either, and every planned file that is there is in `keptFiles`.
 - **NEWPROJ-096** (stage 1) — **Cancelling.** `new-project.cancel` cancels the creation that goes on, and with `listing` as `true` the own listing instead; without one it fails. A question of the creation
   closes. The host gets NEWPROJ-086 and two seconds. Then NEWPROJ-095 holds, and the result is `cancelled`, also when the host says `created` after all. A host that says `cancelled` although nobody cancelled has broken off, and the creation has failed. Once the writing of the solution
   file has begun it is too late, and the command says so. When the open solution is closed or replaced meanwhile, `file.add-new-project` is
@@ -377,6 +379,8 @@ The dialog and agents use the same commands and states. Everything here is a dec
   `leftOutSteps` and `keptFiles` are empty, `keptFileCount` is 0, and `name` is "a project outside the folders AI agents may use". The message and the status bar say "A project outside the folders AI agents
   may use is being created...", "A project outside the folders AI agents may use was created.", "The project could not be created." or "The project was not
   created.". Of a person's creation inside its folders an agent gets `kind` as `null` and no `leftOutSteps`, because the kind can be one of the user's (NEWPROJ-097).
+  The folder of the new solution and the file of the open one count here as the project's folder does. When something could not be done after a person's
+  creation had succeeded, an agent reads only that, because the reason can name any document that is open.
 - **NEWPROJ-100** (stage 1) — **What the host says and an agent reads.** The `message` of `failed` can name any place of the computer. A person reads it after a sentence of ours; an agent reads in its
   place "The .NET SDK could not do this. Only the user can read what it said, because it can name places outside the folders AI agents may use.". A
   `globalJsonPath` and the `path` of a refusal are told to an agent only when they are in its folders; the version of the SDK, and the one asked for, always are. This holds

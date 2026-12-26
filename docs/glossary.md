@@ -384,6 +384,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Kind of project**: what New Project offers (`OfferedProjectKind`), one for each language; the .NET SDK calls it a template. Each version of the SDK
   brings its own **edition** of a kind (`ProjectKindEdition`). A **creation plan** names every file and folder before the first one is made
   (`ProjectCreationPlannedNotification`).
+- **Creation** of a project: one time that a project is made with a host of its own and gets into its solution (`CreationRun`), as somebody wanted it
+  (`WantedCreation`). Its **ground** is what was on the disk right before (`CreationGround`), of which nothing is ever taken away. A **kept file** is one that
+  was not taken away after a creation that broke off (`KeptFiles`).
 
 ## Find in Files
 
