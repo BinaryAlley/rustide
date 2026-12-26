@@ -268,9 +268,11 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   not compared as pictures.
 - **COMPARE-063** (CMP-2) — **A file that vanishes** (decision). When the right file is deleted while compared, its open
   document stays as any other does (changes-outside.md). When a text cannot be read at all, its side says which and why,
-  with a link "Try Again"; the other side stays readable.
+  with a link "Try Again" (`comparison.read-again`); the other side stays readable, and the upper line says "Not compared"
+  in place of the counts.
 - **COMPARE-064** (CMP-2) — **New and deleted files** (GITLINK-011): the missing side is empty and named "(Does not
-  exist)". All lines of the other are added or removed. In Side-By-Side Mode both sides show (decision).
+  exist)". All lines of the other are added or removed. In Side-By-Side Mode both sides show (decision). At the right,
+  a file that does not exist cannot be edited.
 
 ### Two files of the user
 
@@ -380,6 +382,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `comparison.next-difference`, `comparison.previous-difference` | | F8, Shift+F8 | CMP-2 |
   | `comparison.go-to-difference` | `index`, from 0 | | CMP-2 |
   | `comparison.switch-side` | | Ctrl+\\, Ctrl+Tab | CMP-2 |
+  | `comparison.read-again`, enabled while a text cannot be read | | | CMP-2 |
   | `comparison.set-view-mode` | `mode` | the four of COMPARE-021 | CMP-3 |
   | `comparison.toggle-ignore-trim-whitespace` | | Ctrl+\\, Ctrl+Space | CMP-3 |
   | `comparison.toggle-synchronized-views` | | Ctrl+\\, Ctrl+Down Arrow | CMP-3 |
