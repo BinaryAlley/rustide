@@ -129,7 +129,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   Whitespace" (Ctrl+\\, Ctrl+Space), "Auto-Synchronize Views" (Ctrl+\\, Ctrl+Down Arrow). The chosen mode, and each of
   the last two that is on, has a frame around its icon. Click on the gear or its arrow opens the menu (decision).
 - **COMPARE-022** (CMP-2) — **When it gets narrow** (decision), labels go before parts do: first the texts of the
-  buttons, which keep their tooltips, then the counts of lines. The arrows and the gear always stay.
+  buttons, which keep their tooltips, then the counts of lines. The arrows and the gear always stay. A button whose icon
+  is not drawn yet keeps its text.
 - **COMPARE-023** (CMP-2) — The product also shows a toolbar for comparing in the main window while one is active
   (observed). Rustide has none, since it repeats the upper line (decision).
 - **COMPARE-024** (CMP-2) — **The keyboard** (decision). The upper line does not take the keyboard, so pressing a button
@@ -179,7 +180,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   mark over the whole width of the vertical scroll bar, at the place of its lines: green at the right side, red at the
   left. It has a border at half strength and a fill at about a third, and is at least 3 px high. The caret's mark is
   drawn over it. With one editor for both, both kinds are on its bar (published). For many differences marks that would
-  overlap are drawn as one (decision).
+  overlap are drawn as one (decision). A difference without lines on a side has no mark there; marks of matches and of
+  other features are drawn over those of differences (decision).
 
 ### Moving and scrolling
 
@@ -187,7 +189,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   the caret's row to the start of the next or previous difference, put the caret there and scroll it to a third of the
   view's height, or to the top when it is higher than the view. At the last one nothing moves, and the status bar says
   "There are no more differences." (decision). They are disabled when there are none. In a comparison these keys mean
-  this; elsewhere they keep their meaning.
+  this; elsewhere they keep their meaning. The previous one is the nearest that starts above the caret's row, so within a
+  difference it is that one's start. The caret stays in the side with the keyboard when the difference has lines there,
+  and goes with the keyboard to the other side when it has none (decision, as COMPARE-014). `comparison.go-to-difference`
+  goes the same way to the difference with a number.
 - **COMPARE-041** (CMP-4) — **On to the next file** (decision). In a comparison that belongs to a list of files
   (COMPARE-073), F8 at the last difference says "Press F8 again for the next file.", and the second press opens that
   one. Shift+F8 does the same backwards and arrives at the last difference. After the last file it says that there are
@@ -200,7 +205,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-044** (CMP-2) — **The two sides** are equally wide at first (published). The line between them can be
   dragged; each side keeps at least 100 px; a double click makes them equal again. Zoom is the same for both (decision).
 - **COMPARE-045** (CMP-2) — **From side to side**: Ctrl+\\, Ctrl+Tab moves the keyboard to the other side (documented),
-  to the same row, or to the nearest one with text (decision).
+  to the same row, or to the nearest one with text (decision). The nearest one is the one above, where the filler rows
+  begin, and at the start of the text the one below. The column stays as far as the line reaches; the view does not
+  scroll while that row is in it.
 
 ### Working in the texts
 
@@ -209,7 +216,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   navigation bar act on that side. Copying gives the text only, without signs and filler rows. Selecting in one side
   leaves the other's selection alone (decision).
 - **COMPARE-047** (CMP-2) — **Find** (Ctrl+F) opens the find box in the side with the keyboard and searches that text
-  (decision). Replace works only in a text that can be edited.
+  (decision). Replace works only in a text that can be edited. Each side has a box, a search text and marks of its own, so
+  a search in one goes on while the other has the keyboard.
 - **COMPARE-048** (CMP-2) — **Which side can be edited** (documented). The left text never. The right one when it is a
   file on the disk: the working file, or the file the user began from (COMPARE-066). Versions that Git keeps are
   read-only. A key that would change a read-only text does nothing, and the status bar says why (decision, as PEEK-007).
@@ -223,7 +231,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   colors do not flicker and rows do not jump twice. The edited row stays where it is on the screen.
 - **COMPARE-051** (CMP-2) — **Following Git and the disk** (GITLINK-002). When the version a side stands for is another
   one now, after a commit, a stage or a switch of branches, that side is read again. A commit named by its id never
-  changes. A file changed by another program follows OUTSIDE-011.
+  changes. A file changed by another program follows OUTSIDE-011. A comparison with the last commit is one tab, whichever
+  commit that is: after another one, the text and the name at the left are the new ones, and the place in view stays
+  (decision).
 
 ### Modes
 
@@ -402,6 +412,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | Commands | For an agent |
   |---|---|
   | opening a comparison, moving in it, options; reading the states | harmless, within its folders (COMPARE-105) |
+  | `window.move-comparison-divider` | harmless, within its folders |
   | `solution-explorer.compare-with`, which opens a file picker | user only; an agent uses `comparison.compare-files` |
   | `git.stage-difference`, `git.unstage-difference` | as `git.stage` and `git.unstage`, with GITBASE-101 and GITBASE-102 |
   | `git.undo-difference` | Discard Unsaved Work, although Undo brings it back: the history ends with the document |
@@ -409,7 +420,15 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   in the folders of its connection (MCPOPTIONS-059), and not in Git's own folder (GITBASE-098). A version from Git may be
   read when the path it had then lies there, also after a rename. When the user has opened a comparison with a side
   outside, the state gives the agent neither text, name nor path of that side, nor the differences, and says only that
-  the comparison is not open to it (MCPOPTIONS-062).
+  the comparison is not open to it (MCPOPTIONS-062). In detail (decisions):
+  - Such a comparison is `{ "withheld": true }` in `comparison.active` and nothing else, not even `differenceCount`.
+  - All other states follow the rules of an open document (MCPOPTIONS-059) for the text at the right. The tab of the
+    comparison tells nothing beyond that and, when the earlier path is closed to the agent, neither that path nor the
+    commit.
+  - When only the earlier path is closed to it, an agent may still edit the text at the right: it is the document.
+  - Words that a person took from a closed earlier version to search for are withheld as MCPOPTIONS-054 says for closed
+    folders.
+  - `git.compare-with-unmodified` without a path takes the active document, with the same limits.
 - **COMPARE-106** (CMP-4) — **Names of commits and branches** as arguments are looked up in the repository first, and what
   is not found, or begins with "-", is refused, so that no argument is taken for an option of Git. Reading a version
   starts no program that the repository names, except as GITBASE-097 allows (decision).
