@@ -1,16 +1,16 @@
 //! The [`BuildService`] type, and [`register_build`], which adds the feature to an application.
 
-use std::{collections::VecDeque, num::NonZeroU32, rc::Rc, sync::Arc, time::Duration};
+use std::{collections::VecDeque, num::NonZeroU32, path::Path, rc::Rc, sync::Arc, time::Duration};
 
-use async_channel::{Receiver, Sender};
-use gpui::{App, AppContext as _, BackgroundExecutor, Context, Entity, Subscription, Task};
+use async_channel::Sender;
+use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use parking_lot::Mutex;
 use rustide_commands::{Command, CommandError};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId, RestoreChoice};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, ErrorListService, Evaluations, ExitWork, GroupPlace,
-    OutputService, RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart,
-    StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work,
+    AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, Evaluations, ExitWork, GroupPlace, OutputService,
+    RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart, StateRegistry,
+    StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work,
     register_status_bar_group, save_changed_documents,
 };
 use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputText};
@@ -22,7 +22,7 @@ use crate::{
     build_ending::BuildEnding,
     build_menu::{RUNS_PROGRAMS, register_build_menu},
     build_record::BuildRecord,
-    build_reporter::BuildReporter,
+    build_reporter::{BuildReporter, BuildWriters, publish_entries},
     build_run::{BuildRun, EndOnDrop},
     build_state::BuildState,
     build_status_bar::{status_command, status_items, status_text},
@@ -38,6 +38,9 @@ use crate::{
     front_on_pause::register_front_on_pause,
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
     next_statement_service::register_next_statement,
+    restore_lines::RESTORING,
+    restore_options::{choice_of_build, register_restore_options},
+    restore_service::{PACKAGES, RestoreService, register_restore},
     session_arrangement::follow_sessions,
     start_service::{ProgramRunners, register_starts},
 };
@@ -56,10 +59,7 @@ const MAXIMUM_PENDING_BATCH_COUNT: NonZeroU32 = NonZeroU32::MIN.saturating_add(1
 const TASKBAR_ID: &str = "build";
 
 /// How long changes of the running build are collected before they are shown: about a frame (BUILDBASE-030).
-const TAKE_OVER_INTERVAL: Duration = Duration::from_millis(16);
-
-/// How long new entries are collected before the Error List shows them (ERRORLIST-032).
-const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
+pub(crate) const TAKE_OVER_INTERVAL: Duration = Duration::from_millis(16);
 
 /// How often the running time in the status bar changes (BUILD-053).
 const STATUS_INTERVAL: Duration = Duration::from_secs(1);
@@ -69,7 +69,7 @@ const RECENT_BUILD_COUNT: usize = 20;
 
 /// How long Rustide waits for builds when it exits: longer than a cancelled build gets to end by itself, because ending it by force takes a moment
 /// (EXITING-011).
-const EXIT_PATIENCE: Duration = Duration::from_secs(8);
+pub(crate) const EXIT_PATIENCE: Duration = Duration::from_secs(8);
 
 /// The builds of the open solution, of which one runs at a time (BUILD-030).
 ///
@@ -83,6 +83,8 @@ pub(crate) struct BuildService {
     documents: Entity<DocumentWell>,
     /// The tool windows, of which a build brings two forward.
     docking: Entity<DockingService>,
+    /// What restores the packages, for which a build waits (RESTORE-020).
+    restore: Entity<RestoreService>,
     /// How builds are run.
     options: BuildOptions,
     /// The output.
@@ -116,6 +118,12 @@ struct ActiveBuild {
     record: Arc<BuildRecord>,
     /// How it treats the windows.
     windows: BuildWindows,
+    /// What its process will be asked, while the build waits for a restore of the packages.
+    waiting: Option<(BuildSolutionRequest, EvaluationClearance)>,
+    /// Whether a restore ran when its files were saved, so that it had to wait.
+    has_waited: bool,
+    /// Whether its process was asked to restore the packages too.
+    has_restored: bool,
     /// Its process, from the moment when the changed files are saved until the build has ended.
     run: Option<EndOnDrop>,
     /// Ends it by force when it was cancelled and has not ended in time.
@@ -131,7 +139,18 @@ struct ActiveBuild {
 impl ActiveBuild {
     /// Creates the build of `record`, which has no process yet, treats the windows as `windows` says and whose running time is shown by `clock`.
     const fn new(record: Arc<BuildRecord>, windows: BuildWindows, clock: Task<()>) -> Self {
-        Self { record, windows, run: None, limit: None, clock: Some(clock), shown_text: None, is_end_shown: false }
+        Self {
+            record,
+            windows,
+            waiting: None,
+            has_waited: false,
+            has_restored: false,
+            run: None,
+            limit: None,
+            clock: Some(clock),
+            shown_text: None,
+            is_end_shown: false,
+        }
     }
 
     /// Returns whether the build runs and may be shown: its solution is still open.
@@ -141,23 +160,25 @@ impl ActiveBuild {
 }
 
 impl BuildService {
-    /// Creates the service for the builds of `solution`, which save `documents` first, show windows of `docking`, run as `options` say and write to `writers`.
+    /// Creates the service for the builds of `solution`, which save `documents` first, wait for `restore`, show windows of `docking`, run as `options` say and
+    /// write to `writers`.
     fn new(
-        solution: &Entity<SolutionService>,
-        documents: &Entity<DocumentWell>,
+        (solution, documents): (&Entity<SolutionService>, &Entity<DocumentWell>),
         docking: &Entity<DockingService>,
+        restore: Entity<RestoreService>,
         options: BuildOptions,
-        writers: Writers,
+        writers: BuildWriters,
         context: &mut Context<'_, Self>,
     ) -> Self {
         let (changes, signals) = async_channel::bounded(1);
-        let Writers { output, reporter, unpublished } = writers;
+        let BuildWriters { output, reporter, unpublished } = writers;
         let reporter = Arc::new(Mutex::new(reporter));
         let builds = SolutionBuilds::global(context);
         let subscriptions = vec![
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
             // A feature that holds builds off, or lets them go on, changes whether a build can start.
             context.observe(&builds, |_, _, observer_context| observer_context.notify()),
+            context.observe(&restore, |this, _, observer_context| this.go_on_after_restore(observer_context)),
             WindowActivation::observe(context, Self::take_failure_off_taskbar),
             // No build runs on after Rustide (BUILD-043), whatever `finish_builds` has reached by now. gpui waits only a moment here, so the processes are
             // ended by force.
@@ -171,6 +192,7 @@ impl BuildService {
             solution: solution.clone(),
             documents: documents.clone(),
             docking: docking.clone(),
+            restore,
             options,
             output,
             reporter,
@@ -288,7 +310,8 @@ impl BuildService {
 
     /// Returns what the status bar shows beside its text: something only while a build runs.
     fn status_items(&self) -> Vec<StatusBarItem> {
-        self.shown_running().map_or_default(|build| status_items(&build.record.shown_build()))
+        // While a build waits for a restore, the bar and the cross are those of the restore.
+        self.shown_running().filter(|build| build.waiting.is_none()).map_or_default(|build| status_items(&build.record.shown_build()))
     }
 
     /// Returns whether a build of the open solution runs, which disables the configuration boxes and start controls (BUILD-031).
@@ -335,24 +358,13 @@ impl BuildService {
         };
         let clearance = Evaluations::clear(context, EvaluationWork::Build)?;
         self.last_number = self.last_number.saturating_add(1);
-        let (configuration, platform) = ConfigurationService::main(context)
-            .and_then(|service| {
-                service.read(context).model.as_ref().map(|model| (Some(model.active_configuration.clone()), Some(model.active_platform.clone())))
-            })
-            .unwrap_or((None, None));
-        let request = BuildSolutionRequest {
-            request_id: REQUEST_ID,
-            solution_path: solution_path.to_string_lossy().into_owned(),
-            configuration,
-            platform,
-            maximum_parallel_project_count: SettingsRegistry::get(context, &MAXIMUM_PARALLEL_PROJECTS).get(),
-            maximum_pending_batch_count: MAXIMUM_PENDING_BATCH_COUNT,
-            restore: RestoreChoice::Run,
-        };
+        // What the settings say now holds for this build, also when they change while it saves the files or waits (RESTORE-031).
+        let request = build_request(&solution_path, choice_of_build(context), context);
         let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()).waiting());
         self.retire_current(context);
         let clock = Self::show_running_time(Arc::clone(&record), context);
         self.current = Some(ActiveBuild::new(Arc::clone(&record), BuildWindows::of_started_build(context), clock));
+        self.restore.update(context, RestoreService::build_started);
         SolutionBuilds::report(context, SolutionBuildEvent::Started { number: self.last_number });
         self.show_status(true, context);
         let saving = save(self, context);
@@ -388,14 +400,35 @@ impl BuildService {
             return;
         }
         record.begin();
+        // What was saved for the build is part of what a person builds. What an agent writes while it waits is not.
+        clearance.accept_changes();
+        build.waiting = Some((request, clearance));
+        build.has_waited = self.restore.read(context).is_running();
+        // Saving may have left a message of its own.
+        self.show_status(true, context);
+        context.notify();
+        self.go_on_after_restore(context);
+    }
+
+    /// Asks the process of a build whose files are saved to build, once no restore of the packages runs any more. After one that succeeded there is nothing
+    /// left to restore (RESTORE-020).
+    fn go_on_after_restore(&mut self, context: &mut Context<'_, Self>) {
+        let restore = self.restore.read(context);
+        let (is_restoring, has_succeeded) = (restore.is_running(), restore.has_succeeded());
+        let Some(build) = self.current.as_mut().filter(|_| !is_restoring) else { return };
+        let Some((mut request, clearance)) = build.waiting.take().filter(|_| build.record.state() == BuildState::Running) else { return };
+        if build.has_waited && has_succeeded {
+            request.restore = RestoreChoice::LeaveOut;
+        }
+        build.has_restored = request.restore == RestoreChoice::Run;
+        if build.has_restored {
+            self.restore.update(context, |service, service_context| service.forget_errors(service_context));
+        }
         drop_in_background(self.output.clear(), context);
         OutputService::choose(context, SOURCE_NAME);
         build.windows.show_output_window(&self.docking, context);
-        // What was saved for the build is part of what a person builds.
-        clearance.accept_changes();
-        let run = BuildRun::start(Arc::clone(record), Arc::clone(&self.reporter), request, clearance, Arc::clone(&self.options.connect));
+        let run = BuildRun::start(Arc::clone(&build.record), Arc::clone(&self.reporter), request, clearance, Arc::clone(&self.options.connect));
         build.run = Some(EndOnDrop::new(run));
-        // Saving may have left a message of its own.
         self.show_status(true, context);
         context.notify();
     }
@@ -414,7 +447,8 @@ impl BuildService {
                 run.end_by_force();
             }));
         } else {
-            // The files are still being saved, and nothing else has happened yet.
+            // The files are still being saved, or it waits for the packages, and nothing else has happened yet.
+            build.waiting = None;
             build.record.finish(&build.record.outcome(&BuildEnding::Cancelled));
         }
         self.show_status(true, context);
@@ -468,7 +502,8 @@ impl BuildService {
         let shown = build.record.shown_build();
         let is_seen = WindowActivation::is_any_active(context) || context.windows().is_empty();
         TaskbarButton::show(context, TASKBAR_ID, taskbar_progress(&shown, is_seen));
-        if let Some(text) = status_text(&shown) {
+        let is_waiting = build.waiting.is_some() && shown.state == BuildState::Running;
+        if let Some(text) = if is_waiting { Some(RESTORING.to_owned()) } else { status_text(&shown) } {
             let is_replaced = is_due && StatusMessage::text(context).as_ref() != text;
             if is_replaced || build.shown_text.as_ref() != Some(&text) {
                 StatusMessage::set_with_command(context, text.clone(), status_command(shown.state));
@@ -487,6 +522,8 @@ impl BuildService {
                 build.windows.show_error_list(&self.docking, context);
             }
             // This is the one place that sees each build of an open solution end, and sees it once.
+            let has_restored = build.has_restored;
+            self.restore.update(context, |service, service_context| service.build_ended(has_restored, service_context));
             SolutionBuilds::report(context, ended);
         }
     }
@@ -577,19 +614,12 @@ impl BuildService {
     }
 }
 
-/// What builds write to.
-struct Writers {
-    /// The output.
-    output: OutputText,
-    /// What writes to the output and to the Error List.
-    reporter: BuildReporter,
-    /// Receives a signal when there are entries to publish.
-    unpublished: Receiver<()>,
-}
-
 /// Adds building to `app`: the commands that build the solution open in `solution` and cancel that, the rows of the Build menu, the states that say how it
 /// goes, what the status bar shows of it, the output and the source of entries named "Build", and the settings. The changed ones of `documents` are saved
 /// before each build. Builds run as `options` say, each in a process of its own, of which none is left when the build or Rustide ends.
+///
+/// It also restores the packages of the solution, by itself when some are missing after it was opened, and with the command `packages.restore`; this brings an
+/// output and a source of entries named "Packages", the state `packages.restore`, two settings and their page in the options window.
 ///
 /// It also adds the debug toolbar: the configuration and platform of the solution, its startup item, and Start Without Debugging, which builds the
 /// solution and then starts the startup project as `options` say, as a process that runs on by itself. While a program is paused under the debugger, the
@@ -616,12 +646,12 @@ pub fn register_build(
     for setting in [&SHOW_OUTPUT_WINDOW_ON_START, &SHOW_ERROR_LIST_ON_FAILURE] {
         SettingsRegistry::register(app, setting).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     }
-    let output = OutputService::register(app, SOURCE_NAME).map_err(|name| RegistrationError::DuplicateOutput { name })?;
-    let source = ErrorListService::source(app, SOURCE_NAME).map_err(|name| RegistrationError::DuplicateErrorListSource { name })?;
-    let (reporter, unpublished) = BuildReporter::new(output.clone(), source);
-    let writers = Writers { output, reporter, unpublished };
+    register_restore_options(app)?;
+    let writers = BuildWriters::register(app, SOURCE_NAME)?;
+    let writers_of_restores = BuildWriters::register(app, PACKAGES)?;
     let folder = options.configuration_folder.clone();
-    let service = app.new(|context| BuildService::new(solution, documents, docking, options, writers, context));
+    let restore = register_restore(app, solution, documents, options.clone(), writers_of_restores)?;
+    let service = app.new(|context| BuildService::new((solution, documents), docking, restore, options, writers, context));
     BuildService::register_commands(&service, app)?;
     register_build_menu(app, &BuildService::build_enablement(&service))?;
     BuildService::register_status_bar(&service, app)?;
@@ -650,11 +680,19 @@ fn check_may_run_programs(app: &mut App) -> Result<(), String> {
     AgentPermissions::check_going_on(app, &[&RUN_PROGRAMS])
 }
 
-/// Publishes the entries that `reporter` got whenever `unpublished` says that there are some, but not too often.
-async fn publish_entries(reporter: Arc<Mutex<BuildReporter>>, unpublished: Receiver<()>, executor: BackgroundExecutor) {
-    while unpublished.recv().await.is_ok() {
-        reporter.lock().publish();
-        executor.timer(PUBLISH_INTERVAL).await;
+/// Returns the request to build the solution at `solution_path` in its active configuration and platform, or to restore its packages, as `restore` says.
+pub(crate) fn build_request(solution_path: &Path, restore: RestoreChoice, app: &App) -> BuildSolutionRequest {
+    let pair = ConfigurationService::main(app)
+        .and_then(|service| service.read(app).model.as_ref().map(|model| (model.active_configuration.clone(), model.active_platform.clone())));
+    let (configuration, platform) = pair.unzip();
+    BuildSolutionRequest {
+        request_id: REQUEST_ID,
+        solution_path: solution_path.to_string_lossy().into_owned(),
+        configuration,
+        platform,
+        maximum_parallel_project_count: SettingsRegistry::get(app, &MAXIMUM_PARALLEL_PROJECTS).get(),
+        maximum_pending_batch_count: MAXIMUM_PENDING_BATCH_COUNT,
+        restore,
     }
 }
 

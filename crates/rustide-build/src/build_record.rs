@@ -20,16 +20,20 @@ use crate::{
     build_ending::BuildEnding,
     build_state::BuildState,
     ended_build::{EndedBuild, ProjectCounts},
+    failed_project::FailedProject,
     project_record::{ProjectRecord, ProjectResult, project_name},
     shown_build::ShownBuild,
+    work_kind::WorkKind,
 };
 
-/// What is known of one build (BUILD-070, BUILD-071).
+/// What is known of one build, or of one restore of the packages, which the same kind of process does (BUILD-070, BUILD-071, RESTORE-040).
 ///
 /// The thread that listens to the build writes it, and the user interface thread reads it whenever it likes. The lock is only held for a few steps: those that
 /// go over all projects happen once, when the build ends.
 #[derive(Debug)]
 pub(crate) struct BuildRecord {
+    /// Whether it is a build or a restore.
+    kind: WorkKind,
     /// The number of the build.
     number: u64,
     /// The solution that is built.
@@ -68,6 +72,8 @@ struct RecordContent {
     /// The files of the projects that the build built again, once it has ended: those that it built with success (TESTEXP-025 of
     /// specs/test/test-explorer.md).
     rebuilt_project_paths: Arc<[PathBuf]>,
+    /// The projects whose packages could not be restored, in the order in which that was said. Only a restore notes them.
+    failed_projects: Vec<FailedProject>,
 }
 
 impl BuildRecord {
@@ -84,8 +90,17 @@ impl BuildRecord {
             last_started: None,
             projects: Vec::new(),
             rebuilt_project_paths: Arc::default(),
+            failed_projects: Vec::new(),
         };
-        Self { number, solution_path, begun: Instant::now(), changes, is_abandoned: AtomicBool::new(false), content: Mutex::new(content) }
+        Self {
+            kind: WorkKind::Build,
+            number,
+            solution_path,
+            begun: Instant::now(),
+            changes,
+            is_abandoned: AtomicBool::new(false),
+            content: Mutex::new(content),
+        }
     }
 
     /// Makes the build wait for the changed files to be saved, until [`Self::begin`] is called.
@@ -93,6 +108,37 @@ impl BuildRecord {
     pub(crate) fn waiting(mut self) -> Self {
         self.content.get_mut().state = BuildState::Waiting;
         self
+    }
+
+    /// Makes it the record of a restore of the packages.
+    #[must_use]
+    pub(crate) const fn restoring(mut self) -> Self {
+        self.kind = WorkKind::Restore;
+        self
+    }
+
+    /// Returns whether it is a build or a restore.
+    pub(crate) const fn kind(&self) -> WorkKind {
+        self.kind
+    }
+
+    /// Takes note that the packages of the project at `project` could not be restored because of `reason`.
+    pub(crate) fn note_failure(&self, project: &Path, reason: &str) {
+        self.change(|content| {
+            let position = content.failed_projects.iter().position(|failed| failed.path == project).unwrap_or_else(|| {
+                content.failed_projects.push(FailedProject { path: project.to_path_buf(), reasons: Vec::new() });
+                content.failed_projects.len() - 1
+            });
+            // A project with several target frameworks fails for the same reason for each.
+            if let Some(failed) = content.failed_projects.get_mut(position).filter(|failed| !failed.reasons.iter().any(|known| known == reason)) {
+                failed.reasons.push(reason.to_owned());
+            }
+        });
+    }
+
+    /// Returns the projects whose packages could not be restored.
+    pub(crate) fn failed_projects(&self) -> Vec<FailedProject> {
+        self.content.lock().failed_projects.clone()
     }
 
     /// Returns the number of the build.

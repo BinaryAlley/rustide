@@ -247,6 +247,30 @@ fn restore_need_when_only_the_results_are_newer_than_the_project_should_be_none(
     assert_eq!(project.need(), None);
 }
 
+/// What the language host says about a project is made from what the project says. Without files that can be right nobody knows whether the packages are there,
+/// so they are restored, and nothing is looked at.
+#[test]
+fn restore_need_when_the_files_cannot_be_right_should_restore() {
+    // Arrange
+    let project = RestoredProject::new("Shop.Web").expect("the files can be written");
+    let right = project.files();
+    let first = right.inputs.first().cloned().unwrap_or_default();
+    let cases = [
+        ("no files", RestoreFiles { inputs: Vec::new(), ..right.clone() }),
+        ("a relative file", RestoreFiles { inputs: vec![first.clone(), "nuget.config".to_owned()], ..right.clone() }),
+        ("an empty path", RestoreFiles { inputs: vec![first.clone(), String::new()], ..right.clone() }),
+        ("a relative folder", RestoreFiles { folder: "obj".to_owned(), ..right.clone() }),
+        ("too many files", RestoreFiles { inputs: vec![first; RestoreFiles::MAXIMUM_INPUT_COUNT + 1], ..right }),
+    ];
+    for (case, files) in cases {
+        // Act
+        let need = restore_need(&[(project.path(), files)]);
+
+        // Assert
+        assert_eq!(need, Some(RestoreNeed { project: project.path(), reason: RestoreReason::Unreadable }), "{case}");
+    }
+}
+
 #[test]
 fn restore_need_when_one_of_several_projects_lacks_something_should_name_that_project() {
     // Arrange

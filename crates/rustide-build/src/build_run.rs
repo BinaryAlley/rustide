@@ -16,10 +16,13 @@ use rustide_platform::ProcessTree;
 use rustide_user_interface::Evaluations;
 use rustide_workspace::{EvaluationClearance, HostConnection, HostMessageError, WorkspaceError, read_host_message, read_host_ready, write_host_message};
 
-use crate::{build_ending::BuildEnding, build_options::BuildConnector, build_record::BuildRecord, build_reporter::BuildReporter, build_state::BuildState};
+use crate::{
+    build_ending::BuildEnding, build_options::BuildConnector, build_record::BuildRecord, build_reporter::BuildReporter, build_state::BuildState,
+    work_kind::WorkKind,
+};
 
-/// One build from the start of its process to its end, on threads of its own: one listens to the process and one writes to it. Nothing here waits for the user
-/// interface, and the user interface waits for nothing here.
+/// One build, or one restore of the packages, from the start of its process to its end, on threads of its own: one listens to the process and one writes to it.
+/// Nothing here waits for the user interface, and the user interface waits for nothing here.
 #[derive(Debug)]
 pub(crate) struct BuildRun {
     /// What is known of the build.
@@ -88,16 +91,16 @@ impl BuildRun {
     fn follow(&self, connect: &BuildConnector) -> BuildEnding {
         let HostConnection { mut reader, writer, process } = match connect() {
             Ok(connection) => connection,
-            Err(WorkspaceError::HostStartFailed { reason }) => return could_not_start(&reason),
-            Err(error) => return could_not_start(&error.to_string()),
+            Err(WorkspaceError::HostStartFailed { reason }) => return self.could_not_start(&reason),
+            Err(error) => return self.could_not_start(&error.to_string()),
         };
         match self.link_to(writer, process) {
             Ok(true) => {}
             Ok(false) => return BuildEnding::Cancelled,
-            Err(error) => return could_not_start(&error.to_string()),
+            Err(error) => return self.could_not_start(&error.to_string()),
         }
         if let Err(error) = read_host_ready(&mut *reader) {
-            return stopped(&error);
+            return stopped(self.record.kind(), &error);
         }
         if let Err(refusal) = self.clearance.still_holds() {
             return BuildEnding::Broken(Evaluations::refusal_text(refusal));
@@ -112,7 +115,7 @@ impl BuildRun {
                         return BuildEnding::Reported(response);
                     }
                 }
-                Err(error) => return stopped(&error),
+                Err(error) => return stopped(self.record.kind(), &error),
             }
         }
     }
@@ -226,13 +229,18 @@ impl BuildRun {
         Some(process)
     }
 
+    /// Returns the ending of a build whose process could not be started because of `reason`.
+    fn could_not_start(&self, reason: &str) -> BuildEnding {
+        BuildEnding::Broken(format!("The {} process could not be started: {reason}", self.record.kind().name()))
+    }
+
     /// Runs `work` on a thread called `name`, or ends the build when there can be none.
     fn spawn_or_fail(&self, name: &str, work: impl FnOnce() + Send + 'static) {
         if let Err(error) = thread::Builder::new().name(name.to_owned()).spawn(work) {
             tracing::error!(%error, "there is no thread for the build");
             // Without a thread nobody can wait until the process is gone.
             self.end_process();
-            self.reporter.lock().finish(&self.record, could_not_start(&error.to_string()));
+            self.reporter.lock().finish(&self.record, self.could_not_start(&error.to_string()));
         }
     }
 }
@@ -268,20 +276,16 @@ impl Drop for EndOnDrop {
     }
 }
 
-/// Returns the ending of a build whose process could not be started because of `reason`.
-fn could_not_start(reason: &str) -> BuildEnding {
-    BuildEnding::Broken(format!("The build process could not be started: {reason}"))
-}
-
-/// Returns the ending of a build whose process cannot be talked to any more because of `error`.
-fn stopped(error: &HostMessageError) -> BuildEnding {
+/// Returns the ending of a build or restore, as `kind` says, whose process cannot be talked to any more because of `error`.
+fn stopped(kind: WorkKind, error: &HostMessageError) -> BuildEnding {
+    let name = kind.name();
     BuildEnding::Broken(match error {
-        HostMessageError::Exited => "The build process stopped unexpectedly, before the build had ended.".to_owned(),
+        HostMessageError::Exited => format!("The {name} process stopped unexpectedly, before the {name} had ended."),
         HostMessageError::Unreadable { .. }
         | HostMessageError::Unwritable { .. }
         | HostMessageError::NotReady
         | HostMessageError::OtherVersion { .. }
-        | HostMessageError::Invalid(_) => format!("The build process was stopped, because it could not be understood: {error}"),
+        | HostMessageError::Invalid(_) => format!("The {name} process was stopped, because it could not be understood: {error}"),
     })
 }
 

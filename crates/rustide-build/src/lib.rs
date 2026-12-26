@@ -9,6 +9,7 @@
 //! Each build runs in a process of its own, which is started for that build and ends with it. A build that hangs or crashes therefore never reaches the
 //! language services, and nothing it started stays behind.
 
+mod active_restore;
 mod build_commands;
 mod build_ending;
 mod build_lines;
@@ -35,8 +36,10 @@ mod debug_toolbar_overlay;
 mod debugger_options;
 mod debugger_options_page;
 mod ended_build;
+mod failed_project;
 mod followed_console;
 mod front_on_pause;
+mod last_restore;
 mod loaded_modules;
 mod maximum_parallel_projects;
 mod name_change;
@@ -45,7 +48,11 @@ mod next_statement_service;
 mod other_calls;
 mod program_start;
 mod project_record;
+mod restore_lines;
 mod restore_need;
+mod restore_options;
+mod restore_service;
+mod restored_packages;
 mod session_arrangement;
 mod session_commands;
 mod shown_build;
@@ -55,6 +62,7 @@ mod started_program;
 mod startup_candidate;
 mod symbol_checksums;
 mod waiting_place;
+mod work_kind;
 
 pub use build_options::BuildOptions;
 pub(crate) use build_service::BuildService;

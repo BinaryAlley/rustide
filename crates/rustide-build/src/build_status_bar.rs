@@ -14,13 +14,13 @@ use crate::{
 };
 
 /// The icon of the cross. The Cancel row of the Build menu has one that shows what is cancelled.
-const CROSS_ICON: &str = "cancel-build-cross";
+pub(crate) const CROSS_ICON: &str = "cancel-build-cross";
 
 /// How long the progress bar stays when the window gets narrower: longer than what other features show all the time.
-const PROGRESS_PRIORITY: u32 = 100;
+pub(crate) const PROGRESS_PRIORITY: u32 = 100;
 
 /// How long the cross stays: longer than anything else, so that a build can always be cancelled there.
-const CROSS_PRIORITY: u32 = 200;
+pub(crate) const CROSS_PRIORITY: u32 = 200;
 
 /// Returns the text for `build`, or `None` when it did not start: then the status bar says why already (BUILD-021).
 pub(crate) fn status_text(build: &ShownBuild) -> Option<String> {

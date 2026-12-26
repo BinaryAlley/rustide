@@ -1,14 +1,21 @@
 //! The [`BuildReporter`] type.
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use async_channel::{Receiver, Sender};
+use gpui::{App, BackgroundExecutor};
+use parking_lot::Mutex;
 use rustide_host_protocol::{
     BuildDiagnostic, BuildOutput, BuildOutputNotification, BuildProject, BuildSeverity, BuildStartedNotification, ProjectBuildFinishedNotification,
     ProjectBuildOutcome, ProjectNumber,
 };
 use rustide_platform::plain_path_on_disk;
-use rustide_user_interface::{ErrorListSource, severity_name};
+use rustide_user_interface::{ErrorListService, ErrorListSource, OutputService, RegistrationError, severity_name};
 use rustide_workspace::{
     EarlierEntries, EntryPlace, EntryProject, ErrorListEntry, FilePlace, OutputEntry, OutputLineKind, OutputMessage, OutputText, Severity, SourcePosition,
 };
@@ -19,9 +26,48 @@ use crate::{
     build_record::BuildRecord,
     build_state::BuildState,
     project_record::project_name,
+    restore_lines::{restore_ended, restore_started},
+    work_kind::WorkKind,
 };
 
-/// What all builds write to, one after the other: their output, their entries in the Error List and their record.
+/// How long new entries are collected before the Error List shows them (ERRORLIST-032).
+const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
+
+/// What builds, or restores of the packages, write to.
+#[derive(Debug)]
+pub(crate) struct BuildWriters {
+    /// The output.
+    pub(crate) output: OutputText,
+    /// What writes to the output and to the Error List.
+    pub(crate) reporter: BuildReporter,
+    /// Receives a signal when there are entries to publish.
+    pub(crate) unpublished: Receiver<()>,
+}
+
+impl BuildWriters {
+    /// Registers an output and a source of entries called `name` in `app`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RegistrationError`] when there is one with that name already.
+    pub(crate) fn register(app: &mut App, name: &'static str) -> Result<Self, RegistrationError> {
+        let output = OutputService::register(app, name).map_err(|taken| RegistrationError::DuplicateOutput { name: taken })?;
+        let source = ErrorListService::source(app, name).map_err(|taken| RegistrationError::DuplicateErrorListSource { name: taken })?;
+        let (reporter, unpublished) = BuildReporter::new(output.clone(), source);
+        Ok(Self { output, reporter, unpublished })
+    }
+}
+
+/// Publishes the entries that `reporter` got whenever `unpublished` says that there are some, but not too often.
+pub(crate) async fn publish_entries(reporter: Arc<Mutex<BuildReporter>>, unpublished: Receiver<()>, executor: BackgroundExecutor) {
+    while unpublished.recv().await.is_ok() {
+        reporter.lock().publish();
+        executor.timer(PUBLISH_INTERVAL).await;
+    }
+}
+
+/// What all builds write to, one after the other: their output, their entries in the Error List and their record. The restores of the packages have one of
+/// their own.
 ///
 /// A build has its turn from [`Self::begin`] on, until the next one begins or its solution is closed. What it says outside its turn is dropped. Everything here
 /// can take as long as there is output, so it never runs on the user interface thread.
@@ -35,6 +81,8 @@ pub(crate) struct BuildReporter {
     record: Option<Arc<BuildRecord>>,
     /// Its projects.
     projects: HashMap<ProjectNumber, EntryProject>,
+    /// The projects about which restores have added entries. A restore has no numbers for projects and says of none that it ended.
+    restored_projects: HashSet<PathBuf>,
     /// Tells that there are entries to publish. It holds one signal, so further ones add nothing until that one is taken.
     unpublished: Sender<()>,
 }
@@ -43,7 +91,7 @@ impl BuildReporter {
     /// Creates the reporter that writes to `output` and `entries`, and what receives a signal when there are entries to publish.
     pub(crate) fn new(output: OutputText, entries: ErrorListSource) -> (Self, Receiver<()>) {
         let (unpublished, signals) = async_channel::bounded(1);
-        (Self { output, entries, record: None, projects: HashMap::new(), unpublished }, signals)
+        (Self { output, entries, record: None, projects: HashMap::new(), restored_projects: HashSet::new(), unpublished }, signals)
     }
 
     /// Gives the turn to the build of `record`. The output was emptied already.
@@ -54,9 +102,15 @@ impl BuildReporter {
         self.projects.clear();
         self.record = Some(Arc::clone(record));
         if self.has_turn(record) {
-            self.entries.begin_run(record.number());
+            self.begin_entries(record);
             self.entries.publish();
         }
+    }
+
+    /// Takes away the entries of the last restore, because a build is about to say itself what is missing.
+    pub(crate) fn forget_restore(&mut self) {
+        self.begin_restore_entries();
+        self.entries.publish();
     }
 
     /// Takes away what the build of `record` still wrote after its solution was closed, and ends its turn.
@@ -69,7 +123,12 @@ impl BuildReporter {
     /// Reports that the build started.
     pub(crate) fn start(&self, record: &BuildRecord, started: &BuildStartedNotification) {
         if self.has_turn(record) && record.start(started) {
-            self.write(build_started(&project_name(&record.solution_path().to_string_lossy()), started), None, OutputLineKind::BuildMessage);
+            let solution = project_name(&record.solution_path().to_string_lossy());
+            let line = match record.kind() {
+                WorkKind::Build => build_started(&solution, started),
+                WorkKind::Restore => restore_started(&solution),
+            };
+            self.write(line, None, OutputLineKind::BuildMessage);
         }
     }
 
@@ -98,7 +157,7 @@ impl BuildReporter {
     }
 
     /// Reports what the tools say.
-    pub(crate) fn add_outputs(&self, record: &BuildRecord, batch: BuildOutputNotification) {
+    pub(crate) fn add_outputs(&mut self, record: &BuildRecord, batch: BuildOutputNotification) {
         if !self.has_turn(record) {
             return;
         }
@@ -107,11 +166,22 @@ impl BuildReporter {
         }
         record.count(batch.outputs.iter().filter_map(|output| output.diagnostic.as_ref()).map(|diagnostic| diagnostic.severity));
         let mut has_entries = false;
-        self.output.append_with_summaries(batch.outputs.into_iter().map(|BuildOutput { project_number, text, diagnostic }| {
+        let Self { output, entries, projects, restored_projects, .. } = self;
+        output.append_with_summaries(batch.outputs.into_iter().map(|BuildOutput { project_number, text, diagnostic }| {
             let (message, summary) = diagnostic.as_ref().map(|reported| (output_message(reported), summary_of(reported))).unzip();
             if let Some(reported) = diagnostic {
                 has_entries = true;
-                self.entries.add(error_list_entry(reported, project_number.and_then(|number| self.projects.get(&number)).cloned()));
+                let project = match record.kind() {
+                    WorkKind::Build => project_number.and_then(|number| projects.get(&number)).cloned(),
+                    WorkKind::Restore => restored_project(&reported),
+                };
+                if let Some(restored) = project.as_ref().filter(|_| record.kind() == WorkKind::Restore) {
+                    restored_projects.insert(restored.path.clone());
+                    if reported.severity == BuildSeverity::Error {
+                        record.note_failure(&restored.path, &reported.text);
+                    }
+                }
+                entries.add(error_list_entry(reported, project));
             }
             (OutputEntry { text, project_number: project_number.map(ProjectNumber::get), message }, summary)
         }));
@@ -138,7 +208,11 @@ impl BuildReporter {
         }
         let ended = record.outcome(&actual_ending);
         if self.has_turn(record) {
-            self.write(build_ended(&ended), None, kind_of_end(ended.state));
+            let line = match record.kind() {
+                WorkKind::Build => build_ended(&ended),
+                WorkKind::Restore => restore_ended(&ended),
+            };
+            self.write(line, None, kind_of_end(ended.state));
             self.entries.finish_run();
             self.entries.publish();
         }
@@ -161,11 +235,27 @@ impl BuildReporter {
     fn remove_everything(&mut self, record: &BuildRecord) {
         drop(self.output.clear());
         // Entries of an earlier run go project by project, so this begins another one.
-        self.entries.begin_run(record.number());
+        self.begin_entries(record);
         for (_, project) in self.projects.drain() {
             self.entries.finish_project(&project.path, EarlierEntries::Remove);
         }
         self.entries.publish();
+    }
+
+    /// Begins the run of `record` in the Error List.
+    fn begin_entries(&mut self, record: &BuildRecord) {
+        match record.kind() {
+            WorkKind::Build => self.entries.begin_run(record.number()),
+            WorkKind::Restore => self.begin_restore_entries(),
+        }
+    }
+
+    /// Begins the run of a restore in the Error List. It covers all projects, so nothing of the last one stays.
+    fn begin_restore_entries(&mut self) {
+        self.entries.begin_run_without_number();
+        for project in self.restored_projects.drain() {
+            self.entries.finish_project(&project, EarlierEntries::Remove);
+        }
     }
 
     /// Remembers `project` for the entries that name its number.
@@ -199,6 +289,13 @@ impl BuildReporter {
         // It fails because a signal is waiting already, or because nobody listens any more.
         let _is_unheard: bool = self.unpublished.try_send(()).is_err();
     }
+}
+
+/// Returns the project whose packages `diagnostic` is about: NuGet names its file as the place, and says so of no other file but its own settings.
+fn restored_project(diagnostic: &BuildDiagnostic) -> Option<EntryProject> {
+    let path = file_of(diagnostic)?;
+    let is_project = path.extension().is_some_and(|extension| extension.to_string_lossy().to_lowercase().ends_with("proj"));
+    is_project.then(|| EntryProject { name: project_name(&path.to_string_lossy()), path })
 }
 
 /// Returns what the output knows of a text that is `diagnostic`.

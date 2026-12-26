@@ -1,0 +1,530 @@
+//! The [`RestoreService`] type, and [`register_restore`], which adds it to an application.
+
+use std::{mem, rc::Rc, sync::Arc, time::SystemTime};
+
+use async_channel::Sender;
+use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
+use parking_lot::Mutex;
+use rustide_commands::{Command, CommandError, CommandId};
+use rustide_host_protocol::RestoreChoice;
+use rustide_user_interface::{
+    CommandDispatcher, DocumentWell, Evaluations, ExitWork, GroupPlace, RESTORE_PACKAGES, RegistrationError, SettingsRegistry, SolutionService, StateRegistry,
+    StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background, register_exit_work, register_status_bar_group,
+};
+use rustide_workspace::{EvaluationClearance, EvaluationRefusal, EvaluationWork, OutputText, SolutionSession};
+use serde_json::{Value, json};
+
+use crate::{
+    BuildOptions,
+    active_restore::{ActiveRestore, RestoreCause},
+    build_ending::BuildEnding,
+    build_menu::RUNS_PROGRAMS,
+    build_record::BuildRecord,
+    build_reporter::{BuildReporter, BuildWriters, publish_entries},
+    build_run::{BuildRun, EndOnDrop},
+    build_service::{EXIT_PATIENCE, TAKE_OVER_INTERVAL, build_request},
+    build_state::BuildState,
+    build_status_bar::{CROSS_ICON, CROSS_PRIORITY, PROGRESS_PRIORITY},
+    build_windows::VIEW_ERROR_LIST,
+    failed_project::FailedProject,
+    restore_lines::{RESTORING, SWITCHED_OFF, failure_text},
+    restore_need::{RestoreNeed, restore_need},
+    restore_options::DOWNLOAD_MISSING,
+    restored_packages::{RestoredPackages, projects_to_restore},
+};
+
+/// The name of the output and of the source of entries that restores write to (RESTORE-011).
+pub(crate) const PACKAGES: &str = "Packages";
+
+/// Cancels the running restore (RESTORE-010).
+const CANCEL_RESTORE: CommandId = CommandId::new("packages.cancel-restore");
+
+/// How far Rustide is with finding out whether the open solution lacks packages (RESTORE-003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// It has not looked yet: the solution is still loading, the document on screen too, or a build runs.
+    Due,
+    /// It looks at the files.
+    Running,
+    /// Packages are missing, and restoring them waits for a person, because an agent has changed what the projects are made from (RESTORE-043).
+    PutOff,
+    /// Nothing more is done by itself for this opening.
+    Done,
+}
+
+/// Restores the packages of the open solution, by itself when some are missing after it was opened, and when the user asks for it.
+///
+/// At most one restore runs, in a process like that of a build and with the same means: [`BuildRun`], [`BuildRecord`] and [`BuildReporter`]. The builds tell
+/// this service when they start and end, so that the two never run at once, and observe it to go on when it has ended (RESTORE-020).
+#[derive(Debug)]
+pub(crate) struct RestoreService {
+    /// The open solution.
+    solution: Entity<SolutionService>,
+    /// The open documents, of which the one on screen comes first (RESTORE-002).
+    documents: Entity<DocumentWell>,
+    /// How the processes are run.
+    options: BuildOptions,
+    /// The output.
+    output: OutputText,
+    /// Where the restores write to.
+    reporter: Arc<Mutex<BuildReporter>>,
+    /// Tells that a restore changed.
+    changes: Sender<()>,
+    /// The number of the last restore.
+    last_number: u64,
+    /// The running or last restore of the open solution.
+    current: Option<ActiveRestore>,
+    /// The restores of solutions that were closed, whose processes are ending.
+    stopping: Vec<Arc<BuildRecord>>,
+    /// Those that wait until no restore runs. Each channel closes then.
+    idle_waiters: Vec<Sender<()>>,
+    /// Which opening of a solution the fields below are about ([`SolutionService::closing_count`]).
+    opening: u64,
+    /// Whether the solution was looked at.
+    look: Look,
+    /// Looks at the files, while it does. Dropping it gives that up.
+    looking: Option<Task<()>>,
+    /// Whether packages were missing when Rustide looked last.
+    is_missing: bool,
+    /// When the build that runs was started, if one does.
+    build_start: Option<SystemTime>,
+    /// Tells the observers about changes.
+    _following: Task<()>,
+    /// Publishes new entries.
+    _publishing: Task<()>,
+    /// The subscriptions to the solution, to its documents and to the end of Rustide.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl RestoreService {
+    /// Creates the service for `solution`, which waits for `documents`, runs its processes as `options` say and writes to `writers`.
+    fn new(
+        solution: &Entity<SolutionService>,
+        documents: &Entity<DocumentWell>,
+        options: BuildOptions,
+        writers: BuildWriters,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
+        let (changes, signals) = async_channel::bounded(1);
+        let BuildWriters { output, reporter, unpublished } = writers;
+        let reporter = Arc::new(Mutex::new(reporter));
+        let subscriptions = vec![
+            context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
+            context.observe(documents, |this, _, observer_context| this.look_when_ready(observer_context)),
+            context.on_app_quit(|this, _| {
+                this.end_current();
+                async {}
+            }),
+        ];
+        let publishing = publish_entries(Arc::clone(&reporter), unpublished, context.background_executor().clone());
+        Self {
+            solution: solution.clone(),
+            documents: documents.clone(),
+            options,
+            output,
+            reporter,
+            changes,
+            last_number: 0,
+            current: None,
+            stopping: Vec::new(),
+            idle_waiters: Vec::new(),
+            opening: solution.read(context).closing_count(),
+            look: Look::Due,
+            looking: None,
+            is_missing: false,
+            build_start: None,
+            _following: context.spawn(async move |service, task_context| {
+                while signals.recv().await.is_ok() {
+                    if service.update(task_context, Self::take_over).is_err() {
+                        break;
+                    }
+                    task_context.background_executor().timer(TAKE_OVER_INTERVAL).await;
+                }
+            }),
+            _publishing: context.background_spawn(publishing),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Registers the commands, which keep `service` alive.
+    fn register_commands(service: &Entity<Self>, app: &mut App) -> Result<(), CommandError> {
+        let restored = service.clone();
+        let restore = Rc::new(move |_: &_, handler_app: &mut App| restored.update(handler_app, Self::restore));
+        CommandDispatcher::register(app, Command::new(RESTORE_PACKAGES, "Restore NuGet Packages").with_agent_access(RUNS_PROGRAMS), Some(restore))?;
+        let asked = service.clone();
+        CommandDispatcher::set_enablement(app, RESTORE_PACKAGES, Rc::new(move |enabled_app| asked.read(enabled_app).check_may_restore(enabled_app).is_ok()));
+        let checked = service.clone();
+        CommandDispatcher::set_run_check(app, RESTORE_PACKAGES, Rc::new(move |checked_app| checked.read(checked_app).check_may_restore(checked_app)));
+        let cancelled = service.clone();
+        let cancel = Rc::new(move |_: &_, handler_app: &mut App| cancelled.update(handler_app, Self::cancel));
+        CommandDispatcher::register(app, Command::new(CANCEL_RESTORE, "Cancel Restoring Packages").with_icon(CROSS_ICON), Some(cancel))?;
+        let running = service.clone();
+        CommandDispatcher::set_enablement(app, CANCEL_RESTORE, Rc::new(move |enabled_app| running.read(enabled_app).can_cancel()));
+        Ok(())
+    }
+
+    /// Adds the moving bar and the cross to the status bar, in the place for what runs (RESTORE-010).
+    fn register_status_bar(service: &Entity<Self>, app: &mut App) -> Result<(), RegistrationError> {
+        let shown = service.clone();
+        let items = Rc::new(move |drawn_app: &App| shown.read(drawn_app).status_items());
+        register_status_bar_group(app, StatusBarGroup { id: "packages.running", side: StatusBarSide::Running, place: GroupPlace::new(200), items })
+    }
+
+    /// Registers the state (RESTORE-040).
+    fn register_state(service: &Entity<Self>, app: &mut App) -> Result<(), &'static str> {
+        let shown = service.clone();
+        StateRegistry::register(
+            app,
+            RESTORE_PACKAGES.as_str(),
+            "Whether the packages of the open solution are being restored; what started the running or last restore (opening, which means Rustide itself, or command); how it ended (succeeded, failed or cancelled); and the projects whose packages could not be restored, each with its name, path and reasons.",
+            Rc::new(move |reader_app| shown.read(reader_app).status()),
+        )
+    }
+
+    /// Returns whether a restore of the open solution runs, for which a build waits.
+    pub(crate) fn is_running(&self) -> bool {
+        self.current.as_ref().is_some_and(|restore| !restore.is_over)
+    }
+
+    /// Returns whether the last restore of the open solution brought all packages.
+    pub(crate) fn has_succeeded(&self) -> bool {
+        self.current.as_ref().is_some_and(|restore| restore.is_over && restore.record.state() == BuildState::Succeeded)
+    }
+
+    /// Returns what keeps the packages from being restored now (RESTORE-022, RESTORE-030).
+    fn check_may_restore(&self, app: &App) -> Result<(), String> {
+        let refusal = if !SettingsRegistry::get(app, &DOWNLOAD_MISSING) {
+            "Restoring packages is switched off in Tools > Options."
+        } else if self.solution.read(app).session().is_none() {
+            "There is no solution whose packages could be restored."
+        } else if self.is_running() {
+            "The packages are being restored already."
+        } else if self.build_start.is_some() {
+            "A build is running, so no packages can be restored until it has ended."
+        } else {
+            return Ok(());
+        };
+        Err(refusal.to_owned())
+    }
+
+    /// Returns whether a restore runs that is not being cancelled yet.
+    fn can_cancel(&self) -> bool {
+        self.current.as_ref().is_some_and(|restore| !restore.is_over && restore.record.state().can_be_cancelled())
+    }
+
+    /// Returns what the status bar shows beside its text: something only while a restore runs.
+    fn status_items(&self) -> Vec<StatusBarItem> {
+        if !self.is_running() {
+            return Vec::new();
+        }
+        let progress = StatusBarItem::from_endless_progress().with_id("packages.progress").with_priority(PROGRESS_PRIORITY);
+        let cross = StatusBarItem::from_icon(CROSS_ICON).with_command(CANCEL_RESTORE).with_tooltip(|_| "Cancel Restoring Packages".into());
+        vec![progress, cross.with_priority(CROSS_PRIORITY)]
+    }
+
+    /// Returns the state `packages.restore`.
+    fn status(&self) -> Value {
+        let current = self.current.as_ref();
+        let result = current.filter(|restore| restore.is_over).map(|restore| restore.record.state().name());
+        let failed: Vec<Value> = current.map_or_default(|restore| restore.record.failed_projects()).iter().map(FailedProject::to_json).collect();
+        json!({
+            "isRunning": self.is_running(),
+            "startedBy": current.map(|restore| restore.cause.name()),
+            "result": result,
+            "failedProjects": failed,
+        })
+    }
+
+    /// Restores the packages because someone asked for it, whether it seems needed or not (RESTORE-022).
+    fn restore(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_may_restore(context)?;
+        let clearance = Evaluations::clear(context, EvaluationWork::Build)?;
+        self.start(RestoreCause::Command, clearance, context);
+        Ok(())
+    }
+
+    /// Starts to restore the packages of the open solution because of `cause`, as `clearance` allows.
+    fn start(&mut self, cause: RestoreCause, clearance: EvaluationClearance, context: &mut Context<'_, Self>) {
+        let Some(session) = self.solution.read(context).session().cloned() else { return };
+        self.look = Look::Done;
+        self.last_number = self.last_number.saturating_add(1);
+        let solution_path = session.solution().path().to_path_buf();
+        let request = build_request(&solution_path, RestoreChoice::Only, context);
+        let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()).restoring());
+        self.current = Some(ActiveRestore::new(Arc::clone(&record), cause));
+        drop_in_background(self.output.clear(), context);
+        StatusMessage::set(context, RESTORING);
+        // What is there now is compared with what is there afterwards, so the process starts only once that was looked at.
+        let looking = look_at_packages(session, context);
+        let starting = context.spawn(async move |service, task_context| {
+            let before = looking.await;
+            let started = service.update(task_context, |this, update_context| {
+                let Some(restore) = this.current.as_mut().filter(|restore| restore.record.number() == record.number()) else { return };
+                if record.state() != BuildState::Running {
+                    return;
+                }
+                let run = BuildRun::start(record, Arc::clone(&this.reporter), request, clearance, Arc::clone(&this.options.connect));
+                restore.run = Some(EndOnDrop::new(run));
+                restore.before = Some(before);
+                update_context.notify();
+            });
+            if started.is_err() {
+                tracing::debug!("packages were to be restored after the build feature was gone");
+            }
+        });
+        starting.detach();
+        context.notify();
+    }
+
+    /// Cancels the running restore (RESTORE-010).
+    fn cancel(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let Some(restore) = self.current.as_mut().filter(|restore| restore.record.start_cancelling()) else {
+            return Err("No packages are being restored.".to_owned());
+        };
+        if let Some(handle) = &restore.run {
+            let run = Arc::clone(handle.run());
+            run.cancel();
+            let limit = context.background_executor().timer(self.options.cancel_limit);
+            restore.limit = Some(context.background_spawn(async move {
+                limit.await;
+                run.end_by_force();
+            }));
+        } else {
+            // Its process was not started yet, and will not be.
+            restore.record.finish(&restore.record.outcome(&BuildEnding::Cancelled));
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Ends the process of the running restore at once, without waiting for it, and shows nothing of it any more (RESTORE-021). Returns the restore, if one
+    /// ran.
+    fn end_current(&mut self) -> Option<Arc<BuildRecord>> {
+        let restore = self.current.take().filter(|restore| !restore.is_over)?;
+        restore.record.abandon();
+        restore.record.start_cancelling();
+        match &restore.run {
+            // Its process is told right here, as `restore` is dropped, and the restore counts as ended once the process is gone.
+            Some(handle) => handle.run().end_by_force(),
+            None if restore.record.state().is_running() => restore.record.finish(&restore.record.outcome(&BuildEnding::Cancelled)),
+            None => {}
+        }
+        self.stopping.push(Arc::clone(&restore.record));
+        Some(restore.record)
+    }
+
+    /// Ends the running restore because Rustide exits, and returns what is ready once its process is gone.
+    fn finish_restores(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        self.look = Look::Done;
+        self.end_current();
+        let (waiter, idle) = async_channel::bounded::<()>(1);
+        self.idle_waiters.push(waiter);
+        self.release_waiters();
+        context.notify();
+        context.background_spawn(async move {
+            let _closed = idle.recv().await;
+            Ok(())
+        })
+    }
+
+    /// Lets those go on that wait until no restore runs, if so.
+    fn release_waiters(&mut self) {
+        self.stopping.retain(|record| record.state().is_running());
+        if self.stopping.is_empty() && !self.is_running() {
+            self.idle_waiters.clear();
+        }
+    }
+
+    /// Ends what belongs to a solution that was closed, and looks at the one that is open.
+    fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
+        let opening = self.solution.read(context).closing_count();
+        if mem::replace(&mut self.opening, opening) != opening {
+            self.look = Look::Due;
+            drop(self.looking.take());
+            self.is_missing = false;
+            self.build_start = None;
+            // The output and the Error List were emptied before this was told, so something may have been written in between.
+            if let Some(record) = self.end_current() {
+                let reporter = Arc::clone(&self.reporter);
+                context.background_spawn(async move { reporter.lock().withdraw(&record) }).detach();
+            }
+            context.notify();
+        }
+        self.look_when_ready(context);
+    }
+
+    /// Looks in the background whether packages are missing, once the tree is complete and the document on screen can be used (RESTORE-002, RESTORE-003).
+    fn look_when_ready(&mut self, context: &mut Context<'_, Self>) {
+        let is_waiting = match self.look {
+            Look::Due => true,
+            Look::PutOff => Evaluations::clear_for_rustide(context, EvaluationWork::Build).is_ok(),
+            Look::Running | Look::Done => false,
+        };
+        if !is_waiting || self.build_start.is_some() || self.is_running() || !self.is_all_shown(context) {
+            return;
+        }
+        let Some(session) = self.solution.read(context).session().cloned() else { return };
+        if self.look == Look::PutOff {
+            StatusMessage::take_back(context, &Evaluations::refusal_text(EvaluationRefusal::Waits));
+        }
+        let looking = context.background_spawn(async move { restore_need(&projects_to_restore(&session)) });
+        self.look = Look::Running;
+        self.looking = Some(context.spawn(async move |service, task_context| {
+            let need = looking.await;
+            if service.update(task_context, |this, update_context| this.take_in(need, update_context)).is_err() {
+                tracing::debug!("the packages were looked at after the build feature was gone");
+            }
+        }));
+    }
+
+    /// Returns whether the tree shows all projects and the document on screen can be used.
+    fn is_all_shown(&self, app: &App) -> bool {
+        !self.solution.read(app).is_loading() && self.documents.read(app).active().is_none_or(|document| !document.is_loading(app))
+    }
+
+    /// Takes in what Rustide found when it looked: nothing, or `need`, and starts to restore then.
+    fn take_in(&mut self, need: Option<RestoreNeed>, context: &mut Context<'_, Self>) {
+        self.is_missing = need.is_some();
+        self.look = Look::Done;
+        let Some(RestoreNeed { project, reason }) = need else { return };
+        tracing::info!(?project, ?reason, "the solution lacks packages");
+        if !SettingsRegistry::get(context, &DOWNLOAD_MISSING) {
+            StatusMessage::set(context, SWITCHED_OFF);
+        } else if self.build_start.is_some() || self.is_running() {
+            // It has started meanwhile. What it leaves behind is looked at afterwards.
+            self.look = Look::Due;
+        } else {
+            match Evaluations::clear_for_rustide(context, EvaluationWork::Build) {
+                Ok(clearance) => self.start(RestoreCause::Opening, clearance, context),
+                Err(refusal) => {
+                    self.look = Look::PutOff;
+                    StatusMessage::set(context, refusal);
+                }
+            }
+        }
+    }
+
+    /// Shows what changed, and ends what belongs to a restore that has ended.
+    fn take_over(&mut self, context: &mut Context<'_, Self>) {
+        if self.current.as_ref().is_some_and(|restore| !restore.is_over && !restore.record.state().is_running()) {
+            self.show_end(context);
+        }
+        self.release_waiters();
+        self.look_when_ready(context);
+        context.notify();
+    }
+
+    /// Says how the current restore ended, and has the solution loaded again for the language services if packages came (RESTORE-012, RESTORE-014).
+    fn show_end(&mut self, context: &mut Context<'_, Self>) {
+        let Some(restore) = &mut self.current else { return };
+        restore.is_over = true;
+        restore.run = None;
+        restore.limit = None;
+        let (state, before) = (restore.record.state(), restore.before.take());
+        if state == BuildState::Failed {
+            StatusMessage::set_with_command(context, failure_text(&restore.record.failed_projects()), VIEW_ERROR_LIST);
+        } else {
+            StatusMessage::take_back(context, RESTORING);
+        }
+        if state == BuildState::Succeeded {
+            self.is_missing = false;
+        }
+        let Some((before, session)) = before.zip(self.solution.read(context).session().cloned()) else { return };
+        let (opening, looking) = (self.opening, look_at_packages(session, context));
+        let comparing = context.spawn(async move |service, task_context| {
+            let after = looking.await;
+            let compared = service.update(task_context, |this, update_context| {
+                if after != before {
+                    this.load_again(opening, update_context);
+                }
+            });
+            if compared.is_err() {
+                tracing::debug!("packages were restored after the build feature was gone");
+            }
+        });
+        comparing.detach();
+    }
+
+    /// Has the solution loaded again for the language services, because its packages have changed (RESTORE-012), unless the one of `opening` is not open any
+    /// more.
+    fn load_again(&self, opening: u64, context: &mut Context<'_, Self>) {
+        if self.solution.read(context).closing_count() == opening {
+            self.solution.update(context, SolutionService::load_language_services_again);
+        }
+    }
+
+    /// Takes note that a build starts, so that none is restored by itself meanwhile.
+    pub(crate) fn build_started(&mut self, context: &mut Context<'_, Self>) {
+        self.build_start = Some(SystemTime::now());
+        context.notify();
+    }
+
+    /// Takes the errors of the last restore away, because the build that begins now restores itself and says what is missing.
+    pub(crate) fn forget_errors(&self, context: &Context<'_, Self>) {
+        let reporter = Arc::clone(&self.reporter);
+        context.background_spawn(async move { reporter.lock().forget_restore() }).detach();
+    }
+
+    /// Takes note that the build has ended. If `has_restored` says that it could restore packages, Rustide looks whether some came, and does not restore by
+    /// itself afterwards: what is missing still could not be restored.
+    pub(crate) fn build_ended(&mut self, has_restored: bool, context: &mut Context<'_, Self>) {
+        let Some(started_at) = self.build_start.take() else { return };
+        context.notify();
+        let Some(session) = self.solution.read(context).session().cloned().filter(|_| has_restored) else {
+            self.look_when_ready(context);
+            return;
+        };
+        let was_missing = mem::take(&mut self.is_missing);
+        self.look = Look::Done;
+        let looking = context.background_spawn(async move {
+            let projects = projects_to_restore(&session);
+            let is_missing = restore_need(&projects).is_some();
+            (is_missing, RestoredPackages::were_written_since(&projects, started_at))
+        });
+        let opening = self.opening;
+        let taking_in = context.spawn(async move |service, task_context| {
+            let (is_missing, were_written) = looking.await;
+            let taken_in = service.update(task_context, |this, update_context| {
+                if this.opening != opening {
+                    return;
+                }
+                this.is_missing = is_missing;
+                if were_written || (was_missing && !is_missing) {
+                    this.load_again(opening, update_context);
+                }
+            });
+            if taken_in.is_err() {
+                tracing::debug!("a build ended after the build feature was gone");
+            }
+        });
+        taking_in.detach();
+    }
+}
+
+/// Looks in the background at the packages of `session` as they are now.
+fn look_at_packages(session: SolutionSession, app: &App) -> Task<RestoredPackages> {
+    app.background_spawn(async move { RestoredPackages::of(&projects_to_restore(&session)) })
+}
+
+/// Adds restoring packages to `app`: it happens by itself after `solution` was opened with packages missing, once its tree and the active one of `documents`
+/// are there, and by command. The processes run as `options` say and write to `writers`. The settings it follows are registered already.
+///
+/// # Errors
+///
+/// Returns a [`RegistrationError`] when something with the same name is registered already.
+pub(crate) fn register_restore(
+    app: &mut App,
+    solution: &Entity<SolutionService>,
+    documents: &Entity<DocumentWell>,
+    options: BuildOptions,
+    writers: BuildWriters,
+) -> Result<Entity<RestoreService>, RegistrationError> {
+    let service = app.new(|context| RestoreService::new(solution, documents, options, writers, context));
+    RestoreService::register_commands(&service, app)?;
+    RestoreService::register_status_bar(&service, app)?;
+    RestoreService::register_state(&service, app).map_err(|id| RegistrationError::DuplicateState { id })?;
+    let finished = service.clone();
+    let finish = Rc::new(move |finish_app: &mut App| finished.update(finish_app, RestoreService::finish_restores));
+    register_exit_work(app, ExitWork { name: PACKAGES, limit: EXIT_PATIENCE, finish })?;
+    Ok(service)
+}
