@@ -128,8 +128,10 @@ both of 2026-12-19.
 - **RESTORE-052** — **What an agent reads of a restore** is what it reads of a build (decision, 2026-12-26; BUILDBASE-053,
   BUILDBASE-055): the state, Output, the Error List and the status bar with their text, paths and names of projects outside
   its folders included. Opening such a file, or going to it, is refused as always. Words about a project in a closed folder
-  (MCPOPTIONS-054) are the exception: the Error List, the state and the status bar withhold them from agents. A person reads
-  everything.
+  (MCPOPTIONS-054) are the exception: the Error List, the state and the status bar withhold them from agents. The state
+  goes on naming the file, as the Error List does, and the status bar says only that packages could not be restored. The
+  output "Packages" withholds from an agent what the output "Build" withholds, by the same means, and nothing else. A
+  person reads everything.
 - **RESTORE-042** — A Rustide without a window does the same, in the same order.
 
 ## Measurements
