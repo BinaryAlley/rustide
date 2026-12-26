@@ -389,3 +389,58 @@ proptest! {
         prop_assert_eq!(ends[0].to_bits(), ends[1].to_bits());
     }
 }
+
+/// Returns `right` with a gap of `rows` rows below its line `line`, and `left` with the same room.
+fn with_gap_beside(left: DisplayMap, right: DisplayMap, line: usize, rows: usize) -> (DisplayMap, DisplayMap) {
+    let right = right.with_gap(LineIndex::new(line), rows);
+    let beside = left.compared_rows().cloned().map(|compared| compared.with_gap_beside(right.gap()));
+    (beside.into_iter().fold(left, DisplayMap::with_compared_rows), right)
+}
+
+/// Covers COMPARE-037: a gap in one text is room of the same height in the other one, also beside rows that only one of them has.
+#[test]
+fn offset_of_row_when_the_other_text_has_a_gap_should_leave_the_same_room() {
+    // Arrange
+    let left = DisplayMap::new(4, []).with_compared_rows(compared(ComparedSide::Left));
+    let right = DisplayMap::new(5, []).with_compared_rows(compared(ComparedSide::Right));
+
+    // Act
+    let (left, right) = with_gap_beside(left, right, 1, 10);
+
+    // Assert
+    let offsets = |display: &DisplayMap, rows: usize| (0..=rows).map(|row| display.offset_of_row(DisplayRow::new(row), HINT)).collect::<Vec<f32>>();
+    assert_eq!(offsets(&left, 4), [0.0, 1.0, 14.0, 15.0, 16.0], "a, b, c, d and the end");
+    assert_eq!(offsets(&right, 5), [1.0, 2.0, 13.0, 14.0, 15.0, 16.0], "b, x, y, c, d and the end");
+    assert_eq!(left.filler_rows(0.0..20.0, HINT), [2.0..14.0], "the room is part of the stretch that it is in");
+    assert_eq!([2.5, 9.0, 13.5].map(|offset| right.place_at(offset, HINT).row.get()), [1, 1, 2], "in the gap is the row above it");
+}
+
+proptest! {
+    /// Covers COMPARE-037 and COMPARE-042: the lines of both texts stay level and are found again wherever the gap is.
+    #[test]
+    fn offset_of_row_when_one_text_has_a_gap_should_be_the_same_on_both_sides(
+        (left, right, comparison) in compared_maps(),
+        line in 0_usize..60,
+        rows in 1_usize..40,
+        hint_height in 0.5_f32..1.0,
+    ) {
+        let below = line.min(right.row_count().saturating_sub(1));
+        let (left, right) = with_gap_beside(left, right, below, rows);
+        for row in (0..comparison.row_count()).filter_map(|index| comparison.row(index)) {
+            // Act
+            let offset = |display: &DisplayMap, shown: Option<LineIndex>| shown.map(|known| display.offset_of_row(display.row_of_line(known), hint_height));
+            let (at_left, at_right) = (offset(&left, row.left), offset(&right, row.right));
+
+            // Assert
+            prop_assert!(at_left.is_none() || at_right.is_none() || at_left == at_right, "{row:?}: {at_left:?} and {at_right:?}");
+            for (display, shown, top) in [(&left, row.left, at_left), (&right, row.right, at_right)] {
+                if let Some((known, top)) = shown.zip(top) {
+                    prop_assert_eq!(display.place_at(top, hint_height).row, display.row_of_line(known));
+                    prop_assert_eq!(display.place_at(top + 0.9, hint_height).row, display.row_of_line(known));
+                }
+            }
+        }
+        let ends = [&left, &right].map(|display| display.offset_of_row(DisplayRow::new(display.row_count()), hint_height));
+        prop_assert_eq!(ends[0].to_bits(), ends[1].to_bits());
+    }
+}

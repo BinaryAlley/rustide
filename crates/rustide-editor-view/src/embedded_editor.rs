@@ -341,8 +341,8 @@ impl EditorView {
     ///
     /// Returns why nothing was embedded: the text of this editor is not open, or a box has to stay. Everything is as it was then.
     pub(crate) fn embed_part(&mut self, embedded: EmbeddedPart, line: LineIndex, context: &mut Context<'_, Self>) -> Result<(), String> {
-        if self.compared_side().is_some() {
-            return Err("Nothing can be shown between the lines of a comparison yet.".to_owned());
+        if self.compared_side() == Some(ComparedSide::Left) {
+            return Err("Nothing can be shown between the lines of an earlier text.".to_owned());
         }
         let metrics = ActiveTheme::of(context).metrics;
         let visibility = self.visibility();

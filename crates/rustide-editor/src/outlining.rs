@@ -293,10 +293,10 @@ impl Outlining {
         let display = DisplayMap::new(snapshot.line_count(), hidden.into_iter().flatten());
         let hints = if self.are_hints_shown { self.hints.all() } else { &[] };
         let display = display.with_hints(hints.iter().map(|hint: &ReferenceHint| hint.line));
-        self.display = match (&self.compared, self.gap) {
-            (Some(compared), _) => display.with_compared_rows(compared.clone()),
-            (None, Some((line_start, rows))) => display.with_gap(snapshot.line_of(line_start.min(snapshot.length())), rows),
-            (None, None) => display,
+        let display = self.compared.iter().cloned().fold(display, DisplayMap::with_compared_rows);
+        self.display = match self.gap {
+            Some((line_start, rows)) => display.with_gap(snapshot.line_of(line_start.min(snapshot.length())), rows),
+            None => display,
         };
     }
 

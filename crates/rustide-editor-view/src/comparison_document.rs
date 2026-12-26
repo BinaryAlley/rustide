@@ -16,7 +16,7 @@ use gpui::{
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
-use rustide_editor::{ComparedRows, DisplayRow, EditorModel, ZoomLevel};
+use rustide_editor::{ComparedRows, DisplayRow, EditorModel, RowGap, ZoomLevel};
 use rustide_platform::is_same_path;
 use rustide_text::{ComparedSide, LineEnding, TextComparison, TextEncoding, TextPosition, TextVersion, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
@@ -123,8 +123,8 @@ pub struct ComparisonDocument {
     focus_handle: FocusHandle,
     /// How far each editor was scrolled when both were brought together last.
     seen: [SeenView; 2],
-    /// The rows of the right text that the left one was last placed beside: its version and the hints.
-    placed_beside: Option<(TextVersion, Arc<[DisplayRow]>)>,
+    /// The rows of the right text that the left one was last placed beside: its version, the hints and the gap.
+    placed_beside: Option<(TextVersion, Arc<[DisplayRow]>, Option<RowGap>)>,
     /// The versions of both texts whose differences are found or being looked for.
     compared: Option<(TextVersion, TextVersion)>,
     /// What looks for the differences, and what stops it.
@@ -481,18 +481,18 @@ impl ComparisonDocument {
             return;
         }
         let right = self.editor(ComparedSide::Right).read(context).model();
-        let Some((rows, display, version)) = right.and_then(|model| {
+        let Some((rows, hint_rows, gap, version)) = right.and_then(|model| {
             let display = model.outlining().display_map();
-            Some((display.compared_rows()?.comparison().clone(), display.all_hint_rows(), model.version()))
+            Some((display.compared_rows()?.comparison().clone(), display.all_hint_rows(), display.gap(), model.version()))
         }) else {
             return;
         };
-        let is_placed = self.placed_beside.as_ref().is_some_and(|(known, hints)| *known == version && Arc::ptr_eq(hints, &display));
+        let is_placed = self.placed_beside.as_ref().is_some_and(|(known, hints, room)| *known == version && Arc::ptr_eq(hints, &hint_rows) && *room == gap);
         if is_placed {
             return;
         }
-        self.placed_beside = Some((version, Arc::clone(&display)));
-        let beside = ComparedRows::new(rows, ComparedSide::Left).with_hints_beside(display);
+        self.placed_beside = Some((version, Arc::clone(&hint_rows), gap));
+        let beside = ComparedRows::new(rows, ComparedSide::Left).with_hints_beside(hint_rows).with_gap_beside(gap);
         self.editor(ComparedSide::Left).clone().update(context, |view, editor_context| view.place_beside(beside, editor_context));
     }
 

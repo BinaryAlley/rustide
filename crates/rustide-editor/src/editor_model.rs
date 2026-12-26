@@ -1229,7 +1229,7 @@ impl EditorModel {
         self.rows_changed();
     }
 
-    /// Places the rows beside those of a text that this one is compared with, or by themselves again with `None`. All lines show then, and there is no gap. The
+    /// Places the rows beside those of a text that this one is compared with, or by themselves again with `None`. All lines show then. The
     /// rows follow each edit until the texts are compared anew (COMPARE-050).
     pub fn set_compared_rows(&mut self, compared: Option<ComparedRows>) {
         self.followers.outlining.set_compared_rows(compared, &self.buffer.snapshot());

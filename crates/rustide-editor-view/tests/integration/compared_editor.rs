@@ -5,11 +5,11 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{Entity, Modifiers};
 use rustide_commands::CommandOutcome;
-use rustide_editor::fixtures::FakeStructureProvider;
+use rustide_editor::{DisplayRow, fixtures::FakeStructureProvider};
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EditorView, LanguageSupport, register_language};
 use rustide_language::{
     CompletionInsertion, CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSeverity, DocumentDiagnostics, FormattingTrigger, LanguageService,
-    ReferenceCount,
+    ReferenceCount, SymbolRelation,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
 use rustide_testkit::Override;
@@ -18,7 +18,7 @@ use rustide_user_interface::DocumentView as _;
 use rustide_workspace::TextFile;
 use serde_json::Value;
 
-use crate::editor_fixture::EditorFixture;
+use crate::{editor_fixture::EditorFixture, peek_definition::location};
 
 /// The shell with a comparison of a C# file whose language answers as the tests tell it.
 struct ComparedFixture {
@@ -289,14 +289,14 @@ fn diagnostics_when_the_document_has_no_tab_should_show_at_the_right_and_move_wi
     let shell = ComparedFixture::open("class Older;\n", "class Plane;\n", |service| service.report_diagnostics(wrong(6))).expect("the comparison opens");
     shell.editor.context.executor().advance_clock(Duration::from_secs(1));
     shell.editor.context.run_until_parked();
-    let found = |shell: &ComparedFixture| shell.state().get("diagnostics").map(ToString::to_string).unwrap_or_default();
+    let found = || shell.state().get("diagnostics").map_or_default(ToString::to_string);
     let tabs = shell.editor.context.read(|app| shell.editor.documents.read(app).documents().len());
 
     // Act
-    let opened = found(&shell);
+    let opened = found();
     shell.put_caret(0);
     shell.editor.run("editor.insert-text", &[("text", "\n")]);
-    let moved = found(&shell);
+    let moved = found();
 
     // Assert
     assert_eq!(tabs, 1, "only the comparison has a tab");
@@ -329,4 +329,55 @@ fn tooltip_when_the_pointer_rests_on_the_tab_should_give_both_names_and_paths() 
     let path = shell.file.display();
     assert_eq!(text.to_string(), format!("Use.cs (a1b2c3d4): {path}\nUse.cs (Working tree): {path}"));
     assert!(of_comparison > of_document, "two lines are higher than one: {of_comparison} and {of_document}");
+}
+
+/// Covers COMPARE-037 and COMPARE-049: Peek Definition opens below the line of the caret at the right, and the left text leaves the same room, so that the
+/// lines below stay level. The room goes with the view.
+#[test]
+fn peek_definition_when_run_at_the_right_should_open_and_leave_the_same_room_at_the_left() {
+    // Arrange
+    let text = "class Use;\nclass Same;\nclass Last;\n";
+    let shell = ComparedFixture::open(text, text, |_| {}).expect("the comparison opens");
+    let target = shell.editor.file("Target.cs", "class Target;\n").expect("the file can be written");
+    shell.service.set_symbol_locations(SymbolRelation::Definition, vec![location(&target, 1, 7, 13)]);
+    shell.service.set_symbol_name("Target");
+    shell.put_caret(6);
+    let last_line = || {
+        [ComparedSide::Left, ComparedSide::Right].map(|side| {
+            let editor = shell.side(side);
+            shell.editor.context.read(|app| editor.read(app).model().map(|model| model.outlining().display_map().offset_of_row(DisplayRow::new(2), 0.75)))
+        })
+    };
+    let before = last_line();
+
+    // Act
+    let outcome = shell.editor.run("edit.peek-definition", &[]);
+    shell.editor.settle();
+    let peeked = shell.state().pointer("/peekDefinition/entries/0/symbol").cloned();
+    let with_view = last_line();
+    let closed = shell.editor.run("editor.peek-close", &[]);
+    shell.editor.settle();
+
+    // Assert
+    assert_eq!((outcome, closed), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(peeked, Some(Value::from("Target")));
+    assert!(with_view[1] > before[1], "the lines below the view move down");
+    assert_eq!(with_view[0], with_view[1], "and are level with those at the left");
+    assert_eq!(last_line(), before);
+}
+
+/// Covers COMPARE-046: nothing opens between the lines of the earlier text, whose places the language does not know.
+#[test]
+fn peek_definition_when_the_earlier_text_has_the_keyboard_should_say_why_not() {
+    // Arrange
+    let shell = ComparedFixture::open("class Older;\n", "class Plane;\n", |_| {}).expect("the comparison opens");
+    shell.editor.run("comparison.switch-side", &[]);
+
+    // Act
+    let outcome = shell.editor.run("edit.peek-definition", &[]);
+    shell.editor.settle();
+
+    // Assert
+    assert!(!matches!(outcome, CommandOutcome::Completed), "{outcome:?}");
+    assert_eq!(shell.service.symbol_location_calls().len(), 0);
 }
