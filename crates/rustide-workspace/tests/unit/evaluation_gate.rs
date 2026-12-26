@@ -474,3 +474,28 @@ fn has_written_since_when_an_agent_writes_should_count_from_its_beginning_to_its
     assert_eq!(while_writing, [true, true]);
     assert_eq!([first, during, ended].map(|mark| gate.has_written_since(mark)), [true, true, false]);
 }
+
+/// Covers MCPOPTIONS-067, "Notes that cannot be deleted": here a folder has the name of a note. A person who has gone on is not asked again in the same
+/// session, until an agent writes again. A later session does not know of it.
+#[test]
+fn settle_notes_when_a_note_cannot_be_deleted_should_end_the_waiting_for_this_session() {
+    // Arrange
+    let folder = NotingFolder::new();
+    fs::create_dir_all(folder.0.path().join("Private/agent-changes/projects-0.json")).expect("the folder is writable");
+    let gate = folder.gate(Some(&[]));
+    let waits = || gate.decide(EvaluationCause::Rustide, EvaluationWork::Build).and_then(|clearance| clearance.still_holds()).is_err();
+    let at_first = waits();
+
+    // Act
+    gate.decide(EvaluationCause::Person, EvaluationWork::Load).expect("a person may").accept_changes();
+    gate.settle_notes();
+    let gone_on = waits();
+
+    // Assert
+    let is_later = folder.waits_later();
+    let writing = gate.begin_writing(folder.change("Directory.Build.props"));
+    writing.note().expect("the folder is writable");
+    writing.end();
+    assert_eq!((at_first, is_later, waits()), (true, true, true), "at first, in a later session, and after an agent wrote");
+    assert!(!gone_on, "a person has gone on, and Rustide waits again");
+}

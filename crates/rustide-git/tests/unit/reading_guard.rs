@@ -177,3 +177,43 @@ fn repositories_to_note_when_paths_are_in_different_places_should_name_the_repos
         assert_eq!([outside, inside, shown, hidden], [0, expected, expected, 0], "case: {program}");
     }
 }
+
+/// Covers GITBASE-103, "Without Git": when Git cannot be started, it runs no program either. So Rustide does not wait for a person, but reads, which says that
+/// Git is missing.
+#[test]
+fn look_up_when_git_cannot_be_started_should_let_rustide_read() {
+    // Arrange
+    let repository = repository_with_filter("sh tools/program.sh");
+    let gate = gate(&repository);
+    let missing = repository.program_at(repository.root().join("no-git-here"));
+    let guard = ReadingGuard::new(gate.clone(), Arc::new(missing));
+    write(&gate, &repository.path("a.txt"));
+
+    // Act
+    let looked_up = guard.look_up(&repository.folder());
+
+    // Assert
+    assert_eq!(looked_up, LookedUp::MayRead);
+}
+
+/// Covers GITBASE-103, "When it ends", with MCPOPTIONS-067, "Notes that cannot be deleted": here a folder has the name of a note. A person who has gone on is
+/// not asked again in the same session, until an agent writes again. A later session does not know of it.
+#[test]
+fn go_on_when_a_note_cannot_be_deleted_should_end_the_waiting_for_this_session() {
+    // Arrange
+    let repository = repository_with_filter("sh tools/program.sh");
+    fs::create_dir_all(repository.root().join("Private/agent-changes/repository-0.json")).expect("the folder can be made");
+    let gate = gate(&repository);
+    let guard = guard(&repository, &gate);
+    let at_first = guard.look_up(&repository.folder());
+
+    // Act
+    guard.go_on([repository.folder()]);
+    let gone_on = [(); 2].map(|()| guard.look_up(&repository.folder()));
+
+    // Assert
+    let later = self::guard(&repository, &self::gate(&repository)).look_up(&repository.folder());
+    write(&gate, &repository.path("a.txt"));
+    assert_eq!([at_first, later, guard.look_up(&repository.folder())], [LookedUp::Waits; 3], "at first, in a later session, and after an agent wrote");
+    assert!(gone_on.iter().all(|answer| *answer != LookedUp::Waits), "a person has gone on, and Rustide waits again: {gone_on:?}");
+}

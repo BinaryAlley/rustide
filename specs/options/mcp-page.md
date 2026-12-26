@@ -213,7 +213,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   feature. It names the permissions that are missing and no other: one that the command needs and that is on is not
   named, because the text says of each permission in it that it is off (decision). When it is MCP itself that was
   switched off before something that waited could start (MCPOPTIONS-041), the text is "This did not run. MCP was switched
-  off meanwhile." (decision, 2026-12-25).
+  off meanwhile." (decision, 2026-12-25). What a command always needs is checked first. When one of these permissions is
+  off, the text does not say yet that the projects would need Open Solutions too, because an agent has written what they
+  are built from (MCPOPTIONS-061): the agent is told that when it runs the command again (decision, 2026-12-26).
 - **MCPOPTIONS-044** (stage 1) — **Several Rustides.** They share one settings file, and agents may be working in one
   without a window. Switching MCP or a permission off must reach them all: before a dangerous command runs for an agent, and
   before an agent is given a state, the settings file is consulted, in the background, and if it holds the permission as
@@ -340,7 +342,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   restore, a run of tests or a start may go on is decided in one place, by who has caused it: a person may always, an
   agent by its permissions at that moment and by MCPOPTIONS-061, and Rustide itself by MCPOPTIONS-065. It is asked right
   before the language host, or the program, is told to begin, also for what has waited meanwhile, such as a start behind
-  its build. Nothing that evaluates can be sent to a language host without its answer. What an agent or Rustide has had
+  its build, and a build whose files were still being saved (BUILD-020; decision, 2026-12-26). Every build, run of tests
+  and start of an agent is asked about with the permissions that are on then, not with those that were on when the
+  command ran. Nothing that evaluates can be sent to a language host without its answer. What an agent or Rustide has had
   evaluated is dropped unread when the answer is no by the time it arrives, so that writing a file at the same time gains
   nothing.
 - **MCPOPTIONS-067** (stage 1) — **What agents have written outlives the session** (decision, 2026-12-26). Otherwise an
@@ -377,13 +381,18 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
     projects are built from." The same holds where the system names no private folder. Files that count for nothing are
     written as always. A person's save never fails for this, also with text of an agent in it: it counts in this session
     then, and the log says that it could not be noted.
+  - **Notes that cannot be deleted** (decision, 2026-12-26), because the folder can only be read, another program holds the
+    file, or it is no file at all: a person who has gone on is not asked again in the same session, until an agent writes
+    again. The log says that the note stays. A later session finds it, and waits once more until a person goes on.
   - Nothing of this waits on the user interface thread (AGENTS.md rule 24), and a person notices nothing of it.
   - **Known limits.** A solution that somebody has moved, copied or cloned to another folder begins without notes, because
     nobody can tell that it is the same one; agents have no command for that. Whoever deletes the private folder has
-    forgotten the notes. A file elsewhere, such as in another folder that the agent was given, is noted for the solution
-    that is open, not for others that take it in with an import. On Windows the private folder is judged by its place, `%LOCALAPPDATA%`, which belongs to the
-    user; when that variable is missing, or `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` names a folder that others can use,
-    Rustide does not notice it there.
+    forgotten the notes. When a person goes on in one Rustide while an agent writes in another one, that one makes its note
+    again after the write; when it crashes in between, the note is lost. A file elsewhere, such as in another
+    folder that the agent was given, is noted for the solution that is open, not for others that take it in with an
+    import. On Windows the private folder is judged by its place, `%LOCALAPPDATA%`, which belongs to the user; when that
+    variable is missing, or `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` names a folder that others can use, Rustide does not
+    notice it there.
 - **MCPOPTIONS-068** (stage 1) — **Known limits of what agents may do** (decision, 2026-12-26). They are left as they are:
   - **Scripts that targets run.** A target of the user's project can run a script of the solution while the project is
     loaded. An agent can change that script, whose name says nothing to MCPOPTIONS-061, and nobody can list such files. A

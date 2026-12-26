@@ -62,6 +62,7 @@ mod repository_states;
 mod repository_window;
 mod server_operations;
 mod server_window;
+mod signed_commits;
 mod stage2_repair;
 mod stage2_sweep;
 mod stage3_5_sweep;

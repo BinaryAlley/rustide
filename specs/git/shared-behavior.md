@@ -312,7 +312,9 @@ All of this is a decision of 2026-12-18.
   refused with a message. When the first read is ended before it has finished, the repository shows as not readable,
   with the reason. The branch being merged is named after a branch at the incoming commit, otherwise by the commit's
   short id. Reading never starts a program that the repository's configuration names, except the filters that Git needs
-  to compare files, and never contacts a server, also not for objects that are missing in a partial clone. When an agent
+  to compare files, and never contacts a server, also not for objects that are missing in a partial clone. Rustide shows
+  no signatures of commits, so it has Git leave them alone whatever `log.showSignature` says: no reading starts
+  `gpg.program`, also not that of the history, which an agent can open (decision, 2026-12-26). When an agent
   could have changed what such a filter does, reading waits for a person (GITBASE-103).
 - **GITBASE-096** (stage 1) — **Name and e-mail address for commits** are set with `git.set-identity` (`name`, `email`,
   `scope`): `scope` is `all` for every repository, the default when left out, or `repository` for this repository
@@ -526,12 +528,17 @@ All of this is a decision of 2026-12-18.
     change. So nobody without one gets a note. When it cannot be made, the agent's writing fails before it begins with
     "This did not run. Rustide could not note that an AI agent changes files of this Git repository." A person's save
     never fails for this.
+  - **Without Git** (decision, 2026-12-26). When Git cannot be started, it runs no program either. Then Rustide does not
+    wait, but says that Git is missing, as always (GITBASE-004).
   - **What it costs.** As long as no agent has written anything, nothing is looked up, with or without such a program.
     After that the configuration is looked up in the background when an agent writes and before Rustide reads by itself
     (AGENTS.md rule 24).
   - **Known limits.** When the user configures such a program only after the session in which an agent wrote, the next
-    session does not know of that writing. A read that is running when an agent begins to write goes on. The filters of
-    submodules, which have a configuration of their own, are not looked at.
+    session does not know of that writing. The same holds for one that is configured less than a second before the agent
+    writes, because the answer is kept that long, so that writing a thousand files does not run Git a thousand times. This
+    session knows of the writing in both cases. A read that is running when an agent begins to write goes on. The filters of
+    submodules, which have a configuration of their own, are not looked at. A repository whose `core.worktree` names a work
+    tree elsewhere is known by the folder that has its `.git`, so what agents write in that work tree is not noted for it.
 - **GITBASE-099** (stage 1) — **Temporary files of a save stay out of Git** (decision, 2026-12-20). When a save was cut off,
   its temporary file can lie in the repository, where it could not be in `.rt` (FILECMD-044). It is not listed as a change, and no operation of Rustide
   takes it: Commit All does not commit it, and says that there is nothing to commit when it is the only new file; Stage
