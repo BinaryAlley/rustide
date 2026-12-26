@@ -82,9 +82,10 @@ internal sealed class BuildPlan
     private static BuildPlan Read(string solutionPath, string? requestedConfiguration, string? requestedPlatform, bool coversAllProjects, CancellationToken cancellationToken)
     {
         SolutionFile solution = SolutionFile.Parse(solutionPath);
-        (string configuration, string platform) = ChoosePair(solution, requestedConfiguration, requestedPlatform);
+        SolutionPairs pairs = SolutionPairs.From(solution);
+        (string configuration, string platform) = pairs.ChooseForBuild(requestedConfiguration, requestedPlatform);
         Reader reader = new(SolutionPropertiesOf(solutionPath));
-        reader.AddSolution(solution, configuration, platform, coversAllProjects);
+        reader.AddSolution(solution, pairs, (configuration, platform), coversAllProjects);
         reader.AddWhatIsNeeded(cancellationToken);
         return reader.ToPlan(solution, configuration, platform);
     }
@@ -134,22 +135,6 @@ internal sealed class BuildPlan
         ["SharedCompilationId"] = $"rustide-{Guid.NewGuid():N}",
     };
 
-    // Names are compared ignoring case. The defaults are "Debug" and "Any CPU", or else the solution's first.
-    private static (string Configuration, string Platform) ChoosePair(SolutionFile solution, string? requestedConfiguration, string? requestedPlatform)
-    {
-        string configuration = Choose(solution.SolutionConfigurations.Select(pair => pair.ConfigurationName), requestedConfiguration, "Debug", "configuration");
-        string platform = Choose(solution.SolutionConfigurations.Select(pair => pair.PlatformName), requestedPlatform, "Any CPU", "platform");
-        return (configuration, platform);
-
-        static string Choose(IEnumerable<string> names, string? requested, string usual, string kind)
-        {
-            string wanted = requested ?? usual;
-            string[] known = [.. names.Where(name => !string.IsNullOrEmpty(name))];
-            return known.FirstOrDefault(name => string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
-                ?? (known.Length == 0 ? wanted : requested is null ? known[0] : throw new InvalidDataException($"The solution has no {kind} \"{requested}\"."));
-        }
-    }
-
     // Collects the projects of a plan, starting with those of the solution.
     private sealed class Reader(Dictionary<string, string> solutionProperties)
     {
@@ -158,7 +143,7 @@ internal sealed class BuildPlan
         private readonly Dictionary<string, int> _positions = new(ProjectPath.Comparer);
         private readonly Dictionary<string, PlannedProject> _leftOut = new(ProjectPath.Comparer);
 
-        public void AddSolution(SolutionFile solution, string configuration, string platform, bool coversAllProjects)
+        public void AddSolution(SolutionFile solution, SolutionPairs pairs, (string Configuration, string Platform) solutionPair, bool coversAllProjects)
         {
             foreach (ProjectInSolution project in solution.ProjectsInOrder.Where(project => project.ProjectType != SolutionProjectType.SolutionFolder))
             {
@@ -168,15 +153,11 @@ internal sealed class BuildPlan
                 {
                     _leftOut.TryAdd(path, new PlannedProject(path, null, null));
                 }
-                else if (!project.ProjectConfigurations.TryGetValue($"{configuration}|{platform}", out ProjectConfigurationInSolution? own))
-                {
-                    // A project for which the file says nothing is built in the pair of the same names.
-                    Add(new PlannedProject(path, configuration, ProjectPair.PlatformOf(platform)));
-                }
                 else
                 {
-                    PlannedProject planned = new(path, own.ConfigurationName, own.PlatformName);
-                    if (own.IncludeInBuild || coversAllProjects)
+                    ProjectPair own = pairs.PairOf(path, solutionPair);
+                    PlannedProject planned = new(path, own.Configuration, own.Platform);
+                    if (own.IsBuilt || coversAllProjects)
                     {
                         Add(planned);
                     }

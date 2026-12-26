@@ -4,7 +4,6 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.CodeAnalysis.Completion;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.FindSymbols;
-using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.Text;
 using Rustide.Host.Evaluation;
 using Rustide.Host.Protocol;
@@ -31,7 +30,7 @@ internal sealed class LanguageWorkspace : IDisposable
     private uint _nextCompletionEntryId;
     private ulong _nextOpening;
     private bool _isCompletionLoaded;
-    private MSBuildWorkspace? _solutionWorkspace;
+    private Workspace? _solutionWorkspace;
     private Solution? _solution;
     private Solution _looseSolution;
     private int _loadingSolutionCount;
@@ -81,19 +80,18 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             return new EvaluationCompletion.Failed(failure);
         }
-        MSBuildWorkspace workspace = MSBuildWorkspace.Create(ProjectPair.PropertiesOf(configuration, platform));
         lock (_lock)
         {
             _loadingSolutionCount++;
         }
         try
         {
-            Solution solution = await workspace.OpenSolutionAsync(solutionPath, cancellationToken: cancellationToken).ConfigureAwait(false);
+            Workspace workspace = await new SolutionLoader(solutionPath, configuration, platform).LoadAsync(cancellationToken).ConfigureAwait(false);
             lock (_lock)
             {
                 CloseSolutionLocked();
                 _solutionWorkspace = workspace;
-                _solution = solution;
+                _solution = workspace.CurrentSolution;
                 foreach ((string projectPath, string path) in _addedWhileLoading)
                 {
                     AddSourceFileLocked(projectPath, path);
@@ -110,12 +108,10 @@ internal sealed class LanguageWorkspace : IDisposable
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            workspace.Dispose();
             return new EvaluationCompletion.Cancelled();
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or InvalidDataException or UnauthorizedAccessException)
         {
-            workspace.Dispose();
             return new EvaluationCompletion.Failed(exception.Message);
         }
         finally

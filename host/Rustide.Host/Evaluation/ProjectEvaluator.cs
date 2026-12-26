@@ -11,7 +11,7 @@ using ProjectItem = Rustide.Host.Protocol.ProjectItem;
 namespace Rustide.Host.Evaluation;
 
 /// <summary>
-/// Evaluates projects with MSBuild. Every use of MSBuild's types is in this class, in <see cref="EvaluationInputs"/> and in <see cref="RestoreInputs"/>, which must not be reached before
+/// Evaluates projects with MSBuild. Every use of MSBuild's types is in this class, in <see cref="SolutionPairs"/>, in <see cref="EvaluationInputs"/> and in <see cref="RestoreInputs"/>, which must not be reached before
 /// <see cref="MSBuildRegistration.TryRegister"/> has succeeded.
 /// </summary>
 internal static class ProjectEvaluator
@@ -28,9 +28,10 @@ internal static class ProjectEvaluator
         | ProjectLoadSettings.IgnoreEmptyImports | ProjectLoadSettings.FailOnUnresolvedSdk;
 
     /// <summary>
-    /// Evaluates the projects in parallel and reports each one as soon as it is done. Projects not started when
-    /// <paramref name="cancellationToken"/> is cancelled are skipped.
+    /// Evaluates the projects in parallel, each in the pair that the solution file gives it (BUILDCONFIG-024), and reports each one as soon as it is done.
+    /// Projects not started when <paramref name="cancellationToken"/> is cancelled are skipped.
     /// </summary>
+    /// <param name="solutionPath">The absolute path of the solution file, or of the project itself without a solution.</param>
     /// <param name="projectPaths">The project files to evaluate.</param>
     /// <param name="report">Called once per evaluated project, from any thread, with the path as given and the outcome.</param>
     /// <param name="configuration">The solution configuration to evaluate in, or <see langword="null"/> for the default.</param>
@@ -40,6 +41,7 @@ internal static class ProjectEvaluator
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static Task EvaluateAsync(
+        string solutionPath,
         IReadOnlyList<string> projectPaths,
         Action<string, ProjectEvaluationOutcome> report,
         string? configuration,
@@ -47,13 +49,14 @@ internal static class ProjectEvaluator
         CancellationToken cancellationToken)
     {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
-        Dictionary<string, string> pair = ProjectPair.PropertiesOf(configuration, platform);
+        SolutionPairs pairs = SolutionPairs.Read(solutionPath);
+        (string Configuration, string Platform) solutionPair = pairs.Choose(configuration, platform);
         EvaluationInputs inputs = new();
         RestoreInputs restoreInputs = new();
         ParallelOptions parallelOptions = new() { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = cancellationToken };
         return Parallel.ForEachAsync(projectPaths, parallelOptions, (projectPath, _) =>
         {
-            report(projectPath, Evaluate(projectPath, context, pair, inputs, restoreInputs));
+            report(projectPath, Evaluate(projectPath, context, pairs.PairOf(projectPath, solutionPair).ToProperties(), inputs, restoreInputs));
             return ValueTask.CompletedTask;
         });
     }

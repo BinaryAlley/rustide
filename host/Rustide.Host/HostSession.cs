@@ -455,6 +455,11 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         {
             return new EvaluationCompletion.Cancelled();
         }
+        // A path that is not absolute would mean something in the folder in which the host happens to run (BUILDCONFIG-025).
+        if (!request.ProjectPaths.Prepend(request.SolutionPath).All(Path.IsPathFullyQualified))
+        {
+            return new EvaluationCompletion.Failed("The projects were not read, because the path of the solution or of a project is not absolute.");
+        }
         if (!MSBuildRegistration.TryRegister(Path.GetDirectoryName(request.SolutionPath) ?? request.SolutionPath, out string? failure))
         {
             return new EvaluationCompletion.Failed(failure);
@@ -462,6 +467,7 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         try
         {
             await ProjectEvaluator.EvaluateAsync(
+                    request.SolutionPath,
                     request.ProjectPaths,
                     (projectPath, outcome) => output.Write(new ProjectEvaluatedNotification(request.RequestId, projectPath, outcome)),
                     request.Configuration,
