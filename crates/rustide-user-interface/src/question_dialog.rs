@@ -204,14 +204,14 @@ impl Render for QuestionDialog {
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
         let gap = px(metrics.dialog_list_gap.get());
-        let agent_line = is_from_agent(&self.question).then(|| text_block(AGENT_LINE, "question-agent-line"));
+        let agent_line = is_from_agent(&self.question).then(|| dialog_text_block(AGENT_LINE, "question-agent-line"));
         let list = (!self.question.items.is_empty()).then(|| {
             let width = window.viewport_size().width - px(2.0 * metrics.dialog_content_inset.get());
             let height = list_height(&self.question, &theme, window);
             div().mt(gap).flex_none().child(self.list.render(width, height, &theme, window, context))
         });
         let (position, comparison) = self.render_comparison(&theme, window, context);
-        let note = self.question.note.as_ref().map(|note| text_block(note, "question-note").mt(gap));
+        let note = self.question.note.as_ref().map(|note| dialog_text_block(note, "question-note").mt(gap));
         // Whatever does not fit is cut off here, so the buttons can always be seen.
         let texts = div()
             .flex_1()
@@ -220,7 +220,7 @@ impl Render for QuestionDialog {
             .flex()
             .flex_col()
             .children(position)
-            .child(text_block(&self.question.text, "question-text"))
+            .child(dialog_text_block(&self.question.text, "question-text"))
             .children(agent_line)
             .children(list)
             .children(comparison)
@@ -247,8 +247,8 @@ const fn is_from_agent(question: &AskedQuestion) -> bool {
     matches!(question.origin, CommandOrigin::Agent(_))
 }
 
-/// Returns the lines of `text`, each wrapped at the width of the element around it.
-pub(crate) fn text_block(text: &str, selector: &'static str) -> Div {
+/// Returns the lines of `text` in a dialog, each wrapped at the width of the element around it. Tests find them as `selector`.
+pub fn dialog_text_block(text: &str, selector: &'static str) -> Div {
     // A space makes an empty line as high as the others.
     let drawn = |line: &str| if line.is_empty() { " ".to_owned() } else { line.to_owned() };
     let lines = lines_of(text).map(|line| div().w_full().child(drawn(line)));
@@ -283,7 +283,7 @@ fn list_height(question: &AskedQuestion, theme: &Theme, window: &Window) -> Pixe
 /// Returns how high everything but the list box is in the dialog of `question` when it is `width` wide.
 fn height_without_list(question: &AskedQuestion, width: Pixels, theme: &Theme, window: &Window) -> Pixels {
     let metrics = &theme.metrics;
-    let height_of = |text: &str| text_height(text, width - px(2.0 * metrics.dialog_content_inset.get()), theme, window);
+    let height_of = |text: &str| dialog_text_height(text, width - px(2.0 * metrics.dialog_content_inset.get()), theme, window);
     let gap = px(metrics.dialog_list_gap.get());
     let always =
         [metrics.dialog_title_bar_height, metrics.dialog_question_top, metrics.dialog_button_top, metrics.dialog_button_height, metrics.dialog_button_bottom];
@@ -294,8 +294,8 @@ fn height_without_list(question: &AskedQuestion, width: Pixels, theme: &Theme, w
     always + agent_line + list_gap + note
 }
 
-/// Returns how high `text` is when its lines are wrapped at `width`.
-pub(crate) fn text_height(text: &str, width: Pixels, theme: &Theme, window: &Window) -> Pixels {
+/// Returns how high the lines of `text` are in [`dialog_text_block`] when they are wrapped at `width`, for a dialog that is measured before it opens.
+pub fn dialog_text_height(text: &str, width: Pixels, theme: &Theme, window: &Window) -> Pixels {
     let line_height = px(theme.metrics.dialog_question_line_height.get());
     let font_size = px(theme.fonts.user_interface_size.get());
     let text_font = font(theme.fonts.user_interface_family);

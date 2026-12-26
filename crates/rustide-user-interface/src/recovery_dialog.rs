@@ -18,7 +18,7 @@ use crate::{
     check_box::outlined_check_box,
     dialog_frame, follow_column_setting, move_focus,
     offered_copy::OfferedCopy,
-    question_dialog::{text_block, text_height},
+    question_dialog::{dialog_text_block, dialog_text_height},
     recovery_choice::{OfferedSolution, RecoveryRows},
     recovery_columns::COLUMNS_SETTING,
     recovery_commands::{CLOSE, DECLINE, RECOVER, SELECT_COPY, TOGGLE_COPY, TOGGLE_SOLUTION},
@@ -225,10 +225,10 @@ impl Render for RecoveryDialog {
             .flex_col()
             .px(px(metrics.dialog_content_inset.get()))
             .pt(px(metrics.dialog_question_top.get()))
-            .child(text_block(TEXT, "recovery-text"))
+            .child(dialog_text_block(TEXT, "recovery-text"))
             .child(list)
             .children(solution.map(|offered| self.render_solution(&offered, &theme, window)))
-            .child(text_block(&note(context), "recovery-note").mt(gap))
+            .child(dialog_text_block(&note(context), "recovery-note").mt(gap))
             .child(self.render_buttons(metrics));
         dialog_frame(TITLE.into(), &give_up(), body, window, context).on_key_down(context.listener(Self::press_key))
     }
@@ -307,7 +307,7 @@ fn dialog_size(service: &Entity<RecoveryService>, window: &Window, app: &App) ->
     ];
     let fixed = parts.into_iter().fold(solution + gap + gap, |height, part| height + part.get());
     let text_width = width - px(2.0 * metrics.dialog_content_inset.get());
-    let texts = [TEXT.to_owned(), note(app)].iter().fold(px(0.0), |height, text| height + text_height(text, text_width, &theme, window));
+    let texts = [TEXT.to_owned(), note(app)].iter().fold(px(0.0), |height, text| height + dialog_text_height(text, text_width, &theme, window));
     size(width, px(fixed) + texts)
 }
 

@@ -558,6 +558,7 @@ pub use program_window_options::{ProgramIcon, program_window_options};
 pub use question::Question;
 pub use question_answer::QuestionAnswer;
 pub use question_commands::{ANSWER_QUESTION, register_question_commands};
+pub use question_dialog::{dialog_text_block, dialog_text_height};
 pub use question_id::QuestionId;
 pub use question_item::QuestionItem;
 pub use question_kind::QuestionKind;
