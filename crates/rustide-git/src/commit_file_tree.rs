@@ -1,6 +1,12 @@
 //! The [`CommitFileTree`] type: the tree of the files of a commit, as the commit details show them (GITHISTORY-050).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+use rustide_user_interface::file_icon;
+use rustide_workspace::FileKind;
 
 use crate::{CommitFile, RepositoryPath};
 
@@ -23,6 +29,17 @@ pub(crate) struct CommitTreeRow {
     pub(crate) old_path: Option<RepositoryPath>,
     /// The tooltip: the whole path, or the folder's path.
     pub(crate) tooltip: String,
+}
+
+impl CommitTreeRow {
+    /// Returns the icon that the row has in the Git Changes window.
+    pub(crate) fn icon_name(&self) -> &'static str {
+        match self.is_expanded {
+            Some(true) => "folder-open",
+            Some(false) => "folder-closed",
+            None => file_icon(FileKind::of_path(Path::new(&self.text))),
+        }
+    }
 }
 
 /// The tree of the files of a commit, with the folders that are collapsed (GITHISTORY-050).

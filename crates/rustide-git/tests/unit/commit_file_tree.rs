@@ -2,6 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use rustide_user_interface::file_icon;
+use rustide_workspace::FileKind;
+
 use crate::{ChangeKind, CommitFile, RepositoryPath, commit_file_tree::CommitFileTree};
 
 /// Returns a file at `path` with `kind`.
@@ -40,4 +43,25 @@ fn build_when_a_folder_is_collapsed_should_hide_its_files() {
     // Assert
     assert_eq!(texts(&tree), vec!["src"]);
     assert_eq!(tree.rows.first().and_then(|row| row.is_expanded), Some(false));
+}
+
+#[test]
+fn icon_name_when_rows_are_built_should_be_that_of_the_git_changes_window() {
+    // Arrange
+    let files = ["app/Cart.cs", "app/logo.png", "gone/old.txt", "notes.txt"].map(|path| file(path, ChangeKind::Modified));
+    let collapsed: BTreeSet<String> = ["gone".to_owned()].into_iter().collect();
+    let tree = CommitFileTree::build(&files, &collapsed);
+
+    // Act
+    let icons: Vec<(&str, &str)> = tree.rows.iter().map(|row| (row.text.as_str(), row.icon_name())).collect();
+
+    // Assert
+    let expected = [
+        ("app", "folder-open"),
+        ("Cart.cs", file_icon(FileKind::CSharp)),
+        ("logo.png", file_icon(FileKind::Image)),
+        ("gone", "folder-closed"),
+        ("notes.txt", file_icon(FileKind::Other)),
+    ];
+    assert_eq!(icons, expected);
 }
