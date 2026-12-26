@@ -64,6 +64,31 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 - **GITLINK-019** (L1) — Automation: the commands `git.compare-...` and those for parts of a file are in COMPARE-100 and
   COMPARE-103, what an agent may do and read in COMPARE-104 to COMPARE-106. What is compared and the differences are
   state of the comparison feature (COMPARE-101, COMPARE-102).
+- **GITLINK-027** (L1) — **What Git tells of a committed version** (decision; for GITLINK-014 and COMPARE-061 to
+  COMPARE-063). Asked for the version of a file in a commit, the Git feature answers with one of these:
+
+  | Answer | When | What comes with it |
+  |---|---|---|
+  | a text | the bytes are text, as opening a file decides it (ENCODING-001 to ENCODING-005, ENCODING-021) | the text with its line breaks as they are, its encoding with or without a byte order mark, its line ending, size and date |
+  | no text | they are not | why not, size and date |
+  | too large | the version has more than 2 MiB | size, if known, and date |
+  | not there | the commit has no file of that path; a folder and a submodule are no files | nothing |
+  | not readable | Git is not there, does not know the commit, lacks the content, or a filter that the file needs fails | what Git said |
+
+  - The version is what a checkout would write: line endings, encoding, keywords and filters are applied, so that it can
+    be compared with the file on the disk. The size is that of these bytes. When a filter that is not required fails, Git
+    gives what it stores, for example the pointer of a large file, and that is then the version, as in a checkout.
+  - The limit is that of the change marks (GITLINK-032), because opening a file has none yet. Of a larger version nothing
+    beyond the limit is read into memory, and Git is not even asked for one that it stores in more than three times the
+    limit: no encoding makes a text smaller than that. The size is then the one that Git stores. When only a filter makes
+    a version too large, its size is not known.
+  - The date is that on which the commit was made, not that of the author; not known when Git does not give it.
+  - Paths are taken literally. Where file names ignore letter case, another spelling names the file too (GITLINK-030).
+  - The change marks need only the text, so they ask for nothing else. For them every other answer is no committed version
+    (GITLINK-031). Undoing changes lets Git write the file itself, whatever it holds (GITCHANGES-062).
+  - Until the comparison shows them (COMPARE-062, COMPARE-063), a version without a text opens no comparison, and the
+    message bar says that there is no text to compare. It names neither size, date nor reason, because an agent can read
+    the message bar and need not be allowed to read the file (COMPARE-105).
 
 ### L2: Solution Explorer
 
@@ -195,3 +220,5 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
    changed, although the product does not (GITLINK-021)? *Answered (operator, 2026-12-21):* no; match the product: a
    folder keeps the padlock, a project and the solution show their own file's state only, and a solution folder has no
    glyph.
+6. For the operator: GITLINK-027 calls a version of more than 2 MiB too large, although opening a file has no limit. Should
+   a comparison take larger ones, and up to which size?
