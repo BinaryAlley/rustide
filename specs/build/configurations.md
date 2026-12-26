@@ -193,8 +193,20 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   changed or gone, and what a project is built as in a pair that somebody has changed or that is new. A file in which
   nothing differs is not written at all. How an element or a line is written does not matter: quotes, spaces, line
   breaks inside a tag, several elements in one line. What stands in a comment is no entry.
-  - A renamed name keeps its place. What else a file says about the old name of a pair, such as whether a project is
-    deployed, stays as it is written.
+  - A renamed name keeps its place, and **what belongs to it goes with it**. Taking a name away and adding another one is
+    no renaming, also when the new one stands in the same place. Several renamings before one save count as one, and two
+    names can be swapped; a list that has the same names afterwards is not written.
+    - In a project file every condition that compares the configuration, the platform or both joined, such as
+      `'$(Configuration)|$(Platform)' == 'Old|AnyCPU'`, with the old name gets the new one, on whatever element it stands
+      and whatever its spaces, quotes and letter case. A condition with several comparisons gets it in each of them.
+      What else is in a condition, such as a function that looks for a part of the name, stays as it is.
+    - If the old name still stands in such a part of a condition about the configuration or platform, the message after
+      saving names the file and says that a condition in it may still mean the old name.
+    - In a solution file the entries that say whether a project is deployed go with a renamed name of the solution. In a
+      `.sln` file, where they also name what the project is deployed as, that goes with a renamed name of the project.
+      In a `.slnx` file they say only yes or no.
+    - Files that a project imports are never changed, and nothing is said about them.
+    - When a name is taken away, conditions and entries about deploying stay as they are written.
   - A name, or what a project is built as, that another program has written into the file since the solution was opened
     stays, unless the user has changed the same.
   - In a `.slnx` file a rule for several pairs that no longer holds for all of them gives way to one for each pair that
@@ -209,6 +221,7 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   - a project file gives the names that change under a condition, since they would then hold only sometimes;
   - the new text would lack something of the old one that was not to be changed, or would not say what was changed.
     Rustide compares both before it writes: every project, folder, other element, comment and line.
+    The old name of a renaming, where BUILDCONFIG-055 replaces it, is all that may differ beside the names and rules.
 - **BUILDCONFIG-057** (stage 4) — **What follows a save** (decision, 2026-12-26). Once the files are written, whatever
   had them written, Rustide goes on as after a Git operation that changed them:
   - a project that is built as something else in the active pair now, or whose own file was written, is read again, and
