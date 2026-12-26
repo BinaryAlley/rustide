@@ -47,7 +47,7 @@ pub(crate) const MISSING_VERSION: &str = "Does not exist";
 const NO_COMMITTED_TEXT: &str = "The last commit has no text of this file that can be compared.";
 
 /// What is said when the staged version has no text to compare, with the same limits.
-const NO_STAGED_TEXT: &str = "The staged version has no text that can be compared.";
+pub(crate) const NO_STAGED_TEXT: &str = "The staged version has no text that can be compared.";
 
 /// Why a version that a commit has is not shown when it is no file (COMPARE-073).
 const NO_FILE: &str = "Git has no text of this file, as for a repository inside this one.";

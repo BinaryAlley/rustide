@@ -15,7 +15,7 @@ use crate::{
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
     changes_window::short_id,
-    compared_versions::{WantedRight, WantedVersion, WantedVersions},
+    compared_versions::{AskedComparison, WantedRight, WantedVersion, WantedVersions},
 };
 
 /// The input of the command.
@@ -88,7 +88,8 @@ impl GitService {
             is_stash: snapshot.stashes.iter().any(|stash| stash.id == commit),
             detection: SystemEncoding::detection(context),
         };
-        self.show_versions(snapshot.top_folder.clone(), file, move |reader| committed.find(reader), context);
+        let asked = AskedComparison { top_folder: snapshot.top_folder.clone(), file, in_index: None };
+        self.show_versions(asked, move |reader| committed.find(reader), context);
         Ok(())
     }
 }

@@ -65,6 +65,7 @@ use crate::{
     history_window::GitRepositoryWindow,
     identity::{IdentityState, register_identity_commands},
     identity_form::PendingCommit,
+    index_comparison::FollowedComparison,
     known_repository::{KnownRepository, is_same_repository, scan_known_repositories},
     named_places::NamedPlaces,
     operation_command::{OperationCommand, OperationContext, OperationProblem, delete_branch_agent_needs, find_stash, is_newest_commit},
@@ -228,6 +229,8 @@ pub struct GitService {
     conflict_baseline: BTreeMap<RepositoryPath, Option<u64>>,
     /// The comparisons with the last commit that were opened, which follow it (COMPARE-051).
     pub(crate) open_comparisons: Vec<OpenComparison>,
+    /// The open comparisons in which a version from the index has part, which are looked at after each reading (COMPARE-051).
+    pub(crate) followed_comparisons: Vec<FollowedComparison>,
     /// The numbers of stage operations whose conflict markers the user confirmed to stage anyway (GITCONFLICT-021).
     confirmed_marker_stages: BTreeSet<u64>,
     /// The remote and branch that a push-like operation that runs will push to, for the question after a refused push (GITREMOTE-042).
@@ -809,6 +812,7 @@ impl GitService {
             bar_message: None,
             conflict_baseline: BTreeMap::new(),
             open_comparisons: Vec::new(),
+            followed_comparisons: Vec::new(),
             confirmed_marker_stages: BTreeSet::new(),
             running_push_target: None,
             remotes: RemotesState::default(),
@@ -2044,6 +2048,8 @@ impl GitService {
             self.show(state, context);
             self.follow_last_commit(context);
         }
+        // The state can be the same although another version is staged.
+        self.follow_index(context);
         self.refs_epoch = self.refs_epoch.saturating_add(1);
         self.take_over_operations(false, context);
         self.drop_foreign_waiting_operations();

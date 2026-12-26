@@ -79,6 +79,7 @@ mod identity;
 mod identity_dialog;
 mod identity_form;
 mod ignore_rules;
+mod index_comparison;
 mod index_stage;
 mod known_repository;
 mod named_places;

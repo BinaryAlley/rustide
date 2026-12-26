@@ -41,6 +41,7 @@ mod compare_staged;
 mod compare_with_previous;
 mod compared_commits;
 mod compared_commits_tab;
+mod comparisons_follow_the_index;
 mod dialogs_over_options;
 mod exiting;
 mod following_changes;

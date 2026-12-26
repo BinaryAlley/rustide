@@ -8,35 +8,32 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Context, SharedString, WeakEntity};
 use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, ComparisonWithFile, EarlierText};
 use rustide_text::EncodingDetection;
-use rustide_user_interface::{CommandDispatcher, FileAccess, SystemEncoding};
+use rustide_user_interface::{CommandDispatcher, FileAccess};
 
 use crate::{
-    ChangeKind, ChangeSection, GitService, IndexStage, RepositoryPath, RepositoryReader, RepositorySnapshot,
-    changes_rows::absolute_os_path,
-    changes_window::short_id,
+    GitService, RepositoryPath, RepositoryReader,
     compare_commands::{CommittedReading, MISSING_VERSION, may_read},
+    index_comparison::IndexComparison,
     reading_guard::ReadingGuard,
 };
-
-/// What the staged version is called above the texts (COMPARE-012).
-const STAGED: &str = "Staged";
 
 /// What the file on the disk is called above the texts (COMPARE-012).
 pub(crate) const WORKING_TREE: &str = "Working tree";
 
-/// Which versions of a file that Git's index has part in are compared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IndexComparison {
-    /// The last commit with the staged version.
-    CommitWithStaged,
-    /// The staged version with the file.
-    StagedWithFile,
+/// Which comparison is asked for, as far as that is known before Git is asked.
+pub(crate) struct AskedComparison {
+    /// The repository's top folder.
+    pub(crate) top_folder: PathBuf,
+    /// The file, whose path is followed before Git is asked about it (COMPARE-105).
+    pub(crate) file: PathBuf,
+    /// What the comparison follows in the index, with the path of the file in the repository, or `None` when its versions never change.
+    pub(crate) in_index: Option<(IndexComparison, RepositoryPath)>,
 }
 
 /// A version that Git keeps, as it is to be read.
 #[derive(Debug, Clone)]
 pub(crate) struct WantedVersion {
-    /// The commit, or the name of an [`IndexStage`]. `None` stands for no version at all, such as the one before the first commit.
+    /// The commit, or the name of an [`crate::IndexStage`]. `None` stands for no version at all, such as the one before the first commit.
     pub(crate) revision: Option<String>,
     /// The path that the file has in it.
     pub(crate) place: RepositoryPath,
@@ -74,8 +71,38 @@ pub(crate) struct WantedVersions {
     pub(crate) commit: Option<SharedString>,
 }
 
-/// What was read for a comparison.
-pub(crate) enum ReadVersions {
+/// Which version Git has under a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum VersionId {
+    /// None.
+    Missing,
+    /// The one with this id.
+    Known(String),
+    /// Git could not tell that, or the file on the disk is meant.
+    Unknown,
+}
+
+/// The versions that a comparison shows, by which it is found out whether they are others later (COMPARE-051).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShownVersions {
+    /// Which versions they are, the left one first.
+    ids: [VersionId; 2],
+    /// What they are called.
+    names: [SharedString; 2],
+    /// The path that the file has in the left one.
+    left_path: PathBuf,
+}
+
+/// What was read, with what tells later whether it is still so.
+pub(crate) struct ReadVersions {
+    /// Which versions were read.
+    pub(crate) shown: ShownVersions,
+    /// The versions.
+    pub(crate) comparison: ReadComparison,
+}
+
+/// A comparison as the editor takes it.
+pub(crate) enum ReadComparison {
     /// Two versions that Git keeps.
     Both(ComparisonOfVersions),
     /// A version that Git keeps, with the file.
@@ -86,7 +113,7 @@ pub(crate) enum ReadVersions {
 
 /// Reads versions on a background thread.
 #[derive(Clone)]
-struct VersionsReader {
+pub(crate) struct VersionsReader {
     /// What reads them.
     reader: Arc<dyn RepositoryReader>,
     /// What decides whether Git may read in the repository.
@@ -95,10 +122,19 @@ struct VersionsReader {
 
 impl WantedRight {
     /// Returns the path of the file at the right.
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         match self {
             Self::Version(version) => &version.path,
             Self::File(path) | Self::DeletedFile(path) => path,
+        }
+    }
+
+    /// Returns what the version at the right is called when it exists.
+    fn name(&self) -> SharedString {
+        match self {
+            Self::Version(version) => version.name.clone(),
+            Self::File(_) => WORKING_TREE.into(),
+            Self::DeletedFile(_) => MISSING_VERSION.into(),
         }
     }
 }
@@ -109,80 +145,99 @@ impl WantedVersions {
     /// # Errors
     ///
     /// Returns why `access` does not allow one of them, as the sentence that the agent gets.
-    fn check(&self, access: &FileAccess) -> Result<(), String> {
+    pub(crate) fn check(&self, access: &FileAccess) -> Result<(), String> {
         access.check(self.right.path(), None)?;
         access.check(&self.left.path, None)
-    }
-
-    /// Returns what both versions are, with what [`IndexComparison`] stands for in `snapshot`, for the file at `place`.
-    ///
-    /// # Errors
-    ///
-    /// Returns why nothing can be compared, in a sentence.
-    fn in_index(kind: IndexComparison, place: &RepositoryPath, snapshot: &RepositorySnapshot, app: &App) -> Result<Self, String> {
-        let on_this_computer = |of: &RepositoryPath| {
-            absolute_os_path(&snapshot.top_folder, of).ok_or_else(|| format!("{} cannot be opened on this computer.", of.to_shown_text()))
-        };
-        let path = on_this_computer(place)?;
-        let of_section = |section: ChangeSection| snapshot.files.iter().find(move |file| file.section == section && file.path == *place);
-        let staged = WantedVersion { revision: Some(IndexStage::Staged.name().to_owned()), place: place.clone(), path: path.clone(), name: STAGED.into() };
-        let (left, right, kept_as) = match kind {
-            IndexComparison::CommitWithStaged => {
-                let commit = snapshot.commit.clone().ok_or_else(|| "The repository has no commit to compare with yet.".to_owned())?;
-                let earlier_place = of_section(ChangeSection::Staged).and_then(|file| file.old_path.clone()).unwrap_or_else(|| place.clone());
-                let earlier_path = on_this_computer(&earlier_place)?;
-                let left = WantedVersion { name: short_id(&commit).into(), revision: Some(commit), place: earlier_place, path: earlier_path };
-                (left, WantedRight::Version(staged), "the staged version")
-            }
-            IndexComparison::StagedWithFile => {
-                let is_deleted = of_section(ChangeSection::Changes).is_some_and(|file| file.kind == ChangeKind::Deleted);
-                let right = if is_deleted { WantedRight::DeletedFile(path) } else { WantedRight::File(path) };
-                (staged, right, "the staged version")
-            }
-        };
-        Ok(Self { top_folder: snapshot.top_folder.clone(), left, right, detection: SystemEncoding::detection(app), kept_as: kept_as.to_owned(), commit: None })
     }
 }
 
 impl VersionsReader {
-    /// Reads what `wanted` names for whoever has `access`. Both paths are followed first (COMPARE-105). Blocks, so it is called on a background thread
-    /// (AGENTS.md rule 24).
+    /// Reads what `wanted` names for whoever has `access`. Blocks, so it is called on a background thread (AGENTS.md rule 24).
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::check`] returns.
+    fn read(&self, wanted: &WantedVersions, access: &FileAccess) -> Result<ReadVersions, String> {
+        self.check(wanted, access)?;
+        let shown = self.look_at(wanted);
+        let comparison = self.comparison(wanted, &shown.ids);
+        Ok(ReadVersions { shown, comparison })
+    }
+
+    /// Reads what `wanted` names as [`Self::read`] does, or returns `None` when the versions are still those of `known`.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::check`] returns.
+    pub(crate) fn read_others(&self, wanted: &WantedVersions, access: &FileAccess, known: &ShownVersions) -> Result<Option<ReadVersions>, String> {
+        self.check(wanted, access)?;
+        let shown = self.look_at(wanted);
+        if shown == *known {
+            return Ok(None);
+        }
+        let comparison = self.comparison(wanted, &shown.ids);
+        Ok(Some(ReadVersions { shown, comparison }))
+    }
+
+    /// Checks whether the versions of `wanted` may be read for whoever has `access`. Both paths are followed for that (COMPARE-105).
     ///
     /// # Errors
     ///
     /// Returns that `access` does not allow one of the paths, or that Git may not read. Agents can read the sentence, so it names nothing.
-    fn read(&self, wanted: &WantedVersions, access: &FileAccess) -> Result<ReadVersions, String> {
+    fn check(&self, wanted: &WantedVersions, access: &FileAccess) -> Result<(), String> {
         wanted.check(access)?;
         access.check_on_disk(wanted.right.path())?;
         access.check_on_disk(&wanted.left.path)?;
-        may_read(&self.guard, &wanted.top_folder)?;
-        let left = |other: Option<&WantedVersion>| self.version(wanted, &wanted.left, other);
-        let with_file = |file: &Path, version: SharedString| {
-            let ComparedVersion { path, version: earlier_version, text } = left(None);
-            ComparisonWithFile { file: file.to_path_buf(), earlier_path: path, earlier_version, earlier_text: text, version }
-        };
-        Ok(match &wanted.right {
-            WantedRight::Version(right) => {
-                ReadVersions::Both(ComparisonOfVersions { left: left(Some(right)), right: self.version(wanted, right, Some(&wanted.left)) })
-            }
-            WantedRight::File(file) => ReadVersions::WithFile(with_file(file, WORKING_TREE.into())),
-            WantedRight::DeletedFile(file) => ReadVersions::WithDeletedFile(with_file(file, MISSING_VERSION.into())),
-        })
+        may_read(&self.guard, &wanted.top_folder)
     }
 
-    /// Reads `version` of `wanted`, which is compared with `other`, or with the file when that is `None`. Whether it exists is found out first.
-    fn version(&self, wanted: &WantedVersions, version: &WantedVersion, other: Option<&WantedVersion>) -> ComparedVersion {
-        let missing = || ComparedVersion { path: version.path.clone(), version: MISSING_VERSION.into(), text: EarlierText::Missing };
-        let Some(revision) = &version.revision else { return missing() };
-        // Why the id could not be read is told by reading the version, which fails too.
-        if matches!(self.reader.read_version_id(&wanted.top_folder, revision, &version.place), Ok(None)) {
-            return missing();
+    /// Returns which versions `wanted` names now. This comes before the texts, so a version that changes in between counts as another one at the next look.
+    fn look_at(&self, wanted: &WantedVersions) -> ShownVersions {
+        let right_id = if let WantedRight::Version(right) = &wanted.right { self.id_of(wanted, right) } else { VersionId::Unknown };
+        let ids = [self.id_of(wanted, &wanted.left), right_id];
+        ShownVersions { ids, names: [wanted.left.name.clone(), wanted.right.name()], left_path: wanted.left.path.clone() }
+    }
+
+    /// Returns which version Git has where `version` of `wanted` is.
+    fn id_of(&self, wanted: &WantedVersions, version: &WantedVersion) -> VersionId {
+        let Some(revision) = &version.revision else { return VersionId::Missing };
+        match self.reader.read_version_id(&wanted.top_folder, revision, &version.place) {
+            Ok(Some(id)) => VersionId::Known(id),
+            Ok(None) => VersionId::Missing,
+            Err(said) => {
+                // Reading the version fails too, and tells why.
+                tracing::debug!(reason = said.reason(), "the id of a version could not be read");
+                VersionId::Unknown
+            }
         }
+    }
+
+    /// Reads the versions of `wanted`, which have the ids `left_id` and `right_id`.
+    fn comparison(&self, wanted: &WantedVersions, [left_id, right_id]: &[VersionId; 2]) -> ReadComparison {
+        let left = |other: Option<&WantedVersion>| self.version(wanted, (&wanted.left, left_id), other);
+        let with_file = |file: &Path| {
+            let ComparedVersion { path, version, text } = left(None);
+            ComparisonWithFile { file: file.to_path_buf(), earlier_path: path, earlier_version: version, earlier_text: text, version: wanted.right.name() }
+        };
+        match &wanted.right {
+            WantedRight::Version(right) => {
+                ReadComparison::Both(ComparisonOfVersions { left: left(Some(right)), right: self.version(wanted, (right, right_id), Some(&wanted.left)) })
+            }
+            WantedRight::File(file) => ReadComparison::WithFile(with_file(file)),
+            WantedRight::DeletedFile(file) => ReadComparison::WithDeletedFile(with_file(file)),
+        }
+    }
+
+    /// Reads `version` of `wanted`, which has `id` and is compared with `other`, or with the file when that is `None`.
+    fn version(&self, wanted: &WantedVersions, (version, id): (&WantedVersion, &VersionId), other: Option<&WantedVersion>) -> ComparedVersion {
+        let Some(commit) = version.revision.clone().filter(|_| *id != VersionId::Missing) else {
+            return ComparedVersion { path: version.path.clone(), version: MISSING_VERSION.into(), text: EarlierText::Missing };
+        };
         let reading = CommittedReading {
             reader: Arc::clone(&self.reader),
             guard: Arc::clone(&self.guard),
             top_folder: wanted.top_folder.clone(),
-            commit: revision.clone(),
+            commit,
             place: version.place.clone(),
             detection: wanted.detection,
             compared_with: other.map(|known| (known.revision.clone().unwrap_or_default(), known.place.clone())),
@@ -191,7 +246,7 @@ impl VersionsReader {
     }
 }
 
-impl ReadVersions {
+impl ReadComparison {
     /// Shows the comparison in its tab, which is kept as `wanted` says.
     ///
     /// # Errors
@@ -207,63 +262,43 @@ impl ReadVersions {
 }
 
 impl GitService {
-    /// Returns which versions are compared for the file at `place` in `section` of the Git Changes window, or `None` when it is the last commit with the file
-    /// (COMPARE-071).
-    ///
-    /// # Errors
-    ///
-    /// Returns in a sentence that the section has nothing to compare in this way.
-    pub(crate) fn index_comparison(&self, section: Option<ChangeSection>, place: &RepositoryPath) -> Result<Option<IndexComparison>, String> {
-        let snapshot = self.state().usable_snapshot()?;
-        let is_staged = snapshot.files.iter().any(|file| file.section == ChangeSection::Staged && file.path == *place);
-        match section {
-            Some(ChangeSection::Staged) if is_staged => Ok(Some(IndexComparison::CommitWithStaged)),
-            Some(ChangeSection::Staged) => Err("This file has no staged changes.".to_owned()),
-            Some(ChangeSection::Changes) if is_staged => Ok(Some(IndexComparison::StagedWithFile)),
-            Some(ChangeSection::Unmerged) => Err("The versions of a file in conflict are compared with the commands for conflicts.".to_owned()),
-            Some(ChangeSection::Changes) | None => Ok(None),
-        }
+    /// Returns what reads versions in the background.
+    pub(crate) fn versions_reader(&self) -> VersionsReader {
+        VersionsReader { reader: self.repository_reader(), guard: self.reading_guard() }
     }
 
-    /// Shows the versions of the file at `place` that `kind` stands for, once they are read. What goes wrong then is said in the message bar.
-    ///
-    /// # Errors
-    ///
-    /// Returns why nothing is compared, or that an agent may not use one of the paths.
-    pub(crate) fn compare_in_index(&self, kind: IndexComparison, place: &RepositoryPath, context: &Context<'_, Self>) -> Result<(), String> {
-        let wanted = WantedVersions::in_index(kind, place, self.state().usable_snapshot()?, context)?;
-        wanted.check(&FileAccess::now(context))?;
-        self.show_versions(wanted.top_folder.clone(), wanted.right.path().to_path_buf(), move |_| Ok(wanted), context);
-        Ok(())
-    }
-
-    /// Reads the versions of `file` that `find` returns in the background, and shows them on behalf of whoever this happens for. `find` may ask Git in the
-    /// repository at `top_folder`, because the path was followed before (COMPARE-105). What goes wrong is said in the message bar.
+    /// Reads the versions of `asked` that `find` returns in the background, and shows them on behalf of whoever this happens for. `find` may ask Git, because
+    /// the path of the file was followed before (COMPARE-105). What goes wrong is said in the message bar.
     pub(crate) fn show_versions(
         &self,
-        top_folder: PathBuf,
-        file: PathBuf,
+        asked: AskedComparison,
         find: impl FnOnce(&dyn RepositoryReader) -> Result<WantedVersions, String> + Send + 'static,
         context: &Context<'_, Self>,
     ) {
-        let (origin, access) = (CommandDispatcher::origin(context), FileAccess::now(context));
-        let reader = VersionsReader { reader: self.repository_reader(), guard: self.reading_guard() };
+        let AskedComparison { top_folder, file, in_index } = asked;
+        let (origin, access, reader) = (CommandDispatcher::origin(context), FileAccess::now(context), self.versions_reader());
         let reading = context.background_spawn(async move {
             access.check_on_disk(&file)?;
             may_read(&reader.guard, &top_folder)?;
             let wanted = find(&*reader.reader)?;
             let read = reader.read(&wanted, &access)?;
-            Ok((wanted, read))
+            Ok::<_, String>((wanted, read))
         });
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let read: Result<(WantedVersions, ReadVersions), String> = reading.await;
-                let shown = read.and_then(|(wanted, versions)| {
-                    task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| versions.open(&wanted, origin_app)))
+                let shown = reading.await.and_then(|(wanted, versions)| {
+                    let ReadVersions { shown, comparison } = versions;
+                    let view = task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| comparison.open(&wanted, origin_app)))?;
+                    Ok((view, wanted.top_folder, shown))
                 });
-                if let Err(message) = shown
-                    && let Err(error) = service.update(task_context, |git, update_context| git.show_information(message, update_context))
-                {
+                let followed = service.update(task_context, |git, update_context| match (shown, in_index) {
+                    (Ok((view, folder, versions)), Some(compared)) => {
+                        git.follow_comparison_in_index(view, compared, (folder, versions), update_context);
+                    }
+                    (Ok(_), None) => {}
+                    (Err(message), _) => git.show_information(message, update_context),
+                });
+                if let Err(error) = followed {
                     tracing::debug!(%error, "Git ended before a comparison opened");
                 }
             })

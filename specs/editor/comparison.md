@@ -253,7 +253,15 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   one now, after a commit, a stage or a switch of branches, that side is read again. A commit named by its id never
   changes. A file changed by another program follows OUTSIDE-011. A comparison with the last commit is one tab, whichever
   commit that is: after another one, the text and the name at the left are the new ones, and the place in view stays
-  (decision).
+  (decision). In detail (decisions):
+  - Each comparison with the staged version is looked at whenever the state of the repository was read again
+    (GITBASE-015), also when the list of changed files is the same, since a file can be staged twice. Git tells the ids
+    of both versions, and only when one of them or a name is another one are the texts read.
+  - What a comparison compares stays. That of a staged file goes on comparing the last commit with the staged version
+    after a commit or after unstaging, when both are the same (COMPARE-061). A staged version that is not there any more
+    does not exist (COMPARE-064).
+  - Beside the working file, a staged version without a text does not take the place of a text (GITLINK-027).
+  - While another repository is open, a comparison keeps what it shows.
 
 ### Modes
 

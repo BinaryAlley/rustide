@@ -1,0 +1,157 @@
+//! Integration tests for what an open comparison does when one of its versions is another one now, after staging and after a commit (COMPARE-051).
+
+use rustide_commands::CommandOutcome;
+use rustide_git::{ChangedFile, CommittedVersion, IndexStage, RepositoryReading, fixtures::RepositorySnapshotOverrides};
+use rustide_testkit::Override;
+
+use crate::{
+    changes_window::{ChangesWindow, modified, snapshot_of, staged},
+    compare_staged::shown,
+    git_shell::work_path,
+};
+
+/// The command.
+const COMPARE: &str = "git.compare-with-unmodified";
+
+/// The last commit at first.
+const FIRST: &str = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0";
+
+/// A later commit.
+const LATER: &str = "e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4";
+
+/// The file.
+const FILE: &str = "src/Cart.cs";
+
+/// Returns what Git reads when `commit` is the last one and `files` are changed.
+fn reading(commit: &str, files: Vec<ChangedFile>) -> RepositoryReading {
+    let overrides = RepositorySnapshotOverrides {
+        commit: Override::Fixed(Some(commit.to_owned())),
+        files: Override::Fixed(files),
+        ..RepositorySnapshotOverrides::default()
+    };
+    RepositoryReading::Ready(Box::new(snapshot_of(overrides)))
+}
+
+/// Opens the window with [`FILE`] staged and changed again, with a text for the first commit and for the staged version, and compares it from `section`.
+///
+/// # Errors
+///
+/// Returns why that could not be set up.
+fn window_comparing(section: &str) -> Result<ChangesWindow, String> {
+    let RepositoryReading::Ready(snapshot) = reading(FIRST, vec![staged(FILE), modified(FILE)]) else { return Err("there is no repository".to_owned()) };
+    let mut changes = ChangesWindow::with_snapshot(&snapshot)?;
+    changes.git.shell.reader.answer_committed_file(FIRST, FILE, Some("committed\n"));
+    stage(&changes, "staged\n");
+    let outcome = changes.run(COMPARE, &[("path", &work_path(FILE).to_string_lossy()), ("section", section)]);
+    changes.git.window.run_until_parked();
+    if outcome == CommandOutcome::Completed { Ok(changes) } else { Err(format!("{outcome:?}")) }
+}
+
+/// Lets the index have `text`.
+fn stage(changes: &ChangesWindow, text: &str) {
+    changes.git.shell.reader.answer_committed_file(IndexStage::Staged.name(), FILE, Some(text));
+}
+
+/// Reads the repository again, which is as `now` says.
+fn read_again(changes: &mut ChangesWindow, now: RepositoryReading) {
+    changes.git.shell.refresh();
+    let answered = changes.git.shell.answer_next(now);
+    changes.git.window.run_until_parked();
+    assert_eq!(answered, Ok(()));
+}
+
+/// Returns how many tabs are open.
+fn tab_count(changes: &ChangesWindow) -> usize {
+    changes.git.shell.context.read(|app| changes.git.shell.documents.read(app).documents().len())
+}
+
+/// Covers COMPARE-051: after the file was staged again, the staged version is read again on the side where it is, in the same tab, even when the list of
+/// changed files is the same as before.
+#[test]
+fn comparison_when_the_file_is_staged_again_should_show_the_new_staged_version() {
+    for (section, side) in [("staged", 1), ("changes", 0)] {
+        // Arrange
+        let mut changes = window_comparing(section).expect("the comparison opens");
+        stage(&changes, "staged again\n");
+
+        // Act
+        read_again(&mut changes, reading(FIRST, vec![staged(FILE), modified(FILE)]));
+
+        // Assert
+        let (names, texts) = shown(&changes).expect("a comparison is shown");
+        assert_eq!(texts[side], "staged again\n", "section: {section}");
+        assert_eq!(names[side], "Cart.cs (Staged)", "section: {section}");
+        assert_eq!(tab_count(&changes), 1, "section: {section}");
+    }
+}
+
+/// Covers COMPARE-051: after a commit the left side is that commit, by name and text. It stays the comparison of the staged version.
+#[test]
+fn comparison_when_the_staged_file_is_committed_should_show_the_new_commit_at_the_left() {
+    // Arrange
+    let mut changes = window_comparing("staged").expect("the comparison opens");
+    changes.git.shell.reader.answer_committed_file(LATER, FILE, Some("staged\n"));
+
+    // Act
+    read_again(&mut changes, reading(LATER, Vec::new()));
+
+    // Assert
+    let expected = (["Cart.cs (e5f6a7b8)", "Cart.cs (Staged)"], ["staged\n", "staged\n"]);
+    assert_eq!(shown(&changes), Some((expected.0.map(str::to_owned), expected.1.map(str::to_owned))));
+    assert_eq!(tab_count(&changes), 1);
+}
+
+/// Covers COMPARE-051 and COMPARE-064: a staged version that is not there any more, as after a new file was unstaged, is empty.
+#[test]
+fn comparison_when_nothing_is_staged_any_more_should_show_that_the_version_does_not_exist() {
+    // Arrange
+    let mut changes = window_comparing("staged").expect("the comparison opens");
+    changes.git.shell.reader.answer_committed_file(IndexStage::Staged.name(), FILE, None);
+
+    // Act
+    read_again(&mut changes, reading(FIRST, vec![modified(FILE)]));
+
+    // Assert
+    let (names, texts) = shown(&changes).expect("a comparison is shown");
+    assert_eq!((names[1].as_str(), texts[1].as_str()), ("Cart.cs (Does not exist)", ""));
+}
+
+/// Covers COMPARE-051 and GITLINK-027: beside the file, a staged version without a text does not take the place of a text, and the message bar says so once.
+#[test]
+fn comparison_when_the_staged_version_has_no_text_any_more_should_keep_the_one_it_shows() {
+    // Arrange
+    let mut changes = window_comparing("changes").expect("the comparison opens");
+    let version = CommittedVersion::TooLarge { size: Some(98_765_432), date: None };
+    changes.git.shell.reader.answer_committed_version(IndexStage::Staged.name(), FILE, version);
+
+    // Act
+    read_again(&mut changes, reading(FIRST, vec![staged(FILE), modified(FILE)]));
+
+    // Assert
+    assert_eq!(shown(&changes).map(|(_, [left, _])| left).as_deref(), Some("staged\n"));
+    assert!(changes.bar_text().contains("staged version"), "message bar: {}", changes.bar_text());
+}
+
+/// Covers COMPARE-051: a reading after which both versions are the same reads no text, and a closed comparison is not followed.
+#[test]
+fn comparison_when_its_versions_are_the_same_or_it_is_closed_should_read_nothing() {
+    // Arrange
+    let mut changes = window_comparing("staged").expect("the comparison opens");
+    let count = |known: &ChangesWindow| known.git.shell.reader.committed_file_reads().len();
+    let before = count(&changes);
+
+    // Act
+    read_again(&mut changes, reading(FIRST, vec![staged(FILE)]));
+    let after_the_same = count(&changes);
+    changes.run("file.close", &[]);
+    changes.git.window.run_until_parked();
+    let is_closed = tab_count(&changes) == 0;
+    stage(&changes, "staged again\n");
+    read_again(&mut changes, reading(FIRST, vec![staged(FILE), modified(FILE)]));
+
+    // Assert
+    assert!(before > 0, "the comparison read its versions");
+    assert_eq!(after_the_same, before);
+    assert!(is_closed, "the tab is closed");
+    assert_eq!(count(&changes), before);
+}
