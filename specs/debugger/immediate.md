@@ -43,7 +43,8 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   has no number; `int.Parse("x")` is refused with an error number, while an exception that a method of the program throws
   comes with its type and its properties.
 - **IMMEDIATE-005** (stage 1) — **What the debugger gives is written unchanged**, an object with its members one level
-  deep (inferred from the exception), and at most 100 of them, then a line with the number of the others (decision). If
+  deep (inferred from the exception), and at most 100 of them, then a line with the number of the others, or, when 100
+  came and the debugger does not say how many there are, that there can be more (decision). If
   the pinned debugger cannot do something, such as declaring a variable, its message stands there (decision, AGENTS.md
   rule 30).
 - **IMMEDIATE-006** (stage 1) — **History** (observed). Up in the last line brings the input before, each further Up an
@@ -60,11 +61,12 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   - All of these are decisions: the copied input takes the place of what was in the last line, and the caret stays at
     the same place in it. After a click on an answer, typing goes on at the end of the last line. Backspace and Delete do
     nothing above the last line. Of a selection that begins above the last line, typing and Cut replace the part that is
-    in the last line.
+    in the last line, whichever end of the selection the caret is at.
   - Typed or pasted text that the command of IMMEDIATE-022 would refuse for its characters or its length is not taken,
     and the status bar says why.
 - **IMMEDIATE-009** (stage 1) — **Context menu** (observed): Cut "Ctrl+X", Copy "Ctrl+C", Paste "Ctrl+V"; Clear All. A
-  semicolon stands for a separator. Clear All empties the sheet and leaves the history (the second half is a decision).
+  semicolon stands for a separator. Clear All empties the sheet and leaves the history, and the last line
+  with the caret where it is (all but the first of these are decisions).
 - **IMMEDIATE-010** (stage 1) — **After the session** the text stays, and the window can be opened (observed). In the
   product, input without a session builds and starts the program, runs the line in it and ends it again: `1+1` was
   answered with `2` after some seconds, and the caret of the editor had moved to the beginning of `Main` (observed).
@@ -86,6 +88,14 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   in view when it was. IMMEDIATE-020 to
   IMMEDIATE-029 say which commands and fields there are, and what of it is for agents; IMMEDIATE-036 has those of
   completion.
+
+- **IMMEDIATE-038** (stage 1) — **All lines of one text run in one place** (decision, 2026-12-26): in the pause and in the
+  call in which the first of them ran, for a person's text as for an agent's. When another call is chosen meanwhile, the
+  lines behind still run in the first one. When the program has run on meanwhile, also when it is paused again by then,
+  they are not run, and the sheet says so as for any line that cannot be run.
+- **IMMEDIATE-039** (stage 1) — **Several lines pasted with the caret above the last line** (decision, 2026-12-26) are run
+  with what stands in the last line, as if the caret were at its end. An earlier input that the caret is on is not copied
+  then, because that would run it again without anybody having pressed Enter.
 
 ### Commands, state and agents
 
