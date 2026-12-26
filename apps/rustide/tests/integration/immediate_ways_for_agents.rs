@@ -6,7 +6,7 @@ use std::fs;
 
 use rustide_automation::RunOutcome;
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{AgentConnections, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS};
+use rustide_user_interface::{AgentConnections, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::{
@@ -322,4 +322,44 @@ fn evaluate_immediate_when_the_person_steps_between_two_lines_should_not_run_the
     assert_eq!(evaluated(&paused.program), [SENT], "a line of an earlier pause was run at another statement");
     let of_second = lines_of(&lines(&paused.shell), number + 1);
     assert_eq!(of_second.last().map(|(_, kind, _)| kind.as_str()), Some("message"), "{of_second:?}");
+}
+
+/// Covers IMMEDIATE-038 with IMMEDIATE-025: before the second line of an agent the settings file is looked at, which takes a moment while another program
+/// writes it. The person takes a step in that moment, and the program is paused again with its calls listed before the file can be read. The second line is not
+/// run there, although the agent still may run it.
+#[test]
+fn evaluate_immediate_when_the_person_steps_while_the_settings_file_is_read_should_not_run_the_second_line() {
+    // Arrange
+    let paused = sheet_shell().expect("the program pauses");
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    paused.shell.context.update(|app| SettingsRegistry::start(app, Some(folder.path().to_path_buf())));
+    paused.shell.settle();
+    switch_everything_on(&paused).expect("the user switches the permissions on");
+    paused.shell.settle();
+    let settings = folder.path().join("settings.json");
+    let written = fs::read_to_string(&settings).expect("the settings are written");
+    paused.shell.fake_adapter.hold_next_value(SENT, ANSWER_TO_AGENT);
+    let number = begin_for(&paused.shell, AGENT, &format!("{SENT}\n{TYPED}")).expect("the text is run");
+    let pause_count = |shell: &DebugLimitsShell| shell.state("debug.session").get("pauseCount").and_then(Value::as_u64);
+    let first_pause = pause_count(&paused.shell);
+    fs::write(&settings, "{").expect("the file can be written");
+    paused.program.answer_late();
+    let is_answered = paused.wait_until(|waiting| lines_of(&lines(&waiting.shell), number).len() == 2);
+
+    // Act
+    let stepped = paused.shell.start_for(CommandOrigin::User, &[], "debug.step-over", &[]);
+    let has_paused_again = paused.wait_until(|waiting| {
+        let is_marked = waiting.shell.state("debug.next-statement").get("isMarked") == Some(&json!(true));
+        pause_count(&waiting.shell) > first_pause && is_marked
+    });
+    let is_still_read = paused.shell.state(SHEET).get("isEvaluating") == Some(&json!(true));
+    fs::write(&settings, written).expect("the file can be written");
+    wait_for_the_answer(&paused.shell).expect("the text is over");
+
+    // Assert
+    assert_eq!((is_answered, stepped, has_paused_again, is_still_read), (true, CommandOutcome::Completed, true, true));
+    assert_eq!(evaluated(&paused.program), [SENT], "a line of an earlier pause was run at another statement");
+    let of_second = lines_of(&lines(&paused.shell), number + 1);
+    let told = of_second.last().map(|(text, kind, _)| (text.contains("run on"), kind.as_str()));
+    assert_eq!(told, Some((true, "message")), "{of_second:?}");
 }

@@ -139,6 +139,41 @@ fn evaluate_when_the_program_is_paused_should_tell_the_answer_and_that_variables
     assert_eq!(program.requests().into_iter().filter_map(asked_in).take(2).collect::<Vec<_>>(), [2, 2]);
 }
 
+/// Covers IMMEDIATE-038: expressions that belong together are evaluated in the call that was the current one for the first of them, whichever is chosen
+/// meanwhile, and not at all once the program has run on, also when it is paused at the same place again.
+#[test]
+fn evaluate_in_when_the_program_has_run_on_should_refuse() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    debugged.fake_adapter.set_frames(vec![frame(1, "Add"), frame(2, "Main")]);
+    debugged.fake_adapter.set_values("depth", &["4"]);
+    let current_call = || debugged.command(|service, _| service.current_call());
+    let without_a_session = current_call();
+    let program = debugged.begin_running(1).expect("the program runs");
+    let while_running = current_call();
+    program.pause("breakpoint");
+    assert!(debugged.wait_until(|waiting| current(waiting).is_some()), "the frames are not listed");
+    let call = current_call().expect("there is a current call");
+    let evaluate = || debugged.command(|service, context| service.evaluate_in(call, "depth".to_owned(), context));
+    let pause = || debugged.command(|service, _| service.paused_frames().map(|(number, _)| number));
+
+    // Act
+    debugged.command(|service, context| service.choose_frame(1, context)).expect("the call can be chosen");
+    let in_first_call = evaluate();
+    let is_asked = debugged.wait_until(|_| program.requests().iter().any(|request| matches!(request, AdapterRequest::Evaluate { .. })));
+    program.pause("breakpoint");
+    let is_paused_again = debugged.wait_until(|waiting| pause() == Some(2) && current(waiting).is_some());
+    let in_next_pause = evaluate();
+
+    // Assert
+    assert_eq!(without_a_session, Err(DebugServiceError::NoSession));
+    assert!(matches!(while_running, Err(DebugServiceError::Session(_))), "{while_running:?}");
+    assert_eq!((in_first_call, is_asked, is_paused_again), (Ok(1), true, true));
+    assert_eq!(in_next_pause, Err(DebugServiceError::PauseOver));
+    let asked_in = |request| if let AdapterRequest::Evaluate { frame_id, .. } = request { Some(frame_id.get()) } else { None };
+    assert_eq!(program.requests().into_iter().filter_map(asked_in).collect::<Vec<_>>(), [1]);
+}
+
 /// Covers IMMEDIATE-012 with DEBUGRUN-027: when the program goes on instead of answering, that is told, and no variables are asked for because of it.
 #[test]
 fn evaluate_when_the_program_runs_on_should_tell_so_without_outdating_variables() {

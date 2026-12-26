@@ -25,8 +25,8 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     AgentPermissions, BreakpointService, ChosenFrame, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedExpression,
-    DebuggedModule, DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, MarkNote, OutputService, READ_PROGRAM_OUTPUT, RunPlace,
-    StateRegistry, StatusMessage, frame_destinations::FrameDestinations, refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
+    DebuggedModule, DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, MarkNote, OutputService, PausedCall, READ_PROGRAM_OUTPUT,
+    RunPlace, StateRegistry, StatusMessage, frame_destinations::FrameDestinations, refresh_main_window_overlays, register_exit_work, told_program::ToldProgram,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -94,7 +94,9 @@ impl Global for MainDebug {}
 /// - [`DebugService::evaluate`] has an expression of the user evaluated in the current call, one at a time. It runs code of the program, so whoever offers it
 ///   to an agent asks for the permission to run programs as well as for that to read what a program holds. What comes of it is emitted once as a
 ///   [`DebuggedExpression`], however it ends. As it can change any value, the subscribers of the variables get [`DebuggedVariables::Outdated`] after it and ask
-///   for theirs again (IMMEDIATE-013). A Continue and a step do not wait behind it: they end it.
+///   for theirs again (IMMEDIATE-013). A Continue and a step do not wait behind it: they end it. Whoever has several expressions that belong together keeps the
+///   [`DebugService::current_call`] of the first one and has all of them evaluated there with [`DebugService::evaluate_in`], which refuses once the program has
+///   run on (IMMEDIATE-038).
 /// - A feature by which the user chooses the exceptions to pause at tells them with [`DebugService::set_exception_breaks`], when it is registered and on every
 ///   change. The service keeps them, for a session that goes on and for every later one. Without such a feature a program pauses only at exceptions that
 ///   nothing handles (DEBUGRUN-063, DEBUGRUN-065).
@@ -343,13 +345,34 @@ impl DebugService {
     /// Returns [`DebugServiceError::NoSession`] without a session, what [`DebugSession::evaluate`] returns when the program is not paused or works on an
     /// expression, and [`DebugServiceError::CallsNotListed`] when there is no current call. The debugger is asked nothing then.
     pub fn evaluate(&mut self, expression: String, context: &mut Context<'_, Self>) -> Result<u64, DebugServiceError> {
-        let session = self.session().ok_or(DebugServiceError::NoSession)?;
-        if !matches!(session.state(), DebugSessionState::Paused { .. }) {
-            return Err(DebugSessionError::NotPaused { state: session.state().clone() }.into());
-        }
+        let call = self.current_call()?;
+        self.evaluate_in(call, expression, context)
+    }
+
+    /// Returns the current call of the paused program, for [`Self::evaluate_in`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, [`DebugServiceError::Session`] when the program is not paused, and
+    /// [`DebugServiceError::CallsNotListed`] when there is no current call.
+    pub fn current_call(&self) -> Result<PausedCall, DebugServiceError> {
+        let (start, pause) = self.current_pause()?;
         let frame_id = self.current_frame().map(|frame| frame.id).ok_or(DebugServiceError::CallsNotListed)?;
+        Ok(PausedCall { start, pause, frame_id })
+    }
+
+    /// Has `expression` evaluated as [`Self::evaluate`] does, in `call`, whichever call is the current one by now.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, [`DebugServiceError::PauseOver`] when the program is in another pause than `call`, and what
+    /// [`DebugSession::evaluate`] returns when the program is not paused or works on an expression. The debugger is asked nothing then.
+    pub fn evaluate_in(&mut self, call: PausedCall, expression: String, context: &mut Context<'_, Self>) -> Result<u64, DebugServiceError> {
+        if self.current_pause()? != (call.start, call.pause) {
+            return Err(DebugServiceError::PauseOver);
+        }
         let number = self.expression_count.saturating_add(1);
-        self.command(|asked| asked.evaluate(number, expression, frame_id), context)?;
+        self.command(|asked| asked.evaluate(number, expression, call.frame_id), context)?;
         self.expression_count = number;
         Ok(number)
     }
@@ -647,6 +670,21 @@ impl DebugService {
     /// Returns the session; `None` while there is none, which includes the time in which its debugger is being started.
     fn session(&self) -> Option<&DebugSession> {
         self.shown_run().map(|run| &run.session)
+    }
+
+    /// Returns the number of the start of the session and that of the pause that its program is in.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, and [`DebugServiceError::Session`] when the program is not paused.
+    fn current_pause(&self) -> Result<(u64, u64), DebugServiceError> {
+        let run = self.shown_run().ok_or(DebugServiceError::NoSession)?;
+        match run.session.state() {
+            DebugSessionState::Paused { .. } => Ok((run.number, run.session.pause_count())),
+            state @ (DebugSessionState::Starting | DebugSessionState::Running | DebugSessionState::Ended(_)) => {
+                Err(DebugSessionError::NotPaused { state: state.clone() }.into())
+            }
+        }
     }
 
     /// Returns the debugger and the program of the session; `None` while there is no session.

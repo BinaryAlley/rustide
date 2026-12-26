@@ -199,6 +199,7 @@ mod output_service;
 mod output_viewport;
 mod package_restore;
 mod path_dialog;
+mod paused_call;
 mod pin;
 mod place_starter;
 mod pointed_values;
@@ -536,6 +537,7 @@ pub use package_restore::{RESTORE_PACKAGES, restore_packages, restore_packages_a
 pub use path_dialog::PathDialog;
 #[cfg(any(test, feature = "fixtures"))]
 pub use path_dialog::fail_path_dialogs;
+pub use paused_call::PausedCall;
 pub use place_starter::{PlaceStart, PlaceStartCheck, PlaceStartEnablement, PlaceStarter, register_place_starter};
 pub use pointed_values::{
     PointedText, PointedValue, PointedValueFinder, PointedValuePresence, PointedValueSize, PointedValues, ValueEnding, ValueRequester, register_pointed_values,

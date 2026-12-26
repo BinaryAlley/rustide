@@ -29,6 +29,9 @@ pub enum DebugServiceError {
     /// The program is paused, and the debugger has not listed the calls of its thread, so there is none to work in.
     #[error("the debugger has not listed the calls of the paused program")]
     CallsNotListed,
+    /// The program has run on since it was paused in the call that was asked for, so that call is not there any more (IMMEDIATE-038).
+    #[error("the program has run on from where it was paused")]
+    PauseOver,
     /// The debugger knows no source file of the call, so there is nothing to show of it (DEBUGRUN-113).
     #[error("the debugger knows no source of this call")]
     FrameWithoutSource,

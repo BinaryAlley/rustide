@@ -6,8 +6,8 @@ use gpui::{App, Context, Entity, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_editor::Movement;
 use rustide_user_interface::{
-    AgentConnections, AgentPermissions, CommandDispatcher, DebugPhase, DebugService, DebuggedExpression, OutputPlace, OutputReading, OutputViewport,
-    READ_PROGRAM_OUTPUT, RUN_PROGRAMS, main_document_well, text_between,
+    AgentConnections, AgentPermissions, CommandDispatcher, DebugPhase, DebugService, DebugServiceError, DebuggedExpression, OutputPlace, OutputReading,
+    OutputViewport, PausedCall, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, main_document_well, text_between,
 };
 use rustide_workspace::ExpressionAnswer;
 
@@ -54,6 +54,8 @@ struct RunningInputs {
     origin: CommandOrigin,
     /// The one that is run, or that was run last.
     current: InputMark,
+    /// The call that the first one runs in, where all of them run (IMMEDIATE-038).
+    call: PausedCall,
     /// The number of the evaluation whose answer is awaited, or `None` while it is looked up whether the next one may be run.
     evaluation: Option<u64>,
     /// The ones behind it.
@@ -254,15 +256,15 @@ impl ImmediateService {
         let first = lines.first().ok_or_else(|| "The text has nothing to run.".to_owned())?;
         self.check_nothing_awaited()?;
         let origin = CommandDispatcher::origin(context);
-        let evaluation = ask(origin, first, context)?;
-        Ok(self.begin(lines, origin, Ok(evaluation), context))
+        let begun = ask_first(origin, first, context)?;
+        Ok(self.begin(lines, origin, Ok(begun), context))
     }
 
     /// Gives up the evaluation whose answer is awaited and the lines behind it, and says so in the sheet (IMMEDIATE-012). Without one nothing happens.
     pub(crate) fn cancel(&mut self, context: &mut Context<'_, Self>) {
         let Some(running) = self.running.take() else { return };
         if running.evaluation.is_none() {
-            self.drop_waiting(running, "The evaluation was given up.", context);
+            self.drop_waiting(running.waiting, "The evaluation was given up.", context);
             return;
         }
         DebugService::global(context).update(context, DebugService::cancel_evaluation);
@@ -367,12 +369,12 @@ impl ImmediateService {
         let lines = runnable_lines(text);
         let Some(first) = lines.first() else { return };
         let origin = CommandDispatcher::origin(context);
-        let asked = ask(origin, first, context);
-        self.begin(lines, origin, asked, context);
+        let begun = ask_first(origin, first, context);
+        self.begin(lines, origin, begun, context);
     }
 
-    /// Begins to run `lines`, of which the first one is evaluated already or was refused as `asked` says, and returns its number.
-    fn begin(&mut self, lines: Vec<String>, origin: CommandOrigin, asked: Result<u64, String>, context: &mut Context<'_, Self>) -> u64 {
+    /// Begins to run `lines`, of which the first one is evaluated already or was refused as `begun` says, and returns its number.
+    fn begin(&mut self, lines: Vec<String>, origin: CommandOrigin, begun: Result<(PausedCall, u64), String>, context: &mut Context<'_, Self>) -> u64 {
         let is_from_agent = matches!(origin, CommandOrigin::Agent(_));
         let first = self.input_count.saturating_add(1);
         if !is_from_agent {
@@ -387,34 +389,30 @@ impl ImmediateService {
         });
         let waiting: VecDeque<WaitingInput> = numbered.collect();
         self.input_count = number;
-        self.take_turn(
-            RunningInputs { origin, current: InputMark { number: first, is_from_agent }, evaluation: None, waiting, checking: None },
-            asked,
-            context,
-        );
+        match begun {
+            Ok((call, evaluation)) => {
+                let current = InputMark { number: first, is_from_agent };
+                self.take_turn(RunningInputs { origin, current, call, evaluation: None, waiting, checking: None }, evaluation, context);
+            }
+            Err(reason) => self.drop_waiting(waiting, &reason, context),
+        }
         first
     }
 
-    /// Writes the next input of `running`. It is evaluated already, with the number in `asked`, or was refused for the reason there, which is written below it;
-    /// what is behind it is not run then.
-    fn take_turn(&mut self, mut running: RunningInputs, asked: Result<u64, String>, context: &mut Context<'_, Self>) {
-        match asked {
-            Ok(evaluation) => {
-                let Some(input) = running.waiting.pop_front() else { return };
-                self.write(&input.text, LineKind::Input, input.mark, context);
-                running.current = input.mark;
-                running.evaluation = Some(evaluation);
-                self.running = Some(running);
-            }
-            Err(reason) => self.drop_waiting(running, &reason, context),
-        }
-    }
-
-    /// Writes the next input of `running` and below it that it was not run, nor what follows, for the reason that the sentence `reason` tells.
-    fn drop_waiting(&mut self, mut running: RunningInputs, reason: &str, context: &mut Context<'_, Self>) {
+    /// Writes the next input of `running`, which is evaluated already, with the number `evaluation`.
+    fn take_turn(&mut self, mut running: RunningInputs, evaluation: u64, context: &mut Context<'_, Self>) {
         let Some(input) = running.waiting.pop_front() else { return };
         self.write(&input.text, LineKind::Input, input.mark, context);
-        let dropped = if running.waiting.is_empty() { "This was not run." } else { "This and what follows was not run." };
+        running.current = input.mark;
+        running.evaluation = Some(evaluation);
+        self.running = Some(running);
+    }
+
+    /// Writes the first input of `waiting` and below it that it was not run, nor what follows, for the reason that the sentence `reason` tells.
+    fn drop_waiting(&mut self, mut waiting: VecDeque<WaitingInput>, reason: &str, context: &mut Context<'_, Self>) {
+        let Some(input) = waiting.pop_front() else { return };
+        self.write(&input.text, LineKind::Input, input.mark, context);
+        let dropped = if waiting.is_empty() { "This was not run." } else { "This and what follows was not run." };
         self.write(&format!("{dropped} {reason}"), LineKind::Message, input.mark, context);
     }
 
@@ -432,7 +430,7 @@ impl ImmediateService {
         }
         // What an agent sent is checked again before each line, also against what another Rustide has written into the settings file (IMMEDIATE-025).
         if let Err(reason) = check_agent(running.origin, context) {
-            self.drop_waiting(running, &reason, context);
+            self.drop_waiting(running.waiting, &reason, context);
             return;
         }
         let followed = AgentPermissions::follow_settings_file(context);
@@ -454,14 +452,17 @@ impl ImmediateService {
         }
         match check_agent(running.origin, context) {
             Ok(()) => self.run_next(running, context),
-            Err(reason) => self.drop_waiting(running, &reason, context),
+            Err(reason) => self.drop_waiting(running.waiting, &reason, context),
         }
     }
 
     /// Has the next input of `running` evaluated.
     fn run_next(&mut self, running: RunningInputs, context: &mut Context<'_, Self>) {
-        let asked = running.waiting.front().map_or(Err(String::new()), |input| ask(running.origin, &input.text, context));
-        self.take_turn(running, asked, context);
+        let Some(input) = running.waiting.front() else { return };
+        match ask(running.origin, running.call, &input.text, context) {
+            Ok(evaluation) => self.take_turn(running, evaluation, context),
+            Err(reason) => self.drop_waiting(running.waiting, &reason, context),
+        }
     }
 
     /// Writes `answer` below the input `input` (IMMEDIATE-004, IMMEDIATE-005).
@@ -512,17 +513,34 @@ pub(crate) enum DeletedSide {
     After,
 }
 
-/// Has the input `line` evaluated in the paused program for `origin`, and returns the number of the evaluation.
+/// Has the input `line`, the first of a text, evaluated for `origin` in the current call of the paused program, and returns that call and the number of the
+/// evaluation.
+///
+/// # Errors
+///
+/// Returns why not, as [`ask`] does.
+fn ask_first(origin: CommandOrigin, line: &str, app: &mut App) -> Result<(PausedCall, u64), String> {
+    check_paused(app)?;
+    let call = DebugService::global(app).read(app).current_call().map_err(|error| refusal(&error))?;
+    ask(origin, call, line, app).map(|evaluation| (call, evaluation))
+}
+
+/// Has the input `line` evaluated in `call` for `origin`, and returns the number of the evaluation.
 ///
 /// # Errors
 ///
 /// Returns why not, as a sentence. It has the word for the state of the session when that is the reason (DEBUGRUN-075).
-fn ask(origin: CommandOrigin, line: &str, app: &mut App) -> Result<u64, String> {
+fn ask(origin: CommandOrigin, call: PausedCall, line: &str, app: &mut App) -> Result<u64, String> {
     check_paused(app)?;
     let expression = expression_of(line).to_owned();
     let debugger = DebugService::global(app);
-    let asked = CommandDispatcher::run_for(app, origin, |origin_app| debugger.update(origin_app, |service, context| service.evaluate(expression, context)));
-    asked.map_err(|error| format!("The debugger cannot run it now: {error}."))
+    let evaluate = |origin_app: &mut App| debugger.update(origin_app, |service, context| service.evaluate_in(call, expression, context));
+    CommandDispatcher::run_for(app, origin, evaluate).map_err(|error| refusal(&error))
+}
+
+/// Returns the sentence that says that the debugger does not evaluate a line because of `error`.
+fn refusal(error: &DebugServiceError) -> String {
+    format!("The debugger cannot run it now: {error}.")
 }
 
 /// Checks that the program is paused.
