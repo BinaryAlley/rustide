@@ -541,6 +541,52 @@ fn search_when_the_selected_item_is_removed_should_drop_it_and_keep_the_search()
     assert_eq!(search_field(&state, "resultsFor"), Some(&json!("customer")), "state: {state}");
 }
 
+/// Covers OUTSIDE-062 and OUTSIDE-064: in the full tree and in the results the next item is selected instead of one that is gone, and nothing is opened.
+#[test]
+fn evaluated_project_when_the_selected_file_is_gone_should_select_the_next_item_without_opening_it() {
+    for searched in ["", "customer"] {
+        // Arrange
+        let shell = SearchShell::with_solution().expect("the shell can be set up");
+        if searched.is_empty() {
+            shell.run_on("solution-explorer.expand-node", "Sample.Library");
+        } else {
+            shell.search_for(searched);
+        }
+        shell.run_on("solution-explorer.select-node", "customer.json");
+        let selected_before = shell.selected();
+        let opened_before = shell.opened();
+
+        // Act
+        shell.load.evaluate_project_with("Sample.Library", &["Helpers/MyCustomerHelper.cs", "CUSTOMERUPPER.txt"]);
+        shell.context.run_until_parked();
+
+        // Assert
+        assert_eq!(selected_before.as_deref(), Some("customer.json"), "searched: {searched}");
+        assert_eq!(shell.selected().as_deref(), Some("CUSTOMERUPPER.txt"), "searched: {searched}");
+        assert_eq!(shell.opened(), opened_before, "searched: {searched}");
+    }
+}
+
+/// Covers OUTSIDE-062: nobody knows what is in a project that cannot be read, so its selected file is selected again once it can.
+#[test]
+fn evaluated_project_when_it_could_not_be_read_for_a_while_should_select_the_same_file_again() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.run_on("solution-explorer.expand-node", "Sample.Library");
+    shell.run_on("solution-explorer.select-node", "customer.json");
+    shell.load.fail_project("Sample.Library");
+    shell.context.run_until_parked();
+    let while_failed = shell.selected();
+
+    // Act
+    shell.load.evaluate_project("Sample.Library");
+    shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!(while_failed, None);
+    assert_eq!(shell.selected().as_deref(), Some("customer.json"));
+}
+
 /// Covers SESEARCH-057: a search covers what is loaded, and each project's matches appear when it has loaded.
 #[test]
 fn search_when_projects_load_later_should_add_the_matches_of_each_project() {

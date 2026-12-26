@@ -115,6 +115,11 @@ impl SolutionTree {
         self.project_position(path).and_then(|position| self.projects_by_name.get(position)).map(|project| project.node_id)
     }
 
+    /// Returns whether the node `node_id` is a project whose contents this tree knows: not one that is still loading or could not be loaded.
+    pub fn is_loaded_project(&self, node_id: NodeId) -> bool {
+        self.project_files.contains_key(&node_id)
+    }
+
     /// Returns an index that answers [`Self::project_of`] in one step, for asking about many files. Making it takes a look at every file of every project, so
     /// it is work for the background.
     pub fn project_index(&self) -> ProjectIndex<'_> {

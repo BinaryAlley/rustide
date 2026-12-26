@@ -2,7 +2,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use rustide_workspace::{NodeId, SearchQuery, SearchedTree, SolutionFile, SolutionNode, SolutionSession, SolutionTree};
+use rustide_workspace::{NodeId, SearchQuery, SearchedTree, SolutionFile, SolutionNode, SolutionSession, SolutionTree, fixtures::SampleSolutionLoad};
 
 use crate::{
     expansion::Expansion,
@@ -157,23 +157,87 @@ fn next_beginning_with_when_rows_match_should_give_the_next_visible_one() {
     assert_eq!(text_of(&tree, from_the_top), Some("\u{c4}hre.md"), "with nothing selected it begins at the first row");
 }
 
+/// Covers OUTSIDE-062: what is still there stays expanded and selected.
 #[test]
 fn follow_when_the_solution_changed_should_keep_what_is_expanded_and_selected() {
     // Arrange
     let mut tree = ExplorerTree::full(sample_tree("more.md"));
-    let more = node(&tree, "more.md");
-    tree.select(more);
+    let notes = node(&tree, "notes.md");
+    tree.select(notes);
 
     // Act
     let replaced = tree.follow(sample_tree("other.md"));
 
     // Assert
-    let without_the_file = (texts(&tree), tree.selected(), tree.selected_key().is_some());
-    tree.follow(sample_tree("more.md"));
     assert_eq!(replaced.row_count(), 7);
-    assert_eq!(without_the_file.0.get(1..), Some(["src", "tools", "notes.md", "other.md", "readme.md", "build.md"].map(str::to_owned).as_slice()));
-    assert_eq!((without_the_file.1, without_the_file.2), (None, true), "its file is gone, but not forgotten");
-    assert_eq!(text_of(&tree, tree.selected()), Some("more.md"), "it is back");
+    assert_eq!(texts(&tree).get(1..), Some(["src", "tools", "notes.md", "other.md", "readme.md", "build.md"].map(str::to_owned).as_slice()));
+    assert_eq!(text_of(&tree, tree.selected()), Some("notes.md"));
+}
+
+/// Covers OUTSIDE-062: the next sibling that is left is selected, else the previous one, else the parent, and the same for a parent that is gone too.
+#[test]
+fn follow_when_the_selected_node_is_gone_should_select_what_is_beside_it() {
+    const FILES: &[&str] = &["Helpers/One.cs", "Helpers/Two.cs", "a.txt", "b.txt", "c.txt", "settings.json", "settings.Development.json"];
+    let cases: [(&str, &[&str], &str); 7] = [
+        ("a.txt", &["a.txt"], "b.txt"),
+        ("a.txt", &["a.txt", "b.txt"], "c.txt"),
+        ("settings.json", &["settings.json", "settings.Development.json"], "c.txt"),
+        ("b.txt", &["b.txt", "c.txt", "settings.json", "settings.Development.json"], "a.txt"),
+        ("Two.cs", &["Helpers/Two.cs"], "One.cs"),
+        ("settings.Development.json", &["settings.Development.json"], "settings.json"),
+        ("One.cs", &["Helpers/One.cs", "Helpers/Two.cs"], "a.txt"),
+    ];
+    let load = SampleSolutionLoad::new();
+    for (selected, gone, expected) in cases {
+        // Arrange
+        let mut tree = ExplorerTree::full(Arc::new(load.tree_with_files("Sample.Library", FILES)));
+        let selected_node = node(&tree, selected);
+        tree.select(selected_node);
+        let left: Vec<&str> = FILES.iter().copied().filter(|file| !gone.contains(file)).collect();
+
+        // Act
+        tree.follow(Arc::new(load.tree_with_files("Sample.Library", &left)));
+
+        // Assert
+        assert_eq!(text_of(&tree, tree.selected()), Some(expected), "{selected} is selected, gone: {gone:?}");
+    }
+}
+
+/// Covers OUTSIDE-062: nothing is expanded for the new selection, which stays inside the collapsed node that the old one was in.
+#[test]
+fn follow_when_the_gone_node_was_inside_a_collapsed_one_should_expand_nothing() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    let (more, source) = (node(&tree, "more.md"), node(&tree, "src"));
+    tree.select(more);
+    tree.set_expanded(source, false);
+
+    // Act
+    tree.follow(sample_tree("other.md"));
+
+    // Assert
+    assert_eq!((text_of(&tree, tree.selected()), tree.selected_row()), (Some("notes.md"), None));
+    assert_eq!(texts(&tree).get(1..), Some(["src", "build.md"].map(str::to_owned).as_slice()));
+}
+
+/// Covers OUTSIDE-062: a file of a project that is not read is not known to be gone, so it is remembered.
+#[test]
+fn follow_when_the_project_is_not_read_should_remember_what_was_selected() {
+    // Arrange
+    let load = SampleSolutionLoad::new();
+    let with_library = Arc::new(load.tree_with_files("Sample.Library", &["a.txt", "b.txt"]));
+    let mut tree = ExplorerTree::full(Arc::clone(&with_library));
+    let file = node(&tree, "a.txt");
+    tree.select(file);
+
+    // Act
+    tree.follow(Arc::new(load.tree_with_files("Sample.App", &["Program.cs"])));
+
+    // Assert
+    let while_not_read = (tree.selected(), tree.selected_key().is_some());
+    tree.follow(with_library);
+    assert_eq!(while_not_read, (None, true), "it is not there, but not forgotten");
+    assert_eq!(text_of(&tree, tree.selected()), Some("a.txt"), "it is back");
 }
 
 /// Covers SESEARCH-056: what the user collapses or expands while results are brought up to date holds for the new ones.

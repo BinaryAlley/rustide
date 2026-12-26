@@ -557,6 +557,7 @@ impl SolutionExplorer {
         let Some(results) = &mut self.search.results else { return };
         let had_matches = results.rows().row_count() > 0;
         let replaced = results.replace_rows(rows, expansion);
+        results.select_beside_gone(&replaced);
         if !had_matches {
             self.select_result();
         }

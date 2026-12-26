@@ -96,6 +96,24 @@ fn parent_when_called_should_lead_from_a_node_to_the_root() {
     assert_eq!(parents, [None, Some(root), Some(folder), None]);
 }
 
+/// Covers OUTSIDE-062: what is in a project is known once it was read, also when that is nothing.
+#[test]
+fn is_loaded_project_when_the_contents_are_known_should_hold_for_that_project_alone() {
+    // Arrange
+    let mut tree = SolutionTree::with_root(SolutionNode::new(NodeKey::new("root"), NodeKind::Solution, "Solution".to_owned(), None), 1);
+    let root = tree.root();
+    let [empty, loading, failed] =
+        [("empty", NodeKind::Project(ProjectKind::CSharp)), ("loading", NodeKind::Project(ProjectKind::CSharp)), ("failed", NodeKind::FailedProject)]
+            .map(|(name, kind)| tree.add_child(root, NodeKey::new("root").child(name), kind, name.to_owned(), None));
+    tree.set_project_files(empty, Arc::default());
+
+    // Act
+    let answers = [empty, loading, failed, root].map(|node_id| tree.is_loaded_project(node_id));
+
+    // Assert
+    assert_eq!(answers, [true, false, false, false]);
+}
+
 /// Covers DOCWELL-042 and DOCWELL-046: the projects a file belongs to are found by its path and returned in name order.
 #[test]
 fn projects_of_when_a_file_belongs_to_several_projects_should_return_them_by_name_and_its_own_first() {

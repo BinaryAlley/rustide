@@ -1,9 +1,9 @@
 //! The [`ExplorerTree`] type.
 
-use std::{collections::HashSet, mem, ops::Range, sync::Arc};
+use std::{collections::HashSet, iter, mem, ops::Range, sync::Arc};
 
 use rustide_user_interface::{RowExpansion, StatePart, TreeRow, TreeStatus};
-use rustide_workspace::{NodeId, NodeKey, SearchedTree, SolutionNode, SolutionTree};
+use rustide_workspace::{NodeId, NodeKey, NodeKind, SearchedTree, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
@@ -22,7 +22,7 @@ pub(crate) struct ExplorerTree {
     rows: VisibleRows,
     /// The expanded nodes.
     expansion: Expansion,
-    /// The key of the selected node, which stays when the node goes away for a while.
+    /// The key of the selected node, which stays while the node's project is not loaded (OUTSIDE-062).
     selected: Option<NodeKey>,
 }
 
@@ -77,9 +77,48 @@ impl ExplorerTree {
         &self.expansion
     }
 
-    /// Shows the full tree `tree`, a later snapshot, keeping what is expanded and selected. Returns the rows it replaces, for the caller to drop.
+    /// Shows the full tree `tree`, a later snapshot, keeping what is expanded and selected, or selecting what is beside a selected node that is gone. Returns
+    /// the rows it replaces, for the caller to drop.
     pub(crate) fn follow(&mut self, tree: Arc<SolutionTree>) -> VisibleRows {
-        mem::replace(&mut self.rows, VisibleRows::new(ShownTree::Full(tree), &self.expansion))
+        let replaced = mem::replace(&mut self.rows, VisibleRows::new(ShownTree::Full(tree), &self.expansion));
+        self.select_beside_gone(&replaced);
+        replaced
+    }
+
+    /// Selects what was beside the selected node in `before`, the rows shown until now, when that node is known to be gone: its next sibling that is left, else
+    /// the previous one, else its parent, and beside the parent when that is gone too. Nothing is expanded for it. A node of a project that is not loaded now
+    /// is only remembered (OUTSIDE-062, OUTSIDE-064).
+    pub(crate) fn select_beside_gone(&mut self, before: &VisibleRows) {
+        let tree = before.tree();
+        let Some(key) = self.selected.as_ref().filter(|key| self.find(key).is_none()) else { return };
+        let Some(gone) = tree.solution_tree().find(key).filter(|node_id| tree.contains(*node_id)) else { return };
+        if self.is_in_unloaded_project(tree, gone) {
+            return;
+        }
+        let beside = iter::successors(Some(gone), |node_id| tree.parent(*node_id)).find_map(|node_id| self.key_beside(tree, node_id));
+        if beside.is_some() {
+            self.selected = beside;
+        }
+    }
+
+    /// Returns whether the node `node_id` of the earlier tree `tree` was in a project that this one has, but knows no contents of.
+    fn is_in_unloaded_project(&self, tree: &ShownTree, node_id: NodeId) -> bool {
+        iter::successors(tree.parent(node_id), |parent| tree.parent(*parent))
+            .filter_map(|parent| tree.solution_tree().node(parent))
+            .filter(|parent| matches!(parent.kind(), NodeKind::Project(_) | NodeKind::FailedProject))
+            .filter_map(|project| self.solution_tree().find(project.key()))
+            .any(|project| !self.solution_tree().is_loaded_project(project))
+    }
+
+    /// Returns the key of the node nearest to the node `node_id` of the earlier tree `tree` that this one has too: of its siblings below it, else of those
+    /// above it, else of its parent.
+    fn key_beside(&self, tree: &ShownTree, node_id: NodeId) -> Option<NodeKey> {
+        let parent = tree.parent(node_id)?;
+        let siblings = tree.children(parent);
+        let place = siblings.iter().position(|sibling| *sibling == node_id)?;
+        let (above, below) = siblings.split_at_checked(place)?;
+        let candidates = below.iter().chain(above.iter().rev()).copied().chain([parent]);
+        candidates.filter_map(|candidate| tree.solution_tree().node(candidate)).map(SolutionNode::key).find(|key| self.find(key).is_some()).cloned()
     }
 
     /// Shows `rows`, which were built with `expansion` expanded while the user may have gone on expanding and collapsing nodes. Returns the rows they replace,

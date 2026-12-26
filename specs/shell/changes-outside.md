@@ -275,7 +275,12 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   selection stays, and the rows on screen keep their place as far as possible. If the selected item goes, its next
   sibling is selected, else the previous one, else its parent, without opening anything (observed for the kept
   selection and the next sibling, decision for the rest). A file that is
-  replaced keeps its node and what is expanded under it.
+  replaced keeps its node and what is expanded under it. In detail (decision, 2026-12-26):
+  - Siblings that went at the same time are passed over. When the parent is gone too, as a folder is whose last file went,
+    the same rule holds for the parent, and so on up to the solution.
+  - Nothing is expanded or collapsed for it: beside an item inside a collapsed node the selection stays inside that node.
+  - It holds only for what is known to be gone. While the project of the selected item is not read yet, or could not be
+    read, nothing is selected but the item is remembered, and it is selected again when it is back.
 - **OUTSIDE-063** (stage 3) — A rename on disk is a row that goes and one that comes. If the system reported both names
   together, the node keeps its selection and expansion under the new name (decision; in the product a renamed folder is
   collapsed afterwards and the selection moves to its next sibling, observed).
