@@ -13,7 +13,7 @@ use rustide_user_interface::{
     StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work,
     register_status_bar_group, save_changed_documents,
 };
-use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputText};
+use rustide_workspace::{EvaluationWork, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
@@ -372,11 +372,12 @@ impl BuildService {
         let Some(solution_path) = self.solution.read(context).session().map(|session| session.solution().path().to_path_buf()) else {
             return Err("There is no solution to build.".to_owned());
         };
-        let clearance = Evaluations::clear(context, EvaluationWork::Build)?;
+        let origin = CommandDispatcher::origin(context);
+        // Asked again once the files are saved. What may not be built now is not even saved for it.
+        Evaluations::clear(context, EvaluationWork::Build).map(drop)?;
         self.last_number = self.last_number.saturating_add(1);
         // What the settings say now holds for this build, also when they change while it saves the files or waits (RESTORE-031).
         let request = build_request(&solution_path, choice_of_build(context), context);
-        let waiting = WaitingBuild { request, clearance, origin: CommandDispatcher::origin(context) };
         let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()).waiting());
         self.retire_current(context);
         let clock = Self::show_running_time(Arc::clone(&record), context);
@@ -388,7 +389,7 @@ impl BuildService {
         // This goes on when the build is cancelled, so that no file is left half saved.
         let starting = context.spawn(async move |service, task_context| {
             let saved = saving.await;
-            if service.update(task_context, |this, update_context| this.begin(&record, waiting, saved, update_context)).is_err() {
+            if service.update(task_context, |this, update_context| this.begin(&record, (request, origin), saved, update_context)).is_err() {
                 tracing::debug!("the files for a build were saved after the build feature was gone");
             }
         });
@@ -398,22 +399,32 @@ impl BuildService {
     }
 
     /// Goes on with the build of `record` after the changed files were saved, as `saved` says, unless it was cancelled meanwhile. When one could not be saved,
-    /// the build does not start, and what is shown of the last one stays (BUILD-021).
-    fn begin(&mut self, record: &Arc<BuildRecord>, waiting: WaitingBuild, saved: Result<(), String>, context: &mut Context<'_, Self>) {
+    /// the build does not start, and what is shown of the last one stays (BUILD-021). The same holds when whoever has started it may not build any more, which
+    /// is asked right before the process starts (MCPOPTIONS-066).
+    fn begin(
+        &mut self,
+        record: &Arc<BuildRecord>,
+        (request, origin): (BuildSolutionRequest, CommandOrigin),
+        saved: Result<(), String>,
+        context: &mut Context<'_, Self>,
+    ) {
         if record.state() != BuildState::Waiting {
             return;
         }
         let Some(build) = self.current.as_mut().filter(|build| build.record.number() == record.number()) else { return };
-        if let Err(reason) = saved {
-            StatusMessage::set(context, reason.clone());
-            record.refuse(reason);
-            self.show_status(false, context);
-            return;
-        }
+        // What was saved for the build is part of what a person builds, and is accepted by that.
+        let clearance = match saved.and_then(|()| Evaluations::clear_for(context, origin, EvaluationWork::Build)) {
+            Ok(clearance) => clearance,
+            Err(reason) => {
+                StatusMessage::set(context, reason.clone());
+                record.refuse(reason);
+                self.show_status(false, context);
+                return;
+            }
+        };
         record.begin();
-        // What was saved for the build is part of what a person builds. What an agent writes while it waits is not.
-        waiting.clearance.accept_changes();
-        build.waiting = Some(waiting);
+        // What an agent writes while it waits is not accepted any more.
+        build.waiting = Some(WaitingBuild { request, clearance, origin });
         build.has_waited = self.restore.read(context).is_running();
         // Saving may have left a message of its own.
         self.show_status(true, context);
