@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use gpui::{App, Global};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_workspace::{AgentChange, AgentWriting, EvaluationCause, EvaluationClearance, EvaluationGate, EvaluationRefusal, EvaluationWork, is_build_file};
 
 use crate::{AgentPermissions, CommandDispatcher, OPEN_SOLUTIONS, RUN_PROGRAMS, SolutionService, permission_refusal};
@@ -42,7 +42,7 @@ impl Evaluations {
     pub fn clear(app: &mut App, work: EvaluationWork) -> Result<EvaluationClearance, String> {
         let cause = Self::cause(app);
         let is_a_persons = cause == EvaluationCause::Person;
-        let clearance = Self::gate(app).decide(cause, work).map_err(|refusal| Self::refusal_now(app, refusal))?;
+        let clearance = Self::gate(app).decide(cause, work.clone()).map_err(|refusal| Self::refusal_now(app, refusal, work))?;
         if is_a_persons {
             clearance.accept_changes();
             // After the work that the person wants, which comes first.
@@ -69,6 +69,25 @@ impl Evaluations {
         let cause = EvaluationCause::Agent { may_open_solutions: false, may_run_programs: true };
         // Without a gate no agent has done anything yet.
         app.try_global::<Self>().is_none_or(|evaluations| evaluations.0.decide(cause, work).is_ok())
+    }
+
+    /// Returns what an agent needs now to have `work` done, beside what the command for it names, for [`CommandDispatcher::set_further_agent_needs`]: Open
+    /// Solutions once an agent has written something that the work reads (MCPOPTIONS-061).
+    pub fn further_needs(app: &App, work: EvaluationWork) -> Vec<&'static AgentPermission> {
+        if Self::is_open_to_agents(app, work) { Vec::new() } else { vec![&OPEN_SOLUTIONS] }
+    }
+
+    /// Lets `origin`, for whom `work` has waited since the gate gave `clearance` for it, begin now. An agent is asked for what it needs at this moment
+    /// (MCPOPTIONS-041). Nobody else is, so that what an agent has written meanwhile does not count as accepted by the person who waits.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::clear`] returns.
+    pub fn clear_waiting(app: &mut App, origin: CommandOrigin, clearance: EvaluationClearance, work: EvaluationWork) -> Result<EvaluationClearance, String> {
+        match origin {
+            CommandOrigin::Agent(_) => Self::clear_for(app, origin, work),
+            CommandOrigin::User | CommandOrigin::Rustide => Ok(clearance),
+        }
     }
 
     /// Lets `origin`, on whose behalf something has waited, do `work` now, as [`Self::clear`] does for whoever is behind what runs right now.
@@ -100,15 +119,16 @@ impl Evaluations {
         }
     }
 
-    /// Returns what whoever is behind what runs right now is told about `refusal`, which was decided just now. An agent can have waited until then, so what it
-    /// lacks is said by the one place for that, which knows whether MCP itself was switched off (MCPOPTIONS-043).
-    fn refusal_now(app: &App, refusal: EvaluationRefusal) -> String {
-        let missing = match refusal {
-            EvaluationRefusal::NeedsRunPrograms => &RUN_PROGRAMS,
-            EvaluationRefusal::NeedsOpenSolutions => &OPEN_SOLUTIONS,
+    /// Returns what whoever is behind what runs right now is told about `refusal`, which was decided just now for `work`. An agent can have waited until then,
+    /// so what it lacks is said by the one place for that, which knows whether MCP itself was switched off and names all that is missing (MCPOPTIONS-043).
+    fn refusal_now(app: &App, refusal: EvaluationRefusal, work: EvaluationWork) -> String {
+        let mut needs = Self::further_needs(app, work);
+        match refusal {
+            EvaluationRefusal::NeedsRunPrograms => needs.insert(0, &RUN_PROGRAMS),
+            EvaluationRefusal::NeedsOpenSolutions => {}
             EvaluationRefusal::Waits => return Self::refusal_text(refusal),
-        };
-        AgentPermissions::check_waiting(app, &[missing]).err().unwrap_or_else(|| Self::refusal_text(refusal))
+        }
+        AgentPermissions::check_waiting(app, &needs).err().unwrap_or_else(|| Self::refusal_text(refusal))
     }
 
     /// Returns who is behind what runs right now.

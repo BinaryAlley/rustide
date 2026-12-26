@@ -137,6 +137,8 @@ pub struct CommandDispatcher {
     labels: HashMap<CommandId, CommandLabel>,
     /// What says what agents need now, of each command whose needs depend on the state.
     agent_needs: HashMap<CommandId, CommandAgentNeeds>,
+    /// What says what agents need now beside what the command names itself, of each command that has something like that.
+    further_agent_needs: HashMap<CommandId, CommandAgentNeeds>,
     /// What is told before the user's commands run.
     user_command_listeners: Vec<UserCommandListener>,
     /// On whose behalf commands run now.
@@ -163,6 +165,7 @@ impl fmt::Debug for CommandDispatcher {
             .field("run_check_count", &self.run_checks.len())
             .field("label_count", &self.labels.len())
             .field("agent_needs_count", &self.agent_needs.len())
+            .field("further_agent_needs_count", &self.further_agent_needs.len())
             .field("user_command_listener_count", &self.user_command_listeners.len())
             .field("origin", &self.origin)
             .field("refusal_count", &self.refusal_count)
@@ -272,6 +275,13 @@ impl CommandDispatcher {
         app.default_global::<Self>().agent_needs.insert(id, needs);
     }
 
+    /// Makes `needs` say what an agent needs now to run the command `id` beside the permissions that its [`AgentAccess::NeedsPermissions`] names; it replaces
+    /// an earlier one of the same command. It can only add to those, so that a refusal names everything that is missing at once (MCPOPTIONS-043). For every
+    /// other access it changes nothing.
+    pub fn set_further_agent_needs(app: &mut App, id: CommandId, needs: CommandAgentNeeds) {
+        app.default_global::<Self>().further_agent_needs.insert(id, needs);
+    }
+
     /// Returns the permissions that an agent needs to run `command` with `arguments` now. This is the one source of that (ADR 0006, point 5): automation
     /// refuses the command while one of them is off.
     ///
@@ -282,7 +292,13 @@ impl CommandDispatcher {
     pub fn agent_needs(app: &App, command: &Command, arguments: &CommandArguments) -> Result<Vec<&'static AgentPermission>, &'static str> {
         match command.agent_access {
             AgentAccess::Harmless => Ok(Vec::new()),
-            AgentAccess::NeedsPermissions(needs) => Ok(needs.iter().filter(|need| need.applies_to(arguments)).map(PermissionNeed::permission).collect()),
+            AgentAccess::NeedsPermissions(needs) => {
+                let mut permissions: Vec<_> = needs.iter().filter(|need| need.applies_to(arguments)).map(PermissionNeed::permission).collect();
+                let further = app.try_global::<Self>().and_then(|dispatcher| dispatcher.further_agent_needs.get(&command.id).map(Rc::clone));
+                let added = further.map_or_else(|| Ok(Vec::new()), |further_needs| further_needs(arguments, app))?;
+                permissions.extend(added);
+                Ok(permissions)
+            }
             AgentAccess::DependsOnState { .. } => {
                 let needs = app.try_global::<Self>().and_then(|dispatcher| dispatcher.agent_needs.get(&command.id).map(Rc::clone));
                 needs.map_or(Err(UNKNOWN_NEEDS), |needs| needs(arguments, app))

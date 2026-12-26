@@ -730,6 +730,32 @@ fn agent_needs_when_the_access_is_fixed_should_follow_the_registration_and_nothi
     }
 }
 
+/// Covers RESTORE-048 and ADR 0006, points 2 and 7: what a feature says beside the registration is needed as well, takes nothing of that away, and opens no
+/// command that is for the user only.
+#[test]
+fn agent_needs_when_a_feature_adds_needs_should_have_them_behind_the_registered_ones() {
+    // Arrange
+    let context = TestAppContext::single();
+    let cases = [
+        ("harmless", AgentAccess::Harmless, Ok(vec![])),
+        ("always", AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT)]), Ok(vec![&COMMIT, &PUSH])),
+        ("for another argument", AgentAccess::NeedsPermissions(&[FOR_PUSH]), Ok(vec![&PUSH])),
+        ("user only", AgentAccess::UserOnly { reason: "Only the user can." }, Err("Only the user can.")),
+    ];
+
+    for (id, access, expected) in cases {
+        let command = Command::new(CommandId::new(id), id).with_agent_access(access);
+        context.update(|app| CommandDispatcher::register(app, command.clone(), None)).expect("the id is new");
+        context.update(|app| CommandDispatcher::set_further_agent_needs(app, command.id, Rc::new(|_, _| Ok(vec![&PUSH]))));
+
+        // Act
+        let needs = context.read(|app| CommandDispatcher::agent_needs(app, &command, &CommandArguments::default()));
+
+        // Assert
+        assert_eq!(needs, expected, "case: {id}");
+    }
+}
+
 /// Covers QUESTION-062 and ADR 0006, point 4: a command whose danger depends on what Rustide is doing says so each time it is asked.
 #[test]
 fn agent_needs_when_the_access_depends_on_the_state_should_ask_the_feature_every_time() {
