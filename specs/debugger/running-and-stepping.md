@@ -194,6 +194,8 @@ The stages are shared by the three specs of this folder.
     debugger's.
   - The file is looked for in the background (AGENTS.md rule 24). When the system cannot say whether it is there, the
     debugger is started as always.
+  - **Start Without Debugging** (STARTBAR-022) looks for the file in the same way before it starts anything, and says the
+    same sentence in the status bar. It writes nothing to the Output source "Debug", which belongs to sessions.
   - An agent reads the same reason in `debug.starts`. The path is told as that of the project is there.
 - **DEBUGRUN-021** (stage 1) — **Step Into without a session** starts it and pauses at the program's first statement
   (observed). **Step Over without a session** does the same (decision, 2026-12-24; the operator's capture shows its row

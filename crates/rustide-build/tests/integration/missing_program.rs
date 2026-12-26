@@ -79,6 +79,53 @@ fn start_when_the_file_of_the_program_is_not_there_should_say_so_with_its_path_a
     }
 }
 
+/// Covers DEBUGRUN-150 and the edge case "The program cannot be started" of the start toolbar: Start Without Debugging says the same of a missing file, for a
+/// console program and for one with windows of its own, and starts nothing. A program whose file is there is started as always.
+///
+/// What is wrong without it: the console host was started for the missing file, so the start was running and then ended with the host's exit code 2.
+#[test]
+fn start_without_debugging_when_the_file_of_the_program_is_not_there_should_say_so_with_its_path_and_start_nothing() {
+    for (file_name, host, is_console_program, is_there) in [
+        ("Zeta.exe", None, true, false),
+        ("Zeta.exe", None, false, false),
+        ("Zeta.dll", Some("dotnet"), true, false),
+        ("Zeta.exe", None, true, true),
+        ("Zeta.dll", Some("dotnet"), true, true),
+    ] {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let file = folder.path().join(file_name);
+        if is_there {
+            fs::write(&file, "a program").expect("the folder is writable");
+        }
+        let path = file.to_string_lossy().into_owned();
+        let start_target = StartTarget { is_console_program, ..host.map_or_else(|| target(&path, &[]), |host_name| target(host_name, &[&path])) };
+        let case = format!("{start_target:?}, there: {is_there}");
+        let shell = shell_with(folder, start_target).expect("the shell can be set up");
+        let debugging = &shell.debugging;
+
+        // Act
+        let outcome = debugging.shell.run("debug.start-without-debugging");
+        let mut build = debugging.started_build(&outcome).expect("the start builds first");
+        build.send_response(BuildOutcome::Succeeded, [1, 0, 0, 0]).expect("the engine reads");
+        let is_told = debugging.shell.wait_until_shown(|_| debugging.is_starting() == Some(false));
+
+        // Assert
+        let start = debugging.newest_start();
+        assert!(is_told, "{case}: {start}");
+        assert_eq!(
+            (&start["state"], debugging.starter.asked().len()),
+            (&json!(if is_there { "running" } else { "notStarted" }), usize::from(is_there)),
+            "{case}"
+        );
+        if !is_there {
+            let expected = format!("Zeta was not started, because its program does not exist: {path}.");
+            assert_eq!((&start["reason"], debugging.shell.status_bar()), (&json!(expected), expected), "{case}");
+            assert_eq!((start.get("processId"), start.get("exitCode")), (None, None), "{case}");
+        }
+    }
+}
+
 /// Covers DEBUGRUN-150: a program whose file is there is debugged as always, and so is one that only the system can find.
 #[test]
 fn start_when_the_file_of_the_program_is_there_or_unknown_should_start_the_debugger() {

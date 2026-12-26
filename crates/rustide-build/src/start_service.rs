@@ -30,7 +30,7 @@ use crate::{
     console_service::ConsoleService,
     debug_commands::{START_WITHOUT_DEBUGGING, start_without_debugging_command},
     debugger_options::{MY_CODE_ONLY, STEP_OVER_PROPERTIES, environment_of_start},
-    program_file::check_program_exists,
+    program_file::{check_command_exists, check_program_exists},
     program_start::{ProgramStart, ProgramStarter},
     session_commands::register_session_commands,
     waiting_place::WaitingPlace,
@@ -484,6 +484,7 @@ impl StartService {
     fn take_program_event(&mut self, number: u64, event: ProgramEvent, context: &mut Context<'_, Self>) {
         let Some(start) = self.starts.iter_mut().find(|start| start.number == number) else { return };
         match event {
+            ProgramEvent::Missing(cause) => return self.refuse(number, &cause, context),
             ProgramEvent::Started(Ok(process_id)) => {
                 start.state = StartState::Running { process_id: Some(process_id) };
                 StatusMessage::set(context, format!("{} was started.", start.item.name));
@@ -626,17 +627,23 @@ impl StartRecord {
 /// What the thread of a start tells about its program.
 #[derive(Debug)]
 enum ProgramEvent {
+    /// The file of the program is not there, as these words say, so nothing was started (DEBUGRUN-150).
+    Missing(String),
     /// The program was started as the process with this identifier, or could not be.
     Started(Result<u32, String>),
     /// The program has ended, with this exit code when the system told one.
     Ended(Option<i32>),
 }
 
-/// Starts `program` with `starter`, tells `events` how that went, waits until the program has ended, and tells that too. It runs on the thread of a start.
+/// Starts `program` with `starter` if its file is there, tells `events` how that went, waits until the program has ended, and tells that too. It runs on the
+/// thread of a start.
 fn run_program(starter: &ProgramStarter, program: &ProgramStart, events: &Sender<ProgramEvent>) {
-    let (outcome, wait) = match starter(program) {
-        Ok(running) => (ProgramEvent::Started(Ok(running.process_id)), Some(running.wait)),
-        Err(reason) => (ProgramEvent::Started(Err(reason)), None),
+    let (outcome, wait) = match check_command_exists(&program.command, &program.arguments) {
+        Ok(()) => match starter(program) {
+            Ok(running) => (ProgramEvent::Started(Ok(running.process_id)), Some(running.wait)),
+            Err(reason) => (ProgramEvent::Started(Err(reason)), None),
+        },
+        Err(error) => (ProgramEvent::Missing(error.to_string()), None),
     };
     if events.send_blocking(outcome).is_err() {
         return;
