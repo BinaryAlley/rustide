@@ -13,7 +13,7 @@ use rustide_user_interface::{
     SelectedKind, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage,
     ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView,
     TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work, register_menu_group, register_options_page,
-    register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    register_tool_window, show_in_preview, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -53,6 +53,13 @@ const OPENS_PROJECT_FILES: Setting<bool> = Setting {
     name: "solution-explorer.open-project-files-with-enter-or-double-click",
     default: true,
     description: "Whether Enter and a double click on a project in the Solution Explorer open its project file. Otherwise they expand or collapse the project.",
+};
+
+/// Whether a file that is selected shows in the preview tab (SETOOL-014).
+const PREVIEWS_SELECTED_FILES: Setting<bool> = Setting {
+    name: "solution-explorer.preview-selected-files",
+    default: false,
+    description: "Whether selecting a file in the Solution Explorer shows it in the preview tab. It counts only while document-well.open-new-files-as-preview is on.",
 };
 
 /// How long Rustide waits for the file that is being written when it exits (EXITING-011).
@@ -119,8 +126,8 @@ impl SolutionExplorer {
     ///
     /// Returns [`CommandError::DuplicateId`] when one of its commands is already registered.
     pub fn create(solution: &Entity<SolutionService>, app: &mut App) -> Result<Entity<Self>, CommandError> {
-        for registered in [SettingsRegistry::register(app, &SEARCHES_EXTERNAL_ITEMS), SettingsRegistry::register(app, &OPENS_PROJECT_FILES)] {
-            if let Err(name) = registered {
+        for setting in [&SEARCHES_EXTERNAL_ITEMS, &OPENS_PROJECT_FILES, &PREVIEWS_SELECTED_FILES] {
+            if let Err(name) = SettingsRegistry::register(app, setting) {
                 tracing::warn!(name, "the Solution Explorer's setting is already registered");
             }
         }
@@ -699,7 +706,7 @@ impl SolutionExplorer {
         let selected = tree.and_then(|shown| shown.selected().and_then(|node_id| shown.node(node_id).map(|node| (node, shown.is_expanded(node_id)))));
         let rows = tree.map_or_default(|shown| shown.rows_state(part, &|_, node| self.node_status(node, app)));
         json!({
-            "toolbar": toolbar_state(&self.toolbar_items(), app),
+            "toolbar": toolbar_state(&self.toolbar_items(app), app),
             "search": self.search_state(app),
             "rows": rows,
             "firstRow": part.start(),
@@ -812,7 +819,7 @@ impl SolutionExplorer {
 
     /// Returns the toolbar's buttons and separators, in the order they are drawn: the buttons of the search history from the first search on, in one group with
     /// Switch Views, then the others (SETOOL-002, SETOOL-015, SETOOL-016).
-    fn toolbar_items(&self) -> Vec<ToolbarItem> {
+    fn toolbar_items(&self, app: &App) -> Vec<ToolbarItem> {
         let mut items = Vec::new();
         if self.search.history().has_searches() {
             let buttons = [
@@ -822,7 +829,7 @@ impl SolutionExplorer {
             ];
             items.extend(buttons.map(|button| ToolbarItem::Button(button.keeping_focus())));
         }
-        items.extend(usual_toolbar_items(self.is_pending_changes_filter_on));
+        items.extend(usual_toolbar_items(self.is_pending_changes_filter_on, SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES)));
         items
     }
 }
@@ -921,6 +928,17 @@ fn open_node(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, 
     }
 }
 
+/// Shows the selected file of `explorer` in the preview tab while the setting says so (SETOOL-014). Selecting goes on for a file that cannot be shown.
+fn preview_selected_file(explorer: &Entity<SolutionExplorer>, app: &mut App) {
+    if !SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES) {
+        return;
+    }
+    let Ok(path) = explorer.read(app).path_to_open(None, OpenedNode::File) else { return };
+    if let Err(reason) = show_in_preview(&path, app) {
+        tracing::debug!(reason, "the selected file cannot be shown");
+    }
+}
+
 /// Chooses the project of the node that `arguments` name, or of the selected one, in `explorer`, as the startup project (STARTBAR-013). The feature that
 /// starts projects keeps the choice: this runs its command with the project's file.
 fn set_as_startup_project(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
@@ -947,7 +965,7 @@ fn add_project(explorer: &Entity<SolutionExplorer>, adding: CommandId, arguments
 }
 
 /// Returns the toolbar's buttons and separators that are always there, in the order they are drawn (SETOOL-001 to SETOOL-005, GITLINK-024).
-fn usual_toolbar_items(is_pending_changes_filter_on: bool) -> [ToolbarItem; 11] {
+fn usual_toolbar_items(is_pending_changes_filter_on: bool, are_selected_files_previewed: bool) -> [ToolbarItem; 11] {
     [
         ToolbarItem::Button(ToolbarButton::new(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views")),
         ToolbarItem::Separator,
@@ -963,7 +981,9 @@ fn usual_toolbar_items(is_pending_changes_filter_on: bool) -> [ToolbarItem; 11] 
         ToolbarItem::Button(ToolbarButton::new(FILE_NESTING, "file-nesting", "File nesting: on. Settings: Default").with_drop_down().checked(true)),
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(PROPERTIES, "wrench", "Properties (Alt+Enter)")),
-        ToolbarItem::Button(ToolbarButton::new(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items")),
+        ToolbarItem::Button(
+            ToolbarButton::new(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items").checked(are_selected_files_previewed),
+        ),
     ]
 }
 
@@ -1025,9 +1045,11 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         OPEN => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::File, app)),
         EDIT_PROJECT_FILE => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::Project, app)),
         SET_AS_STARTUP_PROJECT => Rc::new(move |arguments, app| set_as_startup_project(&explorer, arguments, app)),
-        SELECT_NODE => {
-            Rc::new(move |arguments, app| explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context)))
-        }
+        SELECT_NODE => Rc::new(move |arguments, app| {
+            explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context))?;
+            preview_selected_file(&explorer, app);
+            Ok(())
+        }),
         EXPAND_NODE => Rc::new(move |arguments, app| {
             explorer.update(app, |this, context| this.set_node_expanded(arguments.get("node").unwrap_or_default(), true, context))
         }),
@@ -1055,6 +1077,13 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         SEARCH_WITHIN_EXTERNAL_ITEMS => Rc::new(|_, app| {
             let is_on = SettingsRegistry::get(app, &SEARCHES_EXTERNAL_ITEMS);
             SettingsRegistry::set(app, &SEARCHES_EXTERNAL_ITEMS, !is_on);
+            Ok(())
+        }),
+        PREVIEW_SELECTED_ITEMS => Rc::new(move |_, app| {
+            let is_on = SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES);
+            SettingsRegistry::set(app, &PREVIEWS_SELECTED_FILES, !is_on);
+            explorer.update(app, |_, context| context.notify());
+            preview_selected_file(&explorer, app);
             Ok(())
         }),
         BACK => Rc::new(move |_, app| explorer.update(app, |this, context| this.go_in_search_history(SearchHistoryDirection::Back, context))),
@@ -1258,7 +1287,7 @@ impl Render for SolutionExplorer {
                 }
             })
             .on_key_down(context.listener(Self::tree_key_down))
-            .child(tool_window_toolbar(self.toolbar_items(), context))
+            .child(tool_window_toolbar(self.toolbar_items(context), context))
             .child(self.render_search_box(window, context))
             .child(div().relative().flex_1().min_h_0().mt(px(2.0)).child(tree).children(progress_line))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))

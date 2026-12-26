@@ -235,7 +235,7 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 67] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 66] = [
     ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
@@ -243,7 +243,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 67] = [
     ("solution-explorer.show-all-files", "Show All Files", None, Some("show-all-files")),
     ("solution-explorer.file-nesting", "File Nesting", None, Some("file-nesting")),
     ("solution-explorer.properties", "Properties", Some("Alt+Enter"), Some("wrench")),
-    ("solution-explorer.preview-selected-items", "Preview Selected Items", None, Some("preview-selected-items")),
     ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
     ("solution-explorer.rebuild-solution", "Rebuild Solution", None, None),
     ("solution-explorer.clean-solution", "Clean Solution", None, None),
@@ -356,6 +355,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
     let mut commands = vec![
         Command::new(COLLAPSE_ALL, "Collapse All").with_icon("collapse-all"),
         Command::new(PENDING_CHANGES_FILTER, "Pending Changes Filter").with_shortcut("Ctrl+[, P").with_icon("pending-changes-filter"),
+        Command::new(PREVIEW_SELECTED_ITEMS, "Preview Selected Items").with_icon("preview-selected-items"),
         Command::new(COLLAPSE_ALL_DESCENDANTS, "Collapse All Descendants").with_shortcut("Ctrl+Left Arrow").with_icon("collapse"),
         Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy"),
         Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),

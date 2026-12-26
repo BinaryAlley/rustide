@@ -12,8 +12,8 @@ use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandId
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_testkit::Override;
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, OPEN_FILE, SelectedItems,
-    SolutionService, StatePart, StateRegistry, StatusMessage, register_docking_commands, register_document_editor, register_shell_commands,
+    CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, OPEN_FILE, SelectedItems, Setting,
+    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, register_docking_commands, register_document_editor, register_shell_commands,
 };
 use rustide_workspace::{
     HostLaunchOptions,
@@ -225,7 +225,7 @@ fn state_when_no_solution_is_open_should_still_list_the_toolbar_buttons_with_whe
             ("solution-explorer.show-all-files", Some("Show All Files"), Some(false)),
             ("solution-explorer.file-nesting", Some("File nesting: on. Settings: Default"), Some(false)),
             ("solution-explorer.properties", Some("Properties (Alt+Enter)"), Some(false)),
-            ("solution-explorer.preview-selected-items", Some("Preview Selected Items"), Some(false)),
+            ("solution-explorer.preview-selected-items", Some("Preview Selected Items"), Some(true)),
         ],
         "state: {state}"
     );
@@ -365,8 +365,8 @@ fn state_when_a_solution_is_open_should_list_the_toolbar_buttons_with_whether_ea
     let not_implemented = buttons.iter().filter(|button| button.get("isImplemented") == Some(&serde_json::json!(false))).count();
     assert_eq!(
         not_implemented,
-        buttons.len().saturating_sub(2),
-        "every button but Pending Changes Filter and Collapse All runs a command that does nothing yet: {state}"
+        buttons.len().saturating_sub(3),
+        "every button but Pending Changes Filter, Collapse All and Preview Selected Items runs a command that does nothing yet: {state}"
     );
 }
 
@@ -465,6 +465,73 @@ fn open_when_a_file_is_opened_from_the_explorer_should_record_the_explorer_with_
     assert_eq!(kinds, [Some("document"), Some("toolWindow")], "history: {history}");
     assert_eq!(rows.get(1).and_then(|row| row.get("selectedItem")).and_then(serde_json::Value::as_str), readme_key.as_deref(), "history: {history}");
     assert_eq!(rows.get(1).and_then(|row| row.get("text")), Some(&serde_json::json!("Solution Explorer")));
+}
+
+/// Covers SETOOL-014 and DOCWELL-053: while the button is on, a selected file shows in the preview tab, the next one takes its place and the focus stays in the
+/// tree; a double click gives the file an ordinary tab. Without previews at all, selecting shows nothing.
+#[test]
+fn preview_selected_items_when_switched_on_should_show_each_selected_file() {
+    for are_previews_allowed in [true, false] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join("Sample.slnx");
+        fs::write(&path, "<Solution><Folder Name=\"/docs/\"><File Path=\"a.md\" /><File Path=\"b.md\" /></Folder></Solution>")
+            .expect("the solution file can be written");
+        let service = loaded_service(&mut context, path);
+        let (explorer, documents) = context
+            .update(|app| {
+                app.set_global(StatusMessage::default());
+                let documents = app.new(|_| DocumentWell::new());
+                register_shell_commands(app, &service, &documents)?;
+                let open = Rc::new(|file, open_app: &mut gpui::App| {
+                    let view = open_app.new(|view_context| BlankDocumentView { path: file, focus_handle: view_context.focus_handle() });
+                    DocumentEntry::new(&view, open_app)
+                });
+                register_document_editor(app, DocumentEditorFactory { id: "blank", can_open: |_| true, open });
+                Ok::<_, rustide_commands::CommandError>((SolutionExplorer::create(&service, app)?, documents))
+            })
+            .expect("the shell and the explorer register their commands once");
+        let allowed = Setting { name: "document-well.open-new-files-as-preview", default: true, description: "Whether previews open." };
+        context.update(|app| SettingsRegistry::set(app, &allowed, are_previews_allowed));
+        let (_root, window) = context.add_window_view(|_, _| ExplorerHost(explorer.clone()));
+        window.run_until_parked();
+        let shown = |shown_window: &mut gpui::VisualTestContext| {
+            shown_window.run_until_parked();
+            shown_window.update(|_, app| {
+                let well = documents.read(app);
+                let name = |entry: &&DocumentEntry| entry.path().file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                well.documents().iter().map(|entry| (name(entry), well.is_preview(entry.path()))).collect::<Vec<_>>()
+            })
+        };
+        window.simulate_click(point(px(28.0), row_middle(1)), Modifiers::none());
+        window.simulate_click(point(px(80.0), row_middle(2)), Modifiers::none());
+        let while_off = shown(window);
+
+        // Act
+        let switched =
+            window.update(|_, app| CommandDispatcher::run(CommandId::new("solution-explorer.preview-selected-items"), &CommandArguments::default(), app));
+        let at_once = shown(window);
+        window.simulate_keystrokes("down");
+        let after_down = shown(window);
+        window.simulate_keystrokes("up");
+        let after_up = shown(window);
+        window.simulate_keystrokes("enter");
+        let after_enter = shown(window);
+
+        // Assert
+        let tab = |name: &str, is_preview: bool| if are_previews_allowed { vec![(name.to_owned(), is_preview)] } else { Vec::new() };
+        assert_eq!(switched, CommandOutcome::Completed);
+        assert_eq!(while_off, Vec::new());
+        assert_eq!(at_once, tab("a.md", true), "allowed: {are_previews_allowed}");
+        assert_eq!(after_down, tab("b.md", true), "allowed: {are_previews_allowed}");
+        assert_eq!(after_up, tab("a.md", true), "allowed: {are_previews_allowed}");
+        assert_eq!(after_enter, [("a.md".to_owned(), false)], "allowed: {are_previews_allowed}");
+        let state = window.update(|_, app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
+        let toolbar = state["toolbar"].as_array().cloned().unwrap_or_default();
+        let button = toolbar.iter().find(|button| button["command"] == "solution-explorer.preview-selected-items").cloned().unwrap_or_default();
+        assert_eq!(button["isChecked"], serde_json::json!(true), "{button}");
+    }
 }
 
 /// Files of a solution on disk, by the names the test gives them: a solution folder with a file and a project in it, two
