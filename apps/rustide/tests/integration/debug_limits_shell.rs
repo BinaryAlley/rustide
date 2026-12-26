@@ -70,7 +70,8 @@ pub(crate) const MISSING: &str = "Okapi.cs";
 pub(crate) const OUTSIDE_LINE: u64 = 937;
 
 /// The states with a list that can be long in a debugging session, each with the name of its list.
-const LONG_LISTS: [(&str, &str); 4] = [("debug.autos", "rows"), ("debug.call-stack", "frames"), ("debug.locals", "rows"), ("output.text", "lines")];
+const LONG_LISTS: [(&str, &str); 5] =
+    [("debug.autos", "rows"), ("debug.call-stack", "frames"), ("debug.immediate", "lines"), ("debug.locals", "rows"), ("output.text", "lines")];
 
 /// The most answers in which a long list is read. It only keeps a list that never comes to its end from hanging a test.
 const MOST_PARTS: usize = 100;

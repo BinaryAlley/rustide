@@ -1,10 +1,14 @@
 //! [`VariablesLimitsShell`]: a workbench whose debugged program is paused with variables that the test gives, for the tests of what an agent learns from Locals
 //! and Autos and of what a hostile debugger can do to them.
 
-use std::{collections::BTreeSet, thread, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    thread,
+    time::Duration,
+};
 
 use gpui::ClipboardItem;
-use rustide_automation::{AutomationClient as _, AutomationRequest, AutomationResponse, ChannelAutomationClient, start_automation};
+use rustide_automation::{AutomationClient as _, AutomationRequest, AutomationResponse, ChannelAutomationClient, RunOutcome, start_automation};
 use rustide_commands::CommandOutcome;
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_user_interface::{CommandDispatcher, StatePart, StateRegistry, fixtures::with_mcp_on};
@@ -192,6 +196,19 @@ impl VariablesLimitsShell {
         }
         Ok(())
     }
+}
+
+/// Reads the state `state` through the connection `client`, with at most `count` rows from the first on, or whole.
+pub(crate) fn read_over(paused: &VariablesLimitsShell, client: &ChannelAutomationClient, state: &str, count: Option<usize>) -> Value {
+    let answer = paused.ask(client, AutomationRequest::ReadState { state: state.to_owned(), start: count.map(|_| 0), count });
+    if let Some(AutomationResponse::State { value, .. }) = answer { value } else { Value::Null }
+}
+
+/// Runs the command `id` with the arguments `pairs` through the connection `client`, and returns what it ended with.
+pub(crate) fn run_over(paused: &VariablesLimitsShell, client: &ChannelAutomationClient, id: &str, pairs: &[(&str, &str)]) -> Option<RunOutcome> {
+    let arguments: BTreeMap<String, String> = pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+    let answer = paused.ask(client, AutomationRequest::RunCommand { command: id.to_owned(), arguments });
+    if let Some(AutomationResponse::CommandRun { outcome }) = answer { Some(outcome) } else { None }
 }
 
 /// Returns a variable without members, as the protocol writes it.

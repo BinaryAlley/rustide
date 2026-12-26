@@ -1,16 +1,14 @@
 //! Tests for what an agent learns from Locals and Autos and may do with them (specs/debugger/variables.md, VARIABLES-050 to VARIABLES-052 and VARIABLES-067 to
 //! VARIABLES-071; DEBUGRUN-082; ADR 0006), written from the specification by a session that knows no implementation.
 
-use std::collections::BTreeMap;
-
-use rustide_automation::{AutomationRequest, AutomationResponse, ChannelAutomationClient, RunOutcome, answer_request};
+use rustide_automation::{AutomationRequest, RunOutcome, answer_request};
 use rustide_commands::CommandOutcome;
 use rustide_user_interface::{READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS};
 use serde_json::{Value, json};
 
 use crate::{
     debug_limits_shell::{AGENT, DebugLimitsShell, failure, holds_number, without_session_times},
-    variables_limits_shell::{AUTOS, FRAME_SET, LOCALS, VariablesLimitsShell, plain, rows_in, text_in, with_members},
+    variables_limits_shell::{AUTOS, FRAME_SET, LOCALS, VariablesLimitsShell, plain, read_over, rows_in, run_over, text_in, with_members},
 };
 
 /// The words that only the program knows: in names, values and types of its variables, and of what is inside of them. Nothing else in the tests has them.
@@ -305,19 +303,6 @@ fn edit_commands_when_the_person_works_in_locals_should_give_an_agent_nothing() 
         assert_eq!(what_tells(&paused, &[]), Vec::<String>::new(), "{id}");
     }
     assert_eq!(rows_in(&paused.shell.state(LOCALS)), before);
-}
-
-/// Reads the state `state` through the connection `client`, with at most `count` rows from the first on, or whole.
-fn read_over(paused: &VariablesLimitsShell, client: &ChannelAutomationClient, state: &str, count: Option<usize>) -> Value {
-    let answer = paused.ask(client, AutomationRequest::ReadState { state: state.to_owned(), start: count.map(|_| 0), count });
-    if let Some(AutomationResponse::State { value, .. }) = answer { value } else { Value::Null }
-}
-
-/// Runs the command `id` with the arguments `pairs` through the connection `client`, and returns what it ended with.
-fn run_over(paused: &VariablesLimitsShell, client: &ChannelAutomationClient, id: &str, pairs: Arguments<'_>) -> Option<RunOutcome> {
-    let arguments: BTreeMap<String, String> = pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
-    let answer = paused.ask(client, AutomationRequest::RunCommand { command: id.to_owned(), arguments });
-    if let Some(AutomationResponse::CommandRun { outcome }) = answer { Some(outcome) } else { None }
 }
 
 /// Returns whether `outcome` is a refusal that names the permission to read.
