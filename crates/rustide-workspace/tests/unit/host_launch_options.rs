@@ -60,12 +60,12 @@ fn command_when_called_should_start_the_host_in_its_own_folder() {
         (relative, &started),
     ];
 
-    for (options, expected) in cases {
+    for (case, expected) in cases {
         // Act
-        let command = options.command();
+        let command = case.command();
 
         // Assert
-        assert_eq!(command.get_current_dir(), Some(expected.as_path()), "case: {options:?}");
+        assert_eq!(command.get_current_dir(), Some(expected.as_path()), "case: {case:?}");
     }
 }
 

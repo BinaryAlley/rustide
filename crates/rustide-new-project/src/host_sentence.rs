@@ -80,7 +80,7 @@ pub(crate) fn refused(refusal: CreationRefusal) -> TextByReader {
             "A file of this kind of project is there already, and nothing is replaced. Nothing was created.",
         ),
         CreationRefusal::TooManyFiles => TextByReader::new(
-            "This kind of project has more files, or more in them, than Rustide creates at once: at most 10,000 files and folders with 256 MB together. Nothing was created.",
+            "This kind of project has more files, or more in them, than Rustide creates at once (10,000 files and folders, 256 MB). Nothing was created.",
         ),
         CreationRefusal::NoProject => TextByReader::new("This kind makes no project file. Nothing was created."),
     }

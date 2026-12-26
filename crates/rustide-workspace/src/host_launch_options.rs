@@ -38,8 +38,8 @@ pub struct HostLaunchOptions {
 }
 
 impl HostLaunchOptions {
-    /// Creates options that run `host_assembly_path` with `dotnet_path`. The assembly is an absolute path, and so is the program unless it is only a name for the
-    /// `PATH`: the host starts in the folder of its assembly, from which another path would count.
+    /// Creates options that run `host_assembly_path` with `dotnet_path`. The assembly is an absolute path, and so is the program unless it is only a name for
+    /// the `PATH`: the host starts in the folder of its assembly, from which another path would count.
     pub const fn new(dotnet_path: PathBuf, host_assembly_path: PathBuf) -> Self {
         Self { dotnet_path, host_assembly_path, mode: None }
     }
@@ -127,8 +127,8 @@ impl HostLaunchOptions {
         command
     }
 
-    /// Returns the folder of the host's assembly, in which the host starts (NEWPROJ-115): files of the folder in which Rustide was started, such as a `global.json`
-    /// that names an SDK beside it, must not count for the host. Without such a folder this is the assembly, in which nothing starts.
+    /// Returns the folder of the host's assembly, in which the host starts (NEWPROJ-115): files of the folder in which Rustide was started, such as a
+    /// `global.json` that names an SDK beside it, must not count for the host. Without such a folder this is the assembly, in which nothing starts.
     fn host_folder(&self) -> PathBuf {
         let assembly = path::absolute(&self.host_assembly_path).ok();
         assembly.as_deref().and_then(Path::parent).map_or_else(|| self.host_assembly_path.clone(), Path::to_path_buf)

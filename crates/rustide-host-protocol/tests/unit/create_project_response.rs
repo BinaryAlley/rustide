@@ -61,10 +61,7 @@ fn serialize_when_the_request_was_refused_should_produce_the_wire_format_of_each
             CreationRefusal::NoSdk { requested_version: Some("99.0.100".to_owned()), global_json_path: Some("C:/global.json".to_owned()) },
             r#"{"kind":"noSdk","requestedVersion":"99.0.100","globalJsonPath":"C:/global.json"}"#,
         ),
-        (
-            CreationRefusal::SdkBroughtAlong { global_json_path: "C:/global.json".to_owned() },
-            r#"{"kind":"sdkBroughtAlong","globalJsonPath":"C:/global.json"}"#,
-        ),
+        (CreationRefusal::SdkBroughtAlong { global_json_path: "C:/global.json".to_owned() }, r#"{"kind":"sdkBroughtAlong","globalJsonPath":"C:/global.json"}"#),
         (
             not_offered(MissingOffer::Kind, Some("C:/global.json")),
             r#"{"kind":"notOffered","missing":"kind","name":"a","sdkVersion":"11.0.101","globalJsonPath":"C:/global.json"}"#,
