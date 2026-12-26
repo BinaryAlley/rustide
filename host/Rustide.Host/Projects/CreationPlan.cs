@@ -94,7 +94,13 @@ internal sealed record CreationPlan(string ProjectFolder, IReadOnlyList<(string 
                 return refusal;
             }
         }
-        return solutionPath is not null && IsSomethingAt(solutionPath) ? new CreationRefusal.AlreadyExists(solutionPath) : null;
+        if (solutionPath is null)
+        {
+            return null;
+        }
+        // A folder of the kind can stand where the solution file goes, by itself or because a file is in it.
+        bool isFolderOfKind = project.Folders.Contains(solutionPath, ProjectPath.Comparer) || project.Folders.Concat(project.Files).Any(path => IsInside(solutionPath, path));
+        return isFolderOfKind || IsSomethingAt(solutionPath) ? new CreationRefusal.AlreadyExists(solutionPath) : null;
     }
 
     private static CreationRefusal? RefuseWay(string projectFolder, string path)
