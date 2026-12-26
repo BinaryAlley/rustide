@@ -20,8 +20,8 @@ use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, FileAccess, ListScrollBar, MenuGeometry, MenuPopup,
     MenuPopupEvent, MenuRowShape, OPEN_FILE, OutputService, RegistrationError, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent,
     TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeColumn, TreeColumns, TreeRow, TreeView,
-    TreeViewEvent, dialog_text_field_style, drop_in_background, icon, icon_of_size, menu_rows_state, move_focus, moving_line, outlined_check_box,
-    register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
+    TreeViewEvent, dialog_text_field_style, drop_in_background, icon, icon_of_size, is_context_menu_key, menu_rows_state, move_focus, moving_line,
+    outlined_check_box, register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
 };
 
 use crate::{
@@ -1325,13 +1325,10 @@ impl GitChangesWindow {
             context.stop_propagation();
             return;
         }
-        let modifiers = event.keystroke.modifiers;
-        let key = event.keystroke.key.as_str();
-        let is_menu_key = (key == "f10" && modifiers.shift && !modifiers.control && !modifiers.alt) || (key == "menu" && !modifiers.control && !modifiers.alt);
-        if is_menu_key {
+        if is_context_menu_key(&event.keystroke) {
             self.open_context_menu_for_selected(section, context);
             context.stop_propagation();
-        } else if key == "delete" && !modifiers.modified() {
+        } else if event.keystroke.key == "delete" && !event.keystroke.modifiers.modified() {
             context.stop_propagation();
         }
     }

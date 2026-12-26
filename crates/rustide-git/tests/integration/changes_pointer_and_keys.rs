@@ -377,6 +377,23 @@ fn context_menu_when_opened_with_the_keyboard_should_act_on_the_selected_file() 
     }
 }
 
+/// Covers GITCHANGES-083: with another key held, the keys for the menu are those of the system or of another command, as in every other window.
+#[test]
+fn context_menu_when_another_key_is_held_should_stay_closed() {
+    for key in ["ctrl-shift-f10", "alt-menu", "cmd-shift-f10", "cmd-menu"] {
+        // Arrange
+        let mut changes = ChangesWindow::with_files(sample_files()).expect("the window opens");
+        let index = changes.index_of("changes", "Cart.cs").expect("the row is there");
+        changes.click_row("changes", index);
+
+        // Act
+        changes.press(key);
+
+        // Assert
+        assert_eq!(changes.field("/isContextMenuOpen"), Some(json!(false)), "case: {key}");
+    }
+}
+
 /// Covers GITCHANGES-090: without a path, staging is about Changes and unstaging about Staged Changes, and opening about the section that had the focus last.
 #[test]
 fn commands_when_both_sections_have_a_selection_should_act_on_the_section_they_are_for() {
