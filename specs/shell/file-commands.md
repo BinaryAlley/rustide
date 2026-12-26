@@ -331,7 +331,8 @@ Everything here is decision, 2026-12-25, where nothing else is said.
 - **FILECMD-053** — **What a person cannot open and an agent reads** (decision, 2026-12-26), as FILEOP-217 has it for new
   items. When a person opens a file that is outside the agent's folders and no editor in Rustide can show it, or its path leads
   nowhere, the status bar names it to the person. An agent reads "The file could not be opened." or "The file could not be
-  found." there. For a file in its folders it reads what the person reads.
+  found." there. For a file in its folders it reads what the person reads. When a person's Save or Save As fails for a file
+  outside the agent's folders (FILECMD-035, FILECMD-050), the agent reads "The file could not be saved." in the same way.
 
 ### Automation
 

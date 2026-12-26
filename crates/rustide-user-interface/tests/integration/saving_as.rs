@@ -7,11 +7,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use gpui::App;
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::MessageToHost;
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_user_interface::{
-    AgentFolders, BreakpointService, CommandDispatcher, DELETE_FILES, Evaluations, FolderPlace, LanguageHost, SavePurpose, SolutionState, fail_path_dialogs,
+    AgentFolders, BreakpointService, CommandDispatcher, DELETE_FILES, Evaluations, FolderPlace, LanguageHost, SavePurpose, SolutionState, StateRegistry,
+    fail_path_dialogs,
     fixtures::{expect_other_threads, switch_mcp},
     save_changed_documents,
 };
@@ -610,5 +612,42 @@ fn save_as_when_it_cannot_be_noted_should_make_no_file_of_the_build_for_an_agent
         let (documents, status) = (shell.tabs().0, shell.status());
         assert_eq!(documents.contains(&chosen), is_made, "agent: {is_agent}, {name}: {documents:?}, {status}");
         assert_eq!((status.contains("could not note"), status == SAVED), (!is_made, is_made), "agent: {is_agent}, {name}: {status}");
+    }
+}
+
+/// Covers FILECMD-053: a person's Save As, or Save, fails after a look at the disk. The status bar names the file to the person, and to an agent only when it
+/// is in the agent's folders.
+#[test]
+fn save_when_it_fails_for_a_person_outside_the_folders_of_an_agent_should_not_name_the_file_to_the_agent() {
+    for (is_outside, is_save_as) in [(true, true), (true, false), (false, true), (false, false)] {
+        // Arrange
+        let (shell, folder, path) = shell_with_a_document().expect("the shell can be set up");
+        let given = tempfile::tempdir().expect("a temporary folder can be created");
+        let of_the_agent = if is_outside { given.path() } else { folder.path() };
+        let taken = folder.path().join("Zanzibar.txt");
+        fs::write(&taken, "theirs").expect("the folder is writable");
+        shell.context.update(|app| {
+            switch_mcp(app, true);
+            AgentFolders::give(app, AGENT, vec![FolderPlace::new(of_the_agent).follow()]);
+        });
+        shell.fail_saving(&path, "Quagga holds it");
+
+        // Act
+        if is_save_as {
+            shell.run(SAVE_AS, &[("path", &taken.to_string_lossy())]);
+        } else {
+            shell.run("file.save", &[]);
+        }
+        shell.settle();
+
+        // Assert
+        let case = format!("outside: {is_outside}, Save As: {is_save_as}");
+        let name = if is_save_as { "Zanzibar" } else { "a.txt" };
+        let status = shell.status();
+        let read = |app: &mut App| StateRegistry::read(app, "shell.status-bar").unwrap_or_default().to_string();
+        let told = shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(AGENT)), read));
+        assert!(status.contains(name), "{case}: the person reads which file: {status}");
+        assert_eq!(told.contains(name), !is_outside, "{case}: {told}");
+        assert_eq!(told.contains("The file could not be saved."), is_outside, "{case}: {told}");
     }
 }
