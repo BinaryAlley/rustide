@@ -260,6 +260,22 @@ impl ComparedCommitsShell {
         self.shell().context.update(|app| CommandDispatcher::run_for(app, origin, |agent_app| StateRegistry::read(agent_app, state))).unwrap_or_default()
     }
 
+    /// Returns the state `state` as a connected agent reads it: what it needs is looked up in the background first, anew for each reading (COMPARE-105).
+    pub(crate) fn read_prepared(&self, state: &str) -> Value {
+        let connection = AgentConnectionId::new(1);
+        let origin = CommandOrigin::Agent(Some(connection));
+        let looking = self.shell().context.update(|app| CommandDispatcher::run_for(app, origin, |agent_app| StateRegistry::prepare(agent_app, state)));
+        looking.detach();
+        self.shell().settle();
+        self.read_as(connection, state)
+    }
+
+    /// Returns everything that a connected agent reads, by the name of its state, each as [`ComparedCommitsShell::read_prepared`] reads it.
+    pub(crate) fn told_prepared(&self) -> Vec<(String, String)> {
+        let states = self.shell().context.read(StateRegistry::states);
+        states.into_iter().map(|(id, _)| (id.to_owned(), self.read_prepared(id).to_string())).collect()
+    }
+
     /// Returns everything that an agent reads, by the name of its state, and `answers` beside it.
     pub(crate) fn told(&self, answers: &[&AutomationResponse]) -> Vec<(String, String)> {
         let mut told = self.comparison.read_everything();

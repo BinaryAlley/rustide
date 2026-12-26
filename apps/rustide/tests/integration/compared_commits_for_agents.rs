@@ -167,13 +167,13 @@ fn answer_request_when_a_link_leads_outside_should_withhold_the_file() {
         compared.compare_as_a_person().expect("a person compares the branches");
         compared.choose_as_a_person(TAPIR).expect("a person chooses the file");
         if is_open_before {
-            assert_eq!(differences(&compared.comparison.read_active()).len(), 1, "it is open to the agent at first");
+            assert_eq!(differences(&compared.read_prepared(ACTIVE)).len(), 1, "it is open to the agent at first");
             compared.lead_lane_outside().expect("the folder can be replaced");
         }
 
         // Act
-        let (active, files) = (compared.comparison.read_active(), compared.files());
-        let told = compared.told(&[]);
+        let (active, files) = (compared.read_prepared(ACTIVE), compared.read_prepared(FILES));
+        let told = compared.told_prepared();
 
         // Assert
         let closed = [CLOSED.as_slice(), &[TAPIR]].concat();
