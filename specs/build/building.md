@@ -141,8 +141,9 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 - **BUILD-024** (stage 1) — **An agent's build and files outside its folders** (decision, 2026-12-23; BUILDBASE-053,
   MCPOPTIONS-059). The save before a build is done for whoever builds. A changed solution or project file outside the
   folders an agent may use is not written for it (BUILDCONFIG-054), so it counts as a file that cannot be saved, and the
-  agent's build does not start (BUILD-021): `build.status` shows it as not started, and the reason names the file with
-  the sentence of MCPOPTIONS-059. The other changed files are saved all the same.
+  agent's build does not start (BUILD-021): `build.status` shows it as not started, and the reason names the file to a person
+  with the sentence of MCPOPTIONS-059. An agent, also the one that builds, reads there what FILECMD-053 says of
+  [file-commands.md](../shell/file-commands.md). The other changed files are saved all the same.
 - **BUILD-022** (stage 1) — The user can go on editing and saving while a build runs. Whether the build still sees what
   is saved meanwhile depends on how far it is (inferred).
 - **BUILD-023** (stage 1) — **Packages are restored first** when they are missing or out of date, as part of the build

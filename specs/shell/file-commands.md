@@ -336,10 +336,12 @@ Everything here is decision, 2026-12-25, where nothing else is said.
   nowhere, the status bar names it to the person. An agent reads "The file could not be opened." or "The file could not be
   found." there. For a file in its folders it reads what the person reads. When a person's Save or Save As fails for a file
   outside the agent's folders (FILECMD-035, FILECMD-050), the agent reads "The file could not be saved." in the same way.
-  So it is when files are saved before a build, a start, a test run or a restore that a person asked for, and one of them cannot
-  be: the status bar, the output, `build.status` and every other state of what was asked for name no file outside the agent's
-  folders to it, and say "A file could not be saved." with their usual words around it. If several files could not be saved, those
-  in its folders are named.
+  So it is when files are saved before a build, a start or a test run, whoever asked for it, and one of them cannot be: the status
+  bar, the output, `build.status` and every other state of what was asked for name no file outside the agent's folders to it, and
+  say "A file could not be saved." with their usual words around it. If files in its folders could not be saved either, those are
+  named with their reasons, and "Another file could not be saved." or "Other files could not be saved." follows. The folders of
+  whoever reads count, at the moment of reading, so that what an agent has read once can be withheld later. A file in a folder
+  that is closed to agents (MCPOPTIONS-054) counts as outside, also in the solution's folder.
 
 ### Automation
 

@@ -285,6 +285,8 @@ Each stage is useful alone, after the ones before it.
   outdated from then on (TESTEXP-025, decision). A build that somebody cancelled with the build's own Cancel counts the same, which is
   why the sentence says that the build did not succeed; Cancel of the Test Explorer during the build ends the run as
   cancelled (decision). Without a feature that builds, the tests run from the files as they are (decision).
+  - **When a file could not be saved before the build**, the status bar names the file and the reason too, as for a start (BUILD-021). An agent
+    reads there what FILECMD-053 of [file-commands.md](../shell/file-commands.md) says (decision, 2026-12-26).
   - **While it builds and runs, no window comes to the front** and the focus stays where it is: the Test Explorer stays in
     front from the click to the end of the run (observed 2026-12-23, open question 16). The build chooses its output in the
     Output window (BUILD-050), but does not show that window, whatever the setting that shows it when a build starts says.
