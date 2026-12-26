@@ -1,12 +1,12 @@
 //! Integration tests for running tests with a host of their own (TESTEXP-003 to TESTEXP-005, TESTEXP-030, TESTEXP-032 to TESTEXP-039, TESTEXP-110,
 //! TESTEXP-112 and TESTEXP-124 to TESTEXP-129). A fake host plays the process: what it is asked and what the list shows of what it says.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{CancelRequestNotification, MessageToHost, TestOutcome, TestOutputSeverity, TestRequestOutcome};
 use rustide_test_explorer::TestItem;
-use rustide_user_interface::{CommandDispatcher, Evaluations, OutputService, SolutionBuildEvent, SolutionBuilds};
+use rustide_user_interface::{CommandDispatcher, Evaluations, FileSentences, OutputService, SolutionBuildEvent, SolutionBuilds, StatusMessage};
 use rustide_workspace::{AgentChange, fixtures::FakeHostProcess};
 use serde_json::{Value, json};
 
@@ -304,6 +304,31 @@ fn run_when_the_build_does_not_succeed_should_run_no_tests_and_say_why() {
     assert_eq!(shell.output_lines().last(), Some(&status_line));
     assert!(shell.host.try_next_start().is_none(), "no host is started");
     assert!(shell.fields("state").iter().all(|(_, state)| *state == json!("notRun")));
+}
+
+/// Covers TESTEXP-032 with BUILD-021: when the build did not start because a file could not be saved, the status bar says which and why, and an agent that may
+/// not use the file reads no name (FILECMD-053).
+#[test]
+fn run_when_a_file_cannot_be_saved_before_the_build_should_name_it_in_the_status_bar_to_the_person_only() {
+    // Arrange
+    let (shell, _tests) = shell_with_found_tests();
+    shell.add_build_commands().expect("the commands can be added");
+    let mut reason = FileSentences::about_saving();
+    reason.add_naming("Zanzibar.cs could not be saved: the disk is full.".to_owned(), vec![(PathBuf::from("/elsewhere/Zanzibar.cs"), None)]);
+
+    // Act
+    shell.run(RUN_ALL, &[]);
+    shell.context.update(|app| SolutionBuilds::note_not_started(app, 1, reason));
+    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: false, rebuilt_project_paths: Arc::default() });
+    let is_over = has_ended(&shell);
+
+    // Assert
+    assert!(is_over, "{}", shell.state(RUN_STATE));
+    let status = shell.status_bar();
+    assert!(status.starts_with("No tests were run") && status.contains("Zanzibar.cs could not be saved: the disk is full"), "{status}");
+    let of_an_agent = shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |reader| StatusMessage::text_for_reader(reader)));
+    assert!(of_an_agent.starts_with("No tests were run") && of_an_agent.contains("A file could not be saved."), "{of_an_agent}");
+    assert!(!of_an_agent.contains("Zanzibar"), "{of_an_agent}");
 }
 
 /// Covers TESTEXP-003 and TESTEXP-034: a run can be cancelled while its build goes on. That build is cancelled, and the run ends with it.

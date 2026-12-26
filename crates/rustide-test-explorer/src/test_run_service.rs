@@ -737,7 +737,7 @@ impl TestRunService {
         let duration = work.hosting_started.map_or(Duration::ZERO, |started| started.elapsed());
         let ending = if ending == RunEnding::Finished { RunEnding::of_completed(left_out, &tally, work.test_count) } else { ending };
         let ended = EndedRun { number, ending, tally, test_count: work.test_count, duration };
-        self.say_how_it_ended(&ended, context);
+        self.say_how_it_ended(&ended, work.build_number, context);
         self.last = Some(ended);
         self.find_what_was_rebuilt(work.searched.filter(|_| work.phase == RunPhase::Running), context);
         context.notify();
@@ -772,8 +772,9 @@ impl TestRunService {
         !matches!(session.and_then(|open| open.project_state(path)), Some(ProjectState::Loaded(project)) if !project.is_test_project)
     }
 
-    /// Writes how the run `ended` to the output, and when its build did not succeed also to the status bar (TESTEXP-032, TESTEXP-039).
-    fn say_how_it_ended(&mut self, ended: &EndedRun, context: &mut Context<'_, Self>) {
+    /// Writes how the run `ended` to the output, and when its build `build_number` did not succeed also to the status bar, with the reason when it did not
+    /// even start (TESTEXP-032, TESTEXP-039).
+    fn say_how_it_ended(&mut self, ended: &EndedRun, build_number: Option<u64>, context: &mut Context<'_, Self>) {
         let text = ended.text();
         let kind = match ended.ending {
             RunEnding::Incomplete(left_out) if left_out.no_result_count > 0 => OutputLineKind::Error,
@@ -782,7 +783,10 @@ impl TestRunService {
         };
         self.written_output(context).append_as(kind, [OutputEntry { text: text.clone(), project_number: None, message: None }]);
         if ended.ending == RunEnding::BuildFailed {
-            StatusMessage::set(context, text);
+            match build_number.and_then(|number| SolutionBuilds::reason_not_started(context, number)) {
+                Some(reason) => StatusMessage::set_about_files(context, reason.within("No tests were run, because the build did not start: ", ".")),
+                None => StatusMessage::set(context, text),
+            }
         }
     }
 
