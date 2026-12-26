@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use rustide_commands::{CommandId, CommandOutcome};
+use rustide_editor::DisplayRow;
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
 use rustide_text::{ComparedSide, TextEncoding};
 use rustide_user_interface::{CommandDispatcher, StateRegistry, active_document};
@@ -463,4 +464,32 @@ fn quick_find_when_both_texts_are_in_one_editor_should_mark_removed_lines() {
     let marked = Marks::of(&mut shell);
     assert_eq!(marked.matches, before.matches + 2, "{marked:?}");
     assert!(marked.in_scroll_bar > before.in_scroll_bar, "{marked:?}");
+}
+
+/// Covers COMPARE-053 and COMPARE-055: with both texts in one editor, Find goes to a match that the summary folds, and what hid it is open then.
+#[test]
+fn find_next_when_the_summary_folds_the_match_should_open_what_hides_it() {
+    // Arrange
+    let lines = |changed: &str| (1..=40).map(|line| if line == 31 { format!("{changed}\n") } else { format!("line {line};\n") }).collect::<String>();
+    let shell = compare_inline(&lines("before"), &lines("after")).expect("the comparison opens");
+    shell.run("comparison.toggle-summary", &[]);
+    shell.settle();
+    let is_shown = || {
+        shell.context.read(|app| {
+            let comparison = active_document(app)?.view().clone().downcast::<ComparisonDocument>().ok()?;
+            let editor = comparison.read(app).editor(ComparedSide::Right).read(app);
+            let display = editor.model()?.outlining().display_map();
+            Some((0..display.row_count()).any(|row| display.line_of_row(DisplayRow::new(row)).get() == 14))
+        })
+    };
+    let before = is_shown();
+    shell.run("edit.quick-find", &[]);
+    shell.find("line 15;");
+
+    // Act
+    shell.run("quick-find.find-next", &[]);
+
+    // Assert
+    shell.settle();
+    assert_eq!((before, is_shown()), (Some(false), Some(true)));
 }
