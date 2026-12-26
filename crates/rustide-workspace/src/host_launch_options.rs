@@ -12,7 +12,7 @@ use std::{
 
 use rustide_platform::ProcessTree;
 
-use crate::{HostConnection, WorkspaceError, host_connection::end_host};
+use crate::{HostConnection, WorkspaceError, find_program, host_connection::end_host};
 
 /// The environment variables a launched language host must not inherit: they would point it at another .NET or
 /// MSBuild than the one the solution's own folder chooses.
@@ -93,11 +93,12 @@ impl HostLaunchOptions {
         let start_failed = |reason: &dyn Display| WorkspaceError::HostStartFailed {
             reason: format!("{} {}: {reason}", self.dotnet_path.display(), self.host_assembly_path.display()),
         };
+        let dotnet_path = find_program(&self.dotnet_path).ok_or_else(|| start_failed(&"program not found"))?;
         // Only `host_assembly_from` gives such a path, when it knows no folder.
         if self.host_assembly_path.is_relative() && self.host_assembly_path.components().count() > 1 {
             return Err(start_failed(&"the system does not say where Rustide's program is, beside which the language host lies"));
         }
-        let mut command = self.command();
+        let mut command = Self { dotnet_path, ..self.clone() }.command();
         let (process, streams) = ProcessTree::spawn(&mut command).map_err(|error| start_failed(&error))?;
         let (Some(stdout), Some(stdin), Some(stderr)) = (streams.stdout, streams.stdin, streams.stderr) else {
             end_host(Some(&process));

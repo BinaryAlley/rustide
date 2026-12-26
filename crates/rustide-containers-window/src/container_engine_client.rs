@@ -8,6 +8,7 @@ use std::{
 };
 
 use rustide_platform::hide_console_window;
+use rustide_workspace::find_program;
 
 use crate::{
     clean_text::{LINE_LIMIT, clean_line},
@@ -27,7 +28,7 @@ const CLIENT_VARIABLE: &str = "RUSTIDE_CONTAINER_CLIENT";
 /// an answer. Two clients are equal when they are the same program, whoever named it.
 #[derive(Debug, Clone)]
 pub struct ContainerEngineClient {
-    /// The program's path, or its name, which is then looked for where the operating system looks for programs.
+    /// The program's path, or its name, which is then looked for in the absolute folders of the `PATH`.
     path: PathBuf,
     /// Whether the environment variable named the program, so that the window names it when it cannot be started (CONTAINERS-017).
     is_from_variable: bool,
@@ -74,6 +75,11 @@ impl ContainerEngineClient {
             }
             None => EngineError::NoClient,
         }
+    }
+
+    /// Returns the client with the path at which it is started, or `None` when it is only a name that no absolute folder of the `PATH` has (NEWPROJ-115).
+    pub(crate) fn found(&self) -> Option<Self> {
+        find_program(&self.path).map(|path| Self { path, ..self.clone() })
     }
 
     /// Returns the command that runs the client with `arguments`, with no input and with both of its outputs piped.

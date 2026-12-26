@@ -117,7 +117,7 @@ impl ClientRun {
     /// Starts the first client that can be started, and the threads that read what it prints and wait for its end.
     fn start(&self, running: &RunningClient) -> Result<(Arc<ProcessTree>, mpsc::Receiver<ClientPart>), EngineError> {
         let arguments: Vec<&str> = self.arguments.iter().map(String::as_str).collect();
-        for client in self.clients.iter().filter(|client| !client.is_missing()) {
+        for client in self.clients.iter().filter(|client| !client.is_missing()).filter_map(ContainerEngineClient::found) {
             match running.start(&mut client.command(&arguments)) {
                 Ok((program, streams)) => {
                     let (sender, parts) = mpsc::channel();

@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -14,6 +14,7 @@ use std::{
 
 use rustide_platform::{RecycleBin, hide_console_window, ignores_letter_case};
 use rustide_text::EncodingDetection;
+use rustide_workspace::find_program;
 
 use crate::{
     CommitFile, CommitSets, GitConfiguration, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner, RefsReading, RepositoryPath,
@@ -58,8 +59,10 @@ const CHANGING_SETTINGS: [&str; 2] = ["-c", "core.longPaths=true"];
 /// An operation runs on a thread of its own as well, with the user's whole configuration, hooks and signing as on the command line (GITBASE-044).
 #[derive(Debug, Clone)]
 pub struct GitProgram {
-    /// The program's path, or its name, which is then looked for where the operating system looks for programs.
+    /// The program's path, or its name, which is then looked for in the absolute folders of the `PATH`.
     path: PathBuf,
+    /// The path at which it was found.
+    found_path: Arc<OnceLock<PathBuf>>,
     /// The variables it gets besides those of Rustide.
     variables: Vec<(OsString, OsString)>,
     /// Whether it was found to be new enough, which is not asked again.
@@ -73,7 +76,14 @@ pub struct GitProgram {
 impl GitProgram {
     /// Creates the program at `path`.
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into(), variables: Vec::new(), is_new_enough: Arc::default(), recycle_bin: RecycleBin::of_the_system(), hooks_folder: None }
+        Self {
+            path: path.into(),
+            found_path: Arc::default(),
+            variables: Vec::new(),
+            is_new_enough: Arc::default(),
+            recycle_bin: RecycleBin::of_the_system(),
+            hooks_folder: None,
+        }
     }
 
     /// Returns the program whose operations delete new files into `recycle_bin`.
@@ -120,10 +130,10 @@ impl GitProgram {
         command
     }
 
-    /// Returns whether there is no such program. One that has only a name is looked for when it is started. Windows does not fail to start a script that is not
-    /// there, because it starts another program to run it.
+    /// Returns whether there is no such program. Whoever runs a command of this program asks this first (NEWPROJ-115). Windows does not fail to start a script
+    /// that is not there, because it starts another program to run it.
     pub(crate) fn is_missing(&self) -> bool {
-        self.path.is_absolute() && !self.path.is_file()
+        self.found().is_none_or(|path| path.is_absolute() && !path.is_file())
     }
 
     /// Returns whether the program was found to be new enough.
@@ -139,13 +149,23 @@ impl GitProgram {
     /// Returns the command that runs Git without arguments, in an environment that points it to no other repository and without a console window of its
     /// own on Windows (GITBASE-016).
     fn command(&self) -> Command {
-        let mut command = Command::new(&self.path);
+        let mut command = Command::new(self.found().as_ref().unwrap_or(&self.path));
         hide_console_window(&mut command);
         for variable in REPOSITORY_VARIABLES {
             command.env_remove(variable);
         }
         command.envs(self.variables.iter().map(|(name, value)| (name, value)));
         command
+    }
+
+    /// Returns the path at which the program is started, or `None` when it is only a name that no absolute folder of the `PATH` has. It is looked for until it
+    /// is found, so one that is installed while Rustide runs is found too.
+    fn found(&self) -> Option<PathBuf> {
+        if let Some(path) = self.found_path.get() {
+            return Some(path.clone());
+        }
+        let path = find_program(&self.path)?;
+        Some(self.found_path.get_or_init(|| path).clone())
     }
 
     /// Starts `operation` in the repository whose top folder is `top_folder`, with whether the user confirmed staging conflict markers (GITCONFLICT-021).

@@ -54,6 +54,7 @@ mod process_usage;
 #[cfg(windows)]
 mod process_user;
 mod processor_count;
+mod program_in_folder;
 mod recycle_bin;
 mod recycle_bin_error;
 mod resident_memory;
@@ -131,6 +132,7 @@ pub use process_meter::ProcessMeter;
 pub use process_tree::{ProcessStreams, ProcessTree};
 pub use process_usage::ProcessUsage;
 pub use processor_count::processor_count;
+pub use program_in_folder::program_in_folder;
 pub use recycle_bin::RecycleBin;
 pub use recycle_bin_error::RecycleBinError;
 pub use resident_memory::resident_memory_bytes;

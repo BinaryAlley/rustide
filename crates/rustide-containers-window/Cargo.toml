@@ -21,6 +21,7 @@ rustide-commands.workspace = true
 rustide-platform.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
 serde_json.workspace = true
 tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
@@ -29,7 +30,6 @@ tracing.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
-rustide-workspace.workspace = true
 tempfile.workspace = true
 
 [[test]]
