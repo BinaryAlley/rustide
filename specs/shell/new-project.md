@@ -60,8 +60,17 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   the `global.json` that counts for the chosen folder names any place but the one of the installed .NET (`$host$`), both are refused with a sentence
   that names the file, for people and agents alike, and nothing of the SDK is run or looked for. `version`, `rollForward` and the installed SDKs work as before.
   Loading, building and testing a solution is not refused: all of these run what the solution brings along anyway, and need permissions for it.
+  A file that Rustide cannot read as a whole is refused in the same way, because the .NET runtime reads some of these: one with text after its end, for example, or with a
+  comment that does not end. Only a file without any JSON object in it, which names nothing for the runtime either, counts as one that chooses nothing.
 - **NEWPROJ-115** (stage 1) — **The folder in which Rustide was started counts for nothing** (decision, 2026-12-26). The language host, in each of its modes, has the folder of its
   own program as its current folder, whoever starts it and wherever, so that no file beside which Rustide happens to be started chooses an SDK or anything else for it.
+  - **Nor do the folders above the language host**, such as a folder for downloads in which Rustide was unpacked. The language host comes with a `global.json` of its own beside its
+    program that chooses nothing, and the search for places of SDKs ends at it. When that file is missing and another one above the host counts in its place, the host looks for no
+    SDK at all, in any of its modes: listing and creating are refused as in NEWPROJ-114, and loading, building and testing say that there is such a file and what to do.
+  - **A program that Rustide starts by its name**, such as `dotnet`, is looked for only in the absolute folders of the `PATH`. A relative one, such as `.`, would mean the folder in
+    which Rustide was started. When no other folder has the program, it is missing, with the same message as always.
+  - **When the system does not say where Rustide's own program is**, the language host and the debugger, which lie beside it, are not looked for in the current folder. They are not
+    started, and the message says why.
 - **NEWPROJ-058** (stage 1) — **One row for each kind and language**, also when several versions of .NET offer it: each version of the SDK
   brings its own edition of the kind, and the framework chosen on the third page decides which edition is used (decision, 2026-12-26).
 - **NEWPROJ-117** (stage 1) — **Two kinds with the same short name and language** (decision, 2026-12-26), such as one of the SDK and one that the user has installed under the name `console`, are both offered.
