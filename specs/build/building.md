@@ -332,6 +332,10 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   happen when the permission is missing (ADR 0006). When the files are saved, it is asked again whether the agent may
   build (MCPOPTIONS-066). If Run Programs or MCP was switched off meanwhile, no process starts, `build.status` shows the
   build as not started with the text of MCPOPTIONS-043, and the files stay saved (decision, 2026-12-26).
+  When an agent answers the question before saving (OUTSIDE-041) for a person who builds or starts, that answer needs what
+  the agent's own build needs at that moment, so Open Solutions too once an agent has written what the projects are built
+  from (MCPOPTIONS-061). Refused, it saves nothing, and the question stays open. The build is the agent's then: what
+  agents have written goes on waiting for a person (decision, 2026-12-26; QUESTION-062).
 - **BUILD-075** (stage 4) — **Commands of the dialogs**: `build.project-dependencies` and `build.project-build-order`
   open the dialog of BUILD-060. `build.set-project-dependency` takes two project paths and whether the first needs the
   second. `build.start-batch-build` takes what to do (build, rebuild or clean) and a list of projects, each with its

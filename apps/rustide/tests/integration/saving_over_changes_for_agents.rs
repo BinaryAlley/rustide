@@ -4,9 +4,10 @@
 
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{
-    AgentConnections, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, RUN_PROGRAMS,
+    AgentConnections, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, Evaluations, OPEN_SOLUTIONS, RUN_PROGRAMS,
     fixtures::{switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
 };
+use rustide_workspace::{AgentChange, EvaluationWork};
 use serde_json::json;
 
 use crate::{
@@ -207,6 +208,14 @@ fn build_when_an_agent_meets_a_changed_file_should_wait_for_an_answer_with_its_p
     shell.open_and_type(FIRST);
     shell.write(FIRST, THEIRS);
 
+    let switch_on = |names: &[&str]| {
+        shell.context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, names);
+        });
+    };
+    switch_on(&[RUN_PROGRAMS.name]);
+
     // Act
     let asked = shell.save_by_for(AGENT, &[RUN_PROGRAMS.name], Way::Build);
 
@@ -216,6 +225,8 @@ fn build_when_an_agent_meets_a_changed_file_should_wait_for_an_answer_with_its_p
     let refused = shell.answer_for(AGENT, &[RUN_PROGRAMS.name], "save-mine");
     assert!(message_of(&refused).contains(DELETE_FILES.name), "{refused:?}");
     assert_eq!((shell.seen(FIRST), shell.has_gone_on(Way::Build)), (Seen::unsaved_over(THEIRS), false), "after the refused answer");
+    // The build is asked again once the file is saved (MCPOPTIONS-066), so the permissions stay on.
+    switch_on(&[DELETE_FILES.name]);
     shell.answer_for(AGENT, &[RUN_PROGRAMS.name, DELETE_FILES.name], "save-mine");
     assert!(shell.goes_on(Way::Build), "the build does not start after the answer");
     assert_eq!(shell.seen(FIRST), Seen::saved(&mine()), "after the answer");
@@ -289,5 +300,41 @@ fn save_when_an_agent_saves_an_unchanged_file_should_ask_nothing() {
 
         // Assert
         assert_eq!((shell.seen(FIRST), shell.question()), (Seen::saved(&mine()), None), "{command}");
+    }
+}
+
+/// Covers BUILD-074 with QUESTION-062 and MCPOPTIONS-061: a person builds or starts, and an agent changes a project file while Rustide asks about a changed
+/// file. When an agent gives the answer, what follows runs what the agent has written, so the answer needs Open Solutions as an agent's own build does. With
+/// it, things go on, and what the agent has written goes on waiting for a person.
+#[test]
+fn answer_question_when_an_agent_has_written_a_project_should_need_open_solutions_for_the_build_of_a_person() {
+    for way in [Way::Build, Way::Start] {
+        // Arrange
+        let without = [RUN_PROGRAMS.name, DELETE_FILES.name];
+        let with = [RUN_PROGRAMS.name, DELETE_FILES.name, OPEN_SOLUTIONS.name];
+        let shell = SavingShell::new(way).expect("the workbench opens");
+        shell.context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &without);
+        });
+        shell.open_and_type(FIRST);
+        shell.write(FIRST, THEIRS);
+        let asked = shell.save_by(way);
+        let written = AgentChange::of_files([shell.path("work/Zeta.csproj")]);
+        shell.context.update(|app| CommandDispatcher::run_for(app, AGENT, |agent_app| drop(Evaluations::note_writing(agent_app, written))));
+
+        // Act
+        let refused = shell.answer_for(AGENT, &without, "save-mine");
+        let after_the_refusal = (shell.question(), shell.seen(FIRST), shell.has_gone_on(way));
+        shell.context.update(|app| switch_agent_permissions_on(app, &with));
+        shell.answer_for(AGENT, &with, "save-mine");
+
+        // Assert
+        assert!(asked.is_some(), "{way:?}");
+        assert!(message_of(&refused).contains(OPEN_SOLUTIONS.name), "{way:?}: {refused:?}");
+        assert_eq!(after_the_refusal, (asked, Seen::unsaved_over(THEIRS), false), "{way:?}: after the refused answer");
+        assert!(shell.goes_on(way), "{way:?}: nothing goes on with the permission");
+        let is_waiting = shell.context.update(|app| Evaluations::clear_for_rustide(app, EvaluationWork::Load).is_err());
+        assert!(is_waiting, "{way:?}: what the agent wrote counts as accepted by a person");
     }
 }
