@@ -25,6 +25,7 @@ const READABLE: &[&str] = &[
     "debug.breakpoint-settings",
     "debug.breakpoints",
     "debug.call-stack",
+    "debug.console",
     "debug.diagnostic-memory",
     "debug.diagnostic-processor",
     "debug.diagnostic-tools",
@@ -60,6 +61,7 @@ const READABLE: &[&str] = &[
     "git.tags",
     "mcp.connections",
     "mcp.permissions",
+    "new-project.additions",
     "options.settings",
     "options.window",
     "output.text",
@@ -78,6 +80,7 @@ const READABLE: &[&str] = &[
     "shell.undo-steps",
     "solution-explorer.file-operations",
     "solution-explorer.new-item",
+    "solution-explorer.references",
     "solution-explorer.tree",
     "symbol-results.window",
     "symbol-results.windows",
@@ -91,7 +94,7 @@ const READABLE: &[&str] = &[
 
 /// The states of which an agent without the permission for them reads only that they are withheld, also while there is nothing in them.
 const WITHHELD_WHOLE: &[&str] =
-    &["debug.autos", "debug.diagnostic-events", "debug.locals", "debug.memory-profiler", "debug.value-at-pointer", "memory-profiler.rows"];
+    &["debug.autos", "debug.diagnostic-events", "debug.immediate", "debug.locals", "debug.memory-profiler", "debug.value-at-pointer", "memory-profiler.rows"];
 
 /// Returns the identifiers of all states of a new workbench that an agent without permissions reads, and those of the others.
 ///
