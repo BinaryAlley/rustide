@@ -90,7 +90,7 @@ pub(crate) struct DebugLimitsShell {
     /// The program that reads the projects and stands for the process of a build, when a session is to be started.
     _host: Option<FakeHostProgram>,
     /// The host of the language services, which answers nothing and never ends by itself.
-    _language_host: FakeLanguageHost,
+    pub(crate) language_host: FakeLanguageHost,
     /// The folder that holds both folders; removed when the shell is dropped.
     root: TempDir,
 }
@@ -171,7 +171,7 @@ impl DebugLimitsShell {
             return Err(format!("the solution does not open: {opened:?}"));
         }
         wait_until_loaded(&context, &workbench);
-        let shell = Self { context, fake_adapter, workbench, _host: host, _language_host: language_host, root };
+        let shell = Self { context, fake_adapter, workbench, _host: host, language_host, root };
         shell.settle();
         Ok(shell)
     }

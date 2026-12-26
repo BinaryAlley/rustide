@@ -256,8 +256,8 @@ being completed, "the place" is where the program is paused.
   `immediate.list-members` (Ctrl+J) do in the last line what COMPLETION-010 and COMPLETION-011 say. Like the other
   commands of the last line they are for the user only. While a person has a list open in the sheet, the commands
   `completion.*` without a `path` act on that one.
-  - The state `debug.immediate` has the field `completionList` with the fields of the editor's list, or null while none
-    is open. Whoever reads it for an agent does not get the field at all, whatever the permissions are, also without a
+  - The state `debug.immediate` has the field `completionList` with the fields of the editor's list, whose `span` is in
+    the last line, or null while none is open. Whoever reads it for an agent does not get the field at all, whatever the permissions are, also without a
     list: not even that there is one is told (IMMEDIATE-027).
 - **IMMEDIATE-037** — **Beside an agent.** An input that an agent runs changes neither the last line nor the list that
   the person has open in it. Since the program is still paused at the same place, the list stays.

@@ -1,6 +1,6 @@
 //! Unit tests for [`CompletionRequest`].
 
-use proptest::prelude::*;
+use proptest::{option, prelude::*};
 
 use crate::{CompletionInput, CompletionRequest, CompletionTrigger, RequestId, Utf16Offset};
 
@@ -192,7 +192,7 @@ fn trigger() -> impl Strategy<Value = CompletionTrigger> {
 /// Returns a strategy for the input of a request, or none.
 fn input() -> impl Strategy<Value = Option<CompletionInput>> {
     let given = (".{0,32}", 0..=u32::MAX).prop_map(|(text, caret)| CompletionInput { text, caret: Utf16Offset::new(caret) });
-    proptest::option::of(given)
+    option::of(given)
 }
 
 proptest! {

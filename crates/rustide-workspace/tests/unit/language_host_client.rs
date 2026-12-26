@@ -857,10 +857,11 @@ fn request_when_completion_answers_arrive_interleaved_with_others_should_match_e
     // Arrange
     let fake_host = FakeLanguageHost::default();
     let client = fake_host.client();
+    let path = || "C:/a.cs".to_owned();
     let completion = client.request(|request_id| {
         MessageToHost::CompletionRequest(CompletionRequest {
             request_id,
-            path: "C:/a.cs".to_owned(),
+            path: path(),
             version: 1,
             position: Utf16Offset::new(2),
             trigger: CompletionTrigger::Typed { character: '.' },
@@ -870,7 +871,7 @@ fn request_when_completion_answers_arrive_interleaved_with_others_should_match_e
     let classification = client.request(|request_id| {
         MessageToHost::ClassifyRequest(ClassifyRequest {
             request_id,
-            path: "C:/a.cs".to_owned(),
+            path: path(),
             version: 1,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(2),
@@ -878,17 +879,10 @@ fn request_when_completion_answers_arrive_interleaved_with_others_should_match_e
             colorize_json: true,
         })
     });
-    let description = client.request(|request_id| {
-        MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest { request_id, path: "C:/a.cs".to_owned(), entry_id: 3 })
-    });
+    let description =
+        client.request(|request_id| MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest { request_id, path: path(), entry_id: 3 }));
     let commit = client.request(|request_id| {
-        MessageToHost::CompletionCommitRequest(CompletionCommitRequest {
-            request_id,
-            path: "C:/a.cs".to_owned(),
-            version: 1,
-            entry_id: 3,
-            commit_character: None,
-        })
+        MessageToHost::CompletionCommitRequest(CompletionCommitRequest { request_id, path: path(), version: 1, entry_id: 3, commit_character: None })
     });
     let completion_response = MessageFromHost::CompletionResponse(CompletionResponse {
         request_id: completion.request_id(),

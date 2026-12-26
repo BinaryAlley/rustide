@@ -45,6 +45,7 @@ mod focus_after_closing;
 mod git_changes_window;
 mod git_links;
 mod immediate_and_agents;
+mod immediate_completion_and_agents;
 mod immediate_limits_shell;
 mod immediate_ways_for_agents;
 mod keeping_unsaved_work;

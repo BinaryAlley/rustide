@@ -1,8 +1,11 @@
 //! Integration tests for the public API of `rustide-immediate-window`.
 
+mod asking_for_completion;
 mod awaited_answers;
+mod completion_shell;
 mod editing_the_last_line;
 mod hostile_input;
 mod immediate_shell;
 mod immediate_window;
 mod running_inputs;
+mod working_with_the_list;
