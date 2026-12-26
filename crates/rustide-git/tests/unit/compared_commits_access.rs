@@ -31,12 +31,11 @@ fn file(old_path: Option<&str>, path: &str) -> CommitFile {
 }
 
 /// Returns a repository with the folder `App`, in which `Lane` and the place of the file `Linked.cs` are links to the folder `Outside` beside `App`.
-#[expect(clippy::expect_used, reason = "the folders must be possible to create, or the test that asks for them fails")]
 fn repository_with_links() -> TempDir {
     let repository = TempDir::new().expect("a temporary folder can be created");
     let (application, outside) = (repository.path().join("App"), repository.path().join("Outside"));
     fs::create_dir_all(application.join("Plain")).expect("the folder is new");
-    fs::create_dir(&outside).expect("the folder is new");
+    fs::create_dir_all(&outside).expect("the folder is new");
     for link in ["Lane", "Linked.cs"] {
         link_folder(&outside, &application.join(link)).expect("a link can be made");
     }
