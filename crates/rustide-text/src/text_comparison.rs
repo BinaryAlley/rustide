@@ -63,6 +63,13 @@ impl TextComparison {
         self.mapping(side).snapshot()
     }
 
+    /// Returns whether `other` is this comparison or a clone of it. It takes the same time however long the texts are, which `==` does not when they differ.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.found, &other.found)
+            && Arc::ptr_eq(&self.changes, &other.changes)
+            && [ComparedSide::Left, ComparedSide::Right].into_iter().all(|side| self.text(side).version() == other.text(side).version())
+    }
+
     /// Returns how many rows there are.
     pub fn row_count(&self) -> usize {
         self.changes.last().map_or(self.found.row_count, |last| last.current.rows.end + (self.found.row_count - last.compared.rows.end))

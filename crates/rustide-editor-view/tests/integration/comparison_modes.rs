@@ -5,8 +5,8 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{App, Entity, Focusable as _, VisualTestContext, px};
 use rustide_commands::{CommandId, CommandOutcome, MenuItem};
 use rustide_editor_view::ComparisonDocument;
-use rustide_text::ComparedSide;
-use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StateRegistry};
+use rustide_text::{ByteOffset, ComparedSide};
+use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StateRegistry, TextPart, active_document};
 use serde_json::Value;
 
 use crate::{
@@ -449,4 +449,31 @@ fn display_mode_when_it_is_changed_should_be_followed_by_the_open_comparison() {
 
     // Assert
     assert_eq!(changed, [true; 4]);
+}
+
+/// Covers COMPARE-053: in one editor the text at the right is the only one to search, with the removed lines in it, and something can be selected in both.
+#[test]
+fn text_parts_when_both_texts_are_in_one_editor_should_have_the_removed_lines_in_the_right_text() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let (_, comparison) = compare(&fixture, "same\nold\nend", "same\nend").expect("the comparison opens");
+    let parts = |app: &App| active_document(app).map_or_default(|entry| entry.text_parts(app));
+    let beside = fixture.context.read(parts);
+    set_mode(&fixture, "inline");
+
+    // Act
+    let inline = fixture.context.read(parts);
+
+    // Assert
+    let names = |all: &[TextPart]| -> Vec<&'static str> { all.iter().map(|part| part.name).collect() };
+    assert_eq!((names(&beside).len(), names(&inline)), (2, vec!["right"]));
+    assert!(beside.iter().all(|part| part.joined.is_none()), "{beside:?}");
+    let joined = inline.into_iter().next().and_then(|part| part.joined).expect("the removed line is shown in it");
+    let ends = [(ComparedSide::Left, ByteOffset::new(6)), (ComparedSide::Right, ByteOffset::new(6))];
+    fixture.context.update(|app| (joined.select)(ends, app));
+    fixture.wait_for_structure();
+    let selected = fixture.context.read(parts).into_iter().next().and_then(|part| part.joined?.selected_removed);
+    assert_eq!(selected.map(|range| range.start), Some(ByteOffset::new(6)));
+    assert_eq!(keyboard_side(&fixture, &comparison), ComparedSide::Right);
+    assert_eq!(side(&fixture, &comparison, ComparedSide::Right).map(|(_, line, _)| line), Ok(2));
 }

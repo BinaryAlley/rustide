@@ -1,11 +1,12 @@
 //! The selection of a comparison that shows both texts in one editor (COMPARE-053). Each text keeps a selection of its own, and both together are what is seen
 //! as selected: an end in one text is, for the other, the place between its lines where that end is.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
-use gpui::{Context, Pixels, Point};
+use gpui::{App, Context, Pixels, Point};
 use rustide_editor::{DisplayRow, RowArrangement, Selection, SelectionMode, offset_at_visual_column};
 use rustide_text::{ByteOffset, ComparedRow, ComparedSide, LineIndex, TextComparison, TextPosition};
+use rustide_user_interface::{JoinedText, SelectInJoinedText, TextSurface as _, TextSurfaceHandle};
 
 use crate::{
     ComparisonDocument, EditorView,
@@ -229,8 +230,55 @@ impl ComparisonDocument {
         self.set_mixed_selection(mixed.as_ref(), context);
     }
 
+    /// Returns the removed lines for features that search or mark both texts, while both are in one editor and the differences are known.
+    pub(crate) fn joined_text(&self, app: &App) -> Option<JoinedText> {
+        let comparison = self.comparison(app).filter(|_| self.mode == ComparisonMode::Inline)?;
+        let selected_removed = self.selections(app).and_then(|(_, [left, _])| {
+            let range = left.range();
+            let is_removed = if range.is_empty() {
+                self.keyboard_side() == ComparedSide::Left
+                    && comparison.is_changed(ComparedSide::Left, comparison.text(ComparedSide::Left).line_of(range.start))
+            } else {
+                has_removed_lines(&comparison, &range)
+            };
+            is_removed.then_some(range)
+        });
+        let this = self.this.clone();
+        let select: SelectInJoinedText = Rc::new(move |ends, select_app| {
+            if this.update(select_app, |view, context| view.select_in_both(ends, context)).is_err() {
+                tracing::debug!("something was to be selected in a comparison that is gone");
+            }
+        });
+        Some(JoinedText { comparison, removed: TextSurfaceHandle::new(self.editor(ComparedSide::Left)), selected_removed, select })
+    }
+
+    /// Selects what is seen from `anchor` to `head`, with the caret there, and shows it.
+    fn select_in_both(&mut self, [anchor, head]: [SelectionEnd; 2], context: &mut Context<'_, Self>) {
+        let ((side, start), (head_side, end)) = (anchor, head);
+        let own_end = if head_side == side { end } else { start };
+        self.editor(side).clone().update(context, |view, editor_context| view.select_range(start..own_end, editor_context));
+        self.joined_selection = None;
+        self.give_keyboard(side);
+        self.follow_joined_selection(side, context);
+        if head_side == side {
+            return;
+        }
+        self.editor(side).clone().update(context, |view, _| {
+            if let Some(role) = view.embedding.compared_role_mut() {
+                role.leaving = Some(LeavingCaret { mode: SelectionMode::Extend, head: end, goal: 0 });
+            }
+        });
+        self.follow_joined_selection(side, context);
+        self.editor(head_side).clone().update(context, |view, _| {
+            if let Ok(model) = view.model_mut() {
+                // The caret keeps the column that it has here.
+                model.set_selection(model.selection());
+            }
+        });
+    }
+
     /// Returns the differences and the selection of each text, the left one first, unless there are several carets in the one with the keyboard.
-    fn selections(&self, context: &Context<'_, Self>) -> Option<(TextComparison, [Selection; 2])> {
+    fn selections(&self, context: &App) -> Option<(TextComparison, [Selection; 2])> {
         let comparison = self.comparison(context)?;
         let [left, right] = [ComparedSide::Left, ComparedSide::Right].map(|side| {
             let model = self.editor(side).read(context).model()?;

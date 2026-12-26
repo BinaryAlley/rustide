@@ -162,6 +162,8 @@ pub struct ComparisonDocument {
     pub(crate) options: ComparisonOptions,
     /// The selection of both texts, while they are in one editor.
     pub(crate) joined_selection: Option<JoinedSelection>,
+    /// The comparison itself, for what it hands out.
+    pub(crate) this: WeakEntity<Self>,
     /// The menu of the gear.
     pub(crate) options_menu: OptionsMenu,
     /// Whether the document has unsaved changes.
@@ -277,6 +279,7 @@ impl ComparisonDocument {
             mode,
             display: SettingsRegistry::get(context, &DISPLAY_MODE),
             options: ComparisonOptions::now(context),
+            this: context.weak_entity(),
             joined_selection: None,
             options_menu: OptionsMenu::default(),
             identifier,
@@ -972,11 +975,13 @@ impl DocumentView for ComparisonDocument {
             return Vec::new();
         }
         let with_keyboard = self.keyboard_side();
-        let hidden = self.mode.only_side().map(ComparedSide::other);
+        // In one editor the removed lines belong to the text at the right, which is the only one to search (COMPARE-053).
+        let hidden = if self.mode == ComparisonMode::Inline { Some(ComparedSide::Left) } else { self.mode.only_side().map(ComparedSide::other) };
         let part = |side: ComparedSide| {
             let editor = self.editor(side);
             let changes = (side == ComparedSide::Right && self.has_document()).then(|| DocumentEntry::new(editor, app));
-            TextPart { name: side_name(side), surface: TextSurfaceHandle::new(editor), changes }
+            let joined = if side == ComparedSide::Right { self.joined_text(app) } else { None };
+            TextPart { name: side_name(side), surface: TextSurfaceHandle::new(editor), changes, joined }
         };
         [with_keyboard, with_keyboard.other()].into_iter().filter(|side| Some(*side) != hidden).map(part).collect()
     }

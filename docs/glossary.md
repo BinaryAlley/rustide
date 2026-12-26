@@ -23,6 +23,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   sides of them (`TextDifference`).
 - **Summary** of a comparison: it shows only what differs with some equal lines around it (`ComparisonSummary`). The
   equal lines that it hides between are **folded** to one row (`FoldedLines`), until they are opened.
+- **Joined text**: both texts of a comparison as they are seen in one editor, in which an equal line is there once and
+  removed lines are above the added ones (`JoinedText`, and `JoinedLayout` for where each line of it comes from)
 - **Hidden line** of a comparison: one that is equal only because white space at the ends of lines is ignored
   (`WhiteSpaceAtEnds`).
 

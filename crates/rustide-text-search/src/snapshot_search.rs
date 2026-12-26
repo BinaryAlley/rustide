@@ -36,7 +36,16 @@ impl SnapshotSearch {
     /// Returns that the pattern is too large.
     #[expect(clippy::needless_pass_by_value, reason = "the caller is on another thread than the document and has no use for the snapshot afterwards")]
     pub fn new(pattern: &TextPattern, snapshot: TextSnapshot) -> Result<Self, String> {
-        Ok(Self { regex: pattern.compile()?, text: snapshot.to_text(), parts: None })
+        Self::of_text(pattern, snapshot.to_text())
+    }
+
+    /// Makes `pattern` ready for searching `text`, which was put together from several texts.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the pattern is too large.
+    pub fn of_text(pattern: &TextPattern, text: String) -> Result<Self, String> {
+        Ok(Self { regex: pattern.compile()?, text, parts: None })
     }
 
     /// Returns the search limited to `parts` of the text, or not limited without them.

@@ -1,7 +1,7 @@
 //! Drawing the [`EditorView`]: the text area, and the bottom bar with the zoom box, the horizontal scroll bar, the
 //! caret position, the indentation and the line endings (EDITOR-041 to EDITOR-048).
 
-use std::{cell::Cell, mem, rc::Rc};
+use std::{cell::Cell, mem, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, AppContext as _, AvailableSpace, Bounds, Context, CursorStyle, Div, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement,
@@ -12,8 +12,8 @@ use rustide_commands::MenuItem;
 use rustide_editor::EditorModel;
 use rustide_theme::{LogicalPixels, Theme, ThemeMetrics};
 use rustide_user_interface::{
-    ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, ScrollArrow, SettingsRegistry, TooltipView, character_width, editor_font, icon, icon_of_size,
-    text_width, to_color, to_pixels,
+    ActiveTheme, ColoredMarks, MarkTrack, MenuPopup, MenuPopupEvent, ScrollArrow, SettingsRegistry, TooltipView, character_width, editor_font, icon,
+    icon_of_size, text_width, to_color, to_pixels,
 };
 
 use crate::{
@@ -64,7 +64,7 @@ impl EditorView {
             invisible_characters: InvisibleCharacterMarks::in_frame(model, &frame, (&geometry, viewport), theme),
             diagnostic_lines: self.diagnostic_lines(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
             diagnostic_line_thickness: metrics.editor_diagnostic_line_thickness.get() * geometry.scale,
-            scroll_bar_marks: self.marks.in_scroll_bar(&theme.colors),
+            scroll_bar_marks: self.scroll_bar_marks(theme, context),
             scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),
             change_marks,
             scroll_bar_change_marks,
@@ -373,18 +373,36 @@ impl EditorView {
         if self.embedding.is_inside() { format!("{context} {EMBEDDED_KEY_CONTEXT}").into() } else { context }
     }
 
-    /// Brings the marks in the vertical scroll bar up to date with the text.
-    fn follow_scroll_bar_marks(&mut self, theme: &Theme, window: &Window, app: &App) {
+    /// Brings the marks in the vertical scroll bar up to date with the text, also those in the removed lines that are drawn over it (COMPARE-053).
+    fn follow_scroll_bar_marks(&mut self, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) {
+        if self.drawn_over().is_some() {
+            return;
+        }
         let height = f32::from(self.text_area_size(theme, window).height);
-        let track = self.vertical_arrows(&theme.metrics, app).track(height).length;
+        let length = self.vertical_arrows(&theme.metrics, context).track(height).length;
+        let mark_height = theme.metrics.editor_scroll_mark_height.get();
+        let visible = self.geometry.map_or(1, |geometry| geometry.rows_in(height));
+        let (top, marked_height) = marked_part(self.scrolled_height(), visible, length, mark_height);
+        let place = |hint_height| MarkTrack { top, height: marked_height, mark_height, hint_height };
+        self.place_scroll_bar_marks(place(self.hint_height));
+        if let Some(removed) = self.removed_lines_editor() {
+            removed.update(context, |view, _| view.place_scroll_bar_marks(place(view.hint_height)));
+        }
+    }
+
+    /// Places the marks of this text in the vertical scroll bar with the track `track`.
+    fn place_scroll_bar_marks(&mut self, track: MarkTrack) {
         let mut marks = mem::take(&mut self.marks);
         if let Some(model) = self.model() {
-            let mark_height = theme.metrics.editor_scroll_mark_height.get();
-            let visible = self.geometry.map_or(1, |geometry| geometry.rows_in(height));
-            let (top, marked_height) = marked_part(self.scrolled_height(), visible, track, mark_height);
-            marks.follow_scroll_bar(model, MarkTrack { top, height: marked_height, mark_height, hint_height: self.hint_height });
+            marks.follow_scroll_bar(model, track);
         }
         self.marks = marks;
+    }
+
+    /// Returns the marks in the vertical scroll bar: those of this text and those in the removed lines that are drawn over it (COMPARE-053).
+    fn scroll_bar_marks(&self, theme: &Theme, app: &App) -> Vec<ColoredMarks<Range<f32>>> {
+        let in_removed_lines = self.removed_lines_editor().map_or_default(|removed| removed.read(app).marks.in_scroll_bar(&theme.colors));
+        self.marks.in_scroll_bar(&theme.colors).into_iter().chain(in_removed_lines).collect()
     }
 
     /// Returns the horizontal scroll bar with its arrows, which fills the width and height it is given (EDITOR-039) and takes the mouse (EDITOR-137,

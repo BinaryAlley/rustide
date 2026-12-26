@@ -239,6 +239,28 @@ fn text_when_compared_should_be_the_snapshot_of_that_side() {
 
 /// Covers COMPARE-006: a comparison that is no longer needed gives no result.
 #[test]
+fn is_same_when_compared_anew_or_mapped_should_be_false() {
+    // Arrange
+    let comparison = compare("same\nold", "same\nnew", WhiteSpaceAtEnds::Counted);
+    let anew = compare("same\nold", "same\nnew", WhiteSpaceAtEnds::Counted);
+    let (before_edit, buffer) = edited("same\nold", "same\nnew", "new", "newer");
+    let mapped = before_edit.mapped(ComparedSide::Right, &buffer).expect("the buffer knows the version");
+    let cases = [
+        ("a clone", &comparison, comparison.clone(), true),
+        ("compared anew", &comparison, anew, false),
+        ("mapped to an edited text", &before_edit, mapped, false),
+    ];
+
+    for (case, one, other, expected) in cases {
+        // Act
+        let is_same = one.is_same(&other);
+
+        // Assert
+        assert_eq!(is_same, expected, "{case}");
+    }
+}
+
+#[test]
 fn try_new_when_stopped_should_return_none() {
     // Arrange
     let text = TextSnapshot::new("a\nb", TextVersion::default());
