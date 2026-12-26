@@ -12,16 +12,16 @@ use std::{
 use gpui::{
     AnyElement, App, AppContext as _, AsyncApp, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, canvas, div, point, px, transparent_black,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, point, px, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, FileAccess, ListScrollBar, MenuGeometry, MenuPopup,
-    MenuPopupEvent, MenuRowShape, OPEN_FILE, OutputService, RegistrationError, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent,
-    TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeColumn, TreeColumns, TreeRow, TreeView,
-    TreeViewEvent, dialog_text_field_style, drop_in_background, icon, icon_of_size, menu_rows_state, move_focus, moving_line, outlined_check_box,
-    register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
+    ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, FileAccess, ListScrollBar, MenuPopup, MenuPopupEvent, OPEN_FILE,
+    OutputService, RegistrationError, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, ToolWindowEntry, ToolWindowId, ToolbarButton,
+    ToolbarButtonBounds, ToolbarItem, TooltipView, TreeRow, TreeView, TreeViewEvent, dialog_text_field_style, drop_in_background, icon, menu_rows_state,
+    move_focus, moving_line, outlined_check_box, register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window,
+    toolbar_state,
 };
 
 use crate::{
@@ -35,12 +35,13 @@ use crate::{
         TOGGLE_CHANGES_SECTION, UNSTAGE_ALL, commit_menu, commit_or_stash_command, placeholder_commands, section_menu, show_command, stash_context_menu,
         toolbar_menu, view_stash_changes_command, window_commands,
     },
-    changes_model::{
-        ChangeTrees, SectionSort, SortColumn, TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name, shown_on_one_line,
-    },
+    changes_model::{ChangeTrees, SortColumn, TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name, shown_on_one_line},
     changes_rows::{TreeRowSource, absolute_os_path, context_menu, row_command_path, row_state},
     changes_view::{ChangesView, SelectedRow},
     commit_messages::committed_text,
+    files_section::{
+        chevron_with_wash, filter_box, filter_row_label, list_columns, menu_width, new_filter_field, options_button, record_bounds, style_header_button,
+    },
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, SET_COMMIT_MESSAGE, SHOW_BRANCH_PICKER, VIEW_GIT_REPOSITORY, VIEW_STASH_CHANGES},
     git_service::{OUTPUT_NAME, RunningOperationStatus},
     git_settings::{
@@ -408,7 +409,7 @@ impl GitChangesWindow {
         let style = dialog_text_field_style(context);
         let message_field = context.new(|field_context| TextField::with_several_lines("", style, field_context));
         let message_focus = message_field.read(context).focus_handle(context);
-        let filter_fields = Self::new_filter_fields(context);
+        let filter_fields = array::from_fn(|_| new_filter_field(context));
         let window_focus = context.focus_handle();
         let (trees, tree_focus) = Self::new_trees(context);
         let commit_focus = context.focus_handle();
@@ -477,19 +478,6 @@ impl GitChangesWindow {
             create_tree(context, ChangeSection::Changes, &changes_focus),
         ];
         (trees, [unmerged_focus, staged_focus, changes_focus])
-    }
-
-    /// Returns the three filter boxes, one per section, which keep the focus when clicked (GITCHANGES-082).
-    fn new_filter_fields(context: &mut Context<'_, Self>) -> [Entity<TextField>; 3] {
-        let filter_style = {
-            let theme = ActiveTheme::of(context);
-            TextFieldStyle {
-                caret: to_color(theme.colors.search_box_caret),
-                caret_width: to_pixels(theme.metrics.editor_caret_width),
-                selection: to_color(theme.colors.search_box_selection_fill),
-            }
-        };
-        array::from_fn(|_| context.new(|field_context| TextField::new("", filter_style, field_context).keeping_focus()))
     }
 
     /// Takes over what the service now holds: the title, the trees with their selection, the message box and the field's enablement.
@@ -1429,8 +1417,7 @@ impl GitChangesWindow {
     fn heading_clicked(&mut self, section: ChangeSection, id: &'static str, context: &mut Context<'_, Self>) {
         let Some(column) = SortColumn::parse(id) else { return };
         let current = self.view.sort_of(section);
-        let is_ascending = if current.column == column { !current.is_ascending } else { true };
-        self.view.set_sort(section, SectionSort { column, is_ascending });
+        self.view.set_sort(section, current.after_click_on(column));
         self.rebuild_trees(context);
         context.notify();
     }
@@ -1681,22 +1668,8 @@ impl GitChangesWindow {
         let theme = ActiveTheme::of(context);
         let border = to_pixels(theme.metrics.git_changes_border);
         let rows = section_menu(SettingsRegistry::get(context, &OPEN_FILE_AS_DEFAULT_ACTION));
-        let shapes: Vec<MenuRowShape> =
-            rows.iter().map(|item| if matches!(item, MenuItem::Separator) { MenuRowShape::Separator } else { MenuRowShape::Item }).collect();
-        let longest_label = rows
-            .iter()
-            .filter_map(|item| match item {
-                MenuItem::Command(id) => Some(CommandDispatcher::label(context, *id)),
-                MenuItem::CommandRow(row) => {
-                    Some(row.shown_label().map_or_else(|| CommandDispatcher::label(context, row.command), |label| SharedString::from(label.to_owned())))
-                }
-                MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::Separator => None,
-            })
-            .map(|label| f32::from(text_width(window, &theme, &label)))
-            .fold(0.0_f32, f32::max);
-        let geometry = MenuGeometry::new(&shapes, longest_label, 0.0, &theme.metrics);
         let margin = theme.metrics.git_changes_side_inset.get();
-        let left = (f32::from(window.viewport_size().width) - margin - geometry.width).max(0.0);
+        let left = (f32::from(window.viewport_size().width) - margin - menu_width(&rows, &theme, window, context)).max(0.0);
         let top = bounds.get().map_or(px(0.0), |bounds| bounds.bottom() + border);
         self.view.set_menu_section(Some(section));
         self.open_popup(PopupKind::Section(section), rows, point(px(left), top), window, context);
@@ -1767,11 +1740,7 @@ fn create_tree(context: &mut Context<'_, GitChangesWindow>, section: ChangeSecti
             .with_focus_handle(focus)
             .with_row_geometry(metrics.git_changes_tree_row_height, metrics.git_changes_tree_indent)
             .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill)
-            .with_columns(TreeColumns {
-                first: TreeColumn { id: "name", heading: "Name" },
-                second: TreeColumn { id: "path", heading: "Path" },
-                first_width: metrics.git_changes_list_path_offset,
-            });
+            .with_columns(list_columns(metrics));
         tree.mark_row_under_pointer(tree_context);
         tree
     })
@@ -2059,11 +2028,7 @@ fn set_section_menu_labels(app: &mut App) {
             SharedString::from(if SettingsRegistry::get(label_app, &CHANGES_LIST_VIEW) { "Switch to Tree View" } else { "Switch to List View" })
         }),
     );
-    CommandDispatcher::set_label(
-        app,
-        TOGGLE_CHANGES_FILTER,
-        Rc::new(|label_app| SharedString::from(if SettingsRegistry::get(label_app, &CHANGES_FILTER_SHOWN) { "Hide Filter" } else { "Show Filter" })),
-    );
+    CommandDispatcher::set_label(app, TOGGLE_CHANGES_FILTER, Rc::new(filter_row_label));
 }
 
 /// Gives the commands that commit and then push or sync labels that say which commit they make (GITCHANGES-039).
@@ -2085,21 +2050,6 @@ fn set_commit_condition_labels(app: &mut App, service: &Entity<GitService>) {
             }),
         );
     }
-}
-
-/// Returns the gray placeholder text of the filter box with the debug selector `selector` (GITCHANGES-082).
-fn filter_placeholder(selector: String, theme: &Theme) -> Div {
-    let (metrics, colors) = (&theme.metrics, &theme.colors);
-    div()
-        .debug_selector(move || selector)
-        .absolute()
-        .left(to_pixels(metrics.git_changes_filter_text_inset))
-        .top_0()
-        .bottom_0()
-        .flex()
-        .items_center()
-        .text_color(to_color(colors.git_box_placeholder))
-        .child("Type here to filter the list")
 }
 
 impl Render for GitChangesWindow {
@@ -2778,7 +2728,7 @@ impl GitChangesWindow {
                 && info.is_expanded
             {
                 if is_filter_shown {
-                    sections_column = sections_column.child(self.render_filter_box(section, theme, window, context));
+                    sections_column = sections_column.children(self.render_filter_box(section, theme, window, context));
                 }
                 if info.has_tree {
                     total_rows = total_rows.saturating_add(info.tree_rows);
@@ -2882,59 +2832,18 @@ impl GitChangesWindow {
             .into_any_element()
     }
 
-    /// Returns the filter box of `section`: as wide as its rows, with its placeholder in gray and a magnifier at its right end (GITCHANGES-082).
-    fn render_filter_box(&self, section: ChangeSection, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
-        let (metrics, colors) = (&theme.metrics, &theme.colors);
-        let index = section_index(section);
-        let name = section_name(section);
-        let selector = format!("git-filter-{name}");
-        let focus = self.filter_fields.get(index).cloned().map(|field| field.read(context).focus_handle(context));
-        let shows_placeholder = self.view.filter_text().is_empty();
-        let placeholder = filter_placeholder(format!("git-filter-{name}-placeholder"), theme);
-        let icon_selector = format!("git-filter-{name}-icon");
-        let mut box_element = div()
-            .id(ElementId::Name(selector.clone().into()))
-            .debug_selector(move || selector)
-            .relative()
-            .flex_none()
-            .w_full()
-            .h(to_pixels(metrics.git_changes_filter_height))
-            .mt(to_pixels(metrics.git_changes_filter_gap))
-            .bg(to_color(colors.search_box_fill))
-            .border_1()
-            .border_color(to_color(colors.search_box_border));
-        if let Some(focus) = focus {
-            box_element = box_element.on_mouse_down(
-                MouseButton::Left,
-                context.listener(move |this: &mut Self, _: &MouseDownEvent, click_window: &mut Window, context: &mut Context<'_, Self>| {
-                    if !click_window.default_prevented() {
-                        click_window.focus(&focus, context);
-                        this.view.set_filter_focused(Some(section));
-                        context.notify();
-                        click_window.prevent_default();
-                    }
-                }),
-            );
-        }
-        if let Some(field) = self.filter_fields.get(index) {
-            box_element = box_element.child(
-                div()
-                    .size_full()
-                    .pl(to_pixels(metrics.git_changes_filter_text_inset))
-                    .pr(px(metrics.git_changes_filter_glyph_size.get()
-                        + metrics.git_changes_filter_glyph_right.get()
-                        + metrics.git_changes_filter_text_glyph_gap.get()))
-                    .flex()
-                    .items_center()
-                    .text_color(to_color(colors.search_box_text))
-                    .child(field.clone()),
-            );
-        }
-        let glyph = icon_of_size("search", metrics.git_changes_filter_glyph_size, window).debug_selector(move || icon_selector);
-        box_element
-            .children(shows_placeholder.then_some(placeholder))
-            .child(div().absolute().right(to_pixels(metrics.git_changes_filter_glyph_right)).top_0().bottom_0().flex().items_center().child(glyph))
-            .into_any_element()
+    /// Returns the filter box of `section` (GITCHANGES-082).
+    fn render_filter_box(&self, section: ChangeSection, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Option<AnyElement> {
+        let field = self.filter_fields.get(section_index(section))?;
+        let shown = context.weak_entity();
+        let note_focus = move |app: &mut App| {
+            let noted = shown.update(app, |this, update_context| {
+                this.view.set_filter_focused(Some(section));
+                update_context.notify();
+            });
+            tracing::trace!(is_there = noted.is_ok(), "a filter box was clicked");
+        };
+        Some(filter_box(section_name(section), field, note_focus, theme, window, context))
     }
 
     /// Returns the header of a section (GITCHANGES-006, GITCHANGES-007).
@@ -3039,27 +2948,12 @@ impl GitChangesWindow {
             let selector = format!("git-section-{section_id}-menu-button");
             let bounds = ToolbarButtonBounds::default();
             let click_bounds = Rc::clone(&bounds);
-            let tip_bounds = Rc::clone(&bounds);
             let is_implemented = CommandDispatcher::is_menu_implemented(context, &section_menu(SettingsRegistry::get(context, &OPEN_FILE_AS_DEFAULT_ACTION)));
-            let glyph = chevron_with_wash("additional-operations", !is_implemented, theme, window);
-            let selector_debug = selector.clone();
-            let button = div()
-                .id(ElementId::Name(selector.into()))
-                .debug_selector(move || selector_debug)
-                .relative()
-                .flex_none()
-                .size(to_pixels(metrics.git_changes_section_header_button))
-                .flex()
-                .items_center()
-                .justify_center()
-                .mr(to_pixels(metrics.git_changes_section_header_right_inset))
-                .child(glyph)
-                .child(record_bounds(Rc::clone(&bounds)))
-                .on_click(context.listener(move |this: &mut Self, _: &ClickEvent, menu_window: &mut Window, context: &mut Context<'_, Self>| {
-                    this.open_section_menu(section, &click_bounds, menu_window, context);
-                }))
-                .tooltip(TooltipView::builder_below(move |_| SharedString::from("Options"), tip_bounds, false));
-            buttons = buttons.child(style_header_button(button, theme));
+            let open_menu = context.listener(move |this: &mut Self, _: &ClickEvent, menu_window: &mut Window, context: &mut Context<'_, Self>| {
+                this.open_section_menu(section, &click_bounds, menu_window, context);
+            });
+            let button = options_button(selector, is_implemented, &bounds, open_menu, theme, window);
+            buttons = buttons.child(button.mr(to_pixels(metrics.git_changes_section_header_right_inset)));
         }
         buttons
     }
@@ -3200,19 +3094,6 @@ fn sections_min_height(summary: &RenderSummary, theme: &Theme, is_filter_shown: 
     total
 }
 
-/// Returns `glyph` in its 16 px square, under the not-implemented wash when `is_marked` (NOTDONE-003).
-fn chevron_with_wash(name: &'static str, is_marked: bool, theme: &Theme, window: &Window) -> Div {
-    let glyph = div().relative().child(icon(name, window));
-    if is_marked { glyph.child(div().absolute().inset_0().bg(to_color(theme.colors.not_implemented_icon_wash))) } else { glyph }
-}
-
-/// Returns `button` with the border and the fill of a header button under the pointer (THEMEDARK-168).
-fn style_header_button(button: Stateful<Div>, theme: &Theme) -> Stateful<Div> {
-    let fill = to_color(theme.colors.git_header_button_hover_fill);
-    let border = to_color(theme.colors.git_header_button_hover_border);
-    button.border_1().border_color(transparent_black()).hover(move |style| style.bg(fill).border_color(border))
-}
-
 /// Returns a link button with the debug selector `selector`, which runs `click` (THEMEDARK-177).
 fn link_element(selector: &'static str, label: &'static str, theme: &Theme, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Stateful<Div> {
     div()
@@ -3223,10 +3104,4 @@ fn link_element(selector: &'static str, label: &'static str, theme: &Theme, clic
         .underline()
         .child(label)
         .on_click(click)
-}
-
-/// Returns an element that records the bounds it is drawn at in `bounds`.
-fn record_bounds(bounds: ToolbarButtonBounds) -> AnyElement {
-    let cell = bounds;
-    canvas(move |drawn, _, _| cell.set(Some(drawn)), |_, (), _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
 }

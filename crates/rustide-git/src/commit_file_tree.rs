@@ -8,7 +8,10 @@ use std::{
 use rustide_user_interface::file_icon;
 use rustide_workspace::FileKind;
 
-use crate::{CommitFile, RepositoryPath};
+use crate::{
+    CommitFile, RepositoryPath,
+    changes_model::{SectionSort, compare_in_list},
+};
 
 /// One row of the tree of a commit's files (GITHISTORY-050).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,16 +54,16 @@ pub(crate) struct CommitFileTree {
 
 /// A folder of the tree under construction.
 #[derive(Debug, Default)]
-struct Folder {
+struct Folder<'files> {
     /// Subfolders by name.
     folders: BTreeMap<String, Self>,
     /// The files that end at this folder.
-    files: Vec<CommitFile>,
+    files: Vec<&'files CommitFile>,
 }
 
 impl CommitFileTree {
     /// Builds the visible rows of `files`; a folder whose key in `collapsed` is present is shown collapsed.
-    pub(crate) fn build(files: &[CommitFile], collapsed: &BTreeSet<String>) -> Self {
+    pub(crate) fn build<'files>(files: impl IntoIterator<Item = &'files CommitFile>, collapsed: &BTreeSet<String>) -> Self {
         let mut root = Folder::default();
         for file in files {
             let text = file.path.to_shown_text();
@@ -70,16 +73,24 @@ impl CommitFileTree {
             for part in folder_parts {
                 folder = folder.folders.entry((*part).to_owned()).or_default();
             }
-            folder.files.push(file.clone());
+            folder.files.push(file);
         }
         let mut rows = Vec::new();
         push_folder(&mut rows, "", 0, &root, collapsed);
         Self { rows }
     }
+
+    /// Returns `files` as a list sorted by `sort`, without folders (GITCHANGES-081).
+    pub(crate) fn list<'files>(files: impl IntoIterator<Item = &'files CommitFile>, sort: SectionSort) -> Self {
+        let mut sorted: Vec<&CommitFile> = files.into_iter().collect();
+        sorted.sort_by(|one, other| compare_in_list(&one.path, &other.path, sort));
+        // The rows stand below the headings, which leave the room of one level as in the Git Changes window.
+        Self { rows: sorted.into_iter().map(|file| file_row(1, file)).collect() }
+    }
 }
 
 /// Pushes the rows of `folder`, whose key is `key_prefix`, at `depth`.
-fn push_folder(rows: &mut Vec<CommitTreeRow>, key_prefix: &str, depth: usize, folder: &Folder, collapsed: &BTreeSet<String>) {
+fn push_folder(rows: &mut Vec<CommitTreeRow>, key_prefix: &str, depth: usize, folder: &Folder<'_>, collapsed: &BTreeSet<String>) {
     for (name, child) in &folder.folders {
         let key = if key_prefix.is_empty() { name.clone() } else { format!("{key_prefix}/{name}") };
         let is_expanded = !collapsed.contains(&key);
@@ -101,26 +112,28 @@ fn push_folder(rows: &mut Vec<CommitTreeRow>, key_prefix: &str, depth: usize, fo
 }
 
 /// Pushes the rows of the files that end in `folder` at `depth`, sorted by name without regard to case.
-fn push_files(rows: &mut Vec<CommitTreeRow>, depth: usize, folder: &Folder) {
-    let mut files: Vec<&CommitFile> = folder.files.iter().collect();
+fn push_files(rows: &mut Vec<CommitTreeRow>, depth: usize, folder: &Folder<'_>) {
+    let mut files = folder.files.clone();
     files.sort_by(|one, other| {
         let one_text = one.path.to_shown_text();
         let other_text = other.path.to_shown_text();
         one_text.to_lowercase().cmp(&other_text.to_lowercase()).then_with(|| one_text.cmp(&other_text))
     });
-    for file in files {
-        let shown = file.path.to_shown_text();
-        let name = shown.rsplit('/').next().unwrap_or(&shown).to_owned();
-        rows.push(CommitTreeRow {
-            depth,
-            text: name,
-            path: Some(file.path.clone()),
-            is_folder: false,
-            is_expanded: None,
-            letter: Some(file.letter()),
-            old_path: file.old_path.clone(),
-            tooltip: shown,
-        });
+    rows.extend(files.into_iter().map(|file| file_row(depth, file)));
+}
+
+/// Returns the row of `file` at `depth`.
+fn file_row(depth: usize, file: &CommitFile) -> CommitTreeRow {
+    let shown = file.path.to_shown_text();
+    CommitTreeRow {
+        depth,
+        text: shown.rsplit('/').next().unwrap_or(&shown).to_owned(),
+        path: Some(file.path.clone()),
+        is_folder: false,
+        is_expanded: None,
+        letter: Some(file.letter()),
+        old_path: file.old_path.clone(),
+        tooltip: shown,
     }
 }
 

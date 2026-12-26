@@ -14,7 +14,7 @@ use crate::{
 const COMPARED_FILES: &str = "comparison.files";
 
 /// What agents read about the state.
-const DESCRIPTION: &str = "The two commits or branches that the active tab compares, or null. Its list is `files`: those that differ, from firstFile on out of fileCount, by path, each with its path, its old path when it was renamed or copied, and the letter for what happened to it. A file that is closed to the agent is only { withheld: true }. base is at the left and compare at the right, each with the name of the branch (null for a commit) and its commit, author, date and message. way says what the left texts are: sinceParted, those of mergeBase, or direct, those of base. chosenFile is the file whose comparison comparison.active tells. hasMoved says that a branch is at another commit by now. While isReading is true, the rest is from before. Parts with the same stateNumber belong together.";
+const DESCRIPTION: &str = "The two commits or branches that the active tab compares, or null. Its list is `files`: those that differ, from firstFile on out of fileCount, by path, each with its path, its old path when it was renamed or copied, and the letter for what happened to it. A file that is closed to the agent is only { withheld: true }. base is at the left and compare at the right, each with the name of the branch (null for a commit) and its commit, author, date and message. way says what the left texts are: sinceParted, those of mergeBase, or direct, those of base. chosenFile is the file whose comparison comparison.active tells. hasMoved says that a branch is at another commit by now. view says whether a person sees the files as a tree or a list, sort by which column a list is sorted, and filter the text of the filter box with the number of files that it leaves, counting only those that are open to the agent, or null while they are counted; files has all of them, whatever is filtered. While isReading is true, the rest is from before. Parts with the same stateNumber belong together.";
 
 /// Registers the state.
 ///
@@ -47,11 +47,23 @@ fn to_json(tab: &ComparedCommitsTab, part: StatePart, app: &App) -> Value {
         "isReading": tab.is_reading(),
         "problem": tab.told_problem().map(String::from),
         "hasMoved": !tab.moved.is_empty(),
+        "view": if tab.layout.is_list { "list" } else { "tree" },
+        "sort": tab.layout.is_list.then(|| json!({ "column": tab.layout.sort.column.name(), "isAscending": tab.layout.sort.is_ascending })),
+        "filter": filter_to_json(tab, app),
         "stateNumber": tab.state_number(),
         "fileCount": files.len(),
         "firstFile": part.start(),
         "files": part.read_items(files.iter().skip(part.start()).map(told)),
     })
+}
+
+/// Returns what the state tells of the filter, or null while its box is hidden and empty (GITCHANGES-082).
+fn filter_to_json(tab: &ComparedCommitsTab, app: &App) -> Value {
+    let filter = &tab.layout.filter;
+    if !tab.is_filter_shown && filter.is_empty() {
+        return Value::Null;
+    }
+    json!({ "text": filter.text(), "isShown": tab.is_filter_shown, "isFiltering": !filter.is_empty(), "shownCount": tab.shown_count(app) })
 }
 
 /// Returns what the state tells of `file`.

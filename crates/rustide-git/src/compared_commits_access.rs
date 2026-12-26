@@ -12,7 +12,10 @@ use rustide_commands::CommandOrigin;
 use rustide_platform::{PathDestination, PathMap, PathSet};
 use rustide_user_interface::FileAccess;
 
-use crate::{CommitFile, changes_rows::absolute_os_path};
+use crate::{CommitFile, changes_filter::ChangesFilter, changes_rows::absolute_os_path};
+
+/// What is said of a name that no file on this computer can have.
+pub(crate) const NO_SUCH_NAME: &str = "This computer cannot have a file with this name.";
 
 /// Where the paths of the files that differ were found to lead.
 ///
@@ -83,12 +86,15 @@ pub(crate) struct FollowedFiles {
     of_all: Option<Arc<FollowedPlaces>>,
     /// What was found for each agent that has asked, by its own look; `None` while that is under way.
     of_agents: HashMap<CommandOrigin, Option<Arc<FollowedPlaces>>>,
+    /// How many of the files that are open to an agent a filter leaves, by the last look of that agent.
+    counts: HashMap<CommandOrigin, (ChangesFilter, usize)>,
 }
 
 impl FollowedFiles {
     /// Notes that a look for `asker` begins: until it has ended, that one is told nothing. Those for whom `has_ended` holds are forgotten.
     pub(crate) fn begin(&mut self, asker: CommandOrigin, has_ended: impl Fn(CommandOrigin) -> bool) {
         self.of_agents.retain(|known, _| !has_ended(*known));
+        self.counts.retain(|known, _| *known != asker && !has_ended(*known));
         self.of_agents.insert(asker, None);
     }
 
@@ -100,6 +106,17 @@ impl FollowedFiles {
             }
             CommandOrigin::User | CommandOrigin::Rustide => self.of_all = Some(places),
         }
+    }
+
+    /// Keeps that `filter` leaves `count` of the files that are open to `asker`.
+    pub(crate) fn keep_count(&mut self, asker: CommandOrigin, filter: ChangesFilter, count: usize) {
+        self.counts.insert(asker, (filter, count));
+    }
+
+    /// Returns how many of the files that are open to `asker` are left by `filter`, when its last look has counted them. It is never told what was counted
+    /// for others, because that would tell of files that are closed to it (COMPARE-105).
+    pub(crate) fn count_for(&self, asker: CommandOrigin, filter: &ChangesFilter) -> Option<usize> {
+        self.counts.get(&asker).filter(|(counted, _)| counted == filter).map(|(_, count)| *count)
     }
 
     /// Returns what is known for `asker` now.
@@ -118,6 +135,24 @@ pub(crate) struct Asker<'tab> {
 }
 
 impl Asker<'_> {
+    /// Checks whether they may be told of `file` in the repository at `top_folder` and use it, by both its paths (COMPARE-105).
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence that the agent gets.
+    pub(crate) fn check_file(&self, top_folder: &Path, file: &CommitFile) -> Result<(), String> {
+        [file.old_path.as_ref(), Some(&file.path)].into_iter().flatten().try_for_each(|path| match absolute_os_path(top_folder, path) {
+            Some(named) => self.check_told(&named),
+            None if self.access.is_unrestricted() => Ok(()),
+            None => Err(NO_SUCH_NAME.to_owned()),
+        })
+    }
+
+    /// Returns how many of `files` in the repository at `top_folder` are open to them and left by `filter`. For thousands of files this takes a while.
+    pub(crate) fn count_left(&self, top_folder: &Path, files: &[CommitFile], filter: &ChangesFilter) -> usize {
+        files.iter().filter(|file| filter.matches(&file.path) && self.check_file(top_folder, file).is_ok()).count()
+    }
+
     /// Checks whether they may be told of the file at `path`. While nobody knows where it leads, it is closed to an agent.
     ///
     /// # Errors

@@ -86,6 +86,14 @@ pub(crate) struct SectionSort {
     pub(crate) is_ascending: bool,
 }
 
+impl SectionSort {
+    /// Returns how the rows are sorted after a click on the heading of `column`: by it, or the other way around when they are sorted by it already
+    /// (GITCHANGES-081).
+    pub(crate) fn after_click_on(self, column: SortColumn) -> Self {
+        Self { column, is_ascending: self.column != column || !self.is_ascending }
+    }
+}
+
 impl Default for SectionSort {
     fn default() -> Self {
         Self { column: SortColumn::Path, is_ascending: true }
@@ -269,9 +277,14 @@ fn build_tree(files: &[TreeFile], is_list: bool, sort: SectionSort, top_folder: 
 /// Compares two files of the list view by `sort`.
 fn compare_for_list(one: Option<&TreeFile>, other: Option<&TreeFile>, sort: SectionSort) -> Ordering {
     let (Some(one), Some(other)) = (one, other) else { return Ordering::Equal };
+    compare_in_list(&one.path, &other.path, sort)
+}
+
+/// Compares the places of the files at `one` and `other` in a list that is sorted by `sort` (GITCHANGES-081).
+pub(crate) fn compare_in_list(one: &RepositoryPath, other: &RepositoryPath, sort: SectionSort) -> Ordering {
     let ordering = match sort.column {
-        SortColumn::Name => compare_names(file_name(&one.path), file_name(&other.path)).then_with(|| compare_names(one.path.as_bytes(), other.path.as_bytes())),
-        SortColumn::Path => compare_names(one.path.as_bytes(), other.path.as_bytes()),
+        SortColumn::Name => compare_names(file_name(one), file_name(other)).then_with(|| compare_names(one.as_bytes(), other.as_bytes())),
+        SortColumn::Path => compare_names(one.as_bytes(), other.as_bytes()),
     };
     if sort.is_ascending { ordering } else { ordering.reverse() }
 }

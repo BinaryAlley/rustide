@@ -3,12 +3,14 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Entity};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuItem, ParameterKind};
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, SettingsRegistry, active_document};
 
 use crate::{
     ComparedNames, ComparedWay, GitService, RepositoryPath,
+    changes_commands::TOGGLE_CHANGES_LIST_VIEW,
     compared_commits_tab::ComparedCommitsTab,
+    files_section::filter_row_label,
     git_commands::COMPARE_WITH_CURRENT_BRANCH,
     git_settings::BRANCHES_FROM_MERGE_BASE,
     history_commands::{COMPARE_BRANCHES, COMPARE_COMMITS},
@@ -20,6 +22,15 @@ pub(crate) const CHOOSE_COMPARED_FILE: CommandId = CommandId::new("git.choose-co
 
 /// Collapses or expands a folder of the files that differ.
 pub(crate) const TOGGLE_COMPARED_FOLDER: CommandId = CommandId::new("git.toggle-compared-folder");
+
+/// Shows or hides the filter box of the files that differ.
+pub(crate) const TOGGLE_COMPARED_FILTER: CommandId = CommandId::new("git.toggle-compared-filter");
+
+/// Replaces the text of the filter box.
+pub(crate) const SET_COMPARED_FILTER: CommandId = CommandId::new("git.set-compared-filter");
+
+/// Sorts the list of the files that differ.
+pub(crate) const SORT_COMPARED_FILES: CommandId = CommandId::new("git.sort-compared-files");
 
 /// Exchanges the two branches.
 pub(crate) const SWITCH_COMPARED_BRANCHES: CommandId = CommandId::new("git.switch-compared-branches");
@@ -77,6 +88,18 @@ const PATH: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
+/// The input of [`SET_COMPARED_FILTER`].
+const FILTER_TEXT: &[CommandParameter] =
+    &[CommandParameter { name: "text", description: "The whole text of the filter box; empty shows all files.", kind: ParameterKind::Text, is_required: true }];
+
+/// The input of [`SORT_COMPARED_FILES`].
+const COLUMN: &[CommandParameter] = &[CommandParameter {
+    name: "column",
+    description: "name or path. When the list is sorted by it already, its order turns around.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// The input of [`SHOW_COMPARED_COMMIT`].
 const SIDE: &[CommandParameter] = &[CommandParameter { name: "side", description: "base or compare.", kind: ParameterKind::Text, is_required: true }];
 
@@ -87,6 +110,7 @@ const SIDE: &[CommandParameter] = &[CommandParameter { name: "side", description
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_compared_commits(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
     register_opening(app, service)?;
+    register_layout(app)?;
     register_in_tab(app, (CHOOSE_COMPARED_FILE, "Compare File"), PATH, |tab, arguments, context| {
         tab.choose(&RepositoryPath::from_bytes(needed(arguments, "path")?.as_bytes().to_vec()), context)
     })?;
@@ -112,6 +136,29 @@ pub(crate) fn register_compared_commits(app: &mut App, service: &Entity<GitServi
     enable_for(app, SWITCH_COMPARED_BRANCHES, ComparedCommitsTab::is_of_branches);
     enable_for(app, SET_COMPARED_WAY, ComparedCommitsTab::can_choose_way);
     enable_for(app, COMPARE_NEWEST_COMMITS, |tab| !tab.moved.is_empty());
+    Ok(())
+}
+
+/// Returns the rows of the "..." menu of the files (COMPARE-078).
+pub(crate) fn compared_files_menu() -> Vec<MenuItem> {
+    vec![MenuItem::Command(TOGGLE_CHANGES_LIST_VIEW), MenuItem::Separator, MenuItem::Command(TOGGLE_COMPARED_FILTER)]
+}
+
+/// Registers the commands that change how the files are shown (COMPARE-078). The one that switches between tree and list is that of the Git Changes window.
+fn register_layout(app: &mut App) -> Result<(), CommandError> {
+    register_in_tab(app, (TOGGLE_COMPARED_FILTER, "Show Filter"), &[], |tab, _, context| {
+        tab.toggle_filter(context);
+        Ok(())
+    })?;
+    CommandDispatcher::set_label(app, TOGGLE_COMPARED_FILTER, Rc::new(filter_row_label));
+    register_in_tab(app, (SET_COMPARED_FILTER, "Filter Compared Files"), FILTER_TEXT, |tab, arguments, context| {
+        tab.set_filter(arguments.get("text").ok_or_else(|| "The argument text is missing.".to_owned())?, context);
+        Ok(())
+    })?;
+    register_in_tab(app, (SORT_COMPARED_FILES, "Sort Compared Files"), COLUMN, |tab, arguments, context| tab.sort_by(needed(arguments, "column")?, context))?;
+    enable_for(app, TOGGLE_COMPARED_FILTER, |tab| tab.compared.is_some());
+    enable_for(app, SET_COMPARED_FILTER, |tab| tab.compared.is_some());
+    enable_for(app, SORT_COMPARED_FILES, |tab| tab.compared.is_some() && tab.layout.is_list);
     Ok(())
 }
 

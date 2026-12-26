@@ -3,7 +3,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeSet, HashSet},
+    collections::HashSet,
     fmt, mem,
     ops::Range,
     path::{Path, PathBuf},
@@ -13,28 +13,32 @@ use std::{
 
 use gpui::{
     AnyView, App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
+    point, px,
 };
-use rustide_commands::{CommandArguments, CommandId, CommandOrigin};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, MenuItem};
 use rustide_editor_view::{ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, StepDirection};
 use rustide_text::{ComparedSide, EncodingDetection};
 use rustide_user_interface::{
-    ActiveTheme, AgentConnections, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, FileAccess, ListScrollBar, SecondView, StatusMessage,
-    SystemEncoding, TextPart, TreeView, TreeViewEvent,
+    ActiveTheme, AgentConnections, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, FileAccess, ListScrollBar, MenuPopup, MenuPopupEvent,
+    SecondView, SettingsRegistry, StatusMessage, SystemEncoding, TextField, TextFieldEvent, TextPart, ToolbarButtonBounds, TreeView, TreeViewEvent,
+    drop_in_background, to_pixels,
 };
 
 use crate::{
     ChangeKind, CommitFile, ComparedCommits, ComparedNames, ComparedWay, GitService, RepositoryPath, RepositoryReader,
-    changes_rows::absolute_os_path,
-    commit_file_tree::{CommitFileTree, CommitTreeRow},
+    changes_filter::ChangesFilter,
+    changes_model::{SortColumn, shown_on_one_line},
+    changes_rows::{absolute_os_path, list_path},
+    commit_file_tree::CommitTreeRow,
     compare_commands::{CommittedReading, MISSING_VERSION, may_read},
-    compared_commits_access::{Asker, FollowedFiles, FollowedPlaces},
-    compared_commits_commands::{CHOOSE_COMPARED_FILE, TOGGLE_COMPARED_FOLDER},
+    compared_commits_access::{Asker, FollowedFiles, FollowedPlaces, NO_SUCH_NAME},
+    compared_commits_commands::{CHOOSE_COMPARED_FILE, SORT_COMPARED_FILES, TOGGLE_COMPARED_FOLDER, compared_files_menu},
+    compared_files_layout::{ArrangedFiles, ComparedFilesLayout},
+    files_section::{list_columns, menu_width, new_filter_field},
+    git_settings::{CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW},
     history_window::{commit_file_tree_row, short_id},
     reading_guard::ReadingGuard,
 };
-
-/// What is said of a name that no file on this computer can have.
-const NO_SUCH_NAME: &str = "This computer cannot have a file with this name.";
 
 /// What is said when there is no file to go on to.
 const NO_OTHER_FILE: &str = "There is no other file to compare.";
@@ -46,8 +50,8 @@ type ReadVersions = Result<ComparisonOfVersions, String>;
 struct ArrangedComparison {
     /// Both ends and their files.
     compared: ComparedCommits,
-    /// The rows of the tree of files.
-    rows: Vec<CommitTreeRow>,
+    /// The files as the tab shows them.
+    arranged: ArrangedFiles,
     /// Where the paths of the files lead, when they were read for an agent, which is shown only a file that it may read.
     places: Option<Arc<FollowedPlaces>>,
 }
@@ -78,12 +82,20 @@ pub(crate) struct ComparedCommitsTab {
     followed: FollowedFiles,
     /// The look that finds that out for all agents, after both ends were read.
     following: Option<Task<()>>,
-    /// The rows of the tree of files.
-    rows: Arc<[CommitTreeRow]>,
-    /// The folders that are collapsed, by their paths.
-    collapsed: BTreeSet<String>,
-    /// What builds the rows anew after a folder was collapsed or expanded.
+    /// How the files are wanted to be shown.
+    pub(crate) layout: ComparedFilesLayout,
+    /// The files as they are shown, which follow the layout once they were arranged in the background.
+    arranged: Arc<ArrangedFiles>,
+    /// What arranges the files anew after the layout has changed.
     arranging: Option<Task<()>>,
+    /// Whether the filter box is shown.
+    pub(crate) is_filter_shown: bool,
+    /// The filter box.
+    pub(crate) filter_field: Entity<TextField>,
+    /// Whether the filter box gets the keyboard when it is drawn next.
+    wants_filter_focus: bool,
+    /// The "..." menu of the files while it is open, and what notices that it closes.
+    pub(crate) menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The tree of files.
     pub(crate) tree: Entity<TreeView>,
     /// The file that is chosen.
@@ -116,8 +128,8 @@ pub(crate) struct ComparedCommitsTab {
     pub(crate) compare_message_bar: ListScrollBar,
     /// A number that grows with everything that the state tells.
     state_number: u64,
-    /// Follow the tree and the Git feature.
-    _subscriptions: [Subscription; 2],
+    /// Follow the tree, the Git feature, the filter box and the settings.
+    _subscriptions: [Subscription; 4],
 }
 
 /// What stands in the place of the comparison.
@@ -166,20 +178,13 @@ impl ComparedCommitsTab {
     /// Creates the tab that is kept as `path` for what `names` names in the repository of `service`, and reads that on behalf of whoever runs the command.
     pub(crate) fn new(service: &Entity<GitService>, top_folder: PathBuf, names: ComparedNames, path: PathBuf, context: &mut Context<'_, Self>) -> Self {
         let focus_handle = context.focus_handle();
-        let tree_focus = focus_handle.clone();
-        let tree = context.new(|tree_context| {
-            let theme = ActiveTheme::of(tree_context);
-            let (metrics, colors) = (&theme.metrics, &theme.colors);
-            TreeView::new()
-                .with_name("git-compared-files")
-                .with_focus_handle(tree_focus)
-                .without_status_slot()
-                .with_row_geometry(metrics.git_changes_tree_row_height, metrics.git_changes_tree_indent)
-                .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill)
-        });
+        let tree = new_tree(focus_handle.clone(), context);
+        let filter_field = new_filter_field(context);
         let subscriptions = [
             context.subscribe(&tree, |this, _, event, event_context| this.follow_tree(event, event_context)),
             context.observe(service, |this, git, git_context| this.follow_repository(&git, git_context)),
+            context.subscribe(&filter_field, |this, _, event, event_context| this.follow_filter_field(event, event_context)),
+            context.observe_global::<SettingsRegistry>(Self::follow_settings),
         ];
         let git = service.read(context);
         let mut tab = Self {
@@ -195,9 +200,13 @@ impl ComparedCommitsTab {
             reading: None,
             followed: FollowedFiles::default(),
             following: None,
-            rows: Arc::default(),
-            collapsed: BTreeSet::new(),
+            layout: ComparedFilesLayout { is_list: SettingsRegistry::get(context, &CHANGES_LIST_VIEW), ..ComparedFilesLayout::default() },
+            arranged: Arc::default(),
             arranging: None,
+            is_filter_shown: SettingsRegistry::get(context, &CHANGES_FILTER_SHOWN),
+            filter_field,
+            wants_filter_focus: false,
+            menu: None,
             tree,
             chosen: None,
             opened: Rc::default(),
@@ -250,6 +259,24 @@ impl ComparedCommitsTab {
         self.followed.known_to(CommandDispatcher::origin(app)).map(AsRef::as_ref)
     }
 
+    /// Returns how many files the filter leaves, of those that are open to whoever asks right now. It is `None` without a filter and while they are counted
+    /// (COMPARE-102, COMPARE-105).
+    pub(crate) fn shown_count(&self, app: &App) -> Option<usize> {
+        if self.layout.filter.is_empty() {
+            return None;
+        }
+        if FileAccess::now(app).is_unrestricted() {
+            return (self.arranged.layout.filter == self.layout.filter).then_some(self.arranged.shown_count);
+        }
+        self.followed.count_for(CommandDispatcher::origin(app), &self.layout.filter)
+    }
+
+    /// Returns the heading of the files, with their number (COMPARE-078). While they are filtered anew, the number is that of before.
+    pub(crate) fn files_heading(&self) -> Option<String> {
+        let count = self.compared.as_ref()?.files.len();
+        Some(if self.layout.filter.is_empty() { format!("Changes ({count})") } else { format!("Changes ({} of {count})", self.arranged.shown_count) })
+    }
+
     /// Finds out in the background where the paths of the files lead now, for the reading of an agent that follows: a link can lead elsewhere at any time.
     /// Until the look has ended, the files are withheld from it. Dropping the task gives the look up.
     pub(crate) fn look_for_reading(&mut self, context: &mut Context<'_, Self>) -> Task<()> {
@@ -267,20 +294,26 @@ impl ComparedCommitsTab {
     /// is what was known until now.
     fn look(&self, asker: CommandOrigin, access: FileAccess, before: Option<Arc<FollowedPlaces>>, context: &Context<'_, Self>) -> Task<()> {
         let Some(compared) = self.compared.clone() else { return Task::ready(()) };
-        let (top_folder, followed) = (self.top_folder.clone(), Arc::clone(&compared));
+        let (top_folder, followed, filter) = (self.top_folder.clone(), Arc::clone(&compared), self.layout.filter.clone());
         let finding = context.background_spawn(async move {
             let places = FollowedPlaces::of(&top_folder, &followed.files, &access);
             let is_as_before = before.is_some_and(|known| known.is_same_as(&places));
-            (Arc::new(places), is_as_before)
+            // Only for the agent itself: what is counted for a person counts the files that are closed to an agent too (COMPARE-105).
+            let is_counted = !access.is_unrestricted() && !filter.is_empty();
+            let count = is_counted.then(|| Asker { access: &access, places: Some(&places) }.count_left(&top_folder, &followed.files, &filter));
+            (Arc::new(places), is_as_before, count.map(|left| (filter, left)))
         });
         context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let (places, is_as_before) = finding.await;
+            let (places, is_as_before, count) = finding.await;
             let kept = tab.update(task_context, |this, update_context| {
                 // Other files can be compared by now, and those have a look of their own.
                 if !this.compared.as_ref().is_some_and(|now| Arc::ptr_eq(now, &compared)) {
                     return;
                 }
                 this.followed.keep(asker, places);
+                if let Some((counted, left)) = count {
+                    this.followed.keep_count(asker, counted, left);
+                }
                 if !is_as_before {
                     this.tell(update_context);
                 }
@@ -295,11 +328,7 @@ impl ComparedCommitsTab {
     ///
     /// Returns the sentence that an agent gets.
     pub(crate) fn check(&self, file: &CommitFile, asker: Asker<'_>) -> Result<(), String> {
-        [file.old_path.as_ref(), Some(&file.path)].into_iter().flatten().try_for_each(|path| match absolute_os_path(&self.top_folder, path) {
-            Some(named) => asker.check_told(&named),
-            None if asker.access.is_unrestricted() => Ok(()),
-            None => Err(NO_SUCH_NAME.to_owned()),
-        })
+        asker.check_file(&self.top_folder, file)
     }
 
     /// Returns where the file or folder at `path` lies, when whoever `access` belongs to may name it as far as that is known. An agent may name none whose
@@ -438,28 +467,17 @@ impl ComparedCommitsTab {
         Ok(())
     }
 
-    /// Returns the nearest file in `direction` from the chosen one, in the order of the tree, that can be compared for whoever asks right now. From a file in
-    /// a collapsed folder it goes on from the folder (COMPARE-041).
+    /// Returns the nearest file in `direction` from the chosen one, in the order that is shown, that can be compared for whoever asks right now. A file that is
+    /// not shown counts with the place that it would have (COMPARE-041, COMPARE-078).
     fn neighbor(&self, direction: StepDirection, app: &App) -> Option<&CommitFile> {
         let access = FileAccess::now(app);
         let asker = Asker { access: &access, places: self.known_places(app) };
-        let row = self.chosen_row().or_else(|| self.collapsed_folder_row())?;
         let is_shown_for = |file: &&CommitFile| {
             let has_place = |path: &RepositoryPath| absolute_os_path(&self.top_folder, path).is_some();
             has_place(&file.path) && file.old_path.as_ref().is_none_or(has_place) && self.check(file, asker).is_ok()
         };
-        let file_of = |shown: &CommitTreeRow| self.file(shown.path.as_ref()?);
-        match direction {
-            StepDirection::Next => self.rows.iter().skip(row.saturating_add(1)).filter_map(file_of).find(is_shown_for),
-            StepDirection::Previous => self.rows.get(..row)?.iter().rev().filter_map(file_of).find(is_shown_for),
-        }
-    }
-
-    /// Returns the row of the collapsed folder that the chosen file is in.
-    fn collapsed_folder_row(&self) -> Option<usize> {
-        let chosen = self.chosen.as_ref()?.to_shown_text();
-        let is_around = |row: &CommitTreeRow| chosen.strip_prefix(row.tooltip.as_str()).is_some_and(|rest| rest.starts_with('/'));
-        self.rows.iter().position(|row| row.is_expanded == Some(false) && is_around(row))
+        let nearest = self.arranged.nearest(self.chosen.as_ref()?, direction, |path| self.file(path).as_ref().is_some_and(is_shown_for))?;
+        self.file(nearest)
     }
 
     /// Shows the comparison of the nearest file in `direction`, once it is read, on behalf of whoever runs the command (COMPARE-041).
@@ -502,11 +520,16 @@ impl ComparedCommitsTab {
     ///
     /// # Errors
     ///
-    /// Returns why not: an agent may not use the folder, or there is no such folder.
+    /// Returns why not: an agent may not use the folder, there is no such folder, or a list is shown. Whether the filter leaves the folder is not said, because
+    /// that could tell an agent the name of a file that is withheld from it (COMPARE-105).
     pub(crate) fn toggle_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let access = FileAccess::now(context);
         let named = self.check_named(&RepositoryPath::from_bytes(path.as_bytes().to_vec()), &access, context)?;
-        if !self.rows.iter().any(|row| row.is_folder && row.tooltip == path) {
+        if self.layout.is_list {
+            return Err("The files are shown as a list, which has no folders.".to_owned());
+        }
+        let is_around = |file: &CommitFile| file.path.to_shown_text().strip_prefix(path).is_some_and(|rest| rest.starts_with('/'));
+        if path.is_empty() || !self.compared.as_ref().is_some_and(|compared| compared.files.iter().any(is_around)) {
             return Err("There is no such folder among the files that differ.".to_owned());
         }
         if access.is_unrestricted() {
@@ -526,20 +549,121 @@ impl ComparedCommitsTab {
 
     /// Collapses or expands the folder at `path`, which may be used.
     fn toggle_shown_folder(&mut self, path: &str, context: &mut Context<'_, Self>) {
-        if !self.collapsed.remove(path) {
-            self.collapsed.insert(path.to_owned());
+        if !self.layout.collapsed.remove(path) {
+            self.layout.collapsed.insert(path.to_owned());
         }
+        self.arrange(context);
+    }
+
+    /// Arranges the files in the background as the layout says now. What is shown stays until then.
+    fn arrange(&mut self, context: &mut Context<'_, Self>) {
+        self.tell(context);
         let Some(compared) = self.compared.clone() else { return };
-        let collapsed = self.collapsed.clone();
-        let building = context.background_spawn(async move { CommitFileTree::build(&compared.files, &collapsed).rows });
+        let layout = self.layout.clone();
+        let building = context.background_spawn(async move { ArrangedFiles::new(&compared.files, layout) });
         self.arranging = Some(context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let rows = building.await;
+            let arranged = building.await;
             let taken = tab.update(task_context, |this, update_context| {
                 this.arranging = None;
-                this.show_rows(rows, update_context);
+                this.show_files(arranged, update_context);
             });
             tracing::trace!(is_there = taken.is_ok(), "the files of a comparison were arranged");
         }));
+    }
+
+    /// Follows the settings that the tab shares with the Git Changes window (COMPARE-078).
+    fn follow_settings(&mut self, context: &mut Context<'_, Self>) {
+        let is_list = SettingsRegistry::get(context, &CHANGES_LIST_VIEW);
+        if self.layout.is_list != is_list {
+            self.layout.is_list = is_list;
+            self.arrange(context);
+        }
+        self.show_filter(SettingsRegistry::get(context, &CHANGES_FILTER_SHOWN), context);
+    }
+
+    /// Shows the filter box, or hides it with its text.
+    fn show_filter(&mut self, is_shown: bool, context: &mut Context<'_, Self>) {
+        if self.is_filter_shown == is_shown {
+            return;
+        }
+        self.is_filter_shown = is_shown;
+        if !is_shown {
+            self.wants_filter_focus = false;
+            self.filter_by("", context);
+        }
+        self.tell(context);
+    }
+
+    /// Shows or hides the filter box, here and in the Git Changes window. For a person it gets the keyboard (COMPARE-078).
+    pub(crate) fn toggle_filter(&mut self, context: &mut Context<'_, Self>) {
+        let is_shown = !self.is_filter_shown;
+        self.show_filter(is_shown, context);
+        self.wants_filter_focus = is_shown && !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_));
+        SettingsRegistry::set(context, &CHANGES_FILTER_SHOWN, is_shown);
+    }
+
+    /// Shows only the files whose name or folder contains `text`, and the box with it unless that is empty.
+    pub(crate) fn set_filter(&mut self, text: &str, context: &mut Context<'_, Self>) {
+        if !text.is_empty() && !self.is_filter_shown {
+            self.show_filter(true, context);
+            SettingsRegistry::set(context, &CHANGES_FILTER_SHOWN, true);
+        }
+        self.filter_by(text, context);
+    }
+
+    /// Filters the files by `text`, which the box shows then.
+    fn filter_by(&mut self, text: &str, context: &mut Context<'_, Self>) {
+        if self.layout.filter.text() == text {
+            return;
+        }
+        self.layout.filter = ChangesFilter::new(text);
+        if self.filter_field.read(context).text() != text {
+            self.filter_field.update(context, |field, field_context| field.set_text(text, field_context));
+        }
+        self.arrange(context);
+    }
+
+    /// Reacts to what is done in the filter box: typing filters, the first Esc empties it, and the second hides it (GITCHANGES-082).
+    fn follow_filter_field(&mut self, event: &TextFieldEvent, context: &mut Context<'_, Self>) {
+        match event {
+            TextFieldEvent::Changed => {
+                let text = self.filter_field.read(context).text().to_owned();
+                self.filter_by(&text, context);
+            }
+            TextFieldEvent::Cancelled if !self.layout.filter.is_empty() => self.filter_by("", context),
+            TextFieldEvent::Cancelled if self.is_filter_shown => self.toggle_filter(context),
+            TextFieldEvent::Cancelled | TextFieldEvent::Submitted(_) => {}
+        }
+    }
+
+    /// Sorts the list by the column that `name` names, or turns its order around when it is sorted by that already (GITCHANGES-081).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such column.
+    pub(crate) fn sort_by(&mut self, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let column = SortColumn::parse(name).ok_or_else(|| format!("The column is name or path, not \"{name}\"."))?;
+        self.layout.sort = self.layout.sort.after_click_on(column);
+        self.arrange(context);
+        Ok(())
+    }
+
+    /// Opens the "..." menu of the files under its button, which is drawn at `button`, and ends it where that ends (COMPARE-078).
+    pub(crate) fn open_menu(&mut self, button: &ToolbarButtonBounds, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(bounds) = button.get() else { return };
+        let theme = ActiveTheme::of(context);
+        let rows: Vec<MenuItem> = compared_files_menu();
+        let left = (f32::from(bounds.right()) - menu_width(&rows, &theme, window, context)).max(0.0);
+        let origin = point(px(left), bounds.bottom() + to_pixels(theme.metrics.git_changes_border));
+        let popup = context.new(|popup_context| MenuPopup::new(rows, origin, window, popup_context));
+        let closing = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, event_context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.menu = None;
+                event_context.notify();
+            }
+        });
+        self.menu = Some((popup, closing));
+        context.notify();
     }
 
     /// Returns the file at `path` among those that differ.
@@ -552,7 +676,7 @@ impl ComparedCommitsTab {
     fn read(&mut self, context: &mut Context<'_, Self>) {
         let origin = CommandDispatcher::origin(context);
         let (reader, guard, top_folder, names) = (Arc::clone(&self.reader), Arc::clone(&self.guard), self.top_folder.clone(), self.names.clone());
-        let (collapsed, access) = (self.collapsed.clone(), FileAccess::now(context));
+        let (layout, access) = (self.layout.clone(), FileAccess::now(context));
         self.looking = None;
         self.reading = Some(context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let folder = top_folder.clone();
@@ -569,9 +693,9 @@ impl ComparedCommitsTab {
             let arranged = task_context
                 .background_spawn(async move {
                     compared.map(|both| {
-                        let rows = CommitFileTree::build(&both.files, &collapsed).rows;
+                        let arranged = ArrangedFiles::new(&both.files, layout);
                         let places = (!access.is_unrestricted()).then(|| Arc::new(FollowedPlaces::of(&top_folder, &both.files, &access)));
-                        ArrangedComparison { compared: both, rows, places }
+                        ArrangedComparison { compared: both, arranged, places }
                     })
                 })
                 .await;
@@ -583,20 +707,25 @@ impl ComparedCommitsTab {
         self.tell(context);
     }
 
-    /// Takes over both ends that were read with the rows of their files, and shows the file that was chosen before, or the topmost one.
+    /// Takes over both ends that were read with their files, and shows the file that was chosen before, or the topmost one.
     fn take(&mut self, read: Result<ArrangedComparison, String>, context: &mut Context<'_, Self>) {
         self.reading = None;
         self.reading_file = None;
         self.checking_file = None;
+        self.arranging = None;
         self.ahead = None;
         self.moved.clear();
         self.followed = FollowedFiles::default();
         self.following = None;
         match read {
-            Ok(ArrangedComparison { compared, rows, places }) => {
+            Ok(ArrangedComparison { compared, arranged, places }) => {
                 self.problem = None;
                 self.compared = Some(Arc::new(compared));
-                self.show_rows(rows, context);
+                self.show_files(arranged, context);
+                if self.arranged.layout != self.layout {
+                    // It has changed while both ends were read.
+                    self.arrange(context);
+                }
                 let (access, asker) = (FileAccess::now(context), CommandDispatcher::origin(context));
                 if let Some(found) = places {
                     self.followed.keep(asker, found);
@@ -617,40 +746,48 @@ impl ComparedCommitsTab {
                 self.compared = None;
                 self.chosen = None;
                 self.shown = ShownFile::Nothing;
-                self.show_rows(Vec::new(), context);
+                self.show_files(ArrangedFiles::default(), context);
             }
         }
         self.tell(context);
     }
 
-    /// Returns the files in the order in which the tree shows them. Those in collapsed folders are left out.
+    /// Returns the files in the order in which they are shown. Those in collapsed folders are left out.
     fn files_in_order(&self) -> impl Iterator<Item = &CommitFile> {
-        self.rows.iter().filter_map(|row| self.file(row.path.as_ref()?))
+        self.arranged.rows.iter().filter_map(|row| self.file(row.path.as_ref()?))
     }
 
-    /// Gives the tree the rows `rows`.
-    fn show_rows(&mut self, rows: Vec<CommitTreeRow>, context: &mut Context<'_, Self>) {
-        self.rows = rows.into();
-        let (shown, opened) = (Arc::clone(&self.rows), Rc::clone(&self.opened));
+    /// Shows the files as `arranged`.
+    fn show_files(&mut self, arranged: ArrangedFiles, context: &mut Context<'_, Self>) {
+        let before = mem::replace(&mut self.arranged, Arc::new(arranged));
+        let (shown, opened, top_folder) = (Arc::clone(&self.arranged), Rc::clone(&self.opened), self.top_folder.clone());
         let selected = self.chosen_row();
         self.tree.update(context, |tree, tree_context| {
+            let (is_list, sort, row_count) = (shown.layout.is_list, shown.layout.sort, shown.rows.len());
             let build = move |range: Range<usize>, _: &App| {
                 let read = opened.borrow();
                 let row_of = |row: &CommitTreeRow| {
-                    let tree_row = commit_file_tree_row(row);
-                    if row.path.as_ref().is_some_and(|path| read.contains(path)) { tree_row.with_dimmed_text() } else { tree_row }
+                    let mut tree_row = commit_file_tree_row(row);
+                    let Some(path) = &row.path else { return tree_row };
+                    if is_list {
+                        tree_row = tree_row.with_second_text(shown_on_one_line(&list_path(&top_folder, path)));
+                    }
+                    if read.contains(path) { tree_row.with_dimmed_text() } else { tree_row }
                 };
-                range.filter_map(|index| shown.get(index)).map(row_of).collect()
+                range.filter_map(|index| shown.rows.get(index)).map(row_of).collect()
             };
-            tree.set_row_source(self.rows.len(), build, selected, tree_context);
+            tree.set_columns_shown(is_list, tree_context);
+            tree.set_sorting(is_list.then_some((sort.column.name(), sort.is_ascending)), tree_context);
+            tree.set_row_source(row_count, build, selected, tree_context);
         });
+        // The tree has let go of the rows of before, and thousands of them take a while to free.
+        drop_in_background(before, context);
         self.tell(context);
     }
 
-    /// Returns the row of the chosen file, unless its folder is collapsed.
+    /// Returns the row of the chosen file, unless its folder is collapsed or the filter leaves it out.
     fn chosen_row(&self) -> Option<usize> {
-        let chosen = self.chosen.as_ref()?;
-        self.rows.iter().position(|row| row.path.as_ref() == Some(chosen))
+        self.arranged.row_of(self.chosen.as_ref()?)
     }
 
     /// Chooses `file`, gone to in `direction`, and shows its comparison once both versions are read. A read of another file that has not begun is given up.
@@ -720,7 +857,7 @@ impl ComparedCommitsTab {
 
     /// Reads the file below the chosen one, so that it is there when it is chosen next (COMPARE-075).
     fn read_ahead(&mut self, context: &Context<'_, Self>) {
-        let below = self.chosen_row().and_then(|row| self.rows.iter().skip(row.saturating_add(1)).find_map(|next| next.path.clone()));
+        let below = self.chosen_row().and_then(|row| self.arranged.rows.iter().skip(row.saturating_add(1)).find_map(|next| next.path.clone()));
         let Some(file) = below.and_then(|path| self.file(&path)) else { return };
         let Ok(wanted) = self.wanted_versions(file, context) else { return };
         let path = file.path.clone();
@@ -759,13 +896,13 @@ impl ComparedCommitsTab {
 
     /// Runs the command for what the pointer or a key did in the tree.
     fn follow_tree(&mut self, event: &TreeViewEvent, context: &mut Context<'_, Self>) {
-        let row_at = |index: &usize| self.rows.get(*index);
+        let row_at = |index: &usize| self.arranged.rows.get(*index);
         match event {
             TreeViewEvent::Selected(index) => {
                 let Some(row) = row_at(index) else { return };
                 if let Some(path) = &row.path {
                     if self.chosen.as_ref() != Some(path) {
-                        run_later(CHOOSE_COMPARED_FILE, path.to_text(), context);
+                        run_later(CHOOSE_COMPARED_FILE, ("path", path.to_text()), context);
                     }
                 } else {
                     // A folder is only a place on the way to the next file.
@@ -775,7 +912,7 @@ impl ComparedCommitsTab {
             }
             TreeViewEvent::Toggled(index) => {
                 if let Some(folder) = row_at(index).filter(|row| row.is_folder) {
-                    run_later(TOGGLE_COMPARED_FOLDER, folder.tooltip.clone(), context);
+                    run_later(TOGGLE_COMPARED_FOLDER, ("path", folder.tooltip.clone()), context);
                 }
             }
             TreeViewEvent::Activated(index) => {
@@ -784,7 +921,8 @@ impl ComparedCommitsTab {
                     context.notify();
                 }
             }
-            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) | TreeViewEvent::ContextMenuRequested { .. } => {}
+            TreeViewEvent::HeadingClicked(column) => run_later(SORT_COMPARED_FILES, ("column", (*column).to_owned()), context),
+            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::ContextMenuRequested { .. } => {}
         }
     }
 
@@ -851,6 +989,19 @@ impl ComparedCommitsTab {
         if let Some(handle) = self.comparison().map(|comparison| comparison.focus_handle(context)) {
             window.defer(context, move |deferred_window, app| deferred_window.focus(&handle, app));
         }
+    }
+
+    /// Gives the filter box the keyboard when it was shown for that, and the tree when the box went away with it.
+    pub(crate) fn hand_filter_focus_on(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let field = self.filter_field.read(context).focus_handle(context);
+        let target = if mem::take(&mut self.wants_filter_focus) {
+            field
+        } else if !self.is_filter_shown && field.is_focused(window) {
+            self.focus_handle.clone()
+        } else {
+            return;
+        };
+        window.defer(context, move |deferred_window, app| deferred_window.focus(&target, app));
     }
 
     /// Returns the Git feature, unless it has ended.
@@ -978,10 +1129,25 @@ impl WantedVersions {
     }
 }
 
-/// Runs `command` with `path` once the event at hand is over.
-fn run_later(command: CommandId, path: String, context: &mut Context<'_, ComparedCommitsTab>) {
+/// Returns the tree of files, which has the keyboard with `focus`. It looks as those of the Git Changes window do.
+fn new_tree(focus: FocusHandle, context: &mut Context<'_, ComparedCommitsTab>) -> Entity<TreeView> {
+    context.new(|tree_context| {
+        let theme = ActiveTheme::of(tree_context);
+        let (metrics, colors) = (&theme.metrics, &theme.colors);
+        TreeView::new()
+            .with_name("git-compared-files")
+            .with_focus_handle(focus)
+            .without_status_slot()
+            .with_row_geometry(metrics.git_changes_tree_row_height, metrics.git_changes_tree_indent)
+            .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill)
+            .with_columns(list_columns(metrics))
+    })
+}
+
+/// Runs `command` with the argument `name`, which is `value`, once the event at hand is over.
+fn run_later(command: CommandId, (name, value): (&'static str, String), context: &mut Context<'_, ComparedCommitsTab>) {
     context.defer(move |app| {
-        let outcome = CommandDispatcher::run(command, &CommandArguments::default().with("path", path), app);
+        let outcome = CommandDispatcher::run(command, &CommandArguments::default().with(name, value), app);
         tracing::debug!(%command, ?outcome, "a command of two compared commits");
     });
 }

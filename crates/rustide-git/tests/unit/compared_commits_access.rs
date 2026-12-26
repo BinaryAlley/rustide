@@ -10,6 +10,7 @@ use tempfile::TempDir;
 
 use crate::{
     ChangeKind, CommitFile, RepositoryPath,
+    changes_filter::ChangesFilter,
     compared_commits_access::{Asker, FollowedFiles, FollowedPlaces},
 };
 
@@ -169,4 +170,38 @@ fn known_to_when_agents_look_should_give_each_its_own() {
     assert_eq!(while_looking, (false, true));
     assert_eq!(afterwards, (true, true));
     assert!(after_its_end, "what an agent found that is gone is forgotten");
+}
+
+#[test]
+fn count_left_when_files_are_closed_should_count_only_those_that_are_open_and_match() {
+    // Arrange
+    let repository = repository_with_links();
+    let access = access_of_an_agent_given(&repository.path().join("App"));
+    let files = [file(None, "App/Kept.cs"), file(None, "App/Lane/Kept.cs"), file(None, "Outside/Kept.cs"), file(Some("Outside/Was.cs"), "App/Plain/Kept.cs")];
+    let places = FollowedPlaces::of(repository.path(), &files, &access);
+    let asker = Asker { access: &access, places: Some(&places) };
+
+    // Act
+    let counts = ["kept", "LANE", "outside", "other", ""].map(|text| asker.count_left(repository.path(), &files, &ChangesFilter::new(text)));
+
+    // Assert
+    assert_eq!(counts, [1, 0, 0, 0, 1]);
+}
+
+#[test]
+fn count_for_when_another_one_or_another_filter_was_counted_should_tell_nothing() {
+    // Arrange
+    let other = CommandOrigin::Agent(Some(AgentConnectionId::new(2)));
+    let [counted, newer] = ["closed", "open"].map(ChangesFilter::new);
+    let mut followed = FollowedFiles::default();
+    followed.keep_count(CommandOrigin::User, counted.clone(), 7);
+    followed.keep_count(AGENT, counted.clone(), 1);
+
+    // Act
+    let told = [(AGENT, &counted), (AGENT, &newer), (other, &counted)].map(|(asker, filter)| followed.count_for(asker, filter));
+    followed.begin(AGENT, |_| false);
+    let while_looking = followed.count_for(AGENT, &counted);
+
+    // Assert
+    assert_eq!((told, while_looking), ([Some(1), None, None], None));
 }

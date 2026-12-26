@@ -1,18 +1,21 @@
 //! How the tab of two commits or two branches is drawn: the comparison of the chosen file at the left, and both ends with their files at the right
 //! (COMPARE-073, COMPARE-074, COMPARE-077).
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, ListScrollBar, radio_button, to_color, to_pixels};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, ListScrollBar, ToolbarButtonBounds, radio_button, to_color, to_pixels};
 
 use crate::{
     ComparedEnd, ComparedWay,
-    compared_commits_commands::{COMPARE_NEWEST_COMMITS, SET_COMPARED_WAY, SHOW_COMPARED_COMMIT, SWITCH_COMPARED_BRANCHES},
+    compared_commits_commands::{COMPARE_NEWEST_COMMITS, SET_COMPARED_WAY, SHOW_COMPARED_COMMIT, SWITCH_COMPARED_BRANCHES, compared_files_menu},
     compared_commits_tab::{ComparedCommitsTab, ShownFile},
+    files_section::{filter_box, options_button},
     history_window::render_person_line,
 };
 
@@ -54,9 +57,11 @@ impl Side {
 impl Render for ComparedCommitsTab {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         self.hand_focus_on(window, context);
+        self.hand_filter_focus_on(window, context);
         let theme = ActiveTheme::of(context);
         div()
             .debug_selector(|| "git-compared-commits".to_owned())
+            .relative()
             .size_full()
             .flex()
             .flex_row()
@@ -65,7 +70,8 @@ impl Render for ComparedCommitsTab {
             .font_family(theme.fonts.user_interface_family)
             .text_size(to_pixels(theme.fonts.user_interface_size))
             .child(div().flex_1().min_w_0().h_full().flex().flex_col().children(self.render_moved(&theme)).child(self.render_file(&theme)))
-            .child(self.render_part(&theme, context))
+            .child(self.render_part(&theme, window, context))
+            .children(self.menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }
 
@@ -117,7 +123,7 @@ impl ComparedCommitsTab {
     }
 
     /// Returns the part at the right: both ends, what they are compared by, and their files.
-    fn render_part(&self, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
+    fn render_part(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
         let (metrics, colors) = (&theme.metrics, &theme.colors);
         let is_of_branches = self.is_of_branches();
         let switch = is_of_branches.then(|| link("git-compared-switch", "Switch Branches", (SWITCH_COMPARED_BRANCHES, CommandArguments::default()), theme));
@@ -151,23 +157,44 @@ impl ComparedCommitsTab {
         if is_of_branches {
             part = part.child(self.render_ways(compared.way, theme));
         }
-        part.child(
-            div()
-                .debug_selector(|| "git-compared-changes".to_owned())
-                .flex_none()
-                .font_weight(FontWeight::BOLD)
-                .child(format!("Changes ({})", compared.files.len())),
-        )
-        .child(
-            div()
-                .relative()
-                .flex_1()
-                .min_h(to_pixels(metrics.git_history_message_edit_min_height))
-                .border_1()
-                .border_color(to_color(colors.git_box_border))
-                .child(self.tree.clone()),
-        )
-        .into_any_element()
+        part.child(self.render_files_heading(theme, window, context))
+            .children(self.is_filter_shown.then(|| filter_box("compared", &self.filter_field, |_| {}, theme, window, context)))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(to_pixels(metrics.git_history_message_edit_min_height))
+                    .border_1()
+                    .border_color(to_color(colors.git_box_border))
+                    .child(self.tree.clone()),
+            )
+            .into_any_element()
+    }
+
+    /// Returns the line above the files: their number, and the "..." button at its right end (COMPARE-078).
+    fn render_files_heading(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+        let bounds = ToolbarButtonBounds::default();
+        let button_bounds = Rc::clone(&bounds);
+        let open_menu = context.listener(move |this: &mut Self, _: &ClickEvent, menu_window: &mut Window, click_context: &mut Context<'_, Self>| {
+            this.open_menu(&button_bounds, menu_window, click_context);
+        });
+        let is_implemented = CommandDispatcher::is_menu_implemented(context, &compared_files_menu());
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .child(
+                div()
+                    .debug_selector(|| "git-compared-changes".to_owned())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::BOLD)
+                    .children(self.files_heading()),
+            )
+            .child(options_button("git-compared-menu-button".to_owned(), is_implemented, &bounds, open_menu, theme, window))
+            .into_any_element()
     }
 
     /// Returns the rows of `end`: its name and short id as a link, the message in a box, scrolled by `scroll`, and the author with the date.

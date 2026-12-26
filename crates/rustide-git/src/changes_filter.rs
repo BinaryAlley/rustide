@@ -17,6 +17,11 @@ impl ChangesFilter {
         Self { text: text.to_owned(), lowered: text.to_lowercase() }
     }
 
+    /// Returns the filter as it is typed.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
     /// Returns whether nothing is filtered.
     pub(crate) fn is_empty(&self) -> bool {
         self.text.is_empty()

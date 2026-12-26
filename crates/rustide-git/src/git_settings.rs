@@ -18,11 +18,12 @@ pub const ASK_BEFORE_USING_UNSAVED_FILES: Setting<bool> = Setting {
     description: "Ask before staging or committing files that have unsaved changes in the editor. When this is off, they are saved without asking.",
 };
 
-/// Whether the sections of the Git Changes window show their files as a list with Name and Path columns instead of a tree (GITCHANGES-080, GITCHANGES-081).
+/// Whether the Git Changes window and the tab of two commits show their files as a list with Name and Path columns instead of a tree (GITCHANGES-080,
+/// GITCHANGES-081, COMPARE-078).
 pub const CHANGES_LIST_VIEW: Setting<bool> = Setting {
     name: "git.changes-list-view",
     default: false,
-    description: "Show the files of the Git Changes window as a list with Name and Path columns instead of a tree.",
+    description: "Show the files of the Git Changes window and of two compared commits or branches as a list with Name and Path columns instead of a tree.",
 };
 
 /// Whether a double click or Enter on a changed file opens it, instead of comparing it with its unmodified version (GITCHANGES-054, GITCHANGES-080).
@@ -32,9 +33,12 @@ pub const OPEN_FILE_AS_DEFAULT_ACTION: Setting<bool> = Setting {
     description: "Open a changed file when it is double-clicked in the Git Changes window. When this is off, it is compared with its unmodified version.",
 };
 
-/// Whether the filter box of the sections of the Git Changes window is shown (GITCHANGES-080, GITCHANGES-082).
-pub const CHANGES_FILTER_SHOWN: Setting<bool> =
-    Setting { name: "git.changes-filter-shown", default: false, description: "Show the filter box of the Git Changes window." };
+/// Whether the filter box of the Git Changes window and of the tab of two commits is shown (GITCHANGES-080, GITCHANGES-082, COMPARE-078).
+pub const CHANGES_FILTER_SHOWN: Setting<bool> = Setting {
+    name: "git.changes-filter-shown",
+    default: false,
+    description: "Show the filter box of the Git Changes window and of two compared commits or branches.",
+};
 
 /// Whether a merge makes its commit by itself when it has no conflict (GITBRANCH-060). It is the default of the check box of the Merge branches dialog.
 pub const COMMIT_CHANGES_AFTER_MERGE: Setting<bool> = Setting {

@@ -215,7 +215,7 @@ pub(crate) fn tree_row(
                 return tree_row.with_dimmed_text();
             }
             if is_list {
-                tree_row = tree_row.with_second_text(shown_on_one_line(&list_path(trees, &node.path)));
+                tree_row = tree_row.with_second_text(shown_on_one_line(&list_path(trees.top_folder(), &node.path)));
             }
             match node.file_kind {
                 Some(ChangeKind::Deleted) => tree_row = tree_row.with_struck_through_text(),
@@ -234,10 +234,9 @@ pub(crate) fn tree_row(
     }
 }
 
-/// Returns the text of the Path column for the file at `path`: the repository folder's name and the file's folder, divided by the platform's separator
-/// (GITCHANGES-081).
-fn list_path(trees: &ChangeTrees, path: &RepositoryPath) -> String {
-    let top_folder = trees.top_folder();
+/// Returns the text of the Path column for the file at `path` below `top_folder`: the repository folder's name and the file's folder, divided by the platform's
+/// separator (GITCHANGES-081).
+pub(crate) fn list_path(top_folder: &Path, path: &RepositoryPath) -> String {
     let repository = top_folder.file_name().map_or_else(|| repository_name(top_folder), |name| name.to_string_lossy().into_owned());
     let shown = path.to_shown_text();
     match shown.rsplit_once('/') {

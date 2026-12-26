@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Returns the state `name` of `shell`.
-fn state(shell: &GitShell, name: &str) -> Value {
+pub(crate) fn state(shell: &GitShell, name: &str) -> Value {
     shell.context.read(|app| StateRegistry::read(app, name)).unwrap_or_default()
 }
 
@@ -268,7 +268,7 @@ fn shell_with_editor(repository: &TestRepository) -> GitShell {
 }
 
 /// Returns the state of the comparison that the active tab holds, once nothing is looked for any more.
-fn finished_comparison(shell: &GitShell) -> Value {
+pub(crate) fn finished_comparison(shell: &GitShell) -> Value {
     finish(shell);
     shell.wait_until("the versions were compared", |waiting| field(&state(waiting, "comparison.active"), "/isComputing") == Some(json!(false)));
     state(shell, "comparison.active")
@@ -361,7 +361,7 @@ fn read_again_when_git_has_the_right_version_again_should_compare_it() {
 /// Returns a shell that compares two commits in which `folder/a.txt` differs twice, `folder/b.png` is no text, `c.txt` differs once and `d.txt` twice, in the
 /// order of the tree.
 #[expect(clippy::expect_used, reason = "the repository must be possible to create, or the test that asks for it fails")]
-fn compare_four_files() -> (TestRepository, GitShell) {
+pub(crate) fn compare_four_files() -> (TestRepository, GitShell) {
     let repository = TestRepository::new().expect("git works");
     fs::create_dir_all(repository.path("folder")).expect("the folder is new");
     for (message, version) in [("Before", "old"), ("After", "new")] {
@@ -381,7 +381,7 @@ fn compare_four_files() -> (TestRepository, GitShell) {
 }
 
 /// Runs `command`, waits until what it shows is compared, and returns the file and the number of the difference with the caret.
-fn stop_after(shell: &mut GitShell, command: &'static str) -> (String, Value) {
+pub(crate) fn stop_after(shell: &mut GitShell, command: &'static str) -> (String, Value) {
     shell.run(command, &[]);
     place_in(shell)
 }
@@ -507,7 +507,7 @@ fn next_difference_when_the_other_files_are_closed_to_the_agent_should_say_that_
 
 /// Puts a link that leads out of the solution's folder in the place of the folder `folder` of `repository`.
 #[expect(clippy::expect_used, reason = "the link must be possible to make, or the test that asks for it fails")]
-fn lead_outside(repository: &TestRepository, folder: &str) {
+pub(crate) fn lead_outside(repository: &TestRepository, folder: &str) {
     let outside = repository.path("other");
     fs::create_dir_all(&outside).expect("the folder can be made");
     fs::remove_dir_all(repository.path(folder)).expect("the folder is there");
@@ -517,7 +517,7 @@ fn lead_outside(repository: &TestRepository, folder: &str) {
 /// Compares `main` with `feature` as [`compare_with_the_solution_in_a_folder`] does, with the files `folder/a.txt`, `folder/lane/b.txt` and `folder/z.txt`
 /// besides, which an agent may use. In the tree the one in `lane` comes first.
 #[expect(clippy::expect_used, reason = "a test helper: without what it sets up the test cannot go on")]
-fn compare_with_a_lane() -> (TestRepository, GitShell) {
+pub(crate) fn compare_with_a_lane() -> (TestRepository, GitShell) {
     let (repository, mut shell) = compare_with_the_solution_in_a_folder();
     for name in ["folder/a.txt", "folder/lane/b.txt", "folder/z.txt"] {
         repository.commit_file(name, "one more\n").expect("the file can be committed");
@@ -533,7 +533,7 @@ fn compare_with_a_lane() -> (TestRepository, GitShell) {
 
 /// Reads the state of the files as an agent does that is connected: what it needs is looked up in the background first. Returns whether that took a look, what
 /// a reading before the end of the look says, and the reading.
-fn read_as_connected_agent(shell: &GitShell) -> (bool, Value, Value) {
+pub(crate) fn read_as_connected_agent(shell: &GitShell) -> (bool, Value, Value) {
     let agent = CommandOrigin::Agent(None);
     let read = || shell.context.update(|app| CommandDispatcher::run_for(app, agent, |agent_app| StateRegistry::read(agent_app, "comparison.files")));
     let looking = shell.context.update(|app| CommandDispatcher::run_for(app, agent, |agent_app| StateRegistry::prepare(agent_app, "comparison.files")));
