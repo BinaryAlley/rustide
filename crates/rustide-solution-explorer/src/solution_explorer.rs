@@ -213,7 +213,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.references",
-            "The dialog for references to projects, or null while it is closed: the project, the text searched for, the other projects from firstRow on out of rowCount with their name, path, check and why it cannot be turned over, the selected one, the message, the columns, and whether OK is enabled.",
+            "The dialog for references to projects, or null while it is closed: the project, the text searched for, or withheld with the reason why it is not told, the other projects from firstRow on out of rowCount with their name, path, check and why it cannot be turned over, the selected one, the message, the columns, and whether OK is enabled.",
             Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).references_state(part, reader_app)),
         ) {
             tracing::warn!(id, "the state of the dialog for references is already registered");

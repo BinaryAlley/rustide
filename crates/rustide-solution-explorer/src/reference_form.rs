@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Task};
+use rustide_commands::CommandOrigin;
 use rustide_user_interface::{FileAccess, ListRows as _, ModalDialog, StatePart};
 use rustide_workspace::SolutionSession;
 use serde_json::{Value, json};
@@ -16,6 +17,9 @@ use crate::{
 /// What stands in the place of the rows when the solution has one project only.
 const NO_OTHER_PROJECT: &str = "The solution has no other project.";
 
+/// What an agent reads beside the text that somebody else has typed in the search box, while the dialog lists a project that it may not use (REFS-056).
+const SEARCH_WITHHELD: &str = "The text in the search box is not shown, because it can name a project outside the folders AI agents may use.";
+
 /// What the open dialog for references is about, with or without a window (REFS-001 to REFS-006, REFS-051). Its window only draws it.
 #[derive(Debug)]
 pub(crate) struct ReferenceForm {
@@ -27,6 +31,8 @@ pub(crate) struct ReferenceForm {
     version: Option<u64>,
     /// The text in the search box.
     search_text: String,
+    /// Who has typed that.
+    searcher: CommandOrigin,
     /// Why the project file could not be changed.
     message: Option<String>,
     /// The project files that this names, so that an agent reads it only when it may use them all.
@@ -42,7 +48,17 @@ impl ReferenceForm {
     pub(crate) fn new(project: OtherProject, session: &SolutionSession, window: Option<ModalDialog>) -> Self {
         let facts = ReferenceFacts::of_session(session, &project.path);
         let rows = ReferenceRows::new(&facts);
-        Self { project, rows, version: None, search_text: String::new(), message: None, message_files: Vec::new(), look_up: None, window }
+        Self {
+            project,
+            rows,
+            version: None,
+            search_text: String::new(),
+            searcher: CommandOrigin::Rustide,
+            message: None,
+            message_files: Vec::new(),
+            look_up: None,
+            window,
+        }
     }
 
     /// Returns the project whose references are changed.
@@ -103,8 +119,9 @@ impl ReferenceForm {
         }
     }
 
-    /// Searches for `text`.
-    pub(crate) fn search(&mut self, text: &str) {
+    /// Searches for `text`, which `searcher` has typed.
+    pub(crate) fn search(&mut self, text: &str, searcher: CommandOrigin) {
+        self.searcher = searcher;
         text.clone_into(&mut self.search_text);
         self.rows.search(text);
     }
@@ -142,9 +159,10 @@ impl ReferenceForm {
         }
     }
 
-    /// Returns the dialog as state for whoever has `access`, with the rows of `part`, of which `selected` is selected (REFS-051). A project that they may not
-    /// use has neither name nor path there, and is left out while a search would tell something about its name (REFS-052).
-    pub(crate) fn to_json(&self, part: StatePart, selected: Option<usize>, access: &FileAccess) -> Value {
+    /// Returns the dialog as state for `reader`, who has `access`, with the rows of `part`, of which `selected` is selected (REFS-051). A project that they may
+    /// not use has neither name nor path there, and is left out while a search would tell something about its name (REFS-052). While there is one, they read
+    /// only the search text that they have typed themselves (REFS-056).
+    pub(crate) fn to_json(&self, part: StatePart, selected: Option<usize>, (reader, access): (CommandOrigin, &FileAccess)) -> Value {
         let is_searching = !self.search_text.trim().is_empty();
         let refusal = |path: &Path| access.check(path, None).err();
         let all = (0..self.rows.row_count()).filter_map(|position| self.rows.key_at(position));
@@ -172,16 +190,21 @@ impl ReferenceForm {
         let own = Some(&self.project).filter(|project| refusal(&project.path).is_none());
         let is_message_told = own.is_some() && self.message_files.iter().all(|path| refusal(path).is_none());
         let path_of = |key: usize| self.rows.project(key).map(|project| &project.path).filter(|path| refusal(path).is_none());
-        json!({
+        let is_search_told = !is_searching || self.searcher == reader || self.rows.listed().all(|project| refusal(&project.path).is_none());
+        let mut state = json!({
             "project": own.map(|project| &project.name),
             "projectPath": own.map(|project| &project.path),
-            "searchText": self.search_text,
+            "searchText": Some(&self.search_text).filter(|_| is_search_told),
             "rows": part.read_items(keys.iter().skip(part.start()).map(|key| row(*key))),
             "firstRow": part.start(),
             "rowCount": keys.len(),
-            "rowsMessage": self.message_for(keys.len()),
+            "rowsMessage": self.message_for(keys.len()).filter(|_| is_search_told),
             "selectedReference": selected.and_then(path_of).map(PathBuf::as_path),
             "message": self.message.as_deref().map(|message| if is_message_told { message } else { NOT_CHANGED }),
-        })
+        });
+        if let Some(fields) = state.as_object_mut().filter(|_| !is_search_told) {
+            fields.insert("withheld".to_owned(), SEARCH_WITHHELD.into());
+        }
+        state
     }
 }

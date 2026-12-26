@@ -5,7 +5,7 @@ use std::path::Path;
 use gpui::{App, AppContext as _, Context, WeakEntity};
 use rustide_commands::{AgentPermission, CommandArguments};
 use rustide_platform::is_same_path;
-use rustide_user_interface::{DELETE_FILES, FileAccess, ListRows as _, SelectionChange, SettingsRegistry, StatePart, SystemEncoding};
+use rustide_user_interface::{CommandDispatcher, DELETE_FILES, FileAccess, ListRows as _, SelectionChange, SettingsRegistry, StatePart, SystemEncoding};
 use serde_json::{Value, json};
 
 use crate::{
@@ -116,7 +116,7 @@ impl SolutionExplorer {
 
     /// Leaves only the rows with `text` in their names (REFS-005).
     pub(crate) fn search_references(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.references.as_mut().ok_or_else(|| NO_DIALOG.to_owned())?.search(text);
+        self.references.as_mut().ok_or_else(|| NO_DIALOG.to_owned())?.search(text, CommandDispatcher::origin(context));
         context.notify();
         Ok(())
     }
@@ -175,7 +175,7 @@ impl SolutionExplorer {
     /// Returns the dialog as state, or null while it is closed (REFS-051).
     pub(crate) fn references_state(&self, part: StatePart, app: &App) -> Value {
         let Some(form) = &self.references else { return Value::Null };
-        let mut state = form.to_json(part, self.selected_reference_row().map(|(_, key)| key), &FileAccess::now(app));
+        let mut state = form.to_json(part, self.selected_reference_row().map(|(_, key)| key), (CommandDispatcher::origin(app), &FileAccess::now(app)));
         if let Some(fields) = state.as_object_mut() {
             fields.insert("columns".to_owned(), columns_state(&SettingsRegistry::get(app, &COLUMNS_SETTING)));
             fields.insert("isConfirmEnabled".to_owned(), json!(self.check_can_confirm_references(app).is_ok()));

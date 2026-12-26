@@ -97,6 +97,11 @@ impl ReferenceRows {
         self.projects.get(key)
     }
 
+    /// Returns the projects of all rows, also of those that a search left out.
+    pub(crate) fn listed(&self) -> impl Iterator<Item = &OtherProject> {
+        self.projects.iter().zip(self.facts.iter()).filter(|(_, fact)| fact.can_be_listed()).map(|(project, _)| project)
+    }
+
     /// Returns whether the project of the row `key` is checked.
     pub(crate) fn is_checked(&self, key: usize) -> bool {
         self.choices.get(&key).copied().unwrap_or_else(|| self.is_referenced(key))
