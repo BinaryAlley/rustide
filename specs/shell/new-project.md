@@ -209,6 +209,12 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   restore the packages is never shown.
 - **NEWPROJ-038** (stage 1) — **Back** keeps everything that was typed and chosen, on every page, also the search (observed for the search, the names and
   the location). Choosing another kind keeps the names only when the user has typed them (decision).
+- **NEWPROJ-109** (stage 1) — **Options in detail** (decision, 2026-12-26). The options are those of the edition that the chosen framework decides (NEWPROJ-058); what was chosen for an option stays when another
+  framework offers it too. An option is one for containers when its name or its name for display contains "container" or "docker"; it is there only when the kind demands it, and counts with the value that it has by itself. Only what
+  differs from the value that an option has by itself is told to the SDK, and what the kind demands; an option without an effect is not told. While a demanded value is missing, "Create" is disabled and a sentence below the box says so.
+  Once a project was created by a person, its framework is the first choice for every kind that offers it, and its options for the same kind and language, as long as Rustide runs.
+- **NEWPROJ-110** (stage 1) — **Keys of the third page** (decision, 2026-12-26). The first option has the focus. Tab goes through the options from top to bottom, "Back" and "Create"; what is disabled is left out. Space or Down opens a list, Space presses a check box
+  and the buttons. Enter creates, unless "Back" has the focus, which it presses. Going back puts the focus into the box of the project name.
 
 ### Creating
 
@@ -235,6 +241,10 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   created so far is taken away again, but never a file that was there before (decision). That holds too when the program that creates
   the files ends in the middle: Rustide knows before the first file is written which ones it will be. A folder is removed only
   when this creation made it and nothing else is in it (decision, 2026-12-26).
+- **NEWPROJ-111** (stage 1) — **The dialog while a project is created** (decision, 2026-12-26). Everything in it is disabled but its cross, and a line beside the buttons says what goes on. Esc and the cross cancel the creation (NEWPROJ-096) and close the
+  dialog; when it is too late to cancel, the project is created all the same. When the creation was cancelled in the question about unsaved changes, the dialog is as before, without a message. When it failed, also at once, a window over the dialog has the message
+  and the button "OK", which Enter, Space and Esc press too. Then the disk is asked again. When the place turns out to be wrong while the third page is shown, or the open solution that the project was to go to is gone, the dialog goes back to the second
+  page, which says why.
 - **NEWPROJ-046** (stage 1) — **No SDK**: the first page says that the .NET SDK is needed to create projects and was not found, in the place of the list (decision).
 
 ### Add > Existing Project
@@ -330,12 +340,13 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   agent has `new-project.list-kinds`, `file.new-project` and `file.add-new-project`, which do everything the dialog can. The first page has
   `search` (`text`), `set-filter` (`filter`: `language`, `platform` or `projectType`; `value`, left out for all), `clear-filters`, `select-kind` (`kind`, `language`) and `next`,
   which goes on to the second page. That one has `set-project-name`, `set-location` and `set-solution-name` (each with `text`), `choose-location` (the dialog of the system for a folder), `set-solution` (`solution`: `new` or
-  `open`), `set-same-directory` (`value`: `true` or `false`), `back`, `choose-options` ("Next", on to the third page) and `create` ("Create", for a kind without any option). A command of a page that is not shown fails. `close-dialog` works on every page. The state `new-project.dialog` is `null` while the dialog is closed. It is a long state (LONGSTATE-001) whose list is `kinds`, those that
-  the list shows, with `kindCount` and `firstKind`; the others are `page` (`kind` or `place`), `heading`, `purpose` (`new` or `add`), `solutionFolder`, `isListing`, `listMessage` (what stands in the place of the
-  list), `search`, `filters`, `filterValues`, `selectedKind` and `canGoOn`. `place` is `null` on the first page. On the second it has
+  `open`), `set-same-directory` (`value`: `true` or `false`), `back`, `choose-options` ("Next", on to the third page) and `create` ("Create", for a kind without any option). The third page has `set-framework` (`framework`), `set-option` (`name`, `value`), `back` and `create`. `close-message` closes the message about a failure (NEWPROJ-111). A command of a page that is not shown fails. `close-dialog` works on every page. The state `new-project.dialog` is `null` while the dialog is closed. It is a long state (LONGSTATE-001) whose list is `kinds`, those that
+  the list shows, with `kindCount` and `firstKind`; the others are `page` (`kind`, `place` or `options`), `heading`, `purpose` (`new` or `add`), `solutionFolder`, `isListing`, `listMessage` (what stands in the place of the
+  list), `search`, `filters`, `filterValues`, `selectedKind`, `canGoOn`, `isCreating` and `failure` (the message about a failure, or `null`). `place` is there on the second page and `null` on the others. It has
   `projectName`, `location`, `locations` (those used before, the last one first), `solution` (`new` or `open`), `canChooseSolution`, `solutionName`, `canChangeSolutionName`, `isSameDirectory` (these three are `null` where they are not shown), `folder` (what the line
-  says, or `null` while something is wrong), `isLooking` (whether the disk is being asked), and the sentences `projectNameProblem`, `locationProblem`, `solutionNameProblem` and `folderProblem`, each `null` while nothing is wrong. An agent reads `page`,
-  `heading`, `purpose` and `isListing`, and `canGoOn` only on the first page, since on the second it would say something about the disk; the rest is empty or `null` for it.
+  says, or `null` while something is wrong), `isLooking` (whether the disk is being asked), and the sentences `projectNameProblem`, `locationProblem`, `solutionNameProblem` and `folderProblem`, each `null` while nothing is wrong. `options` is there on the third page and `null` on the others. It has `framework`, `frameworks` (each `value` and `name`) and `options`, a list with
+  `name`, `displayName`, `description`, `type` (`choice`, `yesNo`, `text` or `number`), `choices` (each `value` and `displayName`), `value`, `canChange` (whether it has an effect) and `problem`. An agent reads `page`,
+  `heading`, `purpose`, `isListing` and `isCreating`, and `canGoOn` only on the first page, since on the others it would say something about the disk; the rest is empty or `null` for it.
 
 ### Without the dialog
 
