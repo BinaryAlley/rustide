@@ -455,9 +455,9 @@ impl SolutionService {
     /// absolute paths. The project has the change at once, and the tree follows (REFS-006). Then the language host reads that project, and no other one, again,
     /// and loads the solution again for its language services, so that they know the names of the referenced projects (REFS-011). When
     /// whoever is behind it may not have that done, it is put off until a person goes on (MCPOPTIONS-065). Nothing happens when the open solution does not have
-    /// the project, because it was opened meanwhile (REFS-057).
-    pub fn change_references(&mut self, project: &Path, added: &[PathBuf], removed: &[PathBuf], context: &mut Context<'_, Self>) {
-        let Some(session) = self.session.as_mut().filter(|session| session.project_state(project).is_some()) else { return };
+    /// the project, because it was opened meanwhile (REFS-057). Returns whether it has it.
+    pub fn change_references(&mut self, project: &Path, added: &[PathBuf], removed: &[PathBuf], context: &mut Context<'_, Self>) -> bool {
+        let Some(session) = self.session.as_mut().filter(|session| session.project_state(project).is_some()) else { return false };
         session.change_references(project, added, removed);
         let path = session.solution().path().to_path_buf();
         if let Some(client) = LanguageHost::client(context) {
@@ -466,6 +466,7 @@ impl SolutionService {
         }
         self.catch_up(context);
         context.notify();
+        true
     }
 
     /// Has the language host behind `client` load the solution at `path` again for its language services, because Rustide has just changed what it is made

@@ -13,6 +13,7 @@ mod project_references;
 mod reference_dialog;
 mod reference_limits;
 mod reference_reading;
+mod reference_restoring;
 mod reference_shell;
 mod search_box;
 mod search_history;

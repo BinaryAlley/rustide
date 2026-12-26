@@ -15,7 +15,7 @@ use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_platform::{PathSet, is_same_path, normalize_lexically, plain_path};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DELETE_FILES, DocumentEntry, FileAccess, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind, QuestionService,
-    SaveProblem, SavePurpose, StatusMessage, SystemEncoding, WaitingAccess, open_document, permission_refusal, save_documents,
+    SaveProblem, SavePurpose, StatusMessage, SystemEncoding, WaitingAccess, open_document, permission_refusal, restore_packages, save_documents,
 };
 use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, ProjectReferences, ProjectState, SolutionNode, TextFile};
 
@@ -413,9 +413,11 @@ fn save_and_go_on(explorer: WeakEntity<SolutionExplorer>, change: ReferenceChang
     going_on.detach();
 }
 
-/// Brings what `work` changed into the solution, with a neighbor of a removed reference selected first, and records how it ended.
+/// Brings what `work` changed into the solution, with a neighbor of a removed reference selected first, has the packages restored, and records how it ended.
+/// When nothing may be restored, the change has succeeded all the same (REFS-011).
 fn take_in(explorer: &Entity<SolutionExplorer>, work: &ReferenceWork, end: CreationEnd, app: &mut App) {
     let change = &work.change;
+    let mut refusal = None;
     if end == CreationEnd::Succeeded {
         let solution = explorer.update(app, |this, context| {
             this.select_beside_removed(change, context);
@@ -423,7 +425,18 @@ fn take_in(explorer: &Entity<SolutionExplorer>, work: &ReferenceWork, end: Creat
             StatusMessage::set(context, StatusMessage::READY);
             this.solution.clone()
         });
-        solution.update(app, |service, context| service.change_references(&change.project, &change.added, &change.removed, context));
+        let is_known = solution.update(app, |service, context| service.change_references(&change.project, &change.added, &change.removed, context));
+        // The packages of a solution that was opened meanwhile have not changed.
+        refusal = if is_known { restore_packages(app).err() } else { None };
     }
-    explorer.update(app, |this, context| this.end_changing(work, end, context));
+    explorer.update(app, |this, context| {
+        this.end_changing(work, end, context);
+        if let Some(reason) = refusal {
+            // The status bar is the user's, who has not asked for what an agent lacks. It may say that Rustide waits, which stays (REFS-053).
+            if !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
+                StatusMessage::set(context, format!("The references were changed, but the packages were not restored. {reason}"));
+            }
+            this.operations.set_restore_refusal(reason);
+        }
+    });
 }

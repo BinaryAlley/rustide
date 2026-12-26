@@ -65,6 +65,8 @@ struct FileOperation {
     /// The project files that the failure names, or the folder that has the item, of which an agent is told only when it may use them all (REFS-056,
     /// FILEOP-217).
     failure_files: Vec<PathBuf>,
+    /// Why the packages were not restored after it, if they should have been (REFS-011).
+    restore_refusal: Option<String>,
 }
 
 /// What an operation on files does.
@@ -118,6 +120,7 @@ impl FileOperations {
             result: OperationResult::Running,
             failure: None,
             failure_files: Vec::new(),
+            restore_refusal: None,
         });
         if self.operations.len() > REMEMBERED_COUNT {
             self.operations.pop_front();
@@ -223,6 +226,13 @@ impl FileOperations {
         self.finish(OperationResult::Failed, Some(failure));
     }
 
+    /// Records that the last operation has succeeded, but the packages were not restored after it because of `refusal` (REFS-011).
+    pub(crate) fn set_restore_refusal(&mut self, refusal: String) {
+        if let Some(operation) = self.operations.back_mut() {
+            operation.restore_refusal = Some(refusal);
+        }
+    }
+
     /// Returns the operations as state (FILEOP-213).
     pub(crate) fn to_json(&self) -> Value {
         let operations: Vec<Value> = self.operations.iter().map(FileOperation::to_json).collect();
@@ -260,13 +270,13 @@ impl FileOperation {
             let item = if is_item_hidden { OUTSIDE_PROJECT.to_owned() } else { failure.item };
             CreationFailure { item, reason: reason.to_owned(), message: reason.to_owned() }
         });
-        Self { target, failure, target_file: None, failure_files: Vec::new(), ..*self }
+        Self { target, failure, target_file: None, failure_files: Vec::new(), restore_refusal: self.restore_refusal.clone(), ..*self }
     }
 
     /// Returns the operation as state.
     fn to_json(&self) -> Value {
         let failures: Vec<Value> = self.failure.iter().map(|failure| json!({ "item": failure.item, "reason": failure.reason })).collect();
-        json!({
+        let mut state = json!({
             "number": self.number,
             "kind": match self.kind {
                 FileOperationKind::AddNewItem => "add-new-item",
@@ -283,7 +293,11 @@ impl FileOperation {
                 OperationResult::Stopped => "stopped",
             },
             "failures": failures,
-        })
+        });
+        if let Some((fields, refusal)) = state.as_object_mut().zip(self.restore_refusal.as_deref()) {
+            fields.insert("restoreRefusal".to_owned(), refusal.into());
+        }
+        state
     }
 }
 

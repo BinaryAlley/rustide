@@ -245,7 +245,7 @@ impl SolutionExplorer {
             StateRegistry::register(
                 app,
                 "solution-explorer.file-operations",
-                "The last operations that made files and folders, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with the item and the reason.",
+                "The last operations that made files and folders, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with the item and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
                 Rc::new(move |reader_app| operations_explorer.read(reader_app).operations.to_json_for(&FileAccess::now(reader_app))),
             ),
         ];
