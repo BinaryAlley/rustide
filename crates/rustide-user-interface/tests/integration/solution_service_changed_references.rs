@@ -84,3 +84,24 @@ fn change_references_when_there_is_a_language_host_should_have_it_load_the_chang
     assert!(is_reading);
     assert_eq!(opened, 1);
 }
+
+/// Covers REFS-057: the file was written for a solution that is no longer the open one. Nothing of the solution that is open now is read again.
+#[test]
+fn change_references_when_another_solution_is_open_should_read_nothing_again() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let [closed, open] = [(); 2].map(|()| SampleSolutionFolder::new(0).expect("the files can be written"));
+    let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let service = service_showing(&mut context, &open);
+    let (library, standard) = (closed.project_path(LIBRARY), closed.project_path("Sample.Standard"));
+
+    // Act
+    service.update(&mut context, |opened, service_context| opened.change_references(&library, &[standard], &[], service_context));
+    let is_reading = context.read(|app| service.read(app).is_reading_projects());
+
+    // Assert
+    assert!(!is_reading);
+    assert!(!shows_reference(&context, &service, &open, "Sample.Standard"));
+}

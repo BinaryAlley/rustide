@@ -419,9 +419,10 @@ impl SolutionService {
     /// Takes in that the file of the project at `project` was just changed to reference the projects `added` too and those of `removed` no more, all given as
     /// absolute paths. The project has the change at once, and the tree follows (REFS-006). Then the language host reads that project, and no other one, again,
     /// and loads the solution again for its language services, so that they know the names of the referenced projects (REFS-011). When
-    /// whoever is behind it may not have that done, it is put off until a person goes on (MCPOPTIONS-065).
+    /// whoever is behind it may not have that done, it is put off until a person goes on (MCPOPTIONS-065). Nothing happens when the open solution does not have
+    /// the project, because it was opened meanwhile (REFS-057).
     pub fn change_references(&mut self, project: &Path, added: &[PathBuf], removed: &[PathBuf], context: &mut Context<'_, Self>) {
-        let Some(session) = &mut self.session else { return };
+        let Some(session) = self.session.as_mut().filter(|session| session.project_state(project).is_some()) else { return };
         session.change_references(project, added, removed);
         let path = session.solution().path().to_path_buf();
         if let Some(client) = LanguageHost::client(context) {
