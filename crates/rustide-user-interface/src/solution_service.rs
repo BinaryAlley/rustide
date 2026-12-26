@@ -676,6 +676,7 @@ impl SolutionService {
     /// Takes in that something else changed what the projects `remade` are made from, and that the solution file is `solution` now, when that changed too. The
     /// projects are read again soon, and so are those that are new in the solution (OUTSIDE-070, OUTSIDE-073).
     fn follow_projects(&mut self, remade: Vec<PathBuf>, solution: Option<Result<SolutionFile, WorkspaceError>>, context: &mut Context<'_, Self>) {
+        let pairs_before = if matches!(solution, Some(Ok(_))) { self.project_pairs() } else { HashMap::new() };
         let added = match solution {
             Some(Ok(changed)) => self.replace_solution(changed, context),
             Some(Err(error)) => {
@@ -700,14 +701,30 @@ impl SolutionService {
         self.readings.retain(|project, _| is_known(project));
         self.put_off_projects.retain(|project| is_known(project));
         let is_solution_changed = added.is_some();
-        let projects: Vec<PathBuf> = remade.into_iter().chain(added.into_iter().flatten()).filter(|project| is_known(project)).collect();
+        // What a project is read in comes from the solution file too (BUILDCONFIG-024).
+        let pairs_now = if is_solution_changed { self.project_pairs() } else { HashMap::new() };
+        let has_other_pair = |project: &PathBuf| pairs_before.get(project).zip(pairs_now.get(project)).is_some_and(|(before, now)| before != now);
+        let given_other_pairs: Vec<PathBuf> = pairs_now.keys().filter(|project| has_other_pair(project)).cloned().collect();
+        let projects: BTreeSet<PathBuf> =
+            remade.into_iter().chain(added.into_iter().flatten()).chain(given_other_pairs).filter(|project| is_known(project)).collect();
         self.untold_projects.get_or_insert_default().extend(projects.iter().cloned());
         if is_solution_changed {
             context.emit(SolutionEvent::SolutionFileChanged);
         }
-        self.read_soon(projects, context);
+        self.read_soon(projects.into_iter().collect(), context);
         self.catch_up(context);
         context.notify();
+    }
+
+    /// Returns the configuration and platform, in lower case, that the solution file gives each project in the active pair (BUILDCONFIG-023).
+    fn project_pairs(&self) -> HashMap<PathBuf, (String, String)> {
+        let Some((session, (configuration, platform))) = self.session.as_ref().zip(self.configuration_pair()) else { return HashMap::new() };
+        let configurations = session.solution().configurations();
+        let pair_of = |project: &Path| {
+            let selection = configurations.selection_for(project, configuration, platform);
+            (selection.configuration.to_lowercase(), selection.platform.to_lowercase())
+        };
+        session.solution().project_paths().into_iter().map(|project| (project.clone(), pair_of(&project))).collect()
     }
 
     /// Has `projects` read again, and the solution loaded again for the language services, once no further change is to be expected (OUTSIDE-070).

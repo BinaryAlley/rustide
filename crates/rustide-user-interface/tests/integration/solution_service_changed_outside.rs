@@ -300,6 +300,30 @@ fn follow_files_when_the_solution_file_changed_should_take_in_what_it_names_now(
     assert_eq!(opened.count_requests(), Some((1, 2)));
 }
 
+/// Covers OUTSIDE-073 and BUILDCONFIG-024: a project that the solution file builds as something else in the active pair now is read again, and no other.
+#[test]
+fn follow_files_when_the_solution_file_gives_a_project_another_pair_should_read_that_project_again() {
+    // Arrange
+    let mut opened = Opened::new(0, &[]);
+    let path = opened.files.path(SOLUTION);
+    let text = fs::read_to_string(&path).expect("the solution file can be read");
+    let listing = "<Project Path=\"Sample.Listing/Sample.Listing.csproj\" />";
+    let mapped = "<Project Path=\"Sample.Listing/Sample.Listing.csproj\"><Platform Solution=\"*|Any CPU\" Project=\"x64\" /></Project>";
+    let changed = text.replace(listing, mapped);
+    fs::write(&path, &changed).expect("the solution file can be written");
+
+    // Act
+    opened.follow(&[SOLUTION]);
+    opened.pause();
+    let read = opened.answer(|files, project| evaluation(files, project, &[]));
+    opened.wait_until_read();
+
+    // Assert
+    assert!(changed != text, "the solution file names the project");
+    assert_eq!(read.as_deref(), Some("Sample.Listing"));
+    assert_eq!(opened.count_requests(), Some((1, 2)));
+}
+
 /// Covers OUTSIDE-073: a solution file that is as it was causes no reading.
 #[test]
 fn follow_files_when_the_solution_file_says_the_same_should_read_nothing() {

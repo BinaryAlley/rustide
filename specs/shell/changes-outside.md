@@ -343,7 +343,8 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   undo and navigation histories are gone, and the startup project is selected (observed). A solution file that cannot be
   read leaves the tree as it is, with a message in the status bar.
   In detail (decision, 2026-12-26):
-  - Only the new projects are read. The startup project and the active configuration and platform stay as long as the
+  - Only the new projects are read, and those that the file builds as something else in the active configuration and
+    platform now (BUILDCONFIG-024). The startup project and the active configuration and platform stay as long as the
     file still has them; else the ones that a solution opened for the first time would have take their place. A startup
     project that comes back is the startup project again, unless another one was chosen.
   - The configurations are those of the file, unless some were changed in Rustide and are not saved yet: these stay, and
