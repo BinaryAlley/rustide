@@ -21,6 +21,7 @@ use crate::{
     completion_description::CompletionDescriptionBox,
     completion_settings::SHOW_ITEM_FILTERS,
     editor_geometry::{row_thumb, to_float},
+    shown_completion_list::ShownCompletionList,
 };
 
 /// The rows one notch of the wheel scrolls the list (COMPLETION-064).
@@ -31,39 +32,63 @@ pub(crate) const POPUP_PRIORITY: usize = 4;
 
 /// Where the word being completed is in the window, which the list is placed by (COMPLETION-101, COMPLETION-102).
 #[derive(Debug, Clone, Copy)]
-struct WordPlace {
+pub struct CompletedWordPlace {
     /// The left edge of the word's first character.
-    left: Pixels,
+    pub left: Pixels,
     /// The top edge of the word's line.
-    line_top: Pixels,
+    pub line_top: Pixels,
     /// The bottom edge of the word's line.
-    line_bottom: Pixels,
-    /// The bottom edge of the editor's text area.
-    editor_bottom: Pixels,
+    pub line_bottom: Pixels,
+    /// The bottom edge of the text area that the word is in.
+    pub area_bottom: Pixels,
+    /// How many times as large as at 100% zoom the text is drawn.
+    pub scale: f32,
 }
 
-impl WordPlace {
+impl CompletedWordPlace {
     /// Returns where the top left corner of a list as large as `list` goes in a window as large as `window`: at the word's left edge, `gap` below its line, or
-    /// directly above the line when there is no room below it in the editor. Only as far as the window needs, the list is moved to the left and up.
+    /// directly above the line when there is no room below it in the text area. Only as far as the window needs, the list is moved to the left and up.
     fn list_origin(&self, list: Size<Pixels>, gap: Pixels, window: Size<Pixels>) -> Point<Pixels> {
         let (below, above) = (self.line_bottom + gap, self.line_top - list.height);
-        let top = if below + list.height > self.editor_bottom && above >= px(0.0) { above } else { below.min(window.height - list.height).max(px(0.0)) };
+        let top = if below + list.height > self.area_bottom && above >= px(0.0) { above } else { below.min(window.height - list.height).max(px(0.0)) };
         point(self.left.min(window.width - list.width).max(px(0.0)), top)
     }
 }
 
 impl EditorView {
-    /// Returns the completion list with the description of its selected item, placed at the word being completed and as large as the text is zoomed
-    /// (COMPLETION-109), or `None` while no list is open or before the editor has been drawn.
+    /// Returns the open completion list ([`ShownCompletionList::render`]), or `None` while no list is open or before the editor has been drawn.
     pub(crate) fn render_completion_list(&self, theme: &Theme, window: &Window, app: &App) -> Option<AnyElement> {
-        let drawing = self.completion_for_drawing()?;
-        let word = self.place_of_word(drawing.word.start)?;
-        let scale = self.geometry?.scale;
-        let theme = theme.clone().over_text_at(scale);
-        let session = drawing.session;
+        let (list, word) = self.open_completion_list()?;
+        Some(list.render(self.place_of_word(word.start)?, theme, window, app))
+    }
+
+    /// Returns where the word that starts at `word_start` is in the window, or `None` before the editor has been drawn.
+    fn place_of_word(&self, word_start: ByteOffset) -> Option<CompletedWordPlace> {
+        let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
+        let snapshot = model.snapshot();
+        let row = model.outlining().display_map().row_of_line(snapshot.line_of(word_start));
+        let column = to_float(visual_column(&snapshot, word_start, model.settings().column_layout()));
+        let line_top = bounds.origin.y + px(self.y_of_row(&geometry, row));
+        Some(CompletedWordPlace {
+            left: bounds.origin.x + px(geometry.x_of_column(column, self.scroll_left)),
+            line_top,
+            line_bottom: line_top + px(geometry.line_height),
+            area_bottom: bounds.bottom(),
+            scale: geometry.scale,
+        })
+    }
+}
+
+impl ShownCompletionList {
+    /// Returns the list with the description of its selected item, placed at `word`, the word being completed, and as large as the text there is zoomed
+    /// (COMPLETION-109). It lies above everything else in the window.
+    pub fn render(&self, word: CompletedWordPlace, theme: &Theme, window: &Window, app: &App) -> AnyElement {
+        let session = &self.session;
+        let scale = word.scale;
+        let theme = &theme.clone().over_text_at(scale);
         let room = window.viewport_size();
         // The rows shown so far have decided the least width. It is kept as it is at 100%, so that it is right after another zoom too (COMPLETION-104).
-        let widest = Rc::clone(drawing.width);
+        let widest = Rc::clone(&self.width);
         let mut list = div()
             .debug_selector(|| "completion-list".to_owned())
             // The list takes the pointer from the editor beneath it, so a click on it does not move the caret.
@@ -77,13 +102,13 @@ impl EditorView {
             .border_color(to_color(theme.colors.completion_list_border))
             .font_family(theme.fonts.user_interface_family)
             .text_size(to_pixels(theme.fonts.user_interface_size))
-            .children(session.typed_text_row().map(|typed| typed_text_row(typed, session.selection(), &theme)))
-            .child(rows(session, &theme, window))
-            .children(SettingsRegistry::get(app, &SHOW_ITEM_FILTERS).then(|| filter_bar(session, &theme, window)))
+            .children(session.typed_text_row().map(|typed| typed_text_row(typed, session.selection(), theme)))
+            .child(rows(session, theme, window))
+            .children(SettingsRegistry::get(app, &SHOW_ITEM_FILTERS).then(|| filter_bar(session, theme, window)))
             .into_any_element();
-        let description = drawing.description.map(|shown| CompletionDescriptionBox::new(shown, &theme));
+        let description = self.description.as_ref().map(|shown| CompletionDescriptionBox::new(shown, theme));
         let gap = to_pixels(theme.metrics.completion_gap_below_line);
-        let rows_above = drawing.described_row + usize::from(session.typed_text_row().is_some());
+        let rows_above = self.described_row + usize::from(session.typed_text_row().is_some());
         let row_offset = px(theme.metrics.completion_border_width.get() + to_float(rows_above) * theme.metrics.completion_row_height.get());
         let placed = canvas(
             move |_, prepaint_window, prepaint_app| {
@@ -102,22 +127,7 @@ impl EditorView {
                 }
             },
         );
-        Some(deferred(placed.absolute().size_0()).with_priority(POPUP_PRIORITY).into_any_element())
-    }
-
-    /// Returns where the word that starts at `word_start` is in the window, or `None` before the editor has been drawn.
-    fn place_of_word(&self, word_start: ByteOffset) -> Option<WordPlace> {
-        let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
-        let snapshot = model.snapshot();
-        let row = model.outlining().display_map().row_of_line(snapshot.line_of(word_start));
-        let column = to_float(visual_column(&snapshot, word_start, model.settings().column_layout()));
-        let line_top = bounds.origin.y + px(self.y_of_row(&geometry, row));
-        Some(WordPlace {
-            left: bounds.origin.x + px(geometry.x_of_column(column, self.scroll_left)),
-            line_top,
-            line_bottom: line_top + px(geometry.line_height),
-            editor_bottom: bounds.bottom(),
-        })
+        deferred(placed.absolute().size_0()).with_priority(POPUP_PRIORITY).into_any_element()
     }
 }
 

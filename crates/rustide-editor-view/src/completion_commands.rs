@@ -18,7 +18,7 @@ pub(crate) const OPEN_LIST_KEY_CONTEXT: &str = "Editor CompletionList";
 
 /// What a completion command does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CompletionAction {
+pub enum CompletionAction {
     /// Opens the list for the word at the caret, or completes the word when one item matches it (COMPLETION-010).
     CompleteWord,
     /// Opens the list of every item, the word's best match selected (COMPLETION-011).

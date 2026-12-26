@@ -6,33 +6,27 @@
 //! dropping the task, when its answer is no longer needed, cancels the request (AGENTS.md rule 26). Every answer is
 //! moved to the current text before it is used, or dropped when it cannot be (AGENTS.md rule 25).
 
-use std::{borrow::Cow, cell::Cell, mem, ops::Range, rc::Rc, time::Duration};
+use std::{borrow::Cow, mem, ops::Range};
 
 use gpui::{App, Context, Global, Task, Window};
 use rustide_commands::{CommandArguments, CommandError};
-use rustide_editor::{
-    COMPLETION_PAGE_ROWS, CompletionHistory, CompletionKey, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, EditorModel, KeyDecision,
-};
-use rustide_language::{Accessibility, CompletionDescription, CompletionItemId, CompletionItemKind, CompletionList, CompletionTrigger, LanguageServiceError};
+use rustide_editor::{CompletionHistory, CompletionKey, CompletionMode, CompletionOpening, EditorModel, KeyDecision};
+use rustide_language::{Accessibility, CompletionItemKind, CompletionList, CompletionTrigger, LanguageServiceError};
 use rustide_text::{Bias, ByteOffset, TextSnapshot};
 use rustide_user_interface::{CommandDispatcher, PopupFocus, SettingsRegistry};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     EditorView,
     awaited_commits::AwaitedCommits,
     committed_edits::ListOrigin,
     completion_commands::CompletionAction,
-    completion_settings::{
-        DEFAULT_COMPLETION_MODE, DefaultCompletionMode, LAST_COMPLETION_MODE, SHOW_AFTER_DELETING, SHOW_UNIMPORTED_ITEMS, register_completion_settings,
-    },
+    completion_settings::{DEFAULT_COMPLETION_MODE, DefaultCompletionMode, LAST_COMPLETION_MODE, SHOW_AFTER_DELETING, register_completion_settings},
     completion_words::{CompletedWords, WordStart, is_name_character, word_end_after, word_start_before},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction},
     editor_view::report,
+    shown_completion_list::{ShownCompletionList, answered_completion_list, open_completion_session},
 };
-
-/// How long the selection must stay on an item before its description is asked for (COMPLETION-140).
-const DESCRIPTION_DELAY: Duration = Duration::from_millis(400);
 
 /// Why a command that works on the completion list did nothing (AGENTS.md rule 30).
 const NO_LIST: &str = "No completion list is open.";
@@ -44,7 +38,7 @@ pub(crate) struct CompletionPreferences {
     /// In which mode Rustide starts, as the setting said when [`Self::mode`] was last taken from it.
     default_mode: DefaultCompletionMode,
     /// The mode lists open in unless the language requires suggestion mode.
-    mode: CompletionMode,
+    pub(crate) mode: CompletionMode,
     /// The items committed, for preferring them among equally good matches.
     pub(crate) history: CompletionHistory,
 }
@@ -58,12 +52,6 @@ pub(crate) struct EditorCompletion {
     pub(crate) open: Option<OpenList>,
     /// The list asked for and not yet given; dropping it cancels the request.
     pub(crate) pending: Option<PendingList>,
-    /// The item whose description is shown or asked for.
-    described: Option<CompletionItemId>,
-    /// The selected item's description, once the language service gave it.
-    description: Option<CompletionDescription>,
-    /// The wait before asking for the description, then the request; dropping it cancels the request.
-    description_task: Option<Task<()>>,
     /// The items committed whose edits the language service still has to give. They outlive the list, which closes as soon as an item commits.
     pub(crate) commits: AwaitedCommits,
     /// Whether the editor had the keyboard when it was drawn last. This outlives the list too.
@@ -82,50 +70,14 @@ impl EditorCompletion {
     }
 }
 
-/// An open completion list: the model that filters and selects it, and where its word starts.
+/// An open completion list, and where its word starts.
 pub(crate) struct OpenList {
-    /// Filters, orders and selects the items.
-    session: CompletionSession,
+    /// The list.
+    shown: ShownCompletionList,
     /// Where the word being completed starts.
     word: WordStart,
     /// What the list was made for.
     origin: ListOrigin,
-    /// How wide the list has been drawn since it opened, as it is at 100% zoom (COMPLETION-104).
-    width: Rc<Cell<f32>>,
-    /// How many rows below the first row in view the selected item was when the selection or the items changed last. Its description stays there while the
-    /// wheel scrolls the list (COMPLETION-064).
-    described_row: usize,
-}
-
-impl OpenList {
-    /// Returns the list just opened, with `session`, for the word that starts at `word`. It was made for `origin`.
-    fn new(session: CompletionSession, word: WordStart, origin: ListOrigin) -> Self {
-        let mut open = Self { session, word, origin, width: Rc::default(), described_row: 0 };
-        open.place_description();
-        open
-    }
-
-    /// Puts the description beside the selected item, wherever that is in the view now.
-    fn place_description(&mut self) {
-        let selected = self.session.selection().map_or(0, |selection| match selection {
-            CompletionSelection::Full(index) | CompletionSelection::Soft(index) => index,
-        });
-        self.described_row = selected.saturating_sub(self.session.first_visible_row()).min(COMPLETION_PAGE_ROWS - 1);
-    }
-}
-
-/// What the completion list is drawn from.
-pub(crate) struct CompletionDrawing<'view> {
-    /// The open list's model.
-    pub(crate) session: &'view CompletionSession,
-    /// The range of the word being completed.
-    pub(crate) word: Range<ByteOffset>,
-    /// The selected item's description, once it is known.
-    pub(crate) description: Option<&'view CompletionDescription>,
-    /// How many rows below the first row in view the description's top is.
-    pub(crate) described_row: usize,
-    /// How wide the list has been drawn since it opened, as it is at 100% zoom. Drawing it writes this.
-    pub(crate) width: &'view Rc<Cell<f32>>,
 }
 
 /// A list asked for and not yet given.
@@ -171,7 +123,7 @@ impl EditorView {
             }
             CompletionAction::Commit => return self.commit_selected(None, context),
             CompletionAction::CommitOrNewLine => {
-                let decision = self.completion.open.as_ref().ok_or_else(|| NO_LIST.to_owned())?.session.decide(CompletionKey::Enter);
+                let decision = self.completion.open.as_ref().ok_or_else(|| NO_LIST.to_owned())?.shown.session().decide(CompletionKey::Enter);
                 if decision == KeyDecision::Commit {
                     return self.commit_selected(None, context);
                 }
@@ -185,8 +137,7 @@ impl EditorView {
             }
             CompletionAction::CommitItem => {
                 let open = self.completion.open.as_mut().ok_or_else(|| NO_LIST.to_owned())?;
-                let index = index_argument(arguments, open.session.shown_items().len())?;
-                open.session.select_shown(index);
+                open.shown.run(action, arguments, context)?;
                 return self.commit_selected(None, context);
             }
             CompletionAction::SelectNext
@@ -198,38 +149,7 @@ impl EditorView {
             | CompletionAction::ToggleExpander
             | CompletionAction::Filter(_) => {}
         }
-        self.run_list_action(action, arguments, context)
-    }
-
-    /// Runs `action`, a command that selects, scrolls or filters the open list, with `arguments` for the commands that
-    /// take some.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the command could not run: no list is open, or an argument is missing or wrong.
-    fn run_list_action(&mut self, action: CompletionAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let open = self.completion.open.as_mut().ok_or_else(|| NO_LIST.to_owned())?;
-        let session = &mut open.session;
-        match action {
-            CompletionAction::SelectNext => session.select_next(),
-            CompletionAction::SelectPrevious => session.select_previous(),
-            CompletionAction::SelectNextPage => session.select_next_page(),
-            CompletionAction::SelectPreviousPage => session.select_previous_page(),
-            CompletionAction::SelectItem => session.select_shown(index_argument(arguments, session.shown_items().len())?),
-            CompletionAction::Scroll => session.scroll_by(rows_argument(arguments)?),
-            CompletionAction::ToggleExpander => with_history(context, |history| session.toggle_expander(history)),
-            CompletionAction::Filter(kind) => with_history(context, |history| session.toggle_kind_filter(kind, history)),
-            CompletionAction::CompleteWord
-            | CompletionAction::ListMembers
-            | CompletionAction::ToggleMode
-            | CompletionAction::Commit
-            | CompletionAction::CommitOrNewLine
-            | CompletionAction::Close
-            | CompletionAction::CommitItem => {}
-        }
-        if action != CompletionAction::Scroll {
-            open.place_description();
-        }
+        self.completion.open.as_mut().ok_or_else(|| NO_LIST.to_owned())?.shown.run(action, arguments, context)?;
         self.refresh_description(context);
         context.notify();
         Ok(())
@@ -282,7 +202,7 @@ impl EditorView {
     /// Lets the open list decide what the character about to be typed does: filter it, commit its selected item first
     /// (COMPLETION-066), or close it. A character that cannot be part of a name drops a list still on its way.
     fn before_typing(&mut self, character: char, context: &mut Context<'_, Self>) {
-        let decision = self.completion.open.as_ref().map(|open| open.session.decide(CompletionKey::Character(character)));
+        let decision = self.completion.open.as_ref().map(|open| open.shown.session().decide(CompletionKey::Character(character)));
         match decision {
             Some(KeyDecision::Commit) => {
                 if let Err(message) = self.commit_selected(Some(character), context) {
@@ -371,16 +291,11 @@ impl EditorView {
     /// now (AGENTS.md rule 25); or, for Complete Word, commits the one item that matches the word (COMPLETION-010).
     fn take_completion_list(&mut self, answer: Result<Option<CompletionList>, LanguageServiceError>, context: &mut Context<'_, Self>) {
         let Some(pending) = self.completion.pending.take() else { return };
-        let list = match answer {
+        let list = match answered_completion_list(answer, pending.opening) {
             Ok(Some(list)) => list,
-            Ok(None) | Err(LanguageServiceError::Outdated) => return,
-            // Whoever types did not ask for a list and need not hear of it again at every word (COMPLETION-186).
-            Err(error) if pending.opening == CompletionOpening::Typed => {
-                tracing::debug!(%error, "the completion list could not be made");
-                return;
-            }
-            Err(error) => {
-                report(context, format!("The completion list could not be made: {error}"));
+            Ok(None) => return,
+            Err(message) => {
+                report(context, message);
                 return;
             }
         };
@@ -391,18 +306,7 @@ impl EditorView {
         let Some(model) = self.model() else { return };
         let filter_text = model.snapshot().text_in(words.main.clone()).ok().map_or_else(String::new, Cow::into_owned);
         let origin = ListOrigin { text: pending.asked, span: list.span.clone() };
-        let mode = context.try_global::<CompletionPreferences>().map_or_else(CompletionMode::default, |preferences| preferences.mode);
-        let has_unimported_items = SettingsRegistry::get(context, &SHOW_UNIMPORTED_ITEMS);
-        let session = with_history(context, |history| {
-            let mut opened = CompletionSession::open(list, &filter_text, pending.opening, mode, history);
-            if !has_unimported_items {
-                opened.turn_expander_off(history);
-            }
-            opened
-        });
-        if session.shown_items().is_empty() {
-            return;
-        }
+        let Some(session) = open_completion_session(list, &filter_text, pending.opening, context) else { return };
         if pending.opening == CompletionOpening::CompleteWord
             && let Some(item) = session.sole_match().cloned()
         {
@@ -411,7 +315,7 @@ impl EditorView {
             }
             return;
         }
-        self.completion.open = Some(OpenList::new(session, word, origin));
+        self.completion.open = Some(OpenList { shown: ShownCompletionList::new(session), word, origin });
         self.close_information(context);
         self.refresh_description(context);
         context.notify();
@@ -460,11 +364,7 @@ impl EditorView {
         let filter_text = self.model().and_then(|model| model.snapshot().text_in(range.clone()).ok().map(Cow::into_owned)).unwrap_or_default();
         let Some(open) = self.completion.open.as_mut() else { return };
         open.word = WordStart { offset: range.start, version };
-        if open.session.filter_text() != filter_text {
-            let session = &mut open.session;
-            with_history(context, |history| session.set_filter_text(&filter_text, history));
-            open.place_description();
-        }
+        open.shown.set_filter_text(&filter_text, context);
         self.refresh_description(context);
         context.notify();
     }
@@ -477,45 +377,22 @@ impl EditorView {
     /// this.
     pub(crate) fn commit_selected(&mut self, character: Option<char>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let open = self.completion.open.as_ref().ok_or_else(|| NO_LIST.to_owned())?;
-        let item = open.session.selected_item().cloned().ok_or_else(|| "No item of the completion list is selected.".to_owned())?;
+        let item = open.shown.session().selected_item().cloned().ok_or_else(|| "No item of the completion list is selected.".to_owned())?;
         let words = self.model().and_then(|model| CompletedWords::at_carets(model, open.word));
         let words = words.ok_or_else(|| "The caret is no longer in the word being completed.".to_owned())?;
         let origin = open.origin.clone();
         self.commit_item(item, words, origin, character, context)
     }
 
-    /// Asks for the selected item's description once the selection has stayed on it for [`DESCRIPTION_DELAY`], and
-    /// hides the description shown at once when the selection moves (COMPLETION-140).
-    fn refresh_description(&mut self, context: &mut Context<'_, Self>) {
-        let selected = self.completion.open.as_ref().and_then(|open| open.session.selected_item()).map(|item| item.id);
-        if selected == self.completion.described {
-            return;
+    /// Has the selected item described once the selection has stayed on it, by the language service's view of the document.
+    fn refresh_description(&mut self, context: &Context<'_, Self>) {
+        if let Some(open) = self.completion.open.as_mut() {
+            open.shown.describe_selected(
+                |this: &mut Self| this.completion.open.as_mut().map(|described| &mut described.shown),
+                |this, id, _| this.language_document().map(|document| document.describe_completion(id)),
+                context,
+            );
         }
-        self.completion.described = selected;
-        self.completion.description = None;
-        self.completion.description_task = None;
-        let Some(id) = selected else { return };
-        let executor = context.background_executor().clone();
-        self.completion.description_task = Some(context.spawn(async move |view, task_context| {
-            executor.timer(DESCRIPTION_DELAY).await;
-            let Ok(Some(request)) = view.update(task_context, |this, _| this.language_document().map(|document| document.describe_completion(id))) else {
-                return;
-            };
-            let answer = request.await;
-            let shown = view.update(task_context, |this, update_context| {
-                if this.completion.described != Some(id) {
-                    return;
-                }
-                match answer {
-                    Ok(description) => this.completion.description = Some(description),
-                    Err(error) => tracing::debug!(%error, "the selected item was not described"),
-                }
-                update_context.notify();
-            });
-            if let Err(error) = shown {
-                tracing::debug!(%error, "an editor closed before the selected item was described");
-            }
-        }));
     }
 
     /// Closes the list, dropping the requests for a list and a description, which cancels them.
@@ -546,59 +423,13 @@ impl EditorView {
     /// Returns what automation shows of the completion list (AGENTS.md rule 61), `null` while none is open.
     pub(crate) fn completion_state(&self) -> Value {
         let Some(open) = self.completion.open.as_ref() else { return Value::Null };
-        let session = &open.session;
-        let span = self.word_range(open.word).map_or(Value::Null, |range| json!({ "start": range.start.get(), "end": range.end.get() }));
-        let items: Vec<Value> = session
-            .shown_items()
-            .iter()
-            .filter_map(|shown| {
-                let item = session.item(shown)?;
-                let matched: Vec<Value> = shown.matched_ranges.iter().map(|range| json!([range.start, range.end])).collect();
-                Some(json!({
-                    "id": item.id.get(),
-                    "text": item.display_text,
-                    "suffix": item.display_suffix,
-                    "secondaryText": item.secondary_text,
-                    "kind": kind_name(item.kind),
-                    "accessibility": accessibility_name(item.accessibility),
-                    "matchedRanges": matched,
-                }))
-            })
-            .collect();
-        let selection = session.selection().map_or(Value::Null, |selection| match selection {
-            CompletionSelection::Full(index) => json!({ "index": index, "isSoft": false }),
-            CompletionSelection::Soft(index) => json!({ "index": index, "isSoft": true }),
-        });
-        let kind_buttons: Vec<Value> =
-            session.kind_buttons().iter().map(|button| json!({ "kind": kind_name(button.kind), "isOn": button.is_on, "isDimmed": button.is_dimmed })).collect();
-        let description = self.completion.description.as_ref().map_or(Value::Null, |description| {
-            let parts: Vec<Value> = description
-                .parts
-                .iter()
-                .map(|part| json!({ "text": part.text, "classification": part.classification.as_ref().map(|classification| classification.name()) }))
-                .collect();
-            json!({ "parts": parts })
-        });
-        json!({
-            "mode": mode_name(session.mode()),
-            "filterText": session.filter_text(),
-            "typedTextRow": session.typed_text_row(),
-            "span": span,
-            "items": items,
-            "selection": selection,
-            "firstVisibleRow": session.first_visible_row(),
-            "kindButtons": kind_buttons,
-            "expander": { "isEnabled": session.is_expander_enabled(), "isFilled": session.is_expander_filled() },
-            "description": description,
-        })
+        open.shown.state(self.word_range(open.word).map(|range| range.start.get()..range.end.get()))
     }
 
-    /// Returns what the open list is drawn from.
-    pub(crate) fn completion_for_drawing(&self) -> Option<CompletionDrawing<'_>> {
+    /// Returns the open list with the range of the word that it completes.
+    pub(crate) fn open_completion_list(&self) -> Option<(&ShownCompletionList, Range<ByteOffset>)> {
         let open = self.completion.open.as_ref()?;
-        let word = self.word_range(open.word)?;
-        let description = self.completion.description.as_ref();
-        Some(CompletionDrawing { session: &open.session, word, description, described_row: open.described_row, width: &open.width })
+        Some((&open.shown, self.word_range(open.word)?))
     }
 }
 
@@ -634,7 +465,7 @@ fn follow_default_mode(app: &mut App) {
 }
 
 /// Runs `action` with the application's completion history.
-fn with_history<Answer>(app: &App, action: impl FnOnce(&CompletionHistory) -> Answer) -> Answer {
+pub(crate) fn with_history<Answer>(app: &App, action: impl FnOnce(&CompletionHistory) -> Answer) -> Answer {
     match app.try_global::<CompletionPreferences>() {
         Some(preferences) => action(&preferences.history),
         None => action(&CompletionHistory::new()),
@@ -651,23 +482,8 @@ fn typed_character(action: EditorAction, arguments: &CommandArguments) -> Option
     characters.next().is_none().then_some(character)
 }
 
-/// Returns the shown item the argument `index` names, when it is below `shown`.
-fn index_argument(arguments: &CommandArguments, shown: usize) -> Result<usize, String> {
-    let text = arguments.get("index").ok_or_else(|| "The argument index is missing.".to_owned())?;
-    match text.parse::<usize>() {
-        Ok(index) if index < shown => Ok(index),
-        _ => Err(format!("The argument index must be the position of a shown item, from 0 to {}, not {text}.", shown.saturating_sub(1))),
-    }
-}
-
-/// Returns the rows the argument `rows` scrolls by.
-fn rows_argument(arguments: &CommandArguments) -> Result<isize, String> {
-    let text = arguments.get("rows").ok_or_else(|| "The argument rows is missing.".to_owned())?;
-    text.parse::<isize>().map_err(|_| format!("The argument rows must be a whole number of rows, not {text}."))
-}
-
 /// Returns the name automation shows for `mode`.
-const fn mode_name(mode: CompletionMode) -> &'static str {
+pub(crate) const fn mode_name(mode: CompletionMode) -> &'static str {
     match mode {
         CompletionMode::Completion => "completion",
         CompletionMode::Suggestion => "suggestion",
