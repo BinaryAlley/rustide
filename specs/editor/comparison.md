@@ -113,6 +113,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | "13 changes" | text | the number of differences, "1 change" for one | as COMPARE-025 | CMP-2 |
   | "-15" | on a red ground | the number of removed lines | "Removed lines" | CMP-2 |
   | "+142" | on a green ground | the number of added lines | "Added lines" | CMP-2 |
+  | "2 hidden" | text | COMPARE-025 | as COMPARE-025 | CMP-4 |
   | "Stage All" | plus | `git.stage` for the file | "Stage All Changes of This File" | CMP-5 |
   | "Undo All" | arrow curving back | `git.undo-changes`, with its question | "Undo All Changes of This File" | CMP-5 |
   | *(free room)* | | | | |
@@ -129,7 +130,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   the last two that is on, has a frame around its icon. Click on the gear or its arrow opens the menu (decision). Until
   the icons are drawn, the chosen mode has a check mark in the place of its icon.
 - **COMPARE-022** (CMP-2) — **When it gets narrow** (decision), labels go before parts do: first the texts of the
-  buttons, which keep their tooltips, then the counts of lines. The arrows and the gear always stay. A button whose icon
+  buttons, which keep their tooltips, then the number of hidden lines (COMPARE-025), then the counts of lines. The arrows
+  and the gear always stay. A button whose icon
   is not drawn yet keeps its text.
 - **COMPARE-023** (CMP-2) — The product also shows a toolbar for comparing in the main window while one is active
   (observed). Rustide has none, since it repeats the upper line (decision).
@@ -138,7 +140,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   menu or in the command search.
 - **COMPARE-025** (CMP-3) — **What is hidden is told** (decision). While lines are equal only because white space is
   ignored, the tooltip of the number of changes says how many, for example "2 more lines differ only in white space at
-  their start or end". When there is no other difference, COMPARE-061 says it in the open.
+  their start or end". When there is no other difference, COMPARE-061 says it in the open. When there are others, a
+  button with only a text stands after the counts, "1 hidden" or "4 hidden" (the operator, 2026-12-26). Its tooltip is the
+  same sentence, and it shows the lines with `comparison.toggle-ignore-trim-whitespace`. It is gone when nothing is
+  hidden, and while the texts are compared.
 
 ### Looks
 
