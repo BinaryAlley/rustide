@@ -8,7 +8,11 @@ mod addition_run;
 mod error;
 mod new_project;
 mod project_additions;
+mod project_creation;
+mod project_creation_options;
 mod wanted_project;
 
 pub use new_project::register_new_project;
 pub use project_additions::{ProjectPicker, ProjectTaker};
+pub use project_creation::register_project_creation;
+pub use project_creation_options::ProjectCreationOptions;
