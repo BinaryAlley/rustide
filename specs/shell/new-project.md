@@ -258,6 +258,30 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   and MCP itself, are looked at again right before the file is written (MCPOPTIONS-041). When one was switched off by then, nothing is written and the addition has
   failed with the text of MCPOPTIONS-043. Is it switched off only after that, the project is in the solution and in the tree, but it is shown as loading and is
   read only when a person goes on (MCPOPTIONS-065). Until it was read, every file that an agent writes counts for it.
+- **NEWPROJ-071** (stage 1) — **Names, spellings and links for an agent** (decision, 2026-12-26). A path counts where it leads, whatever its `..` are and, where the
+  system makes no difference, its letter case: one that begins in the agent's folders and ends outside is outside, and one that comes back into them is inside. For
+  a path whose name lies outside, the command is refused with the sentence of MCPOPTIONS-059 and nothing else, whether a project, another file, a folder or nothing
+  is there, whether the solution has it already, and whatever `folder` says (MCPOPTIONS-062). Where only a link leads out, the addition fails with the same
+  sentence, for each of these cases too. The solution file is looked at in the same way: when it is itself a link that leads out, an agent adds nothing. Where the
+  names lead is looked at again after a question was answered, and right before the solution file is written.
+- **NEWPROJ-072** (stage 1) — **Whose addition it is** (decision, 2026-12-26). The question of FILEOP-094 does not say which project is to be added, so its answer
+  approves none. What an agent has begun therefore stays the agent's when a person answers: its folders and permissions count, and the solution file counts as
+  written by it, because the agent has decided what is added (MCPOPTIONS-061). What a person has begun becomes the agent's when an agent answers "Save and
+  Continue". That answer needs Open Solutions, because the project is loaded after it (QUESTION-062); refused, it saves nothing and leaves the question open.
+  Cancel needs nothing. When Open Solutions or MCP is off by the time a person answers for an agent's addition, not even the unsaved edits are saved.
+- **NEWPROJ-073** (stage 1) — **What a person adds and an agent reads** (decision, 2026-12-26), as REFS-056 has it for references. When the project of an addition lies
+  outside the agent's folders, whoever began it and however it ended, `new-project.additions` has "a project outside the folders AI agents may use" in the place of
+  the project. Its message and the status bar say "The project could not be added." when it failed, and "A project outside the folders AI agents may use was added
+  to the solution." when it was added. The number and the result can be read. The folders are those that the agent has when it reads, so what was added to a
+  solution that is closed by then is outside. No permission opens it, and a person reads all of it. The tree is no exception to this but another matter: it shows
+  what is in the solution file, which an agent may read, so a project that was added is in it for agents too, and nothing of one that was refused.
+- **NEWPROJ-074** (stage 1) — **What is evaluated, and what ends the waiting** (decision, 2026-12-26). While an added project waits for a person (NEWPROJ-069), the
+  status bar says the sentence of MCPOPTIONS-065; the addition has succeeded all the same. What an agent adds with Open Solutions is read at once, but does not
+  decide for the person: once the permission is off, everything that evaluates is refused or waits again. A person who adds a project has the solution loaded, which
+  ends the waiting as with references (REFS-053), also for what an agent has added or written before.
+- **NEWPROJ-075** (stage 1) — **When the solution goes meanwhile** (decision, 2026-12-26). NEWPROJ-066 holds for every way in which it goes: closed, another one opened, or
+  the same one opened again. The solution file is as it was or has the whole addition; the addition has ended; the solution that is open then takes nothing of it
+  in, nothing is read because of it, and projects can be added to it and builds started.
 - **NEWPROJ-060** (stage 1) — **What a kind may do after its files are there** (decision, 2026-12-26). Of the steps that a kind can ask for, Rustide does three in its
   own way: restoring the packages, adding all its projects to the solution, and opening a file. Any other step is not done. When
   one was left out, the status bar says so, and the result for an agent holds the text with which the kind describes it. So nothing outside the project's
