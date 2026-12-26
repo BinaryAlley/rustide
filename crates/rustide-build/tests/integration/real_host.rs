@@ -17,6 +17,12 @@ use serde_json::json;
 
 use crate::build_shell::{BUILD_SOLUTION, BuildShell, CANCEL};
 
+/// The source file of a project that builds a program.
+const PROGRAM: &str = "internal static class Program { private static void Main() { } }";
+
+/// What the file of a project says that builds a program.
+const PROGRAM_TYPE: &str = "<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>";
+
 /// Returns how to start the real host: the one `RUSTIDE_HOST_PATH` names, or else the one `dotnet build host` makes.
 ///
 /// # Errors
@@ -108,6 +114,58 @@ fn start_target_when_a_reference_was_added_should_be_the_program_that_the_build_
     assert!(is_taken && is_read, "the project was not read again");
     assert_eq!(ended_as, "succeeded", "output: {:#?}", shell.lines());
     let program = program_of(&shell, &project).expect("the project builds a program");
+    assert!(program.is_absolute() && program.exists(), "the build did not make {}", program.display());
+}
+
+/// Covers BUILDCONFIG-024, BUILDCONFIG-025 and STARTBAR-015 as a user meets them right after a solution was opened: the program to be started is the one that a
+/// build of the active pair makes, where the solution file gives the project another platform, and where it gives it another configuration too.
+#[test]
+fn start_target_when_a_solution_was_opened_should_be_the_program_that_the_build_makes() {
+    for own_pair in [r#"<Platform Project="AnyCPU" />"#, r#"<BuildType Project="Release" /><Platform Project="AnyCPU" />"#] {
+        // Arrange
+        let host = real_host().expect("the host was built");
+        let names = r#"<Configurations><BuildType Name="Debug" /><Platform Name="x64" /></Configurations>"#;
+        let solution = format!(r#"<Solution>{names}<Project Path="App/App.csproj">{own_pair}</Project></Solution>"#);
+        let shell = BuildShell::with_host(host, &solution).expect("the shell can be set up");
+        write_library(&shell, "App", PROGRAM, PROGRAM_TYPE).expect("the project can be written");
+
+        // Act
+        shell.open_solution().expect("the solution can be opened");
+
+        // Assert
+        let program = program_of(&shell, &shell.path_of("App").join("App.csproj")).expect("the project builds a program");
+        shell.run(BUILD_SOLUTION);
+        assert_eq!(shell.wait_for_end(), "succeeded", "output: {:#?}", shell.lines());
+        assert!(program.is_absolute() && program.exists(), "{own_pair}: the build did not make {}", program.display());
+    }
+}
+
+/// Covers BUILDCONFIG-021 and BUILDCONFIG-024 as a user meets them after choosing the platform x64, which the solution file maps to `AnyCPU` and Release of the
+/// project: the project is read again, and the program to be started is the one that a build of the new pair makes.
+#[test]
+fn start_target_when_another_platform_is_chosen_should_be_the_program_that_the_build_makes() {
+    // Arrange
+    let host = real_host().expect("the host was built");
+    let names = r#"<Configurations><BuildType Name="Debug" /><Platform Name="Any CPU" /><Platform Name="x64" /></Configurations>"#;
+    let own_pair = r#"<BuildType Solution="Debug|x64" Project="Release" /><Platform Solution="Debug|x64" Project="AnyCPU" />"#;
+    let solution = format!(r#"<Solution>{names}<Project Path="App/App.csproj">{own_pair}</Project></Solution>"#);
+    let shell = BuildShell::with_host(host.clone(), &solution).expect("the shell can be set up");
+    write_library(&shell, "App", PROGRAM, PROGRAM_TYPE).expect("the project can be written");
+    shell.context.update(|app| LanguageHost::set(app, LanguageHostClient::start(host)));
+    shell.open_solution().expect("the solution can be opened");
+    let project = shell.path_of("App").join("App.csproj");
+    let before = program_of(&shell, &project).expect("the project builds a program");
+
+    // Act
+    let outcome = shell.run_with("build.set-platform", &CommandArguments::default().with("name", "x64"));
+    let is_read = shell.wait_until(|waiting| !waiting.context.read(|app| waiting.solution.read(app).is_reading_projects()));
+    shell.run(BUILD_SOLUTION);
+    let ended_as = shell.wait_for_end();
+
+    // Assert
+    assert_eq!((outcome, is_read, ended_as.as_str()), (CommandOutcome::Completed, true, "succeeded"), "output: {:#?}", shell.lines());
+    let program = program_of(&shell, &project).expect("the project builds a program");
+    assert_ne!(program, before);
     assert!(program.is_absolute() && program.exists(), "the build did not make {}", program.display());
 }
 

@@ -85,7 +85,8 @@ fn deserialize_when_the_path_of_the_solution_is_missing_should_fail() {
 #[test]
 fn deserialize_when_configuration_is_left_out_should_use_none() {
     // Act
-    let request: EvaluateProjectsRequest = serde_json::from_str(r#"{"requestId":3,"solutionPath":"C:/S.slnx","projectPaths":[]}"#).expect("the request is valid");
+    let request: EvaluateProjectsRequest =
+        serde_json::from_str(r#"{"requestId":3,"solutionPath":"C:/S.slnx","projectPaths":[]}"#).expect("the request is valid");
 
     // Assert
     assert_eq!((request.configuration, request.platform), (None, None));

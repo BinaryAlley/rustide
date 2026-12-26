@@ -6,8 +6,9 @@ use std::{
 };
 
 use rustide_host_protocol::{
-    BuildOutcome, BuildSolutionResponse, EvaluateProjectsResponse, EvaluatedProject, EvaluationCompletion, HostReadyNotification, ItemPattern, MessageFromHost,
-    PROTOCOL_VERSION, ProjectEvaluatedNotification, ProjectEvaluationOutcome, ProjectItem, RequestId, StartTarget, encode_message_line,
+    BuildOutcome, BuildSolutionResponse, EvaluateProjectsRequest, EvaluateProjectsResponse, EvaluatedProject, EvaluationCompletion, HostReadyNotification,
+    ItemPattern, MessageFromHost, MessageToHost, PROTOCOL_VERSION, ProjectEvaluatedNotification, ProjectEvaluationOutcome, ProjectItem, RequestId, StartTarget,
+    encode_message_line,
 };
 use tempfile::TempDir;
 
@@ -19,12 +20,19 @@ const READY_FILE: &str = "ready.jsonl";
 /// The file that holds everything the host answers to its evaluation request.
 const ANSWER_FILE: &str = "answer.jsonl";
 
+/// The file into which the program writes the request it got, after the name [`REQUEST_NAME`].
+const REQUEST_FILE: &str = "request.txt";
+
+/// What stands before the request in [`REQUEST_FILE`]: the name of the variable that holds it, as the shell of Windows writes it.
+const REQUEST_NAME: &str = "request=";
+
 /// The program on Windows: a batch file. It waits for the request before it answers, and for the client to hang up before
-/// it exits, so that the client never writes to a program that is gone.
-const BATCH_PROGRAM: &str = "@echo off\r\ntype \"%~dp0ready.jsonl\"\r\nset /p request=\r\ntype \"%~dp0answer.jsonl\"\r\nset /p hangup=\r\n";
+/// it exits, so that the client never writes to a program that is gone. It keeps the request, before it answers.
+const BATCH_PROGRAM: &str =
+    "@echo off\r\ntype \"%~dp0ready.jsonl\"\r\nset /p request=\r\nset request > \"%~dp0request.txt\"\r\ntype \"%~dp0answer.jsonl\"\r\nset /p hangup=\r\n";
 
 /// The same program for the shell of the other platforms.
-const SHELL_PROGRAM: &str = "folder=$(dirname \"$0\")\ncat \"$folder/ready.jsonl\"\nread -r request\ncat \"$folder/answer.jsonl\"\nread -r hangup\n";
+const SHELL_PROGRAM: &str = "folder=$(dirname \"$0\")\ncat \"$folder/ready.jsonl\"\nread -r request\nprintf 'request=%s\\n' \"$request\" > \"$folder/request.txt\"\ncat \"$folder/answer.jsonl\"\nread -r hangup\n";
 
 /// The file that holds what the host answers to the request of a build.
 const BUILD_ANSWER_FILE: &str = "build.jsonl";
@@ -100,6 +108,18 @@ impl FakeHostProgram {
         fs::write(folder.path().join("host.cmd"), BATCH_PROGRAM)?;
         fs::write(folder.path().join("host.sh"), SHELL_PROGRAM)?;
         Ok(Self { folder })
+    }
+
+    /// Returns the request to evaluate projects that the program got when it ran last. It is there as soon as the program has answered.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the program got no request, or something else. The shell of Windows cuts off a request that is longer than 1,000 characters.
+    pub fn received_request(&self) -> io::Result<EvaluateProjectsRequest> {
+        let text = fs::read_to_string(self.folder.path().join(REQUEST_FILE))?;
+        let line = text.trim_end().strip_prefix(REQUEST_NAME).unwrap_or_default();
+        let message = serde_json::from_str(line).map_err(io::Error::other)?;
+        if let MessageToHost::EvaluateProjectsRequest(request) = message { Ok(request) } else { Err(io::Error::other("the program got something else")) }
     }
 
     /// Makes the program answer the request of a build too, when it is started for one ([`HostLaunchOptions::for_builds`]): it builds nothing and says that

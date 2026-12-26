@@ -96,6 +96,7 @@ mod recovering_unsaved_work_for_agents;
 mod saving_over_changes;
 mod saving_over_changes_for_agents;
 mod saving_shell;
+mod solutions_outside_for_agents;
 mod start_or_exit;
 mod switching_breakpoints_and_agents;
 mod symbol_results_over_mcp;

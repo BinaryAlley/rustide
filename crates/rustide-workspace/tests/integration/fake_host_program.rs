@@ -51,6 +51,25 @@ fn reporting_when_a_solution_is_loaded_should_give_each_project_its_files() {
 }
 
 #[test]
+fn received_request_when_a_solution_is_loaded_should_return_what_the_program_was_asked() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (path, project) = (folder.path().join("Sample.slnx"), folder.path().join("A").join("A.csproj"));
+    fs::write(&path, "<Solution><Project Path=\"A/A.csproj\" /></Solution>").expect("the solution file can be written");
+    let program = FakeHostProgram::reporting(&[(&project, Vec::new())]).expect("the program can be written");
+    let before = program.received_request();
+
+    // Act
+    let load = SolutionLoad::start(path, program.launch_options(), persons_clearance());
+
+    // Assert
+    while load.events().recv_blocking().is_ok_and(|event| !matches!(event, SolutionLoadEvent::Finished | SolutionLoadEvent::Failed(_))) {}
+    assert!(before.is_err(), "the program was not asked yet");
+    let request = program.received_request().expect("the program was asked");
+    assert_eq!(request.project_paths, [project.to_string_lossy()]);
+}
+
+#[test]
 fn reporting_programs_when_a_solution_is_loaded_should_tell_the_programs_from_the_libraries() {
     // Arrange
     let folder = tempfile::tempdir().expect("a temporary folder can be created");

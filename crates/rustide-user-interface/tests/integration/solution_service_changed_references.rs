@@ -85,6 +85,29 @@ fn change_references_when_there_is_a_language_host_should_have_it_load_the_chang
     assert_eq!(opened, 1);
 }
 
+/// Covers BUILDCONFIG-025: a project is read again with the path of the solution file, from which the host finds the project's pair, and not with the folder.
+#[test]
+fn change_references_when_the_project_is_read_again_should_name_the_solution_file() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let service = service_showing(&mut context, &files);
+    let (library, standard) = (files.project_path(LIBRARY), files.project_path("Sample.Standard"));
+
+    // Act
+    service.update(&mut context, |opened, service_context| opened.change_references(&library, &[standard], &[], service_context));
+
+    // Assert
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    let message = host.receive_until(|message| matches!(message, MessageToHost::EvaluateProjectsRequest(_)));
+    let named = if let Some(MessageToHost::EvaluateProjectsRequest(request)) = message { Some(request.solution_path) } else { None };
+    assert_eq!(named, Some(files.path("SampleSolution.slnx").to_string_lossy().into_owned()));
+}
+
 /// Covers REFS-057: the file was written for a solution that is no longer the open one. Nothing of the solution that is open now is read again.
 #[test]
 fn change_references_when_another_solution_is_open_should_read_nothing_again() {

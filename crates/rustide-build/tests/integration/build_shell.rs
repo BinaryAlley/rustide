@@ -164,6 +164,18 @@ impl BuildShell {
         Self::set_up(folder, host, options, no_host, None)
     }
 
+    /// Sets up the shell with builds and the reading of the projects done by the host that `host` starts, and `solution_text` as the solution file, without
+    /// opening it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    pub(crate) fn with_host(host: HostLaunchOptions, solution_text: &str) -> Result<Self, String> {
+        let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+        fs::write(folder.path().join("Shop.slnx"), solution_text).map_err(|error| error.to_string())?;
+        Self::set_up(folder, FakeLanguageHost::default(), BuildOptions::new(host.clone()), host, None)
+    }
+
     /// Sets up the shell with `solution_text` as the solution file and the project files `projects`, paths in the solution's folder, and opens the solution.
     /// Its language host reports each project as loaded, with the start target that stands beside it: a program, or with `None` a library. The test plays
     /// the builds; `configure` adds to how they and the programs are started.

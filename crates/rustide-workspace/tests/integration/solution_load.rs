@@ -69,6 +69,51 @@ fn check_when_the_solution_file_is_there_missing_or_damaged_should_say_whether_i
     assert!(checked[2].is_err());
 }
 
+/// The solution file of the older format that names the pairs `Release|x64` and `Staging|x64`, in this order.
+const OLDER_FORMAT: &str = "Microsoft Visual Studio Solution File, Format Version 12.00
+Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"App\", \"App\\App.csproj\", \"{11111111-1111-1111-1111-111111111111}\"
+EndProject
+Global
+\tGlobalSection(SolutionConfigurationPlatforms) = preSolution
+\t\tRelease|x64 = Release|x64
+\t\tStaging|x64 = Staging|x64
+\tEndGlobalSection
+\tGlobalSection(ProjectConfigurationPlatforms) = postSolution
+\t\t{11111111-1111-1111-1111-111111111111}.Release|x64.ActiveCfg = Debug|Any CPU
+\tEndGlobalSection
+EndGlobal
+";
+
+/// Covers BUILDCONFIG-025 and BUILDCONFIG-020: the first reading of a solution names the solution file, and the default pair as the solution names it, not
+/// the pair that the file gives the project: finding that one is the host's work.
+#[test]
+fn start_when_the_solution_is_read_first_should_ask_for_its_projects_in_its_default_pair() {
+    let named = "<Configurations><BuildType Name=\"Staging\" /><BuildType Name=\"Release\" /><Platform Name=\"x64\" /></Configurations>";
+    let mapped = "<Project Path=\"App/App.csproj\"><BuildType Project=\"Debug\" /><Platform Project=\"AnyCPU\" /></Project>";
+    let cases = [
+        ("Silent.slnx", "<Solution><Project Path=\"App/App.csproj\" /></Solution>".to_owned(), ("Debug", "Any CPU")),
+        ("Named.slnx", format!("<Solution>{named}{mapped}</Solution>"), ("Staging", "x64")),
+        ("Older.sln", OLDER_FORMAT.to_owned(), ("Release", "x64")),
+    ];
+    for (name, text, (configuration, platform)) in cases {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let (path, project) = (folder.path().join(name), folder.path().join("App").join("App.csproj"));
+        fs::write(&path, text).expect("the solution file can be written");
+        let program = FakeHostProgram::reporting(&[(&project, Vec::new())]).expect("the program can be written");
+
+        // Act
+        let load = SolutionLoad::start(path.clone(), program.launch_options(), persons_clearance());
+
+        // Assert
+        let events = collect_events(&load);
+        assert_eq!(events.last(), Some(&SolutionLoadEvent::Finished), "case: {name}");
+        let request = program.received_request().expect("the host was asked");
+        assert_eq!(request.solution_path, path.to_string_lossy(), "case: {name}");
+        assert_eq!((request.configuration.as_deref(), request.platform.as_deref()), (Some(configuration), Some(platform)), "case: {name}");
+    }
+}
+
 #[test]
 fn start_when_host_cannot_start_should_read_the_solution_then_fail() {
     // Arrange
