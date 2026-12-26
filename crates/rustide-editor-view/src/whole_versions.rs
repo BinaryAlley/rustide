@@ -16,8 +16,8 @@ use rustide_workspace::FileFingerprint;
 use serde_json::{Value, json};
 
 use crate::{
-    ComparisonDocument, EarlierText, EditorView, SameVersionCheck, VersionReading, comparison_document::side_name, comparison_modes::ComparisonMode,
-    earlier_text::EarlierSide, editor_navigation::NavigationReport, editor_view::PlaceToShow,
+    ComparisonDocument, EarlierText, EditorView, SameVersionCheck, VersionReading, VersionWithoutText, comparison_document::side_name,
+    comparison_modes::ComparisonMode, earlier_text::EarlierSide, editor_navigation::NavigationReport, editor_view::PlaceToShow,
 };
 
 /// What the upper line says of versions that are the same as a whole.
@@ -123,8 +123,8 @@ impl ComparisonDocument {
             return version.not_shown().map(|told| WithoutText { reason: told.reason.clone(), size: told.size, date: told.date });
         }
         let document = self.document().read(app);
-        let reason = document.load_error().filter(|_| document.is_not_showable())?;
-        Some(WithoutText { reason: reason.to_owned().into(), size: self.whole.file_size, date: self.whole.file_date })
+        let reason = document.load_error().and_then(|_| document.reason_of_no_text())?;
+        Some(WithoutText { reason: VersionWithoutText::reason_of_no_text(reason).into(), size: self.whole.file_size, date: self.whole.file_date })
     }
 
     /// Returns what the upper line says in place of the number of differences when a side has no text to show: whether the versions differ as a whole, or

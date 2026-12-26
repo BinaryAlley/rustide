@@ -27,9 +27,7 @@ use rustide_editor::{
 use rustide_language::{DocumentDiagnostics, FormattingTrigger, LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
-use rustide_text::{
-    Bias, ByteOffset, ComparedSide, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion,
-};
+use rustide_text::{Bias, ByteOffset, ComparedSide, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup,
     OpenSolutionSaves, ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField,
@@ -181,8 +179,8 @@ pub struct EditorView {
     pub(crate) destination: Option<PathDestination>,
     /// Whether the file was not read because it is closed to the agent that opened it.
     is_refused: bool,
-    /// Whether the file was read and is no text.
-    is_no_text: bool,
+    /// Why the file that was read is no text, without its path, when it is none.
+    not_text: Option<String>,
     /// What is still to happen because the document came back with its solution.
     pub(crate) coming_back: ComingBack,
     /// The open zoom list and the subscription to its events.
@@ -496,7 +494,7 @@ impl EditorView {
                 disk_content: Arc::default(),
                 destination: None,
                 is_refused: false,
-                is_no_text: false,
+                not_text: None,
                 coming_back: ComingBack::default(),
                 zoom_menu: None,
                 context_menu: None,
@@ -672,7 +670,7 @@ impl EditorView {
                     for save in saves {
                         UnfinishedSaves::report(update_context, save);
                     }
-                    this.is_no_text = matches!(file, Err(TextFileError::NotText { .. }));
+                    this.not_text = file.as_ref().err().filter(|error| matches!(error, TextFileError::NotText { .. })).map(TextFileError::reason);
                     let (text, fingerprint) = file.map_err(|error| error.to_string())?;
                     *this.disk_content.lock() = Some(fingerprint);
                     Ok(text)
@@ -683,6 +681,11 @@ impl EditorView {
                 tracing::debug!(%error, "an editor closed before its file loaded");
             }
         }));
+    }
+
+    /// Returns why the file is no text, without its path, when it was read and is none.
+    pub(crate) fn reason_of_no_text(&self) -> Option<&str> {
+        self.not_text.as_deref()
     }
 
     /// Shows the file read, or why it could not be.
@@ -2276,7 +2279,7 @@ impl rustide_user_interface::DocumentView for EditorView {
     }
 
     fn is_not_showable(&self) -> bool {
-        self.is_no_text
+        self.not_text.is_some()
     }
 
     fn caret_position(&self) -> Option<TextPosition> {

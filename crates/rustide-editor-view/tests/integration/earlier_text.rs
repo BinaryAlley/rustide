@@ -295,3 +295,21 @@ fn message_when_there_is_no_earlier_version_should_say_nothing() {
     let told = state(&fixture);
     assert_eq!((&told["message"], &told["left"]["encoding"], &told["differenceCount"]), (&Value::Null, &Value::Null, &json!(0)), "{told}");
 }
+
+/// Covers COMPARE-062: a file that is no text is told in the words that a version from Git gets, without its path.
+#[test]
+fn open_when_the_file_is_no_text_should_word_it_like_a_version_from_git() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let file = fixture.file("Sample.cs", NO_TEXT).expect("the file can be written");
+
+    // Act
+    open(&fixture, &file, EarlierText::Missing).expect("the comparison opens");
+
+    // Assert
+    let told = state(&fixture);
+    let reason = told["right"]["withoutText"]["reason"].as_str().unwrap_or_default();
+    let words = VersionWithoutText::reason_of_no_text("");
+    assert!(words.split_once(':').is_some_and(|(start, _)| reason.starts_with(start)), "{reason}");
+    assert!(reason.ends_with('.') && !reason.contains("Sample.cs"), "{reason}");
+}
