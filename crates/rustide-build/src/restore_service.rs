@@ -6,10 +6,11 @@ use async_channel::Sender;
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use parking_lot::Mutex;
 use rustide_commands::{Command, CommandError, CommandId};
-use rustide_host_protocol::RestoreChoice;
+use rustide_host_protocol::{BuildSolutionRequest, RestoreChoice};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentWell, Evaluations, ExitWork, GroupPlace, RESTORE_PACKAGES, RegistrationError, SettingsRegistry, SolutionService, StateRegistry,
-    StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background, register_exit_work, register_status_bar_group,
+    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, ExitWork, GroupPlace, OPEN_SOLUTIONS, RESTORE_PACKAGES, RegistrationError,
+    SettingsRegistry, SolutionService, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background, register_exit_work,
+    register_status_bar_group,
 };
 use rustide_workspace::{EvaluationClearance, EvaluationRefusal, EvaluationWork, OutputText, SolutionSession};
 use serde_json::{Value, json};
@@ -151,6 +152,8 @@ impl RestoreService {
         let restored = service.clone();
         let restore = Rc::new(move |_: &_, handler_app: &mut App| restored.update(handler_app, Self::restore));
         CommandDispatcher::register(app, Command::new(RESTORE_PACKAGES, "Restore NuGet Packages").with_agent_access(RUNS_PROGRAMS), Some(restore))?;
+        let further = Rc::new(|_: &_, asked_app: &App| Ok(Evaluations::further_needs(asked_app, EvaluationWork::Build)));
+        CommandDispatcher::set_further_agent_needs(app, RESTORE_PACKAGES, further);
         let asked = service.clone();
         CommandDispatcher::set_enablement(app, RESTORE_PACKAGES, Rc::new(move |enabled_app| asked.read(enabled_app).check_may_restore(enabled_app).is_ok()));
         let checked = service.clone();
@@ -254,19 +257,17 @@ impl RestoreService {
         self.current = Some(ActiveRestore::new(Arc::clone(&record), cause));
         drop_in_background(self.output.clear(), context);
         StatusMessage::set(context, RESTORING);
+        let origin = CommandDispatcher::origin(context);
         // What is there now is compared with what is there afterwards, so the process starts only once that was looked at.
         let looking = look_at_packages(session, context);
         let starting = context.spawn(async move |service, task_context| {
             let before = looking.await;
             let started = service.update(task_context, |this, update_context| {
-                let Some(restore) = this.current.as_mut().filter(|restore| restore.record.number() == record.number()) else { return };
-                if record.state() != BuildState::Running {
-                    return;
-                }
-                let run = BuildRun::start(record, Arc::clone(&this.reporter), request, clearance, Arc::clone(&this.options.connect));
-                restore.run = Some(EndOnDrop::new(run));
-                restore.before = Some(before);
-                update_context.notify();
+                let cleared = match cause {
+                    RestoreCause::Opening => this.check_opener(update_context).map(|()| clearance),
+                    RestoreCause::Command => Evaluations::clear_waiting(update_context, origin, clearance, EvaluationWork::Build),
+                };
+                this.start_process(record, request, cleared, before, update_context);
             });
             if started.is_err() {
                 tracing::debug!("packages were to be restored after the build feature was gone");
@@ -274,6 +275,38 @@ impl RestoreService {
         });
         starting.detach();
         context.notify();
+    }
+
+    /// Starts the process of the restore of `record`, unless that was cancelled meanwhile. `before` is what was there until now. When `cleared` is a refusal,
+    /// the restore ends as failed with its words, and there is no process (RESTORE-049, RESTORE-050).
+    fn start_process(
+        &mut self,
+        record: Arc<BuildRecord>,
+        request: BuildSolutionRequest,
+        cleared: Result<EvaluationClearance, String>,
+        before: RestoredPackages,
+        context: &mut Context<'_, Self>,
+    ) {
+        let Some(restore) = self.current.as_mut().filter(|restore| restore.record.number() == record.number()) else { return };
+        if record.state() != BuildState::Running {
+            return;
+        }
+        let reporter = Arc::clone(&self.reporter);
+        match cleared {
+            Ok(clearance) => {
+                let run = BuildRun::start(record, reporter, request, clearance, Arc::clone(&self.options.connect));
+                restore.run = Some(EndOnDrop::new(run));
+                restore.before = Some(before);
+            }
+            Err(refusal) => context.background_spawn(async move { reporter.lock().refuse(&record, refusal) }).detach(),
+        }
+        context.notify();
+    }
+
+    /// Checks whether a restore that nobody asked for may begin: after an agent has opened the solution it is the agent's, which needs Open Solutions still
+    /// (RESTORE-050).
+    fn check_opener(&self, app: &App) -> Result<(), String> {
+        if self.solution.read(app).is_opened_by_agent() { AgentPermissions::check_waiting(app, &[&OPEN_SOLUTIONS]) } else { Ok(()) }
     }
 
     /// Cancels the running restore (RESTORE-010).
@@ -395,7 +428,10 @@ impl RestoreService {
             self.look = Look::Due;
         } else {
             match Evaluations::clear_for_rustide(context, EvaluationWork::Build) {
-                Ok(clearance) => self.start(RestoreCause::Opening, clearance, context),
+                Ok(clearance) => match self.check_opener(context) {
+                    Ok(()) => self.start(RestoreCause::Opening, clearance, context),
+                    Err(refusal) => StatusMessage::set(context, refusal),
+                },
                 Err(refusal) => {
                     self.look = Look::PutOff;
                     StatusMessage::set(context, refusal);

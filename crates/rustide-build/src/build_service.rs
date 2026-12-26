@@ -5,7 +5,7 @@ use std::{collections::VecDeque, num::NonZeroU32, path::Path, rc::Rc, sync::Arc,
 use async_channel::Sender;
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use parking_lot::Mutex;
-use rustide_commands::{Command, CommandError};
+use rustide_commands::{Command, CommandError, CommandOrigin};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId, RestoreChoice};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, Evaluations, ExitWork, GroupPlace, OutputService,
@@ -111,6 +111,17 @@ pub(crate) struct BuildService {
     _subscriptions: Vec<Subscription>,
 }
 
+/// What the process of a build will be asked, and for whom.
+#[derive(Debug)]
+struct WaitingBuild {
+    /// The request.
+    request: BuildSolutionRequest,
+    /// What allowed the build when it was asked for.
+    clearance: EvaluationClearance,
+    /// Who asked for it. An agent is asked again for what it needs right before the build starts (RESTORE-049).
+    origin: CommandOrigin,
+}
+
 /// A build and what runs for it.
 #[derive(Debug)]
 struct ActiveBuild {
@@ -119,7 +130,7 @@ struct ActiveBuild {
     /// How it treats the windows.
     windows: BuildWindows,
     /// What its process will be asked, while the build waits for a restore of the packages.
-    waiting: Option<(BuildSolutionRequest, EvaluationClearance)>,
+    waiting: Option<WaitingBuild>,
     /// Whether a restore ran when its files were saved, so that it had to wait.
     has_waited: bool,
     /// Whether its process was asked to restore the packages too.
@@ -225,6 +236,11 @@ impl BuildService {
         let built = service.clone();
         CommandDispatcher::register_starting(app, command, Rc::new(move |_, handler_app| built.update(handler_app, Self::build_solution)))?;
         CommandDispatcher::set_enablement(app, BUILD_SOLUTION, Self::build_enablement(service));
+        CommandDispatcher::set_further_agent_needs(
+            app,
+            BUILD_SOLUTION,
+            Rc::new(|_, asked_app| Ok(Evaluations::further_needs(asked_app, EvaluationWork::Build))),
+        );
         let checked = service.clone();
         CommandDispatcher::set_run_check(app, BUILD_SOLUTION, Rc::new(move |checked_app| checked.read(checked_app).check_may_build(checked_app)));
         let cancelled = service.clone();
@@ -360,6 +376,7 @@ impl BuildService {
         self.last_number = self.last_number.saturating_add(1);
         // What the settings say now holds for this build, also when they change while it saves the files or waits (RESTORE-031).
         let request = build_request(&solution_path, choice_of_build(context), context);
+        let waiting = WaitingBuild { request, clearance, origin: CommandDispatcher::origin(context) };
         let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()).waiting());
         self.retire_current(context);
         let clock = Self::show_running_time(Arc::clone(&record), context);
@@ -371,7 +388,7 @@ impl BuildService {
         // This goes on when the build is cancelled, so that no file is left half saved.
         let starting = context.spawn(async move |service, task_context| {
             let saved = saving.await;
-            if service.update(task_context, |this, update_context| this.begin(&record, (request, clearance), saved, update_context)).is_err() {
+            if service.update(task_context, |this, update_context| this.begin(&record, waiting, saved, update_context)).is_err() {
                 tracing::debug!("the files for a build were saved after the build feature was gone");
             }
         });
@@ -382,13 +399,7 @@ impl BuildService {
 
     /// Goes on with the build of `record` after the changed files were saved, as `saved` says, unless it was cancelled meanwhile. When one could not be saved,
     /// the build does not start, and what is shown of the last one stays (BUILD-021).
-    fn begin(
-        &mut self,
-        record: &Arc<BuildRecord>,
-        (request, clearance): (BuildSolutionRequest, EvaluationClearance),
-        saved: Result<(), String>,
-        context: &mut Context<'_, Self>,
-    ) {
+    fn begin(&mut self, record: &Arc<BuildRecord>, waiting: WaitingBuild, saved: Result<(), String>, context: &mut Context<'_, Self>) {
         if record.state() != BuildState::Waiting {
             return;
         }
@@ -401,8 +412,8 @@ impl BuildService {
         }
         record.begin();
         // What was saved for the build is part of what a person builds. What an agent writes while it waits is not.
-        clearance.accept_changes();
-        build.waiting = Some((request, clearance));
+        waiting.clearance.accept_changes();
+        build.waiting = Some(waiting);
         build.has_waited = self.restore.read(context).is_running();
         // Saving may have left a message of its own.
         self.show_status(true, context);
@@ -411,24 +422,30 @@ impl BuildService {
     }
 
     /// Asks the process of a build whose files are saved to build, once no restore of the packages runs any more. After one that succeeded there is nothing
-    /// left to restore (RESTORE-020).
+    /// left to restore (RESTORE-020). A build of an agent that waited for one and lacks something by now ends as failed, without a process (RESTORE-049).
     fn go_on_after_restore(&mut self, context: &mut Context<'_, Self>) {
         let restore = self.restore.read(context);
         let (is_restoring, has_succeeded) = (restore.is_running(), restore.has_succeeded());
         let Some(build) = self.current.as_mut().filter(|_| !is_restoring) else { return };
-        let Some((mut request, clearance)) = build.waiting.take().filter(|_| build.record.state() == BuildState::Running) else { return };
+        let Some(WaitingBuild { mut request, clearance, origin }) = build.waiting.take().filter(|_| build.record.state() == BuildState::Running) else {
+            return;
+        };
         if build.has_waited && has_succeeded {
             request.restore = RestoreChoice::LeaveOut;
         }
-        build.has_restored = request.restore == RestoreChoice::Run;
+        let cleared = if build.has_waited { Evaluations::clear_waiting(context, origin, clearance, EvaluationWork::Build) } else { Ok(clearance) };
+        build.has_restored = cleared.is_ok() && request.restore == RestoreChoice::Run;
         if build.has_restored {
             self.restore.update(context, |service, service_context| service.forget_errors(service_context));
         }
         drop_in_background(self.output.clear(), context);
         OutputService::choose(context, SOURCE_NAME);
         build.windows.show_output_window(&self.docking, context);
-        let run = BuildRun::start(Arc::clone(&build.record), Arc::clone(&self.reporter), request, clearance, Arc::clone(&self.options.connect));
-        build.run = Some(EndOnDrop::new(run));
+        let (record, reporter) = (Arc::clone(&build.record), Arc::clone(&self.reporter));
+        match cleared {
+            Ok(allowed) => build.run = Some(EndOnDrop::new(BuildRun::start(record, reporter, request, allowed, Arc::clone(&self.options.connect)))),
+            Err(refusal) => context.background_spawn(async move { reporter.lock().refuse(&record, refusal) }).detach(),
+        }
         self.show_status(true, context);
         context.notify();
     }

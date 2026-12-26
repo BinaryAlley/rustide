@@ -219,6 +219,12 @@ impl BuildReporter {
         record.finish(&ended);
     }
 
+    /// Reports that the build of `record` was refused with the words `refusal` when its turn came, so that no process was started for it.
+    pub(crate) fn refuse(&mut self, record: &Arc<BuildRecord>, refusal: String) {
+        self.begin(record);
+        self.finish(record, BuildEnding::Broken(refusal));
+    }
+
     /// Makes the entries so far readable while the build runs.
     pub(crate) fn publish(&self) {
         if self.record.as_ref().is_some_and(|record| !record.is_abandoned()) {
