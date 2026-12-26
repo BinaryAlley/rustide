@@ -118,7 +118,12 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   the focus (observed).
 - **NEWPROJ-018** (stage 2) — **Kinds used last.** The list at the left holds the kinds that projects were created with, one row for each. Choosing one
   there is the same as in the main list. (Its content was not looked at, since it is the operator's. Order, number and menu:
-  open question 1.) While the box is typed in, earlier searches that begin the same are offered in a list below it (observed).
+  open question 1; until that is answered NEWPROJ-112 holds.) While the box is typed in, earlier searches that begin the same are offered in a list below it (observed).
+- **NEWPROJ-112** (stage 2) — **Kinds used last in detail** (decision, 2026-12-26). A kind counts as used once a person has created a project of it, in a new solution or in the
+  open one, with the dialog or without. The list has at most ten, the one used last on top, each once with its name and its language. A kind that the .NET SDK does not offer
+  now is left out, and is there again when it is offered again. Choosing one selects it in the main list; when the search or the filters hide it there, they are set back
+  first, as "Clear all" does. A double click goes on to the second page as well. While there is nothing to list, a sentence says what will stand there. A row
+  can neither be pinned nor removed.
 - **NEWPROJ-019** (stage 1) — **What the page remembers**: the three filters, for the next time the dialog is opened, in the same session and later;
   not the search text (observed; it was not tried whether canceling keeps a changed filter: it does, decision).
 - **NEWPROJ-103** (stage 1) — **While the SDK is asked** (decision, 2026-12-26). Asking for the kinds takes seconds the first time. Until the answer is there, a sentence
@@ -128,7 +133,7 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-104** (stage 1) — **The first place** (decision, 2026-12-26). Until a location is remembered (NEWPROJ-030) it is the folder for sources in the user's folder, `source/repos`,
   which need not exist; without a user's folder the box is empty.
 - **NEWPROJ-105** (stage 1) — **Keys of the first page** (decision, 2026-12-26). The search box has the focus when the dialog opens, so that one can type at once; Up, Down, Page Up and
-  Page Down move the selection of the list from there. Tab goes from the search box to "Clear all", the filters, the list and "Next". Space or Down opens the list of a
+  Page Down move the selection of the list from there. Tab goes from the search box to "Clear all", the filters, the list, the kinds used last while there are any, and "Next". Space or Down opens the list of a
   filter. Enter goes on from everywhere but "Clear all", which it presses.
 
 ### Second page: name and place
@@ -177,6 +182,11 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-030** (stage 1) — **What the page remembers** once a project was created: the location and the box for the same directory, for the next new
   solution (observed). A location that was typed for a project added to a solution does not count (observed). The drop-down
   list of the location holds the locations used before (inferred; not opened, since it is the operator's).
+- **NEWPROJ-113** (stage 1) — **Where it is kept** (decision, 2026-12-26). The last ten locations, the box for the same directory and the kinds used last (NEWPROJ-112) are kept in a file of their
+  own, `new-project.json`, in the folder of the settings, so that they are there after Rustide was started again. That folder is closed to AI agents, and what is in the file is no setting:
+  it is on no page of the options and in no state but the dialog's, where only a person reads it (NEWPROJ-102). Several instances of Rustide can use the file at once, and none loses what another
+  wrote. A file that makes no sense is kept under another name and a new one is begun; one of a newer Rustide stays as it is. Rustide waits up to two seconds for
+  the file when it exits.
 - **NEWPROJ-106** (stage 1) — **When the disk is asked** (decision, 2026-12-26). What only the disk knows (NEWPROJ-021, NEWPROJ-029, and whether the drive or the share of the
   location is there) is looked at in the background after every change, with the checks that creating makes itself (NEWPROJ-094). One look goes on at a time, and an answer to what is no
   longer in the boxes is dropped. Until the answer to what is in them is there, "Next" is disabled. A missing drive or share is said at the location, everything else below the line with the folder: also a
@@ -338,11 +348,11 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-102** (stage 1) — **The dialog for agents** (decision, 2026-12-26; AGENTS.md rules 22, 61 and 63). Everything in the dialog is done by commands that begin with
   `new-project.`, and all of them are for people only: what an agent types into it would tell it what is on the disk outside its folders, and the list can hold kinds that the user installed. An
   agent has `new-project.list-kinds`, `file.new-project` and `file.add-new-project`, which do everything the dialog can. The first page has
-  `search` (`text`), `set-filter` (`filter`: `language`, `platform` or `projectType`; `value`, left out for all), `clear-filters`, `select-kind` (`kind`, `language`) and `next`,
+  `search` (`text`), `set-filter` (`filter`: `language`, `platform` or `projectType`; `value`, left out for all), `clear-filters`, `select-kind` (`kind`, `language`), `select-used-kind` (the same, for the kinds used last) and `next`,
   which goes on to the second page. That one has `set-project-name`, `set-location` and `set-solution-name` (each with `text`), `choose-location` (the dialog of the system for a folder), `set-solution` (`solution`: `new` or
   `open`), `set-same-directory` (`value`: `true` or `false`), `back`, `choose-options` ("Next", on to the third page) and `create` ("Create", for a kind without any option). The third page has `set-framework` (`framework`), `set-option` (`name`, `value`), `back` and `create`. `close-message` closes the message about a failure (NEWPROJ-111). A command of a page that is not shown fails. `close-dialog` works on every page. The state `new-project.dialog` is `null` while the dialog is closed. It is a long state (LONGSTATE-001) whose list is `kinds`, those that
   the list shows, with `kindCount` and `firstKind`; the others are `page` (`kind`, `place` or `options`), `heading`, `purpose` (`new` or `add`), `solutionFolder`, `isListing`, `listMessage` (what stands in the place of the
-  list), `search`, `filters`, `filterValues`, `selectedKind`, `canGoOn`, `isCreating` and `failure` (the message about a failure, or `null`). `place` is there on the second page and `null` on the others. It has
+  list), `search`, `filters`, `filterValues`, `usedKinds` (the kinds used last, each `kind` and `language`), `selectedKind`, `canGoOn`, `isCreating` and `failure` (the message about a failure, or `null`). `place` is there on the second page and `null` on the others. It has
   `projectName`, `location`, `locations` (those used before, the last one first), `solution` (`new` or `open`), `canChooseSolution`, `solutionName`, `canChangeSolutionName`, `isSameDirectory` (these three are `null` where they are not shown), `folder` (what the line
   says, or `null` while something is wrong), `isLooking` (whether the disk is being asked), and the sentences `projectNameProblem`, `locationProblem`, `solutionNameProblem` and `folderProblem`, each `null` while nothing is wrong. `options` is there on the third page and `null` on the others. It has `framework`, `frameworks` (each `value` and `name`) and `options`, a list with
   `name`, `displayName`, `description`, `type` (`choice`, `yesNo`, `text` or `number`), `choices` (each `value` and `displayName`), `value`, `canChange` (whether it has an effect) and `problem`. An agent reads `page`,
@@ -617,6 +627,6 @@ to the open solution), 2026-12-25-23-19-31.png and 2026-12-25-23-19-41.png (thir
 ## Open questions
 
 1. The kinds used last, at the left of the first page: how many, in which order, can one be pinned or removed, and what stands
-   there before any was used? Not looked at, since the list is the operator's. Default until it is seen: at most ten, the last used on top.
+   there before any was used? Not looked at, since the list is the operator's. Until it is seen, NEWPROJ-112 holds.
 2. Answered (2026-12-25): a new solution has the format that the SDK in use creates. The product writes the older one (`.sln`). The SDKs
    10.0.100 and 11.0.101 both create `.slnx` (tried with 11.0.101, read in the package of 10.0.100).
