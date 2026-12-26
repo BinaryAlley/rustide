@@ -11,7 +11,7 @@ public sealed class BuildSessionTests
     {
         // Arrange
         const string Lines = """
-            {"type":"buildSolutionRequest","body":{"requestId":1,"solutionPath":"C:/Shop.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1}}
+            {"type":"buildSolutionRequest","body":{"requestId":1,"solutionPath":"C:/Shop.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"run"}}
             {"type":"buildOutputTakenNotification","body":{"requestId":1,"batchCount":1}}
             """;
         HostOutput output = new();
