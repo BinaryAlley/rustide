@@ -512,7 +512,8 @@ glyphs, checked against the exact code colors where they occur in the descriptio
   product observed; none appeared during these observations).
 - The look of the options pages. The settings that change triggers, Enter behavior, snippet inclusion and the expander's
   default are in [../options/settings-index.md](../options/settings-index.md).
-- Completion in languages other than C#, in the immediate window, and in other themes.
+- Completion in languages other than C#, and in other themes. The list in the Immediate window is that of
+  [immediate.md](../debugger/immediate.md), IMMEDIATE-030 to IMMEDIATE-037.
 - The look of the description box's links and rich documentation (lists, code blocks, exceptions sections).
 
 ## Open questions

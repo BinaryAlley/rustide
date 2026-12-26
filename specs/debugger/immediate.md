@@ -53,7 +53,7 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   that are known at the place where the program is paused, also after a period. It opens without a chosen row: Enter
   closes it and leaves the text as typed, and a second Enter runs the line; Esc closes the list and leaves the text. Tab
   takes the marked row (inferred). In Rustide one Enter runs the line while no row was chosen with the arrow keys
-  (decision: two are a nuisance).
+  (decision: two are a nuisance). IMMEDIATE-030 to IMMEDIATE-037 have the details.
 - **IMMEDIATE-008** (stage 1) — **Text above the last line** can be selected and copied, but not changed. Typing on an
   earlier input copies that input to the last line and goes on there (observed). In Rustide a click on an answer and
   typing goes on in the last line, without copying the answer (decision; the product copies that line too).
@@ -84,7 +84,8 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   state has the text of the sheet, in parts when it is long. At most 10,000 lines are kept, and at most 32 MiB of text
   unless a single line has more. What somebody has scrolled to stays in view when an answer comes; the last line stays
   in view when it was. IMMEDIATE-020 to
-  IMMEDIATE-029 say which commands and fields there are, and what of it is for agents.
+  IMMEDIATE-029 say which commands and fields there are, and what of it is for agents; IMMEDIATE-036 has those of
+  completion.
 
 ### Commands, state and agents
 
@@ -120,8 +121,8 @@ They need no new permission: the descriptions of those named here cover them (MC
   - `isEvaluating`, whether an answer is awaited or a line of the same text is still to be run;
   - the `contextMenu` with `isContextMenuOpen`.
 
-  There are no other fields. Inputs are numbered from 1 on, and no number is used twice before Rustide ends, also after
-  Clear All.
+  There are no other fields, but for the one of IMMEDIATE-036, which no agent gets. Inputs are numbered from 1 on, and
+  no number is used twice before Rustide ends, also after Clear All.
 - **IMMEDIATE-022** (stage 1) — **What the command answers.** `debug.evaluate-immediate` returns at once, with the
   number of its first input as that of the operation; the following lines have the numbers after it. The answer is in
   the state, under that number: Rustide holds no command back until the program has answered (DEBUGRUN-079). Neither the
@@ -165,6 +166,8 @@ They need no new permission: the descriptions of those named here cover them (MC
   - **Completion runs nothing.** The names come from the language service, and the debugger is asked nothing for them,
     also behind a period: a property runs only when the line is run.
   - The commands `completion.*` do nothing in the list of the sheet for an agent. They fail as if no list were open.
+  - An agent cannot have the list opened either (IMMEDIATE-036), and there is no permission for it: the names are those
+    of the code, which an agent reads in the files that it may use.
 - **IMMEDIATE-028** (stage 1) — **Clear All by an agent** takes away what a person typed, and nothing brings it back. So
   it is dangerous (AGENTS.md rule 63) and needs Discard Unsaved Work, as Clear All of the Output window (OUTPUT-063). It
   needs no permission to read, and tells nothing: the command counts as enabled and completes also when the sheet is
@@ -174,6 +177,90 @@ They need no new permission: the descriptions of those named here cover them (MC
   `edit.select-all` Read Program Output, and `edit.paste`, `edit.cut`, `edit.delete`, `edit.undo` and `edit.redo` are
   not possible, whatever its permissions. A text of several lines is no way around either: each line is an input of the
   agent.
+
+### Completion
+
+All of these are of stage 1, and decisions of 2026-12-26 where nothing else is said. "The input" is the text that is
+being completed, "the place" is where the program is paused.
+
+- **IMMEDIATE-030** — **The message.** The window asks the language host with the `completionRequest` of the editor,
+  which has the field `input` then: an object with `text`, the input, and `caret`, the place of the caret in it in
+  UTF-16 code units. Without the field the request is that of the editor. This came with version 23 of the protocol.
+  - `path` and `version` name the open document of the place, and `position` is the place in the text of that version:
+    where the statement begins that runs next, or, for a call further up in the call stack, where the statement begins
+    that the call returns to. `trigger` says what was typed in the input, or that the list was asked for.
+  - The answer is the `completionResponse` of the editor, with `start` and `end` in the input instead of the document.
+    `cancelRequestNotification` cancels the request, and `completionDescriptionRequest` describes an entry of the list.
+- **IMMEDIATE-031** — **Which names are offered:** those that an expression at the place can use. These are the locals
+  declared before it, the parameters, those of a lambda or a local function that the place is in with what surrounds it,
+  the members of the class, private ones too, without `this.` in front or behind it, and the types, namespaces and
+  keywords that the editor offers there.
+  - A name that the statement at the place declares, or one below it, is not offered: it has no value yet. A loop that
+    the program is paused in the head of has its variable.
+  - When the program is paused at the brace that begins a body, the parameters are offered; at the brace that ends it,
+    the locals of that body too.
+  - An input of several lines is completed as statements that follow each other: what a line before the caret declares
+    is offered. The window sends one line. Names that earlier inputs declared are not known (IMMEDIATE-005).
+  - Types of namespaces that are not imported are offered as in the editor (observed), when the setting of
+    COMPLETION-162 is on. They are put in with their namespace, since the input has no `using` directives.
+  - There are no snippets, and each entry has its `insertionText`: nothing in the list needs the host to make edits.
+- **IMMEDIATE-032** — **The input changes nothing in the host.** Neither the document nor what is answered about it
+  later is another one, whatever the input holds, also an unfinished string, a comment that does not end or braces that
+  close more than was opened. The list of an input does not take the place of the last list of the document, whose
+  entries can still be described and committed. The host keeps the last list of an input beside it; no entry of one has
+  the number of an entry of the other. A `completionCommitRequest` for an entry of an input is answered with
+  `cancelled`.
+- **IMMEDIATE-033** — **What cannot be completed.** The host answers every request, and goes on after each:
+
+  | The request | The answer |
+  |---|---|
+  | The document is not open, or is open at another version | `cancelled` |
+  | `position` is behind the end of the document | `failed` |
+  | `caret` is behind the end of the input, or between the two halves of a character | `failed` |
+  | The input has more than 65,536 characters, counted as in IMMEDIATE-022 | `failed` |
+  | The place is in no body of a method, an accessor, a lambda or an initializer, such as an empty line between members | `completed`, without entries |
+  | The caret is in a string or a comment of the input, or behind a number | `completed`, without entries |
+
+  The message of `failed` repeats nothing of the input. An `input` that lacks a field, has an unknown one or has a value
+  of another kind makes the message invalid, like any other message.
+- **IMMEDIATE-034** — **When the window asks.** The list opens as in the editor while a person types in the last line
+  (COMPLETION-001 to COMPLETION-009), after deleting when COMPLETION-012 says so, and with the commands of
+  IMMEDIATE-036.
+  - The host gets what the debugger would get: the line without the question mark and the white space in front of it
+    (IMMEDIATE-003).
+  - The place is that of the current call, which is the one chosen in the Call Stack or else the newest (VARIABLES-060).
+    It goes with the text when the document has been edited since the pause; the version is that of the text as it is
+    now.
+  - No list opens and the host is asked nothing while the program is not paused, when the current call has no source,
+    and when its document is not open in an editor. Nothing is said when typing asked for the list; the commands say why
+    there is none.
+  - The request is cancelled, and an open list closes, when the program runs on or ends, another call is chosen, the
+    line is run, emptied or replaced, or the window loses the keyboard. An answer for a line that has changed is moved
+    forward to what the line is now, or dropped, as in the editor (AGENTS.md rule 25).
+  - A failure that typing met with is not told, as with COMPLETION-186.
+- **IMMEDIATE-035** — **Working with the list.** It looks, filters, sorts, scrolls and describes like that of the
+  editor, and follows the same settings, with these differences:
+  - **No row is chosen** when it opens and after each typed or deleted character: the best match, or the first row, has
+    the outline of COMPLETION-083 (observed), whatever the mode of COMPLETION-080 is. Punctuation then takes nothing.
+  - **Down** and **Up** belong to the list while it is open, and the first of them chooses the outlined row
+    (COMPLETION-060). Page Down and Page Up belong to it too. Without a list Up and Down are the history
+    (IMMEDIATE-006).
+  - **Tab** takes the outlined or the chosen row. Without a list Tab does what it did.
+  - **Enter** takes the row that was chosen with the arrow keys or the mouse, and does not run the line; the next Enter
+    does. Without a chosen row it closes the list and runs the line.
+  - **Esc** closes the list and leaves the text, also while an answer is awaited; only the next Esc does what
+    IMMEDIATE-006 and IMMEDIATE-012 say.
+  - **Taking a row** replaces the word at the caret in the last line, with the caret behind it. It runs nothing, does
+    not enter the history, and asks the debugger nothing.
+- **IMMEDIATE-036** — **Commands and state of the list.** `immediate.complete-word` (Ctrl+Space) and
+  `immediate.list-members` (Ctrl+J) do in the last line what COMPLETION-010 and COMPLETION-011 say. Like the other
+  commands of the last line they are for the user only. While a person has a list open in the sheet, the commands
+  `completion.*` without a `path` act on that one.
+  - The state `debug.immediate` has the field `completionList` with the fields of the editor's list, or null while none
+    is open. Whoever reads it for an agent does not get the field at all, whatever the permissions are, also without a
+    list: not even that there is one is told (IMMEDIATE-027).
+- **IMMEDIATE-037** — **Beside an agent.** An input that an agent runs changes neither the last line nor the list that
+  the person has open in it. Since the program is still paused at the same place, the list stays.
 
 ## Measurements
 
@@ -201,9 +288,4 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-48-41.png, 2
 
 - Commands of the IDE typed here with `>`, and the Command Window.
 - Printing `Debug.WriteLine` here in place of the Output window (OPTDEBUG).
-
-## Open questions
-
-1. How does the language service answer for a text that is in no file? IMMEDIATE-007 and what IMMEDIATE-027 says of
-   completion wait for it: the language host completes only at a place in an open document. It needs a message with the
-   document, its version and the place where the program is paused, the text of the line and the caret in it.
+- Completion of names that earlier inputs declared, and of the names of variables that only the debugger knows.
