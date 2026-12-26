@@ -565,6 +565,8 @@ struct OperationPreparation {
     writing: Option<AgentWriting>,
     /// The saving of the documents.
     saving: Task<Result<SavedDocuments, SaveProblem>>,
+    /// Whether there are documents to save, for which the operation waits.
+    has_to_wait: bool,
 }
 
 impl OperationTurn {
@@ -575,9 +577,10 @@ impl OperationTurn {
             .work_tree_change(&self.top_folder)
             .and_then(|change| CommandDispatcher::run_for(app, self.origin, |writing_app| Evaluations::note_writing(writing_app, change)));
         let (origin, documents) = (self.origin, mem::take(&mut self.documents));
+        let has_to_wait = !documents.is_empty();
         let purpose = SavePurpose::before(move |check_app| check_may_let_go_on(origin, check_app));
         let saving = CommandDispatcher::run_for(app, origin, |save_app| save_documents(documents, purpose, save_app));
-        OperationPreparation { writing, saving }
+        OperationPreparation { writing, saving, has_to_wait }
     }
 }
 
@@ -3115,28 +3118,31 @@ impl GitService {
         let mut turn = OperationTurn { number, operation, top_folder, documents, origin, runner: self.operation_runner.clone(), allows_conflict_markers };
         let preparation = claim.is_none().then(|| turn.prepare(context));
         self.operation_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let preparation = match (preparation, claim) {
+            let preparation = match (preparation, &claim) {
                 (Some(preparation), _) => Some(preparation),
-                (None, Some(claim)) => Self::prepare_for_agent(&service, &mut turn, &claim, task_context).await,
+                (None, Some(claim)) => {
+                    Self::check_for_agent(&service, &mut turn, claim, |_, checked, prepare_context| checked.prepare(prepare_context), task_context).await
+                }
                 (None, None) => None,
             };
             if let Some(preparation) = preparation {
-                Self::take_turn(&service, turn, preparation, task_context).await;
+                Self::take_turn(&service, turn, (preparation, claim), task_context).await;
             }
         }));
         context.notify();
     }
 
-    /// Checks the operation of `turn` once more for the agent of `claim` (GITBASE-101, GITBASE-102) and prepares it at the same moment. When something speaks
-    /// against it, the operation ends as failed, those behind it go on, and this returns `None`.
-    async fn prepare_for_agent(
+    /// Checks the operation of `turn` once more for the agent of `claim` (GITBASE-101, GITBASE-102), and goes on with `go_on` at the same moment. When
+    /// something speaks against it, the operation ends as failed, those behind it go on, and this returns `None`.
+    async fn check_for_agent<T>(
         service: &WeakEntity<Self>,
         turn: &mut OperationTurn,
         claim: &AgentClaim,
+        go_on: impl FnOnce(&mut Self, &mut OperationTurn, &mut Context<'_, Self>) -> T,
         context: &mut AsyncApp,
-    ) -> Option<OperationPreparation> {
+    ) -> Option<T> {
         let looked_up = Self::look_up_turn(service, claim, &turn.top_folder, context).await;
-        let prepared = service.update(context, |this, update_context| {
+        let gone_on = service.update(context, |this, update_context| {
             let checked = looked_up.and_then(|runner| {
                 this.check_turn(claim, &turn.top_folder, runner.is_some(), update_context)?;
                 Ok(runner)
@@ -3144,7 +3150,7 @@ impl GitService {
             match checked {
                 Ok(runner) => {
                     turn.runner = runner.or_else(|| turn.runner.take());
-                    Some(turn.prepare(update_context))
+                    Some(go_on(this, turn, update_context))
                 }
                 Err(problem) => {
                     this.refuse_operation(turn.number, &problem, update_context);
@@ -3153,15 +3159,21 @@ impl GitService {
                 }
             }
         });
-        prepared.unwrap_or_else(|error| {
+        gone_on.unwrap_or_else(|error| {
             tracing::debug!(%error, "an agent's operation was checked after the Git service was gone");
             None
         })
     }
 
-    /// Runs the operation of `turn` once `preparation` is done, and takes over how it ended.
-    async fn take_turn(service: &WeakEntity<Self>, turn: OperationTurn, preparation: OperationPreparation, context: &mut AsyncApp) {
-        let OperationPreparation { writing, saving } = preparation;
+    /// Runs the operation of `turn` once `preparation` is done, and takes over how it ended. Saving can take as long as a person thinks about which version of
+    /// a file is kept, so everything is checked again after it for the agent of `claim`, if there is one (GITBASE-102).
+    async fn take_turn(
+        service: &WeakEntity<Self>,
+        mut turn: OperationTurn,
+        (preparation, claim): (OperationPreparation, Option<AgentClaim>),
+        context: &mut AsyncApp,
+    ) {
+        let OperationPreparation { writing, saving, has_to_wait } = preparation;
         let number = turn.number;
         if let Err(problem) = saving.await.map_err(SaveProblem::into_message) {
             if service.update(context, |this, update_context| this.refuse_operation(number, &problem, update_context)).is_err() {
@@ -3174,13 +3186,19 @@ impl GitService {
             Some(looking) => Some(looking.await),
             None => None,
         };
-        let running = service.update(context, |this, update_context| {
+        // Looking takes time as saving does, in which the agent can lose what it was allowed.
+        let has_waited = has_to_wait || before.is_some();
+        let run = |this: &mut Self, checked: &mut OperationTurn, run_context: &mut Context<'_, Self>| {
             if let Some(before) = before {
-                this.untold_operations.start(number, before);
+                this.untold_operations.start(checked.number, before);
             }
-            this.run_operation(turn, update_context)
-        });
-        let Ok(running) = running else { return };
+            this.run_operation(checked, run_context)
+        };
+        let running = match claim.filter(|_| has_waited) {
+            Some(claim) => Self::check_for_agent(service, &mut turn, &claim, run, context).await,
+            None => service.update(context, |this, update_context| run(this, &mut turn, update_context)).ok(),
+        };
+        let Some(running) = running else { return };
         let outcome = match running {
             Some(outcome) => outcome.recv().await.ok(),
             None => None,
@@ -3202,9 +3220,9 @@ impl GitService {
     }
 
     /// Has the operation of `turn` done, and returns where its outcome arrives.
-    fn run_operation(&mut self, turn: OperationTurn, context: &mut Context<'_, Self>) -> Option<Receiver<OperationOutcome>> {
-        let OperationTurn { operation, top_folder: folder, runner, allows_conflict_markers, .. } = turn;
-        let top_folder = folder.as_path();
+    fn run_operation(&mut self, turn: &mut OperationTurn, context: &mut Context<'_, Self>) -> Option<Receiver<OperationOutcome>> {
+        let (operation, runner, allows_conflict_markers) = (turn.operation.clone(), turn.runner.take(), turn.allows_conflict_markers);
+        let top_folder = turn.top_folder.as_path();
         let commit = pending_commit_of(&operation);
         self.running_push_target = push_target_of(&operation);
         self.pending_drop = None;
