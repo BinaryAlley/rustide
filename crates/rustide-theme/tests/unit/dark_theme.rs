@@ -846,6 +846,19 @@ fn dark_theme_when_called_should_size_the_output_window_as_specified() {
     assert_eq!((metrics.output_source_box_width, metrics.output_source_box_minimum_width), (LogicalPixels::new(230.0), LogicalPixels::new(80.0)));
 }
 
+/// Covers THEMEDARK-780: the sizes in the Immediate window, and that the remark behind an agent's input is dimmer than the text and can be read.
+#[test]
+fn dark_theme_when_called_should_size_and_color_the_immediate_window_as_specified() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let (metrics, colors) = (&theme.metrics, &theme.colors);
+    assert_eq!((metrics.immediate_line_height, metrics.immediate_text_inset), (LogicalPixels::new(15.0), LogicalPixels::new(3.0)));
+    let [text, remark] = [colors.output_text, colors.text_dim].map(|color| contrast(color, colors.output_fill));
+    assert!(text > remark && remark >= 4.5, "{text:.2} {remark:.2}");
+}
+
 /// Covers the measurements of specs/search/find-in-files.md and THEMEDARK-302 for the windows of Find in Files.
 #[test]
 fn dark_theme_when_called_should_size_and_color_the_windows_of_find_in_files_as_specified() {

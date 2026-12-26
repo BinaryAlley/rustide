@@ -109,6 +109,9 @@ fn register_evaluation_commands(app: &mut App, service: &Entity<ImmediateService
     CommandDispatcher::register(app, cancel_command, Some(cancel))
 }
 
+/// Changes the last line in a way that always works.
+type LineChange = fn(&mut ImmediateService, &mut Context<'_, ImmediateService>);
+
 /// Registers the commands of the last line, which are for the user only.
 fn register_line_commands(app: &mut App, service: &Entity<ImmediateService>) -> Result<(), CommandError> {
     let of_line = |id: CommandId, label: &'static str| Command::new(id, label).with_agent_access(LINE_IS_THE_USERS);
@@ -116,7 +119,7 @@ fn register_line_commands(app: &mut App, service: &Entity<ImmediateService>) -> 
     CommandDispatcher::register(app, of_line(SET_LAST_LINE, "Set Last Line of Immediate Window").with_parameters(LINE_TEXT), Some(set))?;
     let run = acting(service, |this, _, context| this.run_last_line(context));
     CommandDispatcher::register(app, of_line(RUN_LAST_LINE, "Run Last Line of Immediate Window"), Some(run))?;
-    let changes: [(CommandId, &'static str, fn(&mut ImmediateService, &mut Context<'_, ImmediateService>)); 3] = [
+    let changes: [(CommandId, &'static str, LineChange); 3] = [
         (PREVIOUS_INPUT, "Previous Input of Immediate Window", ImmediateService::show_previous_input),
         (NEXT_INPUT, "Next Input of Immediate Window", ImmediateService::show_next_input),
         (CLEAR_LAST_LINE, "Empty Last Line of Immediate Window", ImmediateService::clear_last_line),

@@ -784,6 +784,12 @@ controls named. THEMEDARK-483 to THEMEDARK-499 are kept for this feature and not
 - **THEMEDARK-701** (VARIABLES-006) — The value that changed keeps the color of THEMEDARK-311 in a selected row (decision).
 - **THEMEDARK-702** (VARIABLES-003) — Toolbar: search box 222 px, box of the search depth 40 px (observed).
 
+### Immediate window
+
+- **THEMEDARK-780** (IMMEDIATE-002, IMMEDIATE-026) — Lines 15 px high, the text 3 px from the left edge (observed). Fill,
+  text and selection as in the Output window, THEMEDARK-210; the remark behind an agent's input in the dimmer text color
+  of lists, one column behind the input (decision).
+
 ### Call Stack
 
 - **THEMEDARK-720** (DEBUGRUN-041) — The call of another current frame has black text on the fill #71928E of THEMEDARK-312
@@ -935,6 +941,7 @@ The wavy lines of DIAG-024. The lines under errors and warnings have colors of t
 | Containers window, THEMEDARK-500 to THEMEDARK-503 | as listed | pixel runs along rows and columns and the brightest pixel of the glyphs, operator's capture of 2026-12-22 |
 | Containers window, THEMEDARK-504 to THEMEDARK-507 | as listed | not measured; decisions |
 | Exception Settings, THEMEDARK-640 to THEMEDARK-642 | as listed | pixel columns, operator's captures of 2026-12-24 |
+| Immediate window, THEMEDARK-780 | as listed | pixel rows and columns of the observer's captures of 2026-12-25, but for what is marked as a decision |
 | Diagnostic Tools, THEMEDARK-730 to THEMEDARK-740 | as listed | pixel rows and columns of the observer's captures of 2026-12-25, but for what is marked as a decision |
 | Call Stack, THEMEDARK-720 and THEMEDARK-721 | as listed | pixel columns, the observer's captures of 2026-12-23 |
 | Windows slid into view, THEMEDARK-540 and THEMEDARK-541 | as listed | pixel runs, the observer's captures of 2026-12-23; the opacities calculated |

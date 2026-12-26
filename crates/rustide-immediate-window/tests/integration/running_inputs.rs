@@ -170,6 +170,7 @@ fn state_when_the_sheet_has_lines_should_give_the_part_that_was_asked_for() {
     ]);
     assert_eq!((part.get("lines"), part.get("lineCount"), part.get("firstLine")), (Some(&expected), Some(&json!(4)), Some(&json!(1))));
     assert_eq!((part.get("isShown"), part.get("isEvaluating"), part.get("isContextMenuOpen")), (Some(&json!(false)), Some(&json!(false)), Some(&json!(false))));
-    let labels: Vec<String> = part.get("contextMenu").and_then(Value::as_array).into_iter().flatten().map(|row| text_in(row, "label")).collect();
-    assert_eq!(labels.into_iter().filter(|label| !label.is_empty()).collect::<Vec<_>>(), ["Cut", "Copy", "Paste", "Clear All"]);
+    let rows = part.get("contextMenu").and_then(Value::as_array).into_iter().flatten();
+    let labels: Vec<String> = rows.map(|row| text_in(row, "label")).filter(|label| !label.is_empty()).collect();
+    assert_eq!(labels, ["Cut", "Copy", "Paste", "Clear All"]);
 }

@@ -9,6 +9,8 @@ mod input_history;
 mod input_text;
 mod line_kind;
 mod sheet;
+mod sheet_pointer;
+mod sheet_text_area;
 mod window_commands;
 
 pub use immediate_window::{IMMEDIATE_WINDOW, register_immediate_window};

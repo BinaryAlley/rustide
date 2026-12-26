@@ -754,6 +754,10 @@ pub struct ThemeMetrics {
     pub list_check_box_size: LogicalPixels,
     /// The space between that box and the text behind it (THEMEDARK-641).
     pub list_check_box_gap: LogicalPixels,
+    /// The height of a line of the Immediate window (THEMEDARK-780).
+    pub immediate_line_height: LogicalPixels,
+    /// The space between the left side of the Immediate window and the text (THEMEDARK-780).
+    pub immediate_text_inset: LogicalPixels,
     /// The space between the left side of the Output window's text area and the text (OUTPUT-004).
     pub output_text_inset: LogicalPixels,
     /// The box with the outputs in the Output window's toolbar (OUTPUT-002).

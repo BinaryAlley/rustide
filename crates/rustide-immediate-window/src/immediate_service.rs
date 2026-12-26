@@ -230,7 +230,7 @@ impl ImmediateService {
             self.drop_waiting(running, "The evaluation was given up.", context);
             return;
         }
-        DebugService::global(context).update(context, |debugger, debug_context| debugger.cancel_evaluation(debug_context));
+        DebugService::global(context).update(context, DebugService::cancel_evaluation);
         let sentence = if running.waiting.is_empty() { "The evaluation was given up." } else { "The evaluation was given up, and what follows was not run." };
         self.write(sentence, LineKind::Message, running.current, context);
     }
@@ -323,7 +323,9 @@ impl ImmediateService {
         let is_from_agent = matches!(origin, CommandOrigin::Agent(_));
         let first = self.input_count.saturating_add(1);
         if !is_from_agent {
-            lines.iter().for_each(|line| self.history.record(line));
+            for line in &lines {
+                self.history.record(line);
+            }
         }
         let mut number = self.input_count;
         let numbered = lines.into_iter().map(|text| {
@@ -416,7 +418,9 @@ impl ImmediateService {
                 self.write(text, LineKind::Answer, input, context);
                 match members {
                     Ok(listed) => {
-                        listed.iter().for_each(|member| self.write(&format!("    {}: {}", member.name, member.value), LineKind::Answer, input, context))
+                        for member in listed {
+                            self.write(&format!("    {}: {}", member.name, member.value), LineKind::Answer, input, context);
+                        }
                     }
                     Err(reason) => self.write(reason, LineKind::Message, input, context),
                 }

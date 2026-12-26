@@ -786,6 +786,8 @@ const fn dark_metrics() -> ThemeMetrics {
         variables_depth_box_width: LogicalPixels::new(40.0),
         list_check_box_size: LogicalPixels::new(12.0),
         list_check_box_gap: LogicalPixels::new(4.0),
+        immediate_line_height: LogicalPixels::new(15.0),
+        immediate_text_inset: LogicalPixels::new(3.0),
         output_text_inset: LogicalPixels::new(13.0),
         output_source_box_width: LogicalPixels::new(230.0),
         output_source_box_minimum_width: LogicalPixels::new(80.0),

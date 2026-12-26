@@ -83,6 +83,11 @@ impl Sheet {
         self.lines.get(index)
     }
 
+    /// Returns the text of the line at `index`, which can be the last one, or an empty text when there is none.
+    pub(crate) fn text_at(&self, index: usize) -> &str {
+        self.line_text(index).unwrap_or_default()
+    }
+
     /// Returns the lines from the one at `start` on, without the last one.
     pub(crate) fn lines_from(&self, start: usize) -> impl Iterator<Item = &SheetLine> {
         self.lines.iter().skip(start)
