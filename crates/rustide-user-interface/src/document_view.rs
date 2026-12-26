@@ -88,6 +88,12 @@ pub trait DocumentView: Render + Focusable {
     /// closing the document or quitting asks first, with the save prompt, whether to save it (EDITOR-121).
     fn is_dirty(&self) -> bool;
 
+    /// Returns whether a text that the view shows has unsaved changes, so that it is not a preview any more (DOCWELL-051). A view that shows the text of
+    /// another document, whose changes are not its own, says so here. The document well asks while it changes, so the view must not read the well.
+    fn shows_unsaved_text(&self) -> bool {
+        self.is_dirty()
+    }
+
     /// Returns what the document keeps nowhere else and [`Self::save`] does not write, in a few words such as "2 snapshots, 40 MB", or `None` when nothing
     /// would be lost. Closing the document and exiting ask first then, and an agent needs [`crate::DELETE_FILES`] to give it up (MEMPROF-100, MEMPROF-142).
     fn loss_on_closing(&self, _app: &App) -> Option<SharedString> {

@@ -524,7 +524,7 @@ pub use menu_group::{
 };
 pub use menu_popup::{MenuPopup, MenuPopupEvent};
 pub use menu_strip::{MenuStrip, TopLevelMenu};
-pub use message_place::{go_to_name, go_to_place, open_at_name, open_at_place, open_main_at_place, place_in_document};
+pub use message_place::{go_to_name, go_to_place, open_at_name, open_at_place, open_main_at_place, place_in_document, show_in_preview};
 pub use middle_ellipsis::shorten_in_middle;
 pub use modal_dialog::{DialogGiveUp, ModalDialog};
 pub use monitor::{Monitor, place_on_monitor, reachable_place};

@@ -19,6 +19,7 @@ use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, OutputEntry, Outp
 use serde_json::json;
 
 use crate::{
+    chosen_settings::choose,
     file_command_shell::FileCommandShell,
     loading_document_view::{LoadStage, LoadingDocumentView},
     selecting_document_view::SelectingDocumentView,
@@ -208,6 +209,57 @@ fn go_to_place_when_the_focus_stays_should_show_the_place_and_leave_the_focus_wh
     // Assert
     let expected = [(&first, true), (&second, true), (&first, true), (&first, false)];
     assert_eq!(reached, expected.map(|(path, has_kept_focus)| (Ok(()), Some(path.clone()), has_kept_focus)));
+}
+
+/// Covers DOCWELL-052 and DOCWELL-053: a file that is shown from a list is a preview while the focus stays there and the settings let it; asking for it with
+/// the focus keeps it.
+#[test]
+fn go_to_place_when_the_focus_stays_should_open_a_preview_as_the_settings_say() {
+    let (all, lists) = ("document-well.open-new-files-as-preview", "document-well.preview-files-in-find-results");
+    let cases = [
+        ("by default", None, DocumentFocus::Stays, true),
+        ("no previews", Some(all), DocumentFocus::Stays, false),
+        ("no previews from lists", Some(lists), DocumentFocus::Stays, false),
+        ("with the focus", None, DocumentFocus::Moves, false),
+    ];
+    for (case, switched_off, focus, expected) in cases {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        if let Some(name) = switched_off {
+            choose(&shell.context, name, json!(false));
+        }
+        let path = env::temp_dir().join("shown.txt");
+        let go_to = |focus| shell.context.update(|app| go_to_place(&shell.documents, &path, None, focus, app));
+        let is_preview = || shell.context.read(|app| shell.documents.read(app).is_preview(&path));
+
+        // Act
+        let shown = go_to(focus);
+        let is_preview_at_first = is_preview();
+        let opened = go_to(DocumentFocus::Moves);
+
+        // Assert
+        assert_eq!((shown, opened), (Ok(()), Ok(())), "{case}");
+        assert_eq!((is_preview_at_first, is_preview()), (expected, false), "{case}");
+    }
+}
+
+/// Covers DOCWELL-052: going to a symbol opens a file as a preview, and leaves one that is open the tab it has.
+#[test]
+fn open_at_name_when_the_file_is_not_open_should_open_a_preview() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let [kept, new] = ["kept.txt", "new.txt"].map(|name| env::temp_dir().join(name));
+    let name = SourcePosition { line: 1, column: None };
+    let go_to = |path: &Path| shell.context.update(|app| open_at_name(&shell.documents, path, name..name, app));
+    let is_preview = |path: &Path| shell.context.read(|app| shell.documents.read(app).is_preview(path));
+    shell.context.update(|app| open_at_place(&shell.documents, &kept, None, app)).expect("the fake editor opens every file");
+
+    // Act
+    let outcomes = [go_to(&kept), go_to(&new), go_to(&new)];
+
+    // Assert
+    assert_eq!(outcomes, [Ok(()), Ok(()), Ok(())]);
+    assert_eq!((is_preview(&kept), is_preview(&new)), (false, true));
 }
 
 /// The views that the editor for `.named` files created, oldest first.

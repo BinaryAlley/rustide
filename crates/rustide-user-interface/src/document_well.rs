@@ -219,8 +219,7 @@ impl DocumentWell {
             return;
         }
         let color = entry.is_file_document().then(|| self.coloring.color_of(&path, context)).flatten();
-        let is_preview =
-            opened_as == OpenedAs::Preview && SettingsRegistry::get(context, &OPEN_NEW_FILES_AS_PREVIEW) && !Self::has_unsaved_text(&entry, context);
+        let is_preview = opened_as == OpenedAs::Preview && SettingsRegistry::get(context, &OPEN_NEW_FILES_AS_PREVIEW) && !entry.shows_unsaved_text(context);
         let replaced = if is_preview { self.take_preview(context) } else { None };
         let index = if is_preview { self.documents.len() } else { self.index_of_new_tab(context) };
         self.documents.insert(index, OpenDocument { color, is_preview, ..Self::follow(entry, context) });
@@ -266,15 +265,10 @@ impl DocumentWell {
 
     /// Keeps the preview if its text was changed: a document with unsaved changes is never a preview (DOCWELL-051).
     fn keep_changed_preview(&mut self, context: &mut Context<'_, Self>) {
-        let changed = self.preview_index().filter(|index| self.documents.get(*index).is_some_and(|preview| Self::has_unsaved_text(&preview.entry, context)));
+        let changed = self.preview_index().filter(|index| self.documents.get(*index).is_some_and(|preview| preview.entry.shows_unsaved_text(context)));
         if let Some(index) = changed {
             self.keep(index, context);
         }
-    }
-
-    /// Returns whether `entry`, or the document whose text it shows, has unsaved changes.
-    fn has_unsaved_text(entry: &DocumentEntry, app: &App) -> bool {
-        entry.is_dirty(app) || entry.changed_by_commands(app).is_dirty(app)
     }
 
     /// Takes out the preview, which another one replaces, unless its text was changed and it is kept.

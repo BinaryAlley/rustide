@@ -7,9 +7,9 @@ use std::{
 };
 
 use gpui::AppContext as _;
-use rustide_commands::{AgentConnectionId, CommandOrigin};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandOrigin};
 use rustide_user_interface::{
-    ANSWER_QUESTION, ChangedFilesHook, CommandDispatcher, DocumentEntry, NavigationService, REOPEN_DOCUMENTS, Setting, SolutionState, StatusMessage,
+    ANSWER_QUESTION, ChangedFilesHook, CommandDispatcher, DocumentEntry, NavigationService, OPEN_FILE, REOPEN_DOCUMENTS, Setting, SolutionState, StatusMessage,
     exit_rustide, register_changed_files,
 };
 use rustide_workspace::{RememberedDocuments, fixtures::SolutionOnDisk};
@@ -72,6 +72,28 @@ fn open_when_the_solution_was_closed_with_documents_should_bring_them_back_as_th
         restarted.change_well(|well, context| well.close(path, context).expect("it is open"));
     }
     assert_eq!(order_of_use, names(&["C.cs", "A.cs", "D.cs", "B.cs"]));
+}
+
+/// Covers DOCWELL-054: the preview does not come back, and the others do.
+#[test]
+fn open_when_a_preview_was_open_should_bring_back_only_the_others() {
+    // Arrange
+    let (files, [first, second]) = shop(["A.cs", "B.cs"]);
+    let shell = opened(&files);
+    shell.open(&[&first]);
+    shell.context.update(|app| {
+        let arguments = CommandArguments::default().with("path", second.to_string_lossy()).with("preview", "true");
+        CommandDispatcher::run(OPEN_FILE, &arguments, app)
+    });
+    let before = shell.tabs();
+    shell.close_solution();
+
+    // Act
+    let restarted = opened(&files);
+
+    // Assert
+    assert_eq!(before, (names(&["A.cs", "B.cs"]), "B.cs".to_owned()));
+    assert_eq!(restarted.tabs(), (names(&["A.cs"]), "A.cs".to_owned()));
 }
 
 /// Covers SOLSTATE-022: all tabs are there although only the active document was read; the others follow a few at a time, and one that is chosen is next.

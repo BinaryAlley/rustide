@@ -12,7 +12,7 @@ use crate::{
     DocumentEntry, DocumentFocus, DocumentWell, NavigationService, OpenedAs, SettingsRegistry,
     document_commands::{activating, open_or_activate, with_plain_path},
     document_editors::main_document_well,
-    document_well_settings::PREVIEW_FILES_IN_FIND_RESULTS,
+    document_well_settings::{OPEN_NEW_FILES_AS_PREVIEW, PREVIEW_FILES_IN_FIND_RESULTS},
     error_list_commands::register_error_list_commands,
     output_commands::register_output_commands,
 };
@@ -103,6 +103,20 @@ pub fn go_to_place(
     app: &mut App,
 ) -> Result<(), String> {
     go_to(documents, path, place.map(Destination::Place), opened_from_list(focus, app), focus, app)
+}
+
+/// Shows the file at `path` in the main window's document well while the focus stays where it is: in the preview tab, or in the tab that it has already. Where
+/// previews are switched off nothing is shown, so that going through a list of files leaves no tabs (SETOOL-014, DOCWELL-053).
+///
+/// # Errors
+///
+/// Returns why nothing was shown: no document well is set up, the path is not absolute, or no editor can open it.
+pub fn show_in_preview(path: &Path, app: &mut App) -> Result<(), String> {
+    if !SettingsRegistry::get(app, &OPEN_NEW_FILES_AS_PREVIEW) {
+        return Ok(());
+    }
+    let documents = main_document_well(app).ok_or_else(|| "No document well is open.".to_owned())?;
+    go_to(&documents, path, None, OpenedAs::Preview, DocumentFocus::Stays, app)
 }
 
 /// Returns how a file opens from a list of results: as a preview while the focus stays in the list, unless the setting says otherwise (DOCWELL-053).

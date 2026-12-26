@@ -82,6 +82,8 @@ pub struct DocumentEntry {
     icon_name: DocumentReader<&'static str>,
     /// Reads whether there are unsaved changes.
     is_dirty: DocumentReader<bool>,
+    /// Reads whether a text that the view shows has unsaved changes.
+    shows_unsaved_text: DocumentReader<bool>,
     /// Reads what would be lost with the document.
     loss_on_closing: DocumentReader<Option<SharedString>>,
     /// Reads the automation state.
@@ -182,6 +184,7 @@ impl DocumentEntry {
             tooltip: reader(view, V::tooltip),
             icon_name: reader(view, V::icon_name),
             is_dirty: Rc::new(move |reader_app| dirty_view.read(reader_app).is_dirty()),
+            shows_unsaved_text: reader(view, V::shows_unsaved_text),
             loss_on_closing: reader_in_app(view, V::loss_on_closing),
             state: reader_in_app(view, V::state),
             save: Rc::new(move |decided, save_app| save_view.update(save_app, |saved, context| saved.save_over(decided, context))),
@@ -306,6 +309,11 @@ impl DocumentEntry {
     /// Returns `title`, followed by "*" when the document has unsaved changes.
     fn marked(&self, title: SharedString, app: &App) -> SharedString {
         if self.is_dirty(app) { format!("{title}*").into() } else { title }
+    }
+
+    /// Returns whether a text that the view shows has unsaved changes ([`DocumentView::shows_unsaved_text`]).
+    pub(crate) fn shows_unsaved_text(&self, app: &App) -> bool {
+        (self.shows_unsaved_text)(app)
     }
 
     /// Returns whether the document has unsaved changes.
