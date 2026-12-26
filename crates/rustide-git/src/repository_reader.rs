@@ -6,7 +6,8 @@ use async_channel::Receiver;
 use rustide_text::EncodingDetection;
 
 use crate::{
-    BranchListing, CommitFile, CommitSets, GitConfiguration, GitMessage, HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading,
+    BranchListing, CommitFile, CommitSets, CommittedVersion, GitConfiguration, GitMessage, HistoryReading, HistoryRequest, RefsReading, RepositoryPath,
+    RepositoryReading,
 };
 
 /// Reads the state of repositories. [`crate::GitProgram`] does it with the installed Git.
@@ -29,6 +30,12 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     fn read_committed_file_as(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, _detection: EncodingDetection) -> Option<String> {
         self.read_committed_file(top_folder, commit, path)
     }
+
+    /// Reads the version of the file at `path` in `commit` of the repository at `top_folder` and tells what it is, with its size and its date, or why there is
+    /// none (GITLINK-027). The path is found as [`RepositoryReader::read_committed_file`] finds it. This asks Git more than reading the text alone does.
+    /// Blocks, so it is called on a background thread (AGENTS.md rule 24). Whoever tells an agent of the answer checks first that it may read the file
+    /// (COMPARE-105).
+    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection) -> CommittedVersion;
 
     /// Reads the files that the commit or stash `commit` changes in the repository at `top_folder`, with what happened to each (GITHISTORY-091,
     /// GITSTASH-026). Blocks, so it is called on a background thread (AGENTS.md rule 24).

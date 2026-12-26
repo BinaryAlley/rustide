@@ -17,8 +17,8 @@ use rustide_text::EncodingDetection;
 use rustide_workspace::find_program;
 
 use crate::{
-    CommitFile, CommitSets, GitConfiguration, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner, RefsReading, RepositoryPath,
-    RepositoryReader, RunningBranchRead, RunningOperation, RunningRead,
+    CommitFile, CommitSets, CommittedVersion, GitConfiguration, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner, RefsReading,
+    RepositoryPath, RepositoryReader, RunningBranchRead, RunningOperation, RunningRead,
     branch_read::read_branch_list,
     commit_cancellation::CommitCancellation,
     commit_files, committed_file,
@@ -278,6 +278,10 @@ impl RepositoryReader for GitProgram {
         } else {
             committed_file::read(self, top_folder, commit, (path, detection))
         }
+    }
+
+    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection) -> CommittedVersion {
+        committed_file::read_version(self, top_folder, commit, (path, detection))
     }
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {

@@ -34,6 +34,7 @@ mod changes_tree;
 mod changes_undo;
 mod changes_window;
 mod commit_commands;
+mod committed_version;
 mod compare_commands;
 mod compare_commands_for_agents;
 mod dialogs_over_options;

@@ -8,11 +8,19 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
+use rustide_text::{EncodingDetection, LineEnding, TextEncoding};
+use rustide_workspace::TextFile;
 
-use crate::{BranchListing, CommitFile, GitConfiguration, GitMessage, RepositoryPath, RepositoryReader, RepositoryReading, RunningBranchRead, RunningRead};
+use crate::{
+    BranchListing, CommitFile, CommittedVersion, GitConfiguration, GitMessage, RepositoryPath, RepositoryReader, RepositoryReading, RunningBranchRead,
+    RunningRead,
+};
 
 /// The text each committed file answers with, by commit and path.
 type CommittedAnswers = HashMap<(String, Vec<u8>), Option<String>>;
+
+/// What each committed file is told to be, by commit and path, for those of which more than the text counts.
+type VersionAnswers = HashMap<(String, Vec<u8>), CommittedVersion>;
 
 /// The files each commit answers with, by commit, or what Git said.
 type CommitFileAnswers = HashMap<String, Result<Vec<CommitFile>, GitMessage>>;
@@ -32,6 +40,8 @@ pub struct FakeRepositoryReader {
     committed_reads: Arc<Mutex<Vec<(PathBuf, String, RepositoryPath)>>>,
     /// The text each committed file answers with, by commit and path; a missing entry has none.
     committed_answers: Arc<Mutex<CommittedAnswers>>,
+    /// What committed files are told to be, by commit and path; a missing entry is told by its text.
+    version_answers: Arc<Mutex<VersionAnswers>>,
     /// The commits whose files were asked for, as the top folder and the commit.
     commit_file_reads: Arc<Mutex<Vec<(PathBuf, String)>>>,
     /// The files each commit answers with, or what Git said; a missing entry is a failure that says nothing was answered.
@@ -49,6 +59,7 @@ impl Default for FakeRepositoryReader {
             branch_reads,
             committed_reads: Arc::new(Mutex::new(Vec::new())),
             committed_answers: Arc::new(Mutex::new(HashMap::new())),
+            version_answers: Arc::new(Mutex::new(HashMap::new())),
             commit_file_reads: Arc::new(Mutex::new(Vec::new())),
             commit_file_answers: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -69,6 +80,11 @@ impl FakeRepositoryReader {
     /// Makes every read of the file `path` in `commit` answer with `text`, or with no version when `None`.
     pub fn answer_committed_file(&self, commit: &str, path: &str, text: Option<&str>) {
         self.committed_answers.lock().insert((commit.to_owned(), path.as_bytes().to_vec()), text.map(str::to_owned));
+    }
+
+    /// Makes every read of what the file `path` is in `commit` answer with `version`. Reading only its text is answered as before.
+    pub fn answer_committed_version(&self, commit: &str, path: &str, version: CommittedVersion) {
+        self.version_answers.lock().insert((commit.to_owned(), path.as_bytes().to_vec()), version);
     }
 
     /// Returns the reads of committed files that were asked for, in order: the top folder, the commit and the path.
@@ -109,6 +125,12 @@ impl RepositoryReader for FakeRepositoryReader {
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
         self.committed_reads.lock().push((top_folder.to_owned(), commit.to_owned(), path.clone()));
         self.committed_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).cloned().flatten()
+    }
+
+    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, _detection: EncodingDetection) -> CommittedVersion {
+        let text = self.read_committed_file(top_folder, commit, path);
+        let answer = self.version_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).cloned();
+        answer.or_else(|| text.map(version_of_text)).unwrap_or(CommittedVersion::NotThere)
     }
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {
@@ -175,4 +197,10 @@ impl FakeBranchRead {
     pub fn is_unwanted(&self) -> bool {
         self.sender.is_closed()
     }
+}
+
+/// Returns what a reader tells of a version that holds `text` in UTF-8 and whose date is not known.
+fn version_of_text(text: String) -> CommittedVersion {
+    let (size, line_ending) = (u64::try_from(text.len()).unwrap_or(u64::MAX), LineEnding::detect(&text));
+    CommittedVersion::Text { file: TextFile { text, encoding: TextEncoding::Utf8, line_ending }, size, date: None }
 }

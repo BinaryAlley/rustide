@@ -36,13 +36,14 @@ use rustide_csharp::register_csharp;
 use rustide_debug_adapter::{LaunchRequest, fixtures::FakeDebugAdapter};
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_git::{
-    ChangeKind, ChangeSection, ChangedFile, CommitFile, GitConfiguration, GitMessage, GitProgram, GitService, GitServiceOptions, RepositoryPath,
-    RepositoryReader, RepositoryReading, RepositorySnapshot, RunningBranchRead, RunningRead, fixtures::FakeRepositoryReader, measure_state_takeover,
-    register_git_changes_window, register_git_repository_window,
+    ChangeKind, ChangeSection, ChangedFile, CommitFile, CommittedVersion, GitConfiguration, GitMessage, GitProgram, GitService, GitServiceOptions,
+    RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, RunningBranchRead, RunningRead, fixtures::FakeRepositoryReader,
+    measure_state_takeover, register_git_changes_window, register_git_repository_window,
 };
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_platform::{FolderChangeReporter, FolderWatch, resident_memory_bytes};
 use rustide_task_list_window::register_task_list_window;
+use rustide_text::EncodingDetection;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, BreakpointService, CommandDispatcher, DebugProgress, DebugService, DebugStart, DockingService, DocumentWell, MainWindow, Setting,
@@ -768,6 +769,10 @@ impl RepositoryReader for StartRecordingReader {
 
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
         self.inner.read_committed_file(top_folder, commit, path)
+    }
+
+    fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection) -> CommittedVersion {
+        self.inner.read_committed_version(top_folder, commit, path, detection)
     }
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {

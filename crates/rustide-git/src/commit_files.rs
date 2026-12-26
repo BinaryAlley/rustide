@@ -1,6 +1,6 @@
 //! Reading the files that a commit or a stash changes (GITHISTORY-091, GITSTASH-026).
 
-use std::path::Path;
+use std::{path::Path, process::Command};
 
 use crate::{ChangeKind, CommitFile, GitMessage, GitProgram, RepositoryPath};
 
@@ -37,11 +37,12 @@ fn is_stashed(program: &GitProgram, top_folder: &Path, commit: &str) -> bool {
 
 /// Runs Git with `arguments`, which change nothing, and returns what it wrote to its standard output.
 fn run_reading(program: &GitProgram, top_folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, GitMessage> {
-    let output = program
-        .reading_command(arguments)
-        .current_dir(top_folder)
-        .output()
-        .map_err(|error| GitMessage::from_output(format!("Git could not be run: {error}").as_bytes()))?;
+    finish_reading(program.reading_command(arguments).current_dir(top_folder))
+}
+
+/// Runs `command`, a Git that changes nothing, and returns what it wrote to its standard output.
+pub(crate) fn finish_reading(command: &mut Command) -> Result<Vec<u8>, GitMessage> {
+    let output = command.output().map_err(|error| GitMessage::from_output(format!("Git could not be run: {error}").as_bytes()))?;
     if output.status.success() {
         return Ok(output.stdout);
     }
