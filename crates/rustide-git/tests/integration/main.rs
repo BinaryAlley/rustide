@@ -35,6 +35,7 @@ mod changes_undo;
 mod changes_window;
 mod commit_commands;
 mod compare_commands;
+mod compare_commands_for_agents;
 mod dialogs_over_options;
 mod exiting;
 mod following_changes;
