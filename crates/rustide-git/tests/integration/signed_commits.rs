@@ -4,7 +4,7 @@
 
 use std::io;
 
-use rustide_git::{HistoryRequest, RepositoryReader as _, fixtures::TestRepository};
+use rustide_git::{HistoryRequest, RepositoryPath, RepositoryReader as _, fixtures::TestRepository};
 
 use crate::{
     reading::snapshot,
@@ -78,4 +78,46 @@ fn start_read_when_signatures_are_shown_should_start_no_program() {
     // Assert
     assert!(!was_started(&repository), "reading the repository started the program");
     assert!(snapshot.is_ok(), "{snapshot:?}");
+}
+
+/// Covers GITBASE-097 for everything that Rustide reads: whatever program the configuration names, none of the ways to read starts it, with a signed commit and
+/// with attributes that name a way to show differences. Filters are left out, which Git needs to compare files.
+#[test]
+fn reading_when_the_configuration_names_programs_everywhere_should_start_none() {
+    // Arrange
+    let repository = repository_with_a_signed_commit().expect("git works");
+    let settings = ["core.fsmonitor", "core.pager", "core.editor", "core.askPass", "core.sshCommand", "core.alternateRefsCommand", "credential.helper"];
+    let more = ["diff.external", "diff.custom.command", "diff.custom.textconv", "gpg.openpgp.program", "gpg.ssh.program", "gpg.x509.program"];
+    let last = ["gpg.ssh.defaultKeyCommand", "interactive.diffFilter", "pager.log", "pager.show", "pager.diff", "sequence.editor", "trailer.note.command"];
+    let program = repository.path("tools/check.sh").to_string_lossy().replace('\\', "/");
+    repository.write(".gitattributes", "*.txt diff=custom\n").expect("the folder is writable");
+    repository.write("a.txt", "changed\n").expect("the folder is writable");
+    for name in settings.into_iter().chain(more).chain(last) {
+        repository.git(["config", name, &program]).expect("git works");
+    }
+    let _was_started_by_the_setup = was_started(&repository);
+    let (git, folder) = (repository.program(), repository.folder());
+    let path = RepositoryPath::from_text("a.txt").expect("the path is valid");
+    let request = HistoryRequest { refs: vec!["HEAD".to_owned()], first_parent_only: false, skip: 0, count: 10, path: Some(path.clone()) };
+    let ways: [(&str, &dyn Fn() -> bool); 10] = [
+        ("start_read", &|| snapshot(&repository).is_ok()),
+        ("start_branch_read", &|| git.start_branch_read(&folder).result.recv_blocking().is_ok()),
+        ("read_committed_file", &|| git.read_committed_file(&folder, "HEAD", &path).is_some()),
+        ("read_commit_files", &|| git.read_commit_files(&folder, "HEAD").is_ok()),
+        ("read_configuration", &|| git.read_configuration(&folder).is_ok()),
+        ("read_refs", &|| git.read_refs(&folder).is_ok()),
+        ("read_history", &|| git.read_history(&folder, &request).is_ok()),
+        ("read_commit_sets", &|| git.read_commit_sets(&folder, &["HEAD".to_owned()]).is_ok()),
+        ("count_commits_between", &|| git.count_commits_between(&folder, "HEAD~1", "HEAD").is_ok()),
+        ("read_files_changed_since", &|| git.read_files_changed_since(&folder, Some("HEAD~1")).is_ok()),
+    ];
+
+    for (name, read) in ways {
+        // Act
+        let is_read = read();
+
+        // Assert
+        assert!(!was_started(&repository), "{name} started a program");
+        assert!(is_read, "{name} read nothing");
+    }
 }
