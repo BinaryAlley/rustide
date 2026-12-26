@@ -247,7 +247,7 @@ impl FindWindow {
         let default_command = self.default_command(context);
         let button = |(command, label): (CommandId, &'static str)| {
             let pressed: Entity<Self> = window.clone();
-            let role = if command == default_command { DialogButtonRole::Default } else { DialogButtonRole::Plain };
+            let role = if command == default_command { DialogButtonRole::Accent } else { DialogButtonRole::Plain };
             let is_enabled = self.can_run(command, context);
             let drawn = self.render_button((command, label), role, context, |shown| {
                 shown

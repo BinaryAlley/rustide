@@ -50,7 +50,12 @@ fn enabled(windows: &WindowShell) -> [Value; 4] {
 /// Returns the fill and the border of what is painted over the whole width of the box with the search text, while the box has the focus.
 fn look_of_text_box(window: &mut VisualTestContext) -> Vec<(Background, Hsla)> {
     click(window, TEXT_BOX);
-    let bounds = bounds_of(window, TEXT_BOX);
+    look_of(window, TEXT_BOX)
+}
+
+/// Returns the fill and the border of what is painted over the whole width of the element with the debug selector `selector`.
+fn look_of(window: &mut VisualTestContext, selector: &'static str) -> Vec<(Background, Hsla)> {
+    let bounds = bounds_of(window, selector);
     let (quads, scale_factor) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
     let bounds = bounds.scale(scale_factor);
     let is_in_box = |quad: &&Quad| bounds.contains(&quad.bounds.center()) && quad.bounds.size.width >= bounds.size.width * 0.9;
@@ -202,6 +207,29 @@ fn buttons_when_the_text_is_empty_should_be_disabled() {
     assert_eq!(enabled(&windows), [true; 4]);
     press(&mut find_window, "backspace");
     assert_eq!(enabled(&windows), [false; 4]);
+}
+
+/// Covers FINDFILES-004 and the table of colors: the default button of each page has the accent color, the others that of a button, and none has a border.
+#[test]
+fn buttons_when_enabled_should_have_the_accent_color_only_on_the_default_button() {
+    let colors = Theme::dark().colors;
+    for (page, default) in [("find", FIND_ALL), ("replace", FIND_NEXT)] {
+        // Arrange
+        let (windows, mut find_window, _files) = opened().expect("the shell can be set up");
+        type_text(&mut find_window, "T");
+        windows.shell.run(SET_CHOICE, &[("choice", "page"), ("value", page)]);
+        find_window.run_until_parked();
+
+        for command in [FIND_PREVIOUS, FIND_NEXT, SKIP_FILE].into_iter().chain((default == FIND_ALL).then_some(FIND_ALL)) {
+            // Act
+            let look = look_of(&mut find_window, button(command));
+
+            // Assert
+            let expected = if command == default { colors.dialog_accent_button_fill } else { colors.dialog_button_fill };
+            let drawn: Vec<_> = look.iter().map(|(fill, border)| (fill.as_solid(), border.a)).collect();
+            assert_eq!(drawn, [(Some(to_color(expected)), 0.0)], "{command} on the page {page}");
+        }
+    }
 }
 
 /// Covers FINDFILES-003, THEMEDARK-206 and NOTDONE-004: the check boxes follow the theme, so none has a light fill, and those that do nothing yet are red.

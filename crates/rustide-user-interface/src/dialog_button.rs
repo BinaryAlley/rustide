@@ -16,7 +16,7 @@ use crate::{ActiveTheme, CommandDispatcher, text_measure::text_width, to_color, 
 pub enum DialogButtonRole {
     /// The default button, which Enter presses, drawn with a light border.
     Default,
-    /// The button in the accent color, without a border, of a part of a window that is no dialog (BREAKPOINT-090).
+    /// The button in the accent color, without a border, of a window or a part of one that is no dialog (BREAKPOINT-090, FINDFILES-004).
     Accent,
     /// Any other button.
     Plain,
