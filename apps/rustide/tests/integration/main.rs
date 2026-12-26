@@ -19,6 +19,7 @@ mod closed_folders;
 mod closed_output_searches;
 mod compared_commits_for_agents;
 mod compared_commits_shell;
+mod compared_commits_ways_for_agents;
 mod comparison_for_agents;
 mod comparison_ways_for_agents;
 mod crash_shell;
