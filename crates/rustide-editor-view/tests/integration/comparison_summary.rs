@@ -301,25 +301,25 @@ fn select_range_when_the_text_is_folded_should_open_what_hides_it() {
     assert_eq!(shown(&fixture, &comparison), [summary_with(&opened), summary_with(&opened)]);
 }
 
-/// Covers COMPARE-055: undoing goes to what it changed, also when that has been folded since.
+/// Covers COMPARE-055: undoing goes to what it changed, and that is still seen when it differs no more.
 #[test]
-fn undo_when_the_changed_line_is_folded_should_open_what_hides_it() {
+fn undo_when_the_changed_line_becomes_equal_should_go_there_and_keep_it_shown() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
     let (_, comparison) = compare(&fixture, &numbered(&[]), &numbered(&[11, 31])).expect("the comparison opens");
     put_caret(&fixture, &comparison, ComparedSide::Right, 20);
-    fixture.run("editor.new-line", &[]);
-    fixture.run("editor.delete-backward", &[]);
+    fixture.type_text("x");
     fixture.wait_for_structure();
     put_caret(&fixture, &comparison, ComparedSide::Right, 11);
     fixture.run("comparison.toggle-summary", &[]);
-    let before = shown(&fixture, &comparison);
 
     // Act
     let outcome = fixture.run("edit.undo", &[]);
+    fixture.wait_for_structure();
 
     // Assert
-    assert_eq!((outcome, before), (CommandOutcome::Completed, [summary_with(&[]), summary_with(&[])]));
-    let [left, right] = shown(&fixture, &comparison);
-    assert!([15, 20, 27].iter().all(|line| left.contains(line) && right.contains(line)), "{left:?} {right:?}");
+    let opened: Vec<usize> = (15..=27).collect();
+    assert_eq!((outcome, place(&fixture, &comparison)), (CommandOutcome::Completed, (ComparedSide::Right, 20)));
+    assert_eq!(right_text(&fixture, &comparison), numbered(&[11, 31]));
+    assert_eq!(shown(&fixture, &comparison), [summary_with(&opened), summary_with(&opened)]);
 }
