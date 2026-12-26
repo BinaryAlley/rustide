@@ -1,6 +1,7 @@
 //! The [`ReferenceChange`] and [`ReferenceWork`] types.
 
 use std::{
+    iter,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -15,7 +16,10 @@ use rustide_workspace::{DependentProjects, ProjectReferences, SolutionSaves, Sol
 use crate::item_creation::{CreationEnd, CreationFailure};
 
 /// What an agent reads in the place of the name of a project that it may not use (REFS-052).
-const UNNAMED_PROJECT: &str = "a project outside the folders AI agents may use";
+pub(crate) const UNNAMED_PROJECT: &str = "a project outside the folders AI agents may use";
+
+/// What an agent reads in the place of a reason that names a project which it may not use (REFS-052, REFS-056).
+pub(crate) const NOT_CHANGED: &str = "The references could not be changed.";
 
 /// Which references of a project are to be added and removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +42,15 @@ impl ReferenceChange {
 
     /// Returns the name of the project file.
     pub(crate) fn file_name(&self) -> String {
-        self.project.file_name().unwrap_or_default().to_string_lossy().into_owned()
+        file_name(&self.project)
+    }
+
+    /// Returns the project files that `message`, which says to whoever has `access` why the change was not made, names. Those are looked for in the change and
+    /// among the projects of `session` that they may use: of another one they were told no name (REFS-056).
+    pub(crate) fn files_named_in(&self, message: &str, session: Option<&SolutionSession>, access: &FileAccess) -> Vec<PathBuf> {
+        let own = iter::once(&self.project).chain(&self.added).chain(&self.removed).cloned();
+        let others = session.map(|open| open.solution().project_paths()).unwrap_or_default().into_iter().filter(|path| access.check(path, None).is_ok());
+        own.chain(others).filter(|path| message.contains(&project_name(path))).collect()
     }
 }
 
@@ -120,6 +132,11 @@ impl ReferenceWork {
         }
         Ok(())
     }
+}
+
+/// Returns the name of the project file at `path`, with its ending.
+pub(crate) fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// Returns the name of the project file at `path`, as the tree shows a reference to it.

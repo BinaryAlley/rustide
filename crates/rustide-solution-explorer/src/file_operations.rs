@@ -2,6 +2,7 @@
 
 use std::{
     collections::VecDeque,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -9,10 +10,13 @@ use std::{
 };
 
 use gpui::Task;
-use rustide_user_interface::WorkInProgress;
+use rustide_user_interface::{FileAccess, WorkInProgress};
 use serde_json::{Value, json};
 
-use crate::item_creation::CreationFailure;
+use crate::{
+    item_creation::CreationFailure,
+    reference_change::{NOT_CHANGED, UNNAMED_PROJECT, file_name, project_name},
+};
 
 /// How many operations are remembered (FILEOP-213).
 const REMEMBERED_COUNT: usize = 20;
@@ -39,6 +43,8 @@ struct FileOperation {
     kind: FileOperationKind,
     /// The folder or the project file that it changes, as the user sees it.
     target: String,
+    /// The project file that the target is, if it is one that an agent is told only when it may use it (REFS-056).
+    target_file: Option<PathBuf>,
     /// How many items are done.
     done: usize,
     /// How many items there are.
@@ -47,6 +53,8 @@ struct FileOperation {
     result: OperationResult,
     /// The item that failed, and why.
     failure: Option<CreationFailure>,
+    /// The project files that the failure names, of which an agent is told only when it may use them all (REFS-056).
+    failure_files: Vec<PathBuf>,
 }
 
 /// What an operation on files does.
@@ -90,12 +98,34 @@ impl FileOperations {
     pub(crate) fn start(&mut self, kind: FileOperationKind, target: String, total: usize, stop: Arc<AtomicBool>, delay: Task<()>) -> u64 {
         self.last_number = self.last_number.saturating_add(1);
         let number = self.last_number;
-        self.operations.push_back(FileOperation { number, kind, target, done: 0, total, result: OperationResult::Running, failure: None });
+        self.operations.push_back(FileOperation {
+            number,
+            kind,
+            target,
+            target_file: None,
+            done: 0,
+            total,
+            result: OperationResult::Running,
+            failure: None,
+            failure_files: Vec::new(),
+        });
         if self.operations.len() > REMEMBERED_COUNT {
             self.operations.pop_front();
         }
         self.running = Some(RunningOperation { stop, takes_long: false, _delay: delay });
         number
+    }
+
+    /// Says that the target of the last operation is the project file at `path`.
+    pub(crate) fn set_target_file(&mut self, path: PathBuf) {
+        if let Some(operation) = self.operations.back_mut() {
+            operation.target_file = Some(path);
+        }
+    }
+
+    /// Returns the project file that the last operation changes, if it changes one.
+    pub(crate) fn target_file(&self) -> Option<&PathBuf> {
+        self.operations.back()?.target_file.as_ref()
     }
 
     /// Returns the number of the running operation, while one runs.
@@ -166,14 +196,47 @@ impl FileOperations {
         }
     }
 
+    /// Records that the running operation failed because of `failure`, which names the project files `files`.
+    pub(crate) fn fail(&mut self, failure: CreationFailure, files: Vec<PathBuf>) {
+        if let Some(operation) = self.operations.back_mut() {
+            operation.failure_files = files;
+        }
+        self.finish(OperationResult::Failed, Some(failure));
+    }
+
     /// Returns the operations as state (FILEOP-213).
     pub(crate) fn to_json(&self) -> Value {
         let operations: Vec<Value> = self.operations.iter().map(FileOperation::to_json).collect();
         json!({ "operations": operations })
     }
+
+    /// Returns the operations as state for whoever has `access`. A project that they may not use is not named (REFS-056).
+    pub(crate) fn to_json_for(&self, access: &FileAccess) -> Value {
+        if access.is_unrestricted() {
+            return self.to_json();
+        }
+        let operations: Vec<Value> = self.operations.iter().map(|operation| operation.for_reader(access).to_json()).collect();
+        json!({ "operations": operations })
+    }
 }
 
 impl FileOperation {
+    /// Returns the operation as somebody with `access` is told of it.
+    fn for_reader(&self, access: &FileAccess) -> Self {
+        let is_hidden = |file: &&PathBuf| access.check(file, None).is_err();
+        let target = if self.target_file.iter().any(|file| is_hidden(&file)) { UNNAMED_PROJECT.to_owned() } else { self.target.clone() };
+        let hidden: Vec<&PathBuf> = self.failure_files.iter().filter(is_hidden).collect();
+        let failure = self.failure.clone().map(|failure| {
+            if hidden.is_empty() {
+                return failure;
+            }
+            let is_item_hidden = hidden.iter().any(|file| failure.item == project_name(file) || failure.item == file_name(file));
+            let item = if is_item_hidden { UNNAMED_PROJECT.to_owned() } else { failure.item };
+            CreationFailure { item, reason: NOT_CHANGED.to_owned(), message: NOT_CHANGED.to_owned() }
+        });
+        Self { target, failure, target_file: None, failure_files: Vec::new(), ..*self }
+    }
+
     /// Returns the operation as state.
     fn to_json(&self) -> Value {
         let failures: Vec<Value> = self.failure.iter().map(|failure| json!({ "item": failure.item, "reason": failure.reason })).collect();

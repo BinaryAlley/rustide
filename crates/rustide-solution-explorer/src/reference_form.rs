@@ -8,16 +8,13 @@ use rustide_workspace::SolutionSession;
 use serde_json::{Value, json};
 
 use crate::{
-    reference_change::ReferenceChange,
+    reference_change::{NOT_CHANGED, ReferenceChange},
     reference_facts::ReferenceFacts,
     reference_rows::{OtherProject, ReferenceRows},
 };
 
 /// What stands in the place of the rows when the solution has one project only.
 const NO_OTHER_PROJECT: &str = "The solution has no other project.";
-
-/// What an agent reads in place of a message that can name a project outside of its folders (REFS-052).
-const NOT_CHANGED: &str = "The references could not be changed.";
 
 /// What the open dialog for references is about, with or without a window (REFS-001 to REFS-006, REFS-051). Its window only draws it.
 #[derive(Debug)]
@@ -32,8 +29,8 @@ pub(crate) struct ReferenceForm {
     search_text: String,
     /// Why the project file could not be changed.
     message: Option<String>,
-    /// Whether that names no project but the one whose references are changed, or was said to an agent, so that every agent may read it.
-    is_message_for_agents: bool,
+    /// The project files that this names, so that an agent reads it only when it may use them all.
+    message_files: Vec<PathBuf>,
     /// The task that finds out what the disk and the other projects say, while one does.
     look_up: Option<Task<()>>,
     /// The dialog's window, if there is a main window that it can open over.
@@ -45,7 +42,7 @@ impl ReferenceForm {
     pub(crate) fn new(project: OtherProject, session: &SolutionSession, window: Option<ModalDialog>) -> Self {
         let facts = ReferenceFacts::of_session(session, &project.path);
         let rows = ReferenceRows::new(&facts);
-        Self { project, rows, version: None, search_text: String::new(), message: None, is_message_for_agents: true, look_up: None, window }
+        Self { project, rows, version: None, search_text: String::new(), message: None, message_files: Vec::new(), look_up: None, window }
     }
 
     /// Returns the project whose references are changed.
@@ -102,7 +99,7 @@ impl ReferenceForm {
         self.rows.follow(&facts, &self.search_text);
         if self.message.is_none() {
             self.message = facts.problem;
-            self.is_message_for_agents = true;
+            self.message_files = vec![self.project.path.clone()];
         }
     }
 
@@ -132,10 +129,10 @@ impl ReferenceForm {
         ReferenceChange { project: self.project.path.clone(), added, removed, is_from_dialog: true }
     }
 
-    /// Shows `message`, and keeps the checks (REFS-013). Agents read it only when `is_for_agents`.
-    pub(crate) fn refuse(&mut self, message: String, is_for_agents: bool) {
+    /// Shows `message`, which names the projects `named`, and keeps the checks (REFS-013). An agent reads it only when it may use them all.
+    pub(crate) fn refuse(&mut self, message: String, named: Vec<PathBuf>) {
         self.message = Some(message);
-        self.is_message_for_agents = is_for_agents;
+        self.message_files = named;
     }
 
     /// Closes the dialog's window, if it has one.
@@ -173,7 +170,7 @@ impl ReferenceForm {
             row
         };
         let own = Some(&self.project).filter(|project| refusal(&project.path).is_none());
-        let is_message_told = access.is_unrestricted() || (own.is_some() && self.is_message_for_agents);
+        let is_message_told = own.is_some() && self.message_files.iter().all(|path| refusal(path).is_none());
         let path_of = |key: usize| self.rows.project(key).map(|project| &project.path).filter(|path| refusal(path).is_none());
         json!({
             "project": own.map(|project| &project.name),

@@ -1,12 +1,12 @@
 //! Unit tests for [`StatusMessage`]: which of the messages an agent reads that may not read the one that shows.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::TestAppContext;
-use rustide_commands::{CommandOrigin, Guarded};
+use rustide_commands::{AgentConnectionId, CommandOrigin, Guarded};
 
 use super::EARLIER_LIMIT;
-use crate::{CommandDispatcher, READ_PROGRAM_OUTPUT, StatusMessage};
+use crate::{AgentFolders, CommandDispatcher, FolderPlace, READ_PROGRAM_OUTPUT, StatusMessage};
 
 /// The file of a frame of which no agent is told, because there is no session.
 const HIDDEN: &str = "/elsewhere/Vault.cs";
@@ -89,6 +89,27 @@ fn take_back_when_the_message_is_about_a_frame_should_make_everybody_read_that_r
     // Assert
     assert_eq!([read_by_agent(&context, &[]), read_by_person(&context)], [StatusMessage::READY; 2]);
     assert_eq!([read_by_agent(&other, &[]), read_by_person(&other)], [StatusMessage::READY, "token7413 was not found"]);
+}
+
+/// Covers REFS-056: an agent that may not use each of the files reads the other text, and a person always the message.
+#[test]
+fn set_naming_files_when_an_agent_may_not_use_one_of_them_should_tell_it_the_other_text() {
+    // Arrange
+    let context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let connection = AgentConnectionId::new(7);
+    context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(folder.path())]));
+    let (own, hidden) = (folder.path().join("Shop.csproj"), PathBuf::from(HIDDEN));
+    let read = |app: &mut gpui::App| StatusMessage::text_for_reader(app).to_string();
+
+    for (files, expected) in [(Vec::new(), "all of it"), (vec![own.clone()], "all of it"), (vec![own, hidden], "less")] {
+        // Act
+        context.update(|app| StatusMessage::set_naming_files(app, "all of it", files.clone(), "less"));
+        let by_agent = context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(connection)), read));
+
+        // Assert
+        assert_eq!([by_agent, read_by_person(&context)], [expected, "all of it"], "case: {files:?}");
+    }
 }
 
 /// However many messages an agent may not read come one after the other, only some of them are kept, and always the last one that everybody may read.

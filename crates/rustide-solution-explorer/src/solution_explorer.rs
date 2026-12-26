@@ -8,12 +8,12 @@ use gpui::{
 };
 use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, GroupPlace, ListSelection, MenuGroup, MenuPopup, MenuPopupEvent, NavigationService,
-    OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, QuestionService, REOPEN_DOCUMENTS, RegistrationError, SelectedItems, SelectedKind,
-    Setting, SettingsRegistry, SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId,
-    ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background,
-    menu_rows_state, moving_line, register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, tool_window,
-    tool_window_toolbar, toolbar_state,
+    CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MenuGroup, MenuPopup, MenuPopupEvent,
+    NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, QuestionService, REOPEN_DOCUMENTS, RegistrationError, SelectedItems,
+    SelectedKind, Setting, SettingsRegistry, SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry,
+    ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent,
+    drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work, register_menu_group, register_options_page,
+    register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -244,7 +244,7 @@ impl SolutionExplorer {
                 app,
                 "solution-explorer.file-operations",
                 "The last operations that made files and folders, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with the item and the reason.",
-                Rc::new(move |reader_app| operations_explorer.read(reader_app).operations.to_json()),
+                Rc::new(move |reader_app| operations_explorer.read(reader_app).operations.to_json_for(&FileAccess::now(reader_app))),
             ),
         ];
         for id in registered.into_iter().filter_map(Result::err) {

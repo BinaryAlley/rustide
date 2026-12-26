@@ -163,6 +163,30 @@ fn stop_file_operation_when_references_are_about_to_change_should_leave_the_file
     assert_eq!((shell.files.results(), shell.text("Sample.Library")), (vec!["stopped".to_owned()], before));
 }
 
+/// Covers REFS-056: a person stops the change of the references of a project outside of the folders of an agent. The agent does not read its name; the person
+/// does.
+#[test]
+fn add_project_reference_when_it_is_stopped_should_not_name_a_project_outside_to_an_agent() {
+    // Arrange
+    let elsewhere = TempDir::new().expect("a temporary folder can be created");
+    let outside = elsewhere.path().join("Vault").join("Vault.csproj");
+    let shell = ReferenceShell::with_projects(|files| Ok(vec![(files.project_path("Sample.Library"), Vec::new()), (outside.clone(), Vec::new())]))
+        .expect("the shell can be set up");
+    let read = || {
+        let by_an_agent = shell.state_for_an_agent("shell.status-bar").get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
+        [shell.files.shell.status(), by_an_agent]
+    };
+    let node = format!("project|{}", outside.to_string_lossy());
+
+    // Act
+    shell.files.shell.start(ADD_PROJECT_REFERENCE, &[("node", &node), ("projects", "Sample.Library")]);
+    shell.files.shell.start("solution-explorer.stop-file-operation", &[]);
+    shell.files.shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!(read(), ["Vault.csproj was not changed, because the operation was stopped.", "The references could not be changed."]);
+}
+
 /// Covers REFS-013, FILEOP-095 and FILEOP-180: a file that cannot be written is left alone, and the reason is told.
 #[test]
 fn add_project_reference_when_the_file_is_write_protected_should_say_why() {

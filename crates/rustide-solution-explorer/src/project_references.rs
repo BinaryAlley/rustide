@@ -23,7 +23,7 @@ use crate::{
     SolutionExplorer,
     file_operations::{FileOperationKind, OperationResult},
     item_creation::CreationEnd,
-    reference_change::{ReferenceChange, ReferenceWork, project_name},
+    reference_change::{NOT_CHANGED, ReferenceChange, ReferenceWork, project_name},
     reference_facts::{add_projects, evaluated_references},
     reference_rows::OtherProject,
     solution_explorer::{no_selection, no_solution},
@@ -230,7 +230,7 @@ impl SolutionExplorer {
     fn start_changing(&mut self, change: ReferenceChange, context: &mut Context<'_, Self>) -> u64 {
         let stop = Arc::new(AtomicBool::new(false));
         let origin = CommandDispatcher::origin(context);
-        let (target, total) = (change.file_name(), change.count());
+        let (project, target, total) = (change.project.clone(), change.file_name(), change.count());
         if let Some(session) = self.solution.read(context).session().cloned() {
             let (waiting, following) = WaitingAccess::follow(context);
             let work = ReferenceWork {
@@ -257,7 +257,9 @@ impl SolutionExplorer {
             });
             ending.detach();
         }
-        self.begin_operation(FileOperationKind::ChangeProjectReferences, target, total, stop, context)
+        let number = self.begin_operation(FileOperationKind::ChangeProjectReferences, target, total, stop, context);
+        self.operations.set_target_file(project);
+        number
     }
 
     /// Selects a neighbor of the selected reference if `change` removes that: the next one that stays, or else the one before, or else the node Dependencies
@@ -303,23 +305,24 @@ impl SolutionExplorer {
                 }
             }
             CreationEnd::Stopped => {
-                StatusMessage::set(context, format!("{} was not changed, because the operation was stopped.", work.change.file_name()));
+                let message = format!("{} was not changed, because the operation was stopped.", work.change.file_name());
+                StatusMessage::set_naming_files(context, message, vec![work.change.project.clone()], NOT_CHANGED);
                 self.operations.finish(OperationResult::Stopped, None);
             }
             CreationEnd::Failed(failure) => {
-                let is_for_agents = !work.access.is_unrestricted() || failure.item == work.change.file_name();
-                self.tell_refusal(&work.change, failure.message.clone(), is_for_agents, context);
-                self.operations.finish(OperationResult::Failed, Some(failure));
+                let named = work.change.files_named_in(&format!("{}: {}", failure.item, failure.message), Some(&work.session), &work.access);
+                self.tell_refusal(&work.change, failure.message.clone(), named.clone(), context);
+                self.operations.fail(failure, named);
             }
         }
         context.notify();
     }
 
-    /// Says why `change` was not made, in the status bar and in the dialog if it started there.
-    fn tell_refusal(&mut self, change: &ReferenceChange, message: String, is_for_agents: bool, context: &mut Context<'_, Self>) {
-        StatusMessage::set(context, message.clone());
+    /// Says why `change` was not made, in the status bar and in the dialog if it started there. `message` names the projects `named`.
+    fn tell_refusal(&mut self, change: &ReferenceChange, message: String, named: Vec<PathBuf>, context: &mut Context<'_, Self>) {
+        StatusMessage::set_naming_files(context, message.clone(), named.clone(), NOT_CHANGED);
         if let Some(form) = self.references.as_mut().filter(|_| change.is_from_dialog) {
-            form.refuse(message, is_for_agents);
+            form.refuse(message, named);
         }
         context.notify();
     }
@@ -398,7 +401,8 @@ fn save_and_go_on(explorer: WeakEntity<SolutionExplorer>, change: ReferenceChang
             let go_on = |this: &mut SolutionExplorer, context: &mut Context<'_, SolutionExplorer>| {
                 let outcome = saved.map_err(SaveProblem::into_message).and_then(|_| this.change_references(change.clone(), context));
                 if let Err(message) = outcome {
-                    this.tell_refusal(&change, message, false, context);
+                    let named = change.files_named_in(&message, this.solution.read(context).session(), &FileAccess::now(context));
+                    this.tell_refusal(&change, message, named, context);
                 }
             };
             if CommandDispatcher::run_for(task_app, origin, |origin_app| explorer.update(origin_app, go_on)).is_err() {

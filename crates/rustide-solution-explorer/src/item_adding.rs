@@ -27,6 +27,7 @@ use crate::{
     new_item_dialog::NewItemDialog,
     new_item_form::{NewItemForm, parse_items},
     new_item_place::NewItemPlace,
+    reference_change::UNNAMED_PROJECT,
     solution_explorer::no_selection,
     tree_paths::{file_in, file_of_a_project, folders_below, names_in},
 };
@@ -346,7 +347,8 @@ impl SolutionExplorer {
     /// Says in the status bar how far the operation is, once it takes long.
     fn show_progress(&self, context: &mut Context<'_, Self>) {
         if self.operations.takes_long() {
-            StatusMessage::set(context, self.operations.long_text());
+            let named = self.operations.target_file().cloned().into_iter().collect();
+            StatusMessage::set_naming_files(context, self.operations.long_text(), named, format!("Changing {UNNAMED_PROJECT}..."));
             context.notify();
         }
     }

@@ -21,7 +21,8 @@ const EARLIER_LIMIT: usize = 16;
 /// An agent that may not read it gets the last message before it that it may read, as if the guarded one had never come: even that there is one would tell
 /// something, such as that a text was not found (DEBUGRUN-082). The same holds for a message about a frame of a paused program, which is shown with
 /// [`Self::set_about_frame`]: an agent reads it only while it may be told of the frame (DEBUGRUN-117). Of a message about documents that did not come back
-/// with their solution an agent reads what it says about the files in its own folders (SOLSTATE-023).
+/// with their solution an agent reads what it says about the files in its own folders (SOLSTATE-023),
+/// and of one that [`Self::set_naming_files`] shows it reads a text without the names.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StatusMessage {
     /// The message.
@@ -55,6 +56,13 @@ enum NamedFiles {
     Lost(LostDocuments),
     /// A file in each sentence.
     Sentences(FileSentences),
+    /// Files that the whole text is about, so that somebody who may not use each of them is told another text.
+    Whole {
+        /// The files.
+        files: Vec<PathBuf>,
+        /// The other text.
+        instead: SharedString,
+    },
 }
 
 impl Global for StatusMessage {}
@@ -77,6 +85,7 @@ impl Message {
             NamedFiles::None => None,
             NamedFiles::Lost(lost) => Some(lost.message_for(access)?),
             NamedFiles::Sentences(sentences) => Some(sentences.message_for(access)?),
+            NamedFiles::Whole { files, instead } => files.iter().any(|file| access.check(file, None).is_err()).then(|| instead.to_string()),
         };
         if let Some(text) = told {
             return Some(Self { text: text.into(), ..self.clone() });
@@ -131,6 +140,12 @@ impl StatusMessage {
         if let Some(text) = sentences.message() {
             Self::show(app, Guarded::open(Message { files: NamedFiles::Sentences(sentences), ..Message::about(text, None) }));
         }
+    }
+
+    /// Shows `text`, which can name each of `files`. An agent that may not use all of them reads `instead`, which names none (REFS-056).
+    pub fn set_naming_files(app: &mut App, text: impl Into<SharedString>, files: Vec<PathBuf>, instead: impl Into<SharedString>) {
+        let files = if files.is_empty() { NamedFiles::None } else { NamedFiles::Whole { files, instead: instead.into() } };
+        Self::show(app, Guarded::open(Message { files, ..Message::about(text, None) }));
     }
 
     /// Shows `text` in the status bar until the next message; a click on it runs `command`, such as the one that shows more about what the text says.
