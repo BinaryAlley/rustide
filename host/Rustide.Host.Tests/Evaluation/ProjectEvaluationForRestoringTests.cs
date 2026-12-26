@@ -12,7 +12,6 @@ public sealed class ProjectEvaluationForRestoringTests : IDisposable
     private const string LibraryProject = """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""";
 
     private readonly SampleProjects _projects = new();
-    private readonly HostOutput _output = new();
 
     public void Dispose() => _projects.Dispose();
 
@@ -116,6 +115,111 @@ public sealed class ProjectEvaluationForRestoringTests : IDisposable
         Assert.Null(files);
     }
 
+    /// <summary>
+    /// Covers RESTORE-053: a project may name as many files as the protocol allows. With one more the host names none, which says that they
+    /// are not known, and the project is evaluated all the same.
+    /// </summary>
+    [Fact]
+    public async Task AnswerRequestAsync_WhenAProjectImportsMoreFilesThanMayBeNamed_ShouldNameNone()
+    {
+        // Arrange
+        string projectPath = _projects.WriteProject("Many", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <Import Project="imported/*.props" />
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+            </Project>
+            """);
+        WriteImports(0, 1);
+        RestoreFiles? withOne = await EvaluateAsync(projectPath);
+        Assert.NotNull(withOne);
+        int countAtTheLimit = 10_000 - withOne.Inputs.Count + 1;
+        WriteImports(1, countAtTheLimit);
+
+        // Act
+        RestoreFiles? atTheLimit = await EvaluateAsync(projectPath);
+        WriteImports(countAtTheLimit, countAtTheLimit + 1);
+        RestoreFiles? beyondIt = await EvaluateAsync(projectPath);
+
+        // Assert
+        Assert.Equal((10_000, 0), (atTheLimit?.Inputs.Count, beyondIt?.Inputs.Count));
+        Assert.Equal(withOne.Folder, beyondIt?.Folder);
+    }
+
+    /// <summary>Covers RESTORE-053: a file that is imported twice, also under another spelling of its path, is named once.</summary>
+    [Fact]
+    public async Task AnswerRequestAsync_WhenAFileIsImportedTwice_ShouldReportItOnce()
+    {
+        // Arrange
+        string shared = Write("shared/Own.props", "<Project />");
+        string projectPath = _projects.WriteProject("Twice", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <Import Project="../shared/Own.props" />
+              <Import Project="../Twice/../shared/./Own.props" />
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+            </Project>
+            """);
+
+        // Act
+        RestoreFiles? files = await EvaluateAsync(projectPath);
+
+        // Assert
+        Assert.NotNull(files);
+        Assert.Single(files.Inputs, input => input == shared);
+        Assert.Equal(files.Inputs.Count, files.Inputs.Distinct().Count());
+        Assert.All(files.Inputs, input => Assert.True(Path.IsPathFullyQualified(input), input));
+    }
+
+    /// <summary>
+    /// Covers RESTORE-053: a project can say anything about the folder for its packages. What the host names is an absolute path or nothing,
+    /// and the project beside it is evaluated as always.
+    /// </summary>
+    [Theory]
+    [InlineData("a long name", 40_000)]
+    [InlineData("a&lt;b&gt;|c?", 1)]
+    [InlineData("line&#10;break", 1)]
+    [InlineData("C:beside", 1)]
+    [InlineData("%00", 1)]
+    [InlineData(" ", 1)]
+    public async Task AnswerRequestAsync_WhenTheFolderForPackagesCannotBeAPath_ShouldNameAnAbsoluteOneOrNone(string folder, int repetitions)
+    {
+        // Arrange
+        string hostilePath = _projects.WriteProject("Hostile", LibraryProject);
+        string repeated = string.Concat(Enumerable.Repeat(folder, repetitions));
+        Write("Hostile/Directory.Build.props", $"<Project><PropertyGroup><MSBuildProjectExtensionsPath>{repeated}</MSBuildProjectExtensionsPath></PropertyGroup></Project>");
+        string plainPath = _projects.WriteProject("Plain", LibraryProject);
+
+        // Act
+        IReadOnlyList<ProjectEvaluatedNotification> evaluated = await EvaluateAllAsync(hostilePath, plainPath);
+
+        // Assert
+        Assert.Equal([hostilePath, plainPath], evaluated.Select(each => each.ProjectPath).Order());
+        ProjectEvaluationOutcome hostile = evaluated.Single(each => each.ProjectPath == hostilePath).Outcome;
+        if (hostile is ProjectEvaluationOutcome.Evaluated { Project.Restore: { } files })
+        {
+            Assert.True(Path.IsPathFullyQualified(files.Folder), files.Folder);
+            Assert.All(files.Inputs, input => Assert.True(Path.IsPathFullyQualified(input), input));
+        }
+        ProjectEvaluationOutcome plain = evaluated.Single(each => each.ProjectPath == plainPath).Outcome;
+        Assert.Equal(plainPath, Assert.IsType<ProjectEvaluationOutcome.Evaluated>(plain).Project.Restore?.Inputs[0]);
+    }
+
+    /// <summary>Writes the files that the project <c>Many</c> imports, from the number <paramref name="start"/> up to, but without, <paramref name="end"/>.</summary>
+    private void WriteImports(int start, int end)
+    {
+        for (int number = start; number < end; number++)
+        {
+            Write($"Many/imported/{number}.props", "<Project />");
+        }
+    }
+
+
+    private async Task<IReadOnlyList<ProjectEvaluatedNotification>> EvaluateAllAsync(params string[] projectPaths)
+    {
+        HostOutput output = new();
+        HostSession session = new(TextReader.Null, output.Writer, TextWriter.Null);
+        await session.AnswerRequestAsync(new EvaluateProjectsRequest(12, _projects.SolutionFolder, projectPaths), CancellationToken.None);
+        return output.ProjectNotifications;
+    }
     private string Write(string relativePath, string content)
     {
         string path = _projects.PathOf(relativePath);
@@ -124,10 +228,7 @@ public sealed class ProjectEvaluationForRestoringTests : IDisposable
         return path;
     }
 
-    private async Task<RestoreFiles?> EvaluateAsync(string projectPath)
-    {
-        HostSession session = new(TextReader.Null, _output.Writer, TextWriter.Null);
-        await session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionFolder, [projectPath]), CancellationToken.None);
-        return Assert.IsType<ProjectEvaluationOutcome.Evaluated>(Assert.Single(_output.ProjectNotifications).Outcome).Project.Restore;
-    }
+    /// <summary>Evaluates one project in a session of its own, and returns what it says for the sake of restoring.</summary>
+    private async Task<RestoreFiles?> EvaluateAsync(string projectPath) =>
+        Assert.IsType<ProjectEvaluationOutcome.Evaluated>(Assert.Single(await EvaluateAllAsync(projectPath)).Outcome).Project.Restore;
 }

@@ -90,6 +90,7 @@ both of 2026-12-19.
   however the project spells it. When a project is made from more than 10,000 files, the host names none of them, only the
   folder, and the packages count as not known (RESTORE-046). A folder that cannot be a path takes nothing away from the
   project or from the others.
+
 ### Settings
 
 - **RESTORE-030** — `packages.download-missing` ("Allow NuGet to download missing packages"), on by default as captured

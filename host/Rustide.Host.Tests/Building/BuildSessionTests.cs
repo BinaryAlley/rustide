@@ -37,4 +37,51 @@ public sealed class BuildSessionTests
         // Assert
         Assert.Equal(["hostReadyNotification"], output.MessageTypes);
     }
+
+    /// <summary>Covers RESTORE-046: the host of the language services restores nothing either, whatever the wish about restoring is.</summary>
+    [Theory]
+    [InlineData("run")]
+    [InlineData("leaveOut")]
+    [InlineData("only")]
+    public async Task RunAsync_WhenTheHostOfTheLanguageServicesIsAskedToRestore_ShouldIgnoreTheRequest(string restore)
+    {
+        // Arrange
+        HostOutput output = new();
+        StringWriter diagnostics = new();
+
+        // Act
+        await new HostSession(new StringReader(RequestLine($"\"{restore}\"")), output.Writer, diagnostics).RunAsync();
+
+        // Assert
+        Assert.Equal(["hostReadyNotification"], output.MessageTypes);
+        Assert.Single(diagnostics.ToString().Split('\n'), said => said.StartsWith("Ignored", StringComparison.Ordinal));
+    }
+
+    /// <summary>Covers RESTORE-046: a request with a wish about restoring that the host does not know is refused as a whole.</summary>
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"\"")]
+    [InlineData("\"Only\"")]
+    [InlineData("\"only \"")]
+    [InlineData("\"sometimes\"")]
+    [InlineData("true")]
+    [InlineData("0")]
+    [InlineData("[\"only\"]")]
+    public async Task RunAsync_WhenTheWishAboutRestoringIsNotKnown_ShouldRefuseTheRequest(string restoreJson)
+    {
+        // Arrange
+        HostOutput output = new();
+        StringWriter diagnostics = new();
+
+        // Act
+        await new BuildSession(new StringReader(RequestLine(restoreJson)), output.Writer, diagnostics).RunAsync();
+
+        // Assert
+        Assert.Equal(["hostReadyNotification"], output.MessageTypes);
+        Assert.Single(diagnostics.ToString().Split('\n'), said => said.StartsWith("Ignored", StringComparison.Ordinal));
+    }
+
+    private static string RequestLine(string restoreJson) =>
+        """{"type":"buildSolutionRequest","body":{"requestId":1,"solutionPath":"C:/Shop.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":CHOICE}}"""
+            .Replace("CHOICE", restoreJson, StringComparison.Ordinal);
 }
