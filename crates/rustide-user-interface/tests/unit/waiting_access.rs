@@ -159,3 +159,28 @@ fn check_place_when_no_agent_is_behind_it_should_refuse_nothing() {
         assert!(following.is_empty() && access.files().is_unrestricted(), "{origin:?}");
     }
 }
+
+/// Covers MCPOPTIONS-041 and MCPOPTIONS-043: work that needs a permission from its beginning to its end stops once that is off, which is said by its name, and
+/// goes on when it is on again. A person needs none.
+#[test]
+fn follow_with_when_the_permission_is_switched_off_should_let_nothing_be_written() {
+    for (origin, is_agent) in [(CommandOrigin::Agent(Some(CONNECTION)), true), (CommandOrigin::User, false)] {
+        // Arrange
+        let shell = WaitingShell::new().expect("the folders can be made");
+        let place = place_of(&shell.given.path().join("new.txt"));
+        let start = |app: &mut App| WaitingAccess::follow_with(app, &[&DELETE_FILES]);
+        let (access, _following) = shell.context.update(|app| CommandDispatcher::run_for(app, origin, start));
+        let answers = || [access.place_to_write(&place).map(drop), access.check_place(&place, false)];
+        let before = answers();
+
+        // Act
+        shell.context.update(|app| switch_agent_permissions_off(app, &[DELETE_FILES.name]));
+        let while_off = answers();
+        shell.context.update(|app| switch_agent_permissions_on(app, &[DELETE_FILES.name]));
+
+        // Assert
+        let is_refused = while_off.iter().all(|answer| answer.as_ref().is_err_and(|reason| reason.contains(DELETE_FILES.name)));
+        assert_eq!(is_refused, is_agent, "{origin:?}: {while_off:?}");
+        assert_eq!((before, answers()), ([Ok(()), Ok(())], [Ok(()), Ok(())]), "{origin:?}");
+    }
+}

@@ -7,6 +7,7 @@ use std::{
 
 use gpui::{App, Subscription};
 use parking_lot::Mutex;
+use rustide_commands::AgentPermission;
 use rustide_platform::is_same_path;
 
 use crate::{AgentFolders, AgentPermissions, ClosedFolders, DELETE_FILES, FileAccess, SettingsRegistry, file_access::OUTSIDE_REFUSAL};
@@ -16,7 +17,8 @@ use crate::{AgentFolders, AgentPermissions, ClosedFolders, DELETE_FILES, FileAcc
 /// knows that MCP or a permission was switched off, that another solution is open, or that a folder was closed to agents.
 ///
 /// Whoever writes a file under a new name calls [`WaitingAccess::follow`] on the user interface thread, lets the value go along to the background thread, and
-/// keeps what else it returns until that has ended. People and Rustide itself are never refused anything here.
+/// keeps what else it returns until that has ended. Work that needs permissions from its beginning to its end calls [`WaitingAccess::follow_with`]. People and
+/// Rustide itself are never refused anything here.
 #[derive(Debug, Clone)]
 pub struct WaitingAccess {
     /// What holds now.
@@ -35,12 +37,12 @@ struct CurrentAccess {
 }
 
 impl CurrentAccess {
-    /// Returns what the one may do now who had the access `files` when the work began.
-    fn now(files: &FileAccess, app: &App) -> Self {
+    /// Returns what the one may do now who had the access `files` when the work began, which needs `needs`.
+    fn now(files: &FileAccess, needs: &[&'static AgentPermission], app: &App) -> Self {
         if files.is_unrestricted() {
             return Self { files: files.clone(), going_on: Ok(()), replacing: Ok(()) };
         }
-        let [going_on, replacing] = [&[][..], &[&DELETE_FILES]].map(|needs| AgentPermissions::check_waiting(app, needs));
+        let [going_on, replacing] = [needs, &[&DELETE_FILES]].map(|needed| AgentPermissions::check_waiting(app, needed));
         Self { files: files.renewed(app), going_on, replacing }
     }
 }
@@ -48,14 +50,20 @@ impl CurrentAccess {
 impl WaitingAccess {
     /// Returns what the one may do on whose behalf something happens right now, which follows every change for as long as the returned subscriptions are kept.
     pub fn follow(app: &mut App) -> (Self, Vec<Subscription>) {
+        Self::follow_with(app, &[])
+    }
+
+    /// Does what [`Self::follow`] does for work that an agent may do only while all of `needs` are on: once one of them is off, nothing may be written any more
+    /// (MCPOPTIONS-041).
+    pub fn follow_with(app: &mut App, needs: &'static [&'static AgentPermission]) -> (Self, Vec<Subscription>) {
         let files = FileAccess::now(app);
-        let current = Arc::new(Mutex::new(CurrentAccess::now(&files, app)));
+        let current = Arc::new(Mutex::new(CurrentAccess::now(&files, needs, app)));
         let access = Self { current: Arc::clone(&current) };
         if files.is_unrestricted() {
             return (access, Vec::new());
         }
         let renew = move |changed_app: &mut App| {
-            let now = CurrentAccess::now(&files, changed_app);
+            let now = CurrentAccess::now(&files, needs, changed_app);
             *current.lock() = now;
         };
         let subscriptions = vec![
@@ -77,7 +85,8 @@ impl WaitingAccess {
     ///
     /// # Errors
     ///
-    /// Returns why the file may not be written, as the sentence that the agent gets. When MCP itself is off it names no permission (MCPOPTIONS-043).
+    /// Returns why the file may not be written, as the sentence that the agent gets. When MCP itself is off it names no permission (MCPOPTIONS-043), and else
+    /// the one that the work needs and that is off.
     pub fn place_to_write(&self, path: &Path) -> Result<PathBuf, String> {
         let current = self.current.lock().clone();
         current.going_on?;

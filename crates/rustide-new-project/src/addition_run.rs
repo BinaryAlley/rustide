@@ -1,7 +1,7 @@
 //! The [`AdditionRun`] type.
 
 use gpui::{App, AsyncApp, Entity};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_platform::is_same_path;
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DebugService, DocumentEntry, FileAccess, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind,
@@ -10,8 +10,11 @@ use rustide_user_interface::{
 
 use crate::{error::AdditionProblem, wanted_project::WantedProject};
 
+/// What an agent needs from the beginning of an addition to its end, because the project is loaded (NEWPROJ-069).
+const NEEDS: &[&AgentPermission] = &[&OPEN_SOLUTIONS];
+
 /// The answer that saves the solution file and adds the project then.
-const SAVE_AND_CONTINUE: QuestionAnswer = QuestionAnswer { id: "save", permissions: &[&OPEN_SOLUTIONS], is_default: false, is_way_out: false };
+const SAVE_AND_CONTINUE: QuestionAnswer = QuestionAnswer { id: "save", permissions: NEEDS, is_default: false, is_way_out: false };
 
 /// The answer that leaves everything as it is.
 const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: true, is_way_out: true };
@@ -58,15 +61,12 @@ impl AdditionRun {
         // Rustide waits for the file when it exits, as for one that is saved. What an agent writes is noted as the agent's (NEWPROJ-069).
         let ((access_now, following), saves, under_way) = app.update(|write_app| {
             let under_way = DocumentEntry::saves(write_app).begin();
-            CommandDispatcher::run_for(write_app, self.origin, |origin_app| (WaitingAccess::follow(origin_app), OpenSolutionSaves::now(origin_app), under_way))
+            CommandDispatcher::run_for(write_app, self.origin, |origin_app| {
+                (WaitingAccess::follow_with(origin_app, NEEDS), OpenSolutionSaves::now(origin_app), under_way)
+            })
         });
         let written = self.wanted.clone();
-        let writing = app.background_executor().spawn(async move {
-            // MCP can have been switched off, or a folder closed, since the work was handed over.
-            access_now.place_to_write(&written.solution).map_err(AdditionProblem::Failed)?;
-            written.write(&added, &access_now.files(), &saves)
-        });
-        let solution = writing.await?;
+        let solution = app.background_executor().spawn(async move { written.write(&added, &access_now, &saves) }).await?;
         drop((following, under_way));
         app.update(|taking_app| {
             if self.is_solution_open(taking_app) {
@@ -96,8 +96,7 @@ impl AdditionRun {
         if DebugService::can_stop(app) {
             return Err(AdditionProblem::Failed(DEBUGGING.to_owned()));
         }
-        CommandDispatcher::run_for(app, self.origin, |origin_app| AgentPermissions::check_going_on(origin_app, &[&OPEN_SOLUTIONS]))
-            .map_err(AdditionProblem::Failed)
+        CommandDispatcher::run_for(app, self.origin, |origin_app| AgentPermissions::check_going_on(origin_app, NEEDS)).map_err(AdditionProblem::Failed)
     }
 
     /// Returns whether the solution file has unsaved edits, in an editor or in a feature such as the Configuration Manager.

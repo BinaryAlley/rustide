@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rustide_platform::normalize_lexically;
 use rustide_text::EncodingDetection;
-use rustide_user_interface::FileAccess;
+use rustide_user_interface::{FileAccess, WaitingAccess};
 use rustide_workspace::{AddedProject, ProjectAdditionError, ProjectConfigurations, SolutionFile, SolutionSaves, TextFile, TextFileError};
 
 use crate::error::AdditionProblem;
@@ -86,20 +86,22 @@ impl WantedProject {
     }
 
     /// Writes `added` into the solution file as `saves` do it, and returns the solution as it is then. What another program writes into the file meanwhile
-    /// stays: then the project is added to that (FILEOP-095).
+    /// stays: then the project is added to that (FILEOP-095). `access` says what may still be done at that moment: the user can have switched something off, or
+    /// closed a folder, since the work was handed over (NEWPROJ-069).
     ///
     /// # Errors
     ///
     /// Returns why that is not possible. The file is as it was then.
-    pub(crate) fn write(&self, added: &AddedProject, access: &FileAccess, saves: &SolutionSaves) -> Result<SolutionFile, AdditionProblem> {
-        self.check_on_disk(access)?;
+    pub(crate) fn write(&self, added: &AddedProject, access: &WaitingAccess, saves: &SolutionSaves) -> Result<SolutionFile, AdditionProblem> {
         // The place that was checked is written, and not its name, which could lead elsewhere by now.
         let place = access.place_to_write(&self.solution).map_err(AdditionProblem::Failed)?;
+        self.check_on_disk(&access.files())?;
         let mut attempts = 1..=MOST_ATTEMPTS;
         loop {
             attempts.next();
             let before = TextFile::read_as(&place, saves.detection()).map_err(|error| self.not_changed(&error))?.text;
             let edited = added.add_to(&self.solution, &before)?;
+            access.check_place(&place, false).map_err(AdditionProblem::Failed)?;
             match saves.replace_text(&place, &before, &edited) {
                 Ok(()) => break,
                 Err(TextFileError::Changed { .. }) if !attempts.is_empty() => {}
