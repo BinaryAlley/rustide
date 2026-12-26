@@ -1,14 +1,15 @@
-//! Unit tests for [`EvaluationGate`] (MCPOPTIONS-061, MCPOPTIONS-065 to MCPOPTIONS-067).
+//! Unit tests for [`EvaluationGate`] (MCPOPTIONS-061, MCPOPTIONS-065 to MCPOPTIONS-067, GITBASE-103).
 
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, Weak},
 };
 
 use rustide_platform::is_same_path;
 use tempfile::TempDir;
 
-use crate::{AgentChange, AgentNoteError, EvaluationCause, EvaluationGate, EvaluationRefusal, EvaluationWork};
+use crate::{AgentChange, AgentNoteError, EvaluationCause, EvaluationGate, EvaluationRefusal, EvaluationWork, RepositoryFinder, WriteMark};
 
 /// The project that the tests ask about.
 const PROJECT: &str = "Shop/App/App.csproj";
@@ -369,4 +370,107 @@ fn note_when_there_is_no_place_for_notes_should_fail_only_for_what_counts() {
 
     // Assert
     assert_eq!(results, [(false, Ok(())), (true, Err(AgentNoteError::Projects)), (true, Err(AgentNoteError::Projects))]);
+}
+
+/// A finder that has every write noted for the same repositories.
+#[derive(Debug)]
+struct FixedFinder(Vec<PathBuf>);
+
+impl RepositoryFinder for FixedFinder {
+    fn repositories_to_note(&self, _paths: &[PathBuf]) -> Vec<PathBuf> {
+        self.0.clone()
+    }
+}
+
+/// Has `gate` note writes for `repositories`, as long as the returned finder is kept.
+fn find(gate: &EvaluationGate, repositories: Vec<PathBuf>) -> Arc<FixedFinder> {
+    let finder = Arc::new(FixedFinder(repositories));
+    let weak: Weak<FixedFinder> = Arc::downgrade(&finder);
+    gate.set_repository_finder(weak);
+    finder
+}
+
+/// Covers GITBASE-103, "Later sessions": a write is noted for the repositories that the finder names, with the folders that agents could use, although no
+/// project reads the file. A person who goes on ends that, but not what is written after it.
+#[test]
+fn forget_repository_when_a_person_goes_on_should_end_what_was_written_before() {
+    // Arrange
+    let folder = NotingFolder::new();
+    let gate = folder.gate(Some(&[]));
+    let _finder = find(&gate, vec![folder.path("")]);
+    let given = folder.0.path().join("given");
+    gate.add_agent_folders([given.clone()]);
+    let write = |name: &str| {
+        let writing = gate.begin_writing(folder.change(name));
+        let noted = (writing.has_to_be_noted(), writing.note());
+        writing.end();
+        noted
+    };
+    let is_noted = |name: &str| folder.gate(Some(&[])).repository_note(&folder.path(name)).is_some();
+
+    // Act
+    let first = write("App/Customer.cs");
+    let found = folder.gate(Some(&[])).repository_note(&folder.path("")).expect("it was noted");
+    let (elsewhere, for_the_solution) = (is_noted("App"), folder.waits_later());
+    let mark = gate.mark();
+    let second = write("App/Customer.cs");
+    gate.forget_repository(&folder.path(""), mark);
+    let after_the_old_mark = is_noted("");
+    gate.forget_repository(&folder.path(""), gate.mark());
+
+    // Assert
+    assert_eq!((first, second), ((true, Ok(())), (true, Ok(()))));
+    assert!(!found.is_unreadable && found.folders.iter().any(|known| known.ends_with("given")) && found.folders.len() == 2, "{found:?}");
+    assert_eq!((elsewhere, for_the_solution), (false, false), "it counts for that repository alone");
+    assert_eq!((after_the_old_mark, is_noted("")), (true, false), "what was written after the mark stays");
+    assert_eq!(gate.agent_folders().len(), 2, "the solution's and {}", given.display());
+}
+
+/// Covers GITBASE-103, "'something was written' when it cannot be read" and "When it cannot be made", and that nothing is noted for no repository.
+#[test]
+fn note_when_the_repository_cannot_be_noted_should_say_so_only_when_there_is_one() {
+    // Arrange
+    let folder = NotingFolder::new();
+    let notes = folder.0.path().join("Private");
+    let gate = folder.gate(Some(&[]));
+    let note = |repositories: Vec<PathBuf>| {
+        let _finder = find(&gate, repositories);
+        gate.begin_writing(folder.change("App/Customer.cs")).note()
+    };
+
+    // Act
+    let without = (note(Vec::new()), gate.repository_note(&folder.path("")));
+    fs::create_dir_all(notes.join("agent-changes")).expect("the folder is writable");
+    fs::write(notes.join("agent-changes/repository-0.json"), "").expect("the folder is writable");
+    let damaged = gate.repository_note(&folder.path("")).map(|found| found.is_unreadable);
+    fs::remove_dir_all(&notes).expect("the folder can be removed");
+    fs::write(&notes, "a file where the folder should be").expect("the folder is writable");
+    let refused = note(vec![folder.path("")]);
+
+    // Assert
+    assert_eq!(without, (Ok(()), None));
+    assert_eq!((damaged, refused), (Some(true), Err(AgentNoteError::Repository)));
+    let no_notes = EvaluationGate::default();
+    assert_eq!((gate.keeps_notes(), no_notes.keeps_notes(), no_notes.repository_note(&folder.path(""))), (true, false, None));
+}
+
+/// Covers GITBASE-103: what an agent has written since a moment, and what it is still writing then.
+#[test]
+fn has_written_since_when_an_agent_writes_should_count_from_its_beginning_to_its_end() {
+    // Arrange
+    let gate = gate_with(Some(&[]));
+    let first = gate.mark();
+
+    // Act
+    let before = gate.has_written_since(WriteMark::default());
+    let writing = gate.begin_writing(AgentChange::of_files([PathBuf::from("Shop/a.txt")]));
+    let during = gate.mark();
+    let while_writing = [first, during].map(|mark| gate.has_written_since(mark));
+    writing.end();
+    let ended = gate.mark();
+
+    // Assert
+    assert!(!before);
+    assert_eq!(while_writing, [true, true]);
+    assert_eq!([first, during, ended].map(|mark| gate.has_written_since(mark)), [true, true, false]);
 }
