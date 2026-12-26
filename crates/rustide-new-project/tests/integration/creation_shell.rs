@@ -252,6 +252,14 @@ impl CreationShell {
         Some(PathBuf::from(self.shell.state("workspace.solution").get("path")?.as_str()?))
     }
 
+    /// Closes the solution and opens it from its file, as a person does. From then on it has the solution folder of [`SOLUTION`], which the load that the shell
+    /// begins with does not know.
+    pub(crate) fn open_the_solution_again(&self) {
+        self.shell.run("file.close-solution", &[]);
+        self.shell.run("file.open-project-solution", &[("path", &self.shell.files.solution_path().to_string_lossy())]);
+        self.settle();
+    }
+
     /// Returns the names of the files of the open documents.
     pub(crate) fn documents(&self) -> Vec<String> {
         let state = self.shell.state("shell.documents");

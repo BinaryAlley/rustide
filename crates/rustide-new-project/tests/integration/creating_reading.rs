@@ -2,10 +2,11 @@
 //! outside of its folders, never a kind that can be the user's, and never what the SDK says about other places.
 
 use rustide_host_protocol::{CreateProjectOutcome, CreationRefusal, LeftOutStep, MissingOffer};
+use rustide_user_interface::StateRegistry;
 use serde_json::{Value, json};
 
 use crate::{
-    creation_shell::{CANCEL, CREATIONS, CreatingHost, CreationShell, KINDS, NEW, last_of},
+    creation_shell::{CANCEL, CREATIONS, CreatingHost, CreationShell, NEW, last_of},
     new_project_shell::{OUTSIDE, succeeded},
 };
 
@@ -19,13 +20,10 @@ const SOMEWHERE: &str = "a project outside the folders AI agents may use";
 const NOT_REPEATED: &str =
     "The .NET SDK could not do this. Only the user can read what it said, because it can name places outside the folders AI agents may use.";
 
-/// The states that tell of a creation.
-const STATES: [&str; 4] = [CREATIONS, KINDS, "shell.status-bar", "shell.question"];
-
-/// Returns what of the states an agent reads that has [`SECRET`] in it, at the moment called `moment`.
+/// Returns what an agent reads that has [`SECRET`] in it, in any state that there is, at the moment called `moment`.
 fn told_secrets(creation: &CreationShell, moment: &str) -> Vec<String> {
-    let tell = |state: &str| format!("{moment}: {state}: {}", creation.shell.state_for_an_agent(state));
-    STATES.map(tell).into_iter().filter(|text| text.contains(SECRET)).collect()
+    let states = creation.shell.context.read(StateRegistry::states).into_iter().map(|(state, _)| (state, creation.shell.state_for_an_agent(state).to_string()));
+    states.filter(|(_, value)| value.contains(SECRET)).map(|(state, value)| format!("{moment}: {state}: {value}")).collect()
 }
 
 /// Lets a person begin the creation of the project [`SECRET`] outside of the agent's folders, and returns the host that is to create it.

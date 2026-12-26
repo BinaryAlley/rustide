@@ -157,12 +157,13 @@ fn new_project_when_no_solution_is_open_should_create_and_open_one() {
 }
 
 /// Covers NEWPROJ-002, NEWPROJ-043, NEWPROJ-044 and NEWPROJ-089: the project goes into the open solution, in the solution folder that was named; everything
-/// else in the file stays, and so do the open documents.
+/// else in the file stays, and so do the open documents, after the new one (DOCWELL-004).
 #[test]
 fn add_new_project_when_the_host_creates_it_should_add_it_to_the_open_solution() {
     for (folder, expected) in [("", "  <Project Path=\"New/Gate/Gate.csproj\" />\n"), ("Tools", "    <Project Path=\"New/Gate/Gate.csproj\" />\n")] {
         // Arrange
         let creation = CreationShell::new().expect("the shell can be set up");
+        creation.open_the_solution_again();
         let old = creation.shell.files.write("Shop/App/Old.cs", "class Old;");
         creation.shell.run("file.open-file", &[("path", &old.to_string_lossy())]);
 
@@ -178,7 +179,7 @@ fn add_new_project_when_the_host_creates_it_should_add_it_to_the_open_solution()
         let text = creation.shell.solution_text();
         assert!(text.contains(expected) && text.contains("<!-- kept -->") && text.contains("App/App.csproj"), "case: {folder:?}: {text}");
         assert_eq!(creation.shell.projects().into_iter().collect::<BTreeSet<_>>(), BTreeSet::from(["App".to_owned(), "Gate".to_owned()]), "case: {folder:?}");
-        assert_eq!(creation.documents(), ["Old.cs", "Program.cs"], "case: {folder:?}");
+        assert_eq!(creation.documents(), ["Program.cs", "Old.cs"], "case: {folder:?}: a new tab takes the first place");
     }
 }
 
