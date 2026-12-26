@@ -93,7 +93,6 @@ fn rule(kind: &str, pattern: &str, own: &str) -> String {
     format!("<{kind} Solution=\"{}\" Project=\"{}\" />", escape_attribute(pattern), escape_attribute(own))
 }
 
-
 #[cfg(test)]
 #[path = "../tests/unit/slnx_addition.rs"]
 mod tests;

@@ -2,10 +2,11 @@
 
 use std::{collections::HashMap, path::PathBuf};
 
+use proptest::prelude::*;
 use rustide_workspace::{ProjectConfigurations, SolutionFile};
 
 use crate::{
-    configuration_files::edit_project_file,
+    configuration_files::{change_project_file, edit_project_file},
     configuration_model::{ConfigurationModel, CopiedName, ModelProject},
 };
 
@@ -329,4 +330,133 @@ fn edit_project_file_when_line_endings_are_mixed_should_keep_each() {
 
     // Assert
     assert!(edited.contains("  <!-- one -->\n  <!-- two -->\r\n"), "{edited:?}");
+}
+
+/// Returns the project App whose file had the configurations `initial` and the platform `AnyCPU`, with `own` now, of which Staging copies Debug.
+fn project_from(initial: &[&str], own: &[&str]) -> ModelProject {
+    let owned = |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_owned()).collect() };
+    let copied = vec![CopiedName { name: "Staging".to_owned(), copied_from: Some("Debug".to_owned()) }];
+    let project = dirty_project(ProjectConfigurations::new(owned(own), vec!["AnyCPU".to_owned()]), copied, Vec::new());
+    ModelProject { initial_configurations: owned(initial), ..project }
+}
+
+/// Covers BUILDCONFIG-055: in the list of names only those that changed do, whatever else is in it and however it is written.
+#[test]
+fn change_project_file_when_a_name_changes_should_change_only_that() {
+    let cases = [
+        ("added", "Debug; Release", &["Debug", "Release", "Live"][..], "Debug; Release; Live"),
+        ("renamed", "Debug;$(Others);release", &["Debug", "Test"], "Debug;$(Others);Test"),
+        ("gone", "Debug;\n      Release\n    ", &["Debug"], "Debug\n    "),
+        ("pulled", "Debug;Nightly;Release;", &["Debug", "Release", "A&B"], "Debug;Nightly;Release;A&amp;B"),
+        ("there already", "Debug;Release;Live", &["Debug", "Release", "Live"], "Debug;Release;Live"),
+    ];
+    for (case, old, own, new) in cases {
+        // Arrange
+        let file = |names: &str| {
+            format!(
+                "<Project>\r\n  <PropertyGroup Label='a'><Configurations>{names}</Configurations>\n    <Platforms>AnyCPU</Platforms></PropertyGroup>\r\n</Project>"
+            )
+        };
+
+        // Act
+        let changed = change_project_file(&file(old), &project_from(&["Debug", "Release"], own));
+
+        // Assert
+        assert_eq!(changed, Ok(file(new)), "case: {case}");
+    }
+}
+
+/// Covers BUILDCONFIG-055: the settings of a new configuration are copied once, with everything in them, and not again when the file has that one already.
+#[test]
+fn change_project_file_when_a_new_configuration_was_saved_already_should_not_copy_again() {
+    // Arrange
+    let group =
+        |name: &str| format!("  <PropertyGroup Condition='&apos;$(Configuration)&apos; == &apos;{name}&apos;'>\n    <A /> <!-- b -->\n  </PropertyGroup>\n");
+    let file = |names: &str, groups: &str| {
+        format!("<Project>\n  <PropertyGroup>\n    <Configurations>{names}</Configurations>\n    <Platforms />\n  </PropertyGroup>\n{groups}</Project>\n")
+    };
+
+    // Act
+    let first = change_project_file(&file("Debug", &group("Debug")), &project_from(&["Debug"], &["Debug", "Staging"])).expect("the file can be changed");
+    let second = change_project_file(&first, &project_from(&["Debug", "Staging"], &["Debug", "Staging", "Live"])).expect("the file can be changed");
+
+    // Assert
+    let expected = |names: &str| file(names, &[group("Debug"), group("Staging")].concat()).replace("<Platforms />", "<Platforms>AnyCPU</Platforms>");
+    assert_eq!((first, second), (expected("Debug;Staging"), expected("Debug;Staging;Live")));
+}
+
+/// Covers BUILDCONFIG-056: a file that is no valid project file, or that gives the names under a condition, is refused with the reason.
+#[test]
+fn change_project_file_when_the_place_is_not_certain_should_say_why() {
+    let under_condition = "it gives its Configurations under a condition.";
+    let cases = [
+        ("<Project><PropertyGroup></Project>", "it is no valid project file: "),
+        ("<Other />", "it is no valid project file: there is no <Project> element"),
+        ("", "it is no valid project file: there is no <Project> element"),
+        ("<Project><PropertyGroup Condition=\"a\"><Configurations>Debug</Configurations></PropertyGroup></Project>", under_condition),
+        ("<Project><PropertyGroup><Configurations Condition=\"a\">Debug</Configurations></PropertyGroup></Project>", under_condition),
+        ("<Project><Choose><When Condition=\"a\"><PropertyGroup><configurations /></PropertyGroup></When></Choose></Project>", under_condition),
+        ("<Project><PropertyGroup><Configurations>Debug<!-- ;Old --></Configurations></PropertyGroup></Project>", "it is written in a way"),
+    ];
+    for (text, expected) in cases {
+        // Act
+        let result = change_project_file(text, &project_from(&["Debug", "Old"], &["Debug"]));
+
+        // Assert
+        let error = result.expect_err("the file is not changed");
+        assert!(error.to_string().starts_with(expected), "case: {text}: {error}");
+    }
+}
+
+/// Covers BUILDCONFIG-055: a condition on what does not change does not matter, and neither does a property inside a target.
+#[test]
+fn change_project_file_when_only_other_names_are_conditional_should_change_the_file() {
+    // Arrange
+    let text = "<Project>\n  <PropertyGroup>\n    <Configurations>Debug</Configurations>\n    <Platforms Condition=\"a\">x64</Platforms>\n  </PropertyGroup>\n  <Target Name=\"T\"><PropertyGroup><Configurations>Other</Configurations></PropertyGroup></Target>\n</Project>\n";
+
+    // Act
+    let changed = change_project_file(text, &project_from(&["Debug"], &["Debug", "Live"]));
+
+    // Assert
+    assert_eq!(changed, Ok(text.replace(">Debug<", ">Debug;Live<")));
+}
+
+/// Returns the text of a project file from parts in unusual spellings, which has the configurations Debug and Release.
+fn project_text() -> impl Strategy<Value = String> {
+    let part = prop::sample::select(vec![
+        "  <!-- <PropertyGroup><Configurations>Old</Configurations></PropertyGroup> -->",
+        "  <PropertyGroup Condition=\"'$(Configuration)' == 'Release'\"><A>1</A></PropertyGroup>",
+        "  <ItemGroup\n    Label='b' ><None Include=\"a;b\"/></ItemGroup>",
+        "  <Target Name=\"T\">\n    <PropertyGroup><Platforms>T</Platforms></PropertyGroup>\n  </Target>",
+        "",
+    ]);
+    let names = prop::sample::select(vec![
+        "  <PropertyGroup><Configurations>Debug;Release</Configurations><Platforms>AnyCPU</Platforms></PropertyGroup>",
+        "  <PropertyGroup>\n    <Platforms>AnyCPU</Platforms>\n    <Configurations\n      >\n      Debug;\n      Release;\n    </Configurations>\n  </PropertyGroup>",
+    ]);
+    let ending = prop::sample::select(vec!["\n", "\r\n"]);
+    let parts = prop::collection::vec((part, ending), 0..4);
+    (prop::sample::select(vec!["", "\u{FEFF}"]), parts.clone(), names, parts).prop_map(|(mark, before, names, after)| {
+        let lines = |chosen: Vec<(&str, &str)>| -> String { chosen.into_iter().flat_map(<[&str; 2]>::from).collect() };
+        format!("{mark}<Project>\n{}{names}\r\n{}</Project>", lines(before), lines(after))
+    })
+}
+
+proptest! {
+    /// Covers BUILDCONFIG-055: without a change no byte differs, and a new name changes nothing outside the list of the names.
+    #[test]
+    fn change_project_file_when_a_name_is_added_should_change_only_the_list(text in project_text()) {
+        // Arrange
+        let both = ["Debug", "Release"];
+
+        // Act
+        let same = change_project_file(&text, &project_from(&both, &both));
+        let changed = change_project_file(&text, &project_from(&both, &["Debug", "Release", "Live"])).expect("the file can be changed");
+
+        // Assert
+        prop_assert_eq!(same, Ok(text.clone()));
+        let without = |file: &str, new: &str| file.replacen(new, "", 1);
+        let candidates = [without(&changed, ";Live"), without(&changed, "\n      Live")];
+        prop_assert!(candidates.contains(&text), "{:?} became {:?}", text, changed);
+    }
 }

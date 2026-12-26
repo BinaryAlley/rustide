@@ -1,6 +1,6 @@
 //! The [`XmlElements`] type.
 
-use std::{borrow::Cow, iter, ops::Range};
+use std::{borrow::Cow, iter, mem, ops::Range};
 
 use quick_xml::{Error, Reader, escape::unescape, events::Event};
 
@@ -17,8 +17,8 @@ const USUAL_STEP: &str = "  ";
 
 /// The elements of an XML file and where they are written in its text, to change some of them and leave everything else as it is (BUILDCONFIG-055).
 ///
-/// All places are ranges of bytes. An element is named by its index: the elements are in the order in which they begin. Of a text that is no valid XML these are
-/// the elements that could be told, and [`Self::check`] says what is wrong with it.
+/// All places are ranges of bytes. An element is named by its index: the elements are in the order in which they begin. Of a text that is no valid XML these
+/// are the elements that could be told, and [`Self::check`] says what is wrong with it.
 #[derive(Debug, Clone)]
 pub struct XmlElements<'text> {
     /// The text.
@@ -303,7 +303,9 @@ impl<'text> XmlElements<'text> {
     fn next_line(&self, place: usize) -> Option<usize> {
         let end = self.line_end(place);
         let rest = self.source(place..end);
-        let is_free = |written: &str| written.is_empty() || written.strip_prefix("<!--").and_then(|comment| comment.strip_suffix("-->")).is_some_and(|inner| !inner.contains("-->"));
+        let is_free = |written: &str| {
+            written.is_empty() || written.strip_prefix("<!--").and_then(|comment| comment.strip_suffix("-->")).is_some_and(|inner| !inner.contains("-->"))
+        };
         (rest.ends_with('\n') && is_free(rest.trim())).then_some(end)
     }
 }
@@ -311,6 +313,25 @@ impl<'text> XmlElements<'text> {
 /// Returns `text` as the value of an attribute between double quotes.
 pub fn escape_attribute(text: &str) -> String {
     escape_xml(text).replace('"', "&quot;")
+}
+
+/// Returns the parts of `written`, a list as XML holds it. A semicolon separates two of them, unless it ends a character's name.
+pub fn list_parts(written: &str) -> Vec<&str> {
+    let mut is_in_character_name = false;
+    let separates = |character: char| match character {
+        '&' => {
+            is_in_character_name = true;
+            false
+        }
+        ';' => !mem::take(&mut is_in_character_name),
+        _ => false,
+    };
+    written.split(separates).collect()
+}
+
+/// Returns `written` with every character that is written by its name or number as that character. What cannot be read so stays.
+pub fn unescape_xml(written: &str) -> String {
+    unescape(written).map_or_else(|_| written.to_owned(), Cow::into_owned)
 }
 
 /// Returns where the value of the attribute `wanted` is that the tag at `tag` of `text` has, without the quotes.

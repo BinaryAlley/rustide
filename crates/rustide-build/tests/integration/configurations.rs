@@ -2011,7 +2011,9 @@ fn save_all_when_another_program_added_a_name_and_a_rule_should_keep_both() {
     let path = shell.path_of("Shop.slnx");
     let lib = "<Project Path=\"Lib/Lib.csproj\">\n    <Build Solution=\"Release|x64\" Project=\"false\" />\n  </Project>";
     let name = "    <BuildType Name=\"Nightly\" />\n";
-    let pulled = SOLUTION.replace("<Project Path=\"Lib/Lib.csproj\" />", lib).replace("    <Platform Name=\"Any CPU\" />\n", &format!("{name}    <Platform Name=\"Any CPU\" />\n"));
+    let pulled = SOLUTION
+        .replace("<Project Path=\"Lib/Lib.csproj\" />", lib)
+        .replace("    <Platform Name=\"Any CPU\" />\n", &format!("{name}    <Platform Name=\"Any CPU\" />\n"));
     fs::write(&path, pulled).expect("the solution file can be written");
 
     // Act
@@ -2055,10 +2057,10 @@ fn save_all_when_a_file_is_no_valid_one_any_more_should_leave_it_and_say_why() {
         shell.run("file.save-all");
 
         // Assert
-        let is_told = |shell: &ConfigShell| {
-            let state = shell.state("shell.status-bar");
+        let is_told = |waiting: &ConfigShell| {
+            let state = waiting.state("shell.status-bar");
             let text = state.get("text").and_then(Value::as_str).unwrap_or_default();
-            text.contains(&*path.to_string_lossy()) && text.contains("could not be saved: it is no valid")
+            text.contains(&format!("{} could not be saved: it is no valid", file.rsplit('/').next().unwrap_or(file)))
         };
         assert!(shell.wait_until(is_told), "case: {file}: {}", shell.state("shell.status-bar"));
         assert_eq!(fs::read_to_string(&path).expect("the file can be read"), broken, "case: {file}");

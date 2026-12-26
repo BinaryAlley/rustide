@@ -59,7 +59,8 @@ fn other_lines<'text>(folder: &Path, file: &SlnLines<'text>, changed: &SolutionC
             section = "";
         } else {
             let is_pair = section == SOLUTION_SECTION && !trimmed.starts_with(['#', ';']) && parse_pair_line(trimmed).is_some();
-            let is_rule = section == PROJECT_SECTION && RuleLine::parse(trimmed).is_some_and(|rule| rule.kind != RuleLineKind::Other && identifiers.contains(&rule.identifier));
+            let is_rule = section == PROJECT_SECTION
+                && RuleLine::parse(trimmed).is_some_and(|rule| rule.kind != RuleLineKind::Other && identifiers.contains(&rule.identifier));
             if is_pair || is_rule {
                 continue;
             }
@@ -80,11 +81,7 @@ fn read_current(folder: &Path, text: &str) -> Result<SolutionConfigurations, Sol
 }
 
 /// Returns the identifier, as it is written, and the path of each project that `file` declares and `configurations` maps.
-fn mapped_projects<'text, 'path>(
-    folder: &Path,
-    file: &SlnLines<'text>,
-    configurations: &'path SolutionConfigurations,
-) -> Vec<(&'text str, &'path Path)> {
+fn mapped_projects<'text, 'path>(folder: &Path, file: &SlnLines<'text>, configurations: &'path SolutionConfigurations) -> Vec<(&'text str, &'path Path)> {
     let declared = file.lines.iter().filter_map(|line| declared_project(line.text));
     let mapped = declared.filter_map(|project| {
         let (path, _) = configurations.mappings().get_key_value(&resolve_path(folder, project.path))?;
@@ -134,9 +131,11 @@ impl SlnWriter<'_, '_> {
                 }
             }
         }
-        let is_there = |configuration: &str, platform: &str| there.iter().any(|pair| pair.0.eq_ignore_ascii_case(configuration) && pair.1.eq_ignore_ascii_case(platform));
+        let is_there =
+            |configuration: &str, platform: &str| there.iter().any(|pair| pair.0.eq_ignore_ascii_case(configuration) && pair.1.eq_ignore_ascii_case(platform));
         let is_empty = there.is_empty();
-        let new = pairs_of(self.wanted).filter(|(configuration, platform)| (is_empty || self.is_new(configuration, platform)) && !is_there(configuration, platform));
+        let new =
+            pairs_of(self.wanted).filter(|(configuration, platform)| (is_empty || self.is_new(configuration, platform)) && !is_there(configuration, platform));
         Ok(new.map(|(configuration, platform)| format!("{configuration}|{platform} = {configuration}|{platform}")).collect())
     }
 
@@ -186,7 +185,8 @@ impl SlnWriter<'_, '_> {
             let chosen = self.wanted.mappings().get(path).and_then(|mapping| mapping.selection(configuration, platform).cloned());
             let Some(chosen) = chosen.or_else(|| is_new.then(|| self.wanted.selection_for(path, configuration, platform))) else { continue };
             if is_new || !chosen.is_same_as(&self.current.selection_for(path, configuration, platform)) {
-                let of_pair: Vec<(usize, &RuleLine)> = rules.iter().filter(|(_, rule)| rule.is_for(configuration, platform)).map(|(index, rule)| (*index, rule)).collect();
+                let of_pair: Vec<(usize, &RuleLine)> =
+                    rules.iter().filter(|(_, rule)| rule.is_for(configuration, platform)).map(|(index, rule)| (*index, rule)).collect();
                 self.edit_pair(&format!("{{{identifier}}}.{configuration}|{platform}"), &of_pair, &chosen, &mut lines);
             }
         }

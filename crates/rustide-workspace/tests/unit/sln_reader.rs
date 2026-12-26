@@ -169,7 +169,8 @@ fn read_sln_with_configurations_when_mapping_lines_are_incomplete_should_ignore_
 #[test]
 fn parse_when_a_line_is_a_rule_should_tell_its_parts() {
     // Act
-    let read = ["\t{ab}.Debug|Any CPU.ActiveCfg=Live|x64", "{AB}.Debug|Any CPU.Build.0 = Live|x64", "AB.Debug|Any CPU.Deploy.0 = Live|x64"].map(RuleLine::parse);
+    let read =
+        ["\t{ab}.Debug|Any CPU.ActiveCfg=Live|x64", "{AB}.Debug|Any CPU.Build.0 = Live|x64", "AB.Debug|Any CPU.Deploy.0 = Live|x64"].map(RuleLine::parse);
     let others = ["{AB}.Debug.ActiveCfg = A|B", "{AB} = {CD}", "# note", ""].map(RuleLine::parse);
 
     // Assert

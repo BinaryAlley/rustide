@@ -136,7 +136,8 @@ fn read_slnx_with_configurations_when_there_is_no_configurations_element_should_
 #[test]
 fn read_slnx_with_configurations_when_no_platform_is_named_should_apply_rules_to_the_named_configurations() {
     // Arrange
-    let text = "<Solution><Configurations><BuildType Name=\"Live\" /></Configurations><Project Path=\"App.csproj\"><Build Project=\"false\" /></Project></Solution>";
+    let text =
+        "<Solution><Configurations><BuildType Name=\"Live\" /></Configurations><Project Path=\"App.csproj\"><Build Project=\"false\" /></Project></Solution>";
     let folder = Path::new("Folder");
 
     // Act

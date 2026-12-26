@@ -1,210 +1,269 @@
-//! Changing the configuration names of project files, keeping everything else as it is (BUILDCONFIG-050).
+//! Changing the configuration names of project files, keeping everything else as it is (BUILDCONFIG-050, BUILDCONFIG-055, BUILDCONFIG-056).
 
-use rustide_workspace::{TextLines, attribute_of, escape_xml, indent_of};
+use rustide_workspace::{ChildPlace, NameChanges, TextInsertions, XmlElement, XmlElements, escape_attribute, escape_xml, list_parts, unescape_xml};
 
-use crate::configuration_model::ModelProject;
+use crate::{
+    configuration_model::{CopiedName, ModelProject},
+    error::ProjectFileEditError,
+};
 
-/// Returns the text of the project file at `path`, which `text` is, with the project's configurations and platforms set as `project` says. A new
-/// configuration copies the settings of the one it was copied from.
-pub(crate) fn edit_project_file(text: &str, project: &ModelProject) -> String {
-    if !project.is_dirty() {
-        return text.to_owned();
+/// The element that holds properties.
+const PROPERTY_GROUP: &str = "PropertyGroup";
+
+/// Returns the text of the project file that `text` is, with what `project` changed of its configurations and platforms written into it. Without a difference
+/// the text is the same.
+///
+/// # Errors
+///
+/// Returns why the file cannot be changed: it is no valid project file, it gives the names under a condition, or something else in it would be lost.
+pub(crate) fn change_project_file(text: &str, project: &ModelProject) -> Result<String, ProjectFileEditError> {
+    let file = XmlElements::of(text);
+    file.check().map_err(|reason| ProjectFileEditError::Invalid { reason })?;
+    let roots: Vec<&str> = file.all().filter(|(_, element)| element.parent.is_none()).map(|(_, element)| element.name.as_str()).collect();
+    if roots != ["Project"] {
+        return Err(ProjectFileEditError::Invalid { reason: "there is no <Project> element, or something beside it".to_owned() });
     }
-    let parsed = TextLines::of(text);
-    let mut lines = parsed.to_owned_lines();
-    let mut added_copies: Vec<String> = Vec::new();
-    for copied in &project.copied_configurations {
-        if let Some(source) = &copied.copied_from {
-            for block in conditioned_group_copies(&lines, source, &copied.name, Axis::Configuration) {
-                added_copies.extend(block);
-            }
+    for axis in Axis::ALL {
+        if !axis.changes(project).is_empty() && has_conditional_property(&file, axis) {
+            return Err(ProjectFileEditError::UnderCondition { property: axis.property() });
         }
     }
-    for copied in &project.copied_platforms {
-        if let Some(source) = &copied.copied_from {
-            for block in conditioned_group_copies(&lines, source, &copied.name, Axis::Platform) {
-                added_copies.extend(block);
-            }
-        }
-    }
-    let configuration_text = project.own.configurations().join(";");
-    let platform_text = project.own.platforms().join(";");
-    let is_property_updated = update_property(&mut lines, "Configurations", &configuration_text);
-    let is_platforms_updated = update_property(&mut lines, "Platforms", &platform_text);
-    let mut inserted = Vec::new();
-    if !is_property_updated {
-        inserted.push(format!("<Configurations>{}</Configurations>", escape_xml(&configuration_text)));
-    }
-    if !is_platforms_updated {
-        inserted.push(format!("<Platforms>{}</Platforms>", escape_xml(&platform_text)));
-    }
-    if !inserted.is_empty() {
-        insert_into_first_property_group(&mut lines, &inserted);
-    }
-    if !added_copies.is_empty() {
-        let closing = lines.iter().rposition(|line| line.trim() == "</Project>").unwrap_or(lines.len());
-        lines.splice(closing..closing, added_copies);
-    }
-    parsed.join(&lines)
+    let edited = edit_project_file(text, project);
+    let read = XmlElements::of(&edited);
+    let may_change = |changed: &XmlElements<'_>, index: usize| Axis::ALL.iter().any(|axis| is_lasting_property(changed, index, *axis));
+    let is_right = read.check().is_ok() && file.is_kept_in(&read, may_change) && Axis::ALL.iter().all(|axis| says(&read, *axis, project));
+    if is_right { Ok(edited) } else { Err(ProjectFileEditError::WouldLose) }
 }
 
-/// Which part of a condition names the value being copied.
+/// Returns the text of the project file that `text` is, with the project's configurations and platforms set as `project` says. A new configuration or platform
+/// copies the settings of the one it was copied from.
+///
+/// This is about text alone and takes a broken file as well as it can. [`change_project_file`] is what a file is changed with.
+fn edit_project_file(text: &str, project: &ModelProject) -> String {
+    let file = XmlElements::of(text);
+    let Some(root) = file.all().find(|(_, element)| element.name == "Project").map(|(index, _)| index).filter(|_| project.is_dirty()) else {
+        return text.to_owned();
+    };
+    let mut edits = TextInsertions::new(text);
+    let missing: Vec<String> = Axis::ALL.iter().filter(|axis| !edit_property(&file, &mut edits, **axis, project)).map(|axis| axis.element(project)).collect();
+    let mut at_the_end = Vec::new();
+    if !missing.is_empty() {
+        let is_open = |element: &XmlElement| element.is_single_tag || element.end_tag.is_some();
+        let group = file.children(root).find(|(index, element)| element.name == PROPERTY_GROUP && is_open(element) && !has_condition(&file, *index));
+        if let Some((group, _)) = group {
+            file.insert_child(&mut edits, group, ChildPlace::First, &missing);
+        } else {
+            let step = file.step();
+            at_the_end.push(format!("<{PROPERTY_GROUP}>"));
+            at_the_end.extend(missing.iter().map(|element| format!("{step}{element}")));
+            at_the_end.push(format!("</{PROPERTY_GROUP}>"));
+        }
+    }
+    at_the_end.extend(Axis::ALL.iter().flat_map(|axis| axis.copied_groups(&file, root, project)));
+    if !at_the_end.is_empty() {
+        file.insert_child(&mut edits, root, ChildPlace::Last, &at_the_end);
+    }
+    edits.finish()
+}
+
+/// Which names of a project something is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Axis {
-    /// The configuration.
+    /// The configurations.
     Configuration,
-    /// The platform.
+    /// The platforms.
     Platform,
 }
 
-/// Returns copies of every `PropertyGroup` whose condition names `source` on `axis`, with the condition changed to `new_name`. A group that has no ending
-/// before the next group or the end of the project is skipped.
-fn conditioned_group_copies(lines: &[String], source: &str, new_name: &str, axis: Axis) -> Vec<Vec<String>> {
-    let mut copies = Vec::new();
-    let mut index = 0;
-    while index < lines.len() {
-        let trimmed = lines.get(index).map_or("", |line| line.trim_start());
-        if trimmed.starts_with("<PropertyGroup") && condition_names(trimmed, source, axis) {
-            let mut copy_block = vec![replace_condition_name(lines.get(index).map_or("", String::as_str), source, new_name, axis)];
-            let mut cursor = index.saturating_add(1);
-            let mut is_closed = false;
-            while let Some(line) = lines.get(cursor) {
-                if line.trim_start().starts_with("</PropertyGroup>") {
-                    copy_block.push(line.clone());
-                    is_closed = true;
-                    cursor = cursor.saturating_add(1);
-                    break;
-                }
-                if line.trim_start().starts_with("<PropertyGroup") || line.trim() == "</Project>" {
-                    break;
-                }
-                copy_block.push(line.clone());
-                cursor = cursor.saturating_add(1);
-            }
-            if is_closed {
-                copies.push(copy_block);
-                index = cursor;
-                continue;
-            }
-        }
-        index = index.saturating_add(1);
-    }
-    copies
-}
+impl Axis {
+    /// Both, in the order in which they are written.
+    const ALL: [Self; 2] = [Self::Configuration, Self::Platform];
 
-/// Returns whether the `Condition` attribute of `line` names `source` on `axis`.
-fn condition_names(line: &str, source: &str, axis: Axis) -> bool {
-    let Some(condition) = attribute_of(line, "Condition") else { return false };
-    let Some((_, right)) = condition.split_once("==") else { return false };
-    let right = right.trim().trim_matches('\'');
-    match axis {
-        Axis::Configuration => right.split('|').next().is_some_and(|configuration| configuration.trim().eq_ignore_ascii_case(source)),
-        Axis::Platform => right.split_once('|').is_some_and(|(_, platform)| platform.trim().eq_ignore_ascii_case(source)),
-    }
-}
-
-/// Returns `line` with the condition's configuration or platform `source` changed to `new_name`.
-fn replace_condition_name(line: &str, source: &str, new_name: &str, axis: Axis) -> String {
-    let Some(marker) = line.find("Condition=") else { return line.to_owned() };
-    let Some(relative_equals) = line.get(marker..).and_then(|rest| rest.find("==")) else { return line.to_owned() };
-    let value_start = marker.saturating_add(relative_equals).saturating_add(2);
-    let Some(tail) = line.get(value_start..) else { return line.to_owned() };
-    let Some(quote) = tail.find('\'') else { return line.to_owned() };
-    let value_begin = value_start.saturating_add(quote).saturating_add(1);
-    let Some(value_tail) = line.get(value_begin..) else { return line.to_owned() };
-    let Some(value_end_quote) = value_tail.find('\'') else { return line.to_owned() };
-    let value = value_tail.get(..value_end_quote).unwrap_or_default();
-    let replaced = match axis {
-        Axis::Configuration => match value.split_once('|') {
-            Some((_configuration, platform)) => format!("{new_name}|{platform}"),
-            None => {
-                if value.eq_ignore_ascii_case(source) {
-                    new_name.to_owned()
-                } else {
-                    value.to_owned()
-                }
-            }
-        },
-        Axis::Platform => match value.split_once('|') {
-            Some((configuration, _)) => format!("{configuration}|{new_name}"),
-            None => {
-                if value.eq_ignore_ascii_case(source) {
-                    new_name.to_owned()
-                } else {
-                    value.to_owned()
-                }
-            }
-        },
-    };
-    let mut changed = String::new();
-    changed.push_str(line.get(..value_begin).unwrap_or_default());
-    changed.push_str(&replaced);
-    changed.push_str(line.get(value_begin.saturating_add(value_end_quote)..).unwrap_or_default());
-    changed
-}
-
-/// Updates every `<PropertyName>...</PropertyName>` or `<PropertyName />` element in `lines` to hold `value`, and returns whether any was there.
-fn update_property(lines: &mut [String], name: &str, value: &str) -> bool {
-    let open = format!("<{name}>");
-    let close = format!("</{name}>");
-    let empty = format!("<{name} />");
-    let empty_compact = format!("<{name}/>");
-    let mut found = false;
-    for line in lines.iter_mut() {
-        let trimmed_start = line.find(&open);
-        let trimmed_end = line.find(&close);
-        if let (Some(start), Some(end)) = (trimmed_start, trimmed_end)
-            && end > start
-        {
-            let value_start = start.saturating_add(open.len());
-            let replacement = format!("{}{}{}", line.get(..value_start).unwrap_or_default(), escape_xml(value), line.get(end..).unwrap_or_default());
-            *line = replacement;
-            found = true;
-        } else if let Some(start) = line.find(&empty).or_else(|| line.find(&empty_compact)) {
-            let tag = if line.get(start..).is_some_and(|rest| rest.starts_with(&empty)) { &empty } else { &empty_compact };
-            let replacement = format!(
-                "{}{open}{}{close}{}",
-                line.get(..start).unwrap_or_default(),
-                escape_xml(value),
-                line.get(start.saturating_add(tag.len())..).unwrap_or_default()
-            );
-            *line = replacement;
-            found = true;
+    /// Returns the name of the property that lists the names.
+    const fn property(self) -> &'static str {
+        match self {
+            Self::Configuration => "Configurations",
+            Self::Platform => "Platforms",
         }
     }
-    found
+
+    /// Returns the names that `project` is to have.
+    fn names(self, project: &ModelProject) -> &[String] {
+        match self {
+            Self::Configuration => project.own.configurations(),
+            Self::Platform => project.own.platforms(),
+        }
+    }
+
+    /// Returns the names that the file of `project` had when it was read or written last.
+    const fn initial_names(self, project: &ModelProject) -> &Vec<String> {
+        match self {
+            Self::Configuration => &project.initial_configurations,
+            Self::Platform => &project.initial_platforms,
+        }
+    }
+
+    /// Returns what is different between the two.
+    fn changes(self, project: &ModelProject) -> NameChanges {
+        NameChanges::between(self.initial_names(project), self.names(project))
+    }
+
+    /// Returns the property with all names of `project`.
+    fn element(self, project: &ModelProject) -> String {
+        let property = self.property();
+        format!("<{property}>{}</{property}>", escape_xml(&self.names(project).join(";")))
+    }
+
+    /// Returns a copy of each group directly in the element `root` of `file` that is for a name whose settings a new one of `project` copies, for that one.
+    fn copied_groups(self, file: &XmlElements<'_>, root: usize, project: &ModelProject) -> Vec<String> {
+        let copied: &[CopiedName] = match self {
+            Self::Configuration => &project.copied_configurations,
+            Self::Platform => &project.copied_platforms,
+        };
+        let is_in_file = |name: &str| self.initial_names(project).iter().any(|known| known.eq_ignore_ascii_case(name));
+        let new = copied.iter().filter(|entry| !is_in_file(&entry.name));
+        let sources = new.filter_map(|entry| entry.copied_from.as_deref().map(|source| (entry.name.as_str(), source)));
+        let groups = |name: &str, source: &str| -> Vec<String> {
+            let closed = file.children(root).filter(|(_, element)| element.name == PROPERTY_GROUP && element.end_tag.is_some());
+            closed.filter_map(|(index, element)| self.copied_group(file, index, element, source, name)).collect()
+        };
+        sources.flat_map(|(name, source)| groups(name, source)).collect()
+    }
+
+    /// Returns a copy for `name` of `group`, the element of `file` at `index`, or `None` when the group is not for `source`.
+    fn copied_group(self, file: &XmlElements<'_>, index: usize, group: &XmlElement, source: &str, name: &str) -> Option<String> {
+        let condition = file.attribute(index, "Condition").filter(|condition| self.is_named_in(condition, source))?;
+        let place = file.attribute_place(index, "Condition")?;
+        let changed = self.renamed_in(&condition, source, name);
+        let written = if changed == condition { file.source(place.clone()).to_owned() } else { escape_attribute(&changed) };
+        let is_in_single_quotes = file.source(group.tag.start..place.start).ends_with('\'');
+        let written = if is_in_single_quotes { written.replace('\'', "&apos;") } else { written };
+        Some(format!("{}{written}{}", file.source(group.tag.start..place.start), file.source(place.end..group.place().end)))
+    }
+
+    /// Returns whether `condition` compares with `source`.
+    fn is_named_in(self, condition: &str, source: &str) -> bool {
+        let Some((_, right)) = condition.split_once("==") else { return false };
+        let right = right.trim().trim_matches('\'');
+        match self {
+            Self::Configuration => right.split('|').next().is_some_and(|configuration| configuration.trim().eq_ignore_ascii_case(source)),
+            Self::Platform => right.split_once('|').is_some_and(|(_, platform)| platform.trim().eq_ignore_ascii_case(source)),
+        }
+    }
+
+    /// Returns `condition` with `name` where it compares with `source`. A condition that has no value between quotes there stays as it is.
+    fn renamed_in(self, condition: &str, source: &str, name: &str) -> String {
+        let after_equals = condition.split_once("==").and_then(|(left, right)| right.split_once('\'').map(|(space, rest)| (left, space, rest)));
+        let Some((left, space, (value, after))) = after_equals.and_then(|(left, space, rest)| Some((left, space, rest.split_once('\'')?))) else {
+            return condition.to_owned();
+        };
+        let renamed = match (self, value.split_once('|')) {
+            (Self::Configuration, Some((_, platform))) => format!("{name}|{platform}"),
+            (Self::Platform, Some((configuration, _))) => format!("{configuration}|{name}"),
+            (Self::Configuration | Self::Platform, None) if value.eq_ignore_ascii_case(source) => name.to_owned(),
+            (Self::Configuration | Self::Platform, None) => value.to_owned(),
+        };
+        format!("{left}=={space}'{renamed}'{after}")
+    }
 }
 
-/// Inserts `elements` into the first `<PropertyGroup>` element of `lines`, or adds a `PropertyGroup` at the end of the project when there is none.
-fn insert_into_first_property_group(lines: &mut Vec<String>, elements: &[String]) {
-    let group = lines.iter().position(|line| line.trim_start().starts_with("<PropertyGroup"));
-    let Some(group) = group else {
-        let closing = lines.iter().rposition(|line| line.trim() == "</Project>").unwrap_or(lines.len());
-        let mut added = vec!["  <PropertyGroup>".to_owned()];
-        added.extend(elements.iter().map(|element| format!("    {element}")));
-        added.push("  </PropertyGroup>".to_owned());
-        lines.splice(closing..closing, added);
-        return;
-    };
-    let line = lines.get(group).cloned().unwrap_or_default();
-    let indent = format!("{}  ", indent_of(&line));
-    let added: Vec<String> = elements.iter().map(|element| format!("{indent}{element}")).collect();
-    if line.contains("</PropertyGroup>") {
-        let inner = line.replacen("</PropertyGroup>", &format!("{}{}</PropertyGroup>", added.join(""), indent), 1);
-        if let Some(slot) = lines.get_mut(group) {
-            *slot = inner;
+/// Changes the names of `axis` in the properties of `file` that always hold, and returns whether there are any, or others that hold sometimes. A property that
+/// is empty gets all names.
+fn edit_property(file: &XmlElements<'_>, edits: &mut TextInsertions<'_>, axis: Axis, project: &ModelProject) -> bool {
+    let lasting: Vec<(usize, &XmlElement)> = file.all().filter(|(index, _)| is_lasting_property(file, *index, axis)).collect();
+    let Some((last, _)) = lasting.last().copied() else { return has_conditional_property(file, axis) };
+    let changes = axis.changes(project);
+    for (index, element) in lasting {
+        let written = content_of(file, element);
+        if index == last && written.trim().is_empty() {
+            let names = escape_xml(&axis.names(project).join(";"));
+            if element.is_single_tag {
+                let opened = file.source(element.tag.clone()).trim_end_matches("/>").trim_end();
+                edits.replace(element.tag.clone(), format!("{opened}>{names}</{}>", element.name));
+            } else {
+                edits.replace(element.tag.end..element.tag.end.saturating_add(written.len()), names);
+            }
+            continue;
         }
-        return;
+        let added = if index == last { changes.added.as_slice() } else { &[] };
+        let new_list = changed_list(written, axis.initial_names(project), &changes, added.iter().map(|(_, name)| name.as_str()));
+        if new_list != written {
+            edits.replace(element.tag.end..element.tag.end.saturating_add(written.len()), new_list);
+        }
     }
-    if line.trim_end().ends_with("/>") {
-        let opened = format!("{}>", line.trim_end().trim_end_matches("/>").trim_end());
-        let mut replacement = vec![opened];
-        replacement.extend(added);
-        replacement.push(format!("{}</PropertyGroup>", indent_of(&line)));
-        lines.splice(group..=group, replacement);
-        return;
+    true
+}
+
+/// Returns `written`, a list of names as a property holds it, with `changes`, which were made to the names `initial`, and with the names `added` behind the
+/// others. What else is in the list stays, and so do the spaces and line breaks.
+fn changed_list<'name>(written: &str, initial: &[String], changes: &NameChanges, added: impl Iterator<Item = &'name str>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut known: Vec<String> = Vec::new();
+    let mut spaces_before = "";
+    for part in list_parts(written) {
+        let trimmed = part.trim();
+        let Some(name) = changes.name_after(initial, &unescape_xml(trimmed)).map(str::to_owned) else { continue };
+        if !trimmed.is_empty() {
+            spaces_before = part.get(..part.len().saturating_sub(part.trim_start().len())).unwrap_or_default();
+        }
+        parts.push(if name == unescape_xml(trimmed) { part.to_owned() } else { part.replacen(trimmed, &escape_xml(&name), 1) });
+        known.push(name);
     }
-    lines.splice(group.saturating_add(1)..group.saturating_add(1), added);
+    let spaces_before = if parts.len() > 1 { spaces_before } else { "" };
+    let joined = parts.join(";");
+    let kept = joined.trim_end();
+    let spaces_after = written.get(written.trim_end().len()..).unwrap_or_default();
+    let new = added.filter(|name| !known.iter().any(|known| known.eq_ignore_ascii_case(name)));
+    let result = new.fold(kept.to_owned(), |list, name| {
+        let separator = if list.is_empty() || list.ends_with(';') { "" } else { ";" };
+        format!("{list}{separator}{spaces_before}{}", escape_xml(name))
+    });
+    format!("{result}{spaces_after}")
+}
+
+/// Returns whether the last property of `file` for `axis` that always holds has what `project` changed of the names. When something other than text is in the
+/// list, such as a comment, that is not certain.
+fn says(file: &XmlElements<'_>, axis: Axis, project: &ModelProject) -> bool {
+    let changes = axis.changes(project);
+    if changes.is_empty() {
+        return true;
+    }
+    let last = file.all().rfind(|(index, _)| is_lasting_property(file, *index, axis));
+    let written = last.map_or("", |(_, element)| content_of(file, element));
+    let names: Vec<String> = list_parts(written).into_iter().map(|part| unescape_xml(part.trim())).collect();
+    let has = |name: &str| names.iter().any(|known| known.eq_ignore_ascii_case(name));
+    let new = changes.replaced.iter().map(|(_, name)| name).chain(changes.added.iter().map(|(_, name)| name));
+    let old = axis.initial_names(project).iter().filter(|name| changes.name_after(axis.initial_names(project), name).is_none());
+    !written.contains('<') && new.into_iter().all(|name| has(name)) && !old.into_iter().any(|name| has(name))
+}
+
+/// Returns what is between the tags of `element`.
+fn content_of<'text>(file: &XmlElements<'text>, element: &XmlElement) -> &'text str {
+    element.end_tag.as_ref().map_or("", |end_tag| file.source(element.tag.end..end_tag.start))
+}
+
+/// Returns whether the element of `file` at `index` is the property of `axis` in a place where it always holds: in a group directly in the project, without a
+/// condition.
+fn is_lasting_property(file: &XmlElements<'_>, index: usize, axis: Axis) -> bool {
+    let is_property =
+        file.get(index).is_some_and(|element| element.name.eq_ignore_ascii_case(axis.property()) && (element.is_single_tag || element.end_tag.is_some()));
+    let around: Vec<&str> = file.ancestors(index).map(|element| element.name.as_str()).collect();
+    is_property && around == [PROPERTY_GROUP, "Project"] && !has_condition(file, index)
+}
+
+/// Returns whether `file` has the property of `axis` in a place where it holds only sometimes. What is in a target does not count, since it is not there when
+/// the configurations are read.
+fn has_conditional_property(file: &XmlElements<'_>, axis: Axis) -> bool {
+    file.all().any(|(index, element)| {
+        let is_in = |name: &str| file.ancestors(index).any(|ancestor| ancestor.name == name);
+        element.name.eq_ignore_ascii_case(axis.property()) && is_in(PROPERTY_GROUP) && !is_in("Target") && !is_lasting_property(file, index, axis)
+    })
+}
+
+/// Returns whether the element of `file` at `index` or the group that it is in has a condition.
+fn has_condition(file: &XmlElements<'_>, index: usize) -> bool {
+    let parent = file.get(index).and_then(|element| element.parent);
+    [Some(index), parent].into_iter().flatten().any(|element| file.attribute_place(element, "Condition").is_some())
 }
 
 #[cfg(test)]

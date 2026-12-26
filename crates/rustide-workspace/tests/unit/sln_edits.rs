@@ -42,7 +42,12 @@ fn edit_sln_when_one_pair_differs_should_change_only_its_lines() {
     let release = "    {b}.Release|Any CPU.ActiveCfg = Release|Any CPU\n";
     let cases = [
         ("nothing", ("Debug", "Debug", true), both, both.to_owned()),
-        ("another configuration", ("Debug", "Release", true), both, both.replace("ActiveCfg=Debug", "ActiveCfg= Release").replace("Build.0 = Debug", "Build.0 = Release")),
+        (
+            "another configuration",
+            ("Debug", "Release", true),
+            both,
+            both.replace("ActiveCfg=Debug", "ActiveCfg= Release").replace("Build.0 = Debug", "Build.0 = Release"),
+        ),
         ("not built", ("Debug", "Debug", false), both, "    {b}.Debug|Any CPU.ActiveCfg=Debug|Any CPU\n".to_owned()),
         ("built", ("Release", "Release", true), release, format!("{release}    {{b}}.Release|Any CPU.Build.0 = Release|Any CPU\n")),
     ];
@@ -70,10 +75,9 @@ fn edit_sln_when_names_change_should_change_only_their_lines() {
     let pair = "    Release|Any CPU = Release|Any CPU\n";
     let rule = "    {b}.Release|Any CPU.ActiveCfg = Release|Any CPU\n";
     let without = gone.iter().fold(SOLUTION.to_owned(), |text, line| text.replace(line, ""));
-    let expected = without.replace(pair, &format!("{pair}    Staging|Any CPU = Staging|Any CPU\n")).replace(
-        rule,
-        &format!("{rule}    {{b}}.Staging|Any CPU.ActiveCfg = Debug|Any CPU\n    {{b}}.Staging|Any CPU.Build.0 = Debug|Any CPU\n"),
-    );
+    let expected = without
+        .replace(pair, &format!("{pair}    Staging|Any CPU = Staging|Any CPU\n"))
+        .replace(rule, &format!("{rule}    {{b}}.Staging|Any CPU.ActiveCfg = Debug|Any CPU\n    {{b}}.Staging|Any CPU.Build.0 = Debug|Any CPU\n"));
     assert_eq!(edited, expected);
 }
 

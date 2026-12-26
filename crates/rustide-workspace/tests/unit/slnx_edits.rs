@@ -2,7 +2,10 @@
 
 use std::{collections::HashMap, path::Path};
 
-use crate::{ProjectMapping, ProjectSelection, SolutionConfigurations, XmlElements, slnx_edits::edit_slnx, slnx_edits::is_slnx_kept};
+use crate::{
+    ProjectMapping, ProjectSelection, SolutionConfigurations, XmlElements,
+    slnx_edits::{edit_slnx, is_slnx_kept},
+};
 
 /// A pair of the solution, and the project's own configuration and platform and whether it is built.
 type Chosen<'name> = ((&'name str, &'name str), (&'name str, &'name str, bool));
@@ -98,8 +101,8 @@ fn edit_slnx_when_names_change_should_change_only_these_elements() {
     assert_eq!(edited, expected);
 }
 
-/// Covers BUILDCONFIG-055: a file that names only configurations, only platforms or nothing gets both lists once one of them changes, and a new first name comes
-/// first.
+/// Covers BUILDCONFIG-055: a file that names only configurations, only platforms or nothing gets both lists once one of them changes, and a new first name
+/// comes first.
 #[test]
 fn edit_slnx_when_a_list_is_missing_should_write_it_too() {
     let wanted = configurations_with(&["Early", "Debug"], &["x64"], &[]);
@@ -124,7 +127,8 @@ fn edit_slnx_when_a_list_is_missing_should_write_it_too() {
 #[test]
 fn is_slnx_kept_when_something_is_lost_should_be_false_unless_it_is_rustides() {
     // Arrange
-    let text = solution_with("    <Build Project=\"false\" />\n    <Deploy />\n").replace("</Solution>", "  <Project Path=\"Other.csproj\"><Build /></Project>\n</Solution>");
+    let text = solution_with("    <Build Project=\"false\" />\n    <Deploy />\n")
+        .replace("</Solution>", "  <Project Path=\"Other.csproj\"><Build /></Project>\n</Solution>");
     let changed = configurations_with(&["Debug"], &["Any CPU"], &[]);
     let is_kept = |lost: &str| is_slnx_kept(Path::new("Folder"), &XmlElements::of(&text), &XmlElements::of(&text.replace(lost, "")), &changed);
 

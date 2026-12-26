@@ -1,6 +1,6 @@
 //! Unit tests for [`XmlElements`].
 
-use crate::{ChildPlace, TextInsertions, XmlElements, escape_attribute};
+use crate::{ChildPlace, TextInsertions, XmlElements, escape_attribute, list_parts, unescape_xml};
 
 /// Returns the index of the first element called `name` of `file`.
 fn index_of(file: &XmlElements<'_>, name: &str) -> usize {
@@ -53,8 +53,18 @@ fn check_when_the_text_is_broken_should_say_so_and_keep_what_can_be_told() {
 fn insert_child_when_elements_are_written_differently_should_fit_in() {
     let cases = [
         ("a single tag", "<Root>\n\t<One A=\"b\" />\n</Root>\n", ChildPlace::Last, "<Root>\n\t<One A=\"b\">\n\t\t<New />\n\t</One>\n</Root>\n"),
-        ("the last child", "<Root>\r\n <One>\r\n   <Two />\r\n </One>\r\n</Root>", ChildPlace::Last, "<Root>\r\n <One>\r\n   <Two />\r\n   <New />\r\n </One>\r\n</Root>"),
-        ("the first child", "<Root>\n  <One> <!-- a -->\n    <Two />\n  </One>\n</Root>", ChildPlace::First, "<Root>\n  <One> <!-- a -->\n    <New />\n    <Two />\n  </One>\n</Root>"),
+        (
+            "the last child",
+            "<Root>\r\n <One>\r\n   <Two />\r\n </One>\r\n</Root>",
+            ChildPlace::Last,
+            "<Root>\r\n <One>\r\n   <Two />\r\n   <New />\r\n </One>\r\n</Root>",
+        ),
+        (
+            "the first child",
+            "<Root>\n  <One> <!-- a -->\n    <Two />\n  </One>\n</Root>",
+            ChildPlace::First,
+            "<Root>\n  <One> <!-- a -->\n    <New />\n    <Two />\n  </One>\n</Root>",
+        ),
         ("all in one line", "<Root><One><Two /></One></Root>", ChildPlace::First, "<Root><One><New /><Two /></One></Root>"),
         ("no end", "<Root>\n  <One>\n  <Two />\n</Root>\n", ChildPlace::Last, "<Root>\n  <One>\n  <New />\n  <Two />\n</Root>\n"),
     ];
@@ -107,7 +117,9 @@ fn remove_when_something_else_is_in_the_line_should_keep_that() {
 /// Covers BUILDCONFIG-055: a value is written so that it stays one value between the quotes that are there, and an attribute that is missing is not made.
 #[test]
 fn set_attribute_when_the_value_has_quotes_should_escape_them() {
-    for (text, expected) in [("<One Name='a' />", "<One Name='&quot;&apos;&lt;' />"), ("<One Name=\"a\" />", "<One Name=\"&quot;'&lt;\" />"), ("<One />", "<One />")] {
+    for (text, expected) in
+        [("<One Name='a' />", "<One Name='&quot;&apos;&lt;' />"), ("<One Name=\"a\" />", "<One Name=\"&quot;'&lt;\" />"), ("<One />", "<One />")]
+    {
         // Act
         let edited = changed(text, |file, edits| file.set_attribute(edits, 0, "Name", "\"'<"));
 
@@ -146,4 +158,15 @@ fn is_kept_in_when_something_is_lost_should_be_false() {
 
     // Assert
     assert_eq!((kept, lost), ([true; 5], [false; 5]));
+}
+
+/// Covers BUILDCONFIG-055: a list is taken apart at its semicolons, but not in the name of a character, and names of characters that do not exist stay.
+#[test]
+fn list_parts_when_a_character_is_written_by_its_name_should_keep_it_in_one_part() {
+    // Act
+    let parts: Vec<String> = list_parts("a&amp;b; c;;&#x41;").into_iter().map(unescape_xml).collect();
+
+    // Assert
+    assert_eq!(parts, ["a&b", " c", "", "A"]);
+    assert_eq!(unescape_xml("&unknown;"), "&unknown;");
 }

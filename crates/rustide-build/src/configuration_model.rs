@@ -111,8 +111,11 @@ pub(crate) struct ConfigurationModel {
     pub is_solution_dirty: bool,
     /// A number that grows with every change.
     pub revision: u64,
-    /// The solution's configurations as the solution file parsed them, to rebuild mappings when a project's configurations are read.
+    /// The solution's configurations as they were when the solution file was read or written last, to rebuild mappings when a project's configurations are
+    /// read, and to tell what has changed since (BUILDCONFIG-055).
     pub parsed: SolutionConfigurations,
+    /// What the mappings were at that time.
+    pub parsed_mappings: HashMap<PathBuf, ProjectMapping>,
 }
 
 impl ConfigurationModel {
@@ -148,6 +151,7 @@ impl ConfigurationModel {
             platforms,
             active_configuration,
             active_platform,
+            parsed_mappings: mappings.clone(),
             mappings,
             projects,
             is_solution_dirty: false,
@@ -164,10 +168,17 @@ impl ConfigurationModel {
         if missing.is_empty() {
             return;
         }
-        self.parsed = solution.configurations().clone();
+        // Only the new projects are taken in: what else the file says by now is still to be told from what was changed here.
+        let mut known = self.parsed.mappings().clone();
+        known.extend(
+            missing.iter().filter_map(|path| solution.configurations().mappings().get_key_value(path)).map(|(path, mapping)| (path.clone(), mapping.clone())),
+        );
+        self.parsed = SolutionConfigurations::new(self.parsed.configurations().to_vec(), self.parsed.platforms().to_vec(), known);
         for path in missing {
             let project = ModelProject::new(&path, names, own);
-            self.mappings.insert(path.clone(), mapping_for(&self.parsed, &path, &project.own, &self.configurations, &self.platforms));
+            let mapping = mapping_for(solution.configurations(), &path, &project.own, &self.configurations, &self.platforms);
+            self.parsed_mappings.insert(path.clone(), mapping.clone());
+            self.mappings.insert(path, mapping);
             self.projects.push(project);
         }
         sort_by_name(&mut self.projects);
@@ -194,6 +205,7 @@ impl ConfigurationModel {
             let mapping = mapping_for(&parsed, &project.path, &project.own, &configurations, &platforms);
             self.mappings.insert(project.path.clone(), mapping);
         }
+        self.parsed_mappings = self.mappings.clone();
         self.revision = self.revision.saturating_add(1);
     }
 
@@ -619,6 +631,43 @@ impl ConfigurationModel {
         SolutionConfigurations::new(self.configurations.clone(), self.platforms.clone(), self.mappings.clone())
     }
 
+    /// Returns what the solution file is to say, with everything that was not changed since it was read or written last as the file has it (BUILDCONFIG-055).
+    /// A project's name for a configuration can differ from what the file says, when the project does not have that one or when it is spelled otherwise.
+    pub(crate) fn configurations_to_save(&self) -> SolutionConfigurations {
+        let shown = self.solution_configurations();
+        let mut mappings = HashMap::new();
+        for (path, mapping) in shown.mappings() {
+            let mut written = ProjectMapping::default();
+            for (configuration, platform) in self.configurations.iter().flat_map(|name| self.platforms.iter().map(move |platform| (name, platform))) {
+                let Some(chosen) = mapping.selection(configuration, platform) else { continue };
+                let before = self.parsed_mappings.get(path).and_then(|earlier| earlier.selection(configuration, platform));
+                let in_file = before.map(|earlier| (earlier, self.parsed.selection_for(path, configuration, platform)));
+                let mut selection = chosen.clone();
+                if let Some((_, named)) = in_file.as_ref().filter(|(earlier, _)| earlier.configuration == chosen.configuration) {
+                    named.configuration.clone_into(&mut selection.configuration);
+                }
+                match &in_file {
+                    Some((earlier, named)) if earlier.platform == chosen.platform => named.platform.clone_into(&mut selection.platform),
+                    // The file writes this one platform as the solution does.
+                    Some(_) | None if is_any_cpu(&chosen.platform) && is_any_cpu(platform) => platform.clone_into(&mut selection.platform),
+                    Some(_) | None => {}
+                }
+                written.insert(configuration, platform, selection);
+            }
+            mappings.insert(path.clone(), written);
+        }
+        SolutionConfigurations::new(self.configurations.clone(), self.platforms.clone(), mappings)
+    }
+
+    /// Takes in that the solution file says now what `saved`, which was this model when the writing began, wanted of it.
+    pub(crate) fn note_saved(&mut self, saved: &Self) {
+        self.parsed = saved.configurations_to_save();
+        self.parsed_mappings.clone_from(&saved.mappings);
+        if self.revision == saved.revision {
+            self.is_solution_dirty = false;
+        }
+    }
+
     /// Returns whether any solution or project file has changes that are not saved.
     pub(crate) fn has_unsaved_changes(&self) -> bool {
         self.is_solution_dirty || self.projects.iter().any(ModelProject::is_dirty)
@@ -882,6 +931,11 @@ pub(crate) fn project_name(path: &Path, names: &HashMap<PathBuf, String>) -> Str
     }
     let folder = path.parent().and_then(Path::file_name).map_or_default(|name| name.to_string_lossy().into_owned());
     format!("{base} ({folder})")
+}
+
+/// Returns whether `platform` is Any CPU, in the spelling of solutions or of projects.
+fn is_any_cpu(platform: &str) -> bool {
+    platform.eq_ignore_ascii_case("Any CPU") || platform.eq_ignore_ascii_case("AnyCPU")
 }
 
 /// Puts `projects` in alphabetical order (BUILDCONFIG-031).

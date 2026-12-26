@@ -8,7 +8,8 @@ use std::{
 use proptest::prelude::*;
 
 use crate::{
-    ProjectMapping, ProjectSelection, SolutionConfigurations, SolutionFile, SolutionFileEditError, change_solution_file, solution_file_edits::edit_solution_file,
+    ProjectMapping, ProjectSelection, SolutionConfigurations, SolutionFile, SolutionFileEditError, change_solution_file,
+    solution_file_edits::edit_solution_file,
 };
 
 /// A project with what it is built as in some pairs of a configuration and a platform of the solution.
@@ -566,7 +567,11 @@ fn change_solution_file_when_the_file_is_broken_should_say_why() {
         ("Demo.slnx", "<Solution><Project Path=\"a", "it is no valid solution file: "),
         ("Demo.sln", "Project(\"{A}\") = \"App\"\nEndProject\n", "it is no valid solution file: line 1 "),
         ("Demo.txt", "", "it is no valid solution file: its kind is not known."),
-        ("Demo.sln", "Global\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\nEndGlobal\n", "the section SolutionConfigurationPlatforms has no end."),
+        (
+            "Demo.sln",
+            "Global\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\nEndGlobal\n",
+            "the section SolutionConfigurationPlatforms has no end.",
+        ),
     ];
     for (name, text, expected) in cases {
         // Arrange
@@ -606,7 +611,9 @@ fn change_solution_file_when_the_result_would_not_say_what_is_wanted_should_refu
 fn change_solution_file_when_another_program_changed_the_file_should_merge_both() {
     // Arrange
     let path = Path::new("Folder").join("Demo.slnx");
-    let file = |names: &str, rule: &str| format!("<Solution>\n  <Configurations>\n{names}  </Configurations>\n  <Project Path=\"App.csproj\">\n{rule}  </Project>\n</Solution>\n");
+    let file = |names: &str, rule: &str| {
+        format!("<Solution>\n  <Configurations>\n{names}  </Configurations>\n  <Project Path=\"App.csproj\">\n{rule}  </Project>\n</Solution>\n")
+    };
     let name = |name: &str| format!("    <BuildType Name=\"{name}\" />\n");
     let platform = "    <Platform Name=\"Any CPU\" />\n";
     let opened = read_configurations(&path, &file(&[name("Debug").as_str(), &name("Old"), &name("Release"), platform].concat(), ""));

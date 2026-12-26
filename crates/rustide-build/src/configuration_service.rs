@@ -22,13 +22,13 @@ use rustide_user_interface::{
     ToolbarDropDownBox, ToolbarGroup, ToolbarItem, register_changed_files, register_toolbar_group,
 };
 use rustide_workspace::{
-    ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile, edit_solution_file,
+    ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile, change_solution_file,
 };
 use serde_json::{Value, json};
 
 use crate::{
     BuildService, configuration_dialogs,
-    configuration_files::edit_project_file,
+    configuration_files::change_project_file,
     configuration_model::{ConfigurationModel, ModelProject, NameProblem, project_name},
     debug_commands::{
         CHOOSE_PROJECT_PARAMETERS, CLOSE_CONFIGURATION_LIST, CLOSE_CONFIGURATION_MANAGER, CLOSE_LINKED_BROWSERS_LIST, CLOSE_PLATFORM_LIST, CLOSE_START_LIST,
@@ -1376,8 +1376,8 @@ impl ConfigurationService {
     fn finish_save(&mut self, snapshot: &ConfigurationModel, written: &[PathBuf]) {
         let Some(model) = &mut self.model else { return };
         let written: HashSet<&Path> = written.iter().map(PathBuf::as_path).collect();
-        if model.revision == snapshot.revision && written.contains(model.solution_path.as_path()) {
-            model.is_solution_dirty = false;
+        if written.contains(model.solution_path.as_path()) {
+            model.note_saved(snapshot);
         }
         for project in &mut model.projects {
             if written.contains(project.path.as_path())
@@ -1867,23 +1867,23 @@ fn save_model_files(model: &ConfigurationModel, saves: &rustide_workspace::Solut
     outcome
 }
 
-/// Writes the solution file, replacing only its configuration sections (BUILDCONFIG-053).
+/// Writes what differs into the solution file, or refuses it when that is not safe (BUILDCONFIG-053, BUILDCONFIG-055, BUILDCONFIG-056).
 fn save_solution_file(model: &ConfigurationModel, saves: &rustide_workspace::SolutionSaves) -> Result<(), String> {
     let path = &model.solution_path;
     let file = TextFile::read(path).map_err(|error| format!("{} could not be saved: {}", path.display(), error.reason()))?;
-    let edited =
-        edit_solution_file(path, &file.text, &model.solution_configurations()).map_err(|reason| format!("{} could not be saved: {reason}", path.display()))?;
+    let edited = change_solution_file(path, &file.text, &model.parsed, &model.configurations_to_save())
+        .map_err(|reason| format!("{} could not be saved: {reason}", path.display()))?;
     if edited == file.text {
         return Ok(());
     }
     write_changed_text(saves, path, &file.text, &edited)
 }
 
-/// Writes the project file, replacing only its configuration names and copied groups.
+/// Writes what differs into the project file, or refuses it when that is not safe (BUILDCONFIG-055, BUILDCONFIG-056).
 fn save_project_file(project: &ModelProject, saves: &rustide_workspace::SolutionSaves) -> Result<(), String> {
     let path = &project.path;
     let file = TextFile::read(path).map_err(|error| format!("{} could not be saved: {}", path.display(), error.reason()))?;
-    let edited = edit_project_file(&file.text, project);
+    let edited = change_project_file(&file.text, project).map_err(|reason| format!("{} could not be saved: {reason}", path.display()))?;
     if edited == file.text {
         return Ok(());
     }

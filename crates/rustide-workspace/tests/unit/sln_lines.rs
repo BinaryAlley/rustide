@@ -14,7 +14,8 @@ fn pair_section(line: &str) -> SectionContent {
 #[test]
 fn section_when_the_file_has_it_should_return_its_entries() {
     // Arrange
-    let text = "Global\r\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\r\n\r\n\t\t# note\r\n\t\tA|B = A|B\r\n\tEndGlobalSection\r\nEndGlobal\r\n";
+    let text =
+        "Global\r\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\r\n\r\n\t\t# note\r\n\t\tA|B = A|B\r\n\tEndGlobalSection\r\nEndGlobal\r\n";
     let file = SlnLines::of(text);
 
     // Act

@@ -36,6 +36,7 @@ mod debug_toolbar_overlay;
 mod debugger_options;
 mod debugger_options_page;
 mod ended_build;
+mod error;
 mod failed_project;
 mod followed_console;
 mod front_on_pause;

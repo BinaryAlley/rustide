@@ -1,7 +1,7 @@
 //! The [`ProjectReferences`] type.
 
 use std::{
-    iter, mem,
+    iter,
     ops::Range,
     path::{Component, Path, PathBuf},
 };
@@ -14,6 +14,7 @@ use crate::{
     ProjectReferencesError, TextInsertions,
     project_layout::{ProjectLayout, ReferenceEntry},
     solution_file::{file_stem_text, resolve_path},
+    xml_elements::list_parts,
 };
 
 /// How far an element is indented from the one around it where the file gives no example.
@@ -111,18 +112,9 @@ impl ProjectReferences {
         self.text.get(place).unwrap_or_default()
     }
 
-    /// Returns the parts of the `Include` of `entry`, as they are written. A semicolon separates two of them, unless it ends a character's name.
+    /// Returns the parts of the `Include` of `entry`, as they are written.
     fn parts(&self, entry: &ReferenceEntry) -> Vec<&str> {
-        let mut is_in_character_name = false;
-        let separates = |character: char| match character {
-            '&' => {
-                is_in_character_name = true;
-                false
-            }
-            ';' => !mem::take(&mut is_in_character_name),
-            _ => false,
-        };
-        self.text_at(entry.include.clone()).split(separates).collect()
+        list_parts(self.text_at(entry.include.clone()))
     }
 
     /// Returns what `part` of an entry names.

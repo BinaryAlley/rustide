@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rustide_workspace::{ProjectConfigurations, ProjectSelection, SolutionFile};
+use rustide_workspace::{ProjectConfigurations, ProjectSelection, SolutionConfigurations, SolutionFile};
 
 use crate::configuration_model::{ConfigurationModel, CopiedName, NameProblem};
 
@@ -852,4 +852,55 @@ fn add_projects_when_the_other_projects_are_still_read_should_let_them_arrive() 
     // Assert
     assert_eq!(model.project(&app).map(|project| project.own.clone()), Some(own));
     assert_eq!(model.projects.len(), 3);
+}
+
+/// Covers BUILDCONFIG-055: what nobody changed is to be saved as the solution file says it, also where the project does not have that name or spells it
+/// otherwise, and a change is to be saved as chosen.
+#[test]
+fn configurations_to_save_when_one_pair_changed_should_leave_the_others_as_the_file_has_them() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let text = "<Solution><Configurations><BuildType Name=\"Debug\" /><BuildType Name=\"Release\" /><Platform Name=\"Any CPU\" /></Configurations><Project Path=\"App.csproj\"><BuildType Solution=\"Release|*\" Project=\"Missing\" /></Project></Solution>";
+    let solution = SolutionFile::parse(&folder.path().join("Demo.slnx"), text).expect("the solution text is valid");
+    let app = folder.path().join("App.csproj");
+    let own = ProjectConfigurations::new(vec!["Debug".to_owned(), "Live".to_owned()], vec!["AnyCPU".to_owned()]);
+    let mut model = ConfigurationModel::from_solution(&solution, &HashMap::new(), &HashMap::from([(app.clone(), own)]), &HashMap::new(), None);
+
+    // Act
+    let unchanged = model.configurations_to_save();
+    model.set_project_context(&app, "Live", "AnyCPU", true).expect("the project has those names");
+    let changed = model.configurations_to_save();
+
+    // Assert
+    let names = |saved: &SolutionConfigurations| {
+        ["Debug", "Release"].map(|configuration| {
+            let selection = saved.selection_for(&app, configuration, "Any CPU");
+            format!("{}|{}", selection.configuration, selection.platform)
+        })
+    };
+    assert_eq!(names(&unchanged), ["Debug|Any CPU", "Missing|Any CPU"]);
+    assert_eq!(names(&changed), ["Live|Any CPU", "Missing|Any CPU"]);
+}
+
+/// Covers BUILDCONFIG-055: after a save the file counts as saying what was written, also when the model was changed meanwhile, which is then still unsaved.
+#[test]
+fn note_saved_when_the_model_changed_meanwhile_should_stay_unsaved() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+    model.set_project_context(&app, "Release", "AnyCPU", true).expect("the project has those names");
+    let saved = model.clone();
+    let mut later = model.clone();
+    later.set_project_context(&app, "Debug", "AnyCPU", true).expect("the project has those names");
+
+    // Act
+    model.note_saved(&saved);
+    later.note_saved(&saved);
+
+    // Assert
+    assert_eq!((model.is_solution_dirty, later.is_solution_dirty), (false, true));
+    for noted in [&model, &later] {
+        assert_eq!(noted.parsed.selection_for(&app, "Debug", "Any CPU").configuration, "Release");
+    }
+    assert_eq!(later.configurations_to_save().selection_for(&app, "Debug", "Any CPU").configuration, "Debug");
 }

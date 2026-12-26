@@ -22,8 +22,8 @@ const PLATFORM_ELEMENT: &str = "Platform";
 /// The element that says whether a project is built.
 const BUILD_ELEMENT: &str = "Build";
 
-/// Returns `text`, the text of the `.slnx` file in `folder`, with its configurations as `wanted` says. A project without a mapping there keeps its rules, and so
-/// does a pair for which the mapping of a project says nothing.
+/// Returns `text`, the text of the `.slnx` file in `folder`, with its configurations as `wanted` says. A project without a mapping there keeps its rules, and
+/// so does a pair for which the mapping of a project says nothing.
 pub(crate) fn edit_slnx(folder: &Path, text: &str, wanted: &SolutionConfigurations) -> String {
     let file = XmlElements::of(text);
     let configurations = names_of(&file, CONFIGURATION_ELEMENT);
@@ -265,7 +265,8 @@ impl SlnxWriter<'_, '_> {
     /// Returns what the project at `path`, which has the rules `rules` of `kind`, is to be in each pair of the solution.
     fn pair_values(&self, path: &Path, kind: RuleKind, rules: &[Rule]) -> Vec<PairValue> {
         let platforms = self.wanted.platforms();
-        let pairs = self.wanted.configurations().iter().flat_map(|configuration| platforms.iter().map(move |platform| (configuration.clone(), platform.clone())));
+        let pairs =
+            self.wanted.configurations().iter().flat_map(|configuration| platforms.iter().map(move |platform| (configuration.clone(), platform.clone())));
         let values = pairs.map(|pair| {
             let is_new = self.current.configuration_named(&pair.0).is_none() || self.current.platform_named(&pair.1).is_none();
             let mapped = self.wanted.mappings().get(path).and_then(|mapping| mapping.selection(&pair.0, &pair.1).cloned());

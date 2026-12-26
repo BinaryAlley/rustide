@@ -116,7 +116,8 @@ fn merged_names(current: &[String], opened: &[String], wanted: &[String]) -> Vec
         let before = previous.and_then(|index| opened.get(index)).and_then(|before| changes.name_after(opened, before));
         // Names that were added one after another keep their order.
         let earlier = wanted.iter().position(|known| known == name).and_then(|index| index.checked_sub(1)).and_then(|index| wanted.get(index));
-        let position = [earlier.map(String::as_str), before].into_iter().flatten().find_map(|other| names.iter().position(|known| known.eq_ignore_ascii_case(other)));
+        let position =
+            [earlier.map(String::as_str), before].into_iter().flatten().find_map(|other| names.iter().position(|known| known.eq_ignore_ascii_case(other)));
         names.insert(position.map_or_else(|| if previous.is_none() { 0 } else { names.len() }, |index| index.saturating_add(1)), name.clone());
     }
     names
@@ -140,4 +141,3 @@ fn says(read: &SolutionConfigurations, wanted: &SolutionConfigurations, solution
 #[cfg(test)]
 #[path = "../tests/unit/solution_file_edits.rs"]
 mod tests;
-
