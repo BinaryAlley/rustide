@@ -9,6 +9,7 @@ mod agent_folders_links;
 mod agent_folders_links_on_disk;
 mod agent_folders_look_up;
 mod agent_hooks;
+mod agent_operations_after_the_session;
 mod agent_program_commands;
 mod agent_save_answers;
 mod agent_turns;

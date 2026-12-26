@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-user-interface`.
 
+mod agent_changes_after_the_session;
 mod application_menu_entry;
 mod asked_questions;
 mod auto_hidden_windows;

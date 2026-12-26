@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-cli`.
 
+mod agent_changes_after_the_session;
 mod breakpoints_over_mcp;
 mod build_configurations_over_mcp;
 mod build_files_over_mcp;

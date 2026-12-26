@@ -1,6 +1,11 @@
 //! The [`CrashShell`] type.
 
-use std::{error::Error, fs, io, path::Path, time::Duration};
+use std::{
+    error::Error,
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use gpui::TestAppContext;
 use rustide::{Workbench, main_window_bounds, start_desktop};
@@ -17,7 +22,7 @@ pub(crate) struct CrashShell {
     /// The application.
     pub(crate) context: TestAppContext,
     /// Its services.
-    _workbench: Workbench,
+    pub(crate) workbench: Workbench,
     /// The folder of the settings.
     _settings: TempDir,
 }
@@ -29,6 +34,15 @@ impl CrashShell {
     ///
     /// Returns why it could not be started.
     pub(crate) fn start(files: &SolutionOnDisk) -> Result<Self, Box<dyn Error>> {
+        Self::start_with(files, None)
+    }
+
+    /// Starts the desktop app as [`Self::start`] does, with the solution at `solution` when there is one, as its command line names it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not be started.
+    pub(crate) fn start_with(files: &SolutionOnDisk, solution: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
         let settings = tempfile::tempdir()?;
         let context = TestAppContext::single();
         let workbench = context.update(|app| {
@@ -36,10 +50,10 @@ impl CrashShell {
             WindowLayout::start(app, Some(settings.path().to_path_buf()));
             SolutionState::start(app, Some(files.key_folder()));
             let bounds = main_window_bounds(app, false);
-            start_desktop(app, None, &settings.path().join("endpoint.json"), bounds, git_that_reads_nothing())
+            start_desktop(app, solution, &settings.path().join("endpoint.json"), bounds, git_that_reads_nothing())
         })?;
         context.run_until_parked();
-        Ok(Self { context, _workbench: workbench, _settings: settings })
+        Ok(Self { context, workbench, _settings: settings })
     }
 
     /// Runs the command `id` with `arguments`, as a person, and lets what it started settle.

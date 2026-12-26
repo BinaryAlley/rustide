@@ -324,7 +324,8 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
     project is not refused: it writes the project file, and only what would be evaluated because of it waits (REFS-053).
   - **When it ends.** When a person lets the solution be evaluated as a whole: by opening it, loading it again, choosing
     another configuration or platform, or building it. An agent's doing so with Open Solutions does not end it, and
-    neither does what evaluates only some projects, such as a person adding an item, or closing a document.
+    neither does what evaluates only some projects, such as a person adding an item, or closing a document. Nor does the
+    end of the session (MCPOPTIONS-067; decision, 2026-12-26).
   - **People are not affected.** What a person starts is loaded as always. An agent's change to a project file is like its
     change to code: it can be seen, and undone.
 - **MCPOPTIONS-065** (stage 1) — **What Rustide evaluates by itself** (decision, 2026-12-25). An evaluation or a load that
@@ -341,6 +342,63 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   its build. Nothing that evaluates can be sent to a language host without its answer. What an agent or Rustide has had
   evaluated is dropped unread when the answer is no by the time it arrives, so that writing a file at the same time gains
   nothing.
+- **MCPOPTIONS-067** (stage 1) — **What agents have written outlives the session** (decision, 2026-12-26). Otherwise an
+  agent could write a project file, end its session and have the next one load it. So Rustide notes the files of
+  MCPOPTIONS-061 for each solution in its private folder, where the secret of SOLSTATE-006 is too and which is closed to
+  agents:
+  - **When.** The note is on the disk before the writing begins. A crash between the two leaves a note about a file that
+    was not written, which counts like any other. For something that changes files nobody knows beforehand, such as a
+    checkout, the note says so.
+  - **What it does.** When Rustide opens the solution later, it finds the notes and does what it would do within one
+    session: a session without a window that opens the solution of its command line loads nothing and says the text of
+    MCPOPTIONS-065. If Open Solutions is on for agents, it opens the solution, as its agent could; the notes stay. A
+    person who opens the solution is asked nothing. A Rustide with a window that is started with a solution was started by
+    a person, so that counts as a person's opening.
+  - **For which solution.** A note counts for the solution that was open when the file was written, and for every solution
+    whose folder is the file's folder, lies below it or contains it. So one solution file does not lead around the notes
+    of another one beside it, and a file that was written with no solution open counts as well. Solutions elsewhere are not
+    affected. It does not matter by which spelling or through which link the solution is opened.
+  - **When it ends.** When a person goes on with a solution for which the note counts, as MCPOPTIONS-061 says. Nothing
+    else ends it: not that the file was deleted, nor that a person, Git or another program has put the old text back,
+    because Rustide does not compare. What is being written at that moment stays noted, also when another Rustide writes
+    it.
+  - **Which files.** Those that count when they are written. One that counts only because nobody knows yet what the
+    projects read is noted too, or an agent would only have to be quick; the note goes when it is known that no project
+    reads the file. The same file is noted once, however often it is written.
+  - **Several Rustides** with the same solution see each other's notes, and none loses one of another. Before Rustide
+    evaluates something by itself, it looks at them again, so an agent in a session without a window cannot have the
+    Rustide with a window read what it wrote either.
+  - **Notes that cannot be read** count as "something was written": a file that is broken, cut off, empty, larger than
+    16 MiB or from another version of Rustide. A person who goes on ends that too, and later notes work again. When there
+    is no file, nothing was written.
+  - **Notes that cannot be written** make an agent's write fail before it begins, and an operation of Git too. The file
+    stays as it was, and the agent is told "This did not run. Rustide could not note that an AI agent changes files that the
+    projects are built from." The same holds where the system names no private folder. Files that count for nothing are
+    written as always. A person's save never fails for this, also with text of an agent in it: it counts in this session
+    then, and the log says that it could not be noted.
+  - Nothing of this waits on the user interface thread (AGENTS.md rule 24), and a person notices nothing of it.
+  - **Known limits.** A solution that somebody has moved, copied or cloned to another folder begins without notes, because
+    nobody can tell that it is the same one; agents have no command for that. Whoever deletes the private folder has
+    forgotten the notes. A file elsewhere, such as in another folder that the agent was given, is noted for the solution
+    that is open, not for others that take it in with an import. On Windows the private folder is judged by its place, `%LOCALAPPDATA%`, which belongs to the
+    user; when that variable is missing, or `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` names a folder that others can use,
+    Rustide does not notice it there.
+- **MCPOPTIONS-068** (stage 1) — **Known limits of what agents may do** (decision, 2026-12-26). They are left as they are:
+  - **Scripts that targets run.** A target of the user's project can run a script of the solution while the project is
+    loaded. An agent can change that script, whose name says nothing to MCPOPTIONS-061, and nobody can list such files. A
+    build needs Run Programs in any case; a load by Rustide itself does not.
+  - **An ordinary save** that has begun goes on when MCP is switched off meanwhile, as MCPOPTIONS-041 says of what has
+    started. Where it leads on the disk is still looked up right before the file is written.
+  - **A save under a new name** goes on within the folders that its agent was given, also when the connection has ended
+    (FILECMD-052). MCP, the closed folders and the open solution are looked up again.
+  - **Short names of Windows** (`GIT~1`): the name decides first, and then where it leads on the disk. So a short name of a
+    folder outside is refused as outside, and one of `.git` by its name.
+  - **Files with several names on the disk** (hard links): a save gives the name that it writes a new file and leaves the
+    content that the others share. Agents have no command that makes such a name.
+  - **An agent's save while a person's build runs** counts as written from then on, also when the build ends later. The
+    build that runs can read the new text, as it can that of any other program.
+  - **Words that were read** from a file while its folder was open to the agent stay readable when the folder is closed
+    later. They were open to the agent then.
 - **MCPOPTIONS-062** (stage 1) — **A refusal tells nothing about what is outside** (decision, 2026-12-25). For every place
   outside the folders an agent may use, the answer is the same sentence of MCPOPTIONS-059: whether something is there or
   not, whether it is a file, a folder, Git's data (GITBASE-098), Rustide's own (MCPOPTIONS-054) or a link that leads

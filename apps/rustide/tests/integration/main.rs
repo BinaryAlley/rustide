@@ -1,6 +1,7 @@
 //! Integration tests for the public API of `rustide`: the workbench the desktop app and the command-line app share.
 
 mod active_tool_window;
+mod agent_changes_and_the_start;
 mod breakpoint_limits_shell;
 mod breakpoint_settings_and_agents;
 mod breakpoints_and_agents;

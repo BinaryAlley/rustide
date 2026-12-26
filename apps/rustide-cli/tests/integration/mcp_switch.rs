@@ -65,7 +65,7 @@ pub(crate) fn context_with_mcp_on() -> io::Result<(TestAppContext, TempDir)> {
 }
 
 /// The program in a process of its own, as an agent starts it. It is stopped when this is dropped.
-struct Program {
+pub(crate) struct Program {
     /// The process.
     process: Child,
     /// Where the agent writes.
@@ -87,7 +87,7 @@ impl Program {
     /// # Errors
     ///
     /// Returns why it could not be started.
-    fn start(folder: &Path, arguments: &[&str]) -> io::Result<Self> {
+    pub(crate) fn start(folder: &Path, arguments: &[&str]) -> io::Result<Self> {
         let mut command = rustide_cli();
         command.arg("mcp").args(arguments).env("XDG_CONFIG_HOME", folder).env("XDG_STATE_HOME", folder).env("XDG_RUNTIME_DIR", folder);
         command.env("RUSTIDE_DOTNET", "this-program-does-not-exist-anywhere");
@@ -101,7 +101,7 @@ impl Program {
     /// # Errors
     ///
     /// Returns that the program ended or wrote something else than a response.
-    fn request(&mut self, message: &Value) -> io::Result<Value> {
+    pub(crate) fn request(&mut self, message: &Value) -> io::Result<Value> {
         writeln!(self.input, "{message}")?;
         let mut line = String::new();
         self.output.read_line(&mut line)?;
@@ -113,7 +113,7 @@ impl Program {
     /// # Errors
     ///
     /// Returns what [`Self::request`] returns.
-    fn initialize(&mut self) -> io::Result<Value> {
+    pub(crate) fn initialize(&mut self) -> io::Result<Value> {
         let client = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } });
         self.request(&json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": client }))
     }
