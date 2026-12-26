@@ -904,3 +904,28 @@ fn note_saved_when_the_model_changed_meanwhile_should_stay_unsaved() {
     }
     assert_eq!(later.configurations_to_save().selection_for(&app, "Debug", "Any CPU").configuration, "Debug");
 }
+
+/// Covers BUILDCONFIG-055 and NEWPROJ-067: when a project is added, what another program has written about the others meanwhile does not count as changed here,
+/// so that a save leaves it, and the rules of the new project are those of the file.
+#[test]
+fn add_projects_when_another_program_changed_another_rule_should_leave_that_to_the_file() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, _, lib) = standard_model(folder.path());
+    let rule = "<BuildType Project=\"Release\" />";
+    let text = format!(
+        "<Solution><Project Path=\"App/App.csproj\" /><Project Path=\"Lib/Lib.csproj\">{rule}</Project><Project Path=\"New/New.csproj\">{rule}</Project></Solution>"
+    );
+    let solution = SolutionFile::parse(&folder.path().join("Demo.slnx"), &text).expect("the solution text is valid");
+    let new = folder.path().join("New").join("New.csproj");
+
+    // Act
+    model.add_projects(&solution, &HashMap::new(), &HashMap::from([(new.clone(), ProjectConfigurations::default())]));
+
+    // Assert
+    let saved = model.configurations_to_save();
+    let of_lib = [&model.parsed, &saved].map(|configurations| configurations.selection_for(&lib, "Debug", "Any CPU"));
+    let of_new = [&model.parsed, &saved].map(|configurations| configurations.selection_for(&new, "Debug", "Any CPU").configuration);
+    assert_eq!(of_lib[0], of_lib[1], "nobody changed it here");
+    assert_eq!(of_new, ["Release", "Release"]);
+}
