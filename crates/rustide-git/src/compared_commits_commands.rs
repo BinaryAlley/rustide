@@ -247,9 +247,13 @@ fn commit_argument(arguments: &CommandArguments, name: &str) -> Result<String, S
 ///
 /// # Errors
 ///
-/// Returns that Git could take it for an option, so that it is the name of nothing (COMPARE-106).
+/// Returns that Git could take it for an option, or that it has characters that no name has, so that it is the name of nothing (COMPARE-106).
 fn checked_name(name: &str) -> Result<String, String> {
     let trimmed = name.trim();
+    if trimmed.contains(char::is_control) {
+        // It is not repeated: a line break cannot be shown in a message.
+        return Err("A name of a branch or a commit has no line breaks or other control characters.".to_owned());
+    }
     if trimmed.starts_with('-') { Err(format!("\"{trimmed}\" is no branch or commit.")) } else { Ok(trimmed.to_owned()) }
 }
 

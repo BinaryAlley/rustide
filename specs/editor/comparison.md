@@ -536,8 +536,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     comparison tells nothing beyond that and, when the earlier path is closed to the agent, neither that path nor the
     commit.
   - When only the earlier path is closed to it, an agent may still edit the text at the right: it is the document.
-  - It copies nothing of an earlier text whose path is closed to it, whoever selected that: the earlier text is no open
-    document. What is said of a file that cannot be compared names it only to an agent that may use it, also when a link
+  - It copies nothing of a version whose path is closed to it, whoever selected that: a version from Git is no open
+    document, at either side, and neither is the left one of two files. What is said of a file that cannot be compared names it only to an agent that may use it, also when a link
     in its path leads outside.
   - Words that a person took from a closed earlier version to search for are withheld as MCPOPTIONS-054 says for closed
     folders.
@@ -553,11 +553,17 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there.
   - In `comparison.files` a file of which one path is closed to the agent is `{ "withheld": true }` at its place in the
     list, and nothing else; it counts in `fileCount`. As `chosenFile` it is the same.
+  - Where the paths of the listed files lead counts as well as their names: one that leads outside through a link is
+    withheld like any other closed file. The links are followed in the background; until that is known, the files are
+    withheld. When an agent chooses a file and it turns out only then that it is closed, what the tab shows stays, and
+    the refusal is told as a message.
+  - The details of a commit name its changed files as the Git windows do (GITBASE-085), but give no text of a closed one.
   - A comparison of branches that an agent opens chooses the topmost file that it may read, or none.
     `git.choose-compared-file` refuses any other with the sentence of the closed place, whether or not the file is in
     the list.
 - **COMPARE-106** (CMP-4) — **Names of commits and branches** as arguments are looked up in the repository first, and what
-  is not found, or begins with "-", is refused, so that no argument is taken for an option of Git. Reading a version
+  is not found, begins with "-" or has a line break or another control character, is refused, so that no argument is
+  taken for an option of Git. Reading a version
   starts no program that the repository names, except as GITBASE-097 allows (decision). A branch is one of this
   repository or, when it has none of that name, one of the server; nothing else that Git can read as a commit counts. A
   commit is named by at least four digits of its id, never by an expression such as `HEAD~1`.

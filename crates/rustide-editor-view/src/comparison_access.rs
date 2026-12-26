@@ -132,9 +132,15 @@ impl ComparisonDocument {
             let found = finding.await;
             let kept = view.update(task_context, |this, update_context| {
                 this.followed.keep(number, found, reader);
-                if let Some((_, [(_, earlier), _])) = this.followed.found.clone() {
-                    // Whether an agent may copy from the earlier text is asked there.
-                    this.editor(ComparedSide::Left).clone().update(update_context, |editor, _| editor.destination = Some(earlier));
+                if let Some((_, [(_, left), (_, right)])) = this.followed.found.clone() {
+                    // Whether an agent may copy from a version is asked there. A document knows by itself where its path leads.
+                    for (side, destination) in [(ComparedSide::Left, left), (ComparedSide::Right, right)] {
+                        this.editor(side).clone().update(update_context, |editor, _| {
+                            if !editor.follows_document() {
+                                editor.destination = Some(destination);
+                            }
+                        });
+                    }
                 }
                 if reader.is_none() {
                     this.followed.looking = None;

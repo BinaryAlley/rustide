@@ -115,16 +115,17 @@ impl EditorView {
     }
 
     /// Checks that whoever asks may take the text of this editor out of it. A document that a person has open is no secret from an agent outside the closed
-    /// folders (MCPOPTIONS-059), but the earlier text of a comparison is no document: its file has to be one that the agent may use (COMPARE-105).
+    /// folders (MCPOPTIONS-059), but a version in a comparison is no document: its file has to be one that the agent may use (COMPARE-105).
     ///
     /// # Errors
     ///
     /// Returns the sentence that the agent gets.
     pub(crate) fn check_text_may_be_taken(&self, app: &App) -> Result<(), String> {
         let access = FileAccess::now(app);
-        match self.compared_side() {
-            Some(ComparedSide::Left) => access.check_told_file(self.file_path(), self.destination.as_ref()),
-            Some(ComparedSide::Right) | None => access.check_not_closed(self.file_path(), self.destination.as_ref()),
+        if self.compared_side().is_some() && !self.follows_document() {
+            access.check_told_file(self.file_path(), self.destination.as_ref())
+        } else {
+            access.check_not_closed(self.file_path(), self.destination.as_ref())
         }
     }
 
