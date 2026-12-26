@@ -12,8 +12,8 @@ use rustide_user_interface::{
     ActiveTheme, COPY_OUTPUT, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GO_TO_MESSAGE, GroupPlace, MenuChoice, MenuPopup, MenuPopupEvent,
     OUTPUT_KEY_CONTEXT, OutputPlace, OutputReading, OutputService, RegistrationError, SELECT_ALL_OUTPUT, SELECT_OUTPUT, SettingsRegistry, SurfaceCorner,
     SurfaceMarks, TextGeometry, TextKey, TextSurfaceFocus, TextSurfaceHandle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowText,
-    ToolbarButtonBounds, TypingReceiver, VisibleRows, menu_rows_state, register_tool_window, text_key, to_count, tool_window, tool_window_toolbar,
-    toolbar_state,
+    ToolbarButtonBounds, TypingReceiver, VisibleRows, is_context_menu_key, menu_rows_state, register_tool_window, text_key, to_count, tool_window,
+    tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::OutputSnapshot;
 use serde_json::{Value, json};
@@ -54,7 +54,7 @@ pub struct OutputWindow {
     pub(crate) click_count: u64,
     /// The blinking of the caret.
     pub(crate) caret_blink: CaretBlink,
-    /// Where a context menu was asked for by a right-click. It is opened at the next render, once the press has given the window the focus.
+    /// Where a context menu was asked for by a right-click or a key. It is opened at the next render, once the press has given the window the focus.
     pub(crate) pending_context_menu: Option<Point<Pixels>>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
@@ -193,6 +193,14 @@ impl OutputWindow {
     /// Handles a key pressed in the window, but not in a control of its toolbar.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        if is_context_menu_key(&event.keystroke) {
+            self.change_reading(context, |reading, snapshot| reading.reveal(reading.caret(snapshot), snapshot));
+            let (snapshot, reading) = self.service.read(context).chosen_text();
+            self.pending_context_menu = Some(self.geometry.map_or_else(Point::default, |geometry| geometry.menu_place(&reading, &snapshot)));
+            context.notify();
+            context.stop_propagation();
             return;
         }
         match text_key(&event.keystroke, self.visible_rows(context)) {

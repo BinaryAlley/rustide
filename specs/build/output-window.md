@@ -97,7 +97,8 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   has Copy "Ctrl+C", a separator, Clear All, Delete "Del", Stop Search "Alt+F3, S", a separator, Go To Location, Go To
   Next Location "F8", Go To Previous Location "Shift+F8" (observed, open question 3). A right-click moves the caret to
   the place clicked, and the first of the three is disabled on a line without a place (observed). On selected text it
-  keeps the selection, so that Copy copies it (decision, 2026-12-19).
+  keeps the selection, so that Copy copies it (decision, 2026-12-19). Shift+F10 and the menu key open the menu at the
+  caret (CTXMENU-010).
 - **OUTPUT-032** (stage 2) — **Clear All** empties the chosen output (public documentation), also while a build writes
   to it; later lines follow. It changes nothing in the Error List, and entries whose message was cleared can still be
   opened (decision).

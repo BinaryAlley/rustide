@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Window, WindowId, canvas, div, point, px,
+    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Window, WindowId, canvas, div, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin, Guarded};
 use rustide_editor::{character_length_after, character_length_before, text_columns, word_deletion_length_after, word_step_before};
@@ -141,7 +141,9 @@ impl ImmediateWindow {
         }
         let (keystroke, modifiers) = (&event.keystroke, event.keystroke.modifiers);
         if is_context_menu_key(keystroke) {
-            self.pending_context_menu = Some(self.caret_position(context));
+            self.change_reading(context, |reading, sheet| reading.reveal(reading.caret(sheet), sheet));
+            let service = self.service.read(context);
+            self.pending_context_menu = Some(self.geometry.map_or_else(Point::default, |geometry| geometry.menu_place(service.reading(), service.sheet())));
             context.notify();
             context.stop_propagation();
             return;
@@ -193,17 +195,6 @@ impl ImmediateWindow {
         let rows = self.geometry.map_or(1.0, |geometry| geometry.viewport().rows);
         let count = to_count((rows + scroll.hidden_part).floor()).saturating_sub(cut_count).max(1);
         VisibleRows { first: scroll.line.saturating_add(cut_count), count }
-    }
-
-    /// Returns where the context menu opens with a key: below the caret, or in the upper left corner when the caret is not in view.
-    fn caret_position(&self, app: &App) -> Point<Pixels> {
-        let Some(geometry) = self.geometry else { return Point::default() };
-        let service = self.service.read(app);
-        let (sheet, reading) = (service.sheet(), service.reading());
-        let (caret, scroll) = (reading.caret(sheet), reading.scroll(sheet));
-        let left = geometry.caret_in(caret.offset, sheet.text_at(caret.line), scroll).filter(|_| reading.visible_lines(sheet).contains(&caret.line));
-        let below = |across: f32| geometry.area.origin + point(px(across), px(geometry.row_top(caret.line, scroll) + geometry.row_height));
-        left.map_or(geometry.area.origin, below)
     }
 
     /// Closes the completion list, or gives up the one that is awaited, whenever the sheet loses the keyboard from now on (IMMEDIATE-034).

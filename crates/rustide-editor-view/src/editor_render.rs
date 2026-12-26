@@ -238,6 +238,7 @@ impl EditorView {
             .track_focus(&self.focus_handle)
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_mouse_down(MouseButton::Right, context.listener(Self::pointer_down_secondary))
+            .on_key_down(context.listener(Self::context_menu_key_down))
             .child(text_canvas(paint, recorded, scroll_bar_width))
             .children(over_text);
         let area = div().debug_selector(|| "editor-text-area".to_owned()).flex_1().min_h_0().relative();

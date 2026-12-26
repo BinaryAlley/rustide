@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     editor_fixture::EditorFixture,
-    text_surface_shell::{LOWER, SurfaceShell, lower_fill, surface_of},
+    text_surface_shell::{LOWER, SurfaceShell, line_range, lower_fill, numbered_lines, surface_of},
 };
 
 /// One row of the menu as the capture shows it, without the Copilot row and its separator (EDCTX-001, EDCTX-002).
@@ -280,4 +280,40 @@ fn close_document_when_the_context_menu_is_open_should_close_it() {
     assert_eq!(was_open, Some(json!(true)));
     assert_eq!(shell.fixture.state().get("isContextMenuOpen"), Some(&json!(false)), "the document left has no menu open");
     assert!(!is_drawn, "the menu is gone from the window");
+}
+
+/// Covers EDCTX-009 and CTXMENU-010: Shift+F10 and the menu key open the menu below the caret, which is scrolled into view first. The selection stays. With
+/// other keys held none opens.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_stand_below_the_caret() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let text = numbered_lines(400);
+        let mut shell = SurfaceShell::new("Shop.cs", &text).expect("the document opens");
+        let line = line_range(&text, 1);
+        shell.run("editor.set-selection", &[("anchor", &line.start.to_string()), ("head", &(line.start + 3).to_string())]);
+        for _ in 0..100 {
+            shell.fixture.run("editor.scroll-line-down", &[]);
+        }
+        shell.draw();
+        let (was_in_view, selection) = (shell.is_in_view(1), shell.fixture.selection());
+        shell.window.simulate_keystrokes("ctrl-shift-f10 alt-menu");
+        shell.draw();
+        let with_other_keys = shell.fixture.state().get("isContextMenuOpen").cloned();
+
+        // Act
+        shell.window.simulate_keystrokes(key);
+        shell.draw();
+
+        // Assert
+        let is_open = shell.fixture.state().get("isContextMenuOpen").cloned();
+        assert_eq!((was_in_view, with_other_keys, is_open), (false, Some(json!(false)), Some(json!(true))), "case: {key}");
+        assert_eq!(shell.fixture.selection(), selection, "case: {key}");
+        assert!(shell.is_in_view(1), "case: {key}: the line with the caret is not in view");
+        let menu = shell.window.debug_bounds("menu-0").expect("the menu is drawn");
+        let before_caret = place_of(&mut shell, line.start + 2..line.start + 3);
+        let below = menu.top() - before_caret.y;
+        assert!(below > px(4.0) && below < px(20.0), "case: {key}: {menu:?} is not directly below the caret after {before_caret:?}");
+        assert!((menu.left() - before_caret.x).abs() < px(12.0), "case: {key}: {menu:?} is not at the caret after {before_caret:?}");
+    }
 }

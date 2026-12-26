@@ -1,10 +1,10 @@
 //! The text editor's context menu (specs/editor/editor-context-menu.md): its rows and their commands, the commands that do
-//! nothing yet, and opening the menu with a right click.
+//! nothing yet, and opening the menu with a right click or a key.
 
-use gpui::{App, AppContext as _, Context, MouseDownEvent, Pixels, Point, Window};
+use gpui::{App, AppContext as _, Context, KeyDownEvent, MouseDownEvent, Pixels, Point, Window, point};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuItem, PermissionNeed};
 use rustide_editor::Selection;
-use rustide_user_interface::{CommandDispatcher, MenuPopup, MenuPopupEvent, RUN_PROGRAMS, outlining_menu_items};
+use rustide_user_interface::{CommandDispatcher, MenuPopup, MenuPopupEvent, RUN_PROGRAMS, is_context_menu_key, outlining_menu_items};
 
 use crate::{
     EditorView,
@@ -192,5 +192,20 @@ impl EditorView {
         }
         self.pending_context_menu = Some(event.position);
         context.notify();
+    }
+
+    /// Handles a key pressed in the text that is no shortcut: Shift+F10 and the menu key ask for the menu to open directly below the main caret, which is
+    /// scrolled into view first (EDCTX-009). A completion list and a box about a symbol close, because the menu takes the keyboard.
+    pub(crate) fn context_menu_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        if !is_context_menu_key(&event.keystroke) || !self.focus_handle.is_focused(window) {
+            return;
+        }
+        self.close_completion(context);
+        self.close_information(context);
+        self.reveal_caret();
+        let caret = self.model().map(|model| model.selection().head);
+        self.pending_context_menu = caret.and_then(|head| self.place_of_word(head)).map(|place| point(place.left, place.line_bottom));
+        context.notify();
+        context.stop_propagation();
     }
 }

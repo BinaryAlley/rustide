@@ -451,3 +451,29 @@ fn paste_when_the_caret_is_on_an_earlier_input_should_not_run_that_again() {
     // Assert
     assert_eq!((is_over, evaluated(&program)), (true, ["depth", "name", "name"].map(str::to_owned).to_vec()));
 }
+
+/// Covers IMMEDIATE-009 and CTXMENU-010: a key for the context menu scrolls the caret into view before the menu opens below it.
+#[test]
+fn context_menu_when_the_caret_is_out_of_view_should_scroll_to_it_first() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let (shell, _program, mut window) = opened().expect("the program pauses");
+        fill(&shell);
+        window.simulate_keystrokes("ctrl-home");
+        window.simulate_keystrokes(&["ctrl-down"; 30].join(" "));
+        window.run_until_parked();
+        let before = drawn(&mut window, "immediate-line-0");
+
+        // Act
+        window.simulate_keystrokes(key);
+        window.run_until_parked();
+
+        // Assert
+        let area = place_of(&mut window, "immediate-text");
+        assert!(before.is_none_or(|row| row.bottom() <= area.top()), "case: {key}: the line was in view: {before:?}");
+        assert_eq!(shell.sheet().get("isContextMenuOpen"), Some(&json!(true)), "case: {key}");
+        let (row, menu) = (place_of(&mut window, "immediate-line-0"), place_of(&mut window, "menu-0"));
+        assert_eq!(row.top(), area.top(), "case: {key}");
+        assert!((menu.top() - row.bottom()).abs() < px(2.0), "case: {key}: {menu:?} is not below {row:?}");
+    }
+}

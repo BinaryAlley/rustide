@@ -71,7 +71,8 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
     and the status bar says why.
 - **IMMEDIATE-009** (stage 1) — **Context menu** (observed): Cut "Ctrl+X", Copy "Ctrl+C", Paste "Ctrl+V"; Clear All. A
   semicolon stands for a separator. Clear All empties the sheet and leaves the history, and the last line
-  with the caret where it is (all but the first of these are decisions).
+  with the caret where it is (all but the first of these are decisions). Shift+F10 and the menu key open the menu at
+  the caret (CTXMENU-010).
 - **IMMEDIATE-010** (stage 1) — **After the session** the text stays, and the window can be opened (observed). In the
   product, input without a session builds and starts the program, runs the line in it and ends it again: `1+1` was
   answered with `2` after some seconds, and the caret of the editor had moved to the beginning of `Main` (observed).

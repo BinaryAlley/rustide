@@ -63,7 +63,7 @@ impl EditorView {
     }
 
     /// Returns where the word that starts at `word_start` is in the window, or `None` before the editor has been drawn.
-    fn place_of_word(&self, word_start: ByteOffset) -> Option<CompletedWordPlace> {
+    pub(crate) fn place_of_word(&self, word_start: ByteOffset) -> Option<CompletedWordPlace> {
         let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
         let snapshot = model.snapshot();
         let row = model.outlining().display_map().row_of_line(snapshot.line_of(word_start));

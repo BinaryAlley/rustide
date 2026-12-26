@@ -2,7 +2,7 @@
 
 use std::{path::Path, time::Duration};
 
-use gpui::{ClipboardItem, Modifiers, Window};
+use gpui::{ClipboardItem, Modifiers, Window, px};
 use rustide_platform::caret_blink_interval;
 use rustide_workspace::{OutputEntry, Severity};
 use serde_json::{Value, json};
@@ -257,4 +257,29 @@ fn context_menu_when_its_rows_are_clicked_should_select_and_copy() {
     // Assert
     assert_eq!(is_open, json!(false));
     assert_eq!(shell.clipboard(), "alpha beta gamma\none two\nrestored all packages");
+}
+
+/// Covers OUTPUT-031 and CTXMENU-010: Shift+F10 and the menu key open the context menu below the caret, which is scrolled into view first and stays where it is
+/// in the text. With other keys held none opens.
+#[test]
+fn context_menu_when_opened_with_the_keyboard_should_stand_below_the_caret() {
+    for key in ["shift-f10", "menu"] {
+        // Arrange
+        let (mut shell, _output) = OutputWindowShell::with_lines(numbered(300)).expect("the shell can be set up");
+        shell.press("ctrl-home down");
+        shell.turn_wheel(-100.0);
+        let was_in_view = shell.wholly_visible_lines().contains(&1);
+        shell.press("ctrl-shift-f10 alt-menu");
+        let with_other_keys = shell.field("isContextMenuOpen");
+
+        // Act
+        shell.press(key);
+
+        // Assert
+        assert_eq!((was_in_view, with_other_keys, shell.field("isContextMenuOpen")), (false, json!(false), json!(true)), "case: {key}");
+        assert_eq!(shell.caret(), Some((1, 0)), "case: {key}");
+        assert!(shell.wholly_visible_lines().contains(&1), "case: {key}: the line with the caret is not in view");
+        let (row, menu) = (shell.row(1).expect("the line is drawn"), shell.bounds("menu-0"));
+        assert!((menu.top() - row.bottom()).abs() < px(2.0), "case: {key}: {menu:?} is not below {row:?}");
+    }
 }
