@@ -240,6 +240,8 @@ pub struct EditorView {
     pub(crate) typing_receiver: Option<Entity<TypingReceiver>>,
     /// What gets the focus with the next drawing.
     pub(crate) wanted_focus: Option<TextSurfaceFocus>,
+    /// The version that the last Undo or Redo led to, and where that put the carets, for a second view of the document (COMPARE-049).
+    pub(crate) place_of_step: Option<(TextVersion, Selections)>,
     /// What the steps that features have made are called.
     pub(crate) step_names: HashMap<StepId, SharedString>,
     /// What the file is written like on either side of the steps that put the text of the disk in place.
@@ -522,6 +524,7 @@ impl EditorView {
                 corner: SurfaceCorner::default(),
                 typing_receiver: None,
                 wanted_focus: None,
+                place_of_step: None,
                 step_names: HashMap::new(),
                 loadings: HashMap::new(),
                 split: None,

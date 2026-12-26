@@ -80,43 +80,55 @@ impl EditorView {
     /// Returns why nothing happened: the document is closed to the agent that wants this, or the text could not be replaced.
     pub(crate) fn commit_item(
         &mut self,
-        item: CompletionItem,
+        item: &CompletionItem,
         words: CompletedWords,
         origin: ListOrigin,
         character: Option<char>,
         context: &mut Context<'_, Self>,
     ) -> Result<(), String> {
         self.check_access(context)?;
-        context.default_global::<CompletionPreferences>().history.record_commit(&item);
+        context.default_global::<CompletionPreferences>().history.record_commit(item);
         self.close_completion(context);
+        let whole_text = match &item.insertion {
+            CompletionInsertion::Text(text) => Some(text.clone()),
+            CompletionInsertion::Complex => None,
+        };
+        let (words, has_blanks) = self.change_here(context, |view, change_context| view.put_item_at_words(whole_text, words, change_context))?;
+        if matches!(item.insertion, CompletionInsertion::Text(_)) {
+            return Ok(());
+        }
+        let snapshot = self.model_mut()?.snapshot();
+        let text = snapshot.text_in(words.main).map_err(|error| error.to_string())?.into_owned();
+        let committed = CommittedWords { version: snapshot.version(), ranges: words.ranges, text };
+        if let Some(commit) = self.await_commit(item, committed, origin, character, context) {
+            self.completion.commits.commits.push(AwaitedCommit { has_blanks, ..commit });
+        }
+        Ok(())
+    }
+
+    /// Puts the carets behind `words`, over which an item was committed, and writes the blanks before them when they stand in the indentation of an empty line.
+    /// Replaces the words by `text` when the item has one. Returns the words where they are before that, and whether blanks were written.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing happened: the document is closed to the agent that wants this, or the text could not be replaced.
+    fn put_item_at_words(&mut self, text: Option<String>, words: CompletedWords, context: &mut Context<'_, Self>) -> Result<(CompletedWords, bool), String> {
         let model = self.model_to_change(context)?;
         let has_blanks = model.write_blanks_before_carets().map_err(|error| error.to_string())?;
         let words = if has_blanks { words_at_carets(model).unwrap_or(words) } else { words };
         // What is typed next, such as the character that commits, comes behind the word.
         let behind_words = Selections::from_selections(words.ranges.iter().map(|word| Selection::caret(word.end)), model.selections().primary_index());
-        match item.insertion {
-            CompletionInsertion::Text(text) => {
-                model.set_selections(&behind_words);
-                let edits: Vec<TextEdit> = words.ranges.into_iter().map(|word| TextEdit::new(word, text.clone())).collect();
-                let moved = MovedPlaces::new(&edits);
-                let replaced = model.replace_text_around_carets(edits, has_blanks, |offset| moved.after(offset));
-                self.text_replaced(context);
-                replaced.map_err(|error| error.to_string())
-            }
-            CompletionInsertion::Complex => {
-                model.set_selections(&behind_words);
-                let snapshot = model.snapshot();
-                let text = snapshot.text_in(words.main).map_err(|error| error.to_string())?.into_owned();
-                let words = CommittedWords { version: snapshot.version(), ranges: words.ranges, text };
-                if has_blanks {
-                    self.text_replaced(context);
-                }
-                if let Some(commit) = self.await_commit(&item, words, origin, character, context) {
-                    self.completion.commits.commits.push(AwaitedCommit { has_blanks, ..commit });
-                }
-                Ok(())
-            }
+        model.set_selections(&behind_words);
+        let replaced = text.map(|text| {
+            let edits: Vec<TextEdit> = words.ranges.iter().map(|word| TextEdit::new(word.clone(), text.clone())).collect();
+            let moved = MovedPlaces::new(&edits);
+            model.replace_text_around_carets(edits, has_blanks, |offset| moved.after(offset))
+        });
+        if has_blanks || replaced.is_some() {
+            self.text_replaced(context);
         }
+        replaced.transpose().map_err(|error| error.to_string())?;
+        Ok((words, has_blanks))
     }
 
     /// Asks the language service for the edits of `item` of the list made for `origin`, which was committed over `words`, and returns what waits for them, or
@@ -238,14 +250,16 @@ impl EditorView {
             return;
         };
         let edits = change.take_edits();
-        let replaced = self.model_to_change(context).and_then(|model| {
-            // When something was typed since, the step with the blanks is not the last one any more.
-            let continues_step = awaited.has_blanks && model.version() == awaited.words.version;
-            model.replace_text_around_carets(edits, continues_step, |offset| change.place(offset)).map_err(|error| error.to_string())
+        // When something was typed since, the step with the blanks is not the last one any more.
+        let continues_step = awaited.has_blanks && self.model().is_some_and(|model| model.version() == awaited.words.version);
+        let replaced = self.change_here(context, |view, change_context| {
+            let model = view.model_to_change(change_context)?;
+            model.replace_text_around_carets(edits, continues_step, |offset| change.place(offset)).map_err(|error| error.to_string())?;
+            view.text_replaced(change_context);
+            Ok(())
         });
         match replaced {
             Ok(()) => {
-                self.text_replaced(context);
                 // A list that has opened since stays at its word.
                 self.follow_word(context);
             }

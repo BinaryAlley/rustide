@@ -161,7 +161,8 @@ impl EditorView {
     ///
     /// Returns why nothing was asked: the document is closed to the agent that wants this, the file is not open, or its language has no formatter.
     fn start_formatting(&mut self, command: FormattingCommand, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let model = self.model_to_change(context)?;
+        self.check_access(context)?;
+        let model = self.model_mut()?;
         let (snapshot, scope, style) = (model.snapshot(), command.scope(model), style_of(model));
         let no_formatter = format!("Rustide cannot format the code of {}.", self.file_path().display());
         if !self.has_formatter() {

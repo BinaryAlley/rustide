@@ -255,8 +255,9 @@ impl EditorView {
     /// Returns why no list can be asked for: the file is not open, something is selected or the words at the carets differ, or no language service gives
     /// completions for it.
     pub(crate) fn ask_for_completion(&mut self, trigger: CompletionTrigger, opening: CompletionOpening, context: &mut Context<'_, Self>) -> Result<(), String> {
+        // Nobody can type into the earlier text of a comparison (COMPARE-048).
         if self.compared_side().is_some() {
-            return Err("There is no completion list in a comparison yet.".to_owned());
+            self.embedding.check_writable(self.file_path())?;
         }
         let model = self.model().ok_or_else(|| format!("{} is not open.", self.file_path().display()))?;
         let snapshot = model.snapshot();
@@ -308,7 +309,7 @@ impl EditorView {
         if pending.opening == CompletionOpening::CompleteWord
             && let Some(item) = session.sole_match().cloned()
         {
-            if let Err(message) = self.commit_item(item, words, origin, None, context) {
+            if let Err(message) = self.commit_item(&item, words, origin, None, context) {
                 report(context, message);
             }
             return;
@@ -379,7 +380,7 @@ impl EditorView {
         let words = self.model().and_then(|model| CompletedWords::at_carets(model, open.word));
         let words = words.ok_or_else(|| "The caret is no longer in the word being completed.".to_owned())?;
         let origin = open.origin.clone();
-        self.commit_item(item, words, origin, character, context)
+        self.commit_item(&item, words, origin, character, context)
     }
 
     /// Has the selected item described once the selection has stayed on it, by the language service's view of the document.

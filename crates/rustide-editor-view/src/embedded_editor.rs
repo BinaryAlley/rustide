@@ -582,7 +582,9 @@ impl EditorView {
             _subscriptions: subscriptions,
         }));
         self.set_path_destination(text.destination, false);
-        self.show_opened_text(Ok((model, text.written_as.0)), text.language_document, context);
+        let can_edit = self.changes_document();
+        let language_document = text.language_document.map(|document| if can_edit { document.for_editing() } else { document });
+        self.show_opened_text(Ok((model, text.written_as.0)), language_document, context);
         // The document may be the one that opens this editor right now, and can be read when that is done.
         let view = context.weak_entity();
         context.defer(move |app| {
@@ -627,6 +629,7 @@ impl EditorView {
             followed.version = version;
         }
         self.follow_text_change(before, top, context);
+        self.show_place_of_step(source, version, context);
     }
 
     /// Takes over the unnecessary code and the diagnostics that the document `source` was told, when there was an answer since the last time (DIAG-012).

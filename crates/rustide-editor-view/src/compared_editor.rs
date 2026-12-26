@@ -7,10 +7,10 @@
 use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
 
 use gpui::{App, Context, Entity};
-use rustide_editor::{ComparedRows, EditorModel, PaneCarets, Selections, StepId, TypingMode, ZoomLevel};
-use rustide_text::{ComparedSide, LineIndex};
+use rustide_editor::{ComparedRows, EditorModel, PaneCarets, PreparedChange, Selections, StepId, TypingMode, ZoomLevel};
+use rustide_text::{ComparedSide, LineIndex, TextVersion};
 use rustide_theme::Theme;
-use rustide_user_interface::{FileAccess, TextStep};
+use rustide_user_interface::{DocumentVisibility, FileAccess, TextStep};
 use rustide_workspace::TextFile;
 
 use crate::{EditorView, change_tracking::ScrollBarLayout, comparison_marks::ComparisonMarks, editor_view::TextSource, embedded_editor::Embedding};
@@ -117,6 +117,75 @@ impl EditorView {
         self.restart_caret_blink(context);
         context.notify();
         outcome
+    }
+
+    /// Lets `change` change the text that this editor shows at its carets: in the document when this is a second view of one, as [`Self::change_document`] says,
+    /// and otherwise here. Returns what `change` returns, whose places hold for this editor's text too.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: what `change` says, or the text is not open.
+    pub(crate) fn change_here<T>(
+        &mut self,
+        context: &mut Context<'_, Self>,
+        change: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if !self.changes_document() {
+            return change(self, context);
+        }
+        let mut outcome = Err("The text at the right was not changed.".to_owned());
+        self.change_document(context, |view, document_context| {
+            outcome = Ok(change(view, document_context)?);
+            Ok(())
+        })?;
+        outcome
+    }
+
+    /// Puts `change`, which formats the text of this editor, into the document of which this one is a second view, as [`Self::put_formatting`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: the document is closed to whoever wants this, it is not open, or its text has changed since.
+    pub(crate) fn put_formatting_in_document(
+        &mut self,
+        change: PreparedChange,
+        name: &'static str,
+        is_asked_for: bool,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
+        if let Some(document) = self.embedding.followed_editor() {
+            self.follow_source_change(&document, context);
+        }
+        if !self.model_mut()?.takes(&change) {
+            return Err("The text was edited meanwhile.".to_owned());
+        }
+        let top_line = self.top_line();
+        let keeps_view = is_asked_for || !self.is_caret_row_in_view();
+        let edits = change.into_edits();
+        self.change_document(context, |view, document_context| {
+            let in_document = view.model_mut()?.text_to_change().change(edits).map_err(|error| error.to_string())?;
+            view.put_formatting(in_document, name, is_asked_for, document_context)
+        })?;
+        if keeps_view {
+            self.keep_top_line(top_line);
+        }
+        self.follow_word(context);
+        Ok(())
+    }
+
+    /// Goes to the place of the step that was undone or redone in `document` last, when that led to the text at `version`, which this second view of the document
+    /// has just taken over. Only a view on the screen goes there: that is where somebody wants to see what the step was.
+    pub(crate) fn show_place_of_step(&mut self, document: &Entity<Self>, version: TextVersion, app: &App) {
+        if !self.changes_document() || self.visibility() != DocumentVisibility::Shown {
+            return;
+        }
+        let Some(selections) = document.read(app).place_of_step.as_ref().filter(|(led_to, _)| *led_to == version).map(|(_, place)| place.clone()) else {
+            return;
+        };
+        if let Ok(model) = self.model_mut() {
+            model.set_selections(&selections);
+            self.reveal_caret();
+        }
     }
 
     /// Makes `step`, which is for the text of this editor, in the document of which this one is a second view.

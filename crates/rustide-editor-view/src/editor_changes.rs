@@ -78,6 +78,9 @@ impl EditorView {
         is_asked_for: bool,
         context: &mut Context<'_, Self>,
     ) -> Result<(), String> {
+        if self.changes_document() {
+            return self.put_formatting_in_document(change, name, is_asked_for, context);
+        }
         let top_line = self.top_line();
         let follows_caret = !is_asked_for && self.is_caret_row_in_view();
         let model = self.model_to_change(context)?;

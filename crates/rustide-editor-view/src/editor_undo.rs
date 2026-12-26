@@ -36,6 +36,8 @@ impl EditorView {
         }
         let caret = model.selection().head;
         expand_regions_hiding(model, caret);
+        let place = (model.version(), model.selections().clone());
+        self.place_of_step = Some(place);
         // The last of these steps that brought a way of writing the file with it counts.
         if let Some(step) = taken.iter().rev().find_map(|id| self.loadings.get(id).copied()) {
             self.set_written_as(match direction {

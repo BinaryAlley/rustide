@@ -10,6 +10,7 @@ mod closed_documents;
 mod closed_texts;
 mod code_formatting;
 mod coming_back;
+mod compared_editor;
 mod comparison_document;
 mod comparison_state;
 mod completion_list_view;

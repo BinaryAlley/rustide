@@ -8,11 +8,11 @@ use std::{
 
 use parking_lot::Mutex;
 use rustide_language::{
-    EndedReferenceSearch, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError, PendingDiagnostics,
+    CompletionCommit, CompletionList, EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError, PendingDiagnostics,
     PendingFormatting, PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingSymbolLocations, PendingUnnecessaryCode, ReferenceSearch,
     SemanticClassification, SymbolRelation,
 };
-use rustide_text::{ByteOffset, TextChange, TextSnapshot};
+use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
 
 /// A language service's view of a document, which the editor of the document owns and through which editors embedded elsewhere ask about the same file
 /// (PEEK-006), so that the language service sees one document per file.
@@ -20,6 +20,9 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 /// The owner tells the document about the text. A follower shows the same text in a model of its own, whose versions count differently, so it asks about the
 /// text that the owner gave last; the answers are about its own text all the same. A follower's request fails as outdated when the owner is gone or the texts
 /// differ in length, and its text follows the owner's before it asks again.
+///
+/// An embedded editor changes no text, so its follower gives no completions and no formatting. The right side of a comparison is a second view in which the
+/// document is edited (COMPARE-049), and its follower does ([`Self::for_editing`]): it turns the versions in these answers into those of its own text.
 pub(crate) struct SharedLanguageDocument {
     /// What this one is to the document.
     role: DocumentRole,
@@ -35,7 +38,16 @@ enum DocumentRole {
         document: Weak<Mutex<GivenDocument>>,
         /// A clone of the document's `waiting` while this follower waits for what only the owner asks.
         waiting: Option<Arc<()>>,
+        /// What it needs to edit the text, unless it only shows it.
+        editing: Option<FollowerEditing>,
     },
+}
+
+/// What a follower knows that edits the text.
+#[derive(Default)]
+struct FollowerEditing {
+    /// The text that a completion list was asked for last: the follower's version of it, and the one that the owner gave.
+    listed: Option<(TextVersion, TextSnapshot)>,
 }
 
 /// A language document with the text that it was given last.
@@ -60,7 +72,16 @@ impl SharedLanguageDocument {
             DocumentRole::Owner(document) => Arc::downgrade(document),
             DocumentRole::Follower { document, .. } => Weak::clone(document),
         };
-        Self { role: DocumentRole::Follower { document, waiting: None } }
+        Self { role: DocumentRole::Follower { document, waiting: None, editing: None } }
+    }
+
+    /// Lets this follower ask for what changes the text too. An owner can anyway.
+    #[must_use]
+    pub(crate) fn for_editing(mut self) -> Self {
+        if let DocumentRole::Follower { editing, .. } = &mut self.role {
+            *editing = Some(FollowerEditing::default());
+        }
+        self
     }
 
     /// Returns whether this one asks through the document of another editor.
@@ -70,7 +91,7 @@ impl SharedLanguageDocument {
 
     /// Notes whether this follower waits for what only the owner asks, about the whole text (DIAG-012). An owner waits for nobody.
     pub(crate) fn set_waiting(&mut self, is_waiting: bool) {
-        if let DocumentRole::Follower { document, waiting } = &mut self.role {
+        if let DocumentRole::Follower { document, waiting, .. } = &mut self.role {
             *waiting = document.upgrade().filter(|_| is_waiting).map(|shared| Arc::clone(&shared.lock().waiting));
         }
     }
@@ -80,6 +101,14 @@ impl SharedLanguageDocument {
         match &self.role {
             DocumentRole::Owner(shared) => Arc::strong_count(&shared.lock().waiting) > 1,
             DocumentRole::Follower { .. } => false,
+        }
+    }
+
+    /// Returns the document when this one may ask for what changes the text: the owner, or a follower that edits it.
+    fn editable(&self) -> Option<Arc<Mutex<GivenDocument>>> {
+        match &self.role {
+            DocumentRole::Owner(shared) => Some(Arc::clone(shared)),
+            DocumentRole::Follower { document, editing, .. } => editing.as_ref().and_then(|_| document.upgrade()),
         }
     }
 
@@ -121,8 +150,21 @@ impl LanguageDocument for SharedLanguageDocument {
     fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: rustide_language::CompletionTrigger) -> rustide_language::PendingCompletion {
         match &self.role {
             DocumentRole::Owner(shared) => shared.lock().document.complete(snapshot, caret, trigger),
-            // The list belongs to the owner's text and caret, and a follower changes no text.
-            DocumentRole::Follower { .. } => Box::pin(ready(Ok(None))),
+            // The list belongs to a text that is edited and its caret.
+            DocumentRole::Follower { editing: None, .. } => Box::pin(ready(Ok(None))),
+            DocumentRole::Follower { .. } => {
+                let own_version = snapshot.version();
+                let asked = self.ask(snapshot, |document, text| (text.clone(), document.complete(text, caret, trigger)));
+                let Some((given, pending)) = asked else { return Box::pin(ready(Err(LanguageServiceError::Outdated))) };
+                let given_version = given.version();
+                if let DocumentRole::Follower { editing: Some(editing), .. } = &mut self.role {
+                    editing.listed = Some((own_version, given));
+                }
+                Box::pin(async move {
+                    let list = pending.await?.filter(|list| list.version == given_version);
+                    Ok(list.map(|current| CompletionList { version: own_version, ..current }))
+                })
+            }
         }
     }
 
@@ -176,31 +218,34 @@ impl LanguageDocument for SharedLanguageDocument {
     }
 
     fn has_formatter(&self) -> bool {
-        match &self.role {
-            DocumentRole::Owner(shared) => shared.lock().document.has_formatter(),
-            // A follower changes no text.
-            DocumentRole::Follower { .. } => false,
-        }
+        self.editable().is_some_and(|shared| shared.lock().document.has_formatter())
     }
 
     fn formats_after(&self, trigger: FormattingTrigger) -> bool {
-        match &self.role {
-            DocumentRole::Owner(shared) => shared.lock().document.formats_after(trigger),
-            DocumentRole::Follower { .. } => false,
-        }
+        self.editable().is_some_and(|shared| shared.lock().document.formats_after(trigger))
     }
 
     fn format(&mut self, snapshot: &TextSnapshot, scope: FormattingScope, style: FormattingStyle) -> PendingFormatting {
         match &self.role {
             DocumentRole::Owner(shared) => shared.lock().document.format(snapshot, scope, style),
-            DocumentRole::Follower { .. } => Box::pin(ready(Err(LanguageServiceError::Outdated))),
+            DocumentRole::Follower { editing: None, .. } => Box::pin(ready(Err(LanguageServiceError::Outdated))),
+            DocumentRole::Follower { .. } => {
+                let own_version = snapshot.version();
+                let asked = self.ask(snapshot, |document, text| (text.version(), document.format(text, scope, style)));
+                let Some((given_version, pending)) = asked else { return Box::pin(ready(Err(LanguageServiceError::Outdated))) };
+                Box::pin(async move {
+                    let code = pending.await?;
+                    // An answer for another text stays one, whatever its version is called here.
+                    if code.version == given_version { Ok(FormattedCode { version: own_version, ..code }) } else { Err(LanguageServiceError::Outdated) }
+                })
+            }
         }
     }
 
     fn describe_completion(&mut self, item: rustide_language::CompletionItemId) -> rustide_language::PendingDescription {
-        match &self.role {
-            DocumentRole::Owner(shared) => shared.lock().document.describe_completion(item),
-            DocumentRole::Follower { .. } => Box::pin(ready(Err(LanguageServiceError::Outdated))),
+        match self.editable() {
+            Some(shared) => shared.lock().document.describe_completion(item),
+            None => Box::pin(ready(Err(LanguageServiceError::Outdated))),
         }
     }
 
@@ -212,7 +257,18 @@ impl LanguageDocument for SharedLanguageDocument {
     ) -> rustide_language::PendingCommit {
         match &self.role {
             DocumentRole::Owner(shared) => shared.lock().document.commit_completion(snapshot, item, commit_character),
-            DocumentRole::Follower { .. } => Box::pin(ready(Err(LanguageServiceError::Outdated))),
+            DocumentRole::Follower { document, editing, .. } => {
+                // The item belongs to the text that its list was asked for, which the owner knows by another version.
+                let own_version = snapshot.version();
+                let listed = editing.as_ref().and_then(|known| known.listed.as_ref()).filter(|(version, _)| *version == own_version);
+                let Some((shared, (_, given))) = document.upgrade().zip(listed) else { return Box::pin(ready(Err(LanguageServiceError::Outdated))) };
+                let given_version = given.version();
+                let pending = shared.lock().document.commit_completion(given, item, commit_character);
+                Box::pin(async move {
+                    let commit = pending.await?;
+                    if commit.version == given_version { Ok(CompletionCommit { version: own_version, ..commit }) } else { Err(LanguageServiceError::Outdated) }
+                })
+            }
         }
     }
 }
