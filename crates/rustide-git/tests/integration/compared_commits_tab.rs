@@ -292,7 +292,7 @@ fn shell_with_editor(repository: &TestRepository) -> GitShell {
 /// Returns the state of the comparison that the active tab holds, once nothing is looked for any more.
 fn finished_comparison(shell: &GitShell) -> Value {
     finish(shell);
-    shell.wait_until("the versions were compared", |waiting| state(waiting, "comparison.active")["isComputing"] == json!(false));
+    shell.wait_until("the versions were compared", |waiting| field(&state(waiting, "comparison.active"), "/isComputing") == Some(json!(false)));
     state(shell, "comparison.active")
 }
 
@@ -346,10 +346,10 @@ fn choose_compared_file_when_versions_have_no_text_should_tell_them_at_their_sid
         // Assert
         let told = finished_comparison(&shell);
         assert_eq!((outcome, &told["message"]), (CommandOutcome::Completed, &json!(expected)), "{path}: {told}");
-        for (side, size) in ["left", "right"].into_iter().zip(sizes) {
+        for (side, expected_size) in ["left", "right"].into_iter().zip(sizes) {
             let without_text = &told[side]["withoutText"];
-            assert_eq!(without_text.is_object(), size.is_some(), "{path}, {side}: {told}");
-            assert_eq!(without_text["size"], size.unwrap_or_default(), "{path}, {side}: {told}");
+            assert_eq!(without_text.is_object(), expected_size.is_some(), "{path}, {side}: {told}");
+            assert_eq!(without_text["size"], expected_size.unwrap_or_default(), "{path}, {side}: {told}");
         }
         assert_eq!(state(&shell, "comparison.files")["problem"], Value::Null, "{path}");
     }
@@ -410,8 +410,9 @@ fn stop_after(shell: &mut GitShell, command: &'static str) -> (String, Value) {
 
 /// Returns the file that is compared, once it is, and the number of the difference with the caret.
 fn place_in(shell: &GitShell) -> (String, Value) {
-    let difference = finished_comparison(shell)["currentDifference"].clone();
-    (state(shell, "comparison.files")["chosenFile"]["path"].as_str().unwrap_or_default().to_owned(), difference)
+    let difference = field(&finished_comparison(shell), "/currentDifference").unwrap_or_default();
+    let file = field(&state(shell, "comparison.files"), "/chosenFile/path");
+    (file.as_ref().and_then(Value::as_str).unwrap_or_default().to_owned(), difference)
 }
 
 /// Covers COMPARE-041: F8 goes through the differences of all files in the order of the tree and Shift+F8 back again, to the last difference of each.

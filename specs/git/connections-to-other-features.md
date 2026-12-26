@@ -92,7 +92,8 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
     the new version, whatever it is. The message names neither size, date nor reason, because an agent can read the
     message bar and need not be allowed to read the file (COMPARE-105).
   - Git also tells whether a file on the disk is the same as a committed version: it is when Git would store both under
-    one id, with the conversions of the path that the file has now. Not known when Git cannot read one of them.
+    one id, with the conversions of the path that the file has now. Not known when Git cannot read one of them. Two
+    committed versions are the same when Git stores both under one id, whatever their paths are.
 
 ### L2: Solution Explorer
 
