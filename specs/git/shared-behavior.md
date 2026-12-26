@@ -442,7 +442,37 @@ All of this is a decision of 2026-12-18.
     saved, and the question is asked again, as GITBASE-085 says of a path that leads outside. A question that came after
     Git had refused something, such as a push or a checkout with changes in the way, is not asked again: the person runs
     the command again.
-  - People are not affected.
+  - **Programs that Git's configuration names** (decision, 2026-12-26). An operation of an agent needs Run Programs too
+    when the configuration, whichever of its files says so, names a program for Git to run and its command names
+    something that the agent may change: in the work tree, or in a folder that the agent was given. These settings count:
+    `core.fsmonitor`, `core.sshCommand`, `core.gitProxy`, `core.askPass`, `core.editor`, `core.pager`,
+    `core.alternateRefsCommand`, `sequence.editor`, `pager.*`, `credential.helper`, also for one address, `diff.external`,
+    `diff.*.command`, `diff.*.textconv`, `interactive.diffFilter`, `filter.*.clean`, `filter.*.smudge`,
+    `filter.*.process`, `merge.*.driver`, `gpg.program`, `gpg.*.program`, `gpg.ssh.defaultKeyCommand`,
+    `trailer.*.command`, `trailer.*.cmd`, `uploadpack.packObjectsHook`, `remote.*.uploadpack`, `remote.*.receivepack`,
+    `submodule.*.update` with a `!`, and an address of a remote that begins with `ext::`. As for hooks, it does not matter
+    whether this operation would run the program; which files a filter or a merge driver is for is not looked at. A
+    command of the user's own (`alias.*`) and tools that Git runs only when it is asked for them (`difftool.*`,
+    `mergetool.*`) do not count, because Rustide never asks for them.
+  - **What a command names** (decision, 2026-12-26). The command is taken apart into words as a shell does it, with quotes
+    and escaped blanks, also inside a quoted word, and at an equals sign. A word names something when it leads to a file or
+    folder that is there, seen from the top folder or by its whole path, also in the spelling of Git's own shell on
+    Windows (`/c/...`), and also behind a link. A word with a slash that leads into such a folder counts before anything
+    is there. One without a slash counts only when something is there, because otherwise `ssh` could be a file that
+    somebody adds later; it is looked up again before each operation. A word with a slash in which the shell would put in
+    something that Rustide does not know, such as the output of a program, counts. The short name of a credential helper,
+    such as `cache`, is no file.
+  - **What stands in the way of nothing**: a command that names nothing there, such as Git LFS, a credential manager or
+    `ssh`; one that names only something in Git's own data folder, which no agent can change; and a value of
+    `core.fsmonitor` that only switches Git's own monitor on or off.
+  - **A configuration file that the agent may change** (decision, 2026-12-26). The configuration can take in a file of the
+    work tree (`include.path`). Every program that such a file names counts, whatever the command is, because the agent
+    could write any command there.
+  - **Known limits** (decision, 2026-12-26). A hook that another program adds to the folder between the look and Git's run
+    is run; that takes a second program, which needs no Rustide. The same goes for a configuration that another program
+    changes in that moment. Hooks that the configuration itself defines (`hook.*.command`) are not looked for, because the
+    Git versions that Rustide was tested with do not have them, and hooks and settings of submodules were not tried.
+  - People are not affected, and nothing is looked up for an operation of a person (AGENTS.md rule 24).
 - **GITBASE-102** (stage 1) — **An agent's operation that waits is checked again** (decision, 2026-12-25; MCPOPTIONS-041).
   When its turn comes, before a document is saved for it and before Git starts, everything is checked as if the agent ran
   the command at that moment: whether MCP is on, the permissions it needs now, and the folders. This holds for one that
