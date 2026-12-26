@@ -436,6 +436,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   different states are not mixed.
 - **Repository path**: the path of a file relative to the top folder, as bytes, because it need not be valid text
   (`RepositoryPath`). Its **quoted form** names such a path exactly; its **shown text** is for people.
+- **Committed version**: what Git tells of a file in a commit, as a checkout would write it: a text, or why there is none
+  (`CommittedVersion`).
 - **Section**: where a changed file is listed: **unmerged**, **staged**, or **changes** that are not staged
   (`ChangeSection`). A file can be in two.
 - **Ongoing operation**: a merge, rebase, cherry-pick or revert that was started and is not finished

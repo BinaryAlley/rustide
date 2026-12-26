@@ -292,10 +292,10 @@ fn change_marks_when_a_committed_version_has_no_text_should_still_mark_the_next_
     repository.write(".gitattributes", "*.fails filter=fails\n").expect("the file is written");
     repository.write("Note.fails", "a\n").expect("the file is written");
     repository.commit_file("Note.txt", "a\n").expect("the files are committed");
-    // The user's own configuration, because Rustide waits for a person before it uses a filter that the repository names (GITBASE-103).
-    repository.git(["config", "--global", "filter.fails.smudge", "exit 1"]).expect("git works");
-    repository.git(["config", "--global", "filter.fails.required", "true"]).expect("git works");
     let shell = shell_with_repository(&repository).expect("the shell reads the repository");
+    // Only now, because a required filter without a way back can make reading the state of the repository fail too.
+    repository.git(["config", "filter.fails.smudge", "exit 1"]).expect("git works");
+    repository.git(["config", "filter.fails.required", "true"]).expect("git works");
 
     for name in ["Picture.png", "Large.txt", "Gone.txt", "Note.fails"] {
         // Act

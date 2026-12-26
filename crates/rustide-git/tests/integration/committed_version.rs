@@ -11,6 +11,9 @@ use rustide_text::{EncodingDetection, LineEnding, TextEncoding};
 use rustide_user_interface::MAXIMUM_CHANGE_MARK_BYTES;
 use rustide_workspace::TextFile;
 
+/// A file that is a text: its name, what it holds on the disk, and its text, encoding and line ending.
+type TextCase = (&'static str, &'static [u8], &'static str, TextEncoding, Option<LineEnding>);
+
 /// Returns a repository whose only commit has `files`, each with its name and what it holds on the disk.
 ///
 /// # Errors
@@ -49,7 +52,7 @@ fn size(length: usize) -> u64 {
 #[test]
 fn read_committed_version_when_it_is_a_text_should_tell_the_text_as_it_is_stored() {
     // Arrange
-    let cases: [(&str, &[u8], &str, TextEncoding, Option<LineEnding>); 6] = [
+    let cases: [TextCase; 6] = [
         ("Plain.txt", b"a\nb\n", "a\nb\n", TextEncoding::Utf8, Some(LineEnding::LineFeed)),
         ("Marked.txt", b"\xEF\xBB\xBFa\nb\n", "a\nb\n", TextEncoding::Utf8WithByteOrderMark, Some(LineEnding::LineFeed)),
         ("Wide.txt", b"\xFF\xFEa\0\n\0", "a\n", TextEncoding::Utf16LittleEndian, Some(LineEnding::LineFeed)),
@@ -184,10 +187,10 @@ fn read_committed_version_when_a_filter_changes_or_fails_should_tell_what_came_o
     let date = date_of_commit(&repository);
 
     // Act
-    let [grown, optional, required] = ["a.grows", "a.may", "a.must"].map(|name| version_in(&repository, name));
+    let [enlarged, optional, required] = ["a.grows", "a.may", "a.must"].map(|name| version_in(&repository, name));
 
     // Assert
-    assert_eq!(grown, CommittedVersion::TooLarge { size: None, date });
+    assert_eq!(enlarged, CommittedVersion::TooLarge { size: None, date });
     assert!(matches!(&optional, CommittedVersion::Text { file, .. } if file.text == "version 1\n"), "{optional:?}");
     assert!(matches!(&required, CommittedVersion::Unreadable { message } if message.as_str().contains("a.must")), "{required:?}");
 }
@@ -250,8 +253,8 @@ fn read_committed_version_when_git_cannot_read_it_should_say_why() {
     // Arrange
     let repository = repository_with(&[("Note.txt", b"a\n"), ("Lost.txt", b"lost\n")]).expect("git works");
     let lost = repository.git(["rev-parse", "HEAD:Lost.txt"]).expect("git works");
-    let (folder, name) = lost.split_at(2);
-    let object: PathBuf = [".git", "objects", folder, name].iter().collect();
+    let (object_folder, object_name) = lost.split_at(2);
+    let object: PathBuf = [".git", "objects", object_folder, object_name].iter().collect();
     let object = repository.folder().join(object);
     let mut permissions = fs::metadata(&object).expect("git stores the file by itself").permissions();
     #[expect(clippy::permissions_set_readonly_false, reason = "The file is deleted right after, which Windows refuses for a read-only one.")]
