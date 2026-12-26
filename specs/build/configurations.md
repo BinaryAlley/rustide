@@ -79,9 +79,9 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
     projects. So a project that is read again, for whatever reason (its packages were restored, its references or files
     changed, it was added), has the same files, symbols and start target (STARTBAR-015) as at the first reading, as long
     as the pair is the same.
-  - **Not yet so** for a project that the solution file maps to another configuration or platform than those of the same
-    names: only a build follows such a mapping. The first reading of a solution takes each project's own default pair
-    (open question 4).
+  - This holds for a project that the solution file maps to other names too, and the first reading is one in the active pair
+    like every later one (BUILDCONFIG-024, BUILDCONFIG-025). When a remembered pair (BUILDCONFIG-022) is known only after the
+    first reading has begun, it is applied as a change of the pair (decision, 2026-12-26).
 - **BUILDCONFIG-022** (stage 2) — **Remembered for each solution** and each user: opening the solution again brings back
   the active pair (inferred). It is kept in Rustide's own folder in the user's configuration folder, next to the
   settings file (ADR 0004), not in the solution's folder, so nothing new appears in the user's repository (decision). If
@@ -96,12 +96,16 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   evaluating and its language services in one place, from the solution file as it is on the disk then: the pair that the file
   gives the project, also when the project is not built in it; for a project of which the file says nothing, or that is not in it, the pair of
   the same names, with `AnyCPU` for "Any CPU". A solution pair that the file does not have counts as one of which it says
-  nothing. When the file cannot be read, evaluating goes on in the pair of the same names and does not fail for that.
+  nothing. When the file cannot be read, evaluating goes on in the pair of the same names and does not fail for that; what is
+  told about the projects then says nothing of the file.
+  - Only a build still refuses a pair that the solution does not have, and a solution file that cannot be read, because it
+    would otherwise build something else than was asked for (decision, 2026-12-26).
 - **BUILDCONFIG-025** (stage 2) — **What the messages say** (decision, 2026-12-26; protocol version 24). The request to evaluate projects has the solution's
   absolute path as `solutionPath` in the place of its folder; the folder follows from it. For a folder that is open without a solution
   it is the path of the project itself. `configuration` and `platform` are always those of the solution, from the first reading on, so that the
-  first and every later reading agree; without them the solution's default counts (BUILDCONFIG-020). The host refuses a request whose
-  path is not absolute, as it does with project paths.
+  first and every later reading agree; without them the solution's default counts (BUILDCONFIG-020). The host refuses a request in which
+  this path, or the path of a project, is not absolute: it evaluates nothing, and the response is a failure that says so (decision,
+  2026-12-26).
 - **BUILDCONFIG-026** (stage 2) — **The language services** use for each project the symbols and references of its own pair. Two
   projects that need each other keep their reference whatever pairs they have. A change of the solution pair that changes no
   project's pair needs no new load (inferred; it may load all the same as long as that is not measured to matter).
