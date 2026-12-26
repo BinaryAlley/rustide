@@ -295,6 +295,142 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   same. `new-project.additions` then says why as `restoreRefusal`. After an addition of a person the status bar says it too, and that the next build can fail without them; after one of an agent it does not.
   For a project outside the agent's folders (NEWPROJ-073) the agent reads "The packages were not restored." in the place of the reason.
 
+## The language host protocol
+
+Listing the kinds of projects and creating a project is version 21 of the language host protocol (AGENTS.md rule 26). All of it is a decision of
+Rustide's (2026-12-26). A message is one line of JSON, `{"type": ..., "body": ...}`, as before; field names are written as on the wire. A
+field that may be `null` is always present. A message or an object with a field that is not listed here is rejected by both sides, and so is a
+value that an enumeration does not list. Paths are absolute. An `outcome`, a `reason` and a `type` of an option are objects whose field `kind` names
+the case; the other fields of the case stand beside it.
+
+- **NEWPROJ-080** (stage 1) — **A host of its own for one request.** A host started as `Rustide.Host.dll projects` lists kinds or creates a
+  project: after its `hostReadyNotification` it takes exactly one `listProjectKindsRequest` or one `createProjectRequest`, answers it, and
+  ends with exit code 0 when its input is closed. It answers a second request, a request of another kind and a line that is no message in no
+  way but a line on standard error. If its input is closed before it has answered, it stops first. A host started in another way does not
+  answer the two requests.
+- **NEWPROJ-081** (stage 1) — **`listProjectKindsRequest`** (to the host) asks which kinds of projects there are:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `requestId` | number | identifies the request |
+  | `folder` | text | the folder that chooses the .NET SDK (NEWPROJ-057); it need not exist, those above it count then |
+  | `cacheFolder` | text | a folder of Rustide's, made when it is missing, for what is remembered about the kinds; it may be deleted at any time |
+  | `userSettingsFolder` | text or `null` | the folder in which `dotnet new` keeps which kinds the user installed; it is only read, and one that is missing or holds none is no error; `null` leaves the user's kinds out |
+
+  Nothing is written outside `cacheFolder`, and no program and no code of a kind runs.
+- **NEWPROJ-082** (stage 1) — **`listProjectKindsResponse`** (from the host) ends it: `requestId` and `outcome`, one of
+
+  | `kind` | Other fields | Meaning |
+  |---|---|---|
+  | `listed` | `sdkVersion`, text; `kinds`, list of objects; `leftOutKindCount`, number | the kinds of this SDK, and how many had to be left out, because they are past a limit (NEWPROJ-088) or cannot be read |
+  | `noSdk` | `requestedVersion` and `globalJsonPath`, each text or `null` | there is no SDK for the folder; the version that a `global.json` asks for, and that file; both `null` when none asks for one |
+  | `cancelled` | | the frontend cancelled the request |
+  | `failed` | `message`, text | why, in the words of the SDK |
+
+  The host gives no sentence for a missing SDK, so that the frontend can leave the file out for an agent that may not know of it. Each object of `kinds`:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `group` | text | with `language` names the kind, in every version of the SDK; the frontend does not take it apart |
+  | `language` | text or `null` | such as `C#`; `null` when the kind says none |
+  | `shortNames` | list of texts | the names for `dotnet new`, such as `console` (NEWPROJ-070), the main one first; at least one |
+  | `name` | text | such as `Console App`, in English |
+  | `description` | text or `null` | the author's description, in English |
+  | `labels` | list of texts | the types that the kind gives itself, such as `Common` and `Console`, in its order; the language is not among them |
+  | `suggestedName` | text or `null` | the project name that the kind suggests, as it says it, such as `ConsoleApp1` (NEWPROJ-021) |
+  | `editions` | list of objects | the editions of the kind (NEWPROJ-058), the newest first; at least one |
+
+  Each object of `editions` has `frameworks`, a list of `{"value": ..., "name": ...}` such as `net11.0` and `.NET 11.0` in the kind's order, which is empty when the kind
+  lets nobody choose, and `options`, a list of objects in the kind's order:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `name` | text | names the option in a request |
+  | `displayName` | text | what the dialog shows (NEWPROJ-037), without the mark for an access key; never empty |
+  | `description` | text or `null` | what the option does |
+  | `type` | object | `{"kind": "choice", "choices": [...]}` with the values as objects of `value`, `displayName` and `description` (text or `null`), or `yesNo`, `text` or `number` without other fields |
+  | `defaultValue` | text or `null` | its value when the request does not name it; `true` or `false` for `yesNo` |
+  | `isRequired` | `true` or `false` | the kind demands a value in the request, also when there is a default |
+  | `usableWith` | object or `null` | `null`: always. Otherwise `optionNames`, a list of other options (`Framework` for the framework), and `valueCombinations`, a list of lists with one value for each of them: the option has an effect exactly while their values are one of the combinations |
+
+  The option called `Framework`, when it is a choice, is `frameworks` and not among the options. Left out are the option not to restore and those that the kind hides
+  from the user of `dotnet new`. An option that can hold several values at once is offered as one that holds one. When the condition of an option
+  cannot be told in combinations within the limits, `usableWith` is `null`.
+- **NEWPROJ-083** (stage 1) — **`createProjectRequest`** (to the host) asks to create one project:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `requestId` | number | identifies the request |
+  | `cacheFolder`, `userSettingsFolder` | as in NEWPROJ-081 | |
+  | `group`, `language` | as in NEWPROJ-082 | the kind |
+  | `framework` | text or `null` | the `value` of the framework; the newest edition that offers it is used. `null`: the newest edition, with its own default |
+  | `projectName` | text | the project's name |
+  | `projectFolder` | text | the folder of NEWPROJ-023, which need not exist. It chooses the SDK (NEWPROJ-057) |
+  | `options` | list of `{"name": ..., "value": ...}` | the chosen options, each at most once |
+  | `solution` | object or `null` | `{"name": ..., "folder": ...}` of a new solution, or `null` when there is none to make |
+
+  The solution file is an empty solution as the SDK makes it. The frontend adds the projects to it (NEWPROJ-044) before it opens it, so that there is one way of
+  writing solution files.
+- **NEWPROJ-084** (stage 1) — **`projectCreationPlannedNotification`** (from the host) comes before the first file or folder is made: `requestId`; `files`, every file
+  that will be written, the solution file too; and `folders`, every folder that will be made, an outer one before what is in it. None
+  of them exists yet. It is sent once for a project that is created, and never when the request is refused. By it the frontend takes away what
+  a creation left that did not come to its end (NEWPROJ-045).
+- **NEWPROJ-085** (stage 1) — **`createProjectResponse`** (from the host) ends it; nothing is written after it: `requestId` and `outcome`, one of
+
+  | `kind` | Other fields | Meaning |
+  |---|---|---|
+  | `created` | `projectPaths`, list of texts; `solutionPath`, text or `null`; `fileToOpen`, text or `null`; `leftOutSteps`, list of objects | all files are there: the project files in the kind's order, at least one; the solution file; the file that the kind wants opened; and the steps that were not done (NEWPROJ-060), each with `description` and `instructions` (text or `null`), both as the kind says them |
+  | `refused` | `reason`, object | nothing was planned, and nothing was written outside `cacheFolder` |
+  | `cancelled` | | the frontend cancelled the request before everything was done; files can be there |
+  | `failed` | `message`, text | why, in the words of the SDK; files can be there |
+
+  The cases of `reason`:
+
+  | `kind` | Other fields | Meaning |
+  |---|---|---|
+  | `noSdk` | as in NEWPROJ-082 | |
+  | `notOffered` | `missing`: `kind`, `framework` or `option`; `name`, text; `sdkVersion`, text; `globalJsonPath`, text or `null` | the chosen SDK does not offer it (NEWPROJ-057), or the kind has no such option. The engine itself would ignore an unknown option |
+  | `invalidOptionValue` | `name` | the option cannot have this value |
+  | `missingOption` | `name` | the kind demands this option |
+  | `invalidName` | `name` | the name of the project or of the solution is wrong by NEWPROJ-027 or NEWPROJ-028 |
+  | `invalidFolder` | `path` | the folder of the project or of the solution is not a full path, or a file stands there |
+  | `outsideFolder` | `path` | the kind would write there, which is outside the project's folder, or inside it but behind a link (NEWPROJ-061) |
+  | `alreadyExists` | `path` | something is there already: a file, a folder where a file has to go, or a link, also one that leads nowhere (NEWPROJ-061) |
+  | `tooManyFiles` | | the plan would be past the limit of NEWPROJ-088 |
+  | `noProject` | | the kind makes no project file |
+
+  Whether the location itself leads elsewhere through a link is not the host's matter: the frontend checks it for an agent (NEWPROJ-061). The host
+  refuses what lies behind a link **inside** the project's folder for everybody.
+- **NEWPROJ-086** (stage 1) — **Cancelling.** The `cancelRequestNotification` that exists cancels either request. The host answers with `cancelled` and writes nothing afterwards;
+  a cancellation that comes before the plan leaves nothing behind. One that comes after the response, or for another request, is ignored.
+- **NEWPROJ-087** (stage 1) — **What the frontend does with what it cannot trust.** Every message about another request than the one it sent is left out, and so is
+  everything after the response. The creation counts as broken off, and what the first plan names is taken away, when the host
+  ends without a response; when a line is no message of this version; when a second plan comes; when `created` comes without a plan or names a project file,
+  a solution file or a file to open that was not planned; and when `refused` comes after a plan. **A plan that names a wrong place breaks the
+  creation off too, and nothing that it names is taken away.** Right are only files inside the project's folder and one solution file, directly in
+  the solution's folder and with the solution's name; and as folders the project's, those inside it, the solution's, and those above these two. A path that is not absolute or has a part `.` or `..` is
+  wrong. So a host that lies can never make Rustide delete a file elsewhere.
+- **NEWPROJ-088** (stage 1) — **Limits**, in characters (Unicode code points) and in entries:
+
+  | What | At most |
+  |---|---|
+  | kinds in a list | 1,000 |
+  | editions of a kind; its short names; its labels | 32 of each |
+  | frameworks of an edition; its options | 100 of each |
+  | choices of an option; combinations in `usableWith` | 256 of each |
+  | a name: group, language, short name, name, label, suggested name, names and values of frameworks, options and choices, version, project and solution name | 256 characters |
+  | a description, of a kind, an option, a choice or a step, and the instructions of a step | 2,048 characters |
+  | the value of an option in a request, its default, and a `message` | 4,096 characters |
+  | a path | 32,767 characters |
+  | options in a request; steps left out | 100 of each |
+  | project files in a response | 1,000 |
+  | files and folders of a plan together | 10,000 |
+
+  The host cuts a description, a `message` and the text of a step that is longer, and ends it with "…" within the limit. It never cuts anything that names something: a kind that is
+  past another limit is left out and counted in `leftOutKindCount`, and of too many kinds, project files or steps the first ones stay. A project past the limit of a plan is refused.
+  Both sides reject a message that is past a limit as no message, and so they do with one in which a list that has at least one entry is empty, a text
+  that is never empty is empty, an option is chosen twice, or a combination does not have one value for each of its options.
+
 ## Measurements
 
 All at 100% display scale from captures; the dialog was 1464 × 818 px, 1 px border included, centered in the main window.

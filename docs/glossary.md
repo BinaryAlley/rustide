@@ -381,6 +381,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Reference** between projects: an entry in a project file by which a project uses the types of another one
   (`ProjectReferences`). A project **depends on** another one when it references it, directly or through others
   (`DependentProjects`); a reference that would make two projects depend on one another closes a **circle** and is refused.
+- **Kind of project**: what New Project offers (`OfferedProjectKind`), one for each language; the .NET SDK calls it a template. Each version of the SDK
+  brings its own **edition** of a kind (`ProjectKindEdition`). A **creation plan** names every file and folder before the first one is made
+  (`ProjectCreationPlannedNotification`).
 
 ## Find in Files
 
