@@ -52,6 +52,13 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   `global.json` there or above; for a new one the one that the remembered location chooses (NEWPROJ-030). The project is always
   created with the SDK that the folder it goes to chooses. If the user picks a location where that is another one, and it does not
   offer the kind or a chosen option, "Create" fails as NEWPROJ-045 says and names the SDK and the `global.json`.
+- **NEWPROJ-114** (stage 1) — **No SDK that a folder brings along** (decision, 2026-12-26). A `global.json` can name places where SDKs are to be looked for
+  (`paths` in its `sdk`), and the programs that lie there would run in the language host. Listing kinds and creating a project never use such an SDK: when
+  the `global.json` that counts for the chosen folder names any place but the one of the installed .NET (`$host$`), both are refused with a sentence
+  that names the file, for people and agents alike, and nothing of the SDK is run or looked for. `version`, `rollForward` and the installed SDKs work as before.
+  Loading, building and testing a solution is not refused: all of these run what the solution brings along anyway, and need permissions for it.
+- **NEWPROJ-115** (stage 1) — **The folder in which Rustide was started counts for nothing** (decision, 2026-12-26). The language host, in each of its modes, has the folder of its
+  own program as its current folder, whoever starts it and wherever, so that no file beside which Rustide happens to be started chooses an SDK or anything else for it.
 - **NEWPROJ-058** (stage 1) — **One row for each kind and language**, also when several versions of .NET offer it: each version of the SDK
   brings its own edition of the kind, and the framework chosen on the third page decides which edition is used (decision, 2026-12-26).
 - **NEWPROJ-059** (stage 2) — The kinds that come with optional parts of the SDK (workloads, such as those for phones) are offered too. Until
@@ -331,7 +338,7 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   one was left out, the status bar says so, and the result for an agent holds the text with which the kind describes it. So nothing outside the project's
   folder is changed, such as a `global.json` further up.
 - **NEWPROJ-061** (stage 1) — **Only in its folder** (decision, 2026-12-26). A kind that would write a file outside the folder of NEWPROJ-023, or over a file that exists,
-  is refused before anything is written, for people and agents alike. For agents the place that the location leads to on the disk
+  is refused before anything is written, for people and agents alike. So is a kind that has a folder where the new solution file goes. For agents the place that the location leads to on the disk
   counts, as for a solution (RECENTSLN-012).
 - **NEWPROJ-062** (stage 1) — **Restoring the packages** (decision, 2026-12-26). A new solution is restored as after opening it (RESTORE-041). After adding a project to the open
   solution the packages are restored with the one call of RESTORE-045: for a person at once, for an agent only when it has Run Programs (BUILDBASE-054), and
@@ -419,6 +426,10 @@ The dialog and agents use the same commands and states. Everything here is a dec
   closed or after a cancellation is ended by force. What stays is in `keptFiles`, and the message says how many files stayed. Once the solution
   file has the projects, nothing is taken away any more: the creation has succeeded, and the message says what was not done after it.
   When the host cannot be ended, nothing is taken away either, and every planned file that is there is in `keptFiles`.
+
+  **When Rustide exits** (decision, 2026-12-26) while a project is created, the creation is cancelled as NEWPROJ-096 says, and Rustide waits until the host has ended and what it left is
+  taken away, ten seconds at most as for files that are being written (EXITING-010, EXITING-011). Once the writing of the solution file has begun, nothing is cancelled, and Rustide waits for
+  the end of the creation in the same way.
 - **NEWPROJ-096** (stage 1) — **Cancelling.** `new-project.cancel` cancels the creation that goes on, and with `listing` as `true` the own listing instead; without one it fails. A question of the creation
   closes. The host gets NEWPROJ-086 and two seconds. Then NEWPROJ-095 holds, and the result is `cancelled`, also when the host says `created` after all. A host that says `cancelled` although nobody cancelled has broken off, and the creation has failed. Once the writing of the solution
   file has begun it is too late, and the command says so. When the open solution is closed or replaced meanwhile, `file.add-new-project` is
@@ -450,7 +461,7 @@ The dialog and agents use the same commands and states. Everything here is a dec
 
 Listing the kinds of projects and creating a project is version 21 of the language host protocol (AGENTS.md rule 26). All of it is a decision of
 Rustide's (2026-12-26). A message is one line of JSON, `{"type": ..., "body": ...}`, as before; field names are written as on the wire. A
-field that may be `null` is always present. A message or an object with a field that is not listed here is rejected by both sides, and so is a
+field that may be `null` is always present. The case `sdkBroughtAlong` came with version 26. A message or an object with a field that is not listed here is rejected by both sides, and so is a
 value that an enumeration does not list. Paths are absolute. An `outcome`, a `reason` and a `type` of an option are objects whose field `kind` names
 the case; the other fields of the case stand beside it.
 
@@ -475,10 +486,11 @@ the case; the other fields of the case stand beside it.
   |---|---|---|
   | `listed` | `sdkVersion`, text; `kinds`, list of objects; `leftOutKindCount`, number | the kinds of this SDK, and how many had to be left out, because they are past a limit (NEWPROJ-088) or cannot be read |
   | `noSdk` | `requestedVersion` and `globalJsonPath`, each text or `null` | there is no SDK for the folder; the version that a `global.json` asks for, and that file; both `null` when none asks for one |
+  | `sdkBroughtAlong` | `globalJsonPath`, text | that `global.json` counts for the folder and names places of SDKs (NEWPROJ-114) |
   | `cancelled` | | the frontend cancelled the request |
   | `failed` | `message`, text | why, in the words of the SDK |
 
-  The host gives no sentence for a missing SDK, so that the frontend can leave the file out for an agent that may not know of it. Each object of `kinds`:
+  The host gives no sentence for a missing SDK or one that is brought along, so that the frontend can leave the file out for an agent that may not know of it. Each object of `kinds`:
 
   | Field | Value | Meaning |
   |---|---|---|
@@ -506,7 +518,9 @@ the case; the other fields of the case stand beside it.
 
   The option called `Framework`, when it is a choice, is `frameworks` and not among the options. Left out are the option not to restore and those that the kind hides
   from the user of `dotnet new`. An option that can hold several values at once is offered as one that holds one. When the condition of an option
-  cannot be told in combinations within the limits, `usableWith` is `null`.
+  cannot be told in combinations within the limits, `usableWith` is `null`. A condition that is nested more than 100 levels deep counts as one that cannot be read, because
+  reading it could end the host: its kind is left out and counted, and the others stay (decision, 2026-12-26). A level is an open parenthesis or one of several negations in a row. So it is with a condition
+  that is longer than a value may be (NEWPROJ-088), whatever is in it.
 - **NEWPROJ-083** (stage 1) — **`createProjectRequest`** (to the host) asks to create one project:
 
   | Field | Value | Meaning |
@@ -539,15 +553,15 @@ the case; the other fields of the case stand beside it.
 
   | `kind` | Other fields | Meaning |
   |---|---|---|
-  | `noSdk` | as in NEWPROJ-082 | |
+  | `noSdk`, `sdkBroughtAlong` | as in NEWPROJ-082 | |
   | `notOffered` | `missing`: `kind`, `framework` or `option`; `name`, text; `sdkVersion`, text; `globalJsonPath`, text or `null` | the chosen SDK does not offer it (NEWPROJ-057), or the kind has no such option. The engine itself would ignore an unknown option |
   | `invalidOptionValue` | `name` | the option cannot have this value |
   | `missingOption` | `name` | the kind demands this option |
   | `invalidName` | `name` | the name of the project or of the solution is wrong by NEWPROJ-027 or NEWPROJ-028 |
   | `invalidFolder` | `path` | the folder of the project or of the solution is not a full path, or a file stands there |
   | `outsideFolder` | `path` | the kind would write there, which is outside the project's folder, or inside it but behind a link (NEWPROJ-061) |
-  | `alreadyExists` | `path` | something is there already: a file, a folder where a file has to go, or a link, also one that leads nowhere (NEWPROJ-061) |
-  | `tooManyFiles` | | the plan would be past the limit of NEWPROJ-088 |
+  | `alreadyExists` | `path` | something is there already: a file, a folder where a file has to go, or a link, also one that leads nowhere; or the kind itself has something where the solution file goes (NEWPROJ-061) |
+  | `tooManyFiles` | | the kind makes more files, or more in them, than NEWPROJ-088 allows |
   | `noProject` | | the kind makes no project file |
 
   Whether the location itself leads elsewhere through a link is not the host's matter: the frontend checks it for an agent (NEWPROJ-061). The host
@@ -572,11 +586,12 @@ the case; the other fields of the case stand beside it.
   | choices of an option; combinations in `usableWith` | 256 of each |
   | a name: group, language, short name, name, label, suggested name, names and values of frameworks, options and choices, version, project and solution name | 256 characters |
   | a description, of a kind, an option, a choice or a step, and the instructions of a step | 2,048 characters |
-  | the value of an option in a request, its default, and a `message` | 4,096 characters |
+  | the value of an option in a request, its default, the condition of an option, and a `message` | 4,096 characters |
   | a path | 32,767 characters |
   | options in a request; steps left out | 100 of each |
   | project files in a response | 1,000 |
   | files and folders of a plan together | 10,000 |
+  | the contents of the files of a kind together | 256 MB (268,435,456 bytes) |
 
   The host cuts a description, a `message` and the text of a step that is longer, and ends it with "…" within the limit. It never cuts anything that names something: a kind that is
   past another limit is left out and counted in `leftOutKindCount`, and of too many kinds, project files or steps the first ones stay. A project past the limit of a plan is refused.

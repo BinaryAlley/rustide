@@ -40,7 +40,8 @@ sees the window close at once.
   ends when the last one is done or over its own limit; a feature that takes long does not take time from another.
 - **EXITING-011** — **The limits**: an operation of Git that changes the repository has ten seconds and is then left to
   finish by itself (GITBASE-095); a running build is cancelled, and what is left of it after five seconds is ended by
-  force (BUILD-043); files and settings that are being written have ten seconds. No limit is longer than ten seconds, so
+  force (BUILD-043); a project that is being created is cancelled, and taking away what was made of it has ten seconds
+  (NEWPROJ-095); files and settings that are being written have ten seconds. No limit is longer than ten seconds, so
   Rustide always ends.
 - **EXITING-012** — A feature that fails while it finishes does not keep the others from finishing or Rustide from
   ending. The log says which feature was over its limit or failed.
