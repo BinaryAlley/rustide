@@ -62,6 +62,7 @@ mod project_creation_planned_notification;
 mod project_evaluated_notification;
 mod project_item;
 mod project_kind_option;
+mod project_message_check;
 mod project_message_limits;
 mod project_number;
 mod protocol_version;

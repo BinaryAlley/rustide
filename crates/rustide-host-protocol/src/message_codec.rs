@@ -1,6 +1,6 @@
 //! How messages are framed: one line of JSON each.
 
-use crate::{MessageFromHost, ProtocolError};
+use crate::{MessageFromHost, ProtocolError, project_message_check::check_project_message};
 
 /// Returns `message` as one line of JSON, ending with a line feed, ready to write to the other side.
 ///
@@ -17,9 +17,12 @@ pub fn encode_message_line<Message: serde::Serialize>(message: &Message) -> Resu
 ///
 /// # Errors
 ///
-/// Returns [`ProtocolError::InvalidMessage`] when the line is not a valid [`MessageFromHost`].
+/// Returns [`ProtocolError::InvalidMessage`] when the line is not a valid [`MessageFromHost`], or is one about creating projects that is past a limit of
+/// [`crate::ProjectMessageLimits`].
 pub fn decode_message_from_host(line: &str) -> Result<MessageFromHost, ProtocolError> {
-    serde_json::from_str(line.trim_end_matches(['\n', '\r'])).map_err(|error| ProtocolError::InvalidMessage { reason: error.to_string() })
+    let message = serde_json::from_str(line.trim_end_matches(['\n', '\r'])).map_err(|error| ProtocolError::InvalidMessage { reason: error.to_string() })?;
+    check_project_message(&message)?;
+    Ok(message)
 }
 
 #[cfg(test)]
