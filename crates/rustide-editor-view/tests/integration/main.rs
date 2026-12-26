@@ -14,6 +14,7 @@ mod compared_editor;
 mod comparison_document;
 mod comparison_files;
 mod comparison_modes;
+mod comparison_of_versions;
 mod comparison_options;
 mod comparison_state;
 mod comparison_summary;

@@ -134,6 +134,8 @@ pub struct DocumentEntry {
     shown_document: DocumentReader<Option<Self>>,
     /// Reads which view of an open file is inside the view.
     second_view: DocumentReader<Option<SecondView>>,
+    /// Reads which view the view holds as its main part.
+    held_view: DocumentReader<Option<AnyView>>,
     /// Reads how many steps can be undone or redone.
     step_count: DocumentStepReader<usize>,
     /// Reads the names of steps.
@@ -209,6 +211,7 @@ impl DocumentEntry {
             text_parts: reader_in_app(view, V::text_parts),
             shown_document: reader_in_app(view, V::shown_document),
             second_view: reader_in_app(view, V::second_view),
+            held_view: reader_in_app(view, V::held_view),
             step_count: Rc::new(move |direction, reader_app| counted_view.read(reader_app).step_count(direction)),
             step_names: Rc::new(move |direction, range, reader_app| named_view.read(reader_app).step_names(direction, range)),
             step_version: Rc::new(move |reader_app| versioned_view.read(reader_app).step_version()),
@@ -266,6 +269,11 @@ impl DocumentEntry {
     /// itself. Whether an agent may change it is asked of that document ([`Self::check_access`]).
     pub(crate) fn changed_by_commands(&self, app: &App) -> Self {
         (self.shown_document)(app).unwrap_or_else(|| self.clone())
+    }
+
+    /// Returns the view that commands and states of its kind act on: the one that the tab's view holds ([DocumentView::held_view]), or the tab's view itself.
+    pub fn main_view(&self, app: &App) -> AnyView {
+        (self.held_view)(app).unwrap_or_else(|| self.view.clone())
     }
 
     /// Returns the view.

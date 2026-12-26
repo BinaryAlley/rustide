@@ -90,13 +90,23 @@ pub struct ComparisonWithFile {
 
 /// What a comparison shows at its right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RightText {
+pub(crate) enum RightText {
     /// The file, compared with an earlier version of it.
     File,
     /// The file, compared with another one, so that neither text has a version (COMPARE-066).
     BesideOtherFile,
     /// Nothing, because the file does not exist any more.
     Missing,
+    /// Another version of the file, which cannot be edited either (COMPARE-073).
+    Version,
+}
+
+/// Where the text at the right is from.
+pub(crate) enum RightSource {
+    /// An open document.
+    Document(Entity<EditorView>),
+    /// A text that belongs to no document and cannot be edited.
+    Text(TextFile),
 }
 
 /// How far an editor is scrolled, and how large it draws.
@@ -233,11 +243,11 @@ impl ComparisonWithFile {
             well.update(app, |open, context| open.activate(&identifier, context)).map_err(|error| error.to_string())?;
             return Ok(view.downgrade());
         }
-        let document = match right {
-            RightText::File | RightText::BesideOtherFile => Some(document_to_compare(&self.file, app)?),
-            RightText::Missing => None,
+        let source = match right {
+            RightText::File | RightText::BesideOtherFile => RightSource::Document(document_to_compare(&self.file, app)?),
+            RightText::Missing | RightText::Version => RightSource::Text(empty_text()),
         };
-        let view = app.new(|context| ComparisonDocument::new(self, (identifier, right), document, &well, context));
+        let view = app.new(|context| ComparisonDocument::new(self, (identifier, right), source, &well, context));
         let entry = DocumentEntry::new(&view, app);
         well.update(app, |open, context| open.open_as_preview(entry, context));
         Ok(view.downgrade())
@@ -245,12 +255,11 @@ impl ComparisonWithFile {
 }
 
 impl ComparisonDocument {
-    /// Creates the tab kept as `identifier` with `comparison`, which has `right_text` at its right and whose file is open in `document` when it exists, beside
-    /// the tabs of `well`.
-    fn new(
+    /// Creates the tab kept as `identifier` with `comparison`, which has `right_text` at its right, from `source`, beside the tabs of `well`.
+    pub(crate) fn new(
         comparison: ComparisonWithFile,
         (identifier, right_text): (PathBuf, RightText),
-        document: Option<Entity<EditorView>>,
+        source: RightSource,
         well: &Entity<DocumentWell>,
         context: &mut Context<'_, Self>,
     ) -> Self {
@@ -259,13 +268,16 @@ impl ComparisonDocument {
         let (earlier, earlier_text) = earlier_text.into_side();
         let role = |side: ComparedSide| ComparedRole::new(side, Rc::clone(&keyboard));
         let left = open_earlier_text(&earlier_path, earlier_text, role(ComparedSide::Left), context);
-        let (document, right) = if let Some(open) = document {
-            hold_document(&open, context);
-            let right = EditorView::open_compared_document(&open, Rc::clone(&keyboard), context);
-            (open, right)
-        } else {
-            let right = EditorView::open_compared_text(file.clone(), empty_text(), role(ComparedSide::Right), context);
-            (right.clone(), right)
+        let (document, right) = match source {
+            RightSource::Document(open) => {
+                hold_document(&open, context);
+                let right = EditorView::open_compared_document(&open, Rc::clone(&keyboard), context);
+                (open, right)
+            }
+            RightSource::Text(text) => {
+                let right = EditorView::open_compared_text(file.clone(), text, role(ComparedSide::Right), context);
+                (right.clone(), right)
+            }
         };
         let subscriptions = vec![
             context.observe(&left, |this, _, observe_context| this.follow_editor(ComparedSide::Left, observe_context)),
@@ -318,7 +330,7 @@ impl ComparisonDocument {
 
     /// Returns whether the text at the right is that of a document, because the file exists.
     pub(crate) const fn has_document(&self) -> bool {
-        !matches!(self.right_text, RightText::Missing)
+        matches!(self.right_text, RightText::File | RightText::BesideOtherFile)
     }
 
     /// Returns whether the texts are those of two files and not versions of one.
@@ -370,7 +382,7 @@ impl ComparisonDocument {
     /// Returns how many lines of texts without any difference are equal only because white space at their ends is ignored, or `None` when the texts differ or
     /// that is not known.
     pub(crate) fn lines_hidden_in_equal_texts(&self, app: &App) -> Option<usize> {
-        let comparison = self.comparison(app).filter(|_| self.has_document() && !self.is_comparing())?;
+        let comparison = self.comparison(app).filter(|_| self.right_text != RightText::Missing && !self.is_comparing())?;
         (comparison.difference_count() == 0).then(|| comparison.hidden_line_count())
     }
 
@@ -800,13 +812,13 @@ pub(crate) fn enable_in_comparison(app: &mut App, id: CommandId, can_run: impl F
     CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
 }
 
-/// Returns the comparison in the active tab.
+/// Returns the comparison in the active tab, also when the tab holds it beside something else ([DocumentView::held_view]).
 ///
 /// # Errors
 ///
 /// Returns that the active tab shows none.
 pub(crate) fn active_comparison(app: &App) -> Result<Entity<ComparisonDocument>, String> {
-    let shown = active_document(app).and_then(|entry| entry.view().clone().downcast::<ComparisonDocument>().ok());
+    let shown = active_document(app).and_then(|entry| entry.main_view(app).downcast::<ComparisonDocument>().ok());
     shown.ok_or_else(|| "The active tab shows no comparison.".to_owned())
 }
 
@@ -839,7 +851,7 @@ fn view_of(editor: &Entity<EditorView>, app: &App) -> SeenView {
 /// is the same for all of them and one can have the folder of the file at `left` closed; `comparison.active` tells the names (COMPARE-011, COMPARE-105).
 fn title_of(right: RightText, left: &Path, file: &Path) -> Guarded<SharedString> {
     match right {
-        RightText::File | RightText::Missing => Guarded::open(format!("Diff - {}", file_name(file)).into()),
+        RightText::File | RightText::Missing | RightText::Version => Guarded::open(format!("Diff - {}", file_name(file)).into()),
         RightText::BesideOtherFile => Guarded::new(format!("Compare - {} vs. {}", file_name(left), file_name(file)).into(), ReadingNeeds::of_closed_file()),
     }
 }

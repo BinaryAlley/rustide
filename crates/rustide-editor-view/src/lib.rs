@@ -22,6 +22,7 @@ mod comparison_frame;
 mod comparison_marks;
 mod comparison_modes;
 mod comparison_moving;
+mod comparison_of_versions;
 mod comparison_options;
 mod comparison_state;
 mod comparison_summary;
@@ -134,6 +135,7 @@ mod written_file;
 
 pub use comparison_document::{ComparisonDocument, ComparisonWithFile};
 pub use comparison_modes::comparison_options_menu;
+pub use comparison_of_versions::{ComparedVersion, ComparisonOfVersions};
 pub use completion_commands::CompletionAction;
 pub use completion_hosts::{CompletionHost, HOSTED_LIST_KEY_CONTEXT, register_completion_host};
 pub use completion_popup::CompletedWordPlace;
