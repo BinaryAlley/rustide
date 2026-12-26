@@ -160,16 +160,20 @@ impl ReadingGuard {
     }
 
     /// Returns whether the configuration of the repository with the top folder `top_folder` names a program for reading that agents could change, or with
-    /// `counts_added` whether they could add one. `noted` says what else than the folders of this session they could use. When nobody can say, it is so.
+    /// `counts_added` whether they could add one. `noted` says what else than the folders of this session they could use. When nobody can say, it is so, except
+    /// that a Git that is not there runs nothing for reading.
     fn asks_configuration(&self, top_folder: &Path, noted: Option<RepositoryNote>, counts_added: bool) -> bool {
         let RepositoryNote { mut folders, is_unreadable } = noted.unwrap_or_default();
         folders.extend(self.gate.agent_folders());
         let Some(reach) = AgentReach::of_folders(top_folder, (!is_unreadable).then_some(folders)) else { return true };
-        let read = self.reader.read_configuration(top_folder);
-        let configuration = read.inspect_err(|problem| tracing::warn!(%problem, "nobody knows which programs Git would run for reading"));
-        configuration.map_or(true, |settings| {
-            settings.names_changeable_program(&reach, ProgramUse::Reading) || (counts_added && settings.takes_in_changeable_file(&reach))
-        })
+        match self.reader.read_configuration(top_folder) {
+            Ok(settings) => settings.names_changeable_program(&reach, ProgramUse::Reading) || (counts_added && settings.takes_in_changeable_file(&reach)),
+            Err(problem) => {
+                tracing::warn!(%problem, "nobody knows which programs Git would run for reading");
+                // A note is made all the same, because Git can be there in a later session.
+                counts_added || !self.reader.is_git_missing()
+            }
+        }
     }
 
     /// Returns whether a write in the repository with the top folder `top_folder` has to be noted.

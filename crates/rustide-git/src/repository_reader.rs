@@ -46,6 +46,12 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     /// Returns what Git said when it could not read it, in a sentence.
     fn read_configuration(&self, top_folder: &Path) -> Result<GitConfiguration, String>;
 
+    /// Returns whether there is no Git on this computer that could be started, so that none runs a program either (GITBASE-103). Blocks, so it is called on a
+    /// background thread (AGENTS.md rule 24). A reader that starts no Git misses none.
+    fn is_git_missing(&self) -> bool {
+        false
+    }
+
     /// Reads the branches and tags of the repository at `top_folder`, blocking, so it is called on a background thread (GITHISTORY-011, GITBRANCH-071).
     ///
     /// # Errors
