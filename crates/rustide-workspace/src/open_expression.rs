@@ -65,6 +65,9 @@ fn with_members(value: EvaluatedValue, result: Result<AdapterResponse, DebugAdap
         Err(error) => return without_members(reason_of(&error)),
     };
     let told_count = u64::try_from(listed.len()).unwrap_or(u64::MAX);
+    if named_count.is_none() && told_count == u64::from(EVALUATED_MEMBER_LIMIT) {
+        return ExpressionAnswer::ValueWithMore { text, members: listed };
+    }
     listed.truncate(usize::try_from(EVALUATED_MEMBER_LIMIT).unwrap_or(usize::MAX));
     let shown_count = u64::try_from(listed.len()).unwrap_or(u64::MAX);
     let other_count = named_count.unwrap_or_default().max(told_count).saturating_sub(shown_count);

@@ -518,6 +518,13 @@ impl ImmediateService {
                     count => self.write(&format!("{count} more members are not shown."), LineKind::Message, input, context),
                 }
             }
+            ExpressionAnswer::ValueWithMore { text, members } => {
+                self.write(text, LineKind::Answer, input, context);
+                for member in members {
+                    self.write(&format!("    {}: {}", member.name, member.value), LineKind::Answer, input, context);
+                }
+                self.write("There can be more members: the debugger does not say how many there are.", LineKind::Message, input, context);
+            }
             ExpressionAnswer::Refused { words } => self.write(words, LineKind::Error, input, context),
             ExpressionAnswer::Unreadable { reason } => self.write(reason, LineKind::Message, input, context),
             ExpressionAnswer::RanOn => self.write("The program ran on before there was an answer.", LineKind::Message, input, context),

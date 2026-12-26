@@ -18,6 +18,13 @@ pub enum ExpressionAnswer {
         /// How many members the value has behind these.
         other_count: u64,
     },
+    /// The debugger gave a value with as many members as it was asked for, and did not say how many there are, so there can be more.
+    ValueWithMore {
+        /// The value in the debugger's words, unchanged.
+        text: String,
+        /// Its first [`EVALUATED_MEMBER_LIMIT`] members.
+        members: Vec<DebuggedVariable>,
+    },
     /// The debugger refused.
     Refused {
         /// Its words, unchanged.

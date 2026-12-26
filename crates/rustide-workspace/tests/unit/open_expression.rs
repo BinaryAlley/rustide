@@ -92,6 +92,28 @@ fn take_when_the_members_come_should_keep_a_hundred_and_count_the_others() {
     }
 }
 
+/// Covers IMMEDIATE-005 with AGENTS.md rule 30: as many members as were asked for, of a value whose debugger does not say how many it has, can be all or not.
+/// With one less they are all, and so are they when the debugger says so.
+#[test]
+fn take_when_the_number_of_members_is_not_told_should_leave_open_whether_there_are_more() {
+    // Arrange
+    let text = || "Count = 3".to_owned();
+    let all = |count: usize| ExpressionAnswer::Value { text: text(), members: Ok(members(count)), other_count: 0 };
+    let cases = [
+        (None, 99, all(99)),
+        (None, 100, ExpressionAnswer::ValueWithMore { text: text(), members: members(100) }),
+        (Some(100), 100, all(100)),
+    ];
+
+    for (told, listed, expected) in cases {
+        // Act
+        let progress = open(Some(gates(told))).take(Ok(AdapterResponse::Variables(members(listed))));
+
+        // Assert
+        assert_eq!(progress, ExpressionProgress::Done(expected), "{told:?}, {listed}");
+    }
+}
+
 /// Covers DEBUGRUN-026: a refusal and an answer that cannot be read say something of the request alone, a debugger that stopped does not.
 #[test]
 fn is_of_the_request_alone_when_the_debugger_stopped_should_return_false() {
