@@ -203,7 +203,7 @@ fn take_changed_solution_when_a_project_was_added_should_count_every_file_for_it
     let service = service_showing(&mut context, &files);
     let known = context.read(|app| service.read(app).session().map_or_else(Vec::new, |session| session.solution().project_paths()));
     let solution = write_added_project(&files).expect("the files can be written");
-    let gate = context.update(|app| Evaluations::gate(app));
+    let gate = context.update(Evaluations::gate);
     for project in &known {
         gate.set_inputs(project, Some(Vec::new()));
     }
