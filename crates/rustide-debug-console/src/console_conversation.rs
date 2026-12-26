@@ -1,12 +1,13 @@
 //! The [`ConsoleConversation`] type.
 
-use std::{mem, sync::Arc};
+use std::sync::Arc;
 
 use parking_lot::Mutex;
 
 use crate::{
     CONSOLE_PROTOCOL_VERSION, ConsoleError, ConsoleEvent, ConsoleScreen, MAXIMUM_GREETING_LENGTH, MAXIMUM_MESSAGE_LENGTH, MessageFromConsole,
     expected_secrets::{ExpectedSecrets, Speaker},
+    json_lines::JsonLines,
 };
 
 /// What one connection says, read from its bytes in the order in which they come (DEBUGRUN-147, DEBUGRUN-148).
@@ -18,8 +19,8 @@ pub struct ConsoleConversation {
     can_be_host: bool,
     /// How far the conversation is.
     stage: Stage,
-    /// The line that has not ended yet.
-    line: Vec<u8>,
+    /// Reads the messages.
+    lines: JsonLines,
 }
 
 /// How far a conversation is.
@@ -39,8 +40,8 @@ enum Stage {
 
 impl ConsoleConversation {
     /// Creates the conversation of a connection that was just made.
-    pub(crate) const fn new(secrets: Arc<Mutex<ExpectedSecrets>>, can_be_host: bool) -> Self {
-        Self { secrets, can_be_host, stage: Stage::New, line: Vec::new() }
+    pub(crate) fn new(secrets: Arc<Mutex<ExpectedSecrets>>, can_be_host: bool) -> Self {
+        Self { secrets, can_be_host, stage: Stage::New, lines: JsonLines::default() }
     }
 
     /// Takes the next `bytes`, wherever they are cut, and returns what they tell. After an error the connection is to be closed, and everything that is given
@@ -54,7 +55,7 @@ impl ConsoleConversation {
             return Err(error.clone());
         }
         self.take(bytes).inspect_err(|error| {
-            self.line = Vec::new();
+            self.lines = JsonLines::default();
             self.stage = Stage::Refused(error.clone());
         })
     }
@@ -67,29 +68,23 @@ impl ConsoleConversation {
     pub fn finish(self) -> Result<(), ConsoleError> {
         match self.stage {
             Stage::Refused(error) => Err(error),
-            Stage::New | Stage::HostSpeaks | Stage::HookSpeaks | Stage::HookHasSpoken if !self.line.is_empty() => Err(ConsoleError::CutOff),
+            Stage::New | Stage::HostSpeaks | Stage::HookSpeaks | Stage::HookHasSpoken if self.lines.is_in_a_line() => Err(ConsoleError::CutOff),
             Stage::New | Stage::HostSpeaks | Stage::HookSpeaks | Stage::HookHasSpoken => Ok(()),
         }
     }
 
     /// Takes `bytes` as [`Self::receive`] does, while nothing was wrong.
-    fn take(&mut self, bytes: &[u8]) -> Result<Vec<ConsoleEvent>, ConsoleError> {
+    fn take(&mut self, mut bytes: &[u8]) -> Result<Vec<ConsoleEvent>, ConsoleError> {
         let mut events = Vec::new();
-        for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
-            let (content, has_ended) = piece.strip_suffix(b"\n").map_or((piece, false), |content| (content, true));
-            let limit = if self.stage == Stage::New { MAXIMUM_GREETING_LENGTH } else { MAXIMUM_MESSAGE_LENGTH };
-            if self.line.len().saturating_add(content.len()) > limit {
-                return Err(ConsoleError::TooLong { limit });
-            }
-            self.line.extend_from_slice(content);
-            if has_ended {
-                let line = mem::take(&mut self.line);
-                // What the parser says about a line can repeat it, so it goes no further (DEBUGRUN-149).
-                let message = serde_json::from_slice(&line).map_err(|_| ConsoleError::InvalidMessage)?;
-                events.push(self.understand(message)?);
-            }
+        while let Some(message) = self.lines.next(&mut bytes, self.limit())? {
+            events.push(self.understand(message)?);
         }
         Ok(events)
+    }
+
+    /// Returns how many bytes the next message may have.
+    fn limit(&self) -> usize {
+        if self.stage == Stage::New { MAXIMUM_GREETING_LENGTH } else { MAXIMUM_MESSAGE_LENGTH }
     }
 
     /// Returns what `message` tells at this stage of the conversation, which it may move on.

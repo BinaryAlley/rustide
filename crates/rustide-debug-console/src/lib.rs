@@ -20,6 +20,8 @@ mod expected_secrets;
 pub mod fixtures;
 mod hook_environment;
 mod hook_step;
+mod host_conversation;
+mod json_lines;
 mod message_from_console;
 mod message_to_console_host;
 
@@ -35,5 +37,6 @@ pub use console_window_opener::{CONSOLE_COMMAND, ConsoleWindowOpener, DEBUGGED_F
 pub use error::ConsoleError;
 pub use hook_environment::{CONSOLE_PIPE_VARIABLE, CONSOLE_PROCESS_VARIABLE, CONSOLE_SECRET_VARIABLE, STARTUP_HOOKS_VARIABLE, hook_environment};
 pub use hook_step::HookStep;
+pub use host_conversation::HostConversation;
 pub use message_from_console::MessageFromConsole;
 pub use message_to_console_host::MessageToConsoleHost;
