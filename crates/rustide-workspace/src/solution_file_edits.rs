@@ -2,13 +2,15 @@
 
 use std::{
     collections::HashMap,
-    path::{MAIN_SEPARATOR_STR, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
+use quick_xml::escape::unescape;
 use rustide_platform::normalize_lexically;
 
 use crate::{
     SolutionConfigurations, SolutionFileEditError,
+    solution_file::resolve_path,
     text_lines::{TextLines, attribute_of, escape_xml, indent_of},
 };
 
@@ -180,12 +182,12 @@ fn rewrite_slnx_projects(path: &Path, lines: &mut Vec<String>, configurations: &
             index += 1;
             continue;
         }
-        let Some(relative_path) = attribute_of(&line, "Path") else {
+        let written_path = attribute_of(&line, "Path");
+        let Some(relative_path) = written_path.as_deref().and_then(|written| unescape(written).ok()) else {
             index += 1;
             continue;
         };
-        let project_path = normalize_lexically(&solution_folder.join(relative_path.replace(['\\', '/'], MAIN_SEPARATOR_STR)));
-        let Some(project) = mapped.get(&project_path) else {
+        let Some(project) = mapped.get(&resolve_path(solution_folder, &relative_path)) else {
             index += 1;
             continue;
         };

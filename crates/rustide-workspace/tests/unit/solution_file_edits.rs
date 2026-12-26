@@ -306,3 +306,23 @@ fn edit_solution_file_when_a_slnx_project_has_the_platform_of_the_solution_shoul
     let expected = "  <Project Path=\"App/App.csproj\">\n    <Platform Solution=\"Debug|x64\" Project=\"x64\" />\n  </Project>\n";
     assert!(edited.contains(expected), "{edited}");
 }
+
+/// Covers BUILDCONFIG-050: a project whose path has characters that XML escapes gets its rules as any other, and its path stays as it is written.
+#[test]
+fn edit_solution_file_when_the_path_of_a_slnx_project_is_escaped_should_still_find_the_project() {
+    for (written, name) in [("Salt &amp; Pepper", "Salt & Pepper"), ("It&apos;s", "It's"), ("Caf&#xE9;", "Caf\u{E9}")] {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join("Demo.slnx");
+        let project = folder.path().join(name).join("App.csproj");
+        let configurations = configurations_with(&["Debug"], &["Any CPU"], vec![(project, vec![("Debug", "Any CPU", selection("Release", "Any CPU", true))])]);
+
+        // Act
+        let text = format!("<Solution>\n  <Project Path=\"{written}/App.csproj\" />\n</Solution>\n");
+        let edited = edit_solution_file(&path, &text, &configurations).expect("the file can be edited");
+
+        // Assert
+        let expected = format!("  <Project Path=\"{written}/App.csproj\">\n    <BuildType Solution=\"Debug|Any CPU\" Project=\"Release\" />\n  </Project>\n");
+        assert!(edited.contains(&expected), "case: {name}: {edited}");
+    }
+}
