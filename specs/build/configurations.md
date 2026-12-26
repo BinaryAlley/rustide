@@ -209,6 +209,15 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   - a project file gives the names that change under a condition, since they would then hold only sometimes;
   - the new text would lack something of the old one that was not to be changed, or would not say what was changed.
     Rustide compares both before it writes: every project, folder, other element, comment and line.
+- **BUILDCONFIG-057** (stage 4) — **What follows a save** (decision, 2026-12-26). Once the files are written, whatever
+  had them written, Rustide goes on as after a Git operation that changed them:
+  - a project that is built as something else in the active pair now, or whose own file was written, is read again, and
+    the language services load the solution again (OUTSIDE-070, OUTSIDE-073). Nobody has asked for this reading, so it is
+    Rustide's own and waits when an agent has changed the files (MCPOPTIONS-065);
+  - an open tab with one of these files shows what was written, as one step that Undo takes back (OUTSIDE-011). A tab with
+    unsaved edits keeps them, and the user is asked (OUTSIDE-020).
+
+  A file that could not be written brings nothing of this about.
 - **BUILDCONFIG-052** (stage 4) — Changes count as unsaved changes of these files. They are written with Save All, with
   Save Selected Items (FILECMD-022), and before every build (BUILD-020); closing the solution asks as for documents
   (EDITOR-121) (decision), and so does exiting Rustide, in the one question that also lists the documents (EXITING-005;
