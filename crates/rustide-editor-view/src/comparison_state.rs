@@ -4,7 +4,7 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{App, Task};
 use rustide_commands::{CommandError, CommandId};
-use rustide_text::{ComparedSide, LineIndex, TextComparison, TextDifference};
+use rustide_text::{ComparedSide, LineEnding, LineIndex, TextComparison, TextDifference};
 use rustide_user_interface::{StatePart, StateRegistry};
 use serde_json::{Value, json};
 
@@ -83,7 +83,7 @@ impl ComparisonDocument {
             "version": version.as_ref(),
             "snapshotVersion": model.map(|text| text.version().get()),
             "canEdit": has_document && model.is_some(),
-            "lineEnding": line_ending.map(|ending| ending.name()),
+            "lineEnding": line_ending.map(LineEnding::name),
             "encoding": written_as.map(|(encoding, _)| encoding.name()),
             "caret": model.map(|text| {
                 json!({ "line": text.caret_line().get().saturating_add(1), "character": text.caret_character_column().saturating_add(1) })
@@ -119,14 +119,14 @@ fn difference_state(comparison: &TextComparison, index: usize, difference: &Text
 /// Returns the first of `lines` of the text on `side` with their changed words, as many as one difference may have in the state.
 fn told_lines(comparison: &TextComparison, side: ComparedSide, lines: &Range<LineIndex>) -> Vec<Value> {
     let text = comparison.text(side);
-    let mut size = 0_usize;
+    let mut byte_count = 0_usize;
     let numbers = (lines.start.get()..lines.end.get()).take(MAXIMUM_LINE_COUNT).map(LineIndex::new);
     let told = numbers.map_while(|line| {
-        if size >= MAXIMUM_TEXT_SIZE {
+        if byte_count >= MAXIMUM_TEXT_SIZE {
             return None;
         }
         let content = text.line_text(line)?;
-        size = size.saturating_add(content.len());
+        byte_count = byte_count.saturating_add(content.len());
         let words: Vec<Value> =
             comparison.changed_words(side, line).into_iter().map(|word| json!({ "start": word.start.get(), "end": word.end.get() })).collect();
         Some(json!({ "text": content, "changedWords": words }))
