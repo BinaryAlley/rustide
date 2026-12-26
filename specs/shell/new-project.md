@@ -92,6 +92,10 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   | WPF Custom Control Library (`wpfcustomcontrollib`) | control-library | New controls for WPF programs whose look can be exchanged. |
   | WPF User Control Library (`wpfusercontrollib`) | control-library | Controls for WPF programs, put together from those that exist. |
 
+  - **Platforms** (decision, 2026-12-26). `dotnet new` does not say on which platforms a kind runs, so the labels and the filter of the platforms
+    (NEWPROJ-012, NEWPROJ-015) come from this table: Windows for the kinds whose sentence speaks of Windows Forms or WPF; Linux, macOS and Windows for
+    all others in it. A kind that is not in the table has no label for a platform and is found only under "All platforms", so that Rustide claims
+    nothing that it does not know.
   - A picture is 28 px (see Measurements) and is there for every display scale, so that it is never enlarged or reduced.
   - There is a picture "empty-solution" too, for the row of an empty solution. No row uses it as long as NEWPROJ-011 offers only projects.
   - Parts for Blazor that are not a program of their own (`blazorwebworker`, `blazorwasm-servicedefaults`) have the picture "class-library"
