@@ -1445,9 +1445,9 @@ fn tree_row(row: &BranchTreeRow, toggled: &BTreeSet<String>) -> TreeRow {
     tree_row
 }
 
-/// Returns the tree view's row for `row`, the row of the commit's files tree (GITHISTORY-050).
+/// Returns the tree view's row for `row`, the row of the commit's files tree, with the icon that it has in the Git Changes window (GITHISTORY-050).
 pub(crate) fn commit_file_tree_row(row: &CommitTreeRow) -> TreeRow {
-    let mut tree_row = TreeRow::new(row.depth, row.text.clone(), if row.is_folder { "folder-closed" } else { "file" });
+    let mut tree_row = TreeRow::new(row.depth, row.text.clone(), row.icon_name());
     tree_row.expansion = match row.is_expanded {
         Some(true) => RowExpansion::Expanded,
         Some(false) => RowExpansion::Collapsed,

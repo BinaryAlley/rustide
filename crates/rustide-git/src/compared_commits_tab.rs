@@ -637,8 +637,7 @@ impl ComparedCommitsTab {
             let build = move |range: Range<usize>, _: &App| {
                 let read = opened.borrow();
                 let row_of = |row: &CommitTreeRow| {
-                    let mut tree_row = commit_file_tree_row(row);
-                    tree_row.icon = Some(row.icon_name());
+                    let tree_row = commit_file_tree_row(row);
                     if row.path.as_ref().is_some_and(|path| read.contains(path)) { tree_row.with_dimmed_text() } else { tree_row }
                 };
                 range.filter_map(|index| shown.get(index)).map(row_of).collect()
