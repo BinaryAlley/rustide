@@ -13,7 +13,7 @@ use rustide_user_interface::{
     StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work,
     register_status_bar_group, save_changed_documents,
 };
-use rustide_workspace::{EvaluationWork, OutputText};
+use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
