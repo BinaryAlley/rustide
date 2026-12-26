@@ -102,7 +102,8 @@ All of it is a decision of 2026-12-25.
   - A file that is there but cannot be read keeps the last text that was read.
   - An open document keeps the text of the editor. When it is closed, DIAG-008 holds.
   - Files that no project of the solution has are ignored, also when a pattern of a project would take them: a project
-    gets files only when it is read again, or by the message for new files (FILEOP-192).
+    gets files only when it is read again, or by the message for new files (FILEOP-192), which Rustide also sends for
+    those that a Git operation has added (OUTSIDE-066).
   - When the host had read a file and it has another text now, or is gone, or is there again, the language services know something else
     than before (SYNTAX-083). The host says so once for a message, however many files it names. When all named files have
     the text that was read last, it says nothing.
@@ -124,7 +125,10 @@ All of it is a decision of 2026-12-25.
   - operations of the Solution Explorer: renaming and moving name the old path and the new one, deleting the path that is gone,
     and pasting the files that were replaced or made. A new item of a project is told by the message of FILEOP-192, and needs
     no other;
-  - the choice of a version of a file whose saving was interrupted, when it writes a file that is not open.
+  - the choice of a version of a file whose saving was interrupted, when it writes a file that is not open;
+  - an interrupted save that Rustide finishes by itself while a solution opens or after that (FILECMD-044), unless the
+    solution file has not been read yet: the host cannot have read any file of the solution then. A file that is there
+    again because of it joins its projects as OUTSIDE-066 says (decision, 2026-12-26).
 
   Documents that are open for the language host are left out, since it has their text from the editor: saving one tells
   nothing. After Save As the document is open under its new path, and the host gets its text by being told that it was

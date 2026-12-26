@@ -283,6 +283,23 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   being edited in the tree (FILEOP-070), rows change around it, and the edit goes on unless its item has gone.
 - **OUTSIDE-065** (stage 3) — Changes in folders that no project shows, above all build output and package folders,
   cause no evaluation, and a build does not make the tree flicker (decision).
+- **OUTSIDE-066** (stage 3) — **What a Git operation of Rustide adds and removes** (all of it a decision, 2026-12-26). The
+  files that DIAG-016 names after an operation are compared with the projects, in the background, without reading the
+  solution again:
+  - A file that is on the disk and that a pattern of a project takes joins that project, one that is gone leaves it. The
+    tree shows this at once, as the expected change of FILEOP-012, and only the projects that changed are read again. A
+    file that a project names one by one stays, as OUTSIDE-061 says, and so does everything in a project without
+    patterns. A file of which nobody can tell whether it is there, such as one on a drive that is gone, changes nothing.
+  - The language services hear of the new source files as FILEOP-192 says. For the files that are gone DIAG-015 is enough.
+  - **With more than 1,000 new source files** the whole solution is read again instead, by the language services too,
+    because telling each of them takes longer then (measured, 2026-12-26: 0.1 seconds for 1,000 files and 22 for 10,000,
+    where reading a small solution with these files again took 3). The tree shows the expected change at once all the
+    same. Files that were only changed or removed, however many, never cause this.
+  - While the solution loads the files wait, and they are compared once it is loaded. When a project was read again
+    during the comparison, the files are compared once more.
+  - Nobody has asked for this reading, so it is Rustide's own, whoever started the operation (MCPOPTIONS-065).
+  - What another program does, Git in a terminal included, is not noticed yet. The watcher that comes later (OUTSIDE-001)
+    hands its files over in the same way.
 
 ### Project and solution files
 

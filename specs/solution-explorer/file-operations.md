@@ -518,7 +518,8 @@ operations must look and work the same.
 - **FILEOP-191** (stage 1) — **Git** shows the change as it shows any change on disk; nothing is staged (GITLINK-026).
   For a rename or move Rustide tells the Git feature both names (GITCHANGES-066).
 - **FILEOP-192** (stage 1) — **The language services** hear of files added, gone and renamed at once, before the project
-  has been read again, so that a new class can be used without waiting (decision).
+  has been read again, so that a new class can be used without waiting (decision). The same holds for files that a Git
+  operation adds or removes, up to the number of OUTSIDE-066 (decision, 2026-12-26).
 - **FILEOP-193** (stage 1) — **The watcher** (OUTSIDE-001) sees the same changes; they are recognized as Rustide's own
   and cause no question and no second load (OUTSIDE-004).
 - **FILEOP-194** (stage 1) — **Speed.** Typing and scrolling are not affected by an operation on 10,000 files (AGENTS.md

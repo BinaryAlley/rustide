@@ -329,8 +329,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
     change to code: it can be seen, and undone.
 - **MCPOPTIONS-065** (stage 1) — **What Rustide evaluates by itself** (decision, 2026-12-25). An evaluation or a load that
   nobody has asked for just then follows MCPOPTIONS-061 as an agent without Open Solutions does: reading a project again
-  after its file changed, looking for tests, and loading the solution into a language host that was started again after it
-  had stopped. While what an agent has written stands in the way it waits. The status bar says "Rustide has not read the
+  after its file changed, reading projects or the solution again after a Git operation, whoever started it, has added or
+  removed files (OUTSIDE-066; decision, 2026-12-26), looking for tests, and loading the solution into a language host that
+  was started again after it had stopped. While what an agent has written stands in the way it waits. The status bar says "Rustide has not read the
   projects again, because an AI agent changed files that they are built from. Build the solution or open it again to go on."
   It goes on by itself as soon as a person does anything that evaluates, which asks the person nothing.
 - **MCPOPTIONS-066** (stage 1) — **One place decides** (decision, 2026-12-25). Whether an evaluation, a load, a build with its
