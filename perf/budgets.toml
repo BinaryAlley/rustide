@@ -82,6 +82,28 @@ unit = "ms"
 platforms = ["windows", "linux", "macos"]
 status = "measured"
 
+# --- IMMEDIATE-005: huge answers in the Immediate window ---
+
+[[budget]]
+id = "immediate_window.huge_answer_ui_work"
+description = "The longest piece of work on the UI thread while answers of 11 to 15 MB come into the Immediate window, one of them a single line, in a release build."
+source = "IMMEDIATE-005"
+measurement = "immediate_window.huge_answer_ui_work_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "immediate_window.long_line_keys_p99"
+description = "Moving the caret and selecting in the line of an answer that is shown in part: time from a keystroke to the painted frame, at the 99th percentile, in a release build."
+source = "IMMEDIATE-005"
+measurement = "immediate_window.long_line_keys_p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
 # --- GITBASE-021: targets on the reference repository of 100,000 files ---
 
 [[budget]]

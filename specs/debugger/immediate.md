@@ -48,7 +48,8 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   the pinned debugger cannot do something, such as declaring a variable, its message stands there (decision, AGENTS.md
   rule 30). Of a line with more than 10,000 characters the sheet has the first 10,000, and a line below says how many
   more there are, as other views do with very long lines (decision, 2026-12-26). An answer is made ready away from the
-  UI thread, and its input counts as awaited until it is written (IMMEDIATE-012).
+  UI thread, and its input counts as awaited until it is written (IMMEDIATE-012). No answer, however long, holds the UI
+  thread up for more than a frame (16 ms), and no key does with the caret in it.
 - **IMMEDIATE-006** (stage 1) — **History** (observed). Up in the last line brings the input before, each further Up an
   older one; Down goes the other way (inferred). Esc empties the last line. The last 1,000 inputs are kept, and one that
   is the same as the newest is not added again. With the caret above the last line, Up and Down move it (decision).

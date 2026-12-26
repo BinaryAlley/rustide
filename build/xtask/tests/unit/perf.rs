@@ -118,6 +118,31 @@ fn needed_modes_when_the_breakpoint_budgets_are_measured_should_run_the_breakpoi
     assert_eq!((report.failure_count, report.measured_count), (0, 2));
 }
 
+/// Covers IMMEDIATE-005: the budgets for huge answers in the Immediate window are measured by one mode of their own.
+#[test]
+fn needed_modes_when_the_immediate_window_budgets_are_measured_should_run_the_immediate_window_mode_once() {
+    // Arrange
+    let root = TempDir::new().expect("the temporary folder exists");
+    let measurements = ["immediate_window.huge_answer_ui_work_ms", "immediate_window.long_line_keys_p99_ms"];
+    write_budgets(&root, &measurements.map(|measurement| measured_budget(measurement).replace("\"typing\"", &format!("\"{measurement}\""))).concat());
+    let calls = RefCell::new(Vec::<String>::new());
+    let run_mode = |mode: &str, _references: &References| {
+        calls.borrow_mut().push(mode.to_owned());
+        let mut results = MeasurementResults::new();
+        for measurement in measurements {
+            results.insert_value(measurement, 3.0).expect("the measurement is new");
+        }
+        Ok(results)
+    };
+
+    // Act
+    let report = run_perf_with(root.path(), &small_sizes(), Platform::Windows, &run_mode).expect("the check runs");
+
+    // Assert
+    assert_eq!(calls.borrow().as_slice(), ["immediate-window"]);
+    assert_eq!((report.failure_count, report.measured_count), (0, 2));
+}
+
 /// Covers MEMPROF-131: the budgets of the Memory Profiler are measured by one mode of their own.
 #[test]
 fn needed_modes_when_a_memory_profiler_budget_is_measured_should_run_the_memory_profiler_mode() {

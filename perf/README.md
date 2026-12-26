@@ -109,6 +109,18 @@ opens all of them, and adds a breakpoint on each statement with one import. It t
 same way as the `editor` mode. For the second value it does the same in a debugging session with a fake debugger, once that has
 bound every breakpoint. Each sample includes moving the breakpoints and marking them again. The Breakpoints window is not open.
 Both 99th percentiles are compared with 16 ms.
+
+### `immediate-window` — `immediate_window.huge_answer_ui_work_ms`, `immediate_window.long_line_keys_p99_ms`
+
+Huge answers in the Immediate window (IMMEDIATE-005), in a debugging session with a fake debugger whose program is paused.
+
+- **`immediate_window.huge_answer_ui_work_ms`.** The harness runs three inputs, whose answers are 2.3 million short lines, 9,990 lines
+  of 1,500 characters and one line of 15 million characters. The work in the background is run first and apart. The value is the
+  longest single piece of work on the UI thread that is left, with the frame drawn from it, compared with 16 ms.
+- **`immediate_window.long_line_keys_p99_ms`.** With the caret in the line of the last answer, which is shown in part, the harness
+  presses 120 keys that move the caret and select. Each sample is the time from the key to the painted frame. The 99th percentile is
+  compared with 16 ms.
+
 ### `git-real` — `git.first_state_ms`, `git.save_to_row_ms`
 
 A headless Rustide shell with the real `GitService`, the Git Changes window and the installed `GitProgram`, against

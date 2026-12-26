@@ -34,11 +34,12 @@ const HARNESS_PACKAGE: &str = "rustide";
 const HARNESS_EXAMPLE: &str = "perf";
 
 /// The harness modes, each named by the measurements it reports.
-const HARNESS_MODES: [(&str, &[&str]); 7] = [
+const HARNESS_MODES: [(&str, &[&str]); 8] = [
     ("editor", &["editor.typing.p99_ms", "editor.scrolling.dropped_frames"]),
     ("editor-host", &["editor.typing.unresponsive_host_p99_ms"]),
     ("task-list", &["task_list.typing_p99_ms"]),
     ("breakpoints", &["breakpoints.typing_p99_ms", "breakpoints.typing_in_session_p99_ms"]),
+    ("immediate-window", &["immediate_window.huge_answer_ui_work_ms", "immediate_window.long_line_keys_p99_ms"]),
     ("git-real", &["git.first_state_ms", "git.save_to_row_ms"]),
     ("git-state", &["git.ui_thread_state_work_ms", "git.memory_100k_changed_files_mb"]),
     (

@@ -1,10 +1,12 @@
 //! The measurement harness behind `cargo xtask perf`: it measures the editor typing and scrolling budgets (AGENTS.md rule 46), typing while the Task List
-//! follows the document (TASKLIST-024), typing above many breakpoints (BREAKPOINT-070), the Git state budgets (GITBASE-021) and those of the Memory
-//! Profiler (MEMPROF-131) in a headless Rustide, and prints what it measured as JSON.
+//! follows the document (TASKLIST-024), typing above many breakpoints (BREAKPOINT-070), huge answers in the Immediate window (IMMEDIATE-005), the Git
+//! state budgets (GITBASE-021) and those of the Memory Profiler (MEMPROF-131) in a headless Rustide, and prints what it measured as JSON.
 //!
 //! Every mode runs the real views and services of Rustide in the test application context (a deterministic, headless platform), in a release build. What is
 //! timed in each mode is described in `perf/README.md`.
 
+#[path = "perf/immediate_window.rs"]
+mod immediate_window;
 #[path = "perf/memory_profiler.rs"]
 mod memory_profiler;
 
@@ -48,7 +50,10 @@ use rustide_workspace::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::memory_profiler::{HeapShape, measure_snapshot};
+use crate::{
+    immediate_window::measure_huge_answers,
+    memory_profiler::{HeapShape, measure_snapshot},
+};
 
 /// How many positions on the large reference file each typing measurement types at.
 const LARGE_TYPING_POSITIONS: usize = 120;
@@ -103,19 +108,22 @@ const DEBUGGER_PATIENCE: Duration = Duration::from_secs(600);
 
 fn main() -> anyhow::Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let mode = arguments
-        .first()
-        .ok_or_else(|| anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, git-real, git-state or memory-profiler"))?;
+    let mode = arguments.first().ok_or_else(|| {
+        anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state or memory-profiler")
+    })?;
     let options = Options::parse(arguments.get(1..).unwrap_or_default())?;
     let output = match mode.as_str() {
         "editor" => measure_editor(&options)?,
         "editor-host" => measure_editor_host(&options)?,
         "task-list" => measure_task_list(&options)?,
         "breakpoints" => measure_breakpoints()?,
+        "immediate-window" => measure_immediate_window()?,
         "git-real" => measure_git_real(&options)?,
         "git-state" => measure_git_state(&options)?,
         "memory-profiler" => measure_memory_profiler()?,
-        unknown => bail!("unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, git-real, git-state or memory-profiler"),
+        unknown => {
+            bail!("unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state or memory-profiler")
+        }
     };
     let value = serde_json::json!({ "measurements": &output.measurements, "not_measured": &output.not_measured });
     let text = serde_json::to_string(&value).context("writing the harness result as JSON")?;
@@ -512,6 +520,15 @@ fn measure_breakpoints() -> anyhow::Result<MeasurementOutput> {
         let samples = type_at_positions(&mut shell, path, &text, LARGE_TYPING_POSITIONS)?;
         output.set(measurement, percentile_99(&samples)?);
     }
+    Ok(output)
+}
+
+/// Measures the work on the UI thread for huge answers in the Immediate window, and the keys in a line of one (IMMEDIATE-005).
+fn measure_immediate_window() -> anyhow::Result<MeasurementOutput> {
+    let figures = measure_huge_answers()?;
+    let mut output = MeasurementOutput::default();
+    output.set("immediate_window.huge_answer_ui_work_ms", figures.longest_work.as_secs_f64() * 1_000.0);
+    output.set("immediate_window.long_line_keys_p99_ms", percentile_99(&figures.keys)?);
     Ok(output)
 }
 
