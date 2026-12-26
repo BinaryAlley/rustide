@@ -563,6 +563,7 @@ impl DebugSession {
             Err(DebugAdapterError::AdapterStopped { reason }) => self.fail(&reason, &mut step),
             Err(
                 error @ (DebugAdapterError::StartFailed { .. }
+                | DebugAdapterError::ProgramMissing { .. }
                 | DebugAdapterError::MalformedHeader { .. }
                 | DebugAdapterError::MalformedMessage { .. }
                 | DebugAdapterError::ConnectionFailed { .. }),

@@ -9,6 +9,12 @@ pub enum DebugAdapterError {
         /// What was tried and what the operating system said.
         reason: String,
     },
+    /// The program that is to be debugged is not there, so the debugger was not started for it (DEBUGRUN-150).
+    #[error("its program does not exist: {path}")]
+    ProgramMissing {
+        /// The path of the file that does not exist.
+        path: String,
+    },
     /// What came before a message is not the header of the Debug Adapter Protocol.
     #[error("the debugger sent a header that is not valid: {reason}")]
     MalformedHeader {

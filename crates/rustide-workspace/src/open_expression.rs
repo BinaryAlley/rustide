@@ -83,6 +83,7 @@ fn reason_of(error: &DebugAdapterError) -> String {
         DebugAdapterError::RequestCancelled
         | DebugAdapterError::AdapterStopped { .. }
         | DebugAdapterError::StartFailed { .. }
+        | DebugAdapterError::ProgramMissing { .. }
         | DebugAdapterError::MalformedHeader { .. }
         | DebugAdapterError::MalformedMessage { .. }
         | DebugAdapterError::ConnectionFailed { .. } => format!("The debugger gave no answer: {}", in_one_line(&error.to_string())),

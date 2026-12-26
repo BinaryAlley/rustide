@@ -46,6 +46,7 @@ mod name_change;
 mod next_statement;
 mod next_statement_service;
 mod other_calls;
+mod program_file;
 mod program_start;
 mod project_record;
 mod restore_lines;

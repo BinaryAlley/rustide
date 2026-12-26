@@ -30,6 +30,7 @@ use crate::{
     console_service::ConsoleService,
     debug_commands::{START_WITHOUT_DEBUGGING, start_without_debugging_command},
     debugger_options::{MY_CODE_ONLY, STEP_OVER_PROPERTIES, environment_of_start},
+    program_file::check_program_exists,
     program_start::{ProgramStart, ProgramStarter},
     session_commands::register_session_commands,
     waiting_place::WaitingPlace,
@@ -385,7 +386,7 @@ impl StartService {
                     .runners
                     .consoles
                     .update(context, |consoles, consoles_context| consoles.prepare(debug_start, target.is_console_program, consoles_context));
-                self.start_debugging((prepared, environment), place, origin, context);
+                self.start_debugging((with_program_check(prepared), environment), place, origin, context);
             }
         }
     }
@@ -645,6 +646,14 @@ fn run_program(starter: &ProgramStarter, program: &ProgramStart, events: &Sender
     {
         tracing::debug!("a started program ended after Rustide had stopped following its start");
     }
+}
+
+/// Returns `start` so that it looks for its program before anything else happens, on the thread that starts the debugger: when the program is not there,
+/// neither a console window nor the debugger comes (DEBUGRUN-150).
+fn with_program_check(start: DebugStart) -> DebugStart {
+    let DebugStart { number, project, name, launch, connect } = start;
+    let checked = launch.clone();
+    DebugStart { number, project, name, launch, connect: Box::new(move || check_program_exists(&checked).and_then(|()| connect())) }
 }
 
 /// Checks that no program is being debugged, beside which no other is started (STARTBAR-006).

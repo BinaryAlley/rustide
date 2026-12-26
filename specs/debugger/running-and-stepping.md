@@ -184,6 +184,17 @@ The stages are shared by the three specs of this folder.
 
 - **DEBUGRUN-020** (stage 1) — **Start Debugging** builds what is out of date, as STARTBAR-020 says, and starts the
   program under the debugger. If the build fails, the program is not started (inferred).
+- **DEBUGRUN-150** (stage 1) — **The program's file is not there** (decision, 2026-12-26). When the build has succeeded and
+  the file that the debugger would start does not exist, neither the debugger nor a console window (DEBUGRUN-140) is
+  started. The start is `notStarted`, and the user is told where DEBUGRUN-026 says, in our own words and with the whole path
+  of the file, so that it can be seen where Rustide looked.
+  - The file is the `command` of the start target (STARTBAR-015), or, when that is the .NET host, the library file that the
+    host is to run. Only a whole path is looked for, on Windows only one with an extension, since the system tries one of
+    its own otherwise. Whether any other command is there shows only when it is started, and then the reason is the
+    debugger's.
+  - The file is looked for in the background (AGENTS.md rule 24). When the system cannot say whether it is there, the
+    debugger is started as always.
+  - An agent reads the same reason in `debug.starts`. The path is told as that of the project is there.
 - **DEBUGRUN-021** (stage 1) — **Step Into without a session** starts it and pauses at the program's first statement
   (observed). **Step Over without a session** does the same (decision, 2026-12-24; the operator's capture shows its row
   enabled then): it builds, starts and pauses as Step Into does, under the same conditions, and an agent needs the same

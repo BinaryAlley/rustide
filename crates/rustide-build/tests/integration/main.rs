@@ -50,6 +50,7 @@ mod exiting;
 mod fake_starter;
 mod hostile_input;
 mod maximum_parallel_projects;
+mod missing_program;
 mod next_statement;
 mod next_statement_places;
 mod next_statement_without_an_end;

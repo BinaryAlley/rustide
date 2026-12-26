@@ -88,7 +88,8 @@ fn start_target_when_a_reference_was_added_should_be_the_program_that_the_build_
     let client = LanguageHostClient::start(host.clone());
     let solution = r#"<Solution><Project Path="App/App.csproj" /><Project Path="Library/Library.csproj" /></Solution>"#;
     let shell = BuildShell::with_options(FakeLanguageHost::default(), BuildOptions::new(host), solution).expect("the shell can be set up");
-    let (code, output_type) = ("internal static class Program { private static void Main() { } }", "<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>");
+    let (code, output_type) =
+        ("internal static class Program { private static void Main() { } }", "<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>");
     write_library(&shell, "App", code, output_type).expect("the project can be written");
     write_library(&shell, "Library", "public class Library;", "").expect("the project can be written");
     shell.context.update(|app| LanguageHost::set(app, client));
