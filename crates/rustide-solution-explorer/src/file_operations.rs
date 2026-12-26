@@ -10,12 +10,12 @@ use std::{
 };
 
 use gpui::Task;
-use rustide_user_interface::{FileAccess, WorkInProgress};
+use rustide_user_interface::{FileAccess, OUTSIDE_PROJECT, WorkInProgress};
 use serde_json::{Value, json};
 
 use crate::{
     item_creation::CreationFailure,
-    reference_change::{NOT_CHANGED, UNNAMED_PROJECT, file_name, project_name},
+    reference_change::{NOT_CHANGED, file_name, project_name},
 };
 
 /// How many operations are remembered (FILEOP-213).
@@ -224,14 +224,14 @@ impl FileOperation {
     /// Returns the operation as somebody with `access` is told of it.
     fn for_reader(&self, access: &FileAccess) -> Self {
         let is_hidden = |file: &&PathBuf| access.check(file, None).is_err();
-        let target = if self.target_file.iter().any(|file| is_hidden(&file)) { UNNAMED_PROJECT.to_owned() } else { self.target.clone() };
+        let target = if self.target_file.iter().any(|file| is_hidden(&file)) { OUTSIDE_PROJECT.to_owned() } else { self.target.clone() };
         let hidden: Vec<&PathBuf> = self.failure_files.iter().filter(is_hidden).collect();
         let failure = self.failure.clone().map(|failure| {
             if hidden.is_empty() {
                 return failure;
             }
             let is_item_hidden = hidden.iter().any(|file| failure.item == project_name(file) || failure.item == file_name(file));
-            let item = if is_item_hidden { UNNAMED_PROJECT.to_owned() } else { failure.item };
+            let item = if is_item_hidden { OUTSIDE_PROJECT.to_owned() } else { failure.item };
             CreationFailure { item, reason: NOT_CHANGED.to_owned(), message: NOT_CHANGED.to_owned() }
         });
         Self { target, failure, target_file: None, failure_files: Vec::new(), ..*self }

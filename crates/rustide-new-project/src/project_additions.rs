@@ -4,11 +4,11 @@ use std::{fmt, path::PathBuf, rc::Rc};
 
 use gpui::{App, AsyncApp, Entity};
 use rustide_commands::{CommandArguments, CommandOrigin};
-use rustide_user_interface::{CommandDispatcher, DebugService, FileAccess, SolutionBuilds, SolutionService, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, DebugService, FileAccess, SolutionBuilds, SolutionService};
 use serde_json::Value;
 
 use crate::{
-    addition_log::AdditionLog,
+    addition_log::{AdditionLog, AdditionResult},
     addition_run::{AdditionRun, DEBUGGING},
     error::AdditionProblem,
     wanted_project::WantedProject,
@@ -68,9 +68,9 @@ impl ProjectAdditions {
         Err(reason.to_owned())
     }
 
-    /// Returns the last additions as state.
-    pub(crate) fn to_json(&self) -> Value {
-        self.log.to_json()
+    /// Returns the last additions as state for whoever has `access`.
+    pub(crate) fn to_json_for(&self, access: &FileAccess) -> Value {
+        self.log.to_json_for(access)
     }
 
     /// Adds the project that `arguments` name with `additions`, or opens the picker when they name none. Returns the number of the addition, if one began.
@@ -122,11 +122,13 @@ impl ProjectAdditions {
         let wanted = WantedProject::new(path, folder, &solution)?;
         wanted.check_names(&FileAccess::now(app))?;
         let message = format!("Adding {} to the solution...", wanted.name());
-        StatusMessage::set(app, message.clone());
+        wanted.tell(message.clone(), AdditionResult::Running, app);
         SolutionBuilds::hold(app, HOLDER, HOLD_REASON);
         let number = additions.update(app, |adding, context| {
             context.notify();
-            adding.log.start(wanted.path.clone(), message)
+            let number = adding.log.start(wanted.path.clone(), message);
+            adding.log.set_solution(wanted.solution.clone());
+            number
         });
         let closing_count = service.read(app).closing_count();
         let mut run = AdditionRun { service, closing_count, wanted, origin: CommandDispatcher::origin(app) };
@@ -152,7 +154,7 @@ impl ProjectAdditions {
             context.notify();
         });
         if run.is_solution_open(app) {
-            StatusMessage::set(app, outcome.as_ref().map_or_else(ToString::to_string, Clone::clone));
+            run.wanted.tell(outcome.as_ref().map_or_else(ToString::to_string, Clone::clone), AdditionResult::of(outcome), app);
         }
     }
 }

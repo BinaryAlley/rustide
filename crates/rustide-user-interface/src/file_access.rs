@@ -22,6 +22,9 @@ const UNKNOWN_PLACE_REFUSAL: &str = "This did not run. Rustide cannot find out w
 /// What an agent is told about a file in none of the folders it may use (MCPOPTIONS-059).
 pub const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
 
+/// What an agent reads in the place of the name of a project that it may not use (REFS-052, NEWPROJ-073).
+pub const OUTSIDE_PROJECT: &str = "a project outside the folders AI agents may use";
+
 /// What an agent reads in place of the text of a file in a closed folder (MCPOPTIONS-054).
 pub(crate) const WITHHELD_TEXT: &str = "The text is not shown, because the file is in a folder that is closed to AI agents.";
 

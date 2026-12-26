@@ -5,7 +5,8 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Entity};
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
 use rustide_user_interface::{
-    CommandDispatcher, GroupPlace, MenuGroup, OPEN_SOLUTIONS, QuestionService, RegistrationError, SolutionService, StateRegistry, register_menu_group,
+    CommandDispatcher, FileAccess, GroupPlace, MenuGroup, OPEN_SOLUTIONS, QuestionService, RegistrationError, SolutionService, StateRegistry,
+    register_menu_group,
 };
 
 use crate::{ProjectPicker, addition_run::SAVE_SOLUTION_FILE, project_additions::ProjectAdditions};
@@ -77,6 +78,6 @@ pub fn register_new_project(app: &mut App, solution: &Entity<SolutionService>, p
         register_menu_group(app, group)?;
     }
     let description = "The last projects that were added to the solution, oldest first: each with its number, the project file, the result, which is running, succeeded, cancelled or failed, and what the status bar says about it.";
-    StateRegistry::register(app, ADDITIONS_STATE, description, Rc::new(move |reader_app| additions.read(reader_app).to_json()))
+    StateRegistry::register(app, ADDITIONS_STATE, description, Rc::new(move |reader_app| additions.read(reader_app).to_json_for(&FileAccess::now(reader_app))))
         .map_err(|id| RegistrationError::DuplicateState { id })
 }

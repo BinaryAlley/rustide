@@ -1,13 +1,15 @@
 //! Integration tests for what AI agents may add (NEWPROJ-056, NEWPROJ-068, AGENTS.md rule 63). The permission is checked where all are, before the command
 //! runs.
 
+use std::fs;
+
 use rustide_commands::{AgentAccess, AgentConnectionId, CommandId, CommandOrigin, CommandOutcome, PermissionNeed};
 use rustide_user_interface::{
-    AgentFolders, CommandDispatcher, Evaluations, FolderPlace, OPEN_SOLUTIONS,
+    AgentFolders, CommandDispatcher, Evaluations, FolderPlace, OPEN_SOLUTIONS, SolutionService,
     fixtures::{switch_agent_permissions_off, switch_mcp},
 };
 use rustide_workspace::{EvaluationCause, EvaluationWork};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::new_project_shell::{ADD_EXISTING, NewProjectShell, SOLUTION, WITH_LIBRARY, failure, succeeded};
 
@@ -202,4 +204,52 @@ fn add_existing_project_when_the_agent_loses_the_right_meanwhile_should_write_no
         assert_eq!((shell.last_addition("result"), shell.solution_text()), (json!("failed"), SOLUTION.to_owned()), "case: {is_answer} {is_mcp}");
         assert_eq!((message.contains("MCP was switched off"), message.contains("Open Solutions")), (is_mcp, !is_mcp), "case: {is_answer} {message}");
     }
+}
+
+/// Covers NEWPROJ-073: while a person adds a project outside, and after they gave it up, an agent reads that and no name.
+#[test]
+fn additions_when_a_project_outside_is_added_or_given_up_should_tell_an_agent_so() {
+    // Arrange
+    let shell = NewProjectShell::new().expect("the shell can be set up");
+    shell.change_solution_file(Ok(SOLUTION));
+    let told = || {
+        let state = shell.state_for_an_agent("new-project.additions");
+        let message = state.pointer("/additions/0/message").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let status = shell.state_for_an_agent("shell.status-bar").to_string();
+        assert!(status.contains(&message), "the status bar says the same: {status}, {message}");
+        message
+    };
+
+    // Act
+    shell.run(ADD_EXISTING, &[("path", &shell.files.path("Outside/Shared/Shared.csproj").to_string_lossy())]);
+    let while_asked = told();
+    shell.answer(CommandOrigin::User, "cancel");
+    let afterwards = told();
+
+    // Assert
+    assert!(while_asked.contains("is being added") && !while_asked.contains("Shared"), "{while_asked}");
+    assert_eq!(afterwards, "The project was not added.");
+}
+
+/// Covers NEWPROJ-073: what was tried in a solution that is closed by then is outside, also when the agent may use the folder of the project itself, because
+/// the reason names the solution file.
+#[test]
+fn additions_when_the_solution_is_closed_should_not_name_its_file_to_an_agent() {
+    // Arrange
+    let shell = NewProjectShell::new().expect("the shell can be set up");
+    let connection = AgentConnectionId::new(5);
+    let folder = FolderPlace::new(shell.files.path("Shop/Library"));
+    shell.context.update(|app| AgentFolders::give(app, connection, vec![folder]));
+    fs::remove_file(shell.files.solution_path()).expect("the file can be removed");
+    shell.run(ADD_EXISTING, &[("path", "Library/Library.csproj")]);
+    let while_open = shell.state_for_an_agent("new-project.additions").to_string();
+
+    // Act
+    shell.context.update(|app| shell.solution.update(app, SolutionService::close));
+
+    // Assert
+    let told = shell.state_for_an_agent("new-project.additions").to_string();
+    assert!(shell.last_addition("message").to_string().contains("Shop.slnx"), "a person reads it: {}", shell.last_addition("message"));
+    assert!(while_open.contains("Shop.slnx"), "{while_open}");
+    assert!(told.contains("The project could not be added.") && !told.contains("Shop"), "{told}");
 }

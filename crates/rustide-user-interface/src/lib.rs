@@ -461,7 +461,7 @@ pub use exit_work::{ExitFinisher, ExitWork};
 pub use exiting::{exit_progress, exit_rustide, exit_rustide_unasked, exit_works, register_exit_work};
 pub use expression_list::ExpressionList;
 pub use expression_target::{EXPRESSIONS_LABEL, Expression, ExpressionTarget};
-pub use file_access::{FileAccess, GIT_FOLDER_REFUSAL, OUTSIDE_REFUSAL};
+pub use file_access::{FileAccess, GIT_FOLDER_REFUSAL, OUTSIDE_PROJECT, OUTSIDE_REFUSAL};
 pub use file_searches::{FileSearchEnd, FileSearchFollower, FileSearchOutcome, FileSearches};
 pub use files_in_change::{FileHold, FilesInChange};
 pub use floating_drag::FloatingMove;

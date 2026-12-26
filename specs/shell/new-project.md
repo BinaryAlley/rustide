@@ -272,7 +272,8 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
 - **NEWPROJ-073** (stage 1) — **What a person adds and an agent reads** (decision, 2026-12-26), as REFS-056 has it for references. When the project of an addition lies
   outside the agent's folders, whoever began it and however it ended, `new-project.additions` has "a project outside the folders AI agents may use" in the place of
   the project. Its message and the status bar say "The project could not be added." when it failed, and "A project outside the folders AI agents may use was added
-  to the solution." when it was added. The number and the result can be read. The folders are those that the agent has when it reads, so what was added to a
+  to the solution." when it was added. While it goes on they say "A project outside the folders AI agents may use is being added to the solution...", and "The
+  project was not added." when it was cancelled. The number and the result can be read. The folders are those that the agent has when it reads, so what was added to a
   solution that is closed by then is outside. No permission opens it, and a person reads all of it. The tree is no exception to this but another matter: it shows
   what is in the solution file, which an agent may read, so a project that was added is in it for agents too, and nothing of one that was refused.
 - **NEWPROJ-074** (stage 1) — **What is evaluated, and what ends the waiting** (decision, 2026-12-26). While an added project waits for a person (NEWPROJ-069), the

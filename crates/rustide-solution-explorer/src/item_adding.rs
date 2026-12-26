@@ -14,8 +14,8 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin};
 use rustide_editor_view::new_file_contents_for;
 use rustide_user_interface::{
-    CommandDispatcher, DialogError, Evaluations, FileAccess, OPEN_FILE, OPEN_SOLUTIONS, SolutionEvent, StatusMessage, SystemEncoding, ToolWindowInUse,
-    active_document,
+    CommandDispatcher, DialogError, Evaluations, FileAccess, OPEN_FILE, OPEN_SOLUTIONS, OUTSIDE_PROJECT, SolutionEvent, StatusMessage, SystemEncoding,
+    ToolWindowInUse, active_document,
 };
 use rustide_workspace::{AgentChange, EvaluationWork, NewItem, NodeId, NodeKey, SolutionNode, SolutionTree};
 
@@ -28,7 +28,6 @@ use crate::{
     new_item_dialog::NewItemDialog,
     new_item_form::{NewItemForm, parse_items},
     new_item_place::NewItemPlace,
-    reference_change::UNNAMED_PROJECT,
     solution_explorer::no_selection,
     tree_paths::{file_in, file_of_a_project, folders_below, names_in},
 };
@@ -349,7 +348,7 @@ impl SolutionExplorer {
     fn show_progress(&self, context: &mut Context<'_, Self>) {
         if self.operations.takes_long() {
             let named = self.operations.target_file().cloned().into_iter().collect();
-            StatusMessage::set_naming_files(context, self.operations.long_text(), named, format!("Changing {UNNAMED_PROJECT}..."));
+            StatusMessage::set_naming_files(context, self.operations.long_text(), named, format!("Changing {OUTSIDE_PROJECT}..."));
             context.notify();
         }
     }

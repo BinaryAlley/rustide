@@ -10,13 +10,10 @@ use std::{
 };
 
 use rustide_platform::PathDestination;
-use rustide_user_interface::{FileAccess, WaitingAccess, WorkInProgress};
+use rustide_user_interface::{FileAccess, OUTSIDE_PROJECT, WaitingAccess, WorkInProgress};
 use rustide_workspace::{DependentProjects, ProjectReferences, SolutionSaves, SolutionSession, TextFile};
 
 use crate::item_creation::{CreationEnd, CreationFailure};
-
-/// What an agent reads in the place of the name of a project that it may not use (REFS-052).
-pub(crate) const UNNAMED_PROJECT: &str = "a project outside the folders AI agents may use";
 
 /// What an agent reads in the place of a reason that names a project which it may not use (REFS-052, REFS-056).
 pub(crate) const NOT_CHANGED: &str = "The references could not be changed.";
@@ -147,7 +144,7 @@ pub(crate) fn project_name(path: &Path) -> String {
 /// Returns why the first project of `way` cannot be referenced by the last one: it depends on it through those between them (REFS-009). A project is named only
 /// when `may_be_named` says so (REFS-052).
 pub(crate) fn circle_text(way: &[PathBuf], may_be_named: impl Fn(&Path) -> bool) -> String {
-    let name = |path: &PathBuf| if may_be_named(path) { project_name(path) } else { UNNAMED_PROJECT.to_owned() };
+    let name = |path: &PathBuf| if may_be_named(path) { project_name(path) } else { OUTSIDE_PROJECT.to_owned() };
     let names: Vec<String> = way.iter().map(name).collect();
     let [first, between @ .., last] = names.as_slice() else { return String::new() };
     match between {

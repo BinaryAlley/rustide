@@ -2,12 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
+use gpui::App;
 use rustide_platform::normalize_lexically;
 use rustide_text::EncodingDetection;
-use rustide_user_interface::{FileAccess, WaitingAccess};
+use rustide_user_interface::{FileAccess, StatusMessage, WaitingAccess};
 use rustide_workspace::{AddedProject, ProjectAdditionError, ProjectConfigurations, SolutionFile, SolutionSaves, TextFile, TextFileError};
 
-use crate::error::AdditionProblem;
+use crate::{addition_log::AdditionResult, error::AdditionProblem};
 
 /// How often the solution file is read again when another program changes it while the project is written into it (OUTSIDE-076).
 const MOST_ATTEMPTS: usize = 5;
@@ -42,6 +43,12 @@ impl WantedProject {
     /// Returns the name of the project.
     pub(crate) fn name(&self) -> String {
         self.path.file_stem().unwrap_or(self.path.as_os_str()).to_string_lossy().into_owned()
+    }
+
+    /// Shows `text`, which can name the project and the solution file, in the status bar. An agent that may not use one of them reads the sentence of `result`
+    /// instead (NEWPROJ-073).
+    pub(crate) fn tell(&self, text: String, result: AdditionResult, app: &mut App) {
+        StatusMessage::set_naming_files(app, text, vec![self.path.clone(), self.solution.clone()], result.unnamed_message());
     }
 
     /// Checks by their names whether the project and the solution file may be used by the one that `access` is of.
