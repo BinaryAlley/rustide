@@ -297,6 +297,8 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   wherever its file lies, but not change or save it. It does not matter whether the user opened it or whether it came back
   when the user opened the solution (SOLSTATE-020). Closed folders are the exception: MCPOPTIONS-054 says what an agent
   sees of a document from there (decision, 2026-12-25).
+  Each connection waits for itself: its requests are answered in the order in which they came, and one that waits, such as
+  for a disk that does not answer, holds up no other connection (decision, 2026-12-26).
   When a folder given on the command line does not exist or cannot be followed to its end, the session does not start and
   says which folder it is. Whenever a session cannot start, the program ends with an exit code that says so, so that the
   agent's program notices.

@@ -441,7 +441,13 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     folders.
   - `git.compare-with-unmodified` without a path takes the active document, with the same limits.
   - Where the two paths lead is looked up in the background anew before each reading of the state by an agent, because a
-    link can lead elsewhere since. While that is not known, the comparison counts as closed to it.
+    link can lead elsewhere since. While that is not known, the comparison counts as closed to it. A reading that waits
+    for the disk holds up neither another agent nor anything of the same agent but what it asked for later, ends with its
+    connection, and is answered as a withheld one after ten seconds (MCPOPTIONS-059).
+  - In a comparison that is closed to it, every command of the comparison answers an agent with the sentence of the
+    closed place, that of a file outside its folders (MCPOPTIONS-059) or of Git's folder (GITBASE-098), before anything
+    else is looked at. Otherwise "disabled right now" would tell whether there are differences. Menus and toolbars show
+    these commands to the agent as disabled, always.
   - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there.
 - **COMPARE-106** (CMP-4) — **Names of commits and branches** as arguments are looked up in the repository first, and what
   is not found, or begins with "-", is refused, so that no argument is taken for an option of Git. Reading a version
