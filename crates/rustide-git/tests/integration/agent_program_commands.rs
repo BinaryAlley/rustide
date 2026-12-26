@@ -177,10 +177,10 @@ fn stage_all_when_a_setting_names_a_program_of_the_work_tree_should_need_run_pro
         ("submodule.custom.update", format!("!{PROGRAM}")),
         ("remote.other.url", format!("ext::{PROGRAM}")),
     ];
-    let cases: Vec<(&str, String)> = names.into_iter().map(|name| (name, PROGRAM.to_owned())).chain(with_marks).collect();
+    let cases = names.into_iter().map(|name| (name, PROGRAM.to_owned())).chain(with_marks);
 
     // Act
-    let answers = cases.into_iter().map(|(name, value)| (name, configured.stage_with(name, &value)));
+    let answers = cases.map(|(name, value)| (name, configured.stage_with(name, &value)));
     let others: Vec<(&str, Answer)> = answers.filter(|(_, answer)| *answer != Answer::Refused).collect();
 
     // Assert

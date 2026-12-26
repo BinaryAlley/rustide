@@ -3,7 +3,7 @@
 //! its own, so dropping one and starting another is a restart. How the notes are written is not said here: a test only sees which files appear.
 
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -278,7 +278,7 @@ fn open_when_the_solution_is_reached_by_another_spelling_should_find_and_end_the
 #[test]
 fn open_when_the_notes_are_damaged_should_wait_until_a_person_opened_the_solution() {
     /// Something that makes other notes of the file at a path.
-    type Damage = fn(&Path) -> std::io::Result<()>;
+    type Damage = fn(&Path) -> io::Result<()>;
     // Arrange
     let damages: [(&str, Damage); 4] = [
         ("no text", |path| fs::write(path, [0xFF, 0x00, 0xC3, 0x28])),
@@ -294,7 +294,7 @@ fn open_when_the_notes_are_damaged_should_wait_until_a_person_opened_the_solutio
         }
 
         // Act
-        let damaged = opened_later(&files, CommandOrigin::Rustide, SHOP);
+        let at_first = opened_later(&files, CommandOrigin::Rustide, SHOP);
         let by_a_person = opened_later(&files, CommandOrigin::User, SHOP);
         let after_the_person = opened_later(&files, CommandOrigin::Rustide, SHOP);
         let written_again = Session::of_a_person(&files, SHOP).write(AGENT, &files.path(BUILD_FILE), "<Project>  </Project>\n");
@@ -302,7 +302,7 @@ fn open_when_the_notes_are_damaged_should_wait_until_a_person_opened_the_solutio
 
         // Assert
         assert!(!names.is_empty(), "case: {case}: nothing was noted in the private folder");
-        assert_eq!(damaged, Opening::Waits, "case: {case}");
+        assert_eq!(at_first, Opening::Waits, "case: {case}");
         assert_eq!((by_a_person, after_the_person), (Opening::Loaded, Opening::Loaded), "case: {case}");
         assert_eq!((written_again, noted_again), (Ok(()), Opening::Waits), "case: {case}: notes work again");
     }
@@ -362,12 +362,12 @@ fn open_when_the_session_crashed_right_before_the_file_was_written_should_wait()
     };
 
     // Act
-    let saved = saves.save_if_allowed(&path, ("<Project />", TextEncoding::Utf8), &[], &crash);
+    let result = saves.save_if_allowed(&path, ("<Project />", TextEncoding::Utf8), &[], &crash);
     drop(session);
     let opening = Session::start(Some(files.path("Crashed/Rustide"))).open(CommandOrigin::Rustide, &files.path(SHOP));
 
     // Assert
-    assert!(saved.is_err() && !path.exists(), "{saved:?}");
+    assert!(result.is_err() && !path.exists(), "{result:?}");
     assert_eq!(opening, Opening::Waits);
 }
 
@@ -511,12 +511,12 @@ fn open_when_a_person_went_on_while_another_session_was_writing_should_wait() {
     };
 
     // Act
-    let saved = saves.save_if_allowed(&files.path("Shop/New.props"), ("<Project />", TextEncoding::Utf8), &[], &go_on);
+    let result = saves.save_if_allowed(&files.path("Shop/New.props"), ("<Project />", TextEncoding::Utf8), &[], &go_on);
     drop((saves, writing, of_a_person));
     let opening = opened_later(&files, CommandOrigin::Rustide, SHOP);
 
     // Assert
-    assert!(saved.is_ok(), "{saved:?}");
+    assert!(result.is_ok(), "{result:?}");
     assert_eq!(opening, Opening::Waits);
 }
 

@@ -472,6 +472,8 @@ All of this is a decision of 2026-12-18.
     is run; that takes a second program, which needs no Rustide. The same goes for a configuration that another program
     changes in that moment. Hooks that the configuration itself defines (`hook.*.command`) are not looked for, because the
     Git versions that Rustide was tested with do not have them, and hooks and settings of submodules were not tried.
+    Programs that environment variables name, such as `GIT_SSH_COMMAND`, are not looked at: whoever starts Rustide sets
+    them, and no agent can.
   - People are not affected, and nothing is looked up for an operation of a person (AGENTS.md rule 24).
 - **GITBASE-102** (stage 1) — **An agent's operation that waits is checked again** (decision, 2026-12-25; MCPOPTIONS-041).
   When its turn comes, before a document is saved for it and before Git starts, everything is checked as if the agent ran
