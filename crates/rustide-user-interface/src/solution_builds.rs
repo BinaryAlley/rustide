@@ -3,6 +3,7 @@
 use std::{mem, path::PathBuf, sync::Arc};
 
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global};
+use rustide_commands::CommandOrigin;
 
 /// The application's record of what features tell each other about builds.
 struct MainSolutionBuilds(Entity<SolutionBuilds>);
@@ -47,12 +48,17 @@ pub enum SolutionBuildEvent {
 /// - **A build as a step.** A feature that builds as one step of its own work, such as a run of tests, runs the command inside [`Self::as_step`]. The feature
 ///   that builds looks at [`Self::is_step`] in the moment in which its command runs. Such a build shows no window when it starts, because the user waits for
 ///   something else. When it fails, that work is over, so the errors come to the front with the focus for a user, and without it for an agent (TESTEXP-032).
+/// - **On whose behalf a build goes on.** An agent can answer a question that Rustide asks during the build of a person, and then the build goes on for that
+///   agent. The feature that builds says so with [`Self::go_on_for`], for every build, before it asks for the clearance of the build. A feature that starts
+///   programs after a build asks [`Self::origin_of`] and goes on for that one, so that the answer never lends an agent the rights of a person (BUILD-074).
 #[derive(Debug, Default)]
 pub struct SolutionBuilds {
     /// Whether a build that is started now is a step of something else.
     is_step: bool,
     /// The number of the build that runs, while one does.
     running: Option<u64>,
+    /// The build that was the last one to go on after its files were saved, and on whose behalf it did.
+    origin: Option<(u64, CommandOrigin)>,
     /// Who holds builds off, each with the reason, in the order in which they began to.
     holds: Vec<(&'static str, &'static str)>,
 }
@@ -81,6 +87,18 @@ impl SolutionBuilds {
             context.notify();
             context.emit(event);
         });
+    }
+
+    /// Notes that the build `number` goes on for `origin` once its files are saved: for whoever started it, or for the agent that answered a question about
+    /// them. Only the feature that builds calls this.
+    pub fn go_on_for(app: &mut App, number: u64, origin: CommandOrigin) {
+        Self::global(app).update(app, |builds, _| builds.origin = Some((number, origin)));
+    }
+
+    /// Returns on whose behalf the build `number` goes on, or `None` when nobody has said so, or when a later build has gone on since.
+    pub fn origin_of(app: &App, number: u64) -> Option<CommandOrigin> {
+        let (known, origin) = app.try_global::<MainSolutionBuilds>()?.0.read(app).origin?;
+        (known == number).then_some(origin)
     }
 
     /// Returns whether a build of the open solution runs now.

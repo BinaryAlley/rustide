@@ -3,6 +3,7 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
+use rustide_commands::CommandOrigin;
 use rustide_user_interface::{SolutionBuildEvent, SolutionBuilds, SolutionService};
 use rustide_workspace::HostLaunchOptions;
 
@@ -210,4 +211,24 @@ fn is_running_when_builds_start_and_end_or_the_solution_closes_should_say_whethe
     assert_eq!((at_first, started, after_end), (false, true, false));
     assert_eq!(notice_count, 2);
     assert_eq!((after_older_end, after_closing), (true, false));
+}
+
+/// Covers BUILD-074: a feature that goes on after a build hears on whose behalf that went on, for that build only and until a later one goes on.
+#[test]
+fn origin_of_when_a_build_goes_on_should_name_the_one_for_whom_it_does() {
+    // Arrange
+    let context = TestAppContext::single();
+    let agent = CommandOrigin::Agent(None);
+    let origins = |reading: &TestAppContext| reading.read(|app| [1, 2].map(|number| SolutionBuilds::origin_of(app, number)));
+
+    // Act
+    let at_first = origins(&context);
+    context.update(|app| SolutionBuilds::go_on_for(app, 1, agent));
+    context.update(|app| SolutionBuilds::report(app, SolutionBuildEvent::Ended { number: 1, has_succeeded: true, rebuilt_project_paths: Arc::default() }));
+    let after_one = origins(&context);
+    context.update(|app| SolutionBuilds::go_on_for(app, 2, CommandOrigin::User));
+    let after_two = origins(&context);
+
+    // Assert
+    assert_eq!((at_first, after_one, after_two), ([None, None], [Some(agent), None], [None, Some(CommandOrigin::User)]));
 }

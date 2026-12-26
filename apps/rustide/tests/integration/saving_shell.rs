@@ -339,7 +339,7 @@ impl SavingShell {
     }
 
     /// Waits until `is_met` holds, which depends on other processes, and returns whether it ever does.
-    fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
+    pub(crate) fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
         let deadline = Instant::now() + WAIT_LIMIT;
         loop {
             self.context.run_until_parked();

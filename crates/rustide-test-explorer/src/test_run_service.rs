@@ -839,12 +839,16 @@ impl TestRunService {
             SolutionBuildEvent::Ended { number, has_succeeded, rebuilt_project_paths } => {
                 let rebuilt: Vec<PathBuf> = rebuilt_project_paths.iter().filter(|path| self.can_have_tests(path, context)).cloned().collect();
                 self.rebuilt.extend(rebuilt);
-                let Some(work) = &self.active else {
+                let Some(work) = &mut self.active else {
                     self.start_finding(context);
                     return;
                 };
                 if work.phase != RunPhase::Building || work.build_number != Some(*number) {
                     return;
+                }
+                // An agent that has answered a question about the build is the one for whom the tests run (BUILD-074).
+                if let Some(origin) = SolutionBuilds::origin_of(context, *number) {
+                    work.origin = origin;
                 }
                 if work.is_cancelling {
                     self.end_run(RunEnding::Cancelled, context);

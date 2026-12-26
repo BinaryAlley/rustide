@@ -11,7 +11,7 @@ use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, Evaluations, ExitWork, GroupPlace, OutputService,
     RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart, StateRegistry,
     StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work,
-    register_status_bar_group, save_changed_documents,
+    register_status_bar_group, save_changed_documents_before_work,
 };
 use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputText};
 use serde_json::{Value, json};
@@ -118,7 +118,7 @@ struct WaitingBuild {
     request: BuildSolutionRequest,
     /// What allowed the build when it was asked for.
     clearance: EvaluationClearance,
-    /// Who asked for it. An agent is asked again for what it needs right before the build starts (RESTORE-049).
+    /// On whose behalf it goes on. An agent is asked again for what it needs right before the build starts (RESTORE-049).
     origin: CommandOrigin,
 }
 
@@ -353,26 +353,26 @@ impl BuildService {
 
     /// Starts to build the solution as [`Self::build_solution`] does, but does not save again what [`Self::save_files`] has just saved (DEBUGRUN-124).
     pub(crate) fn build_saved_solution(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        self.build_after(|_, _| Task::ready(Ok(())), context)
+        self.build_after(|_, saved_context| Task::ready(Ok(CommandDispatcher::origin(saved_context))), context)
     }
 
-    /// Starts saving the changed files before a build (BUILD-020), and asks first when another program has changed one of them. The task ends with why not all
-    /// of them were saved, if so (BUILD-021).
-    pub(crate) fn save_files(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
-        save_changed_documents(&self.documents, SavePurpose::before(check_may_run_programs), context)
+    /// Starts saving the changed files before a build (BUILD-020), and asks first when another program has changed one of them. The task ends with the one on
+    /// whose behalf the build goes on, which is the agent that has answered a person's question (BUILD-074), or with why not all of them were saved
+    /// (BUILD-021).
+    pub(crate) fn save_files(&mut self, context: &mut Context<'_, Self>) -> Task<Result<CommandOrigin, String>> {
+        save_changed_documents_before_work(&self.documents, SavePurpose::before(check_may_run_programs), context)
     }
 
     /// Starts to build the solution once the files are saved, which `save` starts, and returns the number of the build.
     fn build_after(
         &mut self,
-        save: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Task<Result<(), String>>,
+        save: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Task<Result<CommandOrigin, String>>,
         context: &mut Context<'_, Self>,
     ) -> Result<u64, String> {
         self.check_may_build(context)?;
         let Some(solution_path) = self.solution.read(context).session().map(|session| session.solution().path().to_path_buf()) else {
             return Err("There is no solution to build.".to_owned());
         };
-        let origin = CommandDispatcher::origin(context);
         // Asked again once the files are saved. What may not be built now is not even saved for it.
         Evaluations::clear(context, EvaluationWork::Build).map(drop)?;
         self.last_number = self.last_number.saturating_add(1);
@@ -389,7 +389,7 @@ impl BuildService {
         // This goes on when the build is cancelled, so that no file is left half saved.
         let starting = context.spawn(async move |service, task_context| {
             let saved = saving.await;
-            if service.update(task_context, |this, update_context| this.begin(&record, (request, origin), saved, update_context)).is_err() {
+            if service.update(task_context, |this, update_context| this.begin(&record, request, saved, update_context)).is_err() {
                 tracing::debug!("the files for a build were saved after the build feature was gone");
             }
         });
@@ -398,23 +398,21 @@ impl BuildService {
         Ok(self.last_number)
     }
 
-    /// Goes on with the build of `record` after the changed files were saved, as `saved` says, unless it was cancelled meanwhile. When one could not be saved,
-    /// the build does not start, and what is shown of the last one stays (BUILD-021). The same holds when whoever has started it may not build any more, which
-    /// is asked right before the process starts (MCPOPTIONS-066).
-    fn begin(
-        &mut self,
-        record: &Arc<BuildRecord>,
-        (request, origin): (BuildSolutionRequest, CommandOrigin),
-        saved: Result<(), String>,
-        context: &mut Context<'_, Self>,
-    ) {
+    /// Goes on with the build of `record` after the changed files were saved, on behalf of the one that `saved` names, unless it was cancelled meanwhile. When
+    /// one could not be saved, the build does not start, and what is shown of the last one stays (BUILD-021). The same holds when that one may not build any
+    /// more, which is asked right before the process starts (MCPOPTIONS-066).
+    fn begin(&mut self, record: &Arc<BuildRecord>, request: BuildSolutionRequest, saved: Result<CommandOrigin, String>, context: &mut Context<'_, Self>) {
         if record.state() != BuildState::Waiting {
             return;
         }
         let Some(build) = self.current.as_mut().filter(|build| build.record.number() == record.number()) else { return };
         // What was saved for the build is part of what a person builds, and is accepted by that.
-        let clearance = match saved.and_then(|()| Evaluations::clear_for(context, origin, EvaluationWork::Build)) {
-            Ok(clearance) => clearance,
+        let cleared = saved.and_then(|origin| {
+            SolutionBuilds::go_on_for(context, record.number(), origin);
+            Evaluations::clear_for(context, origin, EvaluationWork::Build).map(|clearance| (clearance, origin))
+        });
+        let (clearance, origin) = match cleared {
+            Ok(allowed) => allowed,
             Err(reason) => {
                 StatusMessage::set(context, reason.clone());
                 record.refuse(reason);
@@ -714,9 +712,12 @@ pub fn register_build(
     register_exit_work(app, ExitWork { name: SOURCE_NAME, limit: EXIT_PATIENCE, finish })
 }
 
-/// Checks that the one who answers a question before a build may let the build go on, which runs programs: an agent needs the permission for that.
+/// Checks that the one who answers a question before a build may let the build go on, which runs programs: an agent needs the permission for that, and what its
+/// own build would need now beside it (BUILD-074).
 fn check_may_run_programs(app: &mut App) -> Result<(), String> {
-    AgentPermissions::check_going_on(app, &[&RUN_PROGRAMS])
+    let mut needs = Evaluations::further_needs(app, EvaluationWork::Build);
+    needs.insert(0, &RUN_PROGRAMS);
+    AgentPermissions::check_going_on(app, &needs)
 }
 
 /// Returns the request to build the solution at `solution_path` in its active configuration and platform, or to restore its packages, as `restore` says.

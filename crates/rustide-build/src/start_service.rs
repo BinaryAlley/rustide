@@ -16,7 +16,7 @@ use rustide_debug_adapter::LaunchRequest;
 use rustide_host_protocol::StartTarget;
 use rustide_user_interface::{
     CommandDispatcher, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent, Evaluations,
-    PlaceStarter, RegistrationError, RunPlace, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, refresh_main_window_overlays,
+    PlaceStarter, RegistrationError, RunPlace, SettingsRegistry, SolutionBuilds, SolutionService, StateRegistry, StatusMessage, refresh_main_window_overlays,
     register_place_starter,
 };
 use rustide_workspace::{EvaluationWork, LateEnvironment, ProjectState};
@@ -176,8 +176,10 @@ impl StartService {
         context
             .spawn(async move |service, task_context| {
                 let saved = saving.await;
-                let goes_on = CommandDispatcher::update_for(task_context, origin, |app| {
-                    service.update(app, |this, update_context| this.restart_saved(number, debugged_number, saved, update_context))
+                // An agent that has answered a question about the files is the one for whom the program is ended and started again (BUILD-074).
+                let responsible = saved.as_ref().map_or(origin, |answering| *answering);
+                let goes_on = CommandDispatcher::update_for(task_context, responsible, |app| {
+                    service.update(app, |this, update_context| this.restart_saved(number, debugged_number, saved.map(drop), update_context))
                 });
                 if goes_on.is_err() {
                     tracing::debug!("the files were saved for a restart after the starts were gone");
@@ -308,10 +310,14 @@ impl StartService {
         context.notify();
     }
 
-    /// Goes on with the start that waits for its build, once that build has ended: starts the program when it succeeded (STARTBAR-022).
+    /// Goes on with the start that waits for its build, once that build has ended: starts the program when it succeeded (STARTBAR-022), for the one on whose
+    /// behalf the build went on (BUILD-074).
     fn follow_build(&mut self, context: &mut Context<'_, Self>) {
-        let Some(waiting) = self.starts.iter().find(|start| start.state == StartState::Building) else { return };
+        let Some(waiting) = self.starts.iter_mut().find(|start| start.state == StartState::Building) else { return };
         let number = waiting.number;
+        if let Some(origin) = waiting.build_number.and_then(|build_number| SolutionBuilds::origin_of(context, build_number)) {
+            waiting.origin = origin;
+        }
         match waiting.build_number.and_then(|build_number| self.build.read(context).state_of(build_number)) {
             Some((BuildState::Waiting | BuildState::Running | BuildState::Cancelling, _)) => {}
             Some((BuildState::Succeeded, _)) => self.start_program(number, context),
@@ -582,7 +588,8 @@ struct StartRecord {
     place: Option<WaitingPlace>,
     /// The number of the build that the start waits for or has waited for; `None` until there is one.
     build_number: Option<u64>,
-    /// For whom it was started. The session that follows the build is begun for the same one (DEBUGRUN-081).
+    /// For whom it goes on: for whoever started it, or for the agent that answered a question about its build (BUILD-074). The session that follows the build
+    /// is begun for the same one (DEBUGRUN-081).
     origin: CommandOrigin,
     /// How far it has come.
     state: StartState,

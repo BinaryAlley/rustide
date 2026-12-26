@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use rustide_commands::CommandOutcome;
+use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{CancelRequestNotification, MessageToHost, TestOutcome, TestOutputSeverity, TestRequestOutcome};
 use rustide_test_explorer::TestItem;
-use rustide_user_interface::{OutputService, SolutionBuildEvent};
-use rustide_workspace::fixtures::FakeHostProcess;
+use rustide_user_interface::{CommandDispatcher, Evaluations, OutputService, SolutionBuildEvent, SolutionBuilds};
+use rustide_workspace::{AgentChange, fixtures::FakeHostProcess};
 use serde_json::{Value, json};
 
 use crate::{
@@ -530,4 +530,34 @@ fn close_when_tests_run_should_end_the_host_and_let_builds_go_on() {
     assert_eq!((shell.run_state("isRunning"), shell.run_state("last"), shell.rows()), (json!(false), Value::Null, Vec::new()));
     assert_eq!((shell.build_hold(), shell.window_state("statusLine")), (None, json!("Ready")));
     assert!(process.wait_until_closed(), "the host is ended");
+}
+
+/// Covers TESTEXP-032 with BUILD-074 and MCPOPTIONS-061: a person runs the tests, and an agent that has written a project file answers a question about the
+/// build. The build has gone on for that agent, so the run does too: it needs what a run of the agent would, and starts no host without it. After a build that
+/// has gone on for the person it does.
+#[test]
+fn run_all_when_the_build_of_a_person_has_gone_on_for_an_agent_should_go_on_for_that_agent() {
+    for (origin, is_expected_to_run) in [(CommandOrigin::Agent(None), false), (CommandOrigin::User, true)] {
+        // Arrange
+        let (shell, tests) = shell_with_found_tests();
+        let builds = shell.add_build_commands().expect("the commands can be added");
+        shell.run(RUN_ALL, &[]);
+        shell.context.update(|app| {
+            let written = AgentChange::of_files(["App.csproj".into()]);
+            CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| drop(Evaluations::note_writing(agent_app, written)));
+            SolutionBuilds::go_on_for(app, 1, origin);
+        });
+
+        // Act
+        shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: true, rebuilt_project_paths: Arc::default() });
+        if is_expected_to_run {
+            play_run(&shell, &tests, &["Adds_the_price"], TestOutcome::Passed);
+        }
+        let is_over = has_ended(&shell);
+
+        // Assert
+        assert_eq!((builds.started.borrow().len(), is_over), (1, true), "{origin:?}: {}", shell.state(RUN_STATE));
+        assert!(shell.host.try_next_start().is_none(), "{origin:?}: a host was started");
+        assert_eq!(shell.last_run("message").to_string().contains("This did not run."), !is_expected_to_run, "{origin:?}: {}", shell.last_run("message"));
+    }
 }

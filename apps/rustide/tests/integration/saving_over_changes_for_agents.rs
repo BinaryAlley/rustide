@@ -338,3 +338,43 @@ fn answer_question_when_an_agent_has_written_a_project_should_need_open_solution
         assert!(is_waiting, "{way:?}: what the agent wrote counts as accepted by a person");
     }
 }
+
+/// Covers BUILD-074 with DEBUGRUN-124: a person restarts the program, which saves and asks before it ends anything, and an agent has written a project file.
+/// When an agent gives the answer, it needs Open Solutions as for a build. Refused, the program runs on. With the permission it is started again, and what the
+/// agent has written goes on waiting for a person.
+#[test]
+fn answer_question_when_an_agent_has_written_a_project_should_need_open_solutions_for_the_restart_of_a_person() {
+    // Arrange
+    let without = [RUN_PROGRAMS.name, DELETE_FILES.name];
+    let with = [RUN_PROGRAMS.name, DELETE_FILES.name, OPEN_SOLUTIONS.name];
+    let shell = SavingShell::new(Way::Start).expect("the workbench opens");
+    let newest_start = |seen: &SavingShell| seen.state("debug.starts").pointer("/starts/0").cloned().unwrap_or_default();
+    let runs = |seen: &SavingShell, number: u64| newest_start(seen)["number"] == json!(number) && newest_start(seen)["state"] == json!("running");
+    shell.save_by(Way::Start);
+    assert!(shell.wait_until(|waiting| runs(waiting, 1)), "the program does not run: {}", shell.state("debug.starts"));
+    shell.context.update(|app| {
+        switch_mcp(app, true);
+        switch_agent_permissions_on(app, &without);
+    });
+    shell.open_and_type(FIRST);
+    shell.write(FIRST, THEIRS);
+    let session = shell.state("debug.session");
+    shell.run("debug.restart", &[]);
+    let asked = shell.question();
+    let written = AgentChange::of_files([shell.path("work/Zeta.csproj")]);
+    shell.context.update(|app| CommandDispatcher::run_for(app, AGENT, |agent_app| drop(Evaluations::note_writing(agent_app, written))));
+
+    // Act
+    let refused = shell.answer_for(AGENT, &without, "save-mine");
+    let after_the_refusal = (shell.question(), shell.seen(FIRST), shell.state("debug.session"));
+    shell.context.update(|app| switch_agent_permissions_on(app, &with));
+    shell.answer_for(AGENT, &with, "save-mine");
+
+    // Assert
+    assert!(asked.as_ref().is_some_and(|question| question.is_about_saving_over(&[FIRST])), "asked: {asked:?}");
+    assert!(message_of(&refused).contains(OPEN_SOLUTIONS.name), "{refused:?}");
+    assert_eq!(after_the_refusal, (asked, Seen::unsaved_over(THEIRS), session), "after the refused answer");
+    assert!(shell.wait_until(|waiting| runs(waiting, 2)), "the program is not started again: {}", shell.state("debug.starts"));
+    let is_waiting = shell.context.update(|app| Evaluations::clear_for_rustide(app, EvaluationWork::Load).is_err());
+    assert!(is_waiting, "what the agent wrote counts as accepted by a person");
+}

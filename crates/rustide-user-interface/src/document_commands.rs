@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Entity, Task};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_platform::{PathDestination, plain_path, plain_path_on_disk};
 
 use crate::{
@@ -388,6 +388,13 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) -> Result<()
 /// When another program has changed the file of one of them, the user is asked first, and the task ends only after the answer. An agent that answers for the
 /// user needs what `purpose` says too. After Cancel the task ends with which files were not saved (OUTSIDE-041).
 pub fn save_changed_documents(documents: &Entity<DocumentWell>, purpose: SavePurpose, app: &mut App) -> Task<Result<(), String>> {
+    let saving = save_changed_documents_before_work(documents, purpose, app);
+    app.spawn(async move |_| saving.await.map(drop))
+}
+
+/// Starts saving as [`save_changed_documents`] does, for a feature that does something afterwards that an agent may not simply do, such as starting a program.
+/// The task ends with the one on whose behalf that goes on: whoever wanted it, or the agent that answered a question of a person about the saving (BUILD-074).
+pub fn save_changed_documents_before_work(documents: &Entity<DocumentWell>, purpose: SavePurpose, app: &mut App) -> Task<Result<CommandOrigin, String>> {
     let entries = changed_documents(documents, app).into_iter().filter(DocumentEntry::is_file_document).collect();
     let extra = save_changed_files(app);
     save_entries_and_files(entries, purpose, extra, app)
@@ -431,9 +438,16 @@ fn start_saving_with(entries: Vec<DocumentEntry>, files: &[PathBuf], extra: Vec<
 /// Starts saving `entries` and then the other features' changed files as `extra`, and shows in the status bar when they are saved, or which could not be
 /// and why (FILECMD-035). With nothing to save it shows nothing (FILECMD-024, FILECMD-031). The returned task ends with the same message when something could
 /// not be saved. Documents that were not saved because the user chose Cancel make it end with a message too, which only the caller shows, if anything waited.
-fn save_entries_and_files(entries: Vec<DocumentEntry>, purpose: SavePurpose, extra: Vec<Task<Result<(), String>>>, app: &mut App) -> Task<Result<(), String>> {
+/// Otherwise it ends with the one on whose behalf things go on.
+fn save_entries_and_files(
+    entries: Vec<DocumentEntry>,
+    purpose: SavePurpose,
+    extra: Vec<Task<Result<(), String>>>,
+    app: &mut App,
+) -> Task<Result<CommandOrigin, String>> {
+    let origin = CommandDispatcher::origin(app);
     if entries.is_empty() && extra.is_empty() {
-        return Task::ready(Ok(()));
+        return Task::ready(Ok(origin));
     }
     let has_files = !extra.is_empty();
     let saving = save_documents(entries, purpose, app);
@@ -446,6 +460,7 @@ fn save_entries_and_files(entries: Vec<DocumentEntry>, purpose: SavePurpose, ext
             }
         }
         let is_any_saved = has_files || saved.as_ref().is_ok_and(|documents| documents.is_any_saved);
+        let responsible = saved.as_ref().map_or(origin, |documents| documents.origin);
         let cancelled = match saved {
             Ok(_) => None,
             Err(SaveProblem::Cancelled(message)) => Some(message),
@@ -465,7 +480,7 @@ fn save_entries_and_files(entries: Vec<DocumentEntry>, purpose: SavePurpose, ext
         if is_any_saved {
             task_app.update(|status_app| StatusMessage::set(status_app, SAVED_MESSAGE));
         }
-        Ok(())
+        Ok(responsible)
     })
 }
 
