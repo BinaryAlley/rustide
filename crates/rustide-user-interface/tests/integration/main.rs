@@ -70,6 +70,7 @@ mod layout_shell;
 mod leaving_tool_windows;
 mod list_scroll_bar;
 mod loading_document_view;
+mod loading_language_services_again;
 mod log_lines;
 mod long_lines;
 mod losing_by_closing;

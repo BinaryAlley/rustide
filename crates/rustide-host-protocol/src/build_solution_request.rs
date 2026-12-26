@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use crate::RequestId;
+use crate::{RequestId, RestoreChoice};
 
 /// Asks a host that was started to build (`Rustide.Host.dll build`) to build a solution with MSBuild. Such a host takes one request and is ended by closing its
 /// input; a host that runs the language services builds nothing.
@@ -25,6 +25,8 @@ pub struct BuildSolutionRequest {
     pub maximum_parallel_project_count: NonZeroU32,
     /// How many batches of output the host may send before the frontend has said with a [`crate::BuildOutputTakenNotification`] that it took them.
     pub maximum_pending_batch_count: NonZeroU32,
+    /// Whether packages are restored before the build.
+    pub restore: RestoreChoice,
 }
 
 #[cfg(test)]

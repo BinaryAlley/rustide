@@ -49,6 +49,7 @@ mod project_references_over_mcp;
 mod quick_find_over_mcp;
 #[cfg(windows)]
 mod real_debugged_console;
+mod restoring_over_mcp;
 mod rustide_cli_program;
 mod session_end;
 mod split_editor_over_mcp;

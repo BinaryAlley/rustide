@@ -13,7 +13,7 @@ public sealed class TestMessageCodecTests
 {
     /// <summary>Covers TESTEXP-120 and FORMAT-019.</summary>
     [Fact]
-    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion20()
+    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion22()
     {
         // Act
         string line = Encode(new HostReadyNotification(ProtocolVersion.Current));

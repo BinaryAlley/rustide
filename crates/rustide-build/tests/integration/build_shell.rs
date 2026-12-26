@@ -55,6 +55,8 @@ pub(crate) struct FakeDocument {
     path: PathBuf,
     /// Whether it has unsaved changes.
     is_dirty: bool,
+    /// Whether its file is still being read.
+    is_loading: bool,
     /// How saving ends, as soon as the test sends it.
     save_outcomes: Option<Receiver<Result<(), String>>>,
     /// The mark of what another program has written into its file, over which it is only saved when that was decided, or `None` when nobody has.
@@ -86,6 +88,10 @@ impl DocumentView for FakeDocument {
 
     fn is_dirty(&self) -> bool {
         self.is_dirty
+    }
+
+    fn is_loading(&self) -> bool {
+        self.is_loading
     }
 
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
@@ -240,6 +246,7 @@ impl BuildShell {
                         let view = open_app.new(|view_context| FakeDocument {
                             path,
                             is_dirty: false,
+                            is_loading: false,
                             save_outcomes: None,
                             disk_mark: None,
                             focus_handle: view_context.focus_handle(),
@@ -326,6 +333,18 @@ impl BuildShell {
     pub(crate) fn answer(&self, answer: &str) -> CommandOutcome {
         let number = self.state("shell.question").get("id").map_or_default(Value::to_string);
         self.run_with("window.answer-question", &CommandArguments::default().with("question", number).with("answer", answer))
+    }
+
+    /// Says whether the file of the document opened last is still being read.
+    pub(crate) fn set_loading(&self, is_loading: bool) {
+        let Some(document) = self.opened.borrow().last().cloned() else { return };
+        self.context.update(|app| {
+            document.update(app, |changed, context| {
+                changed.is_loading = is_loading;
+                context.notify();
+            });
+        });
+        self.context.run_until_parked();
     }
 
     /// Returns whether the document opened last has unsaved changes.

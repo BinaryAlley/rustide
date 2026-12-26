@@ -23,6 +23,7 @@ fn evaluated(is_web_project: bool, is_test_project: bool) -> EvaluatedProject {
         framework_references: Vec::new(),
         analyzers: Vec::new(),
         start_target: None,
+        restore: None,
         input_files: None,
     }
 }

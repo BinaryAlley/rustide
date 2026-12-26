@@ -504,6 +504,7 @@ impl ManyProjects {
             framework_references: Vec::new(),
             analyzers: Vec::new(),
             start_target: None,
+            restore: None,
             input_files: None,
         };
         let project_path = self.project_folder(index).join(format!("Project{index:02}.csproj"));

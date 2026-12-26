@@ -1,6 +1,6 @@
 //! Unit tests for [`EvaluatedProject`].
 
-use crate::{EvaluatedProject, ItemPattern, PackageReference, ProjectItem, StartTarget};
+use crate::{EvaluatedProject, ItemPattern, PackageReference, ProjectItem, RestoreFiles, StartTarget};
 
 /// Covers STARTBAR-015.
 #[test]
@@ -26,6 +26,7 @@ fn serialize_when_called_should_produce_the_wire_format() {
             working_directory: "C:/Sample".to_owned(),
             is_console_program: true,
         }),
+        restore: Some(RestoreFiles { folder: "C:/Sample/obj".to_owned(), inputs: vec!["C:/Sample/Sample.csproj".to_owned()] }),
         input_files: None,
     };
 
@@ -43,7 +44,8 @@ fn serialize_when_called_should_produce_the_wire_format() {
             r#""packageReferences":[{"name":"Sample.Package","version":null}],"projectReferences":["C:/Sample.Library/Sample.Library.csproj"],"#,
             r#""frameworkReferences":["Microsoft.AspNetCore.App"],"analyzers":["C:/analyzers/Sample.Analyzer.dll"],"#,
             r#""startTarget":{"command":"C:/Sample/bin/Debug/net10.0/Sample.App.exe","arguments":["--urls","http://localhost:5000"],"#,
-            r#""workingDirectory":"C:/Sample","isConsoleProgram":true}}"#,
+            r#""workingDirectory":"C:/Sample","isConsoleProgram":true},"#,
+            r#""restore":{"folder":"C:/Sample/obj","inputs":["C:/Sample/Sample.csproj"]}}"#,
         )
     );
 }
@@ -55,9 +57,9 @@ fn deserialize_when_the_input_files_are_given_or_left_out_should_tell_known_from
     let without = concat!(
         r#"{"isWebProject":false,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":null,"targetFrameworks":[],"rootNamespace":null,"#,
         r#""languageVersion":null,"items":[],"itemPatterns":[],"packageReferences":[],"projectReferences":[],"frameworkReferences":[],"#,
-        r#""analyzers":[],"startTarget":null}"#,
+        r#""analyzers":[],"startTarget":null,"restore":null}"#,
     );
-    let with = without.replace(r#""startTarget":null}"#, r#""startTarget":null,"inputFiles":["C:/Sample/shared.xml"]}"#);
+    let with = without.replace(r#""restore":null}"#, r#""restore":null,"inputFiles":["C:/Sample/shared.xml"]}"#);
 
     // Act
     let unknown: EvaluatedProject = serde_json::from_str(without).expect("the message is complete");
@@ -88,6 +90,7 @@ fn serialize_when_project_builds_no_program_should_produce_a_null_start_target()
         framework_references: Vec::new(),
         analyzers: Vec::new(),
         start_target: None,
+        restore: None,
         input_files: None,
     };
 
@@ -101,7 +104,7 @@ fn serialize_when_project_builds_no_program_should_produce_a_null_start_target()
             r#"{"isWebProject":false,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":null,"targetFrameworks":[],"#,
             r#""rootNamespace":null,"languageVersion":null,"#,
             r#""items":[],"itemPatterns":[],"#,
-            r#""packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"startTarget":null}"#,
+            r#""packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"startTarget":null,"restore":null}"#,
         )
     );
 }
@@ -112,7 +115,7 @@ fn deserialize_when_json_has_an_unknown_field_should_fail() {
     let result = serde_json::from_str::<EvaluatedProject>(concat!(
         r#"{"isWebProject":false,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":null,"targetFrameworks":[],"rootNamespace":null,"languageVersion":null,"#,
         r#""items":[],"itemPatterns":[],"#,
-        r#""packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"startTarget":null,"extra":1}"#,
+        r#""packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"startTarget":null,"restore":null,"extra":1}"#,
     ));
 
     // Assert
@@ -144,6 +147,7 @@ fn deserialize_when_given_serialized_project_should_return_the_same_project() {
         framework_references: Vec::new(),
         analyzers: Vec::new(),
         start_target: None,
+        restore: None,
         input_files: None,
     };
     let project_with_start_target = EvaluatedProject {

@@ -53,7 +53,8 @@ type FillWhileReader = Rc<dyn Fn(&App) -> bool>;
 ///
 /// A feature makes its items anew each time its [`StatusBarGroup`](crate::StatusBarGroup) is asked, and gives each only what it has:
 ///
-/// - What it shows: [`new`](Self::new), [`from_icon`](Self::from_icon) or [`from_progress`](Self::from_progress).
+/// - What it shows: [`new`](Self::new), [`from_icon`](Self::from_icon), [`from_progress`](Self::from_progress) or
+///   [`from_endless_progress`](Self::from_endless_progress).
 /// - A name of its own, which stays while the item changes: [`with_id`](Self::with_id). Without one it is known by its command, otherwise by its position, so
 ///   an item that has a tooltip or that agents look for should have one.
 /// - What a click does: [`with_command`](Self::with_command). The item then gets a fill under the pointer, and is dimmed and does not react to it while the
@@ -102,6 +103,11 @@ impl StatusBarItem {
     /// `completed` is more than `total`.
     pub fn from_progress(completed: usize, total: usize) -> Self {
         Self::with_value(Some(ItemValue::Progress { completed, total }))
+    }
+
+    /// Creates an item that shows a progress bar for something whose end is not known (RESTORE-010): a part of the bar is filled, and that part moves.
+    pub fn from_endless_progress() -> Self {
+        Self::with_value(None)
     }
 
     /// Creates an item that shows `value`.

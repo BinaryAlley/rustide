@@ -156,6 +156,7 @@ pub(crate) fn project_of(files: &[&Path]) -> EvaluatedProject {
         framework_references: Vec::new(),
         analyzers: Vec::new(),
         start_target: None,
+        restore: None,
         input_files: Some(Vec::new()),
     }
 }

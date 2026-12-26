@@ -357,6 +357,11 @@ impl SolutionService {
         }));
     }
 
+    /// Has the language host load the open solution again, because its packages have changed (RESTORE-012). What it knew before stays in use until then. A load
+    /// that is still going on is cancelled first, so that two never run at once.
+    #[expect(clippy::unused_self, reason = "nothing is loaded again yet")]
+    pub fn load_language_services_again(&mut self, _context: &mut Context<'_, Self>) {}
+
     /// Closes the open solution, if any, and follows `load`, which is under way already. The language host does not open the
     /// solution for its language services, as it does for [`Self::open`]. Whoever runs this has opened the solution: a person or an agent. `load` has got its
     /// clearance already.

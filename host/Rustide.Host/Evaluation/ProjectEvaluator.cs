@@ -176,7 +176,8 @@ internal static class ProjectEvaluator
             ProjectReferences: [.. project.GetItems("ProjectReference").Select(item => item.GetMetadataValue("FullPath"))],
             FrameworkReferences: [.. project.GetItems("FrameworkReference").Select(item => item.EvaluatedInclude)],
             Analyzers: [.. project.GetItems("Analyzer").Select(item => item.GetMetadataValue("FullPath"))],
-            StartTarget: ReadStartTarget(project));
+            StartTarget: ReadStartTarget(project),
+            Restore: null);
     }
 
     // A program is what the output types Exe and WinExe build. How it is started is what `dotnet run` would do, which the .NET SDK

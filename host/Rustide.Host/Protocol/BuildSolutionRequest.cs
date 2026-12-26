@@ -11,10 +11,12 @@ namespace Rustide.Host.Protocol;
 /// <param name="Platform">The solution platform, or <see langword="null"/> for the solution's default.</param>
 /// <param name="MaximumParallelProjectCount">How many projects may be built at the same time, at least one.</param>
 /// <param name="MaximumPendingBatchCount">How many batches of output may be on their way without the frontend having taken them, at least one.</param>
+/// <param name="Restore">What to do about the packages: one of <see cref="RestoreChoice"/>.</param>
 internal sealed record BuildSolutionRequest(
     ulong RequestId,
     string SolutionPath,
     string? Configuration,
     string? Platform,
     uint MaximumParallelProjectCount,
-    uint MaximumPendingBatchCount) : IMessageToHost;
+    uint MaximumPendingBatchCount,
+    string Restore) : IMessageToHost;

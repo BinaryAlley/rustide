@@ -27,7 +27,8 @@ internal sealed class BuildProgram : IDisposable
     private readonly Process _process;
     private readonly StringBuilder _diagnostics = new();
 
-    public BuildProgram()
+    /// <param name="variables">More environment variables for the program, such as where the packages are.</param>
+    public BuildProgram(params (string Name, string Value)[] variables)
     {
         ProcessStartInfo start = new(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet", [Path.Combine(AppContext.BaseDirectory, "Rustide.Host.dll"), "build"])
         {
@@ -41,6 +42,10 @@ internal sealed class BuildProgram : IDisposable
         foreach (string variable in VariablesNotInherited)
         {
             start.Environment.Remove(variable);
+        }
+        foreach ((string name, string value) in variables)
+        {
+            start.Environment[name] = value;
         }
         _process = Process.Start(start)!;
         _process.ErrorDataReceived += (_, line) =>
@@ -65,9 +70,19 @@ internal sealed class BuildProgram : IDisposable
         }
     }
 
+    /// <summary>The priority the program runs at.</summary>
+    public ProcessPriorityClass Priority
+    {
+        get
+        {
+            _process.Refresh();
+            return _process.PriorityClass;
+        }
+    }
+
     /// <summary>Returns a request to build <paramref name="solution"/> in its default configuration and platform.</summary>
-    public static BuildSolutionRequest RequestFor(BuildSolution solution) => new(
-        RequestId, solution.SolutionPath, Configuration: null, Platform: null, MaximumParallelProjectCount: 4, MaximumPendingBatchCount: 16);
+    public static BuildSolutionRequest RequestFor(BuildSolution solution, string restore = RestoreChoice.Run) => new(
+        RequestId, solution.SolutionPath, Configuration: null, Platform: null, MaximumParallelProjectCount: 4, MaximumPendingBatchCount: 16, restore);
 
     /// <summary>Builds <paramref name="solution"/> with a new program, taking all output at once.</summary>
     public static async Task<BuildReport> BuildAsync(BuildSolution solution)

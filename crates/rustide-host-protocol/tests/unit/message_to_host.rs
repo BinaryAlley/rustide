@@ -6,7 +6,8 @@ use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
     CompletionRequest, CompletionTrigger, CountReferencesRequest, DescribeSymbolRequest, DocumentChange, DocumentChangedNotification,
     DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest, MessageToHost, OpenWorkspaceRequest, RequestId,
-    SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, SymbolRelation, Utf16Offset, WorkspaceClosedNotification,
+    RestoreChoice, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, SymbolRelation, Utf16Offset,
+    WorkspaceClosedNotification,
 };
 
 #[test]
@@ -345,6 +346,7 @@ fn serialize_when_message_is_about_a_build_should_name_its_type() {
                 platform: None,
                 maximum_parallel_project_count: NonZeroU32::MIN,
                 maximum_pending_batch_count: NonZeroU32::MIN,
+                restore: RestoreChoice::Run,
             }),
             "buildSolutionRequest",
         ),

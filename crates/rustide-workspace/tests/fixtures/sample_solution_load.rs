@@ -181,6 +181,7 @@ impl SampleSolutionLoad {
             framework_references: vec!["Microsoft.NETCore.App".to_owned()],
             analyzers: if is_app { vec!["/analyzers/Sample.Analyzer.dll".to_owned()] } else { Vec::new() },
             start_target: None,
+            restore: None,
             input_files: Some(Vec::new()),
             ..project_of(&path_references)
         }

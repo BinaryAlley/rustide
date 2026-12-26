@@ -1,6 +1,6 @@
 //! The [`EvaluatedProject`] type.
 
-use crate::{ItemPattern, PackageReference, ProjectItem, StartTarget};
+use crate::{ItemPattern, PackageReference, ProjectItem, RestoreFiles, StartTarget};
 
 /// What MSBuild evaluation found in one project: its kind, its files and folders, and what it depends on.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -35,6 +35,8 @@ pub struct EvaluatedProject {
     pub analyzers: Vec<String>,
     /// How the program that the project builds is started; `None` for a project that builds no program, such as a library.
     pub start_target: Option<StartTarget>,
+    /// What a restore of its packages reads and where it writes to; `None` when nothing is restored for the project.
+    pub restore: Option<RestoreFiles>,
     /// The absolute paths of the files outside the .NET SDK that the evaluation read, or would have read if they had been there: the project file, what it and
     /// its imports import, and what their conditions look for. `None`, which is not written, when they are not known (MCPOPTIONS-061).
     #[serde(default, skip_serializing_if = "Option::is_none")]

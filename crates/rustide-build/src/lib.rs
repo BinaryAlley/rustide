@@ -45,6 +45,7 @@ mod next_statement_service;
 mod other_calls;
 mod program_start;
 mod project_record;
+mod restore_need;
 mod session_arrangement;
 mod session_commands;
 mod shown_build;

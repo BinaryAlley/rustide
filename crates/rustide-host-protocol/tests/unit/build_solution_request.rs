@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use crate::{BuildSolutionRequest, RequestId};
+use crate::{BuildSolutionRequest, RequestId, RestoreChoice};
 
 /// Returns a request whose optional fields are `configuration` and `platform`.
 fn request(configuration: Option<&str>, platform: Option<&str>) -> BuildSolutionRequest {
@@ -13,6 +13,7 @@ fn request(configuration: Option<&str>, platform: Option<&str>) -> BuildSolution
         platform: platform.map(str::to_owned),
         maximum_parallel_project_count: NonZeroU32::MAX,
         maximum_pending_batch_count: NonZeroU32::MIN,
+        restore: RestoreChoice::Only,
     }
 }
 
@@ -23,12 +24,12 @@ fn serialize_when_called_should_produce_the_wire_format() {
         (
             "the solution's default",
             request(None, None),
-            r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1}"#,
+            r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1,"restore":"only"}"#,
         ),
         (
             "a chosen pair",
             request(Some("Release"), Some("Any CPU")),
-            r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":"Release","platform":"Any CPU","maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1}"#,
+            r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":"Release","platform":"Any CPU","maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1,"restore":"only"}"#,
         ),
     ];
 
@@ -49,6 +50,8 @@ fn deserialize_when_json_does_not_fit_should_name_the_problem() {
     let cases = [
         ("an unknown field", valid_json.replace("{\"requestId\"", "{\"extra\":1,\"requestId\""), "extra"),
         ("no project at a time", valid_json.replace("4294967295", "0"), "nonzero"),
+        ("another choice about the packages", valid_json.replace("\"only\"", "\"sometimes\""), "sometimes"),
+        ("no choice about the packages", valid_json.replace(",\"restore\":\"only\"", ""), "restore"),
         ("no pending batch", valid_json.replace("\"maximumPendingBatchCount\":1", "\"maximumPendingBatchCount\":0"), "nonzero"),
     ];
 

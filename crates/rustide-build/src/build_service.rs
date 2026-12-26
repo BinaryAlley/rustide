@@ -6,7 +6,7 @@ use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, BackgroundExecutor, Context, Entity, Subscription, Task};
 use parking_lot::Mutex;
 use rustide_commands::{Command, CommandError};
-use rustide_host_protocol::{BuildSolutionRequest, RequestId};
+use rustide_host_protocol::{BuildSolutionRequest, RequestId, RestoreChoice};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, ErrorListService, Evaluations, ExitWork, GroupPlace,
     OutputService, RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart,
@@ -347,6 +347,7 @@ impl BuildService {
             platform,
             maximum_parallel_project_count: SettingsRegistry::get(context, &MAXIMUM_PARALLEL_PROJECTS).get(),
             maximum_pending_batch_count: MAXIMUM_PENDING_BATCH_COUNT,
+            restore: RestoreChoice::Run,
         };
         let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()).waiting());
         self.retire_current(context);

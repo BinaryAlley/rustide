@@ -14,18 +14,19 @@ public sealed class BuildMessageCodecTests
     private static readonly BuildProject Web = new(2, "C:/Web.csproj", null, null);
 
     [Theory]
-    [InlineData("null", "null", null, null)]
-    [InlineData("\"Release\"", "\"Any CPU\"", "Release", "Any CPU")]
-    public void DecodeMessageToHost_WhenLineIsBuildSolutionRequest_ShouldReturnTheRequest(string configurationJson, string platformJson, string? configuration, string? platform)
+    [InlineData("null", "null", null, null, "run")]
+    [InlineData("\"Release\"", "\"Any CPU\"", "Release", "Any CPU", "leaveOut")]
+    [InlineData("null", "null", null, null, "only")]
+    public void DecodeMessageToHost_WhenLineIsBuildSolutionRequest_ShouldReturnTheRequest(string configurationJson, string platformJson, string? configuration, string? platform, string restore)
     {
         // Arrange
-        string line = $$$"""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":{{{configurationJson}}},"platform":{{{platformJson}}},"maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1}}""";
+        string line = $$$"""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":{{{configurationJson}}},"platform":{{{platformJson}}},"maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1,"restore":"{{{restore}}}"}}""";
 
         // Act
         IMessageToHost message = MessageCodec.DecodeMessageToHost(line);
 
         // Assert
-        Assert.Equal(new BuildSolutionRequest(3, "C:/Shop/Shop.slnx", configuration, platform, uint.MaxValue, 1), message);
+        Assert.Equal(new BuildSolutionRequest(3, "C:/Shop/Shop.slnx", configuration, platform, uint.MaxValue, 1, restore), message);
     }
 
     [Fact]
@@ -39,12 +40,16 @@ public sealed class BuildMessageCodecTests
     }
 
     [Theory]
-    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":null,"configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1}}""")]
-    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1}}""")]
-    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":0,"maximumPendingBatchCount":1}}""")]
-    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":0}}""")]
-    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":-1,"maximumPendingBatchCount":1}}""")]
-    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"extra":1}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":null,"configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"run"}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"run"}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":0,"maximumPendingBatchCount":1,"restore":"run"}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":0,"restore":"run"}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":-1,"maximumPendingBatchCount":1,"restore":"run"}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"run","extra":1}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":null}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"sometimes"}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"Run"}}""")]
     [InlineData("""{"type":"buildOutputTakenNotification","body":{"requestId":3,"batchCount":0}}""")]
     [InlineData("""{"type":"buildOutputTakenNotification","body":{"requestId":3,"batchCount":4294967296}}""")]
     public void DecodeMessageToHost_WhenABuildMessageDoesNotFit_ShouldThrowInvalidMessage(string line)

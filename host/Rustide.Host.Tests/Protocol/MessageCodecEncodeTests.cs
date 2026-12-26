@@ -25,13 +25,14 @@ public sealed class MessageCodecEncodeTests
         ProjectReferences: ["C:/Sample.Library/Sample.Library.csproj"],
         FrameworkReferences: ["Microsoft.AspNetCore.App"],
         Analyzers: ["C:/analyzers/Sample.Analyzer.dll"],
-        StartTarget: new StartTarget("C:/Sample/bin/Debug/net10.0/Sample.App.exe", ["--urls", "http://localhost:5000"], "C:/Sample", true));
+        StartTarget: new StartTarget("C:/Sample/bin/Debug/net10.0/Sample.App.exe", ["--urls", "http://localhost:5000"], "C:/Sample", true),
+        Restore: new RestoreFiles("C:/Sample/obj", ["C:/Sample/Sample.csproj"]));
 
     // The Rust test writes this on several lines with concat!; here it is one line.
-    private const string RustExampleProjectJson = """{"isWebProject":true,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":"Properties","targetFrameworks":["net10.0"],"rootNamespace":"Sample.App","languageVersion":"14.0","items":[{"itemType":"None","path":"C:/Sample/appsettings.json","link":null,"dependentUpon":null}],"itemPatterns":[{"itemType":"Compile","includes":["**/*.cs"],"excludes":["obj/**"]}],"packageReferences":[{"name":"Sample.Package","version":null}],"projectReferences":["C:/Sample.Library/Sample.Library.csproj"],"frameworkReferences":["Microsoft.AspNetCore.App"],"analyzers":["C:/analyzers/Sample.Analyzer.dll"],"startTarget":{"command":"C:/Sample/bin/Debug/net10.0/Sample.App.exe","arguments":["--urls","http://localhost:5000"],"workingDirectory":"C:/Sample","isConsoleProgram":true}}""";
+    private const string RustExampleProjectJson = """{"isWebProject":true,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":"Properties","targetFrameworks":["net10.0"],"rootNamespace":"Sample.App","languageVersion":"14.0","items":[{"itemType":"None","path":"C:/Sample/appsettings.json","link":null,"dependentUpon":null}],"itemPatterns":[{"itemType":"Compile","includes":["**/*.cs"],"excludes":["obj/**"]}],"packageReferences":[{"name":"Sample.Package","version":null}],"projectReferences":["C:/Sample.Library/Sample.Library.csproj"],"frameworkReferences":["Microsoft.AspNetCore.App"],"analyzers":["C:/analyzers/Sample.Analyzer.dll"],"startTarget":{"command":"C:/Sample/bin/Debug/net10.0/Sample.App.exe","arguments":["--urls","http://localhost:5000"],"workingDirectory":"C:/Sample","isConsoleProgram":true},"restore":{"folder":"C:/Sample/obj","inputs":["C:/Sample/Sample.csproj"]}}""";
 
     // The project of the Rust test for one that builds no program, on one line as well.
-    private const string RustExampleLibraryProjectJson = """{"isWebProject":false,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":null,"targetFrameworks":[],"rootNamespace":null,"languageVersion":null,"items":[],"itemPatterns":[],"packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"startTarget":null}""";
+    private const string RustExampleLibraryProjectJson = """{"isWebProject":false,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":null,"targetFrameworks":[],"rootNamespace":null,"languageVersion":null,"items":[],"itemPatterns":[],"packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"startTarget":null,"restore":null}""";
 
     [Fact]
     public void EncodeLine_WhenMessageIsHostReadyNotification_ShouldProduceTheWireFormat()

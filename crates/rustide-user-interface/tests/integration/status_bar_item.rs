@@ -332,6 +332,42 @@ fn from_progress_when_the_item_is_drawn_should_fill_the_bar_by_the_share_that_is
     }
 }
 
+/// Covers RESTORE-010 and AGENTS.md rule 61: an agent reads that something goes on whose end is not known, in the shape of a progress bar whose end is.
+#[test]
+fn from_endless_progress_when_the_state_is_read_should_have_a_progress_without_numbers() {
+    // Arrange
+    let left = |_: &App| vec![StatusBarItem::from_endless_progress().with_id("test.progress")];
+
+    // Act
+    let status_bar = StatusBarShell::new(left, |_| Vec::new()).expect("the shell can be set up");
+
+    // Assert
+    let item = json!({ "id": "test.progress", "side": "running", "progress": { "completed": null, "total": null } });
+    assert_eq!(status_bar.state(), json!({ "text": "Ready", "items": [item] }));
+}
+
+/// Covers RESTORE-010: the bar is as large as one whose end is known and stands in the same place. A part of it is filled, never all and never none. That this
+/// part moves is checked by looking at it, since a test must not depend on real time.
+#[test]
+fn from_endless_progress_when_the_item_is_drawn_should_fill_a_part_of_the_bar() {
+    // Arrange
+    let known = |_: &App| vec![StatusBarItem::from_progress(3, 12).with_id("test.progress")];
+    let endless = |_: &App| vec![StatusBarItem::from_endless_progress().with_id("test.progress")];
+    let mut with_known_end = StatusBarShell::new(known, |_| Vec::new()).expect("the shell can be set up");
+    let expected = with_known_end.window.debug_bounds("test.progress-status-bar-progress").expect("the progress bar is drawn");
+
+    // Act
+    let mut status_bar = StatusBarShell::new(endless, |_| Vec::new()).expect("the shell can be set up");
+
+    // Assert
+    let progress = status_bar.window.debug_bounds("test.progress-status-bar-progress").expect("the progress bar is drawn");
+    assert!(is_same_box(&progress, &expected), "{progress:?} instead of {expected:?}");
+    let filled = status_bar.boxes_painted(Theme::dark().colors.status_bar_progress_filled);
+    let filled_width: Pixels = filled.iter().map(|part| part.size.width).sum();
+    assert!(filled_width > px(0.0) && filled_width < progress.size.width, "{filled:?} of {progress:?}");
+    assert!(filled.iter().all(|part| part.left() >= progress.left() - px(1.0) && part.right() <= progress.right() + px(1.0)), "{filled:?} in {progress:?}");
+}
+
 /// Covers BUILD-054: the progress bar and the cross come after the message, and the cross runs its command.
 #[test]
 fn from_icon_when_a_cross_follows_a_progress_bar_should_stand_after_the_message_and_run_its_command_on_a_click() {
