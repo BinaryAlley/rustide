@@ -46,6 +46,7 @@ impl ProjectCreationRecord {
 
     /// Takes the next message of the host. This is not implemented yet: no message has a meaning.
     pub fn take(&mut self, message: MessageFromHost) -> ProjectCreationProgress {
+        tracing::warn!(request_id = %self.request.request_id, "ignored a message about creating a project, which is not implemented yet");
         drop(message);
         ProjectCreationProgress::Nothing
     }

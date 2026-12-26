@@ -1,5 +1,7 @@
 //! Unit tests for [`ProjectCreationRecord`].
 
+use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR};
+
 use rustide_host_protocol::{
     CreateProjectOutcome, CreateProjectRequest, CreateProjectResponse, CreationRefusal, MessageFromHost, NewSolution, ProjectCreationPlannedNotification,
     RequestId,
@@ -12,7 +14,7 @@ const ROOT: &str = if cfg!(windows) { r"C:\Water" } else { "/water" };
 
 /// Returns the absolute path of `relative_path`, which is written with `/`, below [`ROOT`].
 fn place(relative_path: &str) -> String {
-    format!("{ROOT}/{relative_path}").replace('/', std::path::MAIN_SEPARATOR_STR)
+    format!("{ROOT}/{relative_path}").replace('/', MAIN_SEPARATOR_STR)
 }
 
 /// Returns the paths of `relative_paths` below [`ROOT`].
@@ -97,7 +99,7 @@ fn take_when_a_plan_names_a_wrong_place_should_break_off_without_keeping_the_pla
     let files = [
         ("a file beside the project's folder", place("River/beside.cs")),
         ("a file in a folder whose name begins like the project's", place("River/Gate2/a.cs")),
-        ("a way up and out of the folder", format!("{}{separator}..{separator}a.cs", place("River/Gate"), separator = std::path::MAIN_SEPARATOR)),
+        ("a way up and out of the folder", format!("{}{separator}..{separator}a.cs", place("River/Gate"), separator = MAIN_SEPARATOR)),
         ("a way up that stays inside", place("River/Gate/Source/../a.cs")),
         ("a part that stays where it is", place("River/Gate/./a.cs")),
         ("a relative path", "a.cs".to_owned()),
