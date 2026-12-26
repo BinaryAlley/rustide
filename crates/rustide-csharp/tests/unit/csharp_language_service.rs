@@ -1197,6 +1197,7 @@ fn complete_when_called_should_send_one_request_for_the_path_version_utf16_caret
                 version: 7,
                 position: Utf16Offset::new(expected_position),
                 trigger: expected_trigger,
+                input: None,
             },
             "case: {case}"
         );

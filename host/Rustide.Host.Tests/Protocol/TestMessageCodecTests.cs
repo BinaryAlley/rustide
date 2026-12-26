@@ -19,7 +19,7 @@ public sealed class TestMessageCodecTests
         string line = Encode(new HostReadyNotification(ProtocolVersion.Current));
 
         // Assert
-        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":20}}""" + "\n", line);
+        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":23}}""" + "\n", line);
     }
 
     /// <summary>Covers TESTEXP-121.</summary>

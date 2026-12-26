@@ -54,6 +54,58 @@ fn complete_when_items_are_offered_should_answer_them_for_the_word_around_the_ca
 }
 
 #[test]
+fn complete_input_when_items_are_offered_should_answer_them_for_the_word_in_the_input_and_leave_the_latest_list() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut item_fixture = CompletionItemFixture::default();
+    let of_document = item_fixture.create();
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    service.offer_completions(vec![of_document.clone()]);
+    drop(document.complete(&snapshot, ByteOffset::new(48), CompletionTrigger::Invoked));
+    let of_input = item_fixture.create();
+    service.offer_completions(vec![of_input.clone()]);
+    let input = TextSnapshot::new("bed.Wa", TextVersion::new(9));
+
+    // Act
+    let mut pending = document.complete_input(&snapshot, ByteOffset::new(45), &input, ByteOffset::new(5), CompletionTrigger::Typed('W'));
+
+    // Assert
+    let span = ByteOffset::new(4)..ByteOffset::new(6);
+    let expected = CompletionList { version: TextVersion::new(9), span, items: vec![of_input.clone()], is_suggestion_mode_required: false };
+    assert_eq!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(Some(expected))));
+    let calls = service.input_completions();
+    let asked: Vec<(String, usize, usize)> = calls.iter().map(|call| (call.input.to_text(), call.place.get(), call.caret.get())).collect();
+    assert_eq!(asked, [("bed.Wa".to_owned(), 45, 5)]);
+    for item in [of_document, of_input] {
+        let answer = document.describe_completion(item.id).as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(matches!(answer, Poll::Ready(Ok(_))), "item: {item:?}, unexpected answer: {answer:?}");
+    }
+}
+
+#[test]
+fn answer_input_completion_when_input_completions_are_held_should_answer_only_a_call_that_is_kept() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.offer_completions(vec![CompletionItemFixture::default().create()]);
+    service.hold_input_completions();
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    let input = TextSnapshot::new("b", TextVersion::new(1));
+    drop(document.complete_input(&snapshot, ByteOffset::new(45), &input, ByteOffset::new(1), CompletionTrigger::Typed('b')));
+    let mut kept = document.complete_input(&snapshot, ByteOffset::new(45), &input, ByteOffset::new(1), CompletionTrigger::Typed('b'));
+    assert!(kept.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "a held call waits");
+
+    // Act
+    service.answer_input_completion(0);
+    service.answer_input_completion(1);
+
+    // Assert
+    assert!(matches!(kept.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(Some(_)))), "the kept call gives its answer");
+    assert_eq!([service.is_input_completion_cancelled(0), service.is_input_completion_cancelled(1)], [true, false]);
+}
+
+#[test]
 fn answer_completion_when_completions_are_held_should_wait_until_the_test_answers() {
     // Arrange
     let service = FakeLanguageService::default();

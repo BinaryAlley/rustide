@@ -19,7 +19,7 @@ use crate::{
         FakeReferenceSearch,
         fake_language_service::{
             FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeFormatRequest, FakeHighlightRequest,
-            FakeInformationRequest, FakeInheritanceRequest, FakeLanguageServiceShared, FakeSymbolLocationRequest,
+            FakeInformationRequest, FakeInheritanceRequest, FakeInputCompletion, FakeLanguageServiceShared, FakeSymbolLocationRequest,
         },
     },
 };
@@ -145,6 +145,25 @@ impl LanguageDocument for FakeLanguageDocument {
         let request = FakeCompleteRequest { snapshot: snapshot.clone(), caret, trigger };
         shared.completion_calls.push(FakeCall::new(self.document, request, answer.map(Ok)));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::completion_calls_mut, call })
+    }
+
+    fn complete_input(
+        &mut self,
+        snapshot: &TextSnapshot,
+        place: ByteOffset,
+        input: &TextSnapshot,
+        caret: ByteOffset,
+        trigger: CompletionTrigger,
+    ) -> PendingCompletion {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::CompleteInput)).then(|| shared.offered_list(input, caret));
+        if let Some(Some(list)) = &answer {
+            shared.remember_input_list(self.document, list);
+        }
+        let call = shared.input_completion_calls.len();
+        let request = FakeInputCompletion { snapshot: snapshot.clone(), place, input: input.clone(), caret, trigger };
+        shared.input_completion_calls.push(FakeCall::new(self.document, request, answer.map(Ok)));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::input_completion_calls_mut, call })
     }
 
     fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {

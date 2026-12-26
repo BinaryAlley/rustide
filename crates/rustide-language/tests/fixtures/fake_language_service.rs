@@ -39,6 +39,9 @@ use crate::{
 ///   host, it takes the list that was the latest when the call was made, and refuses another version than that of this list, or an item that this list does not
 ///   have, as outdated (COMPLETION-183). Only a document that never had a list gives the chosen edits for any version.
 ///
+/// A complete input call is answered like a complete call, for the word around the caret of the input. Its list is not the document's latest list, but a
+/// describe call finds the items of the latest one of both kinds.
+///
 /// After [`FakeLanguageService::hold_answers`], [`FakeLanguageService::hold_completions`],
 /// [`FakeLanguageService::hold_descriptions`] or [`FakeLanguageService::hold_commits`], a call of that kind waits
 /// until the test answers it, with the matching `answer_` method, or forever. The chosen words should not overlap one
@@ -470,6 +473,44 @@ impl FakeLanguageService {
         wake(waker);
     }
 
+    /// Makes every later complete input call wait until the test answers it.
+    pub fn hold_input_completions(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::CompleteInput);
+    }
+
+    /// Returns every complete input call, oldest first.
+    pub fn input_completions(&self) -> Vec<FakeInputCompletion> {
+        self.shared.lock().input_completion_calls.iter().map(|call| call.request.clone()).collect()
+    }
+
+    /// Returns whether the future of the complete input call numbered `call` was dropped before it gave its answer, which cancels the call.
+    pub fn is_input_completion_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().input_completion_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the complete input call numbered `call` with the items offered now, as an unheld call is answered.
+    pub fn answer_input_completion(&self, call: usize) {
+        let answer = {
+            let shared = self.shared.lock();
+            let Some(found) = shared.input_completion_calls.get(call) else { return };
+            shared.offered_list(&found.request.input, found.request.caret)
+        };
+        self.answer_input_completion_with(call, Ok(answer));
+    }
+
+    /// Answers the complete input call numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_input_completion_with(&self, call: usize, answer: Result<Option<CompletionList>, LanguageServiceError>) {
+        let waker = {
+            let mut shared = self.shared.lock();
+            let Some(document) = shared.input_completion_calls.get(call).filter(|found| found.is_pending()).map(|found| found.document) else { return };
+            if let Ok(Some(list)) = &answer {
+                shared.remember_input_list(document, list);
+            }
+            shared.input_completion_calls.get_mut(call).and_then(|answered| answered.give(answer))
+        };
+        wake(waker);
+    }
+
     /// Makes every later describe call for the item `item` answer `description`.
     pub fn describe_item(&self, item: CompletionItemId, description: CompletionDescription) {
         self.shared.lock().descriptions.push((item, description));
@@ -562,6 +603,7 @@ impl LanguageService for FakeLanguageService {
             opened: snapshot.clone(),
             updates: Vec::new(),
             latest_list: None,
+            latest_input_list: None,
             is_closed: false,
         });
         Box::new(FakeLanguageDocument::new(Arc::clone(&self.shared), document))
@@ -619,6 +661,8 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) offered_items: Option<Vec<CompletionItem>>,
     /// Every complete call, oldest first.
     pub(crate) completion_calls: Vec<FakeCall<FakeCompleteRequest, Option<CompletionList>>>,
+    /// Every complete input call, oldest first.
+    pub(crate) input_completion_calls: Vec<FakeCall<FakeInputCompletion, Option<CompletionList>>>,
     /// The descriptions chosen for items, oldest first; the last one chosen for an item wins.
     pub(crate) descriptions: Vec<(CompletionItemId, CompletionDescription)>,
     /// Every describe call, oldest first, with the item it asked about.
@@ -745,6 +789,11 @@ impl FakeLanguageServiceShared {
         &mut self.completion_calls
     }
 
+    /// Returns the complete input calls, for the future of one of them.
+    pub(crate) const fn input_completion_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeInputCompletion, Option<CompletionList>>> {
+        &mut self.input_completion_calls
+    }
+
     /// Returns the describe calls, for the future of one of them.
     pub(crate) const fn description_calls_mut(&mut self) -> &mut Vec<FakeCall<CompletionItemId, CompletionDescription>> {
         &mut self.description_calls
@@ -793,6 +842,13 @@ impl FakeLanguageServiceShared {
         }
     }
 
+    /// Makes `list` the latest list for an input of the document numbered `document`.
+    pub(crate) fn remember_input_list(&mut self, document: usize, list: &CompletionList) {
+        if let Some(found) = self.documents.get_mut(document) {
+            found.latest_input_list = Some(list.clone());
+        }
+    }
+
     /// Returns the description of the item `item` for the document numbered `document`: the one chosen for it, or its
     /// display text in the document's latest list, or a failure when that list has no such item.
     pub(crate) fn description_of(&self, document: usize, item: CompletionItemId) -> Result<CompletionDescription, LanguageServiceError> {
@@ -837,9 +893,10 @@ impl FakeLanguageServiceShared {
         Ok(CompletionCommit { version: snapshot.version(), edits: vec![edit], caret: None })
     }
 
-    /// Returns the item `item` of the latest list of the document numbered `document`, if it has one.
+    /// Returns the item `item` of the latest list of the document numbered `document` or of its latest one for an input, if one of them has it.
     fn latest_item(&self, document: usize, item: CompletionItemId) -> Option<&CompletionItem> {
-        self.documents.get(document)?.latest_list.as_ref()?.items.iter().find(|found| found.id == item)
+        let found = self.documents.get(document)?;
+        found.latest_list.iter().chain(&found.latest_input_list).flat_map(|list| &list.items).find(|offered| offered.id == item)
     }
 }
 
@@ -854,6 +911,8 @@ pub(crate) struct FakeOpenedDocument {
     pub(crate) updates: Vec<(TextSnapshot, Option<TextChange>)>,
     /// The list answered last for the document, which describe and commit calls refer to.
     pub(crate) latest_list: Option<CompletionList>,
+    /// The list answered last for an input at a place of the document, which describe calls refer to as well.
+    pub(crate) latest_input_list: Option<CompletionList>,
     /// Whether the document was dropped.
     pub(crate) is_closed: bool,
 }
@@ -877,6 +936,8 @@ pub(crate) enum FakeCallKind {
     SymbolLocations,
     /// [`LanguageDocument::complete`].
     Complete,
+    /// [`LanguageDocument::complete_input`].
+    CompleteInput,
     /// [`LanguageDocument::describe_completion`].
     Describe,
     /// [`LanguageDocument::commit_completion`].
@@ -1008,6 +1069,21 @@ pub(crate) struct FakeCompleteRequest {
     pub(crate) caret: ByteOffset,
     /// What made the editor ask.
     pub(crate) trigger: CompletionTrigger,
+}
+
+/// What a complete input call asked.
+#[derive(Debug, Clone)]
+pub struct FakeInputCompletion {
+    /// The text of the document that the call was made for.
+    pub snapshot: TextSnapshot,
+    /// The place in the document where the input is completed.
+    pub place: ByteOffset,
+    /// The input.
+    pub input: TextSnapshot,
+    /// The caret in the input.
+    pub caret: ByteOffset,
+    /// What made the caller ask.
+    pub trigger: CompletionTrigger,
 }
 
 /// What a commit call asked.

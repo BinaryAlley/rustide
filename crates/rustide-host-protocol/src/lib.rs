@@ -88,7 +88,7 @@ pub use completion_commit_request::CompletionCommitRequest;
 pub use completion_commit_response::{CompletionCommitOutcome, CompletionCommitResponse};
 pub use completion_description_request::CompletionDescriptionRequest;
 pub use completion_description_response::{CompletionDescriptionOutcome, CompletionDescriptionResponse, DescriptionPart};
-pub use completion_request::{CompletionRequest, CompletionTrigger};
+pub use completion_request::{CompletionInput, CompletionRequest, CompletionTrigger};
 pub use completion_response::{CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionResponse, EntryAccessibility};
 pub use count_references_request::CountReferencesRequest;
 pub use count_references_response::{CountReferencesOutcome, CountReferencesResponse};

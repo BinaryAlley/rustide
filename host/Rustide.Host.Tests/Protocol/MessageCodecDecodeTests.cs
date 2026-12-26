@@ -324,6 +324,28 @@ public sealed class MessageCodecDecodeTests
         Assert.True(new CountReferencesRequest(requestId, path, version, position, limit).Equals(message), $"REFHINT-030 {values}: got {message}");
     }
 
+    /// <summary>Covers IMMEDIATE-030: without the field, or with null in it, the request is that of the editor.</summary>
+    [Theory]
+    [InlineData("one line", ""","input":{"text":"dep","caret":3}""", "dep", 3)]
+    [InlineData("the caret first", ""","input":{"caret":2,"text":"a."}""", "a.", 2)]
+    [InlineData("several lines", ""","input":{"text":"var a = 1;\r\na.","caret":14}""", "var a = 1;\r\na.", 14)]
+    [InlineData("outside the basic multilingual plane", ""","input":{"text":"\"𝄞\".","caret":5}""", "\"𝄞\".", 5)]
+    [InlineData("an empty text", ""","input":{"text":"","caret":0}""", "", 0)]
+    [InlineData("null", ""","input":null""", null, 0)]
+    [InlineData("left out", "", null, 0)]
+    public void DecodeMessageToHost_WhenACompletionRequestHasAnInput_ShouldReturnItsTextAndCaret(string kind, string input, string? expectedText, int expectedCaret)
+    {
+        // Arrange
+        string line = """{"type":"completionRequest","body":{"requestId":9,"path":"C:/a.cs","version":4,"position":13,"trigger":{"kind":"invoked"}""" + input + "}}";
+
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(line);
+
+        // Assert
+        CompletionInput? expected = expectedText is null ? null : new CompletionInput(expectedText, (uint)expectedCaret);
+        Assert.True(message is CompletionRequest { Position: 13 } request && request.Input == expected, $"{kind}: {message}");
+    }
+
     [Theory]
     [InlineData("invoked", """{"type":"completionRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"position":13,"trigger":{"kind":"invoked"}}}""", null)]
     [InlineData("typed", """{"type":"completionRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"position":13,"trigger":{"kind":"typed","character":"."}}}""", ".")]
@@ -394,6 +416,7 @@ public sealed class MessageCodecDecodeTests
     [InlineData("on a describe symbol request", """{"type":"describeSymbolRequest","body":{"requestId":1,"path":"p","version":1,"position":0,"extra":1}}""")]
     [InlineData("on a count references request", """{"type":"countReferencesRequest","body":{"requestId":1,"path":"p","version":1,"position":0,"limit":0,"extra":1}}""")]
     [InlineData("on a completion request", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"extra":1}}""")]
+    [InlineData("on the input of a completion request", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"input":{"text":"a","caret":0,"extra":1}}}""")]
     [InlineData("on an invoked trigger", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked","extra":1}}}""")]
     [InlineData("on a typed trigger", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed","character":".","extra":1}}}""")]
     [InlineData("on a completion description request", """{"type":"completionDescriptionRequest","body":{"requestId":10,"path":"p","entryId":1,"extra":1}}""")]
@@ -494,6 +517,15 @@ public sealed class MessageCodecDecodeTests
     [InlineData("typed trigger with a null character", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed","character":null}}}""")]
     [InlineData("completion with a position too large", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":4294967296,"trigger":{"kind":"invoked"}}}""")]
     [InlineData("completion with a negative position", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":-1,"trigger":{"kind":"invoked"}}}""")]
+    [InlineData("completion of an input without its text", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"input":{"caret":0}}}""")]
+    [InlineData("completion of an input without its caret", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"input":{"text":"a"}}}""")]
+    [InlineData("completion of an input with a null text", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"input":{"text":null,"caret":0}}}""")]
+    [InlineData("completion of an input with a null caret", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"input":{"text":"a","caret":null}}}""")]
+    [InlineData("completion of an input with a negative caret", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"input":{"text":"a","caret":-1}}}""")]
+    [InlineData("completion of an input with a caret too large", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"input":{"text":"a","caret":4294967296}}}""")]
+    [InlineData("completion of an input with a number as its text", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"input":{"text":7,"caret":0}}}""")]
+    [InlineData("completion of an input with half a character", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"input":{"text":"\ud834","caret":0}}}""")]
+    [InlineData("completion of an input that is not an object", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"input":"a"}}""")]
     [InlineData("completion response, a message from the host", """{"type":"completionResponse","body":{"requestId":9,"outcome":{"kind":"cancelled"}}}""")]
     [InlineData("description without its entry", """{"type":"completionDescriptionRequest","body":{"requestId":10,"path":"p"}}""")]
     [InlineData("description with a null path", """{"type":"completionDescriptionRequest","body":{"requestId":10,"path":null,"entryId":1}}""")]

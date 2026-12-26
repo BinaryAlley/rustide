@@ -864,6 +864,7 @@ fn request_when_completion_answers_arrive_interleaved_with_others_should_match_e
             version: 1,
             position: Utf16Offset::new(2),
             trigger: CompletionTrigger::Typed { character: '.' },
+            input: None,
         })
     });
     let classification = client.request(|request_id| {
@@ -933,6 +934,7 @@ fn request_when_pending_completion_requests_are_dropped_should_cancel_each_at_th
             version: 1,
             position: Utf16Offset::new(0),
             trigger: CompletionTrigger::Invoked,
+            input: None,
         })
     });
     let description = client.request(|request_id| {
@@ -974,6 +976,7 @@ fn request_when_host_stops_before_answering_completion_requests_should_fail_each
             version: 1,
             position: Utf16Offset::new(0),
             trigger: CompletionTrigger::Invoked,
+            input: None,
         })
     });
     let description = client.request(|request_id| {
@@ -1015,6 +1018,7 @@ fn request_when_completion_answer_arrives_after_its_request_was_dropped_should_g
             version: 1,
             position: Utf16Offset::new(0),
             trigger: CompletionTrigger::Invoked,
+            input: None,
         })
     });
     let dropped_id = dropped.request_id();
@@ -1030,6 +1034,7 @@ fn request_when_completion_answer_arrives_after_its_request_was_dropped_should_g
             version: 2,
             position: Utf16Offset::new(1),
             trigger: CompletionTrigger::Typed { character: 'a' },
+            input: None,
         })
     });
     host.receive().expect("the client sends the next request");
@@ -1059,6 +1064,7 @@ fn request_when_host_fails_to_start_should_fail_each_completion_request() {
                 version: 1,
                 position: Utf16Offset::new(0),
                 trigger: CompletionTrigger::Invoked,
+                input: None,
             })
         },
         |request_id| MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest { request_id, path: "C:/a.cs".to_owned(), entry_id: 1 }),

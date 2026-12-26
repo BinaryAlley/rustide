@@ -262,6 +262,7 @@ fn serialize_when_message_is_a_completion_request_should_name_its_type_and_carry
                 version: 2,
                 position: Utf16Offset::new(7),
                 trigger: CompletionTrigger::Typed { character: '.' },
+                input: None,
             }),
             r#"{"type":"completionRequest","body":{"requestId":4,"path":"C:/a.cs","version":2,"position":7,"trigger":{"kind":"typed","character":"."}}}"#,
         ),
@@ -304,6 +305,7 @@ fn deserialize_when_given_each_serialized_completion_request_should_return_the_s
             version: 2,
             position: Utf16Offset::new(7),
             trigger: CompletionTrigger::Invoked,
+            input: None,
         }),
         MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest {
             request_id: RequestId::new(5),

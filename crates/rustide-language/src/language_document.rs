@@ -89,6 +89,26 @@ pub trait LanguageDocument: Send {
         Box::pin(ready(Ok(None)))
     }
 
+    /// Asks for the completion list at `caret` in `input`, a text that is in no document, as if it stood at `place` in `snapshot`, the version last given: a
+    /// line of the Immediate window at the place where the program is paused (specs/debugger/immediate.md, IMMEDIATE-030 to IMMEDIATE-033). `trigger` tells
+    /// what happened in `input`.
+    ///
+    /// The list has the version of `input`, its span is in that text, and each of its items is inserted as [`crate::CompletionInsertion::Text`]. It does not
+    /// replace the document's previous list; [`Self::describe_completion`] describes the items of the latest list of either kind.
+    ///
+    /// A language that cannot do this leaves the default, which answers `None`.
+    fn complete_input(
+        &mut self,
+        snapshot: &TextSnapshot,
+        place: ByteOffset,
+        input: &TextSnapshot,
+        caret: ByteOffset,
+        trigger: CompletionTrigger,
+    ) -> PendingCompletion {
+        _ = (snapshot, place, input, caret, trigger);
+        Box::pin(ready(Ok(None)))
+    }
+
     /// Counts the places where what is declared with the name at `name` in `snapshot`, the version last given, is used (specs/editor/reference-hints.md). It
     /// stops once there are more than `limit`. Counting can take long, so it must not hold up the other requests.
     ///

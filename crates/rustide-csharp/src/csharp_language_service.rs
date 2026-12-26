@@ -147,7 +147,8 @@ impl LanguageDocument for CSharpLanguageDocument {
             CompletionTrigger::Invoked => rustide_host_protocol::CompletionTrigger::Invoked,
             CompletionTrigger::Typed(character) => rustide_host_protocol::CompletionTrigger::Typed { character },
         };
-        let pending = self.host.request(|request_id| MessageToHost::CompletionRequest(CompletionRequest { request_id, path, version, position, trigger }));
+        let pending =
+            self.host.request(|request_id| MessageToHost::CompletionRequest(CompletionRequest { request_id, path, version, position, trigger, input: None }));
         let snapshot = snapshot.clone();
         answer(pending, move |answered| {
             let MessageFromHost::CompletionResponse(response) = answered else { return None };

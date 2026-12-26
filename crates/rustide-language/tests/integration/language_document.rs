@@ -29,6 +29,21 @@ fn complete_when_the_language_offers_no_completion_should_answer_at_once_that_no
     }
 }
 
+/// Covers IMMEDIATE-030: a language that completes no inputs says at once that no list opens.
+#[test]
+fn complete_input_when_the_language_offers_no_completion_should_answer_at_once_that_no_list_opens() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n{\n    p\n}\n", TextVersion::new(3));
+    let input = TextSnapshot::new("bed.", TextVersion::new(1));
+
+    // Act
+    let mut pending = document.complete_input(&snapshot, ByteOffset::new(19), &input, input.length(), CompletionTrigger::Typed('.'));
+
+    // Assert
+    assert_eq!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(None)));
+}
+
 #[test]
 fn describe_completion_when_the_language_offers_no_completion_should_fail_at_once_as_unavailable() {
     // Arrange
