@@ -3,7 +3,10 @@
 //! afterwards.
 
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{AgentConnections, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, RUN_PROGRAMS};
+use rustide_user_interface::{
+    AgentConnections, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, RUN_PROGRAMS,
+    fixtures::{switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
+};
 use serde_json::json;
 
 use crate::{
@@ -216,6 +219,41 @@ fn build_when_an_agent_meets_a_changed_file_should_wait_for_an_answer_with_its_p
     shell.answer_for(AGENT, &[RUN_PROGRAMS.name, DELETE_FILES.name], "save-mine");
     assert!(shell.goes_on(Way::Build), "the build does not start after the answer");
     assert_eq!(shell.seen(FIRST), Seen::saved(&mine()), "after the answer");
+}
+
+/// Covers BUILD-074 and MCPOPTIONS-066 with OUTSIDE-041: an agent's build that has waited for the answer goes by what the user has switched on when the files
+/// are saved. It starts while Run Programs is on, and when the user has switched it off meanwhile, the file is saved and no build starts.
+#[test]
+fn answer_question_when_the_build_of_an_agent_waits_should_go_by_what_is_switched_on_then() {
+    for is_switched_off in [false, true] {
+        // Arrange
+        let both = [RUN_PROGRAMS.name, DELETE_FILES.name];
+        let shell = SavingShell::new(Way::Build).expect("the workbench opens");
+        shell.context.update(|app| {
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &both);
+        });
+        shell.open_and_type(FIRST);
+        shell.write(FIRST, THEIRS);
+        let asked = shell.save_by_for(AGENT, &both, Way::Build);
+        if is_switched_off {
+            shell.context.update(|app| switch_agent_permissions_off(app, &[RUN_PROGRAMS.name]));
+        }
+
+        // Act
+        // The answer still has both permissions, so only what is asked when the file is saved can stop the build.
+        shell.answer_for(AGENT, &both, "save-mine");
+
+        // Assert
+        assert!(asked.is_some(), "switched off: {is_switched_off}");
+        assert_eq!(shell.seen(FIRST), Seen::saved(&mine()), "switched off: {is_switched_off}");
+        if is_switched_off {
+            let status = shell.state("build.status");
+            assert_eq!(status.pointer("/current/state"), Some(&json!("notStarted")), "{status}");
+        } else {
+            assert!(shell.goes_on(Way::Build), "the build does not start: {}", shell.state("build.status"));
+        }
+    }
 }
 
 /// Covers QUESTION-065 with OUTSIDE-040: when the connection of the agent that saves ends before the answer, the question gets Cancel, and nothing is written.
