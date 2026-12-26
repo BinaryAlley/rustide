@@ -15,7 +15,9 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 
-use crate::{CLOSE_DOCUMENT, CommandDispatcher, PIN_TAB, TooltipMemory, icon, pin::Pin, tab_color::TabColor, tab_measurer::TabMeasure, to_color};
+use crate::{
+    CLOSE_DOCUMENT, CommandDispatcher, KEEP_TAB_OPEN, PIN_TAB, TooltipMemory, icon, pin::Pin, tab_color::TabColor, tab_measurer::TabMeasure, to_color,
+};
 
 /// How a tab is placed in its row, and what follows it there.
 pub(crate) struct TabPlace<'a> {
@@ -42,6 +44,8 @@ pub(crate) struct TabState {
     pub is_active: bool,
     /// The tab is pinned.
     pub is_pinned: bool,
+    /// The document is the preview (DOCWELL-023).
+    pub is_preview: bool,
     /// The tab's color, if it has one.
     pub color: Option<TabColor>,
 }
@@ -92,6 +96,7 @@ impl DocumentTab {
         let tab_selector = format!("document-tab-{}", self.title);
         let press_path = self.path.clone();
         let press = Rc::clone(place.on_press);
+        let is_preview = self.state.is_preview;
         let middle_path = path_text.clone();
         let recorded_path = self.path.clone();
         let bounds_by_path = Rc::clone(place.drawn);
@@ -110,6 +115,9 @@ impl DocumentTab {
             .child(recorder)
             .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, pressed_window, press_app| {
                 press(&press_path, event.position, pressed_window, press_app);
+                if is_preview && event.click_count == 2 {
+                    run_with_path(KEEP_TAB_OPEN, &press_path.to_string_lossy(), press_app);
+                }
             })
             .on_mouse_up(MouseButton::Middle, move |_, _, release_app| run_with_path(CLOSE_DOCUMENT, &middle_path, release_app));
         let content = self.render_content(&path_text, place, theme, window, app);
@@ -160,11 +168,11 @@ impl DocumentTab {
 
     /// Returns the tab's label followed by the room for its pin and close buttons (DOCWELL-005, DOCWELL-006). The active tab shows them while the user works in
     /// the document, any tab while the pointer is over it, and a pinned tab always shows its pin (DOCWELL-010, DOCWELL-011). A tab too narrow for both has no
-    /// pin button (DOCWELL-008).
+    /// pin button (DOCWELL-008). The preview has the button that keeps it in the place of the pin, and always shows both (DOCWELL-023).
     fn render_content(&self, path_text: &str, place: &TabPlace<'_>, theme: &Theme, window: &mut Window, app: &mut App) -> Div {
         let metrics = &theme.metrics;
         let is_active = self.state.is_active;
-        let are_buttons_shown = is_active && !place.is_tool_window_in_use;
+        let are_buttons_shown = self.state.is_preview || (is_active && !place.is_tool_window_in_use);
         let is_pin_shown = are_buttons_shown || self.state.is_pinned;
         let pin_path = path_text.to_owned();
         let close_path = path_text.to_owned();
@@ -185,10 +193,15 @@ impl DocumentTab {
                 .on_mouse_down(MouseButton::Left, |_, _, press_app| press_app.stop_propagation());
             TooltipMemory::attach(element, &format!("{id}-{path_text}"), move |_| tooltip.into(), false, window, app)
         };
-        let pin_icon = Pin::of(self.state.is_pinned).icon_name();
-        let pin_tooltip = if self.state.is_pinned { "Unpin Tab" } else { "Pin Tab" };
-        let pin = button("document-tab-pin", pin_selector, is_pin_shown, pin_icon, pin_tooltip)
-            .on_click(move |_, _, click_app| run_with_path(PIN_TAB, &pin_path, click_app));
+        let first = if self.state.is_preview {
+            button("document-tab-keep", format!("document-tab-keep-{}", self.title), true, "keep-tab-open", "Keep Tab Open (Ctrl+Alt+Home)")
+                .on_click(move |_, _, click_app| run_with_path(KEEP_TAB_OPEN, &pin_path, click_app))
+        } else {
+            let pin_icon = Pin::of(self.state.is_pinned).icon_name();
+            let pin_tooltip = if self.state.is_pinned { "Unpin Tab" } else { "Pin Tab" };
+            button("document-tab-pin", pin_selector, is_pin_shown, pin_icon, pin_tooltip)
+                .on_click(move |_, _, click_app| run_with_path(PIN_TAB, &pin_path, click_app))
+        };
         let close = button("document-tab-close", close_selector, are_buttons_shown, "close", "Close")
             .on_click(move |_, _, click_app| run_with_path(CLOSE_DOCUMENT, &close_path, click_app));
         div()
@@ -210,7 +223,7 @@ impl DocumentTab {
                     .when(is_active, |active| active.font_weight(FontWeight(theme.fonts.active_document_tab_weight)))
                     .child(self.measure.label.clone()),
             )
-            .children(self.measure.has_pin_button.then_some(pin))
+            .children(self.measure.has_pin_button.then_some(first))
             .child(close)
     }
 }

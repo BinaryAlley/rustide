@@ -14,7 +14,7 @@ use gpui::{App, AppContext as _, AsyncApp, Entity, Task};
 use rustide_workspace::{CopiedDocument, CopyDiskState, FileComparison, FileFingerprint, LeftCopyId, RecoveryError};
 
 use crate::{
-    DocumentEntry, DocumentFocus, DocumentWell, RecoveredText, UnsavedWork,
+    DocumentEntry, DocumentFocus, DocumentWell, OpenedAs, RecoveredText, UnsavedWork,
     copies_on_disk::{FileOfCopy, FileOnDisk, look_at_files},
     disk_state::DiskState,
     document_commands::{activating, open_or_activate},
@@ -197,7 +197,7 @@ fn set_base(entry: &DocumentEntry, base: FileFingerprint, compared: &CopyDiskSta
 /// Returns why it cannot be opened.
 fn open(document: &CopiedDocument, documents: &Entity<DocumentWell>, app: &mut App) -> Result<DocumentEntry, String> {
     let Some(path) = document.path.clone() else { return open_new(&document.name, documents, app) };
-    activating(app, |open_app| open_or_activate(documents, path.clone(), DocumentFocus::Moves, open_app))?;
+    activating(app, |open_app| open_or_activate(documents, path.clone(), OpenedAs::Ordinary, DocumentFocus::Moves, open_app))?;
     documents.read(app).find(&path).cloned().ok_or_else(|| CLOSED.to_owned())
 }
 

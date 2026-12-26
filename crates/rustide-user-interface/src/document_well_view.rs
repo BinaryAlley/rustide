@@ -142,7 +142,12 @@ impl DocumentWellView {
         let well = self.documents.read(context);
         let Some((original_index, pressed)) = well.tabs().enumerate().find(|(_, tab)| tab.entry.path() == path) else { return };
         let pinned_others = well.tabs().filter(|tab| tab.is_pinned && tab.entry.path() != path).count();
-        let allowed = if pressed.is_pinned { 0..=pinned_others } else { pinned_others..=well.tabs().count() - 1 };
+        if pressed.is_preview {
+            // The preview stands apart from the row that a tab is dragged along (DOCWELL-051).
+            return;
+        }
+        let last = well.tabs().filter(|tab| !tab.is_preview).count().saturating_sub(1);
+        let allowed = if pressed.is_pinned { 0..=pinned_others } else { pinned_others..=last };
         self.drag = Some(TabDrag::new(path.to_path_buf(), position, original_index, allowed));
         context.notify();
     }
@@ -150,7 +155,7 @@ impl DocumentWellView {
     /// Returns where the last frame drew the tab of `dragged` and the others.
     fn shown_tabs(&self, dragged: &Path, context: &Context<'_, Self>) -> ShownTabs {
         let drawn = self.tab_bounds.borrow();
-        let others = self.documents.read(context).tabs().filter(|tab| tab.entry.path() != dragged).enumerate();
+        let others = self.documents.read(context).tabs().filter(|tab| !tab.is_preview && tab.entry.path() != dragged).enumerate();
         ShownTabs {
             dragged: drawn.get(dragged).copied(),
             others: others.filter_map(|(index, tab)| Some(OtherTab { index, bounds: *drawn.get(tab.entry.path())? })).collect(),
@@ -199,9 +204,9 @@ impl DocumentWellView {
         self.measurer.begin_frame(theme, context);
         let mut tabs: Vec<DocumentTab> = well
             .tabs()
-            .map(|OpenTab { entry, is_pinned, color, .. }| {
+            .map(|OpenTab { entry, is_pinned, is_preview, color, .. }| {
                 let path = entry.path();
-                let state = TabState { is_active: active_path == Some(path), is_pinned, color };
+                let state = TabState { is_active: active_path == Some(path), is_pinned, is_preview, color };
                 let measure = self.measurer.measure(path, entry.drawn_label(context), state.is_active, theme, window);
                 DocumentTab::new(path.to_path_buf(), entry.drawn_title(context), entry.tooltip(context), measure, state)
             })
@@ -257,7 +262,7 @@ impl DocumentWellView {
         })
     }
 
-    /// Returns the rows of tabs as `layout` places them, the buttons at the right end of the last row (DOCWELL-015,
+    /// Returns the rows of tabs as `layout` places them, the preview and the buttons at the right end of the last row (DOCWELL-015, DOCWELL-023,
     /// DOCWELL-035).
     fn render_rows(
         &self,
@@ -279,16 +284,12 @@ impl DocumentWellView {
                 let is_last = row_index + 1 == row_count;
                 let height = if is_last { strip_height } else { strip_height - metrics.document_tab_row_gap.get() };
                 let place = TabPlace { height, on_press: &on_press, drawn: &self.tab_bounds, is_tool_window_in_use };
-                let row_tabs: Vec<AnyElement> = layout
-                    .rows
-                    .get(row_index)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|index| tabs.get(*index))
-                    .map(|tab| tab.render(&place, &theme, window, context))
-                    .collect();
+                let placed = layout.rows.get(row_index).into_iter().flatten().filter_map(|index| tabs.get(*index));
+                let (previews, others): (Vec<&DocumentTab>, Vec<&DocumentTab>) = placed.partition(|tab| tab.state().is_preview);
+                let mut render_all = |drawn: Vec<&DocumentTab>| drawn.into_iter().map(|tab| tab.render(&place, &theme, window, context)).collect::<Vec<_>>();
+                let (row_tabs, preview) = (render_all(others), render_all(previews));
                 let row = div().flex().flex_row().flex_none().h(px(strip_height)).pl(px(1.0)).gap(px(metrics.document_tab_gap.get())).children(row_tabs);
-                if is_last { row.child(div().flex_1()).children(end_buttons.take()).into_any_element() } else { row.into_any_element() }
+                if is_last { row.child(div().flex_1()).children(preview).children(end_buttons.take()).into_any_element() } else { row.into_any_element() }
             })
             .collect()
     }
@@ -467,12 +468,20 @@ impl Render for DocumentWellView {
         let well = self.documents.read(context);
         let (layout_mode, is_tab_list_open) = (well.tab_layout(), well.is_tab_list_open());
         let active_view = well.active().map(|entry| entry.view().clone());
-        let slots: Vec<TabSlot> = tabs.iter().map(|tab| TabSlot { width: tab.width(), is_pinned: tab.state().is_pinned }).collect();
+        // The preview is the last tab. It takes its room from the others, as the buttons beside it do (DOCWELL-023).
+        let preview = tabs.iter().position(|tab| tab.state().is_preview);
+        let slots: Vec<TabSlot> =
+            tabs.iter().filter(|tab| !tab.state().is_preview).map(|tab| TabSlot { width: tab.width(), is_pinned: tab.state().is_pinned }).collect();
         let gap = metrics.document_tab_gap.get();
         let end_buttons_width = gap + metrics.tab_strip_pressed_button.get() + metrics.document_tab_button_gap.get() + metrics.icon_size.get() + 1.0;
-        let room = StripRoom { row_width: self.row_width.get().unwrap_or(f32::MAX), end_buttons: end_buttons_width, gap };
+        let preview_width = preview.and_then(|index| tabs.get(index)).map_or(0.0, |tab| gap + tab.width());
+        let room = StripRoom { row_width: self.row_width.get().unwrap_or(f32::MAX), end_buttons: end_buttons_width + preview_width, gap };
         let has_pinned_row = SettingsRegistry::get(context, &PINNED_TABS_HAVE_THEIR_OWN_ROW);
         let layout = if has_pinned_row { TabStripLayout::with_pinned_row(&slots, room, layout_mode) } else { TabStripLayout::new(&slots, room, layout_mode) };
+        let layout = match preview {
+            Some(index) => layout.with_last_tab(index),
+            None => layout,
+        };
         self.report_layout(&tabs, &layout, window, context);
         self.tab_bounds.borrow_mut().clear();
         let line_color =

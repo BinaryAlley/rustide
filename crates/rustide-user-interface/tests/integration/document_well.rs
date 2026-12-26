@@ -17,8 +17,8 @@ use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOrigin,
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ACTIVATE_DOCUMENT, ANSWER_QUESTION, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT,
-    DocumentEditorFactory, DocumentEntry, DocumentWell, DocumentWellView, MOVE_TAB, NEXT_DOCUMENT, OPEN_FILE, PIN_TAB, PREVIOUS_DOCUMENT, SAVE, SAVE_ALL,
-    SET_TAB_LAYOUT, SolutionService, StateRegistry, StatusMessage, TAB_LIST, TabLayout, register_document_editor, register_shell_commands, to_color,
+    DocumentEditorFactory, DocumentEntry, DocumentWell, DocumentWellView, KEEP_TAB_OPEN, MOVE_TAB, NEXT_DOCUMENT, OPEN_FILE, PIN_TAB, PREVIOUS_DOCUMENT, SAVE,
+    SAVE_ALL, SET_TAB_LAYOUT, SolutionService, StateRegistry, StatusMessage, TAB_LIST, TabLayout, register_document_editor, register_shell_commands, to_color,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
@@ -1897,4 +1897,296 @@ fn render_when_an_inactive_tab_is_clicked_with_the_middle_button_should_close_on
 
     // Assert
     assert_eq!(tabs(&context, &documents), (vec![file("b.txt"), file("c.txt")], Some(file("c.txt"))));
+}
+
+/// The setting that lets documents open as a preview (DOCWELL-053).
+const PREVIEWS: &str = "document-well.open-new-files-as-preview";
+
+/// Opens the document called `name` as a preview, as an agent can (DOCWELL-055).
+fn preview(context: &TestAppContext, name: &str) -> CommandOutcome {
+    run_with(context, OPEN_FILE, &[("path", &file(name).to_string_lossy()), ("preview", "true")])
+}
+
+/// Returns the names of the open documents in tab order, each with whether it is the preview.
+fn previews(context: &TestAppContext) -> Vec<(String, bool)> {
+    let state = state(context);
+    let documents = state["documents"].as_array().cloned().unwrap_or_default();
+    documents.iter().map(|document| (document["title"].as_str().unwrap_or_default().to_owned(), document["isPreview"] == json!(true))).collect()
+}
+
+/// Returns `expected` as [`previews`] returns it.
+fn named(expected: &[(&str, bool)]) -> Vec<(String, bool)> {
+    expected.iter().map(|(name, is_preview)| ((*name).to_owned(), *is_preview)).collect()
+}
+
+/// Covers DOCWELL-023, DOCWELL-050 and DOCWELL-055: the preview is the last tab, active, and the next preview takes its place.
+#[test]
+fn open_file_when_opened_as_a_preview_should_take_the_place_of_the_preview_before() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+
+    // Act
+    let first = preview(&context, "c.txt");
+    let after_first = previews(&context);
+    let second = preview(&context, "d.txt");
+    run(&context, OPEN_FILE, Some(&file("e.txt")));
+
+    // Assert
+    assert_eq!((first, second), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(after_first, named(&[("b.txt", false), ("a.txt", false), ("c.txt", true)]));
+    assert_eq!(previews(&context), named(&[("e.txt", false), ("b.txt", false), ("a.txt", false), ("d.txt", true)]));
+    assert_eq!(tabs(&context, &documents).1, Some(file("e.txt")));
+}
+
+/// Covers DOCWELL-050 and DOCWELL-051: opening a document that is open as a preview changes nothing about its tab, and opening the preview ordinarily keeps it.
+#[test]
+fn open_file_when_the_document_is_open_already_should_keep_the_preview_only_when_opened_ordinarily() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    run(&context, OPEN_FILE, Some(&file("a.txt")));
+    preview(&context, "b.txt");
+
+    // Act
+    preview(&context, "a.txt");
+    let after_kept_one = (previews(&context), tabs(&context, &documents).1);
+    preview(&context, "b.txt");
+    let after_preview = previews(&context);
+    run(&context, OPEN_FILE, Some(&file("b.txt")));
+
+    // Assert
+    assert_eq!(after_kept_one, (named(&[("a.txt", false), ("b.txt", true)]), Some(file("a.txt"))));
+    assert_eq!(after_preview, named(&[("a.txt", false), ("b.txt", true)]));
+    assert_eq!(previews(&context), named(&[("b.txt", false), ("a.txt", false)]));
+}
+
+/// Covers DOCWELL-051: Keep Tab Open puts the preview where a new tab goes, active or not, and is disabled without a preview.
+#[test]
+fn keep_tab_open_when_run_should_make_the_preview_an_ordinary_tab() {
+    for (is_active, are_new_ones_last) in [(true, false), (false, false), (true, true)] {
+        // Arrange
+        let context = TestAppContext::single();
+        let (documents, _created) = documents(&context).expect("the commands are new");
+        choose(&context, NEW_TABS_TO_THE_RIGHT, json!(are_new_ones_last));
+        run(&context, OPEN_FILE, Some(&file("a.txt")));
+        run(&context, PIN_TAB, None);
+        run(&context, OPEN_FILE, Some(&file("b.txt")));
+        let without_preview = run(&context, KEEP_TAB_OPEN, None);
+        preview(&context, "c.txt");
+        if !is_active {
+            run(&context, ACTIVATE_DOCUMENT, Some(&file("b.txt")));
+        }
+
+        // Act
+        let kept = run(&context, KEEP_TAB_OPEN, None);
+
+        // Assert
+        let expected = if are_new_ones_last { ["a.txt", "b.txt", "c.txt"] } else { ["a.txt", "c.txt", "b.txt"] };
+        assert!(matches!(without_preview, CommandOutcome::Failed { .. }), "{without_preview:?}");
+        assert_eq!(kept, CommandOutcome::Completed);
+        assert_eq!(previews(&context), named(&expected.map(|name| (name, false))), "active: {is_active}, to the right: {are_new_ones_last}");
+        assert_eq!(tabs(&context, &documents).1, Some(file(if is_active { "c.txt" } else { "b.txt" })));
+    }
+}
+
+/// Covers DOCWELL-051: a path names the document, an ordinary tab stays as it is, and a document that is not open is told.
+#[test]
+fn keep_tab_open_when_a_path_is_given_should_act_on_that_document() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_documents, _created) = documents(&context).expect("the commands are new");
+    run(&context, OPEN_FILE, Some(&file("a.txt")));
+    preview(&context, "b.txt");
+
+    // Act
+    let ordinary = run(&context, KEEP_TAB_OPEN, Some(&file("a.txt")));
+    let after_ordinary = previews(&context);
+    let missing = run(&context, KEEP_TAB_OPEN, Some(&file("missing.txt")));
+    let kept = run(&context, KEEP_TAB_OPEN, Some(&file("b.txt")));
+
+    // Assert
+    assert_eq!((ordinary, kept), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(after_ordinary, named(&[("a.txt", false), ("b.txt", true)]));
+    assert!(matches!(missing, CommandOutcome::Failed { .. }), "{missing:?}");
+    assert_eq!(previews(&context), named(&[("b.txt", false), ("a.txt", false)]));
+}
+
+/// Covers DOCWELL-051: pinning a preview and moving it by a command keep it, and no other tab goes past the preview.
+#[test]
+fn pin_tab_and_move_tab_when_a_preview_is_open_should_keep_it_or_leave_it_last() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_documents, _created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    let move_to = |name: &str, index: &str| run_with(&context, MOVE_TAB, &[("path", &file(name).to_string_lossy()), ("index", index)]);
+
+    // Act
+    preview(&context, "c.txt");
+    move_to("b.txt", "2");
+    let after_other = previews(&context);
+    move_to("c.txt", "1");
+    let after_move = previews(&context);
+    preview(&context, "d.txt");
+    run(&context, PIN_TAB, None);
+
+    // Assert
+    assert_eq!(after_other, named(&[("a.txt", false), ("b.txt", false), ("c.txt", true)]));
+    assert_eq!(after_move, named(&[("a.txt", false), ("c.txt", false), ("b.txt", false)]));
+    assert_eq!(previews(&context), named(&[("d.txt", false), ("a.txt", false), ("c.txt", false), ("b.txt", false)]));
+}
+
+/// Covers DOCWELL-051: a preview whose text is changed is an ordinary tab, so the next preview does not close it.
+#[test]
+fn open_file_when_the_preview_was_changed_should_keep_it() {
+    for is_told in [true, false] {
+        // Arrange
+        let context = TestAppContext::single();
+        let (_documents, created) = documents(&context).expect("the commands are new");
+        preview(&context, "a.txt");
+        let view = view_named(&context, &created, "a.txt").expect("the fake editor opened the document");
+
+        // Act
+        context.update(|app| {
+            view.update(app, |fake, view_context| {
+                fake.is_dirty = true;
+                if is_told {
+                    view_context.notify();
+                }
+            });
+        });
+        let after_change = previews(&context);
+        preview(&context, "b.txt");
+
+        // Assert
+        assert_eq!(after_change, named(&[("a.txt", !is_told)]), "the document said that it changed: {is_told}");
+        assert_eq!(previews(&context), named(&[("a.txt", false), ("b.txt", true)]), "the document said that it changed: {is_told}");
+    }
+}
+
+/// Covers DOCWELL-053: without previews a document gets an ordinary tab, and the preview that is there stays one.
+#[test]
+fn open_file_when_previews_are_switched_off_should_open_an_ordinary_tab() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_documents, _created) = documents(&context).expect("the commands are new");
+    preview(&context, "a.txt");
+
+    // Act
+    choose(&context, PREVIEWS, json!(false));
+    preview(&context, "b.txt");
+
+    // Assert
+    assert_eq!(previews(&context), named(&[("b.txt", false), ("a.txt", true)]));
+}
+
+/// Covers DOCWELL-055: another word than true or false is refused, and nothing opens.
+#[test]
+fn open_file_when_preview_is_neither_true_nor_false_should_fail() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+
+    // Act
+    let outcome = run_with(&context, OPEN_FILE, &[("path", &file("a.txt").to_string_lossy()), ("preview", "maybe")]);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
+    assert_eq!(tabs(&context, &documents), (Vec::new(), None));
+}
+
+/// Covers DOCWELL-023: the preview stands at the right end before the tab list button, also when the others do not fit, and is never hidden.
+#[test]
+fn render_when_a_preview_is_open_should_show_it_alone_at_the_right_end() {
+    for (count, layout) in [(0, "single-row"), (2, "single-row"), (60, "single-row"), (60, "multiple-rows")] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (documents, _created) = documents(&context).expect("the commands are new");
+        open_left_to_right(&context, &many_names(count));
+        preview(&context, "look.txt");
+        run_with(&context, SET_TAB_LAYOUT, &[("layout", layout)]);
+
+        // Act
+        let mut window = open_window(&mut context, &documents);
+
+        // Assert
+        let case = format!("{count} others, {layout}");
+        let shown = tab_bounds(&mut window, "look.txt").expect("the preview is drawn");
+        let list = bounds_of(&mut window, "document-tab-list".to_owned()).expect("the tab list button is drawn");
+        assert!(shown.right() <= list.left() && list.left() - shown.right() < shown.size.width / 2.0, "{case}: {shown:?} before {list:?}");
+        let state = window_state(&mut window);
+        let last_row = state["rows"].as_array().and_then(|rows| rows.last()).map(paths_in).unwrap_or_default();
+        assert_eq!(last_row.last(), Some(&file("look.txt")), "{case}");
+        assert!(!paths_in(&state["hidden"]).contains(&file("look.txt")), "{case}");
+        for other in last_row.iter().rev().skip(1).filter_map(|path| path.file_name()?.to_str()) {
+            let bounds = tab_bounds(&mut window, other).expect("a tab of a drawn row is drawn");
+            assert!(bounds.right() <= shown.left(), "{case}: {other} at {bounds:?} is under the preview at {shown:?}");
+        }
+        assert_eq!(count == 2, last_row.len() == 3, "{case}: {last_row:?}");
+    }
+}
+
+/// Covers DOCWELL-023 and DOCWELL-036: a hidden tab that is brought into the strip never takes the preview's place.
+#[test]
+fn render_when_a_hidden_tab_becomes_active_should_leave_the_preview_shown() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    preview(&context, "look.txt");
+    open_left_to_right(&context, &many_names(60));
+    let mut window = open_window(&mut context, &documents);
+    let hidden = paths_in(&window_state(&mut window)["hidden"]);
+    let chosen = hidden.first().expect("sixty tabs do not fit in one row").clone();
+
+    // Act
+    run(&context, CHOOSE_FROM_TAB_LIST, Some(&chosen));
+    window.run_until_parked();
+
+    // Assert
+    let after = paths_in(&window_state(&mut window)["hidden"]);
+    assert!(!after.contains(&chosen) && !after.contains(&file("look.txt")), "{after:?}");
+    assert_eq!(previews(&context).last(), Some(&("look.txt".to_owned(), true)));
+}
+
+/// Covers DOCWELL-023 and DOCWELL-051: in the place of the pin the preview has the glyph that keeps it, also while another tab is active; a click on it and a
+/// double click on the tab keep it, and a drag moves nothing.
+#[test]
+fn render_when_the_preview_is_used_with_the_mouse_should_keep_it_or_leave_it() {
+    for (case, is_active) in [("glyph", true), ("glyph", false), ("double click", true), ("drag", true)] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (documents, _created) = documents(&context).expect("the commands are new");
+        run(&context, OPEN_FILE, Some(&file("a.txt")));
+        preview(&context, "look.txt");
+        if !is_active {
+            run(&context, ACTIVATE_DOCUMENT, Some(&file("a.txt")));
+        }
+        let mut window = open_window(&mut context, &documents);
+        let keep = bounds_of(&mut window, "document-tab-keep-look.txt-shown".to_owned()).expect("the preview has the glyph that keeps it");
+        let has_pin = bounds_of(&mut window, "document-tab-pin-look.txt".to_owned()).is_some();
+        let tab = tab_bounds(&mut window, "look.txt").expect("the preview is drawn");
+        let label = tab.origin + point(px(6.0), px(8.0));
+
+        // Act
+        match case {
+            "glyph" => window.simulate_click(keep.center(), Modifiers::none()),
+            "double click" => {
+                for click_count in [1, 2] {
+                    window.simulate_event(MouseDownEvent { button: MouseButton::Left, position: label, click_count, ..MouseDownEvent::default() });
+                    window.simulate_event(MouseUpEvent { button: MouseButton::Left, position: label, click_count, ..MouseUpEvent::default() });
+                }
+            }
+            _ => {
+                let other = tab_bounds(&mut window, "a.txt").expect("the other tab is drawn").center();
+                drag(&mut window, label, label - point(px(20.0), px(0.0)), other);
+            }
+        }
+        window.run_until_parked();
+
+        // Assert
+        assert!(!has_pin, "{case}: the preview has no pin");
+        let expected = if case == "drag" { named(&[("a.txt", false), ("look.txt", true)]) } else { named(&[("look.txt", false), ("a.txt", false)]) };
+        assert_eq!(previews(&context), expected, "{case}, active: {is_active}");
+    }
 }

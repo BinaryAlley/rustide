@@ -40,6 +40,20 @@ pub(crate) const INSERT_NEW_TABS_TO_THE_RIGHT: Setting<bool> = Setting {
     description: "Whether the tab of a newly opened document goes to the right of all others; if not, it goes to the left of all that are not pinned.",
 };
 
+/// Whether documents can open as a preview at all (DOCWELL-053).
+pub(crate) const OPEN_NEW_FILES_AS_PREVIEW: Setting<bool> = Setting {
+    name: "document-well.open-new-files-as-preview",
+    default: true,
+    description: "Whether files and comparisons that are only looked at open in the preview tab, where the next one takes their place; if not, each gets an ordinary tab.",
+};
+
+/// Whether the files that are shown while the user goes through a list of results open as a preview (DOCWELL-053).
+pub(crate) const PREVIEW_FILES_IN_FIND_RESULTS: Setting<bool> = Setting {
+    name: "document-well.preview-files-in-find-results",
+    default: true,
+    description: "Whether a file opens in the preview tab when one of its rows in a list of results is selected. It counts only while document-well.open-new-files-as-preview is on.",
+};
+
 /// Registers the settings of the document well.
 ///
 /// # Errors
@@ -51,5 +65,7 @@ pub(crate) fn register_document_well_settings(app: &mut App) -> Result<(), Comma
     SettingsRegistry::register(app, &MAXIMUM_TAB_WIDTH).map_err(duplicate)?;
     SettingsRegistry::register(app, &COLOR_TABS_BY).map_err(duplicate)?;
     SettingsRegistry::register(app, &PINNED_TABS_HAVE_THEIR_OWN_ROW).map_err(duplicate)?;
-    SettingsRegistry::register(app, &INSERT_NEW_TABS_TO_THE_RIGHT).map_err(duplicate)
+    SettingsRegistry::register(app, &INSERT_NEW_TABS_TO_THE_RIGHT).map_err(duplicate)?;
+    SettingsRegistry::register(app, &OPEN_NEW_FILES_AS_PREVIEW).map_err(duplicate)?;
+    SettingsRegistry::register(app, &PREVIEW_FILES_IN_FIND_RESULTS).map_err(duplicate)
 }

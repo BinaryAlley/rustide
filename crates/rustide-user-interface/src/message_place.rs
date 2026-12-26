@@ -9,9 +9,10 @@ use rustide_text::{LineIndex, TextPosition, TextSnapshot, TextVersion};
 use rustide_workspace::SourcePosition;
 
 use crate::{
-    DocumentEntry, DocumentFocus, DocumentWell, NavigationService,
+    DocumentEntry, DocumentFocus, DocumentWell, NavigationService, OpenedAs, SettingsRegistry,
     document_commands::{activating, open_or_activate, with_plain_path},
     document_editors::main_document_well,
+    document_well_settings::PREVIEW_FILES_IN_FIND_RESULTS,
     error_list_commands::register_error_list_commands,
     output_commands::register_output_commands,
 };
@@ -55,7 +56,7 @@ pub(crate) fn register_message_commands(app: &mut App, documents: &Entity<Docume
 ///
 /// Returns why nothing was opened: the path is not absolute, or no editor can open it.
 pub fn open_at_place(documents: &Entity<DocumentWell>, path: &Path, place: Option<Range<SourcePosition>>, app: &mut App) -> Result<(), String> {
-    go_to_place(documents, path, place, DocumentFocus::Moves, app)
+    go_to(documents, path, place.map(Destination::Place), OpenedAs::Ordinary, DocumentFocus::Moves, app)
 }
 
 /// Opens `path` at `place` in the main window's document well, as [`open_at_place`] does (INHERIT-013).
@@ -69,27 +70,27 @@ pub fn open_main_at_place(path: &Path, place: Option<Range<SourcePosition>>, app
 }
 
 /// Opens the file at `path` as [`open_at_place`] does, with the caret before the first character of `name`, nothing selected and the line of the name in the
-/// middle of the view: how going to a symbol leaves the name that it goes to (GODEF-002, GODEF-019).
+/// middle of the view: how going to a symbol leaves the name that it goes to (GODEF-002, GODEF-019). A file that is not open opens as a preview (DOCWELL-052).
 ///
 /// # Errors
 ///
 /// Returns why nothing was opened: the path is not absolute, or no editor can open it.
 pub fn open_at_name(documents: &Entity<DocumentWell>, path: &Path, name: Range<SourcePosition>, app: &mut App) -> Result<(), String> {
-    go_to_name(documents, path, name.start, DocumentFocus::Moves, app)
+    go_to(documents, path, Some(Destination::Name(name.start)), OpenedAs::Preview, DocumentFocus::Moves, app)
 }
 
 /// Opens the file at `path` as [`open_at_name`] does, with the caret before the name that begins at `start` and the focus as `focus` says: it can stay in the
-/// list in which the user goes from one name to the next (FINDREF-013).
+/// list in which the user goes from one name to the next (FINDREF-013), and a file that is not open opens as a preview then (DOCWELL-052).
 ///
 /// # Errors
 ///
 /// Returns why nothing was opened: the path is not absolute, or no editor can open it.
 pub fn go_to_name(documents: &Entity<DocumentWell>, path: &Path, start: SourcePosition, focus: DocumentFocus, app: &mut App) -> Result<(), String> {
-    go_to(documents, path, Some(Destination::Name(start)), focus, app)
+    go_to(documents, path, Some(Destination::Name(start)), opened_from_list(focus, app), focus, app)
 }
 
 /// Opens the file at `path` at `place` as [`open_at_place`] does, with the focus as `focus` says: it can stay in the list in which the user goes from one place
-/// to the next (FINDFILES-034).
+/// to the next (FINDFILES-034), and a file that is not open opens as a preview then (DOCWELL-052).
 ///
 /// # Errors
 ///
@@ -101,14 +102,29 @@ pub fn go_to_place(
     focus: DocumentFocus,
     app: &mut App,
 ) -> Result<(), String> {
-    go_to(documents, path, place.map(Destination::Place), focus, app)
+    go_to(documents, path, place.map(Destination::Place), opened_from_list(focus, app), focus, app)
 }
 
-/// Opens the file at `path` as [`go_to_place`] does and goes to `destination` in it.
-fn go_to(documents: &Entity<DocumentWell>, path: &Path, destination: Option<Destination>, focus: DocumentFocus, app: &mut App) -> Result<(), String> {
+/// Returns how a file opens from a list of results: as a preview while the focus stays in the list, unless the setting says otherwise (DOCWELL-053).
+fn opened_from_list(focus: DocumentFocus, app: &App) -> OpenedAs {
+    match focus {
+        DocumentFocus::Stays if SettingsRegistry::get(app, &PREVIEW_FILES_IN_FIND_RESULTS) => OpenedAs::Preview,
+        DocumentFocus::Stays | DocumentFocus::Moves => OpenedAs::Ordinary,
+    }
+}
+
+/// Opens the file at `path` as `opened_as` says, with the focus as `focus` says, and goes to `destination` in it.
+fn go_to(
+    documents: &Entity<DocumentWell>,
+    path: &Path,
+    destination: Option<Destination>,
+    opened_as: OpenedAs,
+    focus: DocumentFocus,
+    app: &mut App,
+) -> Result<(), String> {
     with_plain_path(documents, path, app, move |well, plain, path_app| {
         activating(path_app, |open_app| {
-            open_or_activate(well, plain.to_path_buf(), focus, open_app)?;
+            open_or_activate(well, plain.to_path_buf(), opened_as, focus, open_app)?;
             open_app.set_global(PlaceToShow::default());
             if let (Some(destination), Some(entry)) = (destination, well.read(open_app).find(plain).cloned()) {
                 show_destination(well, &entry, destination, open_app);

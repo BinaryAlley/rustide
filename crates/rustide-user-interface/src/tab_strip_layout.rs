@@ -64,6 +64,15 @@ impl TabStripLayout {
         }
     }
 
+    /// Returns the layout with the tab at `index`, the preview, at the end of the last row, which was given less room for it (DOCWELL-023).
+    pub(crate) fn with_last_tab(mut self, index: usize) -> Self {
+        match self.rows.last_mut() {
+            Some(row) => row.push(index),
+            None => self.rows.push(vec![index]),
+        }
+        self
+    }
+
     /// Lays out each of the `groups` of `tabs` in one row. Only the last row has the buttons at its end.
     fn single_rows(tabs: &[TabSlot], groups: &[Range<usize>], room: StripRoom) -> Self {
         let mut layout = Self::default();

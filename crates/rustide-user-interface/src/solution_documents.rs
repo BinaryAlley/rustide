@@ -350,10 +350,12 @@ impl SolutionDocuments {
         context.background_spawn(async move { finished.await.map_err(|_| "the open documents are not remembered any more".to_owned()) })
     }
 
-    /// Returns the open documents that belong to the solution whose folder is `folder` (SOLSTATE-029), and those whose file cannot be read at the moment.
+    /// Returns the open documents that belong to the solution whose folder is `folder` (SOLSTATE-029), but not the preview (DOCWELL-054), and those whose file
+    /// cannot be read at the moment.
     fn open_with(&self, folder: &SolutionStateFolder, app: &App) -> RememberedDocuments {
         let well = self.documents.read(app);
-        let belongs = |tab: &OpenTab<'_>| tab.entry.is_file_document() && (tab.last_use > self.before.uses || folder.is_beside(tab.entry.path()));
+        let belongs =
+            |tab: &OpenTab<'_>| !tab.is_preview && tab.entry.is_file_document() && (tab.last_use > self.before.uses || folder.is_beside(tab.entry.path()));
         let belonging: Vec<OpenTab<'_>> = well.tabs().filter(belongs).collect();
         let paths: HashSet<&Path> = belonging.iter().map(|tab| tab.entry.path()).collect();
         let in_order_of_use = well.recent().iter().map(PathBuf::as_path).filter(|path| paths.contains(path));

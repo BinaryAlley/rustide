@@ -13,7 +13,7 @@ use rustide_platform::{PathDestination, plain_path, plain_path_on_disk};
 
 use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, FileSentences,
-    MaybeStartingCommandHandler, NavigationService, PathDialog, StateRegistry, StatusMessage, TabLayout,
+    MaybeStartingCommandHandler, NavigationService, OpenedAs, PathDialog, StateRegistry, StatusMessage, TabLayout,
     changed_files::{changed_files, save_changed_files_by_file, show_saved},
     document_editors::{editor_for, open_document, set_main_document_well},
     failed_save::FailedSave,
@@ -44,6 +44,8 @@ pub const NEXT_DOCUMENT: CommandId = CommandId::new("window.next-document");
 pub const PREVIOUS_DOCUMENT: CommandId = CommandId::new("window.previous-document");
 /// Pins a document's tab, or unpins it, the active document's by default.
 pub const PIN_TAB: CommandId = CommandId::new("window.pin-tab");
+/// Makes the preview an ordinary document: the first glyph of its tab, a double click on the tab or Ctrl+Alt+Home (DOCWELL-051).
+pub const KEEP_TAB_OPEN: CommandId = CommandId::new("window.keep-tab-open");
 /// Moves a document's tab to another place in the tab strip: a drag along the strip (DOCWELL-025).
 pub const MOVE_TAB: CommandId = CommandId::new("window.move-tab");
 /// Opens the list of every open document, or closes it when it is open: the tab list button (DOCWELL-016).
@@ -73,8 +75,23 @@ pub(crate) const NOT_SAVED: &str = "The file could not be saved.";
 pub const SAVE_RESULT_NOTE: &str = "\"Started\" means that the files are still being saved, and \"completed\" that nothing had to be saved. How the save went is read as state: shell.documents tells which documents still have unsaved changes, shell.status-bar has the message that all is saved or what could not be, and shell.question has the question that is asked before a file is written over that another program has changed.";
 
 /// The input of File > Open > File...: without a path it asks for one with the platform's dialog.
-const OPEN_FILE_PARAMETERS: &[CommandParameter] =
-    &[CommandParameter { name: "path", description: "The absolute path of the file to open.", kind: ParameterKind::Path, is_required: false }];
+const OPEN_FILE_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter { name: "path", description: "The absolute path of the file to open.", kind: ParameterKind::Path, is_required: false },
+    CommandParameter {
+        name: "preview",
+        description: "true to open the file in the preview tab, where the next preview takes its place until it is edited or kept; false, which is what counts when left out, for an ordinary tab.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of the command that keeps the preview.
+const KEEP_TAB_OPEN_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "path",
+    description: "The path of an open document, as the state shell.documents lists it; the preview when left out.",
+    kind: ParameterKind::Path,
+    is_required: false,
+}];
 
 /// The input of the commands that act on the active document unless told otherwise.
 const OPTIONAL_DOCUMENT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
@@ -125,7 +142,7 @@ pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<Docum
     let open_documents = documents.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
         if let Some(path) = arguments.get("path") {
-            return open_path(&open_documents, Path::new(path), handler_app);
+            return open_path(&open_documents, Path::new(path), opened_as(arguments)?, handler_app);
         }
         prompt_and_open(&open_documents, handler_app)
     });
@@ -223,16 +240,36 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
         })
     });
     CommandDispatcher::register(app, Command::new(PIN_TAB, "Pin Tab").with_icon("pin").with_parameters(OPTIONAL_DOCUMENT_PARAMETERS), Some(pin))?;
+    register_keep_tab_open(app, documents)?;
     register_tab_strip_commands(app, documents)?;
     register_saving_questions(app)?;
     let state_documents = documents.clone();
     StateRegistry::register(
         app,
         "shell.documents",
-        "The open documents in tab order: each one's path, title, whether it has unsaved changes, how its file on disk stands to it, whether it is pinned, active or hidden, the name of its tab's color or null when it has none, and its editor's own state, which for a document from a folder that is closed to agents has only the path and withheld, the reason; the pinned tabs in pin order; the tab layout, the rows of tabs as drawn and the hidden ones; whether the overflow hint shows; and the tab list, open or not, with its entries.",
+        "The open documents in tab order: each one's path, title, whether it has unsaved changes, how its file on disk stands to it, whether it is pinned, the preview, active or hidden, the name of its tab's color or null when it has none, and its editor's own state, which for a document from a folder that is closed to agents has only the path and withheld, the reason; the pinned tabs in pin order; the tab layout, the rows of tabs as drawn and the hidden ones; whether the overflow hint shows; and the tab list, open or not, with its entries.",
         Rc::new(move |reader_app| state_documents.read(reader_app).to_json(reader_app)),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.documents") })
+}
+
+/// Registers Keep Tab Open, which is enabled while there is a preview (DOCWELL-051).
+fn register_keep_tab_open(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+    let keep_documents = documents.clone();
+    let keep: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let Some(path) = arguments.get("path") else {
+            return keep_documents.update(handler_app, DocumentWell::keep_preview).map_err(|error| error.to_string());
+        };
+        with_plain_path(&keep_documents, Path::new(path), handler_app, |well, plain, keep_app| {
+            well.update(keep_app, |opened, context| opened.keep_open(plain, context)).map_err(|error| error.to_string())
+        })
+    });
+    let command =
+        Command::new(KEEP_TAB_OPEN, "Keep Tab Open").with_shortcut("Ctrl+Alt+Home").with_icon("keep-tab-open").with_parameters(KEEP_TAB_OPEN_PARAMETERS);
+    CommandDispatcher::register(app, command, Some(keep))?;
+    let enabled_documents = documents.clone();
+    CommandDispatcher::set_enablement(app, KEEP_TAB_OPEN, Rc::new(move |enabled_app| enabled_documents.read(enabled_app).has_preview()));
+    Ok(())
 }
 
 /// Registers the commands of the tab strip: moving a tab, the tab list, the tab layout and the overflow hint.
@@ -280,11 +317,20 @@ fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) 
     CommandDispatcher::register(app, Command::new(DISMISS_TAB_OVERFLOW_HINT, "Dismiss Tab Overflow Hint"), Some(dismiss))
 }
 
-/// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already, and
+/// Returns whether `arguments` ask for a preview (DOCWELL-055), or that they ask for neither one nor an ordinary tab.
+fn opened_as(arguments: &CommandArguments) -> Result<OpenedAs, String> {
+    match arguments.get("preview") {
+        None | Some("false") => Ok(OpenedAs::Ordinary),
+        Some("true") => Ok(OpenedAs::Preview),
+        Some(other) => Err(format!("{other} is neither true nor false")),
+    }
+}
+
+/// Opens the file at `path` in the editor registered for it, as `opened_as` says, or activates its tab when it is open already, and
 /// records the jump to it (NAVHIST-020).
-fn open_path(documents: &Entity<DocumentWell>, path: &Path, app: &mut App) -> Result<(), String> {
-    with_plain_path(documents, path, app, |well, plain, path_app| {
-        activating(path_app, |open_app| open_or_activate(well, plain.to_path_buf(), DocumentFocus::Moves, open_app))
+fn open_path(documents: &Entity<DocumentWell>, path: &Path, opened_as: OpenedAs, app: &mut App) -> Result<(), String> {
+    with_plain_path(documents, path, app, move |well, plain, path_app| {
+        activating(path_app, |open_app| open_or_activate(well, plain.to_path_buf(), opened_as, DocumentFocus::Moves, open_app))
     })
 }
 
@@ -338,16 +384,29 @@ fn ask_the_disk(path: PathBuf, app: &mut App, action: impl FnOnce(&Path, &mut Ap
     .detach();
 }
 
-/// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already, with the focus as `focus` says. The caller
+/// Opens the file at `path` in the editor registered for it, in the tab that `opened_as` says, or activates its tab when it is open already, which keeps a
+/// preview unless it is opened as one again (DOCWELL-051), with the focus as `focus` says. The caller
 /// records the jump ([`activating`]) and writes the path plainly ([`with_plain_path`]). Every way to open a file comes here, so this is where a file that is
 /// closed to an agent is refused to it (GITBASE-098, MCPOPTIONS-054). A file that the user has open can be read, so an agent may go to it.
-pub(crate) fn open_or_activate(documents: &Entity<DocumentWell>, path: PathBuf, focus: DocumentFocus, app: &mut App) -> Result<(), String> {
+pub(crate) fn open_or_activate(
+    documents: &Entity<DocumentWell>,
+    path: PathBuf,
+    opened_as: OpenedAs,
+    focus: DocumentFocus,
+    app: &mut App,
+) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("{} is not an absolute path", path.display()));
     }
     let is_open_and_refused = documents.read(app).find(&path).map(|entry| entry.is_refused(app));
     if is_open_and_refused == Some(false) {
-        return documents.update(app, |well, context| well.activate_with_focus(&path, focus, context)).map_err(|error| error.to_string());
+        let activated = documents.update(app, |well, context| {
+            if opened_as == OpenedAs::Ordinary {
+                well.keep_open(&path, context)?;
+            }
+            well.activate_with_focus(&path, focus, context)
+        });
+        return activated.map_err(|error| error.to_string());
     }
     FileAccess::now(app).check(&path, None)?;
     let Some(factory) = editor_for(app, &path) else {
@@ -359,7 +418,7 @@ pub(crate) fn open_or_activate(documents: &Entity<DocumentWell>, path: PathBuf, 
         documents.update(app, |well, context| well.close(&path, context)).map_err(|error| error.to_string())?;
     }
     let entry = (factory.open)(path, app);
-    documents.update(app, |well, context| well.open_with_focus(entry, focus, context));
+    documents.update(app, |well, context| well.open_as(entry, opened_as, focus, context));
     Ok(())
 }
 
@@ -380,7 +439,7 @@ pub(crate) fn activating(app: &mut App, activate: impl FnOnce(&mut App) -> Resul
 fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
     OptionsWindow::check_may_open_dialog(CommandDispatcher::origin(app), app)?;
     let chosen_documents = documents.clone();
-    PathDialog::File("Open").ask(app, move |path, open_app| open_path(&chosen_documents, &path, open_app));
+    PathDialog::File("Open").ask(app, move |path, open_app| open_path(&chosen_documents, &path, OpenedAs::Ordinary, open_app));
     Ok(())
 }
 

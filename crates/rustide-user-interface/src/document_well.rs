@@ -12,8 +12,8 @@ use rustide_platform::{is_same_path, plain_path};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEntry, DocumentError, DocumentFocus, DocumentVisibility, ReadingTurns, SettingsRegistry, SolutionService, TabLayout,
-    document_well_settings::{INSERT_NEW_TABS_TO_THE_RIGHT, PINNED_TABS_HAVE_THEIR_OWN_ROW},
+    DocumentEntry, DocumentError, DocumentFocus, DocumentVisibility, OpenedAs, ReadingTurns, SettingsRegistry, SolutionService, TabLayout,
+    document_well_settings::{INSERT_NEW_TABS_TO_THE_RIGHT, OPEN_NEW_FILES_AS_PREVIEW, PINNED_TABS_HAVE_THEIR_OWN_ROW},
     returning_document::ReturningDocument,
     tab_color::TabColor,
     tab_coloring::{ColorsByPath, TabColoring},
@@ -46,6 +46,8 @@ struct OpenDocument {
     entry: DocumentEntry,
     /// Whether its tab is pinned: pinned tabs stay before the others.
     is_pinned: bool,
+    /// Whether it is the preview, whose place the next one takes (DOCWELL-050). Its tab is the last one.
+    is_preview: bool,
     /// Its tab's color, if it has one (DOCWELL-013). It is kept here because finding it can take a look at every project.
     color: Option<TabColor>,
     /// Which use of a document in this well the last one of this document was.
@@ -61,6 +63,8 @@ pub(crate) struct OpenTab<'well> {
     pub(crate) entry: &'well DocumentEntry,
     /// Whether the tab is pinned.
     pub(crate) is_pinned: bool,
+    /// Whether the document is the preview (DOCWELL-023).
+    pub(crate) is_preview: bool,
     /// The tab's color, if it has one.
     pub(crate) color: Option<TabColor>,
     /// Which use of a document in the well, as [`DocumentWell::uses`] counts them, the last one of this document was.
@@ -93,7 +97,7 @@ enum OverflowHint {
 /// A file is open once at most. Every path given to the well can be another spelling of the document's ([`is_same_path`]), and means that document.
 #[derive(Debug, Default)]
 pub struct DocumentWell {
-    /// The documents in tab order.
+    /// The documents in tab order: the pinned ones, the others, the preview.
     documents: Vec<OpenDocument>,
     /// The paths of the open documents, the most recently active first.
     recent: Vec<PathBuf>,
@@ -118,7 +122,7 @@ impl EventEmitter<DocumentWellEvent> for DocumentWell {}
 impl OpenDocument {
     /// Returns the document's tab.
     const fn tab(&self) -> OpenTab<'_> {
-        OpenTab { entry: &self.entry, is_pinned: self.is_pinned, color: self.color, last_use: self.last_use }
+        OpenTab { entry: &self.entry, is_pinned: self.is_pinned, is_preview: self.is_preview, color: self.color, last_use: self.last_use }
     }
 }
 
@@ -180,35 +184,137 @@ impl DocumentWell {
         self.position(path).and_then(|index| self.documents.get(index)).is_some_and(|document| document.is_pinned)
     }
 
-    /// Adds `entry` as the first unpinned tab, or as the last one when the setting says so (DOCWELL-004), and activates it; when its file is already open,
-    /// activates that tab.
-    pub fn open(&mut self, entry: DocumentEntry, context: &mut Context<'_, Self>) {
-        self.open_with_focus(entry, DocumentFocus::Moves, context);
+    /// Returns whether the document at `path` is the preview (DOCWELL-023).
+    pub fn is_preview(&self, path: &Path) -> bool {
+        self.position(path).and_then(|index| self.documents.get(index)).is_some_and(|document| document.is_preview)
     }
 
-    /// Opens `entry` as [`Self::open`] does, with the focus as `focus` says.
-    pub(crate) fn open_with_focus(&mut self, entry: DocumentEntry, focus: DocumentFocus, context: &mut Context<'_, Self>) {
+    /// Returns whether one of the documents is the preview.
+    pub(crate) fn has_preview(&self) -> bool {
+        self.preview_index().is_some()
+    }
+
+    /// Adds `entry` as the first unpinned tab, or as the last one when the setting says so (DOCWELL-004), and activates it; when its file is already open,
+    /// activates that tab, and keeps it if it is the preview.
+    pub fn open(&mut self, entry: DocumentEntry, context: &mut Context<'_, Self>) {
+        self.open_as(entry, OpenedAs::Ordinary, DocumentFocus::Moves, context);
+    }
+
+    /// Opens `entry` as the preview, in the place of the one before it, and activates it (DOCWELL-050); when it is already open, activates its tab. It gets an
+    /// ordinary tab as with [`Self::open`] when the settings say so (DOCWELL-053), and when it has unsaved changes (DOCWELL-051).
+    pub fn open_as_preview(&mut self, entry: DocumentEntry, context: &mut Context<'_, Self>) {
+        self.open_as(entry, OpenedAs::Preview, DocumentFocus::Moves, context);
+    }
+
+    /// Opens `entry` as [`Self::open`] or [`Self::open_as_preview`] does, as `opened_as` says, with the focus as `focus` says.
+    pub(crate) fn open_as(&mut self, entry: DocumentEntry, opened_as: OpenedAs, focus: DocumentFocus, context: &mut Context<'_, Self>) {
         let path = entry.path().to_path_buf();
-        if let Ok(open) = self.own_path(&path) {
-            self.make_active(open, focus, context);
+        if let Some(open) = self.position(&path) {
+            if opened_as == OpenedAs::Ordinary {
+                self.keep(open, context);
+            }
+            if let Ok(own_path) = self.own_path(&path) {
+                self.make_active(own_path, focus, context);
+            }
             return;
         }
         let color = entry.is_file_document().then(|| self.coloring.color_of(&path, context)).flatten();
-        let index = if SettingsRegistry::get(context, &INSERT_NEW_TABS_TO_THE_RIGHT) { self.documents.len() } else { self.pinned_count() };
-        self.documents.insert(index, OpenDocument { color, ..Self::follow(entry, context) });
+        let is_preview =
+            opened_as == OpenedAs::Preview && SettingsRegistry::get(context, &OPEN_NEW_FILES_AS_PREVIEW) && !Self::has_unsaved_text(&entry, context);
+        let replaced = if is_preview { self.take_preview(context) } else { None };
+        let index = if is_preview { self.documents.len() } else { self.index_of_new_tab(context) };
+        self.documents.insert(index, OpenDocument { color, is_preview, ..Self::follow(entry, context) });
         self.make_active(path, focus, context);
+        if let Some(closed) = replaced {
+            self.forget(&[closed], context);
+        }
     }
 
-    /// Returns `entry` as an open document that is neither pinned nor colored. The well is drawn again whenever it changes.
+    /// Makes the document at `path` an ordinary one if it is the preview: its tab goes where a new one goes (DOCWELL-051).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DocumentError::NotOpen`] when no document has this path.
+    pub fn keep_open(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+        let index = self.require(path)?;
+        self.keep(index, context);
+        Ok(())
+    }
+
+    /// Makes the preview an ordinary document, whichever document is active.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DocumentError::NoPreview`] when there is none.
+    pub(crate) fn keep_preview(&mut self, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+        let index = self.preview_index().ok_or(DocumentError::NoPreview)?;
+        self.keep(index, context);
+        Ok(())
+    }
+
+    /// Makes the document at `index` an ordinary one if it is the preview.
+    fn keep(&mut self, index: usize, context: &mut Context<'_, Self>) {
+        if self.preview_index() != Some(index) {
+            return;
+        }
+        let kept = self.documents.remove(index);
+        let place = self.index_of_new_tab(context);
+        self.documents.insert(place, OpenDocument { is_preview: false, ..kept });
+        self.arrangement += 1;
+        context.notify();
+    }
+
+    /// Keeps the preview if its text was changed: a document with unsaved changes is never a preview (DOCWELL-051).
+    fn keep_changed_preview(&mut self, context: &mut Context<'_, Self>) {
+        let changed = self.preview_index().filter(|index| self.documents.get(*index).is_some_and(|preview| Self::has_unsaved_text(&preview.entry, context)));
+        if let Some(index) = changed {
+            self.keep(index, context);
+        }
+    }
+
+    /// Returns whether `entry`, or the document whose text it shows, has unsaved changes.
+    fn has_unsaved_text(entry: &DocumentEntry, app: &App) -> bool {
+        entry.is_dirty(app) || entry.changed_by_commands(app).is_dirty(app)
+    }
+
+    /// Takes out the preview, which another one replaces, unless its text was changed and it is kept.
+    fn take_preview(&mut self, context: &mut Context<'_, Self>) -> Option<OpenDocument> {
+        self.keep_changed_preview(context);
+        self.preview_index().map(|index| self.documents.remove(index))
+    }
+
+    /// Puts the preview after all other tabs again.
+    fn put_preview_last(&mut self) {
+        if let Some(index) = self.preview_index() {
+            let preview = self.documents.remove(index);
+            self.documents.push(preview);
+        }
+    }
+
+    /// Returns the tab index of the preview, if there is one.
+    fn preview_index(&self) -> Option<usize> {
+        self.documents.iter().rposition(|document| document.is_preview)
+    }
+
+    /// Returns the tab index that a new ordinary tab gets (DOCWELL-004).
+    fn index_of_new_tab(&self, app: &App) -> usize {
+        if SettingsRegistry::get(app, &INSERT_NEW_TABS_TO_THE_RIGHT) { self.ordinary_count() } else { self.pinned_count() }
+    }
+
+    /// Returns `entry` as an open document that is neither pinned nor colored nor a preview. The well is drawn again whenever it changes.
     fn follow(entry: DocumentEntry, context: &mut Context<'_, Self>) -> OpenDocument {
         let well = context.entity().downgrade();
         let redraw: Rc<dyn Fn(&mut App)> = Rc::new(move |changed_app| {
-            if well.update(changed_app, |_, well_context| well_context.notify()).is_err() {
+            let told = well.update(changed_app, |changed_well, well_context| {
+                changed_well.keep_changed_preview(well_context);
+                well_context.notify();
+            });
+            if told.is_err() {
                 tracing::debug!("a document changed after the well was closed");
             }
         });
         let subscription = entry.observe(context, redraw);
-        OpenDocument { entry, is_pinned: false, color: None, last_use: 0, _subscription: subscription }
+        OpenDocument { entry, is_pinned: false, is_preview: false, color: None, last_use: 0, _subscription: subscription }
     }
 
     /// Adds the documents `returning`, which come back with their solution, in their order (SOLSTATE-020, SOLSTATE-030). The others stand beside them where new
@@ -224,12 +330,13 @@ impl DocumentWell {
         for ReturningDocument { path, is_pinned, entry, .. } in returning {
             let open = self.position(&path).map(|index| self.documents.remove(index));
             let Some(document) = open.or_else(|| entry.map(|entry| Self::follow(entry, context))) else { continue };
-            returned.push(OpenDocument { is_pinned: is_pinned || document.is_pinned, last_use: self.uses, ..document });
+            returned.push(OpenDocument { is_pinned: is_pinned || document.is_pinned, is_preview: false, last_use: self.uses, ..document });
         }
         let are_new_ones_last = SettingsRegistry::get(context, &INSERT_NEW_TABS_TO_THE_RIGHT);
         let (first, last) = if are_new_ones_last { (returned, mem::take(&mut self.documents)) } else { (mem::take(&mut self.documents), returned) };
         let (pinned, others): (Vec<_>, Vec<_>) = first.into_iter().chain(last).partition(|document| document.is_pinned);
         self.documents = pinned.into_iter().chain(others).collect();
+        self.put_preview_last();
         let staying = active.as_ref().filter(|_| focus.is_none()).map(|entry| entry.path().to_path_buf());
         let mut known = HashSet::new();
         let all_uses = staying.into_iter().chain(order_of_use.into_iter().map(|(_, path)| path)).chain(mem::take(&mut self.recent));
@@ -312,7 +419,7 @@ impl DocumentWell {
         let followed = Self::follow(renewed, context);
         let Some(document) = self.documents.iter_mut().find(|document| document.entry.view().entity_id() == view) else { return };
         let from = document.entry.path().to_path_buf();
-        *document = OpenDocument { is_pinned: document.is_pinned, last_use: document.last_use, color, ..followed };
+        *document = OpenDocument { is_pinned: document.is_pinned, is_preview: document.is_preview, last_use: document.last_use, color, ..followed };
         for path in self.recent.iter_mut().chain(&mut self.drawn.hidden).chain(self.drawn.rows.iter_mut().flatten()) {
             if *path == from {
                 path.clone_from(&to);
@@ -350,7 +457,7 @@ impl DocumentWell {
     }
 
     /// Pins the tab of the document at `path`, or unpins it when it is pinned. A pinned tab moves to the end of the
-    /// pinned tabs, before every unpinned one; an unpinned tab moves to the start of the unpinned ones.
+    /// pinned tabs, before every unpinned one; an unpinned tab moves to the start of the unpinned ones. The preview is an ordinary document then.
     ///
     /// # Errors
     ///
@@ -359,6 +466,7 @@ impl DocumentWell {
         let index = self.require(path)?;
         let mut document = self.documents.remove(index);
         document.is_pinned = !document.is_pinned;
+        document.is_preview = false;
         let pinned_count = self.pinned_count();
         self.documents.insert(pinned_count, document);
         self.arrangement += 1;
@@ -368,7 +476,7 @@ impl DocumentWell {
 
     /// Moves the tab of the document at `path` to `index` in tab order (DOCWELL-025). A tab never crosses the
     /// boundary between pinned and unpinned tabs: an unpinned tab stops at the first place after the pinned ones, and
-    /// a pinned tab stays among them.
+    /// a pinned tab stays among them. No tab goes past the preview, and the preview is an ordinary document once it is moved (DOCWELL-051).
     ///
     /// # Errors
     ///
@@ -382,8 +490,8 @@ impl DocumentWell {
         }
         let document = self.documents.remove(current);
         let pinned_count = self.pinned_count();
-        let target = if document.is_pinned { index.min(pinned_count) } else { index.max(pinned_count) };
-        self.documents.insert(target, document);
+        let target = if document.is_pinned { index.min(pinned_count) } else { index.max(pinned_count).min(self.ordinary_count()) };
+        self.documents.insert(target, OpenDocument { is_preview: false, ..document });
         self.arrangement += 1;
         context.notify();
         Ok(())
@@ -479,6 +587,7 @@ impl DocumentWell {
                 "isDirty": document.entry.is_dirty(app),
                 "diskState": document.entry.disk_state().name(),
                 "isPinned": document.is_pinned,
+                "isPreview": document.is_preview,
                 "isActive": is_active(&document.entry),
                 "isHidden": self.drawn.hidden.iter().any(|hidden| hidden == document.entry.path()),
                 "tabColor": document.color.map(TabColor::name),
@@ -528,7 +637,8 @@ impl DocumentWell {
             return;
         }
         let can_be_displaced = |recent: &&PathBuf| {
-            recent.as_path() != path && self.position(recent).is_some() && self.is_pinned(recent) == is_pinned && !self.drawn.hidden.contains(recent)
+            let is_of_the_kind = self.position(recent).is_some() && self.is_pinned(recent) == is_pinned && !self.is_preview(recent);
+            recent.as_path() != path && is_of_the_kind && !self.drawn.hidden.contains(recent)
         };
         let Some(displaced) = self.recent.iter().rev().find(can_be_displaced).cloned() else { return };
         let (pinned, unpinned): (Vec<OpenDocument>, Vec<OpenDocument>) = self.documents.drain(..).partition(|document| document.is_pinned);
@@ -542,6 +652,7 @@ impl DocumentWell {
         let moved_out = take(&mut shown, &displaced);
         let reordered = shown.into_iter().chain(brought).chain(moved_out).chain(hidden);
         self.documents = if is_pinned { reordered.chain(kept).collect() } else { kept.into_iter().chain(reordered).collect() };
+        self.put_preview_last();
         self.drawn.hidden.retain(|hidden_path| hidden_path != path);
         // It is the first hidden tab of its kind now, and the hidden pinned tabs come before the hidden unpinned ones.
         let hidden_index = if is_pinned { 0 } else { self.drawn.hidden.iter().take_while(|hidden_path| self.is_pinned(hidden_path)).count() };
@@ -632,6 +743,11 @@ impl DocumentWell {
     /// Returns how many tabs are pinned; they come first.
     fn pinned_count(&self) -> usize {
         self.documents.iter().take_while(|document| document.is_pinned).count()
+    }
+
+    /// Returns how many documents are not the preview; they come before it.
+    fn ordinary_count(&self) -> usize {
+        self.documents.len() - usize::from(self.has_preview())
     }
 
     /// Returns the path by which the document at `path` is open, or an error.

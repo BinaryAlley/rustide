@@ -179,6 +179,7 @@ mod offered_copy;
 mod open_comparison;
 mod open_files;
 mod open_solution_saves;
+mod opened_as;
 mod options_choice;
 mod options_commands;
 mod options_contents;
@@ -442,8 +443,9 @@ pub use docking_commands::{
 };
 pub use docking_service::{DockingEvent, DockingService, RegisteredToolWindow, ToolWindowPreparation};
 pub use document_commands::{
-    ACTIVATE_DOCUMENT, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, DISMISS_TAB_OVERFLOW_HINT, MOVE_TAB, NEXT_DOCUMENT, OPEN_FILE, PIN_TAB,
-    PREVIOUS_DOCUMENT, SAVE, SAVE_ALL, SAVE_RESULT_NOTE, SET_TAB_LAYOUT, TAB_LIST, save_changed_documents, save_changed_documents_before_work, save_document,
+    ACTIVATE_DOCUMENT, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, DISMISS_TAB_OVERFLOW_HINT, KEEP_TAB_OPEN, MOVE_TAB, NEXT_DOCUMENT, OPEN_FILE,
+    PIN_TAB, PREVIOUS_DOCUMENT, SAVE, SAVE_ALL, SAVE_RESULT_NOTE, SET_TAB_LAYOUT, TAB_LIST, save_changed_documents, save_changed_documents_before_work,
+    save_document,
 };
 pub use document_editors::{
     DocumentEditorFactory, DocumentOpener, NewDocumentOpener, active_document, main_document_well, open_document, register_document_editor,
@@ -535,6 +537,7 @@ pub use new_project_commands::{CLOSE_NEW_PROJECT_LIST, NEW_PROJECT, NEW_PROJECT_
 pub use new_text::NewText;
 pub use open_files::OpenFiles;
 pub use open_solution_saves::OpenSolutionSaves;
+pub use opened_as::OpenedAs;
 pub use options_choice::OptionsChoice;
 pub use options_commands::SHOW_OPTIONS;
 pub use options_entry::OptionsEntry;

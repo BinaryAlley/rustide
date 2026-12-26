@@ -147,6 +147,9 @@ pub enum DocumentError {
     /// The command acts on the active document, and no document is open.
     #[error("no document is open")]
     NoDocument,
+    /// The command acts on the preview, and no document is one.
+    #[error("no document is open as a preview")]
+    NoPreview,
     /// No registered document editor can open the file.
     #[error("no editor in Rustide can open {path} yet")]
     NoEditor {
