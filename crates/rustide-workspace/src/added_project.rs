@@ -70,7 +70,7 @@ impl AddedProject {
     /// # Errors
     ///
     /// Returns what stands in the way.
-    fn check_place(&self, solution: &SolutionFile) -> Result<(), ProjectAdditionError> {
+    pub fn check_place(&self, solution: &SolutionFile) -> Result<(), ProjectAdditionError> {
         let path = normalize_lexically(&self.path);
         if solution.project_paths().iter().any(|known| is_same_path(known, &path)) {
             return Err(ProjectAdditionError::AlreadyThere { name: self.name() });

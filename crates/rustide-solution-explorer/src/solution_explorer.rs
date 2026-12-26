@@ -132,7 +132,7 @@ impl SolutionExplorer {
                     this.show_tree(changed_solution.read(context).tree(), context);
                     this.follow_references(context);
                 }),
-                context.subscribe(solution, |this, _, event: &SolutionEvent, _| this.follow_added_project(event)),
+                context.subscribe(solution, |this, _, event: &SolutionEvent, context| this.follow_added_project(event, context)),
                 context.subscribe(&tree_view, |this, _, event: &TreeViewEvent, context| this.handle_tree_event(*event, context)),
                 context.observe(&providers, |this, _, context| this.refresh_sources(context)),
             ];
@@ -358,6 +358,7 @@ impl SolutionExplorer {
                     self.filtered_tree = Some(empty_filtered_tree(solution));
                 }
                 self.refresh_rows(context);
+                self.select_new_item(context);
                 self.refresh_sources(context);
             }
             (Some(tree), Some(full_tree)) => {
