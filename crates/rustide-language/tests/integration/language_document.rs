@@ -215,3 +215,17 @@ fn format_when_the_language_has_no_formatter_should_fail_at_once_as_unavailable(
         assert!(!document.formats_after(trigger), "{trigger:?}");
     }
 }
+
+/// Covers SYNTAX-083: a language whose service never stops is always in the same run, also after a change, so nothing that failed is asked for again.
+#[test]
+fn service_run_when_the_language_does_not_tell_its_runs_should_stay_the_same() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let at_first = document.service_run();
+
+    // Act
+    document.update(&TextSnapshot::new("class Garden\n", TextVersion::new(1)), None);
+
+    // Assert
+    assert_eq!(document.service_run(), at_first);
+}

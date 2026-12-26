@@ -3,12 +3,14 @@
 //! either of them, and searching in the Solution Explorer.
 
 use std::{
+    cell::Cell,
     env,
     error::Error,
     fs,
     io::{self, BufRead as _, BufReader, Write as _},
     net::{Ipv4Addr, TcpStream},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -24,6 +26,7 @@ use rustide_debug_adapter::fixtures::FakeDebugAdapter;
 use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
 use rustide_host_protocol::MessageToHost;
 use rustide_platform::FolderWatch;
+use rustide_process_diagnostics::fixtures::{FakeHeapRuntime, FakeHeapStep};
 use rustide_testkit::Override;
 use rustide_user_interface::{
     CommandDispatcher, ExitProgress, LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, ToolWindowId, exit_progress, exit_rustide,
@@ -32,7 +35,10 @@ use rustide_user_interface::{
 };
 use rustide_workspace::{
     HostLaunchOptions,
-    fixtures::{FakeHostProgram, FakeLanguageHost, FakeSolutionLoad, SampleSolutionFolder, SolutionFileFixture, SolutionFileOverrides, persons_clearance},
+    fixtures::{
+        FakeHostProgram, FakeLanguageHost, FakeMemoryProfiler, FakeSolutionLoad, SampleSolutionFolder, SolutionFileFixture, SolutionFileOverrides,
+        persons_clearance,
+    },
 };
 
 /// How long a test waits for the state to say that files were saved. It only keeps a broken test from hanging.
@@ -208,6 +214,50 @@ fn create_with_debugger_when_called_should_register_the_built_in_features_and_st
     let states: Vec<&str> = context.read(StateRegistry::states).into_iter().map(|(id, _)| id).collect();
     assert_eq!(states, STATES);
     assert!(context.read(|app| CommandDispatcher::command(app, CommandId::new("debug.start")).is_some()), "the start command is registered");
+    assert_eq!(fake_adapter.start_count(), 0);
+}
+
+/// The seam of the tests that profile a made-up program: such a workbench has every built-in feature, starts no profiler before one is needed, and then lists
+/// the programs of the profiler that the test gives in place of those that run on this computer (MEMPROF-011).
+#[test]
+fn create_with_debugger_and_profiler_when_the_memory_profiler_is_opened_should_list_the_programs_of_the_given_one() {
+    // Arrange
+    let context = TestAppContext::single();
+    expect_other_threads(&context);
+    let (fake_adapter, computer) = (FakeDebugAdapter::answering(), FakeMemoryProfiler::new());
+    computer.add_program(4242, "Zeta", FakeHeapRuntime::telling(&FakeHeapStep::small_heap()));
+    let (start_count, profiler) = (Rc::new(Cell::new(0)), computer.start());
+    let counted = Rc::clone(&start_count);
+    let start_profiler = move || {
+        counted.set(counted.get() + 1);
+        profiler
+    };
+
+    // Act
+    let created = context.update(|app| {
+        let git_options = git_that_reads_nothing();
+        Workbench::create_with_debugger_and_profiler(app, host_that_cannot_start(), git_options, fake_adapter.connector(), start_profiler).map(|_| ())
+    });
+    let started_at_first = start_count.get();
+    let opened = context.update(|app| CommandDispatcher::run(CommandId::new("debug.memory-profiler"), &CommandArguments::default(), app));
+    let programs = || {
+        let rows = context.read(|app| StateRegistry::read(app, "memory-profiler.rows")).unwrap_or_default();
+        rows.get("rows").and_then(serde_json::Value::as_array).cloned().unwrap_or_default()
+    };
+    let deadline = Instant::now() + SAVE_LIMIT;
+    while programs().is_empty() && Instant::now() < deadline {
+        context.run_until_parked();
+        thread::park_timeout(Duration::from_millis(5));
+    }
+
+    // Assert
+    assert!(created.is_ok(), "created: {created:?}");
+    let states: Vec<&str> = context.read(StateRegistry::states).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(states, STATES);
+    assert_eq!((started_at_first, opened, start_count.get()), (0, CommandOutcome::Completed, 1));
+    let listed = programs();
+    assert_eq!(listed.len(), 1, "only the program of the given profiler is listed");
+    assert!(listed.first().is_some_and(|row| row.to_string().contains("Zeta") && row.to_string().contains("4242")), "{listed:?}");
     assert_eq!(fake_adapter.start_count(), 0);
 }
 

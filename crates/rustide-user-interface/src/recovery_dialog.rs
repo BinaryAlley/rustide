@@ -326,3 +326,7 @@ fn run(command: CommandId, arguments: &CommandArguments, app: &mut App) {
     let outcome = CommandDispatcher::run(command, arguments, app);
     tracing::debug!(%command, ?outcome, "Recover Unsaved Work");
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/recovery_dialog.rs"]
+mod tests;

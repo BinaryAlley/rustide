@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{
     App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Modifiers, Pixels, Point, Render, SharedString, Task,
-    VisualTestContext, Window, div, px,
+    VisualTestContext, Window, div, point, px,
 };
 use rustide_commands::CommandOutcome;
 use rustide_editor::{EditorModel, EditorSettings, PreparedChange, TextToChange};
@@ -26,7 +26,8 @@ use serde_json::{Value, json};
 
 use crate::{
     file_command_shell::FileCommandShell,
-    options_shell::{click, drawn},
+    main_window::tooltip_after_resting_at,
+    options_shell::{bounds_of, click, drawn},
 };
 
 /// The state with the copies.
@@ -123,20 +124,38 @@ fn changed_file(path: &Path, base: &str) -> CopiedDocument {
     }
 }
 
-/// Leaves a copy of each of `documents` with its text behind, as a crash does, and starts a shell with a main window that offers them. Files that end in `note`
-/// open in an editor with a text, and those that end in `txt` in one without.
+/// Leaves a copy of each of `documents` with its text behind, as a crash does, and starts a shell that offers them ([`shell_with_what_is_left`]).
 ///
 /// # Panics
 ///
 /// Panics when a copy cannot be written or the shell cannot be set up, which makes the test fail.
-#[expect(clippy::expect_used, reason = "a test setup that fails must fail the test")]
 fn shell_after_a_crash(files: &SolutionOnDisk, documents: &[(CopiedDocument, &str)]) -> FileCommandShell {
+    leave(files, documents);
+    shell_with_what_is_left(files)
+}
+
+/// Leaves a copy of each of `documents` with its text behind, as a crash does.
+///
+/// # Panics
+///
+/// Panics when a copy cannot be written, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a test setup that fails must fail the test")]
+fn leave(files: &SolutionOnDisk, documents: &[(CopiedDocument, &str)]) {
     let mut store = RecoveryStore::new(&files.key_folder());
     for (document, text) in documents {
         let id = store.open_copy();
         store.write(id, document, text, SystemTime::now()).expect("the copy is written");
     }
-    drop(store);
+}
+
+/// Starts a shell with a main window that offers the copies that were left behind. Files that end in `note` open in an editor with a text, and those that end
+/// in `txt` in one without.
+///
+/// # Panics
+///
+/// Panics when the shell cannot be set up, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a test setup that fails must fail the test")]
+fn shell_with_what_is_left(files: &SolutionOnDisk) -> FileCommandShell {
     let mut shell = FileCommandShell::new().expect("the shell can be set up");
     let (solution, well) = (shell.solution.clone(), shell.documents.clone());
     shell.context.update(|app| {
@@ -216,6 +235,149 @@ fn simulate_click_when_the_dialog_is_open_should_choose_and_recover() {
     assert_eq!(solution, Some(json!(false)));
     assert_eq!((texts(&shell), shell.context.windows().len()), (vec!["mine\n".to_owned()], 1));
     assert_eq!(rows(&shell), [("b.note".to_owned(), false, false)], "what was not ticked is kept");
+}
+
+/// Covers RECOVER-040, "its keys", with RECOVER-042 to RECOVER-044: the default button has the focus at first, Tab and the arrow keys go to the other one and
+/// around, Space and Enter press the one with the focus, and Esc closes the dialog without deciding anything.
+#[test]
+fn simulate_keystrokes_when_a_button_has_the_focus_should_press_that_one() {
+    let (recovered, declined, undecided) = ((vec!["mine\n".to_owned()], None), (Vec::new(), Some(json!(true))), (Vec::new(), Some(json!(false))));
+    let cases = [
+        ("space", &recovered),
+        ("enter", &recovered),
+        ("right space", &declined),
+        ("tab enter", &declined),
+        ("left enter", &declined),
+        ("right left enter", &recovered),
+        ("right ctrl-left enter", &declined),
+        ("right up enter", &declined),
+        ("escape", &undecided),
+        ("right escape", &undecided),
+    ];
+    for (keys, expected) in cases {
+        // Arrange
+        let files = SolutionOnDisk::new();
+        let path = files.write("a.note", "a line\n");
+        let shell = shell_after_a_crash(&files, &[(changed_file(&path, "a line\n"), "mine\n")]);
+        let mut dialog = dialog_of(&shell);
+
+        // Act
+        dialog.simulate_keystrokes(keys);
+        shell.settle();
+
+        // Assert
+        let is_declined = shell.state(STATE).pointer("/copies/0/isDeclined").cloned();
+        assert_eq!((&(texts(&shell), is_declined), shell.context.windows().len()), (expected, 1), "keys: {keys}");
+    }
+}
+
+/// Covers RECOVER-040, "its keys", with RECOVER-041 and RECOVER-045: Tab goes from the buttons around to the list and to the check box of the solution. In the
+/// list the arrow keys select a row, Space turns its tick around, and Enter recovers what is ticked, as everywhere in the dialog.
+#[test]
+fn simulate_keystrokes_when_the_list_has_the_focus_should_choose_and_recover() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [one, other] = ["a.note", "b.note"].map(|name| files.write(name, "a line\n"));
+    let with_solution = CopiedDocument { solution: Some(files.solution_path()), ..changed_file(&one, "a line\n") };
+    let shell = shell_after_a_crash(&files, &[(with_solution, "mine\n"), (changed_file(&other, "a line\n"), "too\n")]);
+    let mut dialog = dialog_of(&shell);
+    let is_solution_ticked = || shell.state(STATE).pointer("/solution/isTicked").cloned();
+
+    // Act
+    dialog.simulate_keystrokes("tab tab down space");
+    let after_the_row = (rows(&shell), is_solution_ticked());
+    dialog.simulate_keystrokes("space up space tab space");
+    let after_the_solution = (rows(&shell), is_solution_ticked());
+    dialog.simulate_keystrokes("shift-tab enter");
+    shell.settle();
+
+    // Assert
+    let named = |ticks: [bool; 2], selected: usize| vec![("b.note".to_owned(), ticks[0], selected == 0), ("a.note".to_owned(), ticks[1], selected == 1)];
+    assert_eq!(after_the_row, (named([true, false], 1), Some(json!(true))));
+    assert_eq!(after_the_solution, (named([false, true], 0), Some(json!(false))));
+    assert_eq!((texts(&shell), shell.context.windows().len()), (vec!["mine\n".to_owned()], 1));
+}
+
+/// Covers RECOVER-041: a copy that is damaged is listed below the good one without a check box, and neither a click nor a key ticks it. Covers RECOVER-044 with
+/// the mouse too: the button in the title bar closes the dialog, and nothing is decided.
+#[test]
+fn simulate_click_when_a_copy_is_damaged_should_not_tick_it() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [good, bad] = ["a.note", "b.note"].map(|name| files.write(name, "a line\n"));
+    leave(&files, &[(changed_file(&bad, "a line\n"), "too\n")]);
+    damage_copies(&files);
+    leave(&files, &[(changed_file(&good, "a line\n"), "mine\n")]);
+    let shell = shell_with_what_is_left(&files);
+    let mut dialog = dialog_of(&shell);
+    let remarks = || {
+        let copies = shell.state(STATE).get("copies").and_then(Value::as_array).cloned().unwrap_or_default();
+        copies.iter().map(|copy| (copy.get("remark").cloned().unwrap_or_default(), copy.get("isTicked") == Some(&json!(true)))).collect::<Vec<_>>()
+    };
+    let damaged = remarks().iter().position(|(remark, _)| remark == "damaged").expect("a damaged copy is listed");
+
+    // Act
+    let has_check = [damaged, 1 - damaged].map(|row| bounds_of(&mut dialog, &format!("recovery-row-{row}-check")).is_some());
+    click(&mut dialog, &format!("recovery-row-{damaged}-remark"));
+    dialog.simulate_keystrokes("shift-tab tab space");
+    let ticks: Vec<bool> = remarks().iter().map(|(_, is_ticked)| *is_ticked).collect();
+    click(&mut dialog, "dialog-close");
+    shell.settle();
+
+    // Assert
+    assert_eq!(has_check, [false, true]);
+    assert_eq!((ticks.get(damaged), ticks.len()), (Some(&false), 2));
+    let copies = shell.state(STATE).get("copies").and_then(Value::as_array).cloned().unwrap_or_default();
+    assert!(copies.iter().all(|copy| copy.get("isDeclined") == Some(&json!(false))), "{copies:?}");
+    assert_eq!((texts(&shell), shell.context.windows().len()), (Vec::new(), 1));
+}
+
+/// Overwrites every copy that was left behind for `files`, as a broken disk may.
+///
+/// # Panics
+///
+/// Panics when a copy cannot be written, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a test setup that fails must fail the test")]
+fn damage_copies(files: &SolutionOnDisk) {
+    for folder in fs::read_dir(RecoveryStore::new(&files.key_folder()).folder()).expect("there are copies").filter_map(Result::ok) {
+        for file in fs::read_dir(folder.path()).expect("the folder can be read").filter_map(Result::ok) {
+            let length = file.metadata().expect("the file is there").len();
+            if length > 0 {
+                fs::write(file.path(), vec![0; usize::try_from(length).unwrap_or_default()]).expect("the copy can be damaged");
+            }
+        }
+    }
+}
+
+/// Covers RECOVER-040 and RECOVER-048: in every column a text that is cut off is shown whole while the pointer rests on it, and one that fits is not.
+#[test]
+fn simulate_mouse_move_when_a_text_is_cut_off_should_show_all_of_it() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let path = files.write("a-rather-long-name.note", "another line\n");
+    let shell = shell_after_a_crash(&files, &[(changed_file(&path, "a line\n"), "mine\n")]);
+    let mut dialog = dialog_of(&shell);
+    let mut has_tooltip = |column: &str| {
+        // Behind the check box that stands before the name.
+        let cell = drawn(&mut dialog, &format!("recovery-row-0-{column}"));
+        let position = point(cell.left() + px(40.0), cell.center().y);
+        let is_shown = tooltip_after_resting_at(&mut dialog, position).is_some();
+        assert_eq!(tooltip_after_resting_at(&mut dialog, Point::default()), None, "{column}: no tooltip shows away from the list");
+        is_shown
+    };
+
+    for (column, narrow, wide) in [("name", "60", "300"), ("time", "60", "300"), ("remark", "60", "300"), ("folder", "160", "2000")] {
+        // Act
+        let shown = [narrow, wide].map(|width| {
+            shell.run("recovery.set-column-width", &[("column", column), ("width", width)]);
+            shell.settle();
+            has_tooltip(column)
+        });
+        shell.run("recovery.set-column-width", &[("column", column), ("width", "100")]);
+
+        // Assert
+        assert_eq!(shown, [true, false], "column: {column}");
+    }
 }
 
 /// Returns the middle of the button with the debug selector `selector`.
