@@ -19,6 +19,7 @@ mod crash_shell;
 mod dangerous_commands;
 mod debug_limits_shell;
 mod debugger_shortcuts;
+mod decided_states;
 mod deep_messages_from_a_hostile_debugger;
 mod diagnostic_limits_for_agents;
 mod diagnostic_places_and_agents;
