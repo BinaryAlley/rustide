@@ -15,7 +15,7 @@ use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_platform::{PathSet, is_same_path, normalize_lexically, plain_path};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DELETE_FILES, DocumentEntry, FileAccess, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind, QuestionService,
-    SaveProblem, SavePurpose, StatusMessage, SystemEncoding, WaitingAccess, open_document, permission_refusal, restore_packages, save_documents,
+    SaveProblem, SavePurpose, StatusMessage, SystemEncoding, WaitingAccess, open_document, permission_refusal, restore_packages_after_change, save_documents,
 };
 use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, ProjectReferences, ProjectState, SolutionNode, TextFile};
 
@@ -427,15 +427,15 @@ fn take_in(explorer: &Entity<SolutionExplorer>, work: &ReferenceWork, end: Creat
         });
         let is_known = solution.update(app, |service, context| service.change_references(&change.project, &change.added, &change.removed, context));
         // The packages of a solution that was opened meanwhile have not changed.
-        refusal = if is_known { restore_packages(app).err() } else { None };
+        if is_known {
+            refusal = restore_packages_after_change(app, |reason, tell_app| {
+                StatusMessage::set(tell_app, format!("The references were changed, but the packages were not restored. {reason}"));
+            });
+        }
     }
     explorer.update(app, |this, context| {
         this.end_changing(work, end, context);
         if let Some(reason) = refusal {
-            // The status bar is the user's, who has not asked for what an agent lacks. It may say that Rustide waits, which stays (REFS-053).
-            if !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
-                StatusMessage::set(context, format!("The references were changed, but the packages were not restored. {reason}"));
-            }
             this.operations.set_restore_refusal(reason);
         }
     });

@@ -98,6 +98,7 @@ mod options_setting_on_two_pages;
 mod options_shell;
 mod options_window;
 mod output_service;
+mod package_restore;
 mod pane_splitters;
 mod panel_shell;
 mod panel_windows;

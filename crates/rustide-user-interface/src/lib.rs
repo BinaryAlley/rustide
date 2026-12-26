@@ -532,7 +532,7 @@ pub use output_reading::OutputReading;
 pub use output_scroll::OutputScroll;
 pub use output_service::OutputService;
 pub use output_viewport::OutputViewport;
-pub use package_restore::{RESTORE_PACKAGES, restore_packages};
+pub use package_restore::{RESTORE_PACKAGES, restore_packages, restore_packages_after_change, with_restore_refusal};
 pub use path_dialog::PathDialog;
 #[cfg(any(test, feature = "fixtures"))]
 pub use path_dialog::fail_path_dialogs;

@@ -10,7 +10,7 @@ use std::{
 };
 
 use gpui::Task;
-use rustide_user_interface::{FileAccess, OUTSIDE_PROJECT, WorkInProgress};
+use rustide_user_interface::{FileAccess, OUTSIDE_PROJECT, WorkInProgress, with_restore_refusal};
 use serde_json::{Value, json};
 
 use crate::{
@@ -276,7 +276,7 @@ impl FileOperation {
     /// Returns the operation as state.
     fn to_json(&self) -> Value {
         let failures: Vec<Value> = self.failure.iter().map(|failure| json!({ "item": failure.item, "reason": failure.reason })).collect();
-        let mut state = json!({
+        let state = json!({
             "number": self.number,
             "kind": match self.kind {
                 FileOperationKind::AddNewItem => "add-new-item",
@@ -294,10 +294,7 @@ impl FileOperation {
             },
             "failures": failures,
         });
-        if let Some((fields, refusal)) = state.as_object_mut().zip(self.restore_refusal.as_deref()) {
-            fields.insert("restoreRefusal".to_owned(), refusal.into());
-        }
-        state
+        with_restore_refusal(state, self.restore_refusal.as_deref())
     }
 }
 
