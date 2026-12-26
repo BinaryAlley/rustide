@@ -64,6 +64,29 @@ both of 2026-12-19.
 - **RESTORE-022** — **The command** `packages.restore`, "Restore NuGet Packages", does the same when the user asks for it,
   whether it seems needed or not. It is disabled without a solution and while a restore or a build runs (decision).
 
+- **RESTORE-043** â€” **What an agent wrote waits for a person.** Restoring runs what the project files say. So when an agent
+  has changed files that the projects are made from, Rustide does not restore by itself (MCPOPTIONS-061, MCPOPTIONS-066)
+  and the status bar says what is said for reading the projects (MCPOPTIONS-065). It goes on by itself as soon as a
+  person does something for which the whole solution is read or built; the command and a build of a person do that too
+  (decision, 2026-12-26).
+- **RESTORE-044** â€” **A build that restores brings packages too.** After every build that could restore, Rustide looks once
+  whether something came, and then loads the solution again as in RESTORE-012. It does not restore by itself afterwards:
+  what is missing still could not be restored. The errors of an earlier restore go when such a build begins, since the
+  build tells of them again. A build that does not restore only puts the restore after opening off until it has ended.
+  While a build waits for a restore, the bar and the cross in the status bar are those of the restore (decision,
+  2026-12-26).
+- **RESTORE-045** â€” **Features ask with one call.** A feature that changes which packages the solution needs, such as
+  adding a project or a reference (NEWPROJ-062), runs `packages.restore` for whoever is behind it, and tells them when
+  that was refused, and why (decision, 2026-12-26).
+- **RESTORE-046** â€” **What a file or another process says is checked first.** Rustide looks only at files whose absolute
+  path the language host named, at most 10,000 for each project, and at packages that NuGet's note names on this
+  computer or beside the solution, never on another one. If something is not so, nothing is known, and the packages are
+  restored (RESTORE-003). The host refuses a request whose wish about restoring it does not know (decision, 2026-12-26;
+  AGENTS.md rule 26).
+- **RESTORE-047** â€” **All projects of the solution are restored**, those too that the active configuration does not build,
+  because they are open like the others. A project that cannot be read, or projects that need each other, take nothing
+  away from the rest (decision, 2026-12-26).
+
 ### Settings
 
 - **RESTORE-030** — `packages.download-missing` ("Allow NuGet to download missing packages"), on by default as captured

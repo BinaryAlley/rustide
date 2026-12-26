@@ -33,8 +33,8 @@ below the one above it.
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
-  | Package Restore | Allow NuGet to download missing packages | check box | on | — | also switches the command that restores packages on or off | planned as on (RESTORE-030) |
-  | Package Restore | Automatically check for missing packages during build in Rustide | check box | on | — | restores them when a build starts | planned as on (RESTORE-031) |
+  | Package Restore | Allow NuGet to download missing packages | check box | on | — | also switches the command that restores packages on or off | `packages.download-missing` (RESTORE-030) |
+  | Package Restore | Automatically check for missing packages during build in Rustide | check box | on | — | restores them when a build starts | `packages.restore-before-build` (RESTORE-031) |
   | Binding Redirects | Skip applying binding redirects | check box | off | — | off lets NuGet write them into app.config and web.config | not decided |
   | Package Management | Default package management format: | list | Packages.config | documentation: PackageReference, Packages.config | references in the project file, or in a file of their own as in old projects | not decided; PackageReference is the better default, SDK-style projects need it (proposal) |
   | Package Management | Prompt for format selection on first package install | check box | off | — | asks which of the two formats to use | not decided |

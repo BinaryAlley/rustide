@@ -147,7 +147,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   is saved meanwhile depends on how far it is (inferred).
 - **BUILD-023** (stage 1) — **Packages are restored first** when they are missing or out of date, as part of the build
   (public documentation: the .NET command line does this, and published output shows it). When nothing can have changed
-  for them, the restore is left out (UPTODATE-040).
+  for them, the restore is left out (UPTODATE-040). Two settings turn it off (RESTORE-030, RESTORE-031), and a build waits
+  for a restore that runs already (RESTORE-020).
 
 ### While it runs
 
