@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::{
     creation_shell::NEW,
     dialog_first_page_view::{click, opened_with, place_of},
-    dialog_shell::{CHOOSE_OPTIONS, CLOSE, DialogShell, offered},
+    dialog_shell::{BACK, CHOOSE_OPTIONS, CLOSE, DialogShell, offered},
 };
 
 /// Opens the dialog a second time, with the kinds of the last time, while the SDK is still asked. Returns its window.
@@ -114,4 +114,27 @@ fn tab_when_the_second_page_needs_more_room_should_show_the_focused_box() {
     assert!(before.bottom() > button.top(), "there is room for all of them: {before:?} {button:?}");
     assert_eq!(dialog.field("/place/isSameDirectory"), json!(true), "the check box has the focus");
     assert!(after.bottom() <= button.top(), "the focused box is out of sight: {after:?} {button:?}");
+}
+
+/// Covers NEWPROJ-107: a page that was scrolled and is shown again begins at its top, where the control with the focus is.
+#[test]
+fn next_when_the_page_was_scrolled_before_should_show_it_from_its_top() {
+    // Arrange
+    let mut dialog = DialogShell::new().expect("the shell can be set up");
+    let mut window = opened_with(&mut dialog, NEW).expect("the window opens");
+    dialog.go_to_place().expect("the second page opens");
+    window.simulate_resize(size(px(900.0), px(320.0)));
+    let before = place_of(&mut window, "project-place-name").expect("the box is there");
+    window.simulate_keystrokes("tab tab tab tab tab");
+    let scrolled = place_of(&mut window, "project-place-name").expect("the box is there");
+    dialog.act(BACK, &[]).expect("there is a page before");
+    window.run_until_parked();
+
+    // Act
+    dialog.go_to_place().expect("the second page opens");
+
+    // Assert
+    let after = place_of(&mut window, "project-place-name").expect("the box is there");
+    assert!(scrolled.top() < before.top(), "nothing was scrolled: {scrolled:?} {before:?}");
+    assert_eq!(after, before);
 }

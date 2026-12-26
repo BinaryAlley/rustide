@@ -27,7 +27,7 @@ const KIND: &str = "kind";
 /// The name of the language of a kind, which is null for a kind that is for none.
 const LANGUAGE: &str = "language";
 
-/// The name of what the .NET SDK names a kind by, which is null when that is not known.
+/// The name of what the .NET SDK names a kind by, which is left out when that is not known.
 const GROUP: &str = "group";
 
 /// The file beside the settings that keeps what was chosen for the projects that were created last (NEWPROJ-113). Several Rustides can use it at once.
@@ -80,7 +80,7 @@ impl ProjectChoicesFile {
             change(&mut choices);
             choices.locations.truncate(Self::CAPACITY);
             choices.kinds.truncate(Self::CAPACITY);
-            let kinds = choices.kinds.iter().map(|used| json!({ KIND: used.kind, LANGUAGE: used.language, GROUP: used.group })).collect();
+            let kinds = choices.kinds.iter().map(entry_of).collect();
             kept.insert(FORMAT.to_owned(), CURRENT_FORMAT.into());
             kept.insert(LOCATIONS.to_owned(), json!(choices.locations));
             kept.insert(SAME_DIRECTORY.to_owned(), choices.is_same_directory.into());
@@ -109,6 +109,15 @@ fn choices_in(kept: &Map<String, Value>) -> ProjectChoices {
         is_same_directory: kept.get(SAME_DIRECTORY).and_then(Value::as_bool).unwrap_or_default(),
         kinds: listed(KINDS).filter_map(kind_in).take(ProjectChoicesFile::CAPACITY).collect(),
     }
+}
+
+/// Returns the entry for `used`, without a group when none is known.
+fn entry_of(used: &UsedProjectKind) -> Value {
+    let mut entry = json!({ KIND: used.kind, LANGUAGE: used.language });
+    if let (Some(fields), Some(group)) = (entry.as_object_mut(), &used.group) {
+        fields.insert(GROUP.to_owned(), group.clone().into());
+    }
+    entry
 }
 
 /// Returns the kind that `entry` names, if it is one.

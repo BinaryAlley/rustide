@@ -4,7 +4,7 @@ use std::path::Path;
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_platform::is_same_path;
@@ -123,6 +123,7 @@ impl PlacePageView {
 
     /// Gives the project name the focus, all selected, so that typing replaces it (NEWPROJ-021).
     pub(crate) fn begin(&self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.scroll.set_offset(Point::default());
         window.focus(&self.name.focus_handle(context), context);
         self.name.update(context, TextField::select_all);
     }

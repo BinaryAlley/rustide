@@ -4,8 +4,8 @@ use std::mem;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _,
+    MouseButton, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _,
 };
 use rustide_commands::CommandArguments;
 use rustide_host_protocol::ProjectKindOptionType;
@@ -85,6 +85,7 @@ impl OptionPageView {
     /// Gives the first option the focus (NEWPROJ-110).
     pub(crate) fn begin(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         self.refresh(context);
+        self.scroll.set_offset(Point::default());
         if let Some(first) = self.controls(context).first() {
             window.focus(first, context);
         }

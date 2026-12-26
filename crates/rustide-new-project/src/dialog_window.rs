@@ -103,6 +103,7 @@ impl DialogWindow {
     fn focus_first(&self, window: &mut Window, context: &mut Context<'_, Self>) {
         if let Some(first) = self.controls(context).first() {
             window.focus(first, context);
+            self.scroll_to_focus(window, context);
         }
     }
 
