@@ -1,12 +1,14 @@
 //! The [`AdditionRun`] type.
 
+use std::slice;
+
 use gpui::{App, AsyncApp, Entity};
 use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_platform::is_same_path;
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DebugService, DocumentEntry, FileAccess, OPEN_SOLUTIONS, OpenSolutionSaves, Question, QuestionAnswer, QuestionError,
-    QuestionKind, QuestionService, SaveProblem, SavePurpose, SolutionService, WaitingAccess, changed_files, open_document, restore_packages_after_change,
-    save_changed_files_only, save_documents,
+    QuestionKind, QuestionService, SaveProblem, SavePurpose, SolutionService, WaitingAccess, changed_files, follow_changed_files, main_document_well,
+    open_document, restore_packages_after_change, save_changed_files_only, save_documents,
 };
 
 use crate::{addition_log::AdditionResult, error::AdditionProblem, wanted_project::WantedProject};
@@ -73,6 +75,10 @@ impl AdditionRun {
         drop((following, under_way));
         let mut message = format!("{} was added to the solution.", self.wanted.name());
         app.update(|taking_app| {
+            if let Some(documents) = main_document_well(taking_app) {
+                // A tab with the solution file shows what is in it now (FILEOP-094).
+                follow_changed_files(&documents, slice::from_ref(&self.wanted.solution), taking_app);
+            }
             if self.is_solution_open(taking_app) {
                 // Before the solution is told: when it has to wait for a person, it says so, and that stays (NEWPROJ-074).
                 self.wanted.tell(message.clone(), AdditionResult::Succeeded, taking_app);

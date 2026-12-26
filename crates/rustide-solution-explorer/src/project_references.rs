@@ -7,6 +7,7 @@
 use std::{
     iter,
     path::{Path, PathBuf},
+    slice,
     sync::{Arc, atomic::AtomicBool},
 };
 
@@ -15,7 +16,8 @@ use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_platform::{PathSet, is_same_path, normalize_lexically, plain_path};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DELETE_FILES, DocumentEntry, FileAccess, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind, QuestionService,
-    SaveProblem, SavePurpose, StatusMessage, SystemEncoding, WaitingAccess, open_document, permission_refusal, restore_packages_after_change, save_documents,
+    SaveProblem, SavePurpose, StatusMessage, SystemEncoding, WaitingAccess, follow_changed_files, main_document_well, open_document, permission_refusal,
+    restore_packages_after_change, save_documents,
 };
 use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, ProjectReferences, ProjectState, SolutionNode, TextFile};
 
@@ -419,6 +421,10 @@ fn take_in(explorer: &Entity<SolutionExplorer>, work: &ReferenceWork, end: Creat
     let change = &work.change;
     let mut refusal = None;
     if end == CreationEnd::Succeeded {
+        if let Some(documents) = main_document_well(app) {
+            // A tab with the project file shows what is in it now (FILEOP-094).
+            follow_changed_files(&documents, slice::from_ref(&change.project), app);
+        }
         let solution = explorer.update(app, |this, context| {
             this.select_beside_removed(change, context);
             // Before the solution is told: when it has to wait for a person, it says so, and that stays (REFS-053).
