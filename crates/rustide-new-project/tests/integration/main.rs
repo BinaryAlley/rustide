@@ -13,6 +13,7 @@ mod creating_reading;
 mod creation_shell;
 mod dialog_first_page;
 mod dialog_first_page_view;
+mod dialog_for_agents;
 mod dialog_second_page;
 mod dialog_second_page_view;
 mod dialog_shell;

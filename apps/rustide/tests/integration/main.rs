@@ -69,6 +69,7 @@ mod memory_profiler_over_mcp;
 mod menus_in_context;
 mod messages_and_entries;
 mod missing_files;
+mod new_projects_and_agents;
 mod next_statement_and_agents;
 mod one_document_for_a_file;
 mod options_and_agents;
