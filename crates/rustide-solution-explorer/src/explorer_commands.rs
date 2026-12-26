@@ -361,15 +361,6 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(EDIT_PROJECT_FILE, "Edit Project File").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SET_AS_STARTUP_PROJECT, "Set as Startup Project").with_parameters(OPTIONAL_NODE_PARAMETERS),
-        Command::new(ADD_NEW_PROJECT, "New Project...")
-            .with_long_label("Add New Project...")
-            .with_icon("new-project")
-            .with_parameters(OPTIONAL_NODE_PARAMETERS)
-            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)])),
-        Command::new(ADD_EXISTING_PROJECT, "Existing Project...")
-            .with_long_label("Add Existing Project...")
-            .with_parameters(OPTIONAL_NODE_PARAMETERS)
-            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)])),
         Command::new(SELECT_NODE, "Select Node").with_parameters(NODE_PARAMETERS),
         Command::new(EXPAND_NODE, "Expand Node").with_parameters(NODE_PARAMETERS),
         Command::new(COLLAPSE_NODE, "Collapse Node").with_parameters(NODE_PARAMETERS),
@@ -396,6 +387,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(CANCEL_NEW_ITEM, "Cancel New Item"),
         Command::new(STOP_FILE_OPERATION, "Stop File Operation").with_parameters(STOP_FILE_OPERATION_PARAMETERS),
     ];
+    commands.extend(project_commands());
     commands.extend(reference_commands());
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED {
         let mut command = Command::new(CommandId::new(id), label).with_agent_access(agent_access(id)).not_implemented();
@@ -414,6 +406,21 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         .into_iter()
         .map(|command| if FOCUSED_SHORTCUTS.contains(&command.id.as_str()) { command.with_shortcut_context(TREE_CONTEXT) } else { command })
         .collect()
+}
+
+/// Returns the commands that add a project to the solution (NEWPROJ-002, NEWPROJ-050).
+fn project_commands() -> [Command; 2] {
+    [
+        Command::new(ADD_NEW_PROJECT, "New Project...")
+            .with_long_label("Add New Project...")
+            .with_icon("new-project")
+            .with_parameters(OPTIONAL_NODE_PARAMETERS)
+            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)])),
+        Command::new(ADD_EXISTING_PROJECT, "Existing Project...")
+            .with_long_label("Add Existing Project...")
+            .with_parameters(OPTIONAL_NODE_PARAMETERS)
+            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)])),
+    ]
 }
 
 /// Returns the commands for references between projects (REFS-051).
