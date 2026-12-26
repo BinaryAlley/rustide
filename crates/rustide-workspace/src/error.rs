@@ -643,12 +643,15 @@ impl From<ConfigurationFileError> for WindowLayoutFileError {
     }
 }
 
-/// Why an AI agent may not write something: nobody would know of it later (MCPOPTIONS-067). The texts are the ones the agent is told.
+/// Why an AI agent may not write something: nobody would know of it later (MCPOPTIONS-067, GITBASE-103). The texts are the ones the agent is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AgentNoteError {
     /// It would change files that the projects are built from.
     #[error("This did not run. Rustide could not note that an AI agent changes files that the projects are built from.")]
     Projects,
+    /// It would change files of a Git repository for which a program is configured that Git runs for reading (GITBASE-103).
+    #[error("This did not run. Rustide could not note that an AI agent changes files of this Git repository.")]
+    Repository,
 }
 
 /// Why something could not be remembered about a solution.

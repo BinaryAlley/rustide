@@ -68,6 +68,7 @@ use crate::{
     operation_kind::OperationKind,
     operation_list::{BranchOutcome, OperationList, RequestedOperation, StartedOperation},
     program_starter::ProgramStarter,
+    reading_guard::{LookedUp, ReadingGuard},
     remotes_dialog::{RemotesState, register_remotes_commands},
     repository_picker::register_repository_picker,
     repository_state::RepositoryState,
@@ -124,6 +125,13 @@ const BAR_NAMING_DELAY: Duration = Duration::from_secs(2);
 /// Why an operation that waited for its turn or for an answer is dropped when its solution or repository is no longer shown (GITBASE-015).
 pub(crate) const STALE_OPERATION_PROBLEM: &str = "Nothing was done, because another solution or repository was opened meanwhile.";
 
+/// What a person reads when Rustide does not read the repository by itself (GITBASE-103).
+const WAITING_MESSAGE: &str = "Rustide has not read the Git repository again, because an AI agent changed files and Git would run a program that lies among \
+     them. Refresh to go on.";
+
+/// What a person reads who wants an operation for which there was nothing to do when Rustide read last, before it began to wait.
+const READING_FIRST: &str = "Rustide reads the Git repository again first, because what it knew was old. Try this again after that.";
+
 /// The name of the output that holds everything Git, the user's hooks and the servers wrote (GITBASE-035).
 pub(crate) const OUTPUT_NAME: &str = "Git";
 
@@ -134,6 +142,16 @@ const MESSAGE_TEXT: &[CommandParameter] =
 /// The commit or stash whose files `git.commit-files` reads (GITHISTORY-091, GITSTASH-030).
 const COMMIT_ARGUMENT: &[CommandParameter] =
     &[CommandParameter { name: "commit", description: "The id of the commit or stash whose files are read.", kind: ParameterKind::Text, is_required: true }];
+
+/// Who wants the next read of the repository.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum NextRead {
+    /// Rustide itself or an agent, so the read may have to wait for a person (GITBASE-103).
+    #[default]
+    OfRustide,
+    /// A person, for whom nothing waits.
+    OfPerson,
+}
 
 /// The one reader of the open solution's repository for the whole of Rustide, and the one place that changes it (GITBASE-010, GITBASE-030). Everything that
 /// shows something about the repository observes it.
@@ -160,6 +178,12 @@ pub struct GitService {
     read: Option<Task<()>>,
     /// Whether the user asked for another read while one was running.
     is_refresh_wanted: bool,
+    /// What tells whether Rustide may read by itself (GITBASE-103).
+    guard: Arc<ReadingGuard>,
+    /// Whether Rustide has not read when it wanted to, because it waits for a person.
+    waits_for_person: bool,
+    /// Who wants the next read.
+    next_read: NextRead,
     /// The changes since the last read was started.
     changes: Option<Changes>,
     /// The wait until the changes are read.
@@ -747,7 +771,11 @@ impl GitService {
         let ServiceSetup { reader, operation_runner, message_folder, folder_watch, program_starter, output, author_image_downloader } = setup;
         let (followed_folders, wanted_folders) = async_channel::unbounded();
         let subscriptions = Self::subscriptions(context, solution, documents);
+        let guard = ReadingGuard::new(Evaluations::gate(context), Arc::clone(&reader));
         Self {
+            guard,
+            waits_for_person: false,
+            next_read: NextRead::OfRustide,
             reader,
             folder: None,
             state: Arc::new(RepositoryState::NoSolution),
@@ -839,6 +867,7 @@ impl GitService {
                 }
             }),
             context.observe_global::<RecentSolutions>(Self::start_repository_scan),
+            context.observe_global::<SettingsRegistry>(|this, context| this.guard.set_may_run_programs(AgentPermissions::is_on(context, &RUN_PROGRAMS))),
         ]
     }
 
@@ -856,7 +885,8 @@ impl GitService {
             tracing::warn!(%error, "the Solution Explorer shows nothing of Git");
         }
         Self::register_exit(service, app);
-        change_marks::register(app, service, reader);
+        let guard = Arc::clone(&service.read(app).guard);
+        change_marks::register(app, service, reader, guard);
         Ok(())
     }
 
@@ -870,7 +900,7 @@ impl GitService {
         });
     }
 
-    /// Returns whether a read is running.
+    /// Returns whether a read is running, or it is looked up whether one has to wait (GITBASE-103).
     pub const fn is_reading(&self) -> bool {
         self.read.is_some()
     }
@@ -1278,7 +1308,7 @@ impl GitService {
 
     /// Registers the commands, and the permission that some of them need. They do not keep `service` alive.
     fn register_commands(service: &Entity<Self>, app: &mut App) -> Result<(), CommandError> {
-        CommandDispatcher::register(app, Command::new(REFRESH, "Refresh"), Some(handler(service, |this, _, context| this.refresh(context))))?;
+        CommandDispatcher::register(app, Command::new(REFRESH, "Refresh"), Some(handler(service, |this, _, context| this.refresh_as_asked(context))))?;
         AgentPermissions::register(app, COMMIT_ENTRY)?;
         register_saving_questions(app)?;
         register_change_questions(app)?;
@@ -1338,7 +1368,7 @@ impl GitService {
             started.update(handler_app, |this, context| this.run_command(command, arguments, context)).unwrap_or_else(|error| Err(error.to_string()))
         });
         CommandDispatcher::register_maybe_starting(app, command.command(), start)?;
-        set_check(app, command.command().id, service, move |this, check_app| this.check_command(command, check_app));
+        set_check(app, command.command().id, service, move |this, check_app| this.check_can_run(command, check_app));
         Self::set_operation_agent_needs(service, app, command);
         Ok(())
     }
@@ -1510,7 +1540,7 @@ impl GitService {
         let repository = StateRegistry::register(
             app,
             "git.repository",
-            "The Git repository of the open solution: whether it can be used, its branch, the commits that only one side has, the merge or the like in progress and the numbers of changed files. runningOperation is what Rustide is doing with it right now. operations tells how the last 20 operations went: each has the number that its command returned, and its result is running, succeeded, failed or cancelled. message is what the message bar says.",
+            "The Git repository of the open solution: whether it can be used, its branch, the commits that only one side has, the merge or the like in progress and the numbers of changed files. runningOperation is what Rustide is doing with it right now. operations tells how the last 20 operations went: each has the number that its command returned, and its result is running, succeeded, failed or cancelled. message is what the message bar says. waitsForPerson says that the repository was not read again, because an AI agent changed files and Git would run a program that lies among them, so the state is old until a person refreshes.",
             reader,
         );
         let listed = service.downgrade();
@@ -1617,6 +1647,30 @@ impl GitService {
         }
     }
 
+    /// Reads the repository because somebody has asked for it (GITBASE-014). A person goes on by that, and an agent needs Run Programs while Rustide waits
+    /// (GITBASE-103).
+    fn refresh_as_asked(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.folder.is_some() {
+            match CommandDispatcher::origin(context) {
+                CommandOrigin::User => {
+                    self.end_waiting_for_person(context);
+                    self.next_read = NextRead::OfPerson;
+                }
+                CommandOrigin::Agent(_) if self.waits_for_person => AgentPermissions::check_waiting(context, &[&RUN_PROGRAMS])?,
+                CommandOrigin::Agent(_) | CommandOrigin::Rustide => {}
+            }
+        }
+        self.refresh(context)
+    }
+
+    /// Takes in that a person goes on in the repository that is shown: what agents have written up to now no longer keeps Rustide from reading (GITBASE-103).
+    fn end_waiting_for_person(&self, context: &Context<'_, Self>) {
+        let top_folder = self.state.snapshot().map(|snapshot| snapshot.top_folder.clone());
+        self.guard.go_on(self.read_folder().into_iter().chain(top_folder));
+        let guard = Arc::clone(&self.guard);
+        context.background_spawn(async move { guard.settle() }).detach();
+    }
+
     /// Reads the repository at once, or as soon as the read that runs has ended (GITBASE-014).
     fn refresh(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         if self.folder.is_none() {
@@ -1694,6 +1748,8 @@ impl GitService {
     fn leave_repository(&mut self, context: &mut Context<'_, Self>) {
         self.read = None;
         self.is_refresh_wanted = false;
+        self.next_read = NextRead::OfRustide;
+        self.stop_waiting(context);
         self.changes = None;
         self.pause = None;
         self.last_read = None;
@@ -1812,14 +1868,86 @@ impl GitService {
     }
 
     /// Starts reading the repository of the open solution, or the repository the user chose (GITBAR-013), if any. All changes up to now are read with it.
+    /// Unless a person has asked for it, what agents have written is looked up first, if there can be anything, and then Rustide may have to wait
+    /// (GITBASE-103).
     fn start_read(&mut self, context: &mut Context<'_, Self>) {
-        let Some(folder) = self.read_folder() else {
+        let wanted_folder = self.read_folder();
+        self.guard.show(wanted_folder.as_deref());
+        let Some(folder) = wanted_folder else {
             drop_in_background(self.untold_operations.take_ended(), context);
             return;
         };
         self.is_refresh_wanted = false;
         self.changes = None;
         self.pause = None;
+        self.guard.set_may_run_programs(AgentPermissions::is_on(context, &RUN_PROGRAMS));
+        if mem::take(&mut self.next_read) == NextRead::OfPerson || !self.guard.has_to_look() {
+            self.read_now(&folder, context);
+            return;
+        }
+        let (guard, looked_up_folder) = (Arc::clone(&self.guard), folder.clone());
+        let look_up = context.background_spawn(async move { guard.look_up(&looked_up_folder) });
+        self.read = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let looked_up = look_up.await;
+            if service.update(task_context, |this, update_context| this.follow_look_up(looked_up, &folder, update_context)).is_err() {
+                tracing::debug!("the Git service was gone before it knew whether it may read");
+            }
+        }));
+        context.notify();
+    }
+
+    /// Reads the repository in `folder`, or waits for a person, as `looked_up` says.
+    fn follow_look_up(&mut self, looked_up: LookedUp, folder: &Path, context: &mut Context<'_, Self>) {
+        if mem::take(&mut self.next_read) == NextRead::OfPerson {
+            self.is_refresh_wanted = false;
+            self.read_now(folder, context);
+            return;
+        }
+        match looked_up {
+            // An agent has written something meanwhile, so the configuration counts now.
+            LookedUp::NobodyWrote(mark) if self.guard.has_written_since(mark) => self.start_read(context),
+            LookedUp::NobodyWrote(_) | LookedUp::MayRead => self.read_now(folder, context),
+            LookedUp::Waits => self.wait_for_person(context),
+        }
+    }
+
+    /// Leaves everything as it was read last, and says that Rustide waits for a person (GITBASE-103).
+    fn wait_for_person(&mut self, context: &mut Context<'_, Self>) {
+        self.read = None;
+        self.waits_for_person = true;
+        if matches!(*self.state, RepositoryState::Reading) {
+            self.show(RepositoryState::NotRead, context);
+        }
+        // Nobody knows when their effect is read, and how they went is known.
+        self.take_over_operations(true, context);
+        self.start_next_operation(context);
+        self.bar_message = Some(BarMessage::warning(WAITING_MESSAGE));
+        StatusMessage::set(context, WAITING_MESSAGE);
+        if self.is_refresh_wanted {
+            self.start_read(context);
+        } else {
+            self.read_after_pause(context);
+        }
+        context.notify();
+    }
+
+    /// Takes back what [`Self::wait_for_person`] has said, because Rustide reads again or shows something else.
+    fn stop_waiting(&mut self, context: &mut Context<'_, Self>) {
+        if !mem::take(&mut self.waits_for_person) {
+            return;
+        }
+        if self.bar_message.as_ref().is_some_and(|message| message.text() == WAITING_MESSAGE) {
+            self.bar_message = None;
+        }
+        StatusMessage::take_back(context, WAITING_MESSAGE);
+    }
+
+    /// Starts reading the repository that `folder` is in.
+    fn read_now(&mut self, folder: &Path, context: &mut Context<'_, Self>) {
+        self.stop_waiting(context);
+        if matches!(*self.state, RepositoryState::NotRead) {
+            self.show(RepositoryState::Reading, context);
+        }
         self.progress.read_is_long = false;
         self.operations.note_read();
         let progress_delay = context.background_executor().timer(READ_PROGRESS_DELAY);
@@ -1837,7 +1965,7 @@ impl GitService {
                 tracing::debug!("the Git service was gone before a read took long");
             }
         }));
-        let running = self.reader.start_read(&folder);
+        let running = self.reader.start_read(folder);
         let executor = context.background_executor().clone();
         let started = executor.now();
         let read_rename_epoch = self.rename_epoch;
@@ -1977,6 +2105,7 @@ impl GitService {
             fields.insert("runningOperation".to_owned(), self.operations.running_to_json());
             fields.insert("operations".to_owned(), self.operations.records_to_json());
             fields.insert("message".to_owned(), self.bar_message.as_ref().map_or(Value::Null, BarMessage::to_json));
+            fields.insert("waitsForPerson".to_owned(), Value::from(self.waits_for_person));
         }
         state
     }
@@ -2031,9 +2160,23 @@ impl GitService {
         )
     }
 
-    /// Runs `command`, for which [`Self::check_command`] found nothing in the way, and returns the number of the operation, or `None` when there is a question
-    /// to be answered first.
+    /// Returns why nobody can run `command` right now, if so. While Rustide waits, what was read last can be old, so what it says keeps no person from going on
+    /// with an operation (GITBASE-103).
+    fn check_can_run(&self, command: OperationCommand, app: &App) -> Result<(), String> {
+        let is_for_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
+        if self.waits_for_person && !is_for_agent && self.operation_runner.is_some() {
+            return self.operations.check_can_start(command.kind());
+        }
+        self.check_command(command, app)
+    }
+
+    /// Runs `command`, for which [`Self::check_can_run`] found nothing in the way, and returns the number of the operation, or `None` when there is a question
+    /// to be answered first. When there is nothing to do for a person in what was read before Rustide began to wait, it reads instead (GITBASE-103).
     fn run_command(&mut self, command: OperationCommand, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        if self.waits_for_person && CommandDispatcher::origin(context) == CommandOrigin::User && self.check_command(command, context).is_err() {
+            self.refresh_as_asked(context)?;
+            return Err(READING_FIRST.to_owned());
+        }
         let mut arguments = arguments.clone();
         if command == OperationCommand::StageRename
             && arguments.get("oldPath").is_none()
@@ -3142,6 +3285,9 @@ impl GitService {
         let kind = OperationKind::of(&operation);
         self.name_after_pause(number, kind, context);
         self.name_bar_after_pause(number, kind, context);
+        if claim.is_none() && origin == CommandOrigin::User {
+            self.end_waiting_for_person(context);
+        }
         let origin = claim.as_ref().map_or(origin, |claim| claim.origin);
         let mut turn = OperationTurn { number, operation, top_folder, documents, origin, runner: self.operation_runner.clone(), allows_conflict_markers };
         let preparation = claim.is_none().then(|| turn.prepare(context));

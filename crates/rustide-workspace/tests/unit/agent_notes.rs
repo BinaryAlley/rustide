@@ -1,4 +1,4 @@
-//! Unit tests for [`AgentNotes`] (MCPOPTIONS-067).
+//! Unit tests for [`AgentNotes`] (MCPOPTIONS-067, GITBASE-103).
 
 use std::{
     fs, io,
@@ -8,6 +8,9 @@ use std::{
 use tempfile::TempDir;
 
 use super::{AgentNote, AgentNotes, FOLDER_NAME, LENGTH_LIMIT, NoteKind, NotedPlace, follow};
+
+/// Makes the content of a damaged note.
+type Damage<'content> = &'content dyn Fn(&NotesOnDisk) -> Vec<u8>;
 
 /// A folder with solutions and the notes beside them.
 struct NotesOnDisk {
@@ -19,7 +22,6 @@ struct NotesOnDisk {
 
 impl NotesOnDisk {
     /// Creates the folder, without a note.
-    #[expect(clippy::expect_used, reason = "a folder that cannot be created must fail the test that needs it")]
     fn new() -> Self {
         let folder = tempfile::tempdir().expect("a temporary folder can be created");
         for name in ["Shop/Inner", "Other"] {
@@ -102,7 +104,7 @@ fn names_for_when_there_is_a_note_should_go_by_the_solution_and_the_folders() {
 #[test]
 fn names_for_when_a_file_is_no_whole_note_should_count_it_everywhere() {
     let whole = |disk: &NotesOnDisk| String::from_utf8(disk.note(Some("Shop/Shop.slnx"), None).content()).expect("a note is text");
-    let cases: [(&str, &dyn Fn(&NotesOnDisk) -> Vec<u8>); 7] = [
+    let cases: [(&str, Damage<'_>); 7] = [
         ("empty", &|_| Vec::new()),
         ("no text", &|_| vec![0xFF, 0x00]),
         ("cut off", &|disk| whole(disk).chars().take(20).collect::<String>().into_bytes()),
@@ -155,7 +157,7 @@ fn keep_when_there_is_no_place_for_notes_should_fail_and_find_nothing() {
     let place = NotedPlace::of_solution(&disk.path("Shop/Shop.slnx"));
 
     // Act
-    let results = [disk.notes.clone(), AgentNotes::new(None)].map(|notes| (notes.keep(&note).is_err(), notes.names_for(&place).ok()));
+    let results = [&disk.notes, &AgentNotes::new(None)].map(|notes| (notes.keep(&note).is_err(), notes.names_for(&place).ok()));
 
     // Assert
     assert_eq!(results, [(); 2].map(|()| (true, Some(Vec::new()))));
@@ -175,4 +177,36 @@ fn of_solution_when_nothing_is_there_should_keep_the_name() {
     assert_eq!(place.path(), disk.path("Shop").join("Gone.slnx"));
     assert_eq!(place.folders.first().map(PathBuf::as_path), Some(disk.path("Shop").as_path()));
     assert!(place.folders.iter().all(|folder| Path::new(folder).is_absolute()));
+}
+
+/// Covers GITBASE-103, "Later sessions": a note for a repository counts for that one alone and for no solution, and one for a solution for no repository. One
+/// that is damaged counts for what its name says, and for everything when that says nothing.
+#[test]
+fn notes_for_when_there_are_notes_of_both_kinds_should_keep_them_apart() {
+    // Arrange
+    let disk = NotesOnDisk::new();
+    let of_repository = AgentNote { kind: NoteKind::Repository, place: Some(disk.path("Shop")), folders: vec![disk.path("Other")], files: Vec::new() };
+    let for_shop = disk.notes.keep(&of_repository).expect("the folder is writable");
+    let for_solution = disk.notes.keep(&disk.note(Some("Shop/Shop.slnx"), Some("Shop"))).expect("the folder is writable");
+    for name in ["repository-0.json", "projects-0.json", "0.json"] {
+        fs::write(disk.file(name), "").expect("the folder is writable");
+    }
+
+    // Act
+    let of_the_repository = |name: &str| {
+        let mut notes = disk.notes.notes_for(&NotedPlace::of_repository(&disk.folder.path().join(name))).expect("the notes can be read");
+        notes.sort_unstable_by(|first, second| first.name.cmp(&second.name));
+        notes.into_iter().map(|found| (found.name, found.note)).collect::<Vec<_>>()
+    };
+    let (shop, other) = (of_the_repository("Shop"), of_the_repository("Other"));
+    let mut solution = disk.names_for("Shop/Shop.slnx").expect("the notes can be read");
+    solution.sort_unstable();
+
+    // Assert
+    let damaged = [("0.json".to_owned(), None), ("repository-0.json".to_owned(), None)];
+    assert_eq!(other, damaged, "another repository");
+    assert!(shop.contains(&(for_shop, Some(of_repository))) && damaged.iter().all(|found| shop.contains(found)), "{shop:?}");
+    assert_eq!(shop.len(), 3, "nothing about solutions: {shop:?}");
+    assert_eq!(solution.len(), 3, "nothing about repositories: {solution:?}");
+    assert!(solution.contains(&for_solution), "{solution:?}");
 }

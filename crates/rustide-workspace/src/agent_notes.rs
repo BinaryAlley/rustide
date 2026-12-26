@@ -31,6 +31,8 @@ const LENGTH_LIMIT: u64 = 16 * 1_048_576;
 pub(crate) enum NoteKind {
     /// Evaluating the projects of solutions (MCPOPTIONS-067).
     Projects,
+    /// Reading a Git repository (GITBASE-103).
+    Repository,
 }
 
 /// That an AI agent has written something. Every path in it was followed.
@@ -38,30 +40,40 @@ pub(crate) enum NoteKind {
 pub(crate) struct AgentNote {
     /// What the note is about.
     pub(crate) kind: NoteKind,
-    /// The solution that was open, if one was.
+    /// The solution that was open, if one was, or the top folder of the repository.
     pub(crate) place: Option<PathBuf>,
-    /// The folders of the files. Without a place and a folder the note counts everywhere.
+    /// The folders of the files, or for a repository those that agents may use outside it. Without a place and a folder the note counts everywhere.
     pub(crate) folders: Vec<PathBuf>,
     /// The files, where they count only because nobody knows yet what the projects read, so that the note can go when that is known.
     pub(crate) files: Vec<PathBuf>,
 }
 
-/// What somebody asks about: a solution, wherever its name leads.
+/// A note that was found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FoundNote {
+    /// The name of its file.
+    pub(crate) name: String,
+    /// What it says, or `None` when nobody can read that.
+    pub(crate) note: Option<AgentNote>,
+}
+
+/// What somebody asks about: a solution or a repository, wherever its name leads.
 #[derive(Debug, Clone)]
 pub(crate) struct NotedPlace {
     /// The kind of the notes that count for it.
     kind: NoteKind,
-    /// The solution file.
+    /// The solution file, or the top folder of the repository.
     path: PathBuf,
-    /// The folders that the solution file is in: the one that it is named in, and the one where a link leads.
+    /// The folders that the solution file is in: the one that it is named in, and the one where a link leads. A repository has none, because only what was
+    /// noted for itself counts.
     folders: Vec<PathBuf>,
 }
 
 /// What AI agents have written, kept in Rustide's private folder until a person goes on (MCPOPTIONS-067).
 ///
-/// Each note is a file of its own whose name comes from its content. So the same note is there once, however often it is made, several Rustides never
-/// overwrite each other's, and nothing has to be locked between them. All of this reads or writes the disk, so it belongs on a background thread. Clones
-/// belong together: one that changes several notes takes a turn.
+/// Each note is a file of its own whose name comes from its kind and its content. So the same note is there once, however often it is made, several Rustides
+/// never overwrite each other's, nothing has to be locked between them, and one that is damaged still says what it is about. All of this reads or writes the
+/// disk, so it belongs on a background thread. Clones belong together: one that changes several notes takes a turn.
 #[derive(Debug, Clone)]
 pub(crate) struct AgentNotes {
     /// The folder of the notes, or `None` when the system names no private folder: then nothing can be noted.
@@ -75,12 +87,18 @@ impl NoteKind {
     const fn word(self) -> &'static str {
         match self {
             Self::Projects => "projects",
+            Self::Repository => "repository",
         }
     }
 
     /// Returns what `word` stands for.
     fn from_word(word: &str) -> Option<Self> {
-        [Self::Projects].into_iter().find(|kind| kind.word() == word)
+        [Self::Projects, Self::Repository].into_iter().find(|kind| kind.word() == word)
+    }
+
+    /// Returns whether the file `name` can hold a note of this kind. One whose name says no kind that this Rustide knows could be of any.
+    fn may_be_in(self, name: &str) -> bool {
+        name.ends_with(ENDING) && name.split_once('-').and_then(|(word, _)| Self::from_word(word)).is_none_or(|kind| kind == self)
     }
 }
 
@@ -106,12 +124,12 @@ impl AgentNote {
         Some(Self { kind: NoteKind::from_word(note.get("kind")?.as_str()?)?, place, folders: paths("folders")?, files: paths("files")? })
     }
 
-    /// Returns whether the note counts for `place`: that was open, or its folder is, contains or lies below one of the note's folders.
+    /// Returns whether the note, which is of the kind of `place`, counts for it: that was open, or its folder is, contains or lies below one of the note's
+    /// folders.
     fn counts_for(&self, place: &NotedPlace) -> bool {
         let is_everywhere = self.place.is_none() && self.folders.is_empty();
         let is_near = |folder: &PathBuf| place.folders.iter().any(|other| lies_in(folder, other) || lies_in(other, folder));
-        self.kind == place.kind
-            && (is_everywhere || self.place.as_deref().is_some_and(|path| is_same_path(path, &place.path)) || self.folders.iter().any(is_near))
+        is_everywhere || self.place.as_deref().is_some_and(|path| is_same_path(path, &place.path)) || self.folders.iter().any(is_near)
     }
 }
 
@@ -123,7 +141,12 @@ impl NotedPlace {
         Self { kind: NoteKind::Projects, path: followed, folders }
     }
 
-    /// Returns where the solution file is.
+    /// Returns the place of the repository with the top folder `top_folder`. This reads the disk.
+    pub(crate) fn of_repository(top_folder: &Path) -> Self {
+        Self { kind: NoteKind::Repository, path: follow(top_folder), folders: Vec::new() }
+    }
+
+    /// Returns where the solution file or the repository is.
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
@@ -148,7 +171,7 @@ impl AgentNotes {
     pub(crate) fn keep(&self, note: &AgentNote) -> io::Result<String> {
         let folder = self.folder.as_ref().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the system names no private folder"))?;
         let content = note.content();
-        let name = name_of(&content);
+        let name = name_of(note.kind, &content);
         let path = folder.join(&name);
         let is_there = || read_limited(&path).is_ok_and(|present| present.as_deref() == Some(content.as_slice()));
         if !is_there()
@@ -161,26 +184,35 @@ impl AgentNotes {
         Ok(name)
     }
 
-    /// Returns the names of the notes that count for `place`, those among them that cannot be read, or that another version of Rustide has made.
+    /// Returns the names of the notes that [`Self::notes_for`] finds.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::notes_for`] returns.
+    pub(crate) fn names_for(&self, place: &NotedPlace) -> io::Result<Vec<String>> {
+        self.notes_for(place).map(|notes| notes.into_iter().map(|found| found.name).collect())
+    }
+
+    /// Returns the notes that count for `place`, those among them that cannot be read, or that another version of Rustide has made.
     ///
     /// # Errors
     ///
     /// Returns the error of the operating system when nobody can say which notes there are. A folder that is not there has none.
-    pub(crate) fn names_for(&self, place: &NotedPlace) -> io::Result<Vec<String>> {
+    pub(crate) fn notes_for(&self, place: &NotedPlace) -> io::Result<Vec<FoundNote>> {
         let Some(folder) = &self.folder else { return Ok(Vec::new()) };
         let entries = match fs::read_dir(folder) {
             Ok(entries) => entries,
             Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
-        let mut names = Vec::new();
+        let mut notes = Vec::new();
         for entry in entries {
             let Ok(name) = entry?.file_name().into_string() else { continue };
-            if name.ends_with(ENDING) && note_counts(&folder.join(&name), place) {
-                names.push(name);
+            if place.kind.may_be_in(&name) {
+                notes.extend(find_note(folder, name, place));
             }
         }
-        Ok(names)
+        Ok(notes)
     }
 
     /// Takes away the note in the file `name`. One that is gone already is fine, and the log tells of one that stays.
@@ -194,13 +226,16 @@ impl AgentNotes {
     }
 }
 
-/// Returns whether the note in the file at `path` counts for `place`. One that cannot be read or makes no sense counts everywhere, and one that was taken away
-/// meanwhile nowhere.
-fn note_counts(path: &Path, place: &NotedPlace) -> bool {
-    match read_limited(path) {
-        Ok(content) => content.and_then(|bytes| AgentNote::from_content(&bytes)).is_none_or(|note| note.counts_for(place)),
-        Err(error) => error.kind() != io::ErrorKind::NotFound,
-    }
+/// Returns the note in the file `name` in `folder` if it counts for `place`. One that cannot be read or makes no sense counts everywhere, and one that was
+/// taken away meanwhile nowhere.
+fn find_note(folder: &Path, name: String, place: &NotedPlace) -> Option<FoundNote> {
+    let content = match read_limited(&folder.join(&name)) {
+        Ok(content) => content,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(_) => None,
+    };
+    let note = content.and_then(|bytes| AgentNote::from_content(&bytes)).filter(|note| note.kind == place.kind);
+    note.as_ref().is_none_or(|read| read.counts_for(place)).then_some(FoundNote { name, note })
 }
 
 /// Reads the file at `path`, or returns `None` when it is no file or longer than a note can be.
@@ -219,9 +254,9 @@ fn read_limited(path: &Path) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(content))
 }
 
-/// Returns the name of the file for a note with the text `content`.
-fn name_of(content: &[u8]) -> String {
-    hexadecimal(Sha256::digest(content)) + ENDING
+/// Returns the name of the file for a note of the kind `kind` with the text `content`.
+fn name_of(kind: NoteKind, content: &[u8]) -> String {
+    format!("{}-{}{ENDING}", kind.word(), hexadecimal(Sha256::digest(content)))
 }
 
 /// Returns where `path` leads, in the form in which paths are in notes: what is no text in a name is replaced, in all of them alike, so that such a path can

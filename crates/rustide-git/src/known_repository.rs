@@ -61,7 +61,7 @@ pub(crate) fn scan_known_repositories(solution_folder: Option<&Path>, recent_sol
 /// Returns the top folder of the repository that `folder` lies in, looking in `folder` and then in each folder above it (GITBASE-001), or `None` when
 /// `folder` is gone or lies in none. A repository is a folder with a `.git` entry that Git can use: a file, as a linked worktree or a submodule has, or a
 /// folder with something in it (GITBASE-098). It reads the disk.
-fn repository_top_folder(folder: &Path) -> Option<PathBuf> {
+pub(crate) fn repository_top_folder(folder: &Path) -> Option<PathBuf> {
     if !folder.is_dir() {
         return None;
     }

@@ -76,3 +76,4 @@ mod told_of_changed_files;
 mod told_of_files_of_hooks;
 mod unsaved_files;
 mod untrusted_repository;
+mod waiting_for_a_person;

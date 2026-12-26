@@ -2803,6 +2803,7 @@ impl GitRepositoryWindow {
         let (text, link) = match state {
             RepositoryState::NoSolution => ("Open a solution to see its Git history.".to_owned(), None),
             RepositoryState::Reading => ("Reading the repository...".to_owned(), None),
+            RepositoryState::NotRead => ("The Git repository has not been read yet.".to_owned(), Some(("Refresh", "git.refresh"))),
             RepositoryState::Read { reading, .. } => match reading {
                 RepositoryReading::Ready(_) => (String::new(), None),
                 RepositoryReading::NoRepository => ("This solution is not in a Git repository.".to_owned(), None),

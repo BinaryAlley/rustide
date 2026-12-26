@@ -4,14 +4,14 @@ use std::{
     collections::HashMap,
     mem,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use parking_lot::Mutex;
 use rustide_platform::PathSet;
 
 use crate::{
-    AgentNoteError, EvaluationCause, EvaluationRefusal, EvaluationWork,
+    AgentNoteError, EvaluationCause, EvaluationRefusal, EvaluationWork, RepositoryFinder,
     agent_notes::{AgentNote, AgentNotes, NoteKind, NotedPlace, follow},
     build_file::is_build_file,
 };
@@ -25,6 +25,9 @@ use crate::{
 /// So that this outlives the session, it is also noted in Rustide's private folder, once [`Self::keep_notes`] was told where that is (MCPOPTIONS-067). What
 /// reads or writes these notes blocks and belongs on a background thread: [`AgentWriting::note`], [`AgentWriting::end`], [`Self::settle_notes`] and
 /// [`EvaluationClearance::still_holds`].
+///
+/// Reading a Git repository can run programs too, which is for the Git feature to judge (GITBASE-103). For that the gate tells whether an agent has written
+/// anything at all since a moment ([`Self::mark`]), and keeps the notes for the repositories that a [`RepositoryFinder`] names.
 ///
 /// Everything that has something evaluated wants an [`EvaluationClearance`], which only [`Self::decide`] makes, so what forgets to ask does not compile.
 #[derive(Debug, Clone, Default)]
@@ -49,11 +52,37 @@ struct GateState {
     noted: HashMap<String, Noted>,
     /// What people have accepted whose notes are still to be taken away.
     accepted: Vec<Acceptance>,
+    /// How often a write of an agent has begun or ended.
+    activity: u64,
+    /// The folders that agents could use in this session: those of the solutions, and those that agents were given.
+    agent_folders: Vec<PathBuf>,
+    /// What knows for which repositories a write is noted.
+    repositories: Option<Weak<dyn RepositoryFinder>>,
+}
+
+/// A moment, for asking later whether an agent has written something since then. The default lies before everything.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WriteMark {
+    /// How often a write of an agent had begun or ended.
+    activity: u64,
+    /// The number of the next write.
+    next_write: u64,
+}
+
+/// That an agent has written something in a Git repository, maybe in an earlier session or in another Rustide (GITBASE-103).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepositoryNote {
+    /// The folders that agents could use outside the repository.
+    pub folders: Vec<PathBuf>,
+    /// Whether a note cannot be read, so that nobody knows these folders.
+    pub is_unreadable: bool,
 }
 
 /// A note that was made in this session.
 #[derive(Debug)]
 struct Noted {
+    /// The kind of the note.
+    kind: NoteKind,
     /// The number of the last write that it was made for.
     number: u64,
     /// The files, when they count only because nobody knew what the projects read: the note goes once it is known that no project reads them.
@@ -216,12 +245,75 @@ impl EvaluationGate {
         self.0.lock().notes = Some(AgentNotes::new(private_folder));
     }
 
-    /// Takes the solution at `solution_path` as the open one, or none.
+    /// Takes the solution at `solution_path` as the open one, or none. Agents may use its folder.
     pub fn set_solution(&self, solution_path: Option<&Path>) {
+        self.add_agent_folders(solution_path.and_then(Path::parent).map(Path::to_path_buf));
         let mut state = self.0.lock();
         state.solution = solution_path.map(Path::to_path_buf);
         // From here on nothing is known about them but what is on the disk.
-        state.noted.clear();
+        state.noted.retain(|_, noted| noted.kind != NoteKind::Projects);
+    }
+
+    /// Takes in that agents may use `folders`. What an agent has written there counts also when it may use them no longer.
+    pub fn add_agent_folders(&self, folders: impl IntoIterator<Item = PathBuf>) {
+        let mut state = self.0.lock();
+        state.agent_folders.extend(folders);
+        state.agent_folders.sort_unstable();
+        state.agent_folders.dedup();
+    }
+
+    /// Returns the folders that agents could use in this session.
+    pub fn agent_folders(&self) -> Vec<PathBuf> {
+        self.0.lock().agent_folders.clone()
+    }
+
+    /// Asks `finder` from now on for which repositories a write is noted (GITBASE-103), as long as somebody else keeps it.
+    pub fn set_repository_finder(&self, finder: Weak<dyn RepositoryFinder>) {
+        self.0.lock().repositories = Some(finder);
+    }
+
+    /// Returns whether notes are kept, so that there can be some from another session.
+    pub fn keeps_notes(&self) -> bool {
+        self.0.lock().notes.is_some()
+    }
+
+    /// Returns this moment.
+    pub fn mark(&self) -> WriteMark {
+        let state = self.0.lock();
+        WriteMark { activity: state.activity, next_write: state.next_write }
+    }
+
+    /// Returns whether an agent has written something since `mark`, or is writing.
+    pub fn has_written_since(&self, mark: WriteMark) -> bool {
+        let state = self.0.lock();
+        state.activity > mark.activity || !state.writing.is_empty()
+    }
+
+    /// Returns what is noted for the repository with the top folder `top_folder`, or `None` when nothing is (GITBASE-103). This reads the disk, so it belongs
+    /// on a background thread.
+    pub fn repository_note(&self, top_folder: &Path) -> Option<RepositoryNote> {
+        let notes = self.0.lock().notes.clone()?;
+        let _turn = notes.take_turn();
+        let found = match notes.notes_for(&NotedPlace::of_repository(top_folder)) {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!(%error, "the notes about what AI agents have written could not be read");
+                return Some(RepositoryNote { folders: Vec::new(), is_unreadable: true });
+            }
+        };
+        if found.is_empty() {
+            return None;
+        }
+        let is_unreadable = found.iter().any(|each| each.note.is_none());
+        Some(RepositoryNote { folders: found.into_iter().filter_map(|each| each.note).flat_map(|note| note.folders).collect(), is_unreadable })
+    }
+
+    /// Takes away the notes for the repository with the top folder `top_folder`, because a person has gone on there at `mark`. What was written after that, or
+    /// is still being written, stays noted. This writes to the disk, so it belongs on a background thread.
+    pub fn forget_repository(&self, top_folder: &Path, mark: WriteMark) {
+        let Some(notes) = self.0.lock().notes.clone() else { return };
+        let _turn = notes.take_turn();
+        self.forget_older(&notes, &NotedPlace::of_repository(top_folder), mark.next_write);
     }
 
     /// Returns whether [`Self::settle_notes`] would take something away.
@@ -241,15 +333,20 @@ impl EvaluationGate {
         };
         self.forget(&notes, unneeded);
         for acceptance in accepted {
-            match notes.names_for(&NotedPlace::of_solution(&acceptance.solution)) {
-                Ok(names) => {
-                    let state = self.0.lock();
-                    let seen = names.into_iter().filter(|name| !state.is_newer(name, acceptance.since)).collect();
-                    drop(state);
-                    self.forget(&notes, seen);
-                }
-                Err(error) => tracing::warn!(%error, "the notes about what AI agents have written could not be read"),
+            self.forget_older(&notes, &NotedPlace::of_solution(&acceptance.solution), acceptance.since);
+        }
+    }
+
+    /// Takes away the notes for `place`, except those about the write with the number `since`, later ones, and what is still being written.
+    fn forget_older(&self, notes: &AgentNotes, place: &NotedPlace, since: u64) {
+        match notes.names_for(place) {
+            Ok(names) => {
+                let state = self.0.lock();
+                let seen = names.into_iter().filter(|name| !state.is_newer(name, since)).collect();
+                drop(state);
+                self.forget(notes, seen);
             }
+            Err(error) => tracing::warn!(%error, "the notes about what AI agents have written could not be read"),
         }
     }
 
@@ -286,6 +383,7 @@ impl EvaluationGate {
         let mut state = self.0.lock();
         let number = state.next_write;
         state.next_write = number.saturating_add(1);
+        state.activity = state.activity.saturating_add(1);
         state.writing.insert(number, change);
         AgentWriting { gate: self.clone(), number }
     }
@@ -324,23 +422,40 @@ impl AgentWriting {
     /// Returns whether [`Self::note`] has anything to do, which nobody has to wait for otherwise.
     pub fn has_to_be_noted(&self) -> bool {
         let state = self.gate.0.lock();
-        state.notes.is_some() && state.writing.get(&self.number).is_some_and(|change| state.counts(change))
+        state.notes.is_some() && state.writing.get(&self.number).is_some_and(|change| state.repositories.is_some() || state.counts(change))
     }
 
-    /// Notes the write in Rustide's private folder, if it counts, for the open solution and for those near its files (MCPOPTIONS-067). This is done before the
-    /// writing begins. It writes to the disk, so it belongs on a background thread.
+    /// Notes the write in Rustide's private folder, if it counts, for the open solution and for those near its files (MCPOPTIONS-067), and for the repositories
+    /// where it could change what Git runs for reading (GITBASE-103). This is done before the writing begins. It reads and writes the disk and can run Git, so
+    /// it belongs on a background thread.
     ///
     /// # Errors
     ///
     /// Returns what an agent is told when that is not possible. Then the agent must not write. What a person does goes on.
     pub fn note(&self) -> Result<(), AgentNoteError> {
-        let (notes, change, solution) = {
+        let (notes, change) = {
             let state = self.gate.0.lock();
             let Some((notes, change)) = state.notes.clone().zip(state.writing.get(&self.number)) else { return Ok(()) };
+            (notes, change.clone())
+        };
+        let for_projects = self.note_for_projects(&notes, &change);
+        // Both are noted as far as that is possible, because a person's save goes on without a note.
+        let for_repositories = self.note_for_repositories(&notes, &change);
+        for_projects.and(for_repositories)
+    }
+
+    /// Notes `change` in `notes` for solutions, if it counts for them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentNoteError::Projects`] when that is not possible.
+    fn note_for_projects(&self, notes: &AgentNotes, change: &AgentChange) -> Result<(), AgentNoteError> {
+        let solution = {
+            let state = self.gate.0.lock();
             if !state.counts(change) {
                 return Ok(());
             }
-            (notes, change.clone(), state.solution.clone())
+            state.solution.clone()
         };
         let is_unsure = !change.counts_always && self.gate.0.lock().is_unsure(&change.files);
         let files = if is_unsure { change.names.iter().map(|name| follow(name)).collect() } else { Vec::new() };
@@ -354,7 +469,34 @@ impl AgentWriting {
         let mut state = self.gate.0.lock();
         // A solution that was opened meanwhile has to find the note as any other.
         if state.solution == solution {
-            state.noted.insert(name, Noted { number: self.number, unsure_files: is_unsure.then_some(change.files) });
+            let unsure_files = is_unsure.then(|| change.files.clone());
+            state.noted.insert(name, Noted { kind: NoteKind::Projects, number: self.number, unsure_files });
+        }
+        Ok(())
+    }
+
+    /// Notes `change` in `notes` for the repositories that need it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentNoteError::Repository`] when that is not possible.
+    fn note_for_repositories(&self, notes: &AgentNotes, change: &AgentChange) -> Result<(), AgentNoteError> {
+        let finder = self.gate.0.lock().repositories.as_ref().and_then(Weak::upgrade);
+        let Some(finder) = finder else { return Ok(()) };
+        let paths: Vec<PathBuf> = change.names.iter().chain(&change.folder).cloned().collect();
+        let top_folders = finder.repositories_to_note(&paths);
+        if top_folders.is_empty() {
+            return Ok(());
+        }
+        let folders: Vec<PathBuf> = self.gate.agent_folders().iter().map(|folder| follow(folder)).collect();
+        let _turn = notes.take_turn();
+        for top_folder in top_folders {
+            let note = AgentNote { kind: NoteKind::Repository, place: Some(follow(&top_folder)), folders: folders.clone(), files: Vec::new() };
+            let name = notes.keep(&note).map_err(|error| {
+                tracing::warn!(%error, "what an AI agent writes in a repository could not be noted");
+                AgentNoteError::Repository
+            })?;
+            self.gate.0.lock().noted.insert(name, Noted { kind: NoteKind::Repository, number: self.number, unsure_files: None });
         }
         Ok(())
     }
@@ -378,6 +520,7 @@ impl Drop for AgentWriting {
     fn drop(&mut self) {
         let mut state = self.gate.0.lock();
         let change = state.writing.remove(&self.number).unwrap_or_default();
+        state.activity = state.activity.saturating_add(1);
         let mut written = mem::take(&mut state.written);
         written.extend(change);
         state.written = written;

@@ -20,6 +20,8 @@ pub(crate) enum RepositoryState {
     NoSolution,
     /// The repository is read for the first time.
     Reading,
+    /// The repository was not read yet, and Rustide waits for a person before it does (GITBASE-103).
+    NotRead,
     /// The repository was read.
     Read {
         /// What was found.
@@ -56,7 +58,7 @@ impl RepositoryState {
     pub(crate) fn after_read(&self, reading: Option<RepositoryReading>) -> Option<Self> {
         let found = match (reading, self) {
             (Some(reading), _) => reading,
-            (None, Self::Reading) => {
+            (None, Self::Reading | Self::NotRead) => {
                 RepositoryReading::Unreadable { message: GitMessage::from_output(b"Reading the repository ended before it had finished.") }
             }
             (None, Self::NoSolution | Self::Read { .. }) => return None,
@@ -74,7 +76,7 @@ impl RepositoryState {
     /// Returns whether a change on disk can change this state. Where no repository was found, only the user makes Rustide look again (GITBASE-005).
     pub(crate) const fn can_change(&self) -> bool {
         match self {
-            Self::Reading | Self::Read { reading: RepositoryReading::Ready(_) | RepositoryReading::Unreadable { .. }, .. } => true,
+            Self::Reading | Self::NotRead | Self::Read { reading: RepositoryReading::Ready(_) | RepositoryReading::Unreadable { .. }, .. } => true,
             Self::NoSolution
             | Self::Read { reading: RepositoryReading::NoRepository | RepositoryReading::GitNotFound | RepositoryReading::GitTooOld { .. }, .. } => false,
         }
@@ -108,6 +110,7 @@ impl RepositoryState {
         let problem = match self {
             Self::NoSolution => "No solution is open.".to_owned(),
             Self::Reading => "The repository is still being read.".to_owned(),
+            Self::NotRead => "The repository has not been read yet. Refresh to read it.".to_owned(),
             Self::Read { reading, .. } => match reading {
                 RepositoryReading::Ready(snapshot) => return Ok(snapshot),
                 RepositoryReading::NoRepository => "The solution is not in a Git repository.".to_owned(),
@@ -169,6 +172,7 @@ impl RepositoryState {
         match self {
             Self::NoSolution => "no-solution",
             Self::Reading => "reading",
+            Self::NotRead => "not-read",
             Self::Read { reading, .. } => match reading {
                 RepositoryReading::Ready(_) => "ready",
                 RepositoryReading::NoRepository => "no-repository",
@@ -183,7 +187,7 @@ impl RepositoryState {
     pub(crate) const fn reading(&self) -> Option<&RepositoryReading> {
         match self {
             Self::Read { reading, .. } => Some(reading),
-            Self::NoSolution | Self::Reading => None,
+            Self::NoSolution | Self::Reading | Self::NotRead => None,
         }
     }
 
@@ -215,7 +219,7 @@ impl RepositoryState {
     pub(crate) fn trees(&self) -> Option<&Arc<ChangeTrees>> {
         match self {
             Self::Read { trees, .. } => trees.as_ref(),
-            Self::NoSolution | Self::Reading => None,
+            Self::NoSolution | Self::Reading | Self::NotRead => None,
         }
     }
 
@@ -224,7 +228,7 @@ impl RepositoryState {
     pub(crate) fn changed_paths(&self) -> Option<Arc<[PathBuf]>> {
         match self {
             Self::Read { reading: RepositoryReading::Ready(_), changed_paths, .. } => Some(Arc::clone(changed_paths)),
-            Self::NoSolution | Self::Reading | Self::Read { .. } => None,
+            Self::NoSolution | Self::Reading | Self::NotRead | Self::Read { .. } => None,
         }
     }
 
@@ -232,7 +236,7 @@ impl RepositoryState {
     pub(crate) fn solution_explorer_status(&self) -> Option<&SolutionExplorerStatus> {
         match self {
             Self::Read { solution_explorer_status, .. } => solution_explorer_status.as_deref(),
-            Self::NoSolution | Self::Reading => None,
+            Self::NoSolution | Self::Reading | Self::NotRead => None,
         }
     }
 
@@ -240,7 +244,7 @@ impl RepositoryState {
     pub(crate) const fn counts(&self) -> Option<FileCounts> {
         match self {
             Self::Read { counts, .. } => *counts,
-            Self::NoSolution | Self::Reading => None,
+            Self::NoSolution | Self::Reading | Self::NotRead => None,
         }
     }
 }

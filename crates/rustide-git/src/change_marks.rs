@@ -12,7 +12,12 @@ use parking_lot::Mutex;
 use rustide_text::{EncodingDetection, TextSnapshot, TextVersion};
 use rustide_user_interface::{ChangeMarkProvider, ChangeMarks, ChangeMarksReading, MAXIMUM_CHANGE_MARK_BYTES, SettingsRegistry, SystemEncoding, line_changes};
 
-use crate::{GitService, RepositoryPath, RepositoryReader, repository_snapshot::document_path_in, repository_state::RepositoryState};
+use crate::{
+    GitService, RepositoryPath, RepositoryReader,
+    reading_guard::{LookedUp, ReadingGuard},
+    repository_snapshot::document_path_in,
+    repository_state::RepositoryState,
+};
 
 /// The repository and the commit whose version of each file the marks compare the text with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +129,15 @@ struct ProviderState {
     source: Mutex<Option<CommittedSource>>,
     /// The committed texts read so far.
     texts: Mutex<CommittedTexts>,
+    /// Since when a text was not read because Rustide waits for a person, as [`ReadingGuard::release_count`] was then (GITBASE-103).
+    withheld: Mutex<Option<u64>>,
+}
+
+impl ProviderState {
+    /// Returns whether a text was not read that `guard` may let be read now, and forgets that.
+    fn take_released(&self, guard: &ReadingGuard) -> bool {
+        self.withheld.lock().take_if(|count| *count != guard.release_count()).is_some()
+    }
 }
 
 /// The change mark provider of the Git feature (GITLINK-030, GITLINK-031).
@@ -133,12 +147,15 @@ struct GitChangeMarkProvider {
     state: Arc<ProviderState>,
     /// What reads committed files.
     reader: Arc<dyn RepositoryReader>,
+    /// What tells whether Rustide may read them by itself.
+    guard: Arc<ReadingGuard>,
     /// Keeps the watcher of the Git service alive while the provider is registered.
     _watcher: Entity<ChangeMarksWatcher>,
 }
 
 impl GitChangeMarkProvider {
-    /// Returns the committed text of `path` in `source`, read once for each repository, commit and path.
+    /// Returns the committed text of `path` in `source`, read once for each repository, commit and path. While Rustide waits for a person, nothing is read, and
+    /// nothing is kept about that (GITBASE-103).
     fn committed_text(&self, source: &CommittedSource, path: &RepositoryPath) -> Option<Arc<TextSnapshot>> {
         let key = (source.top_folder.clone(), source.commit.clone(), path.clone());
         let detection = {
@@ -150,6 +167,13 @@ impl GitChangeMarkProvider {
             }
             texts.detection
         };
+        if self.guard.has_to_look() {
+            let release_count = self.guard.release_count();
+            if matches!(self.guard.look_up(&source.top_folder), LookedUp::Waits) {
+                *self.state.withheld.lock() = Some(release_count);
+                return None;
+            }
+        }
         let read = self.reader.read_committed_file_as(&source.top_folder, &source.commit, path, detection);
         let text = read.filter(|text| text.len() <= MAXIMUM_CHANGE_MARK_BYTES);
         let snapshot = text.map(|text| Arc::new(TextSnapshot::new(&text, TextVersion::default())));
@@ -185,20 +209,21 @@ struct ChangeMarksWatcher {
 
 impl ChangeMarksWatcher {
     /// Creates a watcher of `service`, which takes the source it has now and is told whenever the service changes.
-    fn new(service: &Entity<GitService>, state: &Arc<ProviderState>, context: &mut Context<'_, Self>) -> Self {
-        let watched = Arc::clone(state);
+    fn new(service: &Entity<GitService>, state: &Arc<ProviderState>, guard: &Arc<ReadingGuard>, context: &mut Context<'_, Self>) -> Self {
+        let (watched, watched_guard) = (Arc::clone(state), Arc::clone(guard));
         let subscription = context.observe(service, move |_, changed_service: Entity<GitService>, context: &mut Context<'_, Self>| {
             let is_changed = {
                 let git_service = changed_service.read(context);
                 update_source(git_service.state(), &watched)
             };
-            if is_changed {
+            if watched.take_released(&watched_guard) || is_changed {
                 ChangeMarks::mark_changed(context);
             }
         });
-        let read = Arc::clone(state);
+        let (read, read_guard) = (Arc::clone(state), Arc::clone(guard));
         let settings = context.observe_global::<SettingsRegistry>(move |_, context| {
-            if read.texts.lock().follow_detection(SystemEncoding::detection(context)) {
+            let is_other_detection = read.texts.lock().follow_detection(SystemEncoding::detection(context));
+            if read.take_released(&read_guard) || is_other_detection {
                 ChangeMarks::mark_changed(context);
             }
         });
@@ -206,14 +231,14 @@ impl ChangeMarksWatcher {
     }
 }
 
-/// Registers the Git feature's change marks provider for `service`, which reads committed files with `reader` (GITLINK-030). The provider lives as long as
-/// Rustide runs; a later provider replaces it.
-pub(crate) fn register(app: &mut App, service: &Entity<GitService>, reader: Arc<dyn RepositoryReader>) {
+/// Registers the Git feature's change marks provider for `service`, which reads committed files with `reader` when `guard` lets it (GITLINK-030, GITBASE-103).
+/// The provider lives as long as Rustide runs; a later provider replaces it.
+pub(crate) fn register(app: &mut App, service: &Entity<GitService>, reader: Arc<dyn RepositoryReader>, guard: Arc<ReadingGuard>) {
     let state = Arc::new(ProviderState::default());
     update_source(service.read(app).state(), &state);
     state.texts.lock().follow_detection(SystemEncoding::detection(app));
-    let watcher = app.new(|context| ChangeMarksWatcher::new(service, &state, context));
-    let provider = Arc::new(GitChangeMarkProvider { state, reader, _watcher: watcher });
+    let watcher = app.new(|context| ChangeMarksWatcher::new(service, &state, &guard, context));
+    let provider = Arc::new(GitChangeMarkProvider { state, reader, guard, _watcher: watcher });
     let provider: Arc<dyn ChangeMarkProvider> = provider;
     ChangeMarks::register_provider(app, provider);
 }

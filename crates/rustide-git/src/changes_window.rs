@@ -909,6 +909,7 @@ impl GitChangesWindow {
                 Some(Notice { text: "Open a solution to see its changes.".to_owned(), link: link("Open a Project or Solution", "file.open-project-solution") })
             }
             RepositoryState::Reading => None,
+            RepositoryState::NotRead => Some(Notice { text: "The Git repository has not been read yet.".to_owned(), link: link("Refresh", "git.refresh") }),
             RepositoryState::Read { reading, .. } => match reading {
                 RepositoryReading::Ready(_) => None,
                 RepositoryReading::NoRepository => Some(Notice {
@@ -1030,7 +1031,7 @@ impl GitChangesWindow {
     fn amend_info(service: &GitService, repository: &RepositoryState, app: &App) -> AmendInfo {
         let control = match repository {
             RepositoryState::Reading => AmendControl::Disabled,
-            RepositoryState::NoSolution => AmendControl::Hidden,
+            RepositoryState::NoSolution | RepositoryState::NotRead => AmendControl::Hidden,
             RepositoryState::Read { .. } => match repository.snapshot() {
                 Some(snapshot) if snapshot.ongoing_operation.is_none() => {
                     if service.check_toggle_amend().is_ok() {

@@ -237,7 +237,6 @@ struct NotingFolder(TempDir);
 
 impl NotingFolder {
     /// Creates the solution, without a note.
-    #[expect(clippy::expect_used, reason = "a folder that cannot be created must fail the test that needs it")]
     fn new() -> Self {
         let folder = tempfile::tempdir().expect("a temporary folder can be created");
         fs::create_dir_all(folder.path().join("Shop/App")).expect("the folder is writable");
@@ -271,7 +270,6 @@ impl NotingFolder {
     }
 
     /// Returns whether a Rustide that knows nothing yet has to wait before it opens the solution by itself.
-    #[expect(clippy::expect_used, reason = "a gate that refuses without having seen a write must fail the test")]
     fn waits_later(&self) -> bool {
         let gate = EvaluationGate::default();
         gate.keep_notes(Some(&self.0.path().join("Private")));

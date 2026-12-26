@@ -1,4 +1,4 @@
-//! Unit tests for [`AgentReach`] (GITBASE-101, "What the agent may change").
+//! Unit tests for [`AgentReach`] (GITBASE-101, "What the agent may change", and GITBASE-103).
 
 use std::{fs, path::Path};
 
@@ -73,4 +73,22 @@ fn may_change_when_a_link_leads_out_should_go_by_the_place() {
     // Assert
     assert_eq!(answers, [false, true]);
     assert_eq!(reach.top_folder(), root.path().join("Shop"));
+}
+
+/// Covers GITBASE-103: beside the work tree the folders count that some agent could use, also when the work tree is one of them, and everything when nobody
+/// knows which those were. Git's own data folder never does.
+#[test]
+fn of_folders_when_the_folders_are_known_or_not_should_count_them_or_everything() {
+    // Arrange
+    let root = folders();
+    let names = ["Shop/tools", "Shop/.git/hooks/x", "given/x", "beside/x"];
+
+    // Act
+    let answers = [Some(vec![root.path().join("given"), root.path().join("Shop")]), Some(Vec::new()), None].map(|given| {
+        let reach = AgentReach::of_folders(&root.path().join("Shop"), given).expect("the folder is there");
+        names.map(|name| reach.may_change_named(&root.path().join(name)))
+    });
+
+    // Assert
+    assert_eq!(answers, [[true, false, true, false], [true, false, false, false], [true, false, true, true]]);
 }

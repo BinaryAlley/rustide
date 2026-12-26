@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 use gpui::{App, Global};
 use rustide_commands::AgentConnectionId;
 
-use crate::FolderPlace;
+use crate::{Evaluations, FolderPlace};
 
 /// The folders whose files AI agents may use (MCPOPTIONS-059): those that were given to each agent when it connected, and the folder of the open solution,
 /// which all may use. [`crate::FileAccess`] looks here when an agent wants a file.
@@ -26,6 +26,7 @@ impl Global for AgentFolders {}
 impl AgentFolders {
     /// Gives `folders`, whose names were followed, to the agent of `connection`. A connection that was given folders before keeps those.
     pub fn give(app: &mut App, connection: AgentConnectionId, folders: Vec<FolderPlace>) {
+        Evaluations::gate(app).add_agent_folders(folders.iter().map(|folder| folder.followed_path().unwrap_or_else(|| folder.path()).to_path_buf()));
         app.default_global::<Self>().given.entry(connection).or_insert_with(|| folders.into());
     }
 
