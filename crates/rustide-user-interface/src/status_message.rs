@@ -160,6 +160,11 @@ impl StatusMessage {
         Self::set_reason(app, text, None);
     }
 
+    /// Does what [`Self::set_with_command`] does for a text that can name or tell something which is kept from AI agents.
+    pub fn set_guarded_with_command(app: &mut App, text: Guarded<String>, command: CommandId) {
+        Self::show(app, text.map(|shown| Message { command: Some(command), ..Message::about(shown, None) }));
+    }
+
     /// Shows `reason`, for which a command failed, and which is about the frame whose source is the file at `frame_file`, if there is one.
     pub(crate) fn set_reason(app: &mut App, reason: Guarded<String>, frame_file: Option<&Path>) {
         Self::show(app, reason.map(|shown| Message::about(shown, frame_file)));

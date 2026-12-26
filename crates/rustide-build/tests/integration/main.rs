@@ -61,6 +61,7 @@ mod restarting;
 mod restore_options_page;
 mod restore_settings;
 mod restoring;
+mod restoring_and_refusals;
 mod restoring_for_agents;
 mod restoring_for_others;
 mod restoring_shell;

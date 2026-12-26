@@ -5,7 +5,7 @@ use std::{mem, rc::Rc, sync::Arc, time::SystemTime};
 use async_channel::Sender;
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use parking_lot::Mutex;
-use rustide_commands::{Command, CommandError, CommandId};
+use rustide_commands::{Command, CommandError, CommandId, Guarded, ReadingNeeds};
 use rustide_host_protocol::{BuildSolutionRequest, RestoreChoice};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, ExitWork, GroupPlace, OPEN_SOLUTIONS, RESTORE_PACKAGES, RegistrationError,
@@ -179,8 +179,8 @@ impl RestoreService {
         StateRegistry::register(
             app,
             RESTORE_PACKAGES.as_str(),
-            "Whether the packages of the open solution are being restored; what started the running or last restore (opening, which means Rustide itself, or command); how it ended (succeeded, failed or cancelled); and the projects whose packages could not be restored, each with its name, path and reasons.",
-            Rc::new(move |reader_app| shown.read(reader_app).status()),
+            "Whether the packages of the open solution are being restored; what started the running or last restore (opening, which means Rustide itself, or command); how it ended (succeeded, failed or cancelled); and the projects whose packages could not be restored, each with its name, path and reasons. Of a project in a folder that is closed to AI agents, an agent reads no reasons, and withheld says so.",
+            Rc::new(move |reader_app| shown.read(reader_app).status(reader_app)),
         )
     }
 
@@ -226,10 +226,10 @@ impl RestoreService {
     }
 
     /// Returns the state `packages.restore`.
-    fn status(&self) -> Value {
+    fn status(&self, app: &App) -> Value {
         let current = self.current.as_ref();
         let result = current.filter(|restore| restore.is_over).map(|restore| restore.record.state().name());
-        let failed: Vec<Value> = current.map_or_default(|restore| restore.record.failed_projects()).iter().map(FailedProject::to_json).collect();
+        let failed: Vec<Value> = current.map_or_default(|restore| restore.record.failed_projects()).iter().map(|project| project.to_json(app)).collect();
         json!({
             "isRunning": self.is_running(),
             "startedBy": current.map(|restore| restore.cause.name()),
@@ -458,7 +458,7 @@ impl RestoreService {
         restore.limit = None;
         let (state, before) = (restore.record.state(), restore.before.take());
         if state == BuildState::Failed {
-            StatusMessage::set_with_command(context, failure_text(&restore.record.failed_projects()), VIEW_ERROR_LIST);
+            show_failure(&restore.record.failed_projects(), context);
         } else {
             StatusMessage::take_back(context, RESTORING);
         }
@@ -535,6 +535,16 @@ impl RestoreService {
         });
         taking_in.detach();
     }
+}
+
+/// Says in the status bar that the packages of `failed` could not be restored. An agent that may not read words about the project which the text names reads
+/// one that names none (RESTORE-014, RESTORE-052).
+fn show_failure(failed: &[FailedProject], app: &mut App) {
+    let needs = if let [project] = failed { project.reading_needs(app) } else { ReadingNeeds::default() };
+    if !needs.is_empty() {
+        StatusMessage::set_with_command(app, failure_text(&[]), VIEW_ERROR_LIST);
+    }
+    StatusMessage::set_guarded_with_command(app, Guarded::new(failure_text(failed), needs), VIEW_ERROR_LIST);
 }
 
 /// Looks in the background at the packages of `session` as they are now.

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::TestAppContext;
-use rustide_commands::{AgentConnectionId, CommandOrigin, Guarded};
+use rustide_commands::{AgentConnectionId, CommandId, CommandOrigin, Guarded};
 
 use super::EARLIER_LIMIT;
 use crate::{AgentFolders, CommandDispatcher, FolderPlace, READ_PROGRAM_OUTPUT, StatusMessage};
@@ -89,6 +89,24 @@ fn take_back_when_the_message_is_about_a_frame_should_make_everybody_read_that_r
     // Assert
     assert_eq!([read_by_agent(&context, &[]), read_by_person(&context)], [StatusMessage::READY; 2]);
     assert_eq!([read_by_agent(&other, &[]), read_by_person(&other)], [StatusMessage::READY, "token7413 was not found"]);
+}
+
+/// Covers RESTORE-052: a message with a command that an agent may not read gives this agent the text before, and a person the message and its command.
+#[test]
+fn set_guarded_with_command_when_an_agent_may_not_read_it_should_tell_it_the_message_before() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(|app| StatusMessage::set(app, "first"));
+    let text = Guarded::new("token7413 was not restored".to_owned(), Some(&READ_PROGRAM_OUTPUT));
+
+    // Act
+    context.update(|app| StatusMessage::set_guarded_with_command(app, text, CommandId::new("view.error-list")));
+
+    // Assert
+    let read = [&[][..], &[READ_PROGRAM_OUTPUT.name]].map(|permissions| read_by_agent(&context, permissions));
+    assert_eq!(read, ["first", "token7413 was not restored"]);
+    assert_eq!(read_by_person(&context), "token7413 was not restored");
+    assert_eq!(context.read(StatusMessage::command), Some(CommandId::new("view.error-list")));
 }
 
 /// Covers REFS-056: an agent that may not use each of the files reads the other text, and a person always the message.
