@@ -326,3 +326,22 @@ fn edit_solution_file_when_the_path_of_a_slnx_project_is_escaped_should_still_fi
         assert!(edited.contains(&expected), "case: {name}: {edited}");
     }
 }
+
+/// Covers BUILDCONFIG-050: a `.sln` file has backslashes in its paths on every system, and other programs may write slashes. Either way the project is found.
+#[test]
+fn edit_solution_file_when_a_sln_path_has_either_separator_should_find_the_project() {
+    for written in ["Parts\\App\\App.csproj", "Parts/App/App.csproj", "Parts/App\\App.csproj"] {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join("Demo.sln");
+        let project = folder.path().join("Parts").join("App").join("App.csproj");
+        let configurations = configurations_with(&["Debug"], &["x64"], vec![(project, vec![("Debug", "x64", selection("Debug", "x64", true))])]);
+        let text = format!("Project(\"{{A}}\") = \"App\", \"{written}\", \"{{B}}\"\nEndProject\nGlobal\nEndGlobal\n");
+
+        // Act
+        let edited = edit_solution_file(&path, &text, &configurations).expect("the file can be edited");
+
+        // Assert
+        assert!(edited.contains("\t\t{B}.Debug|x64.ActiveCfg = Debug|x64\n"), "case: {written}: {edited}");
+    }
+}

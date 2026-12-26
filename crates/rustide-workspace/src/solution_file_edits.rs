@@ -45,7 +45,7 @@ struct SlnProject {
     /// The identifier, without braces, in upper case.
     identifier: String,
     /// The path of the project file, as the solution file writes it.
-    path: PathBuf,
+    path: String,
 }
 
 /// Returns the project declarations of `lines`, in order.
@@ -59,7 +59,7 @@ fn sln_projects(lines: &[&str]) -> Vec<SlnProject> {
         let quoted: Vec<&str> = trimmed.split('"').skip(1).step_by(2).collect();
         if let [_, _, relative_path, identifier] = quoted.as_slice() {
             let identifier = identifier.trim().trim_start_matches('{').trim_end_matches('}').to_ascii_uppercase();
-            projects.push(SlnProject { identifier, path: PathBuf::from(relative_path) });
+            projects.push(SlnProject { identifier, path: (*relative_path).to_owned() });
         }
     }
     projects
@@ -82,7 +82,7 @@ fn sln_mapping_lines(path: &Path, configurations: &SolutionConfigurations, proje
     let solution_folder = path.parent().unwrap_or_else(|| Path::new(""));
     let mapped = mapped_projects(configurations);
     for project in projects {
-        let Some(known) = mapped.get(&normalize_lexically(&solution_folder.join(&project.path))) else { continue };
+        let Some(known) = mapped.get(&resolve_path(solution_folder, &project.path)) else { continue };
         for configuration in configurations.configurations() {
             for platform in configurations.platforms() {
                 let selection = configurations.selection_for(known, configuration, platform);
