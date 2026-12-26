@@ -2,6 +2,7 @@
 
 use std::{
     cell::Cell,
+    mem,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -28,7 +29,7 @@ use crate::{
     project_creation_options::ProjectCreationOptions,
     project_creations::ProjectCreations,
     project_host::ProjectHost,
-    solution_writing::write_projects,
+    solution_writing::{read_written, write_projects},
     stop_signal::{StopReason, StopSignal},
     wanted_creation::{SolutionPlace, WantedCreation},
 };
@@ -55,6 +56,8 @@ pub(crate) struct CreationRun {
     pub solution: SolutionStep,
     /// Stops it.
     pub stop: StopSignal,
+    /// The files that the host has planned, as long as they do not count as written by an agent.
+    pub planned: Vec<PathBuf>,
     /// What an agent writes with it.
     pub writings: Vec<AgentWriting>,
 }
@@ -232,16 +235,24 @@ impl CreationRun {
             (followed, progress) = taken.await;
             if !had_plan && let Some(plan) = followed.plan() {
                 // The files count as the agent's before the first of them is written (MCPOPTIONS-061).
-                let change = AgentChange::of_files(plan.files.iter().map(PathBuf::from));
-                self.writings.extend(
-                    app.update(|note_app| CommandDispatcher::run_for(note_app, self.origin.get(), |origin_app| Evaluations::note_writing(origin_app, change))),
-                );
+                self.planned = plan.files.iter().map(PathBuf::from).collect();
+                self.note_files(app);
             }
             match progress {
                 ProjectCreationProgress::Nothing => {}
                 ProjectCreationProgress::Broken { reason } => return (followed, Err(CreationProblem::Failed(broken_off(reason)))),
                 ProjectCreationProgress::Ended(outcome) => return (followed, self.created(outcome)),
             }
+        }
+    }
+
+    /// Notes the planned files as written by an agent, once an agent is behind this: from the plan on, or since it has answered a person's question
+    /// (NEWPROJ-098).
+    fn note_files(&mut self, app: &mut AsyncApp) {
+        if self.is_an_agents() && !self.planned.is_empty() {
+            let change = AgentChange::of_files(mem::take(&mut self.planned));
+            let note = |origin_app: &mut App| Evaluations::note_writing(origin_app, change);
+            self.writings.extend(app.update(|note_app| CommandDispatcher::run_for(note_app, self.origin.get(), note)));
         }
     }
 
@@ -274,11 +285,13 @@ impl CreationRun {
     ///
     /// # Errors
     ///
-    /// Returns why the file was not written. It is as it was then.
-    async fn write(&mut self, created: &Created, ground: CreationGround, app: &mut AsyncApp) -> Result<SolutionFile, CreationProblem> {
+    /// Returns why the file was not written. It is as it was then. When it was written and only cannot be read, that is in the inner result, because the
+    /// creation has succeeded then and nothing may be taken away.
+    async fn write(&mut self, created: &Created, ground: CreationGround, app: &mut AsyncApp) -> Result<Result<SolutionFile, String>, CreationProblem> {
         if matches!(self.solution, SolutionStep::Extend(_)) {
             // The solution file can have been changed since the first time.
             self.save_unsaved(app).await?;
+            self.note_files(app);
         }
         let ((access, following), saves, under_way) = app.update(|write_app| {
             let origin = self.origin.get();
@@ -299,7 +312,8 @@ impl CreationRun {
                 return Err(AdditionProblem::Failed(reason.to_owned()));
             }
             let added = |path: PathBuf| AddedProject { configurations: ProjectConfigurations::read(&path), solution_folder: wanted.solution_folder(), path };
-            write_projects(&solution, &projects.into_iter().map(added).collect::<Vec<_>>(), &access, &saves)
+            write_projects(&solution, &projects.into_iter().map(added).collect::<Vec<_>>(), &access, &saves)?;
+            Ok(read_written(&solution))
         });
         let written = written.await;
         drop((following, under_way));
@@ -307,7 +321,7 @@ impl CreationRun {
     }
 
     /// Opens the new solution, or has the open one take the projects in, and opens the code file (NEWPROJ-043). Whatever fails now does not undo the creation.
-    async fn finish(&mut self, created: Created, solution: SolutionFile, app: &mut AsyncApp) -> CreationEnd {
+    async fn finish(&mut self, created: Created, solution: Result<SolutionFile, String>, app: &mut AsyncApp) -> CreationEnd {
         let mut message = format!("{} was created. The next build restores its packages.", self.wanted.name);
         if !created.left_out_steps.is_empty() {
             message.push_str(" A step that this kind of project asks for was not done.");
@@ -319,22 +333,29 @@ impl CreationRun {
             SolutionStep::Replace(replacement) => {
                 let opened = replacement.open(created.solution.clone(), app).await;
                 self.origin.set(replacement.origin());
+                self.note_files(app);
                 match opened {
                     Ok(()) => self.show_new(&created, app).await,
                     Err(problem) => Err(format!("Its solution was not opened. {}", problem.into_message())),
                 }
             }
             SolutionStep::Extend(work) => {
-                let is_open = app.update(|taking_app| {
-                    let is_open = work.is_solution_open(taking_app);
-                    if is_open {
-                        CommandDispatcher::run_for(taking_app, self.origin.get(), |origin_app| {
-                            self.service.update(origin_app, |service, context| service.take_changed_solution(solution, context));
-                        });
-                    }
-                    is_open
+                let taken = solution.map(|changed| {
+                    app.update(|taking_app| {
+                        let is_open = work.is_solution_open(taking_app);
+                        if is_open {
+                            CommandDispatcher::run_for(taking_app, self.origin.get(), |origin_app| {
+                                self.service.update(origin_app, |service, context| service.take_changed_solution(changed, context));
+                            });
+                        }
+                        is_open
+                    })
                 });
-                if is_open { self.open_code_file(&created, app).await } else { Ok(()) }
+                match taken {
+                    Ok(true) => self.open_code_file(&created, app).await,
+                    Ok(false) => Ok(()),
+                    Err(reason) => Err(reason),
+                }
             }
         };
         let message = match not_done {

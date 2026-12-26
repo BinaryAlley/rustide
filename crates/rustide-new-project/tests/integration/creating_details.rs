@@ -1,15 +1,21 @@
 //! Integration tests for what the tests of the commands leave out: solution folders, the documents, and what an agent reads of the host's reasons
 //! (specs/shell/new-project.md, NEWPROJ-043, NEWPROJ-044, NEWPROJ-098 to NEWPROJ-100).
 
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{CreateProjectOutcome, CreationRefusal, LeftOutStep, MissingOffer};
+use rustide_user_interface::Evaluations;
+use rustide_workspace::{EvaluationCause, EvaluationWork};
 use serde_json::{Value, json};
 
 use crate::{
     creation_shell::{ADD_NEW, CREATIONS, CreationShell, KINDS, NEW, last_of, write_file},
-    new_project_shell::{ADD_EXISTING, SOLUTION, failure, succeeded},
+    new_project_shell::{ADD_EXISTING, AGENT, SOLUTION, failure, succeeded},
 };
 
 /// The name of a place that no agent may read of.
@@ -125,6 +131,38 @@ fn new_project_when_the_new_solution_file_is_broken_should_take_everything_away(
     // Assert
     assert_eq!((&ended["result"], &ended["keptFileCount"]), (&json!("failed"), &json!(0)), "{ended}");
     assert!(!Path::new(&creation.path("Shop/New")).exists() && creation.is_untouched());
+}
+
+/// Covers NEWPROJ-072, NEWPROJ-098 and MCPOPTIONS-061: an agent answers a person's creation only after the host has written everything. From then on the files
+/// count as written by it, and with a person's answer they do not.
+#[test]
+fn answer_question_when_the_files_are_there_already_should_say_whose_they_are() {
+    for (is_new_solution, is_an_agents) in [(false, true), (false, false), (true, true), (true, false)] {
+        // Arrange
+        let creation = CreationShell::new().expect("the shell can be set up");
+        creation.begin_gate(false, is_new_solution).expect("the creation starts");
+        let mut host = creation.creating_host().expect("the host is asked to create");
+        creation.shell.change_solution_file(Ok(SOLUTION));
+        host.create();
+        assert!(creation.wait_for_question().is_some(), "the unsaved edits are asked about");
+
+        // Act
+        creation.answer(if is_an_agents { AGENT } else { CommandOrigin::User }, "save");
+        let ended = creation.ended();
+
+        // Assert
+        let case = format!("a new solution: {is_new_solution}, an agent's: {is_an_agents}");
+        let project = PathBuf::from(host.project_file());
+        let work = EvaluationWork::Project(project.clone());
+        let decision = creation.shell.context.update(|app| {
+            let gate = Evaluations::gate(app);
+            // The host of these tests evaluates nothing, so the test says what the project is made from.
+            gate.set_inputs(&project, Some(vec![project.clone()]));
+            gate.decide(EvaluationCause::Rustide, work).map(drop)
+        });
+        assert_eq!(ended["result"], succeeded(), "case: {case}: {ended}");
+        assert_eq!(decision.is_err(), is_an_agents, "case: {case}");
+    }
 }
 
 /// Covers NEWPROJ-055 and NEWPROJ-089: without parameters a person hears that there is no dialog yet, and an agent which parameter is missing.

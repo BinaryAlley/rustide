@@ -87,7 +87,7 @@ impl ProjectCreations {
         Self::tell(creations, app);
         let origin = Rc::new(Cell::new(origin));
         let creations = creations.clone();
-        let run = CreationRun { creations, service, options, wanted, origin, is_a_persons, solution, stop, writings: Vec::new() };
+        let run = CreationRun { creations, service, options, wanted, origin, is_a_persons, solution, stop, planned: Vec::new(), writings: Vec::new() };
         Self::start(run, app);
         Ok(number)
     }

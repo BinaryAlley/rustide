@@ -14,7 +14,7 @@ use rustide_workspace::{AddedProject, ProjectAdditionError, ProjectConfiguration
 use crate::{
     addition_log::AdditionResult,
     error::AdditionProblem,
-    solution_writing::{name_of, not_changed, write_projects},
+    solution_writing::{name_of, not_changed, read_written, write_projects},
 };
 
 /// A project that somebody wants in the open solution. Its functions read and write the disk, so they belong on a background thread. Each asks the disk again
@@ -96,13 +96,14 @@ impl WantedProject {
         Ok(added)
     }
 
-    /// Writes `added` into the solution file, as [`write_projects`] does it.
+    /// Writes `added` into the solution file, as [`write_projects`] does it, and returns the solution as it is then.
     ///
     /// # Errors
     ///
-    /// Returns what [`write_projects`] returns.
+    /// Returns why the file was not written, or cannot be read any more.
     pub(crate) fn write(&self, added: AddedProject, access: &WaitingAccess, saves: &SolutionSaves) -> Result<SolutionFile, AdditionProblem> {
-        write_projects(&self.solution, &[added], access, saves)
+        write_projects(&self.solution, &[added], access, saves)?;
+        read_written(&self.solution).map_err(AdditionProblem::Failed)
     }
 }
 
