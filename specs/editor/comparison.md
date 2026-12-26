@@ -404,7 +404,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   `differenceCount` and `firstDifference`; for each side its name, path, version (commit, `staged` or `workingTree`),
   the version of its snapshot, whether it can be edited, its line endings and encoding; the numbers of added and removed
   lines and of those hidden by COMPARE-004; the mode and options; `isComputing`; the message of COMPARE-061 to
-  COMPARE-063; the current difference, the side with the keyboard, and each side's caret and selection.
+  COMPARE-063; the current difference, the side with the keyboard, and each side's caret and selection. Of one
+  difference at most 1,000 lines of each text are given, and no more once these have 1 MiB; it then says `isCutOff`
+  beside the full number of lines (decision). What is not known is null: the encoding of an earlier version, and
+  `differenceCount` before the texts were compared.
 - **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073: its list `files` with
   path, old path and letter; both ends with name, commit, author, date and message; and the chosen file.
 - **COMPARE-103** (CMP-5) — **The three commands for parts** take `path`, `index` of the difference, `leftVersion` and
@@ -433,6 +436,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - Words that a person took from a closed earlier version to search for are withheld as MCPOPTIONS-054 says for closed
     folders.
   - `git.compare-with-unmodified` without a path takes the active document, with the same limits.
+  - Where the two paths lead is looked up in the background anew before each reading of the state by an agent, because a
+    link can lead elsewhere since. While that is not known, the comparison counts as closed to it.
+  - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there.
 - **COMPARE-106** (CMP-4) — **Names of commits and branches** as arguments are looked up in the repository first, and what
   is not found, or begins with "-", is refused, so that no argument is taken for an option of Git. Reading a version
   starts no program that the repository names, except as GITBASE-097 allows (decision).
