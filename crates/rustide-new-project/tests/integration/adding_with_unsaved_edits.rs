@@ -119,3 +119,21 @@ fn add_existing_project_when_things_change_while_the_question_is_open_should_go_
         assert_eq!(shell.last_addition("result"), json!(if is_closed { "cancelled" } else { "succeeded" }), "closed: {is_closed}");
     }
 }
+
+/// Covers NEWPROJ-072 and QUESTION-065: the question says whether an agent has begun the addition, so that a person knows whose project they let in.
+#[test]
+fn add_existing_project_when_an_agent_has_begun_should_say_so_in_the_question() {
+    for is_an_agents in [true, false] {
+        // Arrange
+        let shell = NewProjectShell::new().expect("the shell can be set up");
+        shell.change_solution_file(Ok(SOLUTION));
+
+        // Act
+        shell.start_adding(is_an_agents, "Library/Library.csproj");
+        shell.context.run_until_parked();
+
+        // Assert
+        let question = shell.state("shell.question");
+        assert_eq!((&question["kind"], &question["causedBy"]), (&json!(KIND), &json!(if is_an_agents { "agent" } else { "user" })), "{question}");
+    }
+}

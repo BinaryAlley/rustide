@@ -264,8 +264,8 @@ of this project). Labels in quotes are the observed ones. The examples use a sol
   sentence, for each of these cases too. The solution file is looked at in the same way: when it is itself a link that leads out, an agent adds nothing. Where the
   names lead is looked at again after a question was answered, and right before the solution file is written.
 - **NEWPROJ-072** (stage 1) — **Whose addition it is** (decision, 2026-12-26). The question of FILEOP-094 does not say which project is to be added, so its answer
-  approves none. What an agent has begun therefore stays the agent's when a person answers: its folders and permissions count, and the solution file counts as
-  written by it, because the agent has decided what is added (MCPOPTIONS-061). What a person has begun becomes the agent's when an agent answers "Save and
+  approves none. It says when an AI agent has begun the addition (QUESTION-065). What an agent has begun therefore stays the agent's when a person answers: its
+  folders and permissions count, and the solution file counts as written by it, because the agent has decided what is added (MCPOPTIONS-061). What a person has begun becomes the agent's when an agent answers "Save and
   Continue". That answer needs Open Solutions, because the project is loaded after it (QUESTION-062); refused, it saves nothing and leaves the question open.
   Cancel needs nothing. When Open Solutions or MCP is off by the time a person answers for an agent's addition, not even the unsaved edits are saved.
 - **NEWPROJ-073** (stage 1) — **What a person adds and an agent reads** (decision, 2026-12-26), as REFS-056 has it for references. When the project of an addition lies
