@@ -5,10 +5,10 @@ use std::fs;
 
 use rustide_commands::{AgentAccess, AgentConnectionId, CommandId, CommandOrigin, CommandOutcome, PermissionNeed};
 use rustide_user_interface::{
-    AgentFolders, CommandDispatcher, Evaluations, FolderPlace, OPEN_SOLUTIONS, SolutionService,
+    AgentFolders, CommandDispatcher, Evaluations, FolderPlace, OPEN_SOLUTIONS, SolutionService, SolutionState,
     fixtures::{switch_agent_permissions_off, switch_mcp},
 };
-use rustide_workspace::{EvaluationCause, EvaluationWork};
+use rustide_workspace::{EvaluationCause, EvaluationGate, EvaluationWork};
 use serde_json::{Value, json};
 
 use crate::new_project_shell::{ADD_EXISTING, NewProjectShell, SOLUTION, WITH_LIBRARY, failure, succeeded};
@@ -252,4 +252,38 @@ fn additions_when_the_solution_is_closed_should_not_name_its_file_to_an_agent() 
     assert!(shell.last_addition("message").to_string().contains("Shop.slnx"), "a person reads it: {}", shell.last_addition("message"));
     assert!(while_open.contains("Shop.slnx"), "{while_open}");
     assert!(told.contains("The project could not be added.") && !told.contains("Shop"), "{told}");
+}
+
+/// Covers MCPOPTIONS-061 and MCPOPTIONS-067: the solution file says what is built, so an agent's change of it is noted on the disk before it is written, where
+/// a later session finds it. When it cannot be noted, nothing is written. A person's change needs no note.
+#[test]
+fn add_existing_project_when_it_cannot_be_noted_should_write_nothing_for_an_agent() {
+    for (is_agent, can_note) in [(true, false), (false, false), (true, true)] {
+        // Arrange
+        let shell = NewProjectShell::new().expect("the shell can be set up");
+        let private = shell.files.path("Private");
+        if !can_note {
+            shell.files.write("Private", "a file where the folder should be");
+        }
+        shell.context.update(|app| SolutionState::start(app, Some(private.join("Rustide"))));
+        let pairs = [("path", "Library/Library.csproj")];
+
+        // Act
+        if is_agent {
+            shell.run_for(AGENT, ADD_EXISTING, &pairs);
+        } else {
+            shell.run(ADD_EXISTING, &pairs);
+        }
+
+        // Assert
+        let later = EvaluationGate::default();
+        later.keep_notes(Some(&private.join("Rustide")));
+        let clearance = later.decide(EvaluationCause::Rustide, EvaluationWork::Load).expect("this session has seen no write");
+        let later_waits = clearance.for_solution(&shell.files.solution_path()).still_holds().is_err();
+        let is_added = !is_agent || can_note;
+        let message = shell.last_addition("message").to_string();
+        assert_eq!(shell.solution_text(), if is_added { WITH_LIBRARY } else { SOLUTION }, "agent: {is_agent}, can note: {can_note}: {message}");
+        assert_eq!(message.contains("could not note"), !is_added, "agent: {is_agent}, can note: {can_note}: {message}");
+        assert!(!can_note || later_waits, "a later session knows nothing of what the agent has written");
+    }
 }

@@ -11,7 +11,7 @@ use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOr
 use rustide_host_protocol::MessageToHost;
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_user_interface::{
-    AgentFolders, BreakpointService, CommandDispatcher, DELETE_FILES, Evaluations, FolderPlace, LanguageHost, SavePurpose, fail_path_dialogs,
+    AgentFolders, BreakpointService, CommandDispatcher, DELETE_FILES, Evaluations, FolderPlace, LanguageHost, SavePurpose, SolutionState, fail_path_dialogs,
     fixtures::{expect_other_threads, switch_mcp},
     save_changed_documents,
 };
@@ -582,5 +582,33 @@ fn save_as_when_the_text_of_an_agent_was_put_in_before_the_document_was_closed_s
         assert_eq!(shell.tabs().1, Some(target), "closed: {is_closed}, {outcome:?}");
         let is_waiting = shell.context.update(|app| Evaluations::clear_for_rustide(app, EvaluationWork::Load).is_err());
         assert_eq!(is_waiting, !is_closed, "closed: {is_closed}");
+    }
+}
+
+/// Covers MCPOPTIONS-061 and MCPOPTIONS-067 with FILECMD-049: Save As can make a file that the build reads because of its name, so an agent's is noted on the
+/// disk before it is written. When it cannot be noted, there is no such file. A person's needs no note.
+#[test]
+fn save_as_when_it_cannot_be_noted_should_make_no_file_of_the_build_for_an_agent() {
+    for (is_agent, name, is_made) in [(true, "Directory.Build.props", false), (true, "notes.txt", true), (false, "Directory.Build.props", true)] {
+        // Arrange
+        let (shell, folder, _) = shell_with_a_document().expect("the shell can be set up");
+        shell.start_with_solution_in(folder.path()).expect("the solution can be opened");
+        let blocked = folder.path().join("Computer");
+        fs::write(&blocked, "a file where the folder should be").expect("the file can be written");
+        shell.context.update(|app| SolutionState::start(app, Some(blocked.join("Rustide"))));
+        let chosen = folder.path().join(name);
+
+        // Act
+        if is_agent {
+            run_as_agent(&shell, folder.path(), &[], SAVE_AS, Some(&chosen));
+        } else {
+            shell.run(SAVE_AS, &[]);
+            answer_dialog(&shell, Some(&chosen));
+        }
+
+        // Assert
+        let (documents, status) = (shell.tabs().0, shell.status());
+        assert_eq!(documents.contains(&chosen), is_made, "agent: {is_agent}, {name}: {documents:?}, {status}");
+        assert_eq!((status.contains("could not note"), status == SAVED), (!is_made, is_made), "agent: {is_agent}, {name}: {status}");
     }
 }

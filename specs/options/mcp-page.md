@@ -309,7 +309,8 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
     not known which files those were, every file counts for that project (decision, 2026-12-25).
   - **What counts as writing.** Every way in which an agent decides what is in the file: saving a document or changed
     configurations, replacing in files, undoing that, choosing a version of a file whose save was cut off, exporting to it,
-    and adding, renaming or copying a file to such a name. Text that an agent has put into a document counts when the
+    changing the references of a project, adding a project to the solution file, and adding, renaming or copying a file to
+    such a name. Text that an agent has put into a document counts when the
     document is saved, whoever saves it. Saving under a new name (FILECMD-048) writes the new file, so it counts for that
     one when an agent saves, and when a person saves a document that an agent has put text into since it was opened, also
     when that text was saved under the old name before. The text moves with the document: later saves of the new file count

@@ -3,7 +3,8 @@
 use std::fs;
 
 use rustide_commands::{CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, DELETE_FILES, QuestionService, StateRegistry, register_shell_states};
+use rustide_user_interface::{CommandDispatcher, DELETE_FILES, QuestionService, SolutionState, StateRegistry, register_shell_states};
+use rustide_workspace::{EvaluationCause, EvaluationGate, EvaluationWork};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -477,4 +478,39 @@ fn context_menu_when_a_reference_or_a_project_is_selected_should_have_the_rows()
         is_registered && project_menu.contains(ADD_PROJECT_REFERENCE) && project_menu.contains("solution-explorer.set-as-startup-project"),
         "{project_menu}"
     );
+}
+
+/// Covers MCPOPTIONS-061 and MCPOPTIONS-067: a project file is one that the build reads, so an agent's change of its references is noted on the disk before it
+/// is written, where a later session finds it. When it cannot be noted, nothing is written. A person's change needs no note.
+#[test]
+fn add_project_reference_when_it_cannot_be_noted_should_write_nothing_for_an_agent() {
+    for (is_agent, can_note) in [(true, false), (false, false), (true, true)] {
+        // Arrange
+        let shell = ReferenceShell::new(0, &[]).expect("the shell can be set up");
+        let private = TempDir::new().expect("a temporary folder can be created");
+        let computer = private.path().join("Computer");
+        if !can_note {
+            fs::write(&computer, "a file where the folder should be").expect("the file can be written");
+        }
+        shell.files.shell.context.update(|app| SolutionState::start(app, Some(computer.join("Rustide"))));
+        let before = shell.text("Sample.Library");
+        let node = shell.files.key("Sample.Library");
+
+        // Act
+        if is_agent {
+            shell.run_as_an_agent_with(&[], ADD_PROJECT_REFERENCE, &[("node", &node), ("projects", "Sample.Standard")]);
+        } else {
+            shell.add("Sample.Library", "Sample.Standard");
+        }
+
+        // Assert
+        let later = EvaluationGate::default();
+        later.keep_notes(Some(&computer.join("Rustide")));
+        let clearance = later.decide(EvaluationCause::Rustide, EvaluationWork::Load).expect("this session has seen no write");
+        let later_waits = clearance.for_solution(&shell.files.files.path("SampleSolution.slnx")).still_holds().is_err();
+        let is_written = shell.text("Sample.Library") != before;
+        assert_eq!(is_written, !is_agent || can_note, "agent: {is_agent}, can note: {can_note}: {}", shell.failure());
+        assert_eq!(shell.failure().contains("could not note"), !is_written, "agent: {is_agent}, can note: {can_note}: {}", shell.failure());
+        assert!(!can_note || later_waits, "a later session knows nothing of what the agent has written");
+    }
 }
