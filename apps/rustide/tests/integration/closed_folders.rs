@@ -554,22 +554,50 @@ fn run_every_command(shell: &ClosedFolderShell, folder: &str, origin: CommandOri
     Ok(changing)
 }
 
-/// Covers GITBASE-098, MCPOPTIONS-054 and SOLSTATE-006 for every command there is, with or without a path, so that one that is added later is covered too: what
-/// an agent runs does not edit, undo in or save a document that the user opened from a closed folder.
-/// [`run_when_a_person_runs_any_command_should_change_a_closed_document`] shows that the commands have something to do there.
+/// Covers GITBASE-098 for every command there is, with or without a path, so that one that is added later is covered too: what an agent runs does not edit,
+/// undo in or save a document that the user opened from Git's own data folder. Each closed folder has a test of its own, because running every command takes
+/// minutes. [`run_when_a_person_runs_any_command_should_change_a_closed_document`] shows that the commands have something to do there.
 #[test]
 fn run_when_an_agent_runs_any_command_should_leave_a_closed_document_alone() {
-    for folder in [".git/hooks", ".rt/Sample.slnx", "computer"] {
-        // Arrange
-        let shell = ClosedFolderShell::new().expect("the workbench opens");
+    // Arrange
+    let shell = ClosedFolderShell::new().expect("the workbench opens");
 
-        // Act
-        let changing = run_every_command(&shell, folder, AGENT).expect("the files can be written");
+    // Act
+    let changing = run_every_command(&shell, ".git/hooks", AGENT).expect("the files can be written");
 
-        // Assert
-        let commands: Vec<&str> = changing.iter().map(|(command, _)| command.as_str()).collect();
-        assert_eq!(commands, Vec::<&str>::new(), "folder: {folder}");
-    }
+    // Assert
+    let commands: Vec<&str> = changing.iter().map(|(command, _)| command.as_str()).collect();
+    assert_eq!(commands, Vec::<&str>::new());
+}
+
+/// Covers SOLSTATE-006 as [`run_when_an_agent_runs_any_command_should_leave_a_closed_document_alone`] does GITBASE-098: the document is from the folder in
+/// which Rustide remembers things about the solution.
+#[test]
+fn run_when_an_agent_runs_any_command_should_leave_a_remembered_document_alone() {
+    // Arrange
+    let shell = ClosedFolderShell::new().expect("the workbench opens");
+
+    // Act
+    let changing = run_every_command(&shell, ".rt/Sample.slnx", AGENT).expect("the files can be written");
+
+    // Assert
+    let commands: Vec<&str> = changing.iter().map(|(command, _)| command.as_str()).collect();
+    assert_eq!(commands, Vec::<&str>::new());
+}
+
+/// Covers MCPOPTIONS-054 and SOLSTATE-006 as [`run_when_an_agent_runs_any_command_should_leave_a_closed_document_alone`] does GITBASE-098: the document is from
+/// the folder of the key.
+#[test]
+fn run_when_an_agent_runs_any_command_should_leave_a_document_beside_the_key_alone() {
+    // Arrange
+    let shell = ClosedFolderShell::new().expect("the workbench opens");
+
+    // Act
+    let changing = run_every_command(&shell, "computer", AGENT).expect("the files can be written");
+
+    // Assert
+    let commands: Vec<&str> = changing.iter().map(|(command, _)| command.as_str()).collect();
+    assert_eq!(commands, Vec::<&str>::new());
 }
 
 /// Covers GITBASE-098, "People are not affected": the same commands change and save the document for a person.
