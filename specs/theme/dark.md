@@ -496,6 +496,16 @@ requirement names several roles, each is its own token.
 - **THEMEDARK-304** — Blocks of annotations beside the text (observed): #383838 and #252526 in turn, the one of the
   caret's line #007ACC; text #F1F1F1, link #83BEEB.
 
+- **THEMEDARK-313** (COMPARE-032 to COMPARE-039) — Comparison of two texts; how each was found is in the measurements of
+  `specs/editor/comparison.md`:
+  - removed line #3C0000, with marked words #2D0000, its words #3C0000 with the border #FF6666;
+  - added line #265E4D, with marked words #15352C, its words #265E4D with the border #76923C;
+  - border of the words 2 px; strip with the sign 8 px wide in the color of the line without marked words, sign #DCDCDC;
+  - slanted lines of filler rows #413F41, 1 px wide, every 10 px;
+  - marks on the scroll bar: the line's color at 35%, borders in the color of the words' border at 50%, 2 px above and
+    below; a mark for one line is 3 px high and has the border's color only;
+  - upper line 28 px, and the line with the names as high, on #1F1F1F.
+
 ### Output coloring
 
 For [../build/output-coloring.md](../build/output-coloring.md), on the text area of THEMEDARK-210. Nothing is measured:
