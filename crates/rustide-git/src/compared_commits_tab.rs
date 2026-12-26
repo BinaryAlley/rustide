@@ -15,7 +15,7 @@ use gpui::{
     AnyView, App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
 };
 use rustide_commands::{CommandArguments, CommandId};
-use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions};
+use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, MAXIMUM_COMPARED_BYTES};
 use rustide_text::{EncodingDetection, TextEncoding};
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, FileAccess, ListScrollBar, SecondView, SystemEncoding, TextPart, TreeView,
@@ -748,7 +748,7 @@ impl WantedVersions {
             return Ok(ComparedVersion { path, version: MISSING_VERSION.into(), text });
         }
         let place = self.file.old_path.as_ref().filter(|_| is_left).unwrap_or(&self.file.path);
-        let sentence = match self.reader.read_committed_version(&self.top_folder, commit, place, self.detection) {
+        let sentence = match self.reader.read_committed_version(&self.top_folder, commit, place, self.detection, MAXIMUM_COMPARED_BYTES) {
             CommittedVersion::Text { file, .. } => return Ok(ComparedVersion { path, version: short_id(commit).into(), text: file }),
             CommittedVersion::NotText { .. } => "This file is not text, so it cannot be compared here.",
             CommittedVersion::TooLarge { .. } => "This file is too large to be compared.",
