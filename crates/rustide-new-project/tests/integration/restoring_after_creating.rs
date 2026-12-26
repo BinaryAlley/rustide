@@ -61,6 +61,11 @@ fn create_gate(creation: &CreationShell, is_an_agents: bool, is_new_solution: bo
     Ok(creation.ended())
 }
 
+/// Returns the states that tell an agent [`SECRET`].
+fn telling_states(creation: &CreationShell) -> Vec<&'static str> {
+    let states = creation.shell.context.read(StateRegistry::states);
+    states.into_iter().map(|(id, _)| id).filter(|id| creation.shell.state_for_an_agent(id).to_string().contains(SECRET)).collect()
+}
 /// Covers NEWPROJ-062: after a person's creation in the open solution the packages are restored once, for the person, when the solution has the project.
 /// Nothing says that the next build does it.
 #[test]
@@ -141,11 +146,26 @@ fn creations_when_the_restore_after_one_outside_is_refused_should_not_tell_an_ag
     let told = last_of(&creation.shell.state_for_an_agent(CREATIONS));
     assert_eq!(told[REFUSAL], json!("The packages were not restored."), "{told}");
     assert!(!told.to_string().contains("Gate"), "{told}");
-    let states = creation.shell.context.read(StateRegistry::states);
-    let telling: Vec<&str> = states.into_iter().map(|(id, _)| id).filter(|id| creation.shell.state_for_an_agent(id).to_string().contains(SECRET)).collect();
-    assert_eq!(telling, Vec::<&str>::new(), "no state tells an agent the reason");
+    assert_eq!(telling_states(&creation), Vec::<&str>::new(), "no state tells an agent the reason");
 }
 
+/// Covers NEWPROJ-062 and NEWPROJ-099: a person's creation inside the agent's folders. The agent reads the project and that its packages were not restored, but
+/// in no state the reason, which can name any open document. The person reads the reason.
+#[test]
+fn creations_when_the_restore_after_a_persons_one_inside_is_refused_should_not_tell_an_agent_the_reason() {
+    // Arrange
+    let (creation, _) = shell_with_restores(Err(format!("{SECRET} is in use."))).expect("the shell can be set up");
+
+    // Act
+    let ended = create_gate(&creation, false, false).expect("the host is asked to create");
+
+    // Assert
+    assert_eq!((&ended["result"], &ended[REFUSAL]), (&succeeded(), &json!(format!("{SECRET} is in use."))), "{ended}");
+    assert!(creation.shell.status().contains(SECRET), "a person reads it: {}", creation.shell.status());
+    let told = last_of(&creation.shell.state_for_an_agent(CREATIONS));
+    assert_eq!((&told["name"], &told[REFUSAL]), (&json!("Gate"), &json!("The packages were not restored.")), "{told}");
+    assert_eq!(telling_states(&creation), Vec::<&str>::new(), "no state tells an agent the reason");
+}
 /// Covers NEWPROJ-062: what was not created needs no restore.
 #[test]
 fn add_new_project_when_it_fails_should_restore_nothing() {
