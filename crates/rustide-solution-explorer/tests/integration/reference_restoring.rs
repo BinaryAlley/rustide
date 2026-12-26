@@ -6,6 +6,7 @@ use std::{cell::RefCell, fs, rc::Rc};
 use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandOrigin, CommandOutcome, PermissionNeed};
 use rustide_user_interface::{CommandDispatcher, DELETE_FILES, RESTORE_PACKAGES, RUN_PROGRAMS};
+use rustide_workspace::fixtures::SampleSolutionFolder;
 use serde_json::Value;
 
 use crate::reference_shell::{ADD_PROJECT_REFERENCE, REMOVE, ReferenceShell};
@@ -100,6 +101,33 @@ fn change_references_when_an_agent_does_it_should_restore_only_with_the_permissi
         assert_eq!(refusal.as_ref().is_some_and(|text| text.contains(RUN_PROGRAMS.name)), !is_restored, "{refusal:?}");
         assert!(!shell.files.shell.status().contains("not restored"), "{}", shell.files.shell.status());
     }
+}
+
+/// Covers REFS-011 and REFS-057: when a person opens another solution at any moment of the operation, nothing is restored for the change in that one.
+#[test]
+fn change_references_when_another_solution_is_opened_meanwhile_should_restore_nothing_in_it() {
+    let mut has_ended_before = false;
+    let mut steps = 0;
+    while !has_ended_before {
+        // Arrange
+        let (mut shell, restores) = shell_with_restores(&[], Ok(())).expect("the shell can be set up");
+        let other = SampleSolutionFolder::new(0).expect("the files can be written");
+        let key = shell.files.key("Sample.Library");
+        shell.files.shell.start(ADD_PROJECT_REFERENCE, &[("node", key.as_str()), ("projects", "Sample.Standard")]);
+        has_ended_before = !(0..steps).all(|_| shell.files.shell.context.executor().tick());
+        let restored_before = restores.borrow().len();
+
+        // Act
+        let (load, solution) = (other.load(), shell.files.shell.solution.clone());
+        solution.update(&mut shell.files.shell.context, |service, service_context| service.open_load(load, service_context));
+        other.finish_everything();
+        shell.files.shell.context.run_until_parked();
+
+        // Assert
+        assert_eq!(restores.borrow().len(), restored_before, "after {steps} steps");
+        steps += 1;
+    }
+    assert!(steps > 1, "the operation had ended at once");
 }
 
 /// Covers REFS-011: what was not changed needs no restore.
