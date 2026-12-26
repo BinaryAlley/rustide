@@ -3,9 +3,7 @@
 use std::slice;
 
 use gpui::{App, AsyncApp};
-use rustide_user_interface::{
-    CommandDispatcher, DocumentEntry, FileAccess, OpenSolutionSaves, WaitingAccess, follow_changed_files, main_document_well, restore_packages_after_change,
-};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, FileAccess, OpenSolutionSaves, WaitingAccess, follow_changed_files, main_document_well};
 
 use crate::{
     addition_log::AdditionResult,
@@ -21,8 +19,6 @@ pub(crate) struct AdditionRun {
     pub wanted: WantedProject,
     /// The solution that gets it, and on whose behalf.
     pub work: OpenSolutionWork,
-    /// Why the packages were not restored after the project was added, if they should have been (NEWPROJ-062).
-    pub restore_refusal: Option<String>,
 }
 
 impl AdditionRun {
@@ -67,13 +63,10 @@ impl AdditionRun {
     /// Restores the packages, now that the project is in the solution, and returns what the status bar has said about the addition: `added`, or for a person
     /// also why nothing is restored. The addition has succeeded all the same (NEWPROJ-062).
     fn restore_packages(&mut self, added: String, app: &mut App) -> String {
-        let mut refused = None;
-        self.restore_refusal = restore_packages_after_change(app, |reason, _| {
-            refused = Some(format!("{added} Its packages were not restored, and without them the next build can fail. {reason}"));
-        });
-        if self.restore_refusal.is_none() || refused.is_some() {
+        let refused = self.work.restore_packages(app);
+        if self.work.restore_refusal.is_none() || refused.is_some() {
             // While packages are restored the bar beside the text says so, and the text goes on saying what was done (NEWPROJ-067).
-            let message = refused.unwrap_or(added);
+            let message = refused.map_or_else(|| added.clone(), |sentence| format!("{added} {sentence}"));
             self.wanted.tell(message.clone(), AdditionResult::Succeeded, app);
             return message;
         }

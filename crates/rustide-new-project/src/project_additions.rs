@@ -132,9 +132,10 @@ impl ProjectAdditions {
             title: "Add Existing Project",
             origin: CommandDispatcher::origin(app),
             stop: StopSignal::new(),
+            restore_refusal: None,
         };
         let watching = work.watch(app);
-        let mut run = AdditionRun { wanted, work, restore_refusal: None };
+        let mut run = AdditionRun { wanted, work };
         let (additions, folder) = (additions.clone(), folder.map(str::to_owned));
         app.spawn(async move |task_app: &mut AsyncApp| {
             let outcome = run.carry_out(task_app).await;
@@ -156,7 +157,7 @@ impl ProjectAdditions {
         ProjectWork::end(app);
         additions.update(app, |adding, context| {
             adding.log.finish(outcome);
-            if let Some(refusal) = &run.restore_refusal {
+            if let Some(refusal) = &run.work.restore_refusal {
                 adding.log.set_restore_refusal(refusal.clone());
             }
             context.notify();

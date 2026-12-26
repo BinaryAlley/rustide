@@ -7,7 +7,7 @@ use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_platform::is_same_path;
 use rustide_user_interface::{
     AgentPermissions, AwaitedAnswer, CommandDispatcher, DebugService, FileAccess, OPEN_SOLUTIONS, Question, QuestionAnswer, QuestionKind, SavePurpose,
-    SolutionService, changed_files, open_document, save_changed_files_only, save_documents,
+    SolutionService, changed_files, open_document, restore_packages_after_change, save_changed_files_only, save_documents,
 };
 
 use crate::{
@@ -52,6 +52,8 @@ pub(crate) struct OpenSolutionWork {
     pub origin: CommandOrigin,
     /// Stops it, which [`Self::watch`] does when the solution goes.
     pub stop: StopSignal,
+    /// Why the packages were not restored after the solution had the project, if they should have been (NEWPROJ-062).
+    pub restore_refusal: Option<String>,
 }
 
 impl OpenSolutionWork {
@@ -68,6 +70,16 @@ impl OpenSolutionWork {
     /// Returns whether the solution is still the one that was open at the beginning.
     pub(crate) fn is_solution_open(&self, app: &App) -> bool {
         self.service.read(app).closing_count() == self.closing_count
+    }
+
+    /// Restores the packages, now that the solution has the project, for whoever is behind what runs right now. When nothing is restored, that is no failure,
+    /// and [`Self::restore_refusal`] says why. Returns the sentence about that for the status bar when a person is behind it (NEWPROJ-062).
+    pub(crate) fn restore_packages(&mut self, app: &mut App) -> Option<String> {
+        let mut told = None;
+        self.restore_refusal = restore_packages_after_change(app, |reason, _| {
+            told = Some(format!("Its packages were not restored, and without them the next build can fail. {reason}"));
+        });
+        told
     }
 
     /// Asks whether unsaved edits of the solution file are saved, and saves them, until there are none. From an answer on everything is done on behalf of

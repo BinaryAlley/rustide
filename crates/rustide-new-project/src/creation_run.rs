@@ -60,6 +60,12 @@ pub(crate) struct CreationRun {
     pub planned: Vec<PathBuf>,
     /// What an agent writes with it.
     pub writings: Vec<AgentWriting>,
+    /// What was done, once the project is in its solution.
+    pub done: String,
+    /// What was not done after that, and why, in sentences.
+    pub not_done: Vec<String>,
+    /// What [`SolutionService::closing_count`] was right after the new solution began to open, if it did.
+    pub opened_count: Option<u64>,
 }
 
 /// What happens to the solution that a created project belongs to.
@@ -322,17 +328,20 @@ impl CreationRun {
 
     /// Opens the new solution, or has the open one take the projects in, and opens the code file (NEWPROJ-043). Whatever fails now does not undo the creation.
     async fn finish(&mut self, created: Created, solution: Result<SolutionFile, String>, app: &mut AsyncApp) -> CreationEnd {
-        let mut message = format!("{} was created. The next build restores its packages.", self.wanted.name);
+        self.done = format!("{} was created.", self.wanted.name);
         if !created.left_out_steps.is_empty() {
-            message.push_str(" A step that this kind of project asks for was not done.");
+            self.done.push_str(" A step that this kind of project asks for was not done.");
         }
         let file = created.solution.clone();
         app.update(|log_app| self.creations.update(log_app, |creations, _| creations.log_mut().set_solution(file)));
         let left_out_steps = created.left_out_steps.clone();
-        let not_done = match &mut self.solution {
+        let shown = match &mut self.solution {
             SolutionStep::Replace(replacement) => {
                 let opened = replacement.open(created.solution.clone(), app).await;
                 self.origin.set(replacement.origin());
+                if opened.is_ok() {
+                    self.opened_count = Some(app.update(|count_app| self.service.read(count_app).closing_count()));
+                }
                 self.note_files(app);
                 match opened {
                     Ok(()) => self.show_new(&created, app).await,
@@ -346,6 +355,7 @@ impl CreationRun {
                         if is_open {
                             CommandDispatcher::run_for(taking_app, self.origin.get(), |origin_app| {
                                 self.service.update(origin_app, |service, context| service.take_changed_solution(changed, context));
+                                self.not_done.extend(work.restore_packages(origin_app));
                             });
                         }
                         is_open
@@ -358,11 +368,32 @@ impl CreationRun {
                 }
             }
         };
-        let message = match not_done {
-            Ok(()) => TextByReader::new(message),
-            Err(reason) => self.about_documents(format!("{message} {reason}"), &format!("{message} Not everything after that could be done.")),
-        };
-        CreationEnd::Succeeded { message, left_out_steps }
+        self.not_done.extend(shown.err());
+        CreationEnd::Succeeded { message: self.success(), left_out_steps }
+    }
+
+    /// Returns what there is to say about the creation after it has succeeded: what was done, and then what was not and why.
+    fn success(&self) -> TextByReader {
+        if self.not_done.is_empty() {
+            return TextByReader::new(self.done.clone());
+        }
+        self.about_documents(format!("{} {}", self.done, self.not_done.join(" ")), &format!("{} Not everything after that could be done.", self.done))
+    }
+
+    /// Waits until the new solution has loaded, if it was opened and stays open, and returns what there is to say about the creation then: the same as before,
+    /// or also why the solution could not be loaded (NEWPROJ-101).
+    pub(crate) async fn wait_for_load(&mut self, app: &AsyncApp) -> Option<TextByReader> {
+        let count = self.opened_count?;
+        wait_for(&self.service, app, move |service| !service.is_loading() || service.closing_count() != count).await;
+        let (is_open, failure) = app.update(|read_app| {
+            let service = self.service.read(read_app);
+            (service.closing_count() == count, service.load_failure().map(str::to_owned))
+        });
+        if !is_open {
+            return None;
+        }
+        self.not_done.extend(failure);
+        Some(self.success())
     }
 
     /// Waits until the new solution was read, tells that it has the projects of `created`, and opens the code file. It does not wait for the projects.
@@ -460,7 +491,7 @@ fn unsaved_files(app: &App) -> PathSet {
 }
 
 /// Waits until `is_met` holds for the state of `service`.
-pub(crate) async fn wait_for(service: &Entity<SolutionService>, app: &AsyncApp, is_met: impl Fn(&SolutionService) -> bool) {
+async fn wait_for(service: &Entity<SolutionService>, app: &AsyncApp, is_met: impl Fn(&SolutionService) -> bool) {
     let (told, changes) = async_channel::bounded(1);
     let _watching = app.update(|watch_app| {
         watch_app.observe(service, move |_, _| {

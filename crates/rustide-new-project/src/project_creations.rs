@@ -7,8 +7,8 @@ use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_user_interface::{CommandDispatcher, FileAccess, SolutionReplacement, SolutionService, StatusMessage};
 
 use crate::{
-    creation_log::{CreationEnd, CreationLog},
-    creation_run::{CreationRun, SolutionStep, wait_for},
+    creation_log::CreationLog,
+    creation_run::{CreationRun, SolutionStep},
     open_solution_work::OpenSolutionWork,
     project_creation_options::ProjectCreationOptions,
     project_work::ProjectWork,
@@ -87,8 +87,22 @@ impl ProjectCreations {
         Self::tell(creations, app);
         let origin = Rc::new(Cell::new(origin));
         let creations = creations.clone();
-        let run = CreationRun { creations, service, options, wanted, origin, is_a_persons, solution, stop, planned: Vec::new(), writings: Vec::new() };
-        Self::start(run, app);
+        let run = CreationRun {
+            creations,
+            service,
+            options,
+            wanted,
+            origin,
+            is_a_persons,
+            solution,
+            stop,
+            planned: Vec::new(),
+            writings: Vec::new(),
+            done: String::new(),
+            not_done: Vec::new(),
+            opened_count: None,
+        };
+        Self::start(run, number, app);
         Ok(number)
     }
 
@@ -106,27 +120,33 @@ impl ProjectCreations {
         }
     }
 
-    /// Lets `run` go on in the background to its end.
-    fn start(mut run: CreationRun, app: &mut App) {
+    /// Lets `run`, the creation with the number `number`, go on in the background to its end.
+    fn start(mut run: CreationRun, number: u64, app: &mut App) {
         app.spawn(async move |task_app: &mut AsyncApp| {
             let watching = task_app.update(|watch_app| run.watch(watch_app));
             let end = run.carry_out(task_app).await;
             drop(watching);
-            let is_opening = matches!((&end, &run.solution), (CreationEnd::Succeeded { .. }, SolutionStep::Replace(_)));
-            let count = task_app.update(|end_app| {
+            task_app.update(|end_app| {
                 ProjectWork::end(end_app);
                 run.creations.update(end_app, |this, context| {
                     this.log.finish(end);
+                    if let SolutionStep::Extend(work) = &run.solution
+                        && let Some(refusal) = work.restore_refusal.clone()
+                    {
+                        this.log.set_restore_refusal(refusal);
+                    }
                     context.notify();
                 });
                 Self::tell(&run.creations, end_app);
-                run.service.read(end_app).closing_count()
             });
-            if is_opening {
-                // Opening a solution says things of its own until its projects were read, and this is what counts then.
-                wait_for(&run.service, task_app, move |service| !service.is_loading() || service.closing_count() != count).await;
+            // Opening a solution says things of its own until its projects were read, and this is what counts then.
+            if let Some(message) = run.wait_for_load(task_app).await {
                 task_app.update(|tell_app| {
-                    if run.service.read(tell_app).closing_count() == count && !ProjectWork::is_going_on(tell_app) {
+                    let is_last = run.creations.update(tell_app, |this, context| {
+                        context.notify();
+                        this.log.set_message(number, message)
+                    });
+                    if is_last && !ProjectWork::is_going_on(tell_app) {
                         Self::tell(&run.creations, tell_app);
                     }
                 });
@@ -156,6 +176,7 @@ fn solution_step(wanted: &WantedCreation, service: &Entity<SolutionService>, (or
             title: "Add New Project",
             origin,
             stop: stop.clone(),
+            restore_refusal: None,
         }),
     }
 }

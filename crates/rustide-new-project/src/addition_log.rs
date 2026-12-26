@@ -10,8 +10,9 @@ use crate::error::AdditionProblem;
 /// How many additions are remembered.
 const REMEMBERED_COUNT: usize = 20;
 
-/// What an agent is told in the place of the reason why nothing was restored, when it may not use the project (NEWPROJ-073).
-const UNNAMED_REFUSAL: &str = "The packages were not restored.";
+/// What an agent is told in the place of the reason why nothing was restored, when it may not use the project (NEWPROJ-073) or a person has created it
+/// (NEWPROJ-062).
+pub(crate) const UNNAMED_REFUSAL: &str = "The packages were not restored.";
 
 /// The additions of projects that ran last and the one that runs: one at a time (NEWPROJ-066, NEWPROJ-068).
 #[derive(Debug, Default)]

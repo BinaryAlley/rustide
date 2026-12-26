@@ -5,6 +5,8 @@ use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 
 use rustide_commands::CommandOrigin;
@@ -109,6 +111,35 @@ fn new_project_when_the_new_solution_is_not_opened_should_succeed_and_say_so() {
     assert_eq!((&ended["result"], creation.open_solution()), (&succeeded(), Some(creation.shell.files.solution_path())), "{ended}");
     assert!(messages[0].contains("not opened") && !messages[1].contains("Cancel") && messages[1].contains("Not everything"), "{messages:?}");
     assert!(fs::read_to_string(creation.shell.files.path("Shop/New/River/River.slnx")).unwrap_or_default().contains("Gate/Gate.csproj"));
+}
+
+/// Covers NEWPROJ-094, NEWPROJ-101 and RECENTSLN-010: another program damages the new solution file right after it was written. That is noticed before anything
+/// closes, so the solution that was open stays with its documents.
+#[test]
+fn new_project_when_the_new_solution_file_is_damaged_should_leave_the_open_solution() {
+    // Arrange
+    let creation = CreationShell::new().expect("the shell can be set up");
+    let old = creation.shell.files.write("Shop/App/Old.cs", "class Old;");
+    creation.shell.run("file.open-file", &[("path", &old.to_string_lossy())]);
+    let solution = creation.path("Shop/New/River/River.slnx");
+    creation.begin_gate(false, true).expect("the creation starts");
+    creation.creating_host().expect("the host is asked to create").create();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < deadline && !fs::read_to_string(&solution).unwrap_or_default().contains("Gate.csproj") {
+        if !creation.shell.take_steps(1) {
+            thread::park_timeout(Duration::from_millis(5));
+            creation.shell.context.executor().advance_clock(Duration::from_millis(5));
+        }
+    }
+
+    // Act
+    write_file(&solution, "<Solution");
+    let ended = creation.ended();
+
+    // Assert
+    assert_eq!(ended["result"], succeeded(), "{ended}");
+    assert!(ended["message"].as_str().is_some_and(|message| message.contains("not opened")), "{ended}");
+    assert_eq!((creation.open_solution(), creation.documents()), (Some(creation.shell.files.solution_path()), vec!["Old.cs".to_owned()]));
 }
 
 /// Covers NEWPROJ-095: when the solution file of the host cannot be read, the creation has failed, and everything of it goes again.

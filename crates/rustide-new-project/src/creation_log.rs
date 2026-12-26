@@ -3,11 +3,11 @@
 use std::{collections::VecDeque, path::PathBuf};
 
 use rustide_host_protocol::LeftOutStep;
-use rustide_user_interface::{FileAccess, OUTSIDE_PROJECT, StatePart, TextByReader};
+use rustide_user_interface::{FileAccess, OUTSIDE_PROJECT, StatePart, TextByReader, with_restore_refusal};
 use serde_json::{Value, json};
 
 use crate::{
-    addition_log::AdditionResult,
+    addition_log::{AdditionResult, UNNAMED_REFUSAL},
     error::CreationProblem,
     followed_creation::KeptFiles,
     stop_signal::StopSignal,
@@ -49,6 +49,8 @@ pub(crate) struct BegunCreation {
     left_out_steps: Vec<LeftOutStep>,
     /// The files that stayed.
     kept: KeptFiles,
+    /// Why the packages were not restored after it, if they should have been (NEWPROJ-062).
+    restore_refusal: Option<String>,
 }
 
 /// How a creation ended.
@@ -100,6 +102,7 @@ impl CreationLog {
             result: AdditionResult::Running,
             left_out_steps: Vec::new(),
             kept: KeptFiles::default(),
+            restore_refusal: None,
         });
         if self.creations.len() > REMEMBERED_COUNT {
             self.creations.pop_front();
@@ -143,6 +146,22 @@ impl CreationLog {
         creation.message = message_about(&creation.wanted, creation.result, message);
     }
 
+    /// Records that the last creation has succeeded, but the packages were not restored after it because of `refusal` (NEWPROJ-062).
+    pub(crate) fn set_restore_refusal(&mut self, refusal: String) {
+        if let Some(creation) = self.creations.back_mut() {
+            creation.restore_refusal = Some(refusal);
+        }
+    }
+
+    /// Records that there is `message` to say about the creation with the number `number`, which has ended (NEWPROJ-101). Returns whether it is still the last
+    /// one.
+    pub(crate) fn set_message(&mut self, number: u64, message: TextByReader) -> bool {
+        if let Some(creation) = self.creations.iter_mut().find(|creation| creation.number == number) {
+            creation.message = message_about(&creation.wanted, creation.result, message);
+        }
+        self.last_number == number
+    }
+
     /// Returns what the status bar says about the last creation.
     pub(crate) fn message(&self) -> Option<TextByReader> {
         self.creations.back().map(|creation| creation.message.clone())
@@ -168,16 +187,19 @@ impl BegunCreation {
     fn state_for(&self, access: &FileAccess) -> Value {
         let (number, result, message) = (self.number, self.result.word(), self.message.for_reader(access));
         if self.wanted.check_names(access).is_err() {
-            return json!({
+            let unnamed = json!({
                 "number": number, "kind": null, "language": null, "name": OUTSIDE_PROJECT, "projectFolder": null, "solution": null, "result": result,
                 "message": message, "leftOutSteps": [], "keptFiles": [], "keptFileCount": 0,
             });
+            return with_restore_refusal(unnamed, self.restore_refusal.as_ref().map(|_| UNNAMED_REFUSAL));
         }
-        let is_kind_hidden = self.is_a_persons && !access.is_unrestricted();
-        let steps: &[LeftOutStep] = if is_kind_hidden { &[] } else { &self.left_out_steps };
-        json!({
+        let is_only_told_of = self.is_a_persons && !access.is_unrestricted();
+        let steps: &[LeftOutStep] = if is_only_told_of { &[] } else { &self.left_out_steps };
+        // The reason after a person's creation can name any document that is open, as the message can.
+        let refusal = self.restore_refusal.as_deref().map(|reason| if is_only_told_of { UNNAMED_REFUSAL } else { reason });
+        let state = json!({
             "number": number,
-            "kind": (!is_kind_hidden).then_some(&self.wanted.kind),
+            "kind": (!is_only_told_of).then_some(&self.wanted.kind),
             "language": self.language,
             "name": self.wanted.name,
             "projectFolder": self.wanted.project_folder.to_string_lossy(),
@@ -187,7 +209,8 @@ impl BegunCreation {
             "leftOutSteps": steps,
             "keptFiles": self.kept.paths.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
             "keptFileCount": self.kept.count,
-        })
+        });
+        with_restore_refusal(state, refusal)
     }
 }
 
