@@ -12,7 +12,7 @@ use rustide_editor::{Movement, character_length_after, character_length_before, 
 use rustide_text::LineEnding;
 
 use crate::{
-    AgentPermissions, CaretBlink, CommandDispatcher, UndoDirection, agent_refusal,
+    AgentPermissions, CaretBlink, CommandDispatcher, HistoryStep, TakenStep, TextHistory, UndoDirection, agent_refusal,
     text_field_area::FieldScrolling,
     text_field_caret::{CaretPlace, DrawnText},
     text_field_in_use::TextFieldInUse,
@@ -87,23 +87,6 @@ enum CommandReach {
     ChangedByUserOnly(&'static str),
 }
 
-/// A change the user made to the text, kept so that it can be taken back and made again: a step of the field's history
-/// (UNDOREDO-012).
-struct FieldStep {
-    /// What the change is called in the lists of steps (UNDOREDO-030).
-    name: &'static str,
-    /// Where the change starts, as a byte offset in the text before and after it.
-    start: usize,
-    /// The text it took away.
-    removed: String,
-    /// The text it put there instead.
-    inserted: String,
-    /// Where the selection started before it.
-    anchor: usize,
-    /// Where the caret was before it.
-    head: usize,
-}
-
 /// A box the user types text into. Typing goes through the platform's text input, so input methods work; the field handles the keys that move the caret,
 /// Backspace, Delete, Ctrl+A, the clipboard keys and the keys of Undo and Redo itself, as the document editor does, and reports changes to the text to its
 /// owner as [`TextFieldEvent`]s. The caret blinks while the field has the focus, and the text scrolls to keep it in view.
@@ -138,10 +121,8 @@ pub struct TextField {
     pub(crate) blink: CaretBlink,
     /// How the caret and the selection are drawn.
     pub(crate) style: TextFieldStyle,
-    /// The changes the user made since the owner last set the text, oldest first.
-    done: Vec<FieldStep>,
-    /// The changes taken back since the last one was made, the one taken back last at the end.
-    undone: Vec<FieldStep>,
+    /// The changes the user made since the owner last set the text.
+    history: TextHistory,
     /// Whether the field had the focus when it was last drawn.
     was_focused: bool,
     /// How the text was drawn last.
@@ -219,8 +200,7 @@ impl TextField {
             marked: None,
             blink: CaretBlink::default(),
             style,
-            done: Vec::new(),
-            undone: Vec::new(),
+            history: TextHistory::default(),
             was_focused: false,
             drawn: None,
             scrolling: FieldScrolling::to_caret(),
@@ -269,8 +249,7 @@ impl TextField {
     /// takes the text out of the field or changes it, and none takes back or repeats a step while one of them can bring such a text back. The user's keys and
     /// commands act on it as on any other field.
     pub fn set_reading_needs(&mut self, needs: &ReadingNeeds) {
-        let has_steps = !(self.done.is_empty() && self.undone.is_empty());
-        self.needs_of_steps = if has_steps { mem::take(&mut self.needs_of_steps).and(needs) } else { needs.clone() };
+        self.needs_of_steps = if self.history.is_empty() { needs.clone() } else { mem::take(&mut self.needs_of_steps).and(needs) };
         self.reading_needs.clone_from(needs);
     }
 
@@ -343,8 +322,9 @@ impl TextField {
     /// and what an input method still composes are nothing of the kind.
     pub fn was_extended(&self) -> bool {
         let end = self.text.len();
-        let is_at_end = self.anchor == end && self.head == CaretPlace::before(end) && self.marked.is_none() && self.undone.is_empty();
-        is_at_end && self.done.last().is_some_and(|step| !step.inserted.is_empty() && step.start.saturating_add(step.inserted.len()) == end)
+        let is_at_end = self.anchor == end && self.head == CaretPlace::before(end) && self.marked.is_none();
+        let last_step = self.history.steps(UndoDirection::Undo).last().filter(|_| self.history.steps(UndoDirection::Redo).is_empty());
+        is_at_end && last_step.is_some_and(|step| !step.inserted.is_empty() && step.start.saturating_add(step.inserted.len()) == end)
     }
 
     /// Replaces the text with `text`, with the caret at its end, as the owner does to show a new value. The user's earlier
@@ -353,8 +333,7 @@ impl TextField {
         let text = text_for(self.lines, text);
         self.splice(0..self.text.len(), &text, context);
         self.marked = None;
-        self.done.clear();
-        self.undone.clear();
+        self.history.clear();
         self.select(text.len(), CaretPlace::before(text.len()), context);
     }
 
@@ -437,27 +416,26 @@ impl TextField {
 
     /// Returns the number of the user's changes that can be taken back, or made again. A disabled field has none until it is enabled again.
     pub const fn step_count(&self, direction: UndoDirection) -> usize {
-        self.steps(direction).len()
+        if self.is_enabled { self.history.steps(direction).len() } else { 0 }
     }
 
     /// Returns the names of the changes at the positions `range`, the one taken back or made again next at 0; positions past the last one are left out.
     pub fn step_names(&self, direction: UndoDirection, range: Range<usize>) -> Vec<SharedString> {
-        self.steps(direction).iter().rev().skip(range.start).take(range.len()).map(|step| step.name.into()).collect()
+        if self.is_enabled { self.history.names(direction, range) } else { Vec::new() }
     }
 
     /// Takes back the user's last `count` changes, or makes the last `count` ones taken back again, as many as there are, and restores the selection that
     /// goes with the text (UNDOREDO-012). The owner is told once.
     pub fn take_steps(&mut self, direction: UndoDirection, count: usize, context: &mut Context<'_, Self>) {
+        let available = count.min(self.step_count(direction));
         let mut selection = None;
-        for _ in 0..count.min(self.step_count(direction)) {
-            let (taken, _) = self.step_lists(direction);
-            let Some(step) = taken.pop() else { break };
-            let (present, replacement, selected_after) = step.exchange(direction);
-            self.splice(present, replacement, context);
-            selection = Some(selected_after);
-            let (_, other) = self.step_lists(direction);
-            other.push(step);
+        let mut history = mem::take(&mut self.history);
+        for _ in 0..available {
+            let Some(TakenStep { replaced, inserted, anchor, head }) = history.take(direction) else { break };
+            self.splice(replaced, inserted, context);
+            selection = Some((anchor, head));
         }
+        self.history = history;
         let Some((anchor, head)) = selection else { return };
         self.marked = None;
         self.select(anchor, CaretPlace::before(head), context);
@@ -551,39 +529,16 @@ impl TextField {
         self.text.get(self.head.offset..).unwrap_or_default()
     }
 
-    /// Returns the changes that can be taken back, or made again, the next one last: none while the field is disabled.
-    const fn steps(&self, direction: UndoDirection) -> &[FieldStep] {
-        match direction {
-            _ if !self.is_enabled => &[],
-            UndoDirection::Undo => self.done.as_slice(),
-            UndoDirection::Redo => self.undone.as_slice(),
-        }
-    }
-
-    /// Returns the list that steps are taken from to go in `direction`, and the one they then go to.
-    const fn step_lists(&mut self, direction: UndoDirection) -> (&mut Vec<FieldStep>, &mut Vec<FieldStep>) {
-        match direction {
-            UndoDirection::Undo => (&mut self.done, &mut self.undone),
-            UndoDirection::Redo => (&mut self.undone, &mut self.done),
-        }
-    }
-
     /// Keeps the replacement of the bytes `replaced` by `inserted`, called `name`, so that it can be taken back; the changes
     /// taken back before it are gone. What an input method composes is one change, however often it is composed anew, and none
     /// when the text ends up as it was.
     fn record_step(&mut self, name: &'static str, replaced: Range<usize>, inserted: &str) {
-        self.undone.clear();
-        if self.marked.as_ref() == Some(&replaced)
-            && let Some(composed) = self.done.last_mut().filter(|step| step.start == replaced.start && step.inserted.len() == replaced.len())
-        {
-            inserted.clone_into(&mut composed.inserted);
-            if composed.inserted == composed.removed {
-                self.done.pop();
-            }
+        if self.marked.as_ref() == Some(&replaced) && self.history.compose(&replaced, inserted) {
             return;
         }
         let removed = self.text.get(replaced.clone()).unwrap_or_default().to_owned();
-        self.done.push(FieldStep { name, start: replaced.start, removed, inserted: inserted.to_owned(), anchor: self.anchor, head: self.head.offset });
+        let (anchor, head) = (self.anchor, self.head.offset);
+        self.history.record(HistoryStep { name, start: replaced.start, removed, inserted: inserted.to_owned(), anchor, head });
     }
 
     /// Tells the shell when the field gets or loses the focus, which decides whether the editing commands act on it. A field that is not drawn does not notice
@@ -679,18 +634,6 @@ impl TextField {
     /// Returns the UTF-16 position of the byte offset `offset`.
     fn utf16_of(&self, offset: usize) -> usize {
         self.text.get(..self.text.floor_char_boundary(offset)).map_or(0, utf16_length)
-    }
-}
-
-impl FieldStep {
-    /// Returns what taking the step back, or making it again, does: the bytes it replaces, the text it puts there, and where the selection then starts and its
-    /// caret is.
-    fn exchange(&self, direction: UndoDirection) -> (Range<usize>, &str, (usize, usize)) {
-        let end_of = |text: &str| self.start.saturating_add(text.len());
-        match direction {
-            UndoDirection::Undo => (self.start..end_of(&self.inserted), &self.removed, (self.anchor, self.head)),
-            UndoDirection::Redo => (self.start..end_of(&self.removed), &self.inserted, (end_of(&self.inserted), end_of(&self.inserted))),
-        }
     }
 }
 
