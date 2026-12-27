@@ -7,7 +7,7 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError};
 use rustide_editor_view::{DifferencePlace, PEEK_DIFFERENCE, PEEK_DIFFERENCE_ARGUMENTS};
 use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage};
 
-use crate::{GitService, compare_commands::LAST_COMMIT};
+use crate::{GitService, agent_paths::follow_then, compare_commands::LAST_COMMIT};
 
 /// Where the key of the command is bound: in the texts of the editor.
 const KEY_CONTEXT: &str = "Editor";
@@ -37,20 +37,47 @@ pub(crate) fn register_peek_difference(app: &mut App, service: &Entity<GitServic
 impl GitService {
     /// Shows the comparison with the last commit below `line` of the open document at `path`, or below the caret of the active one, once the version is read.
     /// What goes wrong then is said in the status bar. For an agent it is a comparison as every other (COMPARE-105): the names of the file and of its path in
-    /// the commit decide here, and where they lead is looked up before Git reads anything.
+    /// the commit decide here, and where they lead is looked up before Git reads anything, and before the agent is told anything else about the file.
     ///
     /// # Errors
     ///
     /// Returns why nothing is shown: an agent may not use the file, there is no such document or line, its marks are not those of the last commit, or there is
-    /// nothing to compare.
+    /// nothing to compare. An agent gets what does not follow from the name in the status bar.
     fn peek_difference(&self, path: Option<&str>, line: Option<&str>, context: &Context<'_, Self>) -> Result<(), String> {
-        let (origin, access) = (CommandDispatcher::origin(context), FileAccess::now(context));
-        if let Some(named) = path.map(Path::new).filter(|named| named.is_absolute()) {
+        let access = FileAccess::now(context);
+        let named = path.map(Path::new).filter(|named| named.is_absolute());
+        if let Some(file) = named {
             // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
-            access.check(named, None)?;
+            access.check(file, None)?;
         }
-        let place = DifferencePlace::find(path, line, context)?;
-        access.check(place.file(), None)?;
+        let found = DifferencePlace::find(path, line, context);
+        let file = found.as_ref().ok().map(DifferencePlace::file).or(named).map(Path::to_path_buf);
+        if let Some(meant) = &file {
+            access.check(meant, None)?;
+        }
+        match (found.and_then(|place| self.start_peek(place, context)), file) {
+            // The reason can tell whether a file is there or the commit has it, which is no matter of an agent when a link leads the path outside.
+            (Err(reason), Some(meant)) if !access.is_unrestricted() => {
+                let telling = follow_then(vec![meant], access, context, move |_, checked, update_context| {
+                    if checked.is_ok() {
+                        StatusMessage::set(update_context, reason);
+                    }
+                });
+                telling.detach();
+                Ok(())
+            }
+            (started, _) => started,
+        }
+    }
+
+    /// Reads the version of the last commit for `place` and shows the comparison there.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing is read: an agent may not use one of the files by its name, the marks of the document are not those of the last commit, or there is
+    /// nothing to compare.
+    fn start_peek(&self, place: DifferencePlace, context: &Context<'_, Self>) -> Result<(), String> {
+        let (origin, access) = (CommandDispatcher::origin(context), FileAccess::now(context));
         place.check_marks(context)?;
         let (_, wanted) = self.wanted_comparison(place.file().to_str(), context)?;
         for used in wanted.paths() {
