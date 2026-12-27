@@ -494,8 +494,24 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   shortcuts.
 - **COMPARE-086** (CMP-5) — **Only what was seen** (AGENTS.md rule 25; decision). Each action names the versions of both
   texts it was made for. When one has changed and the difference cannot be mapped forward, nothing is done, and a message
-  says that the file has changed. Staging saves the document first, as `git.stage` does. The staged text keeps its line
-  endings, encoding and last line as Git would store them, and nothing but the chosen lines differs from before.
+  says that the file has changed. Staging saves the document first, as `git.stage` does. Nothing but the chosen lines
+  differs from before.
+  - Taking every difference one after the other, in any order, gives exactly the bytes that Git gives for the whole file:
+    for staging those of `git add` with the settings for line endings that hold, for unstaging those of the last commit,
+    for undoing those that a checkout of the version at the left writes. So the difference after which no line differs any
+    more also takes over what no difference shows: the line breaks of the other lines, the encoding and the byte order
+    mark (decision). Where white space at the ends of lines is ignored (COMPARE-004) and hides something, these lines are
+    not taken, and the bytes are not those of the whole file.
+  - A line keeps the line break that it has in the text it comes from, after Git's own conversion. Only when each text has
+    a single kind of line break, and not the same one, the line takes that of the text it comes into, until the last
+    difference makes them alike (decision). Where the end of one line and the start of the next would become one line
+    break, the first of them is CRLF (decision).
+  - Git's conversion depends on what is staged already: a file that is staged with CRLF stays so. What Git would store is
+    therefore found by staging the file in a copy of the index (decision).
+  - A line comes in the encoding of the text it comes into. When that has only characters of ASCII, its bytes say nothing
+    of its encoding, and it takes that of the text the line comes from, unless one of both has a byte order mark
+    (decision). When a character is missing in the encoding, or the bytes would be read as another text, nothing is staged
+    and the message says why. The whole file can still be staged.
   - The lines go into the staged version as it is at that moment, also in a comparison with the last commit. So several
     differences can be staged one after the other. Where the staged version has other lines at that place than the
     comparison showed, nothing is done and the message says that the file has changed; where it has the chosen lines

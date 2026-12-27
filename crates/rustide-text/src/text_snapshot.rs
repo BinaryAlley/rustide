@@ -7,7 +7,7 @@ use ropey::{
     iter::{Chars, Lines},
 };
 
-use crate::{ByteOffset, LineIndex, TextError, TextPosition, TextVersion};
+use crate::{ByteOffset, LineEnding, LineIndex, TextError, TextPosition, TextVersion};
 
 /// An immutable view of a document's text at one version.
 ///
@@ -25,7 +25,7 @@ impl PartialEq for TextSnapshot {
     /// Two clones of one snapshot are found equal without a look at their texts, however long these are, so that whoever keeps something for a text can ask
     /// for each frame whether it is still the same one.
     fn eq(&self, other: &Self) -> bool {
-        self.version == other.version && (self.rope.is_instance(&other.rope) || self.rope == other.rope)
+        self.version == other.version && self.is_same_text(other)
     }
 }
 
@@ -96,6 +96,27 @@ impl TextSnapshot {
         // Read backwards, an empty rope gives no lines, though it has one.
         let only_line = (self.is_empty() && line > LineIndex::default()).then_some(Cow::Borrowed(""));
         lines.map(Lines::reversed).into_iter().flatten().map(|slice| without_line_break(slice_text(slice))).chain(only_line)
+    }
+
+    /// Returns the lines from `line` on, each without its line break and with it, which the last one does not have. Reading many lines this way is much faster
+    /// than asking for each.
+    pub(crate) fn lines_from(&self, line: LineIndex) -> impl Iterator<Item = (RopeSlice<'_>, Option<LineEnding>)> {
+        let lines = self.rope.get_lines_at(line.get()).into_iter().flatten();
+        lines.map(|slice| {
+            let length = slice.len_bytes().saturating_sub(line_break_length(slice));
+            let line_break = slice.get_byte_slice(length..).and_then(|end| LineEnding::detect(&slice_text(end)));
+            (slice.get_byte_slice(..length).unwrap_or(slice), line_break)
+        })
+    }
+
+    /// Returns whether both texts are the same to the byte, whatever their versions.
+    pub fn is_same_text(&self, other: &Self) -> bool {
+        self.rope.is_instance(&other.rope) || self.rope == other.rope
+    }
+
+    /// Returns whether the text has no character outside of ASCII.
+    pub fn is_ascii(&self) -> bool {
+        self.rope.chunks().all(str::is_ascii)
     }
 
     /// Returns the line `offset` is on; offsets past the end are on the last line.

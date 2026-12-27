@@ -6,7 +6,7 @@ use std::{
     io::{self, BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _},
     mem,
     path::{Path, PathBuf},
-    process::{ExitStatus, Stdio},
+    process::{Command, ExitStatus, Stdio},
     slice,
     sync::{
         Arc,
@@ -900,15 +900,26 @@ impl OperationRun {
 
     /// Runs Git once with `arguments`, which change something, hands it `input`, and waits for its end. `running` can end it.
     fn run(&self, running: &RunningProgram, arguments: &[&str], input: &[u8]) -> Result<ChangingRun, OperationOutcome> {
+        self.run_command(running, self.program.changing_command(arguments), input)
+    }
+
+    /// Runs Git once with `arguments`, which change nothing of the repository but the index at `index`, a file of its own, and hands it `input`.
+    pub(crate) fn run_with_index(&self, index: &Path, arguments: &[&str], input: &[u8]) -> Result<ChangingRun, OperationOutcome> {
+        let mut command = self.program.changing_command(arguments);
+        command.env("GIT_INDEX_FILE", index);
+        self.run_command(&RunningProgram::default(), command, input)
+    }
+
+    /// Runs `command`, one of Git, once, hands it `input`, and waits for its end. `running` can end it.
+    fn run_command(&self, running: &RunningProgram, mut command: Command, input: &[u8]) -> Result<ChangingRun, OperationOutcome> {
         if self.program.is_missing() {
             return Err(failed("Git was not found on this computer."));
         }
-        let run_program = || -> io::Result<ChangingRun> {
+        let mut run_program = || -> io::Result<ChangingRun> {
             let mut input_file = tempfile::tempfile()?;
             input_file.write_all(input)?;
             input_file.rewind()?;
             let output_file = tempfile::tempfile()?;
-            let mut command = self.program.changing_command(arguments);
             // Both streams go into one file, which keeps the order in which Git and the hooks wrote.
             command.current_dir(&self.top_folder).stdin(input_file).stdout(output_file.try_clone()?).stderr(output_file.try_clone()?);
             let (program, _) = running.start(&mut command)?;

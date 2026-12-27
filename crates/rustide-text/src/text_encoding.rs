@@ -1,6 +1,6 @@
 //! The [`TextEncoding`] type.
 
-use crate::{ByteOffset, CodePage, EncodingDetection, TextError};
+use crate::{ByteOffset, CodePage, EncodingDetection, TextError, TextSnapshot};
 
 /// The signature of UTF-8, which some programs write at the start of a file.
 const UTF8_MARK: [u8; 3] = [0xEF, 0xBB, 0xBF];
@@ -73,6 +73,13 @@ impl TextEncoding {
     /// Returns [`TextError::InvalidUtf8`] when they are something else.
     pub(crate) fn decode_utf8(bytes: &[u8]) -> Result<DecodedText, TextError> {
         Ok(DecodedText { text: utf8(bytes, 0)?, encoding: Self::Utf8 })
+    }
+
+    /// Returns the encoding that a file with `text` in this one gets when lines of a file in `source` come into it. Without a character outside of ASCII the
+    /// bytes of a file say nothing of its encoding, so it is that of the lines, unless one of both files is one with a byte order mark (COMPARE-086).
+    pub fn with_lines_from(self, text: &TextSnapshot, source: Self) -> Self {
+        let has_no_mark = |encoding| matches!(encoding, Self::Utf8 | Self::CodePage(_));
+        if has_no_mark(self) && has_no_mark(source) && text.is_ascii() { source } else { self }
     }
 
     /// Returns `text` as bytes in this encoding, with its byte order mark. This is what a file gets.

@@ -1,6 +1,11 @@
 //! Writing lines of a comparison into Git's index (COMPARE-080, COMPARE-081, COMPARE-086).
 
-use std::{fs::Metadata, io::ErrorKind, slice, str};
+use std::{
+    fs::{self, Metadata},
+    io::{Error, ErrorKind},
+    path::{Path, PathBuf},
+    slice, str,
+};
 
 use rustide_text::{TextEncoding, TextSnapshot, TextVersion};
 
@@ -36,7 +41,7 @@ impl OperationRun {
     pub(crate) fn stage_part(&self, part: &IndexPart) -> Result<(), OperationOutcome> {
         self.check_temporary_files(slice::from_ref(&part.path))?;
         let staged = self.staged_file(&part.path)?;
-        let file = self.file_as_stored(&part.path)?;
+        let file = self.file_as_stored(&part.path, staged.as_ref())?;
         self.put_part(part, staged.as_ref(), file.as_ref(), "staged")
     }
 
@@ -69,9 +74,13 @@ impl OperationRun {
             self.check_unchanged(part, staged, changed)?;
             return self.change(&["update-index", "--force-remove", "-z", "--stdin"], &[part.path.as_bytes(), b"\0"].concat());
         };
-        let encoding = into.encoding.or(from.encoding).unwrap_or(TextEncoding::Utf8);
-        let bytes = encoding.try_encode(&text).map_err(|error| failed(&format!("Nothing was {done} of {name}: {error}")))?;
-        let object = self.write_object(&bytes)?;
+        let object = match source.filter(|_| has_same_lines(&TextSnapshot::new(&text, TextVersion::default()), &from.text)) {
+            // Nothing is left that differs, so it is the other version to the byte.
+            Some(whole) => whole.object.clone(),
+            None => {
+                self.write_object(&bytes_with_lines(part, &text, &into, &from).map_err(|reason| failed(&format!("Nothing was {done} of {name}: {reason}")))?)?
+            }
+        };
         self.check_unchanged(part, staged, changed)?;
         let entry = [format!("{mode} {object}\t").as_bytes(), part.path.as_bytes(), b"\0"].concat();
         self.change(&["update-index", "-z", "--index-info"], &entry)
@@ -101,8 +110,8 @@ impl OperationRun {
         ordinary_file(path, mode, object).map(Some)
     }
 
-    /// Returns the file at `path` on disk as Git would store it, or `None` when there is none.
-    fn file_as_stored(&self, path: &RepositoryPath) -> Result<Option<StoredFile>, OperationOutcome> {
+    /// Returns the file at `path` on disk as Git would store it now that the index has `staged` there, or `None` when there is none.
+    fn file_as_stored(&self, path: &RepositoryPath, staged: Option<&StoredFile>) -> Result<Option<StoredFile>, OperationOutcome> {
         let name = path.to_shown_text();
         let place = self.path_on_disk(path).ok_or_else(|| failed(&format!("This computer has no name for the path {name}.")))?;
         let metadata = match place.symlink_metadata() {
@@ -111,9 +120,35 @@ impl OperationRun {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(failed(&format!("{name} could not be read: {error}"))),
         };
-        // Git converts line breaks and more on the way, as it does when it stages a file.
-        let object = self.ask(&["hash-object", "-w", "--", path_argument(path)?], read_text)?;
+        let object = self.object_when_staged(path, staged)?;
         Ok(Some(StoredFile { mode: mode_of(&metadata).to_owned(), object }))
+    }
+
+    /// Stages the whole file at `path` in a copy of the index, which has `staged` there, and returns the id of its content. Git converts line breaks and more
+    /// on the way, and whether it does so depends on what is staged already, so nothing but staging gives the right bytes.
+    fn object_when_staged(&self, path: &RepositoryPath, staged: Option<&StoredFile>) -> Result<String, OperationOutcome> {
+        let (name, argument) = (path.to_shown_text(), path_argument(path)?);
+        let index = PathBuf::from(self.ask(&["rev-parse", "--path-format=absolute", "--git-path", "index"], read_text)?);
+        let no_copy = |error: Error| failed(&format!("Git's index could not be copied: {error}"));
+        let folder = tempfile::tempdir().map_err(no_copy)?;
+        let copy = folder.path().join("index");
+        match fs::copy(&index, &copy) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(no_copy(error)),
+            // Without an index nothing is staged yet.
+            Ok(_) | Err(_) => {}
+        }
+        let run = |arguments: &[&str], input: &[u8]| {
+            let ended = self.run_with_index(&copy, arguments, input)?;
+            let reason = || failed(&format!("Git cannot stage {name}: {}", ended.message.as_str().trim()));
+            if ended.status.success() { Ok(ended.message.as_str().trim().to_owned()) } else { Err(reason()) }
+        };
+        if let Some(StoredFile { mode, object }) = staged {
+            // Written anew the entry has no time and size of the file, so Git reads the file even when both are those from before.
+            run(&["update-index", "-z", "--index-info"], &[format!("{mode} {object}\t").as_bytes(), path.as_bytes(), b"\0"].concat())?;
+        }
+        run(&["update-index", "--add", "--", argument], &[])?;
+        let object = run(&["rev-parse", "--verify", &format!(":0:{argument}")], &[])?;
+        if is_object_id(&object) { Ok(object) } else { Err(failed(&format!("Git cannot stage {name}: {object}"))) }
     }
 
     /// Returns the text of `file`, or an empty one when there is no file. A text that would not be written back as it is, is refused.
@@ -133,11 +168,32 @@ impl OperationRun {
     fn write_object(&self, bytes: &[u8]) -> Result<String, OperationOutcome> {
         let written = self.change_run(&["hash-object", "-w", "--stdin"], bytes)?;
         let id = written.message.as_str().trim();
-        if written.status.success() && !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if written.status.success() && is_object_id(id) {
             return Ok(id.to_owned());
         }
         Err(failed(&format!("Git could not store the changed file: {id}")))
     }
+}
+
+/// Returns the bytes of `text`, the staged text `into` with lines of `from`, in the encoding of the staged one.
+///
+/// # Errors
+///
+/// Returns why the bytes cannot be right: a character is missing in that encoding, or whoever reads them would find another text (COMPARE-086).
+fn bytes_with_lines(part: &IndexPart, text: &str, into: &StoredText, from: &StoredText) -> Result<Vec<u8>, String> {
+    let known = into.encoding.zip(from.encoding).map(|(own, other)| own.with_lines_from(&into.text, other));
+    let encoding = known.or(into.encoding).or(from.encoding).unwrap_or(TextEncoding::Utf8);
+    let bytes = encoding.try_encode(text).map_err(|error| error.to_string())?;
+    let read = part.detection.decode_file(Path::new(&part.path.to_shown_text()), &bytes);
+    if read.is_ok_and(|decoded| decoded.text == text) {
+        return Ok(bytes);
+    }
+    Err(format!("in {} these lines would be read as others. Stage the whole file instead.", encoding.name()))
+}
+
+/// Returns whether `text` is the id of an object, as Git writes it.
+fn is_object_id(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// Returns `path` as an argument for Git.

@@ -64,6 +64,7 @@ mod history_operations;
 mod hostile_input;
 mod identity_dialog;
 mod index_part_operations;
+mod index_part_run;
 mod index_versions;
 mod l2_sweep;
 mod l3_sweep;

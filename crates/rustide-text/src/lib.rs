@@ -54,7 +54,7 @@ pub use folded_lines::FoldedLines;
 pub use line_comparison::LineComparison;
 pub use line_ending::LineEnding;
 pub use line_index::LineIndex;
-pub use lines_of_other_text::edit_with_lines_of;
+pub use lines_of_other_text::{edit_with_lines_of, edits_with_lines_of};
 pub use reversible_edits::{ReversibleEdits, apply_edits};
 pub use text_buffer::TextBuffer;
 pub use text_change::TextChange;
