@@ -13,6 +13,7 @@ use rustide_user_interface::{ActiveTheme, CommandDispatcher, ListScrollBar, Tool
 
 use crate::{
     ComparedEnd, ComparedWay,
+    changes_model::{shown_in_lines, shown_on_one_line},
     compared_commits_commands::{COMPARE_NEWEST_COMMITS, SET_COMPARED_WAY, SHOW_COMPARED_COMMIT, SWITCH_COMPARED_BRANCHES, compared_files_menu},
     compared_commits_tab::{ComparedCommitsTab, ShownFile},
     files_section::{filter_box, options_button},
@@ -212,7 +213,7 @@ impl ComparedCommitsTab {
             .flex_row()
             .gap(to_pixels(metrics.git_history_gap_medium))
             .child(div().flex_none().child(side.label()))
-            .child(link(link_name, named, show, theme).min_w_0().truncate());
+            .child(link(link_name, shown_on_one_line(&named), show, theme).min_w_0().truncate());
         let bar = match side {
             Side::Base => &self.base_message_bar,
             Side::Compare => &self.compare_message_bar,
@@ -243,7 +244,7 @@ impl ComparedCommitsTab {
                     .whitespace_normal()
                     .p(gap)
                     .pr(gap + px(room))
-                    .child(end.commit.message.clone()),
+                    .child(shown_in_lines(&end.commit.message)),
             )
             .child(bar.keep_in_step(scroll, is_scrolling, context))
             .children(scroll_bar);

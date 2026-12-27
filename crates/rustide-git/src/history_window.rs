@@ -30,6 +30,7 @@ use crate::{
     HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
     author_pictures::AuthorPictureCommit,
     bar_message::BarMessage,
+    changes_model::{shown_in_lines, shown_on_one_line},
     changes_rows::absolute_os_path,
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
     commit_file_tree::CommitTreeRow,
@@ -1322,7 +1323,7 @@ fn tree_row(row: &BranchTreeRow, toggled: &BTreeSet<String>) -> TreeRow {
         Some(false) => RowExpansion::Collapsed,
         None => RowExpansion::None,
     };
-    let mut tree_row = TreeRow { expansion, is_bold: row.is_bold, ..TreeRow::new(row.depth, row.text.clone(), row.icon) };
+    let mut tree_row = TreeRow { expansion, is_bold: row.is_bold, ..TreeRow::new(row.depth, shown_on_one_line(&row.text), row.icon) };
     if let Some(suffix) = &row.suffix {
         tree_row = tree_row.with_dimmed_suffix(suffix);
     }
@@ -1332,7 +1333,7 @@ fn tree_row(row: &BranchTreeRow, toggled: &BTreeSet<String>) -> TreeRow {
     if let Some(icon_name) = row.trailing_icon {
         tree_row = tree_row.with_trailing_icon(icon_name);
     }
-    tree_row = tree_row.with_tooltip(row.tooltip.clone());
+    tree_row = tree_row.with_tooltip(shown_in_lines(&row.tooltip));
     if let BranchRowKind::LocalBranch(name) | BranchRowKind::RemoteBranch(name) = &row.kind {
         let is_toggled = toggled.contains(name);
         let button = TreeRowButton::new(TOGGLE_BRANCH_IN_HISTORY, "eye", "Toggle Branch in History");
@@ -1346,7 +1347,7 @@ fn tree_row(row: &BranchTreeRow, toggled: &BTreeSet<String>) -> TreeRow {
 
 /// Returns the tree view's row for `row`, the row of the commit's files tree, with the icon that it has in the Git Changes window (GITHISTORY-050).
 pub(crate) fn commit_file_tree_row(row: &CommitTreeRow) -> TreeRow {
-    let mut tree_row = TreeRow::new(row.depth, row.text.clone(), row.icon_name());
+    let mut tree_row = TreeRow::new(row.depth, shown_on_one_line(&row.text), row.icon_name());
     tree_row.expansion = match row.is_expanded {
         Some(true) => RowExpansion::Expanded,
         Some(false) => RowExpansion::Collapsed,
@@ -1358,7 +1359,7 @@ pub(crate) fn commit_file_tree_row(row: &CommitTreeRow) -> TreeRow {
     if row.is_folder {
         tree_row = tree_row.with_dimmed_text();
     }
-    tree_row.with_tooltip(row.tooltip.clone())
+    tree_row.with_tooltip(shown_on_one_line(&row.tooltip))
 }
 
 /// Returns the name that the state uses for `kind`.
@@ -3358,7 +3359,7 @@ impl GitRepositoryWindow {
                 let entity_for_context = entity.clone();
                 let labels_element =
                     render_labels(&labels, graph_row.map_or(0, |lanes| lanes.node_color), metrics.git_history_labels_width.get(), &theme, window);
-                let message = commit.subject().to_owned();
+                let message = shown_on_one_line(commit.subject());
                 let message_color = if message.is_empty() { colors.not_implemented_text } else { colors.git_history_message_text };
                 let author_picture = self.author_picture(&commit.author, app);
                 let author_cell = render_author(&commit.author, author_picture.as_ref(), &theme);
@@ -3674,7 +3675,7 @@ impl GitRepositoryWindow {
         let tag_line = (!tags.is_empty()).then(|| {
             let mut line = div().flex().flex_row().items_center().gap(to_pixels(metrics.git_history_gap_small)).child(label("Tag:"));
             for tag in tags {
-                let tag_name = tag.name.clone();
+                let tag_name = shown_on_one_line(&tag.name);
                 let selector_name = tag.name;
                 line = line.child(
                     div()
@@ -3723,7 +3724,7 @@ impl GitRepositoryWindow {
                     .whitespace_normal()
                     .p(to_pixels(metrics.git_history_gap_small))
                     .pr(to_pixels(metrics.git_history_gap_small) + px(message_scroll_right))
-                    .child(commit.message.clone()),
+                    .child(shown_in_lines(&commit.message)),
             )
             .child(self.message_scroll_bar.keep_in_step(&self.message_scroll, is_message_scrolling, context))
             .children(message_scroll_bar);
@@ -4060,7 +4061,7 @@ fn render_labels(labels: &[CommitLabel], color_index: usize, width: f32, theme: 
                 CommitLabelKind::RemoteBranch => (to_color(colors.git_label_remote_fill), to_color(line_color), to_color(line_color)),
             };
             let label_room = width - metrics.git_history_label_height.get() - 2.0 * metrics.git_history_label_pad.get();
-            let name = shorten_label(&label.name, label_room, theme, window);
+            let name = shorten_label(&shown_on_one_line(&label.name), label_room, theme, window);
             row = row.child(
                 div()
                     .id(ElementId::Name(selector.into()))
@@ -4078,7 +4079,7 @@ fn render_labels(labels: &[CommitLabel], color_index: usize, width: f32, theme: 
                     .text_color(text_color)
                     .child(icon_of_size(label.kind.icon(), metrics.git_history_label_height, window))
                     .child(name)
-                    .tooltip(TooltipView::builder(label.tooltip())),
+                    .tooltip(TooltipView::builder(shown_in_lines(&label.tooltip()))),
             );
         } else {
             row = row.child(
@@ -4092,7 +4093,7 @@ fn render_labels(labels: &[CommitLabel], color_index: usize, width: f32, theme: 
                     .items_center()
                     .justify_center()
                     .child(icon_of_size(label.kind.icon(), metrics.git_history_label_height, window))
-                    .tooltip(TooltipView::builder(label.tooltip())),
+                    .tooltip(TooltipView::builder(shown_in_lines(&label.tooltip()))),
             );
         }
     }
@@ -4125,7 +4126,7 @@ fn render_author(person: &CommitPerson, picture: Option<&Arc<Image>>, theme: &Th
     let picture_content = if let Some(image) = picture {
         img(Arc::clone(image)).debug_selector(|| "git-author-picture-image".to_owned()).size(picture_size).rounded_full().into_any_element()
     } else {
-        div().debug_selector(|| "git-author-initials".to_owned()).child(initials(&person.name)).into_any_element()
+        div().debug_selector(|| "git-author-initials".to_owned()).child(initials(&shown_on_one_line(&person.name))).into_any_element()
     };
     div()
         .size_full()
@@ -4150,7 +4151,7 @@ fn render_author(person: &CommitPerson, picture: Option<&Arc<Image>>, theme: &Th
                 .min_w_0()
                 .truncate()
                 .text_color(to_color(colors.git_history_meta_text))
-                .child(person.name.clone()),
+                .child(shown_on_one_line(&person.name)),
         )
         .into_any_element()
 }
@@ -4175,7 +4176,7 @@ pub(crate) fn render_person_line(person: &CommitPerson, role: &'static str, date
         .items_center()
         .gap(to_pixels(theme.metrics.git_history_gap_small))
         .child(div().flex_none().w(to_pixels(theme.metrics.git_history_author_picture)).h(to_pixels(theme.metrics.git_history_author_picture)).child(picture))
-        .child(div().flex_1().min_w_0().truncate().child(person.name.clone()))
+        .child(div().flex_1().min_w_0().truncate().child(shown_on_one_line(&person.name)))
         .child(div().flex_none().text_color(to_color(colors.text_secondary)).child(role))
         .child(div().flex_none().text_color(to_color(colors.text_secondary)).child(date.to_owned()))
         .into_any_element()
@@ -4250,7 +4251,7 @@ fn commit_tooltip(commit: &HistoryCommit, top_folder: Option<&Path>) -> String {
     if commit.author.name.is_empty() {
         lines.push("(This commit has no author name.)".to_owned());
     }
-    lines.join("\n")
+    shown_in_lines(&lines.join("\n"))
 }
 
 #[cfg(test)]

@@ -506,11 +506,24 @@ fn absolute_display(top_folder: &Path, relative_path: &RepositoryPath) -> String
     shown_on_one_line(&path.display().to_string())
 }
 
-/// Returns `text` with a replacement character for each character that cannot be shown on one line, such as a line break
-/// (GITCHANGES-051); the state and commands keep the exact name.
+/// Returns `text` with a replacement character for each character that cannot be shown on one line, such as a line break, and for each that turns the direction
+/// of writing (GITCHANGES-051, GITBASE-090); the state and commands keep the exact text.
 pub(crate) fn shown_on_one_line(text: &str) -> String {
-    let is_unshowable = |character: char| character.is_control() || matches!(character, '\u{85}' | '\u{2028}' | '\u{2029}');
     if text.contains(is_unshowable) { text.replace(is_unshowable, "\u{FFFD}") } else { text.to_owned() }
+}
+
+/// Returns `text` as [`shown_on_one_line`] does, but with its line breaks and tabs, for texts of several lines such as the message of a commit (GITBASE-090).
+pub(crate) fn shown_in_lines(text: &str) -> String {
+    let is_replaced = |character: char| is_unshowable(character) && !matches!(character, '\n' | '\t');
+    text.replace("\r\n", "\n").replace(is_replaced, "\u{FFFD}")
+}
+
+/// Returns whether `character` controls how a text is written instead of being a part of it. With one that turns the direction of writing a name can look like
+/// another.
+const fn is_unshowable(character: char) -> bool {
+    let ends_line = matches!(character, '\u{2028}' | '\u{2029}');
+    let turns_direction = matches!(character, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    character.is_control() || ends_line || turns_direction
 }
 
 /// Compares two entries of a folder: folders before files, and each by name without regard to case, then by its bytes (GITCHANGES-047).
@@ -524,3 +537,7 @@ fn compare_names(one: &[u8], other: &[u8]) -> Ordering {
     let lowered = |name: &[u8]| String::from_utf8_lossy(name).to_lowercase();
     lowered(one).cmp(&lowered(other)).then_with(|| one.cmp(other))
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/changes_model.rs"]
+mod tests;

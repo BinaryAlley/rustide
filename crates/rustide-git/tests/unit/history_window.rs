@@ -6,9 +6,9 @@ use rustide_user_interface::file_icon;
 use rustide_workspace::FileKind;
 
 use crate::{
-    ChangeKind, CommitFile, RepositoryPath,
+    ChangeKind, CommitFile, CommitPerson, HistoryCommit, RepositoryPath,
     commit_file_tree::CommitFileTree,
-    history_window::{RESET_LINK_LABEL, commit_file_tree_row},
+    history_window::{RESET_LINK_LABEL, commit_file_tree_row, commit_tooltip},
 };
 
 #[test]
@@ -40,4 +40,28 @@ fn commit_file_tree_row_when_files_have_kinds_should_have_the_icons_of_the_git_c
     // Assert
     let expected = ["folder-open", file_icon(FileKind::CSharp), "folder-closed", file_icon(FileKind::Image)].map(Some);
     assert_eq!(icons, expected);
+}
+
+/// Covers GITBASE-090: the tooltip of a commit keeps the lines of the message, and hostile characters in names, addresses and the message are replaced.
+#[test]
+fn commit_tooltip_when_a_commit_holds_hostile_characters_should_replace_them() {
+    // Arrange
+    let person = CommitPerson { name: "Ada\u{202E}".to_owned(), email: "a\u{7}@example.invalid".to_owned() };
+    let commit = HistoryCommit {
+        id: "a".repeat(40),
+        parents: Vec::new(),
+        message: "one\r\ntwo\u{1b}".to_owned(),
+        author: person.clone(),
+        committer: person,
+        author_date: String::new(),
+        committer_date: String::new(),
+        is_outgoing: false,
+        is_incoming: false,
+    };
+
+    // Act
+    let tooltip = commit_tooltip(&commit, None);
+
+    // Assert
+    assert!(tooltip.contains("Author: Ada\u{FFFD} <a\u{FFFD}@example.invalid>") && tooltip.ends_with("one\ntwo\u{FFFD}"), "{tooltip:?}");
 }

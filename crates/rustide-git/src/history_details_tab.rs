@@ -15,6 +15,7 @@ use rustide_user_interface::{
 
 use crate::{
     GitService, HistoryCommit,
+    changes_model::{shown_in_lines, shown_on_one_line},
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
     commit_files_state::told_problem,
     history_commands::commit_file_context_menu,
@@ -110,7 +111,7 @@ impl CommitDetailsTab {
             (None, Some(told)) => tree.p(to_pixels(metrics.git_history_gap_medium)).text_color(to_color(colors.text_secondary)).child(told),
             (None, None) => tree.child(CommitDetailsFiles::render_tree(&self.files, app)),
         };
-        let person = format!("{} <{}>  {}", self.commit.author.name, self.commit.author.email, self.commit.author_date);
+        let person = shown_on_one_line(&format!("{} <{}>  {}", self.commit.author.name, self.commit.author.email, self.commit.author_date));
         let message = div()
             .id("git-commit-details-tab-message")
             .w_full()
@@ -122,7 +123,7 @@ impl CommitDetailsTab {
             .bg(to_color(colors.git_box_fill))
             .p(to_pixels(metrics.git_history_gap_medium))
             .whitespace_normal()
-            .child(self.commit.message.clone());
+            .child(shown_in_lines(&self.commit.message));
         div()
             .debug_selector(|| "git-details-right".to_owned())
             .flex_none()

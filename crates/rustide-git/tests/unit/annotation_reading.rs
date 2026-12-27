@@ -109,3 +109,24 @@ fn tell_notes_when_nobody_listens_should_let_go_of_git(context: &mut TestAppCont
     // Assert
     assert!(sender.is_closed());
 }
+
+/// Covers GITBASE-090: hostile characters in the name of an author are drawn as replacement characters beside the lines.
+#[gpui::test]
+fn tell_notes_when_a_name_holds_hostile_characters_should_replace_them(context: &mut TestAppContext) {
+    // Arrange
+    let (sender, found) = async_channel::unbounded();
+    let (part_sender, parts) = async_channel::bounded(1);
+    let executor = context.background_executor.clone();
+    let mut hostile = told(0..3, false);
+    let author = CommitPerson { name: "\u{202E}adA\u{1b}[31m".to_owned(), email: "ada@example.invalid".to_owned() };
+    hostile.commit = Arc::new(AnnotatedCommit { author, ..AnnotatedCommit::clone(&hostile.commit) });
+    sender.try_send(Ok(hostile)).expect("it is listened to");
+
+    // Act
+    executor.spawn(tell_notes(arriving(), RunningAnnotationRead { found, guard: None }, executor.clone(), part_sender)).detach();
+    context.run_until_parked();
+
+    // Assert
+    let first = parts.try_recv().expect("the lines are told");
+    assert_eq!(words(&first).first().map(|(_, _, name, _)| name.as_str()), Some("\u{FFFD}adA\u{FFFD}[31m"));
+}

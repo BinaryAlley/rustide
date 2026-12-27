@@ -25,6 +25,7 @@ use crate::{
     branch::visible_branches,
     branch_picker_state::{BranchPickerPlace, BranchTab},
     changes_commands::{MANAGE_BRANCHES, NEW_BRANCH, VIEW_FILE_HISTORY},
+    changes_model::{shown_in_lines, shown_on_one_line},
     git_commands::{
         CHECKOUT_BRANCH, CLOSE_BRANCH_PICKER, COMPARE_WITH_CURRENT_BRANCH, DELETE_BRANCH, MERGE_BRANCH, PIN_BRANCH, REBASE_ONTO_BRANCH, RENAME_BRANCH,
         SELECT_BRANCH_TAB, SET_BRANCH_FILTER,
@@ -915,7 +916,7 @@ fn render_row(
     let glyph_gap = f32::from(to_pixels(metrics.git_branch_picker_row_glyph_gap));
     let text_right = f32::from(to_pixels(metrics.git_branch_picker_row_text_right_inset));
     let room = (f32::from(width) - glyph_left - f32::from(to_pixels(icon_size)) - glyph_gap - text_right).max(0.0);
-    let name = shorten_in_middle(&branch.name, room, |text| f32::from(text_width(window, theme, text)));
+    let name = shorten_in_middle(&shown_on_one_line(&branch.name), room, |text| f32::from(text_width(window, theme, text)));
     let glyph = if branch.is_remote {
         let badge_size = to_pixels(metrics.git_branch_picker_badge_size);
         let mark = to_pixels(metrics.git_branch_picker_badge_mark);
@@ -941,7 +942,7 @@ fn render_row(
     let fill = to_color(colors.git_branch_picker_row_fill);
     let border = to_color(colors.git_branch_picker_row_border);
     let (base_fill, base_border) = if is_highlighted { (fill, border) } else { (transparent_black(), transparent_black()) };
-    let tooltip = branch.tooltip();
+    let tooltip = shown_in_lines(&branch.tooltip());
     let name_for_click = branch.name.clone();
     let inner_pad = (glyph_left - highlight_left - 1.0).max(0.0);
     div()

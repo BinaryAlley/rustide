@@ -19,6 +19,7 @@ use rustide_workspace::{TextFile, TextFileError};
 use crate::{
     AnnotatedCommit, RepositoryPath, RepositoryReader, RunningAnnotationRead, StoredText,
     annotations::{AnnotationBlock, Annotations, ArrivingAnnotations},
+    changes_model::shown_on_one_line,
     changes_window::short_id,
     compare_commands::may_read,
     reading_guard::ReadingGuard,
@@ -172,7 +173,7 @@ fn margin_notes(annotations: &Annotations) -> Arc<[MarginNote]> {
         Some(commit) => MarginNote {
             lines: block.lines.clone(),
             link: short_id(&commit.id).into(),
-            text: commit.author.name.clone().into(),
+            text: shown_on_one_line(&commit.author.name).into(),
             end: shown_date(commit).into(),
         },
         None => MarginNote { lines: block.lines.clone(), link: SharedString::default(), text: NOT_COMMITTED.clone(), end: SharedString::default() },

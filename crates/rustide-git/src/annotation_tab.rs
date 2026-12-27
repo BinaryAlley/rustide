@@ -26,6 +26,7 @@ use crate::{
     annotation_block::{AnnotatedRepository, BlockDetails, CommittedBlock, DetailsReading, ShownBlock, is_told},
     annotation_reading::{AnnotationReading, ReadTexts, ShownText, ToldNotes, tell_notes},
     annotations::{Annotations, ArrivingAnnotations, LineNote},
+    changes_model::shown_in_lines,
     changes_window::short_id,
     compared_commits_access::{Asker, FollowedFiles, FollowedPlaces},
     history_commands::OPEN_COMMIT_DETAILS_IN_TAB,
@@ -225,7 +226,8 @@ impl AnnotationTab {
     /// Returns the tooltip of the block at `line` in `tab`. What Git still has to be asked for comes into it when it is there.
     fn show_tooltip(tab: &WeakEntity<Self>, line: usize, app: &mut App) -> AnyView {
         let text_now = move |known: &WeakEntity<Self>, text_app: &App| {
-            known.read_with(text_app, |this, tab_app| this.with_block(line, tab_app, |asker, block| block.tooltip(asker))).ok().flatten().unwrap_or_default()
+            let told = known.read_with(text_app, |this, tab_app| this.with_block(line, tab_app, |asker, block| shown_in_lines(&block.tooltip(asker))));
+            told.ok().flatten().unwrap_or_default()
         };
         let text = text_now(tab, app);
         let view = app.new(|_| TooltipView::wrapped(&text));

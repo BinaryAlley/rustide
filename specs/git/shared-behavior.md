@@ -297,6 +297,11 @@ All of this is a decision of 2026-12-18.
   quotes with the bytes as octal numbers, so that it can always be named exactly. An agent cannot name such a file,
   because the check of the folders it may use needs a path; it stages it with its folder or with Stage All (decision,
   2026-12-19).
+  - Names, e-mail addresses and messages of commits, and the names of files, branches, tags and stashes, can hold
+    control characters and marks that turn the direction of writing, with which one text can look like another. Wherever
+    Rustide draws them, in the notes beside lines, tooltips, the history and the details of a commit, each such character
+    is one replacement character. A text of several lines keeps its line breaks and tabs. States have the texts as they
+    are, because JSON escapes such characters (decision, 2026-12-27).
 - **GITBASE-091** (stage 1) — **What is taken out of addresses and messages** (GITBASE-036): everything between `://` and
   `@`, and everything from a `?` or `#` on. The user name of the short form `git@server:path` is no secret and stays.
 - **GITBASE-092** (stage 1) — **A copied file**, which Git reports only when it is set up to look for copies, has the

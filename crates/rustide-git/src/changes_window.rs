@@ -35,7 +35,9 @@ use crate::{
         TOGGLE_CHANGES_SECTION, UNSTAGE_ALL, commit_menu, commit_or_stash_command, placeholder_commands, section_menu, show_command, stash_context_menu,
         toolbar_menu, view_stash_changes_command, window_commands,
     },
-    changes_model::{ChangeTrees, SortColumn, TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name, shown_on_one_line},
+    changes_model::{
+        ChangeTrees, SortColumn, TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name, shown_in_lines, shown_on_one_line,
+    },
     changes_rows::{TreeRowSource, absolute_os_path, context_menu, row_command_path, row_state},
     changes_view::{ChangesView, SelectedRow},
     commit_messages::committed_text,
@@ -1772,7 +1774,7 @@ fn stash_rows(stashes: &[Stash], range: Range<usize>, now: i64) -> Vec<TreeRow> 
             let stash = stashes.get(index)?;
             let message = shown_on_one_line(stash.first_line());
             let detail = shown_on_one_line(&stash.row_detail(now));
-            Some(TreeRow::new(0, message, "stash").with_dimmed_suffix(detail).with_tooltip(stash.tooltip()))
+            Some(TreeRow::new(0, message, "stash").with_dimmed_suffix(detail).with_tooltip(shown_in_lines(&stash.tooltip())))
         })
         .collect()
 }
