@@ -1,11 +1,13 @@
 //! The measurement harness behind `cargo xtask perf`: it measures the editor typing and scrolling budgets (AGENTS.md rule 46), typing while the Task List
 //! follows the document (TASKLIST-024), typing above many breakpoints (BREAKPOINT-070), huge answers in the Immediate window (IMMEDIATE-005), the Git
-//! state budgets (GITBASE-021), those of the Memory Profiler (MEMPROF-131) and finding and showing the differences between two texts (COMPARE-110) in a
-//! headless Rustide, and prints what it measured as JSON.
+//! state budgets (GITBASE-021), those of the Memory Profiler (MEMPROF-131), finding and showing the differences between two texts (COMPARE-110) and a long text
+//! with a note beside each line (GITLINK-044) in a headless Rustide, and prints what it measured as JSON.
 //!
 //! Every mode runs the real views and services of Rustide in the test application context (a deterministic, headless platform), in a release build. What is
 //! timed in each mode is described in `perf/README.md`.
 
+#[path = "perf/annotations.rs"]
+mod annotations;
 #[path = "perf/comparison.rs"]
 mod comparison;
 #[path = "perf/comparison_view.rs"]
@@ -57,6 +59,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::{
+    annotations::measure_annotations,
     comparison::measure_comparisons,
     comparison_view::measure_comparison_view,
     immediate_window::measure_huge_answers,
@@ -117,7 +120,7 @@ const DEBUGGER_PATIENCE: Duration = Duration::from_secs(600);
 fn main() -> anyhow::Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let mode = arguments.first().ok_or_else(|| {
-        anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler, comparison or comparison-view")
+        anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler, comparison, comparison-view or annotations")
     })?;
     let options = Options::parse(arguments.get(1..).unwrap_or_default())?;
     let output = match mode.as_str() {
@@ -131,9 +134,10 @@ fn main() -> anyhow::Result<()> {
         "memory-profiler" => measure_memory_profiler()?,
         "comparison" => measure_comparison()?,
         "comparison-view" => measure_shown_comparison()?,
+        "annotations" => measure_shown_annotations()?,
         unknown => {
             bail!(
-                "unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler, comparison or comparison-view"
+                "unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler, comparison, comparison-view or annotations"
             )
         }
     };
@@ -446,6 +450,15 @@ fn measure_shown_comparison() -> anyhow::Result<MeasurementOutput> {
     output.set("comparison_view.new_differences_100k_ms", figures.new_differences);
     output.set("comparison_view.typing_p99_ms", figures.typing_p99);
     output.set("comparison_view.dropped_frames", count_to_f64(figures.dropped_frames));
+    Ok(output)
+}
+
+/// Measures drawing and scrolling a text of 100,000 lines with a note beside each (GITLINK-044).
+fn measure_shown_annotations() -> anyhow::Result<MeasurementOutput> {
+    let figures = measure_annotations()?;
+    let mut output = MeasurementOutput::default();
+    output.set("annotations.drawing_p99_ms", figures.drawing_p99);
+    output.set("annotations.dropped_frames", count_to_f64(figures.dropped_frames));
     Ok(output)
 }
 

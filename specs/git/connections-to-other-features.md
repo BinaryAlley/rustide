@@ -223,6 +223,8 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
     that is named; the date has `≤` before it then.
   - When Git ends without having told of every line, the lines keep their empty notes and the tab says why above the
     text.
+  - In a text of 100,000 lines with a note beside each, going to any line is drawn within 16 ms at the 99th percentile, and
+    scrolling drops no frame at 60 Hz.
 - **GITLINK-045** (L4) — Automation: `git.toggle-annotate` (`path`); the notes are a long state, `git.annotations`, for
   the active document, one item for each line. An item has the line's number and either `isCommitted: false` or the
   commit with author, e-mail address, date and first line of the message, the path and the line that it had there. While

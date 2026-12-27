@@ -436,3 +436,23 @@ target = 0
 unit = "frames"
 platforms = ["windows", "linux", "macos"]
 status = "measured"
+
+[[budget]]
+id = "annotations.drawing"
+description = "Going to a line of a text of 100,000 lines with a note beside each: command to painted frame at the 99th percentile."
+source = "GITLINK-044"
+measurement = "annotations.drawing_p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "annotations.scrolling"
+description = "Scrolling a text of 100,000 lines with a note beside each: dropped frames at 60 Hz."
+source = "GITLINK-044"
+measurement = "annotations.dropped_frames"
+target = 0
+unit = "frames"
+platforms = ["windows", "linux", "macos"]
+status = "measured"

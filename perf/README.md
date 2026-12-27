@@ -205,6 +205,16 @@ open in the editor before, and the earlier text is given, so reading either is n
 - **`comparison_view.typing_p99_ms`.** 120 keys in the right text, spread over its lines. The budget is 16 ms.
 - **`comparison_view.dropped_frames`.** 120 wheel steps over the right text; the left one goes along. The budget is 0.
 
+### `annotations` — `annotations.*`
+
+The tab of Blame (Annotate) for a file of 100,000 lines in the main window, with the real Git service and a fake reader that names
+another commit for each line, so that every line has a note of its own (GITLINK-040, GITLINK-043, GITLINK-044). All notes are there
+before anything is timed.
+
+- **`annotations.drawing_p99_ms`.** 120 times `edit.go-to-line`, spread over the text, each to the end of the update that draws the
+  lines there with their notes. The budget is 16 ms.
+- **`annotations.dropped_frames`.** 120 wheel steps over the text. The budget is 0.
+
 ## Not measured yet
 
 The budgets of MEMPROF-131 for 10 million objects, and those for snapshots in files, are in `budgets.toml` with the reason why they

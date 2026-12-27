@@ -421,3 +421,19 @@ fn needed_modes_when_the_comparison_view_budgets_are_measured_should_run_the_com
     let targets: Vec<Option<f64>> = of_view.iter().map(Budget::target).collect();
     assert_eq!(targets, [Some(100.0), Some(350.0), Some(16.0), Some(0.0)]);
 }
+
+/// Covers GITLINK-044: the budgets for a long text with notes are in the repository's file and are measured by one mode of their own.
+#[test]
+fn needed_modes_when_the_annotations_budgets_are_measured_should_run_the_annotations_mode_once() {
+    // Arrange
+    let budgets = parse_budgets(include_str!("../../../../perf/budgets.toml")).expect("perf/budgets.toml is valid");
+    let of_notes: Vec<Budget> = budgets.into_iter().filter(|budget| budget.measurement().starts_with("annotations.")).collect();
+
+    // Act
+    let modes = needed_modes(&of_notes, Platform::Windows);
+
+    // Assert
+    assert_eq!(modes, ["annotations"]);
+    let targets: Vec<Option<f64>> = of_notes.iter().map(Budget::target).collect();
+    assert_eq!(targets, [Some(16.0), Some(0.0)]);
+}

@@ -233,6 +233,10 @@ impl AnnotationTab {
             app.spawn(async move |task_app: &mut AsyncApp| {
                 reading.await;
                 let whole = task_app.update(|text_app| text_now(&known, text_app));
+                if whole.is_empty() {
+                    // The notes went meanwhile, so what is said stays until the pointer moves.
+                    return;
+                }
                 if let Err(error) = shown.update(task_app, |tooltip, context| tooltip.set_text(&whole, context)) {
                     tracing::trace!(%error, "a tooltip was gone before everything was read for it");
                 }
