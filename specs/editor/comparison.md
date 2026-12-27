@@ -175,8 +175,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-034** (CMP-2) — **Drawn over it** (observed): the text with its syntax colors, the caret line's frame, find
   results and squiggles. The caret line keeps the difference's fill. A selection is drawn over all fills (decision).
 - **COMPARE-035** (CMP-2) — **Not by color alone** (decision). The signs, the borders of words and the slanted lines tell
-  added, removed and missing apart without red and green. Text has a contrast of at least 4.5 to 1 on every fill, where
-  the syntax color has it on the plain background.
+  added, removed and missing apart without red and green. The fills are those of COMPARE-030, as measured, also where a
+  syntax color has less contrast on them than on the plain background; the plain text color keeps at least 4.5 to 1 on
+  every fill.
 - **COMPARE-036** (CMP-2) — **Syntax colors on both sides** (published). Each text is colored by the language of its
   file name. The right text, when it is the open document, has what that document has: colors by meaning, squiggles and
   reference hints (observed). Every other text has the first pass only and no diagnostics, because no project holds it
