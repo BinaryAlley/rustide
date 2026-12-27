@@ -1,6 +1,6 @@
 //! The [`MenuCommandRow`] type.
 
-use crate::{CommandArguments, CommandId};
+use crate::{CommandArguments, CommandId, MenuItem};
 
 /// A row of a menu that runs a command with arguments, such as one of several groupings, or that has a check mark.
 ///
@@ -24,6 +24,8 @@ pub struct MenuCommandRow {
     pub is_available: bool,
     /// The tooltip, when the row has one of its own (GITCONFLICT-023).
     pub tooltip: Option<String>,
+    /// The rows of its submenu. A row that has some opens it instead of running its command (QUICKACT-007).
+    pub children: Vec<MenuItem>,
 }
 
 impl MenuCommandRow {
@@ -38,7 +40,15 @@ impl MenuCommandRow {
             is_checked: None,
             is_available: true,
             tooltip: None,
+            children: Vec::new(),
         }
+    }
+
+    /// Returns the row as one that opens a submenu with `children`, or runs its command when there are none.
+    #[must_use]
+    pub fn with_children(mut self, children: Vec<MenuItem>) -> Self {
+        self.children = children;
+        self
     }
 
     /// Returns the row with `tooltip` shown while the pointer rests on it.

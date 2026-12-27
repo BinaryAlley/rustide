@@ -27,7 +27,7 @@ enum ExpectedRow {
 
 /// The rows of the context menu in order (EDCTX-001 to EDCTX-006).
 const EXPECTED_ROWS: [ExpectedRow; 35] = [
-    ExpectedRow::Command("edit.quick-actions", "Quick Actions and Refactorings...", Some("Ctrl+."), false),
+    ExpectedRow::Command("edit.quick-actions", "Quick Actions and Refactorings...", Some("Ctrl+."), true),
     ExpectedRow::Command("edit.rename", "Rename...", Some("F2"), false),
     ExpectedRow::Command("edit.remove-and-sort-usings", "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G"), false),
     ExpectedRow::Line,
@@ -179,7 +179,7 @@ fn context_menu_when_open_should_mark_what_is_not_implemented_and_share_the_outl
 
     // Assert
     assert_eq!(icons, expected_icons);
-    for id in ["edit.quick-actions", "edit.view-call-hierarchy", "edit.track-value-source", "editor.run-tests"] {
+    for id in ["edit.view-call-hierarchy", "edit.track-value-source", "editor.run-tests"] {
         assert_eq!(find_command(id).map(|found| found.availability), Some(CommandAvailability::NotImplemented), "{id}");
     }
     assert!(outlining_labels.contains(&"Toggle Outlining Expansion") && outlining_labels.contains(&"Collapse to Definitions"), "{outlining_labels:?}");

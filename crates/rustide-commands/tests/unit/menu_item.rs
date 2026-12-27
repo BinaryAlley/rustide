@@ -1,6 +1,6 @@
 //! Unit tests for [`MenuItem`].
 
-use crate::{Command, CommandId, CommandRegistry, MenuItem};
+use crate::{Command, CommandId, CommandRegistry, MenuCommandRow, MenuItem};
 
 #[test]
 fn command_ids_when_menu_has_submenus_should_list_every_command_in_order() {
@@ -95,4 +95,20 @@ fn is_implemented_when_rows_are_submenus_should_be_true_exactly_when_a_command_r
         // Assert
         assert_eq!(is_implemented, expected, "case: {case}");
     }
+}
+
+/// Covers QUICKACT-007: a row that opens a submenu lists its commands, and one without rows opens none.
+#[test]
+fn submenu_items_when_a_command_row_has_children_should_return_them() {
+    // Arrange
+    let (outer, inner) = (CommandId::new("test.outer"), CommandId::new("test.inner"));
+    let children = vec![MenuItem::Command(inner)];
+    let parent = MenuItem::CommandRow(MenuCommandRow::new(outer).with_children(children.clone()));
+    let plain = MenuItem::CommandRow(MenuCommandRow::new(outer));
+    let submenu = MenuItem::Submenu { label: "Empty", items: Vec::new() };
+
+    // Assert
+    assert_eq!(parent.submenu_items(), Some(children.as_slice()));
+    assert_eq!((plain.submenu_items(), submenu.submenu_items()), (None, Some([].as_slice())));
+    assert_eq!(MenuItem::command_ids(&[parent]), [outer, inner]);
 }

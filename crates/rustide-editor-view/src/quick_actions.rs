@@ -3,12 +3,13 @@
 use std::{ops::Range, rc::Rc, time::Duration};
 
 use gpui::{App, Context, Subscription, Task};
-use rustide_language::{LanguageServiceError, PendingQuickActions, QuickActionKind, QuickActionList};
+use rustide_commands::CommandOrigin;
+use rustide_language::{LanguageServiceError, PendingQuickActions, QuickAction, QuickActionKind, QuickActionList};
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
-use rustide_user_interface::{DocumentVisibility, LanguageHostStops, LanguageKnowledge};
+use rustide_user_interface::{CommandDispatcher, DocumentVisibility, LanguageHostStops, LanguageKnowledge};
 use serde_json::{Value, json};
 
-use crate::EditorView;
+use crate::{AgentOperations, EditorView, editor_view::report};
 
 /// How long the caret must rest before the actions are asked for (QUICKACT-003).
 const REST_TIME: Duration = Duration::from_millis(250);
@@ -22,17 +23,70 @@ pub(crate) struct QuickActions {
     task: Option<Task<()>>,
     /// What was offered last on the caret's line, which decides the glyph.
     offered: Option<OfferedActions>,
+    /// Whether the request has been sent.
+    is_sent: bool,
+    /// The command that waits for the answer to open the menu.
+    wanted_menu: Option<WaitingCommand>,
+    /// The list whose menu is open.
+    pub(crate) menu: Option<Rc<QuickActionList>>,
+    /// The command that waits for the changes of an action, and the request for them. Dropping that cancels it.
+    pub(crate) applied: Option<(WaitingCommand, Task<()>)>,
     /// Whether the pointer is on the glyph.
     pub(crate) is_glyph_pointed: bool,
     /// How often the language host had stopped when this last looked.
     seen_stops: u64,
 }
 
+impl QuickActions {
+    /// Returns whether a command waits for an answer, which Escape gives up.
+    pub(crate) const fn is_waited_for(&self) -> bool {
+        self.wanted_menu.is_some() || self.applied.is_some()
+    }
+}
+
+/// A command that goes on until the language service has answered. An agent reads its end as that of an operation; anyone else is told in the status bar.
+#[derive(Debug)]
+pub(crate) struct WaitingCommand {
+    /// The number of the operation, for an agent.
+    operation: Option<u64>,
+}
+
+impl WaitingCommand {
+    /// Starts one on behalf of whoever runs commands now.
+    pub(crate) fn start(app: &mut App) -> Self {
+        let is_of_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
+        Self { operation: is_of_agent.then(|| AgentOperations::start(app)) }
+    }
+
+    /// Returns the number of its operation, if it has one.
+    pub(crate) const fn operation(&self) -> Option<u64> {
+        self.operation
+    }
+
+    /// Tells how it ended.
+    pub(crate) fn end(self, outcome: Result<(), String>, app: &mut App) {
+        match (self.operation, outcome) {
+            (Some(operation), outcome) => AgentOperations::end(app, operation, outcome),
+            (None, Err(message)) => report(app, message),
+            (None, Ok(())) => {}
+        }
+    }
+
+    /// Tells an agent that it was given up for `reason`. A person has done that, and is not told.
+    fn give_up(self, reason: &str, app: &mut App) {
+        if let Some(operation) = self.operation {
+            AgentOperations::end(app, operation, Err(reason.to_owned()));
+        }
+    }
+}
+
 /// What actions are asked for with.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct AskedActions {
+pub(crate) struct AskedActions {
     /// What is selected, empty for a caret.
     selection: Range<ByteOffset>,
+    /// The line of the main caret.
+    line: LineIndex,
     /// The version of the text.
     version: TextVersion,
     /// What the language services know, by the number of changes.
@@ -42,6 +96,11 @@ struct AskedActions {
 }
 
 impl AskedActions {
+    /// Returns the version of the text.
+    pub(crate) const fn version(&self) -> TextVersion {
+        self.version
+    }
+
     /// Returns whether both are for the same selection in the same text.
     fn is_same_place(&self, other: &Self) -> bool {
         self.selection == other.selection && self.version == other.version
@@ -53,8 +112,6 @@ impl AskedActions {
 struct OfferedActions {
     /// The place they are for.
     asked: AskedActions,
-    /// The line of the caret then.
-    line: LineIndex,
     /// The actions.
     list: Rc<QuickActionList>,
 }
@@ -112,24 +169,36 @@ impl EditorView {
         if self.visibility() != DocumentVisibility::Shown {
             return;
         }
-        let Some((asked, line)) = self.place_of_actions(context) else {
+        let Some(asked) = self.place_of_actions(context) else {
             self.forget_quick_actions(context);
             return;
         };
-        if self.quick_actions.offered.as_ref().is_some_and(|offered| offered.asked.version != asked.version || offered.line != line) {
+        if self.quick_actions.offered.as_ref().is_some_and(|offered| offered.asked.version != asked.version || offered.asked.line != asked.line) {
             self.quick_actions.offered = None;
             context.notify();
         }
-        if self.quick_actions.asked.as_ref() != Some(&asked) {
-            self.ask_for_actions(asked, REST_TIME, context);
+        if self.quick_actions.asked.as_ref() == Some(&asked) {
+            return;
+        }
+        let is_same_place = self.quick_actions.asked.as_ref().is_some_and(|known| known.is_same_place(&asked));
+        if !is_same_place {
+            self.give_up_quick_actions("The caret or the text has changed.", context);
+            self.quick_actions.menu = None;
+        }
+        // An open menu, and an action chosen from it, go on with the list that they have.
+        if self.quick_actions.menu.is_none() && self.quick_actions.applied.is_none() {
+            let delay = if self.quick_actions.wanted_menu.is_some() { Duration::ZERO } else { REST_TIME };
+            self.ask_for_actions(asked, delay, context);
         }
     }
 
-    /// Drops everything that is known and asked for.
+    /// Drops everything that is known and asked for, and closes the menu.
     pub(crate) fn forget_quick_actions(&mut self, context: &mut Context<'_, Self>) {
+        self.give_up_quick_actions("The document has no quick actions any more, or is not on the screen.", context);
         self.quick_actions.asked = None;
         self.quick_actions.task = None;
-        if self.quick_actions.offered.take().is_some() {
+        self.quick_actions.is_sent = false;
+        if [self.quick_actions.offered.take().is_some(), self.quick_actions.menu.take().is_some()].contains(&true) {
             context.notify();
         }
     }
@@ -140,21 +209,76 @@ impl EditorView {
         let stops = LanguageHostStops::count(context);
         if self.quick_actions.seen_stops != stops {
             self.quick_actions.seen_stops = stops;
+            self.give_up_quick_actions("The language host has stopped.", context);
+            self.quick_actions.menu = None;
             self.quick_actions.task = None;
+            self.quick_actions.is_sent = false;
             self.quick_actions.offered = None;
             context.notify();
         }
     }
 
-    /// Returns the place to ask for, with the line of the main caret, or `None` when no action can be offered or applied here: the language has none, or the
-    /// text cannot be changed.
-    fn place_of_actions(&mut self, app: &App) -> Option<(AskedActions, LineIndex)> {
-        if !self.has_quick_actions() || self.check_access(app).is_err() {
-            return None;
+    /// Gives up the commands that wait for an answer, for `reason`, and the request for the changes of an action (QUICKACT-026).
+    pub(crate) fn give_up_quick_actions(&mut self, reason: &str, app: &mut App) {
+        let applied = self.quick_actions.applied.take().map(|(command, _)| command);
+        for command in [self.quick_actions.wanted_menu.take(), applied].into_iter().flatten() {
+            command.give_up(reason, app);
         }
+    }
+
+    /// Checks that quick actions can be offered here (QUICKACT-020).
+    ///
+    /// # Errors
+    ///
+    /// Returns why not: the language has none, or the text cannot be changed.
+    pub(crate) fn check_quick_actions(&self, app: &App) -> Result<(), String> {
+        if !self.has_quick_actions() || self.model().is_none() {
+            return Err("There are no quick actions for this file.".to_owned());
+        }
+        self.check_access(app)
+    }
+
+    /// Opens the menu with what is offered at the caret, or once that is known (QUICKACT-006). Returns the number of the operation that has started, if any.
+    pub(crate) fn want_quick_action_menu(&mut self, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        if self.visibility() != DocumentVisibility::Shown {
+            return Err("The document is not on the screen.".to_owned());
+        }
+        self.follow_quick_actions(context);
+        let asked = self.place_of_actions(context).ok_or_else(|| "There are no quick actions for this file.".to_owned())?;
+        self.give_up_quick_actions("The quick actions were asked for again.", context);
+        context.notify();
+        // What was offered before the services knew more is being asked for again, so the menu waits for that.
+        if let Some(offered) = self.quick_actions.offered.as_ref().filter(|offered| offered.asked == asked) {
+            self.quick_actions.menu = Some(Rc::clone(&offered.list));
+            return Ok(None);
+        }
+        let command = WaitingCommand::start(context);
+        let operation = command.operation();
+        self.quick_actions.wanted_menu = Some(command);
+        if !self.quick_actions.is_sent {
+            self.ask_for_actions(asked, Duration::ZERO, context);
+        }
+        Ok(operation)
+    }
+
+    /// Returns what is offered for the very place where the caret is now, with that place.
+    pub(crate) fn offered_actions(&self, app: &App) -> Option<(AskedActions, Rc<QuickActionList>)> {
+        let place = self.place_of_actions(app)?;
+        let offered = self.quick_actions.offered.as_ref().filter(|offered| offered.asked.is_same_place(&place))?;
+        Some((place, Rc::clone(&offered.list)))
+    }
+
+    /// Returns the place to ask for, or `None` when no action can be offered or applied here: the language has none, or the text cannot be changed.
+    fn place_of_actions(&self, app: &App) -> Option<AskedActions> {
+        self.check_quick_actions(app).ok()?;
         let model = self.model()?;
-        let (version, selection, line) = (model.version(), model.selection().range(), model.caret_line());
-        Some((AskedActions { selection, version, knowledge: LanguageKnowledge::change_count(app), service_run: self.service_run() }, line))
+        Some(AskedActions {
+            selection: model.selection().range(),
+            line: model.caret_line(),
+            version: model.version(),
+            knowledge: LanguageKnowledge::change_count(app),
+            service_run: self.service_run(),
+        })
     }
 
     /// Asks for the actions of `asked` after `delay`, in place of any earlier request.
@@ -163,18 +287,23 @@ impl EditorView {
         let place = asked.clone();
         let task = context.spawn(async move |view, task_context| {
             resting.await;
-            let Ok(Some(request)) = view.update(task_context, |this, _| this.request_actions(&asked)) else { return };
+            let sent = view.update(task_context, |this, _| {
+                this.quick_actions.is_sent = true;
+                this.request_actions(&asked)
+            });
+            let Ok(Some(request)) = sent else { return };
             let answer = request.await;
             if let Err(error) = view.update(task_context, |this, update_context| this.finish_actions(asked, answer, update_context)) {
                 tracing::debug!(%error, "an editor closed before its quick actions were known");
             }
         });
         self.quick_actions.asked = Some(place);
+        self.quick_actions.is_sent = false;
         self.quick_actions.task = Some(task);
     }
 
     /// Sends the request for `asked`, or returns `None` when the text is another one now.
-    fn request_actions(&mut self, asked: &AskedActions) -> Option<PendingQuickActions> {
+    pub(crate) fn request_actions(&mut self, asked: &AskedActions) -> Option<PendingQuickActions> {
         let snapshot = self.model()?.snapshot();
         if snapshot.version() != asked.version {
             return None;
@@ -182,25 +311,67 @@ impl EditorView {
         Some(self.language_document()?.find_quick_actions(&snapshot, asked.selection.clone()))
     }
 
-    /// Takes the answer to the request for `asked`, and shows the glyph for it.
+    /// Takes the answer to the request for `asked`, shows the glyph for it, and opens the menu when a command waits for that. The answer is dropped when the
+    /// caret or the text has moved on.
     fn finish_actions(&mut self, asked: AskedActions, answer: Result<QuickActionList, LanguageServiceError>, context: &mut Context<'_, Self>) {
         self.quick_actions.task = None;
-        let line = self.model().filter(|model| model.version() == asked.version).map(rustide_editor::EditorModel::caret_line);
+        self.quick_actions.is_sent = false;
+        if !self.place_of_actions(context).is_some_and(|place| place.is_same_place(&asked)) {
+            return;
+        }
+        let outcome = match &answer {
+            Ok(list) if list.actions.is_empty() => Err("No quick actions here".to_owned()),
+            Ok(_) => Ok(()),
+            Err(error) => Err(format!("No quick actions: {error}.")),
+        };
         let list = answer.inspect_err(|error| tracing::debug!(%error, "the quick actions at the caret were not found")).ok();
-        self.quick_actions.offered =
-            line.zip(list).filter(|(_, list)| !list.actions.is_empty()).map(|(line, list)| OfferedActions { asked, line, list: Rc::new(list) });
+        self.quick_actions.offered = list.filter(|list| !list.actions.is_empty()).map(|list| OfferedActions { asked, list: Rc::new(list) });
+        if let Some(command) = self.quick_actions.wanted_menu.take() {
+            self.quick_actions.menu = self.quick_actions.offered.as_ref().map(|offered| Rc::clone(&offered.list));
+            command.end(outcome, context);
+        }
         context.notify();
     }
 
     /// Returns the line of the glyph and which it is, or `None` when there is none.
     pub(crate) fn quick_action_glyph(&self) -> Option<(LineIndex, QuickActionGlyph)> {
         let offered = self.quick_actions.offered.as_ref()?;
-        Some((offered.line, QuickActionGlyph::of(offered.list.most_important_kind()?)))
+        Some((offered.asked.line, QuickActionGlyph::of(offered.list.most_important_kind()?)))
     }
 
     /// Returns what is offered at the caret, for automation, or `null` when nothing is (QUICKACT-018).
-    pub(crate) fn quick_actions_state(&self) -> Value {
-        let Some((line, glyph)) = self.quick_action_glyph() else { return Value::Null };
-        json!({ "line": line.get().saturating_add(1), "glyph": glyph.name() })
+    pub(crate) fn quick_actions_state(&self, app: &App) -> Value {
+        let (Some((line, glyph)), Some(offered)) = (self.quick_action_glyph(), &self.quick_actions.offered) else { return Value::Null };
+        json!({
+            "line": line.get().saturating_add(1),
+            "glyph": glyph.name(),
+            "isCurrent": self.offered_actions(app).is_some(),
+            "isMenuOpen": self.quick_actions.menu.is_some(),
+            "list": offered.list.id.get().to_string(),
+            "actions": actions_state(&offered.list.actions),
+        })
     }
+}
+
+/// Returns `actions` for automation, each with the actions of its submenu.
+fn actions_state(actions: &[QuickAction]) -> Vec<Value> {
+    let kind_name = |kind| match kind {
+        QuickActionKind::Error => "error",
+        QuickActionKind::Warning => "warning",
+        QuickActionKind::Suggestion => "suggestion",
+        QuickActionKind::Refactoring => "refactoring",
+    };
+    actions
+        .iter()
+        .map(|action| {
+            json!({
+                "action": action.id.get(),
+                "title": action.title,
+                "group": action.group,
+                "kind": kind_name(action.kind),
+                "diagnostic": action.diagnostic.as_ref().map(|diagnostic| diagnostic.id.as_str()),
+                "rows": actions_state(&action.children),
+            })
+        })
+        .collect()
 }

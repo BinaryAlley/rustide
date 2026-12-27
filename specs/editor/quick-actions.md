@@ -129,7 +129,7 @@ Each requirement names its source: **observed**, **documented** (public document
   selected. While the language host is away there is no glyph, and the command says so in the status bar.
 - **QUICKACT-018** — **Automation** (decision). An agent reads the actions at a place as state: title, group, kind (error,
   warning, suggestion, refactoring), id of the diagnostic, submenu rows and whether Fix all is possible; asks for the preview of
-  one as a list of changes by file; and applies it by `edit.apply-quick-action` with the same outcomes and undo. No
+  one as a list of changes by file; and applies it by `edit.apply-quick-action`, which takes the numbers of the list and of the action from the state (decision), with the same outcomes and undo. No
   permission is needed, since undo takes it back and nothing is saved; QUICKACT-030 has the exceptions.
 - **QUICKACT-019** — **Settings** (decision). "Show preview for rename tracking" (OPTCSHARP-004, on as seen) shows the preview of
   QUICKACT-015's row; its stage is with this feature. No other setting of `specs/options/` belongs to the glyph or the menu.
@@ -242,6 +242,8 @@ changed), 2026-12-25-02-59-52.png (interface implemented), 2026-12-25-03-00-07.p
 - A read-only document: no glyph, and the command is disabled (decision).
 - Several carets: the actions are those of the main caret (decision).
 - A menu taller than the room below opens upward, and scrolls when neither side is enough (inferred).
+- What the language services know can change while the menu is open, as when a solution has loaded. The menu stays with the actions that it has, and they are asked
+  for again when it has closed (decision).
 - An action that would change nothing any more is not offered (inferred).
 
 ## Out of scope

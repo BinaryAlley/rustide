@@ -51,8 +51,9 @@ fn answer_request_when_reading_the_context_menu_should_list_its_commands_and_omi
 
     // Act
     let listed = shell.context.update(|app| answer_request(AutomationRequest::ListCommands, app));
-    let placeholder =
-        shell.context.update(|app| answer_request(AutomationRequest::RunCommand { command: "edit.quick-actions".to_owned(), arguments: BTreeMap::new() }, app));
+    let placeholder = shell
+        .context
+        .update(|app| answer_request(AutomationRequest::RunCommand { command: "edit.view-call-hierarchy".to_owned(), arguments: BTreeMap::new() }, app));
     let documents = read_state(&shell, "shell.documents");
 
     // Assert
@@ -65,7 +66,7 @@ fn answer_request_when_reading_the_context_menu_should_list_its_commands_and_omi
         ("edit.go-to-base", "Go To Base", Some("Alt+Home"), true),
         ("edit.go-to-implementation", "Go To Implementation", Some("Ctrl+F12"), true),
         ("edit.peek-definition", "Peek Definition", Some("Alt+F12"), true),
-        ("edit.quick-actions", "Quick Actions and Refactorings...", Some("Ctrl+."), false),
+        ("edit.quick-actions", "Quick Actions and Refactorings...", Some("Ctrl+."), true),
         ("editor.run-tests", "Run Tests", Some("Ctrl+R, T"), true),
         ("editor.debug-tests", "Debug Tests", Some("Ctrl+R, Ctrl+T"), false),
     ];
@@ -90,7 +91,7 @@ fn answer_request_when_reading_the_context_menu_should_list_its_commands_and_omi
         (Some(&json!("Go To Definition")), Some(&json!("F12")), Some(&json!(true)))
     );
     let quick = row_with_command("edit.quick-actions");
-    assert_eq!((quick.get("label"), quick.get("isImplemented")), (Some(&json!("Quick Actions and Refactorings...")), Some(&json!(false))));
+    assert_eq!((quick.get("label"), quick.get("isImplemented")), (Some(&json!("Quick Actions and Refactorings...")), Some(&json!(true))));
     let outlining = rows.iter().find(|row| row.get("label") == Some(&json!("Outlining"))).cloned().unwrap_or_default();
     assert_eq!(outlining.get("isImplemented"), Some(&json!(true)));
 }

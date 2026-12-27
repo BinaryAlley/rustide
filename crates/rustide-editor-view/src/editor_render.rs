@@ -32,6 +32,7 @@ use crate::{
     embedded_editor::EMBEDDED_KEY_CONTEXT,
     followed_settings::EditorSwitch,
     invisible_characters::InvisibleCharacterMarks,
+    quick_action_menu::WAITING_KEY_CONTEXT,
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
 
@@ -364,9 +365,16 @@ impl EditorView {
     }
 
     /// Returns `text` with the contexts that its keys are bound by. Those of the box about a symbol come before all others, because its context is the inner
-    /// one (SYMINFO-002). The window of a note has that place when nothing else is open in the text (DEBUGRUN-061).
+    /// one (SYMINFO-002). A quick action that is waited for comes next (QUICKACT-006), and the window of a note has that place when nothing else is open in the
+    /// text (DEBUGRUN-061).
     fn with_key_contexts(&self, text: Div) -> Div {
-        let inner = if self.information.is_open() { Some(OPEN_INFORMATION_KEY_CONTEXT) } else { self.note_key_context() };
+        let inner = if self.information.is_open() {
+            Some(OPEN_INFORMATION_KEY_CONTEXT)
+        } else if self.quick_actions.is_waited_for() {
+            Some(WAITING_KEY_CONTEXT)
+        } else {
+            self.note_key_context()
+        };
         let text = if let Some(context) = inner { text.key_context(context) } else { text };
         div().size_full().key_context(self.text_key_context().as_str()).child(text)
     }
@@ -623,6 +631,7 @@ impl Render for EditorView {
         self.follow_window(window.is_window_active(), context);
         self.take_wanted_focus(window, context);
         self.sync_inheritance_menu(window, context);
+        self.sync_quick_action_menu(window, context);
         self.follow_navigation_focus(self.focus_handle.is_focused(window));
         self.take_wanted_navigation_focus(window, context);
         let mut theme = ActiveTheme::of(context);
@@ -676,6 +685,7 @@ impl Render for EditorView {
             .children(completion_list)
             .children(information)
             .children(inheritance_menu)
+            .children(self.quick_action_popup.as_ref().map(|open| open.popup.clone()))
     }
 }
 

@@ -1,6 +1,9 @@
 //! The glyph of the quick actions in the margin of the caret's line (QUICKACT-001 to QUICKACT-004).
 
-use gpui::{AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
+};
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{TooltipView, icon_of_size, to_color};
 
@@ -46,7 +49,7 @@ impl EditorView {
         let (line, glyph) = self.quick_action_glyph()?;
         let row = paint.frame.rows.iter().find(|row| row.number.checked_sub(1) == Some(line.get()))?;
         let place = GlyphPlace::new(&paint.geometry, theme);
-        let is_framed = self.quick_actions.is_glyph_pointed;
+        let is_framed = self.quick_actions.is_glyph_pointed || self.quick_actions.menu.is_some();
         let icon_side = LogicalPixels::new(theme.metrics.icon_size.get() * paint.geometry.scale);
         let picture = div().flex_none().w(px(place.side)).flex().justify_center().child(icon_of_size(glyph.icon(), icon_side, window));
         let mut element = div()
@@ -66,6 +69,7 @@ impl EditorView {
                 this.quick_actions.is_glyph_pointed = *is_pointed;
                 hover_context.notify();
             }))
+            .on_mouse_down(MouseButton::Left, context.listener(|this, _, window, press_context| this.click_quick_action_glyph(window, press_context)))
             .child(picture);
         if is_framed {
             let arrow_room = place.framed_width - place.side;

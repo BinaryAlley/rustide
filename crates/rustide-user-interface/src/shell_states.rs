@@ -125,6 +125,9 @@ fn command_row_state(row: &MenuCommandRow, is_in_submenu: bool, app: &App) -> Va
     if let (Some(tooltip), Some(fields)) = (&row.tooltip, state.as_object_mut()) {
         fields.insert("tooltip".to_owned(), tooltip.as_str().into());
     }
+    if let (false, Some(fields)) = (row.children.is_empty(), state.as_object_mut()) {
+        fields.insert("rows".to_owned(), rows_state(&row.children, true, app));
+    }
     state
 }
 

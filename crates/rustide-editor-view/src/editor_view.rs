@@ -65,6 +65,7 @@ use crate::{
     last_zoom::{LAST_ZOOM, remember_zoom},
     navigation_bar::NavigationBarState,
     peek_definition::PeekSession,
+    quick_action_menu::QuickActionPopup,
     quick_actions::QuickActions,
     rich_copy::add_colors,
     scroll_arrows::HeldArrow,
@@ -235,6 +236,8 @@ pub struct EditorView {
     pub(crate) inheritance: InheritanceMargin,
     /// The quick actions at the caret and the request for them.
     pub(crate) quick_actions: QuickActions,
+    /// The popup that shows their menu, while it is open.
+    pub(crate) quick_action_popup: Option<QuickActionPopup>,
     /// The popup that shows the list open from an inheritance icon, while it has one.
     pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
     /// The request for the unnecessary code, which is faded, and the settings of that.
@@ -539,6 +542,7 @@ impl EditorView {
                 statement_button: StatementButtonState::default(),
                 inheritance: InheritanceMargin::new(context),
                 quick_actions: QuickActions::default(),
+                quick_action_popup: None,
                 inheritance_menu: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),
                 diagnostics: DiagnosticsRequests::default(),
@@ -1910,7 +1914,7 @@ impl EditorView {
                 })
             }
         };
-        let state = self.with_quick_actions(self.with_invisible_characters(with_selection_count(state, self.model())));
+        let state = self.with_quick_actions(self.with_invisible_characters(with_selection_count(state, self.model())), app);
         let state = self.with_change_tracking(self.with_fading(self.with_diagnostics(self.with_inheritance(self.with_context_menu(state, app)), app)));
         self.with_text_drag(self.with_peek_view(self.with_split(state), app), app)
     }
@@ -1925,9 +1929,9 @@ impl EditorView {
     }
 
     /// Returns `state` with the quick actions at the caret added (QUICKACT-018).
-    fn with_quick_actions(&self, mut state: Value) -> Value {
+    fn with_quick_actions(&self, mut state: Value, app: &App) -> Value {
         if let Some(fields) = state.as_object_mut() {
-            fields.insert("quickActions".to_owned(), self.quick_actions_state());
+            fields.insert("quickActions".to_owned(), self.quick_actions_state(app));
         }
         state
     }

@@ -24,13 +24,25 @@ pub enum MenuItem {
 }
 
 impl MenuItem {
+    /// Returns the rows of the submenu that the row opens, or `None` when it opens none.
+    pub fn submenu_items(&self) -> Option<&[Self]> {
+        match self {
+            Self::Submenu { items, .. } => Some(items),
+            Self::CommandRow(row) if !row.children.is_empty() => Some(&row.children),
+            Self::Command(_) | Self::DisabledCommand(_) | Self::CommandRow(_) | Self::Separator => None,
+        }
+    }
+
     /// Returns the identifiers of every command in `items`, at any depth, in order.
     pub fn command_ids(items: &[Self]) -> Vec<CommandId> {
         let mut ids = Vec::new();
         for item in items {
             match item {
                 Self::Command(id) | Self::DisabledCommand(id) => ids.push(*id),
-                Self::CommandRow(row) => ids.push(row.command),
+                Self::CommandRow(row) => {
+                    ids.push(row.command);
+                    ids.extend(Self::command_ids(&row.children));
+                }
                 Self::Submenu { items: submenu_items, .. } => ids.extend(Self::command_ids(submenu_items)),
                 Self::Separator => {}
             }

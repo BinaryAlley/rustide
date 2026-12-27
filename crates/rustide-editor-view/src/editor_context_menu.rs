@@ -13,12 +13,11 @@ use crate::{
     editor_view::report,
     peek_definition::PEEK_DEFINITION,
     peek_difference::{PEEK_DIFFERENCE, offers_difference},
+    quick_action_menu::QUICK_ACTIONS,
     reference_search_command::FIND_ALL_REFERENCES,
     symbol_navigation::{GO_TO_BASE, GO_TO_DEFINITION, GO_TO_IMPLEMENTATION},
 };
 
-/// Quick Actions and Refactorings... (EDCTX-001).
-const QUICK_ACTIONS: &str = "edit.quick-actions";
 /// View Call Hierarchy (EDCTX-001).
 const VIEW_CALL_HIERARCHY: &str = "edit.view-call-hierarchy";
 /// Track Value Source (EDCTX-001).
@@ -64,8 +63,7 @@ struct Placeholder {
 }
 
 /// The rows of the menu whose commands do nothing yet (EDCTX-004).
-const PLACEHOLDERS: [Placeholder; 10] = [
-    Placeholder { id: QUICK_ACTIONS, label: "Quick Actions and Refactorings...", shortcut: Some("Ctrl+."), icon: Some("quick-actions"), needs_programs: false },
+const PLACEHOLDERS: [Placeholder; 9] = [
     Placeholder {
         id: VIEW_CALL_HIERARCHY,
         label: "View Call Hierarchy",
@@ -115,7 +113,7 @@ pub const EDITOR_GIT_ROWS: &str = "editor.context-menu.git";
 pub(crate) fn editor_context_menu(app: &App) -> Vec<MenuItem> {
     let mut rows = difference_menu_rows(app);
     rows.extend([
-        MenuItem::Command(CommandId::new(QUICK_ACTIONS)),
+        MenuItem::Command(QUICK_ACTIONS),
         MenuItem::Command(RENAME),
         MenuItem::Command(REMOVE_AND_SORT_USINGS),
         MenuItem::Separator,

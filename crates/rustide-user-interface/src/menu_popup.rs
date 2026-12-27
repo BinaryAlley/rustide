@@ -1,12 +1,12 @@
 //! The [`MenuPopup`] type: a drop-down or context menu, with its open submenus (MENUBAR-008 to MENUBAR-019, MENUBAR-056,
 //! CTXMENU-001 to CTXMENU-009), its rows marked while their commands are not implemented (NOTDONE-001 to NOTDONE-003).
 
-use std::{cmp::Reverse, ops::Range, rc::Rc};
+use std::{cmp::Reverse, fmt, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored, deferred, div,
-    point, px, size, transparent_black, uniform_list,
+    Render, ScrollHandle, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored,
+    deferred, div, point, px, size, transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, MenuItem};
 use rustide_editor::ZoomLevel;
@@ -15,7 +15,7 @@ use rustide_theme::Theme;
 use crate::{
     ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, RowHighlight, TooltipView, icon_of_size,
     menu_group::{submenu_icon, visible_rows},
-    menu_place::{menu_place, submenu_place},
+    menu_place::{menu_place, place_beside_line, submenu_place},
     popup_layer::{Popup, PopupFocus, PressBeside, popup_backdrop, popup_panel},
     text_measure::text_width,
     to_color, to_pixels,
@@ -84,6 +84,28 @@ pub struct MenuPopup {
     zoom: ZoomLevel,
     /// What the owner does with a press beside the menu, if it wants to know of it.
     press_beside: Option<PressBeside>,
+    /// How far the menu at each depth is scrolled, which matters only for one that is taller than its room.
+    panel_scrolls: Vec<ScrollHandle>,
+    /// The text in which the menu has opened at the caret, if it has.
+    over_text: Option<TextUnderMenu>,
+}
+
+/// The text in which a menu has opened at the caret (QUICKACT-009).
+#[derive(Clone)]
+struct TextUnderMenu {
+    /// The top of the caret's line in the window, which the menu does not cover when it opens above it.
+    line_top: Pixels,
+    /// Types a text that was typed while the menu was open, once that has closed.
+    type_text: TypeText,
+}
+
+/// What is called with a text that was typed into a menu over a text.
+type TypeText = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+impl fmt::Debug for TextUnderMenu {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("TextUnderMenu").field("line_top", &self.line_top).finish_non_exhaustive()
+    }
 }
 
 /// What a menu popup shows.
@@ -144,6 +166,13 @@ enum RowAction {
     Separator,
 }
 
+impl RowAction {
+    /// Returns whether the row can be highlighted and chosen.
+    const fn does_something(self) -> bool {
+        !matches!(self, Self::Disabled | Self::Separator)
+    }
+}
+
 impl MenuPopup {
     /// Creates a menu of those of `items` whose commands are visible now ([`CommandDispatcher::set_visibility`]), whose top left corner is at `origin` in
     /// `window`, and gives it the focus.
@@ -170,6 +199,8 @@ impl MenuPopup {
             is_beside_text: false,
             zoom: ZoomLevel::default(),
             press_beside: None,
+            panel_scrolls: vec![ScrollHandle::new()],
+            over_text: None,
         }
     }
 
@@ -223,6 +254,8 @@ impl MenuPopup {
             is_beside_text,
             zoom: ZoomLevel::default(),
             press_beside: None,
+            panel_scrolls: vec![ScrollHandle::new()],
+            over_text: None,
         }
     }
 
@@ -242,6 +275,22 @@ impl MenuPopup {
     pub fn handing_on(mut self, press_beside: PressBeside) -> Self {
         self.press_beside = Some(press_beside);
         self
+    }
+
+    /// Returns the menu as one that has opened at the caret of a text (QUICKACT-009): its first row is highlighted, the keys go round at the ends, Right and
+    /// Left open and close submenus, and Esc closes the submenu first. A character closes the menu and goes to `type_text`. The menu opens above the caret's
+    /// line, whose top is at `line_top`, when it has room only there.
+    #[must_use]
+    pub fn over_text(mut self, line_top: Pixels, type_text: impl Fn(&str, &mut Window, &mut App) + 'static, app: &App) -> Self {
+        self.over_text = Some(TextUnderMenu { line_top, type_text: Rc::new(type_text) });
+        self.mark_first_row(app);
+        self
+    }
+
+    /// Highlights the first row of the menu opened last that does something.
+    fn mark_first_row(&mut self, app: &App) {
+        let first = self.row_actions(app).iter().position(|action| action.does_something());
+        self.highlight = RowHighlight::marking(first);
     }
 
     /// Returns whether this is the list of choices of a box.
@@ -265,6 +314,11 @@ impl MenuPopup {
         context.notify();
     }
 
+    /// Returns the focus that the menu holds, and what held it before, for an owner that takes the menu away itself.
+    pub const fn focus_of_popup(&self) -> &PopupFocus {
+        &self.focus
+    }
+
     /// Closes the menu, giving the focus back to what held it before, and tells so with [`MenuPopupEvent::Dismissed`]. The menu closes itself when a row is
     /// taken, on Esc and on a press outside of it; its owner calls this when something else closes it, such as a command.
     pub fn dismiss(&self, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -277,12 +331,7 @@ impl MenuPopup {
         let MenuContent::Items(items) = &self.content else { return None };
         let mut items = items.as_slice();
         for index in self.open_path.iter().take(depth) {
-            match items.get(*index) {
-                Some(MenuItem::Submenu { items: submenu_items, .. }) if !submenu_items.is_empty() => items = submenu_items,
-                Some(MenuItem::Submenu { .. } | MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::Separator) | None => {
-                    return None;
-                }
-            }
+            items = items.get(*index).and_then(MenuItem::submenu_items).filter(|submenu_items| !submenu_items.is_empty())?;
         }
         Some(items)
     }
@@ -317,6 +366,7 @@ impl MenuPopup {
     /// Follows the pointer to the row `index` of the menu at `depth`, closing the submenus of others. Its own opens when it `opens_submenu`.
     fn hover_row(&mut self, depth: usize, index: usize, opens_submenu: bool, context: &mut Context<'_, Self>) {
         self.open_path.truncate(depth);
+        self.panel_scrolls.truncate(depth + 1);
         if opens_submenu {
             self.open_submenu(index);
         } else {
@@ -335,7 +385,16 @@ impl MenuPopup {
     /// Opens the submenu at row `index` of the menu opened last. None of its rows is highlighted yet.
     fn open_submenu(&mut self, index: usize) {
         self.open_path.push(index);
+        self.panel_scrolls.push(ScrollHandle::new());
         self.highlight = RowHighlight::default();
+    }
+
+    /// Closes the submenu opened last, whose row is highlighted then. Returns whether one was open.
+    fn close_submenu(&mut self) -> bool {
+        let Some(row) = self.open_path.pop() else { return false };
+        self.panel_scrolls.truncate(self.open_path.len() + 1);
+        self.highlight = RowHighlight::marking(Some(row));
+        true
     }
 
     /// Returns what the rows of the menu opened last do, or those of the list.
@@ -381,7 +440,7 @@ impl MenuPopup {
                     self.choose((self.open_path.len(), row), window, context);
                     return true;
                 }
-                let does_something = |row: usize| actions.get(row).is_some_and(|action| !matches!(action, RowAction::Disabled | RowAction::Separator));
+                let does_something = |row: usize| actions.get(row).is_some_and(|action| action.does_something());
                 if !self.highlight.press(key, actions.len(), does_something) {
                     return false;
                 }
@@ -394,9 +453,45 @@ impl MenuPopup {
         true
     }
 
+    /// Handles a key that a menu over a text takes in its own way (QUICKACT-009), and returns whether it did.
+    fn press_key_over_text(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) -> bool {
+        let Some(text) = self.over_text.clone() else { return false };
+        let actions = self.row_actions(context);
+        let does_something = |row: usize| actions.get(row).is_some_and(|action| action.does_something());
+        let marked = self.highlight.row();
+        match event.keystroke.key.as_str() {
+            key @ ("down" | "up") => {
+                self.highlight.press(key, actions.len(), does_something);
+                if self.highlight.row() == marked {
+                    self.highlight = RowHighlight::default();
+                    self.highlight.press(key, actions.len(), does_something);
+                }
+            }
+            "right" | "enter" if marked.is_some_and(|row| actions.get(row) == Some(&RowAction::OpenSubmenu)) => {
+                self.open_submenu(marked.unwrap_or_default());
+                self.mark_first_row(context);
+            }
+            "left" => {
+                self.close_submenu();
+            }
+            "escape" if self.close_submenu() => {}
+            _ => {
+                let Some(typed) = typed_text(event) else { return false };
+                self.dismiss(window, context);
+                (text.type_text)(typed, window, context);
+                return true;
+            }
+        }
+        if let (Some(row), Some(scroll)) = (self.highlight.row(), self.panel_scrolls.last()) {
+            scroll.scroll_to_item(row);
+        }
+        context.notify();
+        true
+    }
+
     /// Handles a key as [`Self::press_key`] says, when the menu has the focus.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if self.press_key(event, window, context) {
+        if self.press_key_over_text(event, window, context) || self.press_key(event, window, context) {
             context.stop_propagation();
         }
     }
@@ -419,14 +514,20 @@ impl MenuPopup {
             rows.iter().filter_map(|row| row.shortcut.as_ref()).map(|shortcut| f32::from(text_width(window, theme, shortcut))).fold(0.0, f32::max);
         let geometry = MenuGeometry::new(&shapes, longest_label, longest_shortcut, &theme.metrics);
         let open_index = self.open_path.get(depth).copied();
-        let (panel_size, window_size) = (size(px(geometry.width), px(geometry.height)), window.viewport_size());
-        let place = match parent {
-            Some((parent_place, row_top)) => submenu_place(parent_place, row_top, panel_size, window_size),
-            None if self.is_above => menu_place(point(self.origin.x, self.origin.y - panel_size.height), panel_size, window_size),
-            None => menu_place(self.origin, panel_size, window_size),
+        let window_size = window.viewport_size();
+        let panel_size = size(px(geometry.width), px(geometry.height).min(window_size.height));
+        let place = match (parent, &self.over_text) {
+            (None, Some(text)) => place_beside_line(self.origin, text.line_top, panel_size, window_size),
+            (parent, _) => match parent {
+                Some((parent_place, row_top)) => submenu_place(parent_place, row_top, panel_size, window_size),
+                None if self.is_above => menu_place(point(self.origin.x, self.origin.y - panel_size.height), panel_size, window_size),
+                None => menu_place(self.origin, panel_size, window_size),
+            },
         };
-        let open_row_top = open_index.and_then(|index| geometry.row_tops.get(index)).map(|top| px(*top));
-        let mut panel = render_panel_frame(depth, geometry.width, geometry.height, theme);
+        let scroll = self.panel_scrolls.get(depth).filter(|_| place.size.height < px(geometry.height));
+        let scrolled = scroll.map_or(px(0.0), |scroll| scroll.offset().y);
+        let open_row_top = open_index.and_then(|index| geometry.row_tops.get(index)).map(|top| px(*top) + scrolled);
+        let mut row_elements = Vec::with_capacity(rows.len() + 1);
         for (index, (row, top)) in rows.iter().zip(geometry.row_tops.iter().copied()).enumerate() {
             let placement = RowPlacement { depth, index, top, look: self.row_look(depth, index, open_index) };
             let row_element = if row.action == RowAction::Separator {
@@ -434,8 +535,16 @@ impl MenuPopup {
             } else {
                 Self::render_row(&placement, row, &geometry, theme, window, context)
             };
-            panel = panel.child(row_element);
+            row_elements.push(row_element);
         }
+        let frame = render_panel_frame(depth, geometry.width, place.size.height.into(), theme);
+        let panel = if let Some(scroll) = scroll {
+            // The room below the last row is scrolled with the rows.
+            row_elements.push(div().absolute().top_0().w(px(1.0)).h(px(geometry.height - 2.0)).into_any_element());
+            frame.child(div().id("menu-rows").size_full().overflow_y_scroll().track_scroll(scroll).children(row_elements))
+        } else {
+            frame.children(row_elements)
+        };
         Some(PlacedMenu { panel: panel.into_any_element(), place, open_row_top })
     }
 
@@ -674,6 +783,14 @@ fn render_submenu_arrow(is_implemented: bool, theme: &Theme, window: &Window) ->
     square.child(glyph.child(shape.size_full()))
 }
 
+/// Returns the characters that `event` types, or `None` when it is a key for something else. AltGr, which some keyboards need for a character, comes as Ctrl
+/// and Alt together.
+fn typed_text(event: &KeyDownEvent) -> Option<&str> {
+    let modifiers = event.keystroke.modifiers;
+    let types = modifiers.control == modifiers.alt && !modifiers.platform;
+    event.keystroke.key_char.as_deref().filter(|text| types && !text.is_empty() && !text.contains(char::is_control))
+}
+
 /// Returns `item`, which `is_in_submenu` or in the menu itself, resolved against the registered commands.
 fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
     let is_implemented = CommandDispatcher::is_menu_item_implemented(app, item);
@@ -693,7 +810,11 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
         MenuItem::CommandRow(row) => {
             let plain = resolve_row(&MenuItem::Command(row.command), is_in_submenu, app);
             ResolvedRow {
-                action: if row.is_available { plain.action } else { RowAction::Disabled },
+                action: match (row.is_available, row.children.is_empty()) {
+                    (true, true) => plain.action,
+                    (true, false) => RowAction::OpenSubmenu,
+                    (false, _) => RowAction::Disabled,
+                },
                 label: row.shown_label().map_or(plain.label, |label| label.to_owned().into()),
                 icon: if row.is_checked.is_some() { row.is_checked.and_then(|is_checked| is_checked.then_some(CHECK_ICON)) } else { plain.icon },
                 tooltip: row.tooltip.clone().map(SharedString::from),

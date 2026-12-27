@@ -1,4 +1,5 @@
-//! What became of the last commands of agents that act only after a look at the disk, as the state `editor.agent-commands` tells it (COMPARE-105, GITLINK-041).
+//! What became of the last commands of agents that act only after a look at the disk or an answer about quick actions, as the state `editor.agent-commands`
+//! tells it (COMPARE-105, GITLINK-041).
 
 use std::{collections::VecDeque, mem, rc::Rc};
 
@@ -63,7 +64,7 @@ impl AgentOperations {
         StateRegistry::register(
             app,
             AGENT_COMMANDS_STATE,
-            "The last commands of the agent that reads this which looked at the disk before they opened a comparison, or acted on one, on a text with notes beside its lines or on the list of files of commits, oldest first: the number that the command returned as its operation, its status (running, finished or failed), and why nothing changed when it failed. A person reads those of every agent.",
+            "The last commands of the agent that reads this which looked at the disk before they opened a comparison, or acted on one, on a text with notes beside its lines or on the list of files of commits, or that asked for quick actions or chose one, oldest first: the number that the command returned as its operation, its status (running, finished or failed), and why nothing changed when it failed. A person reads those of every agent.",
             Rc::new(Self::state),
         )
     }

@@ -204,7 +204,10 @@ pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
         .into_iter()
         .filter_map(|item| match item {
             MenuItem::Command(id) | MenuItem::DisabledCommand(id) => CommandDispatcher::is_visible(app, id).then_some(item),
-            MenuItem::CommandRow(row) => CommandDispatcher::is_visible(app, row.command).then_some(MenuItem::CommandRow(row)),
+            MenuItem::CommandRow(mut row) => CommandDispatcher::is_visible(app, row.command).then(|| {
+                row.children = visible_rows(mem::take(&mut row.children), app);
+                MenuItem::CommandRow(row)
+            }),
             MenuItem::Submenu { label, items: submenu_items } => is_submenu_visible(label, app).then(|| {
                 let rows_inside = submenu_rows(label, app).unwrap_or(submenu_items);
                 MenuItem::Submenu { label, items: visible_rows(rows_inside, app) }

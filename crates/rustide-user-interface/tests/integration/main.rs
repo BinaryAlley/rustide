@@ -80,6 +80,7 @@ mod losing_by_closing;
 mod main_window;
 mod main_window_place;
 mod menu_groups;
+mod menu_over_text;
 mod menu_places;
 mod menu_popup;
 mod menu_strip;

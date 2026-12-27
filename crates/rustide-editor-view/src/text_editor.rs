@@ -43,6 +43,7 @@ use crate::{
     peek_definition::register_peek_definition,
     peek_difference::prepare_documents_state,
     pointed_value::register_show_value,
+    quick_action_menu::register_quick_actions,
     reference_hints::register_reference_hints,
     reference_search_command::register_reference_search,
     register_language,
@@ -156,6 +157,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_comparison_state(app)?;
     register_summary(app)?;
     register_modes(app)?;
+    register_quick_actions(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
     register_reference_search(app)?;
