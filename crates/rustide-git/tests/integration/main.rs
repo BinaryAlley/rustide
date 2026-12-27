@@ -98,6 +98,7 @@ mod stage3_5_sweep;
 mod stage6_repair_branch;
 mod stage6_sweep;
 mod stage_two_operations;
+mod staging_in_other_letter_cases;
 mod stashes_operations;
 mod stashes_window;
 mod status_bar_items;
