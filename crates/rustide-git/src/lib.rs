@@ -9,6 +9,7 @@ mod agent_paths;
 mod agent_reach;
 mod annotate_commands;
 mod annotated_lines;
+mod annotation_block;
 mod annotation_read;
 mod annotation_reading;
 mod annotation_tab;
@@ -141,7 +142,7 @@ mod work_tree_before;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
-pub use annotated_lines::{AnnotatedCommit, AnnotatedLines, AnnotationRequest};
+pub use annotated_lines::{AnnotatedCommit, AnnotatedLines, AnnotationRequest, PreviousVersion};
 pub use author_image_downloader::AuthorImageDownloader;
 pub use branch::{Branch, BranchCommit, UniqueCommits};
 pub use branch_list::BranchList;

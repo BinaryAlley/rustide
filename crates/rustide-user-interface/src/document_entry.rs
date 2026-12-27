@@ -255,7 +255,7 @@ impl DocumentEntry {
     }
 
     /// Returns what the tooltip of the tab says ([`DocumentView::tooltip`]).
-    pub(crate) fn tooltip(&self, app: &App) -> SharedString {
+    pub fn tooltip(&self, app: &App) -> SharedString {
         (self.tooltip)(app)
     }
 

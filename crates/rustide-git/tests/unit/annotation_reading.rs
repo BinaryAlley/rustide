@@ -21,7 +21,7 @@ fn told(lines: Range<usize>, is_history_cut_off: bool) -> AnnotatedLines {
     let id = format!("{}123456789abcdef", u8::from(is_history_cut_off));
     let author_date = UNIX_EPOCH.checked_add(Duration::from_hours(24 * 365));
     let commit = AnnotatedCommit { id, author, author_date, summary: "a change".to_owned(), is_history_cut_off };
-    AnnotatedLines { commit: Arc::new(commit), path: RepositoryPath::from_bytes(b"a.txt".to_vec()), original_first_line: 0, lines }
+    AnnotatedLines { commit: Arc::new(commit), path: RepositoryPath::from_bytes(b"a.txt".to_vec()), original_first_line: 0, lines, previous: None }
 }
 
 /// Returns the notes of a text of three lines and one that is not committed.

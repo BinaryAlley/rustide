@@ -480,6 +480,7 @@ const HARMLESS: &[&str] = &[
     "find-in-files.stop",
     "find-in-files.toggle-column",
     "find-in-files.toggle-grouping",
+    "git.annotate-version",
     "git.cancel-branch-dialog",
     "git.cancel-edit-commit-message",
     "git.cancel-identity",

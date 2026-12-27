@@ -20,10 +20,14 @@ use crate::{
     changes_window::{modified, snapshot_of},
     compared_commits_tab::state,
     git_shell::{GitShell, PAUSE, field},
+    repository_window::RepositoryWindow,
 };
 
 /// The command.
 const ANNOTATE: &str = "git.toggle-annotate";
+
+/// The command that shows who changed the lines of an earlier version.
+const ANNOTATE_VERSION: &str = "git.annotate-version";
 
 /// The state.
 const ANNOTATIONS: &str = "git.annotations";
@@ -351,7 +355,7 @@ fn annotations_when_git_stops_halfway_should_keep_what_it_told_and_say_why() {
     let author = CommitPerson { name: "Ada Example".to_owned(), email: "ada@example.invalid".to_owned() };
     let commit = AnnotatedCommit { id: "a".repeat(40), author, author_date: None, summary: "a change".to_owned(), is_history_cut_off: true };
     let path = RepositoryPath::from_bytes(b"a.txt".to_vec());
-    let lines = AnnotatedLines { commit: commit.into(), path, original_first_line: 6, lines: 0..1 };
+    let lines = AnnotatedLines { commit: commit.into(), path, original_first_line: 6, lines: 0..1, previous: None };
 
     // Act
     let before = state(&shell, ANNOTATIONS);
@@ -434,4 +438,231 @@ fn editor_git_rows_when_the_file_is_staged_as_new_or_deleted_should_disable_the_
             .find_map(|item| if let MenuItem::CommandRow(row) = item { (row.command.as_str() == ANNOTATE).then_some(row.is_available) } else { None });
         assert_eq!(is_available, Some(false), "file: {name}");
     }
+}
+
+/// Returns the whole id of the commit `name` of `repository`.
+fn id_of(repository: &TestRepository, name: &str) -> String {
+    repository.git(["rev-parse", name]).unwrap_or_default().trim().to_owned()
+}
+
+/// Shows who changed the lines of the file `name` of `repository` and waits until Git has told of every line.
+fn annotated(repository: &TestRepository, name: &str) -> GitShell {
+    let mut shell = shell_with_repository(repository);
+    shell.context.update(register_text_editor).unwrap_or_default();
+    shell.run(ANNOTATE, &[("path", &path_of(repository, name))]);
+    shell.wait_until("the tab is there", |waiting| !state(waiting, ANNOTATIONS).is_null());
+    finished(&shell);
+    shell
+}
+
+/// Puts the caret into `line`, counted from 1, and returns what the state says of the note there, once everything about it is read.
+fn note_at(shell: &mut GitShell, line: &str) -> Value {
+    shell.run("edit.go-to-line", &[("line", line)]);
+    shell.context.update(|app| StateRegistry::prepare(app, ANNOTATIONS)).detach();
+    let note = |waiting: &GitShell| state(waiting, ANNOTATIONS)["caretNote"].clone();
+    shell.wait_until("the note is read", |waiting| {
+        note(waiting)["tooltip"].as_str().is_some_and(|told| !told.contains("Commit:") || told.contains("Committer:"))
+    });
+    note(shell)
+}
+
+/// Returns the label of each row of the menu of `note` with whether it can be chosen.
+fn menu_of(note: &Value) -> Vec<(String, bool)> {
+    let rows = note["contextMenu"].as_array().cloned().unwrap_or_default();
+    let labeled = rows.iter().filter_map(|row| Some((row["label"].as_str()?.to_owned(), row["isEnabled"] == json!(true))));
+    labeled.collect()
+}
+
+/// Returns what [`menu_of`] returns when `can_compare` and `can_annotate` say which of the last two rows can be chosen.
+fn menu_with(can_view: bool, can_compare: bool, can_annotate: bool) -> Vec<(String, bool)> {
+    [("View Commit Details", can_view), ("View History", true), ("Compare with Previous...", can_compare), ("Annotate This Version", can_annotate)]
+        .map(|(label, is_enabled)| (label.to_owned(), is_enabled))
+        .to_vec()
+}
+
+/// Covers GITLINK-043, GITLINK-045 and COMPARE-089: what the tooltip of a block says, and its menu, for lines that began with the file, that were changed and
+/// that are not committed.
+#[test]
+fn caret_note_when_the_caret_is_in_a_block_should_tell_its_tooltip_and_menu() {
+    // Arrange
+    let repository = repository_with_two_commits();
+    let mut shell = annotated(&repository, "a.txt");
+
+    // Act
+    let [begun, changed, not_committed] = ["1", "2", "4"].map(|line| note_at(&mut shell, line));
+
+    // Assert
+    let lines = |note: &Value| (note["firstLine"].clone(), note["lastLine"].clone());
+    assert_eq!([lines(&begun), lines(&changed), lines(&not_committed)], [(json!(1), json!(1)), (json!(2), json!(2)), (json!(4), json!(4))]);
+    let tooltip = changed["tooltip"].as_str().unwrap_or_default();
+    let top_folder = repository.path("").to_string_lossy().trim_end_matches(['/', '\\']).to_owned();
+    for part in [&id_of(&repository, "HEAD"), "Author: ", "Committer: ", "@", "Changed: line 2", &top_folder, "File: a.txt"] {
+        assert!(tooltip.contains(part), "{part} is missing in {tooltip}");
+    }
+    let message = repository.git(["log", "-1", "--format=%s"]).unwrap_or_default();
+    assert!(tooltip.ends_with(message.trim()), "{tooltip}");
+    assert!(begun["tooltip"].as_str().is_some_and(|told| told.contains("Added: line 1")), "{begun}");
+    assert!(not_committed["tooltip"].as_str().is_some_and(|told| told.contains("Not committed") && told.contains("line 4") && told.contains("a.txt")));
+    assert_eq!(menu_of(&changed), menu_with(true, true, true));
+    assert_eq!(menu_of(&begun), menu_with(true, false, true), "the file began with this commit");
+    assert_eq!(menu_of(&not_committed), menu_with(false, false, false));
+}
+
+/// Covers GITLINK-043: of a long message the beginning is shown.
+#[test]
+fn caret_note_when_the_message_is_long_should_limit_it() {
+    for (case, message) in [("many lines", "line\n".repeat(100)), ("one long line", "word ".repeat(1_000))] {
+        // Arrange
+        let repository = repository_with_two_commits();
+        repository.git(["commit", "--all", "--message", &format!("begin\n\n{message}END")]).expect("the file can be committed");
+        let mut shell = annotated(&repository, "a.txt");
+
+        // Act
+        let note = note_at(&mut shell, "4");
+
+        // Assert
+        let tooltip = note["tooltip"].as_str().unwrap_or_default();
+        assert!(tooltip.contains("begin") && tooltip.ends_with("...") && !tooltip.contains("END"), "case: {case}: {tooltip}");
+        assert!(tooltip.chars().count() < 2_600 && tooltip.lines().count() < 45, "case: {case}: {tooltip}");
+    }
+}
+
+/// Covers GITLINK-045 and GITBASE-085: an agent is told no path that is closed to it, not by the tooltip and not by the menu.
+#[test]
+fn caret_note_when_the_path_of_that_time_is_closed_should_leave_it_out_for_an_agent() {
+    // Arrange
+    let (repository, mut shell) = moved_into_the_solution();
+    shell.context.update(register_text_editor).expect("nothing else has registered it");
+    shell.run(ANNOTATE, &[("path", &path_of(&repository, "Shop/moved.txt"))]);
+    shell.wait_until("the tab is there", |waiting| !state(waiting, ANNOTATIONS).is_null());
+    finished(&shell);
+
+    // Act
+    let of_the_user = ["1", "6"].map(|line| note_at(&mut shell, line));
+    let of_an_agent = ["1", "6"].map(|line| {
+        shell.run("edit.go-to-line", &[("line", line)]);
+        read_as_agent(&shell)["caretNote"].clone()
+    });
+
+    // Assert
+    let [closed, open] = &of_an_agent;
+    let top_folder = repository.path("").to_string_lossy().trim_end_matches(['/', '\\']).to_owned();
+    assert!(of_the_user[0]["tooltip"].as_str().is_some_and(|told| told.contains("Other/first.txt") && told.contains(&top_folder)), "{of_the_user:?}");
+    assert!(!closed.to_string().contains("first.txt") && !closed.to_string().contains("Other"), "{closed}");
+    assert!(of_an_agent.iter().all(|note| !note["tooltip"].as_str().unwrap_or(&top_folder).contains("Repository:")), "{of_an_agent:?}");
+    assert!(!closed["tooltip"].as_str().unwrap_or_default().contains("Added"), "that comes from a text that is closed to it: {closed}");
+    assert!(open["tooltip"].as_str().is_some_and(|told| told.contains("File: Shop/moved.txt")), "{open}");
+    assert_eq!(menu_of(closed), menu_with(true, false, false));
+    assert_eq!(menu_of(open), menu_with(true, true, true));
+}
+
+/// Covers GITLINK-043: Annotate This Version opens the text of that version with its notes, once for each version, and another commit leaves it as it is.
+#[test]
+fn annotate_version_when_run_should_show_the_stored_text_with_its_notes() {
+    // Arrange
+    let repository = repository_with_two_commits();
+    let first = id_of(&repository, "HEAD~1");
+    let mut shell = annotated(&repository, "a.txt");
+    let arguments = [("path", path_of(&repository, "a.txt")), ("commit", first.clone())];
+    let named = [("path", arguments[0].1.as_str()), ("commit", arguments[1].1.as_str())];
+    let is_first = |waiting: &GitShell| field(&state(waiting, ANNOTATIONS), "/commit") == Some(json!(first));
+
+    // Act
+    let outcome = shell.run(ANNOTATE_VERSION, &named);
+    shell.wait_until("the version is shown", is_first);
+    let annotations = finished(&shell);
+    let shown = title(&shell);
+    shell.run(ANNOTATE_VERSION, &named);
+    shell.pass(PAUSE);
+    let tabs = shell.open_paths().len();
+    repository.git(["commit", "--all", "--message", "another"]).expect("the file can be committed");
+    shell.refresh();
+    shell.finish_reading();
+    let after = finished(&shell);
+
+    // Assert
+    let short: String = first.chars().take(8).collect();
+    assert_eq!((outcome, shown), (CommandOutcome::Completed, format!("a.txt ({short}) (Annotated)")));
+    assert_eq!(commits(&annotations), vec![(json!(first), json!(true)); 3], "{annotations}");
+    assert_eq!(tabs, 2, "the version has one tab beside that of the file");
+    assert_eq!((&after["commit"], &after["problem"], commits(&after)), (&json!(first), &Value::Null, commits(&annotations)));
+}
+
+/// Covers GITLINK-043 and COMPARE-089: a version from before the file was renamed is found by the path of that time.
+#[test]
+fn annotate_version_when_the_file_was_renamed_should_take_the_path_of_that_time() {
+    // Arrange
+    let (repository, _shell) = moved_into_the_solution();
+    let begun = id_of(&repository, "HEAD~3");
+    let mut shell = shell_with_repository(&repository);
+
+    // Act
+    shell.run(ANNOTATE_VERSION, &[("path", &path_of(&repository, "Other/first.txt")), ("commit", &begun)]);
+    shell.wait_until("the version is shown", |waiting| !state(waiting, ANNOTATIONS).is_null());
+    let annotations = finished(&shell);
+
+    // Assert
+    assert_eq!((&annotations["commit"], &annotations["lineCount"]), (&json!(begun), &json!(5)));
+}
+
+/// Covers GITLINK-043, GITBASE-085 and MCPOPTIONS-062: a version that is not there opens nothing and says why, and an agent gets none of a closed file.
+#[test]
+fn annotate_version_when_it_cannot_be_shown_should_say_why() {
+    // Arrange
+    let (repository, mut shell) = moved_into_the_solution();
+    let head = id_of(&repository, "HEAD");
+    let named = path_of(&repository, "Shop/moved.txt");
+
+    // Act
+    let refused = run_as_agent(&shell, None, &[], ANNOTATE_VERSION, &[("path", &path_of(&repository, "Other/secret.txt")), ("commit", &head)]);
+    shell.run(ANNOTATE_VERSION, &[("path", &named), ("commit", "0123456789012345678901234567890123456789")]);
+    shell.wait_until("it is said why", |waiting| !message(waiting).is_empty());
+
+    // Assert
+    assert_eq!(refused, CommandOutcome::Failed { message: OUTSIDE_REFUSAL.to_owned() });
+    assert_eq!(shell.open_paths().len(), 0);
+}
+
+/// Covers GITLINK-041: the tooltip of the tab names the path and the whole commit id, which its title has no room for.
+#[test]
+fn tooltip_when_the_tab_is_open_should_name_the_path_and_the_whole_commit() {
+    // Arrange
+    let repository = repository_with_two_commits();
+    let shell = annotated(&repository, "a.txt");
+
+    // Act
+    let tooltip = shell.context.read(|app| shell.documents.read(app).active().map(|entry| entry.tooltip(app).to_string())).unwrap_or_default();
+
+    // Assert
+    let lines: Vec<&str> = tooltip.lines().collect();
+    assert_eq!(lines, [path_of(&repository, "a.txt"), id_of(&repository, "HEAD")]);
+}
+
+/// Covers GITLINK-043 and COMPARE-089: a click on the id shows the details of the commit in a tab, and the menu compares the version at the block's line.
+#[test]
+fn margin_when_clicked_should_show_the_commit_and_compare_its_version() {
+    // Arrange
+    let repository = repository_with_two_commits();
+    let (path, head) = (path_of(&repository, "a.txt"), id_of(&repository, "HEAD"));
+    let mut window = RepositoryWindow::open(repository).expect("the window opens");
+    window.git.shell.context.update(register_text_editor).expect("nothing else has registered it");
+    drop(window.run(ANNOTATE, &[("path", &path)]));
+    window.git.shell.wait_until("the tab is there", |shell| !state(shell, ANNOTATIONS).is_null());
+    finished(&window.git.shell);
+
+    // Act
+    let is_clicked = window.click("editor-margin-link-2");
+    window.git.shell.wait_until("the details are shown", |shell| title(shell).starts_with("Commit "));
+    let details = state(&window.git.shell, "shell.documents").to_string();
+    drop(window.run(ANNOTATE, &[("path", &path)]));
+    window.git.shell.wait_until("the notes are shown", |shell| !state(shell, ANNOTATIONS).is_null());
+    finished(&window.git.shell);
+    window.right_click("editor-margin-note-2");
+    let is_chosen = window.click("menu-0-row-3");
+    let compared = window.wait_state("comparison.active", |told| told["differenceCount"].is_number());
+
+    // Assert
+    assert!(is_clicked && is_chosen, "clicked: {is_clicked}, chosen: {is_chosen}");
+    assert!(details.contains(&head), "{details}");
+    assert_eq!((compared["right"]["version"].as_str(), &compared["right"]["caret"]["line"]), (head.get(..8), &json!(2)), "{compared}");
 }

@@ -40,6 +40,8 @@ pub(crate) enum ShownText {
     Open(TextSnapshot),
     /// The one that the file has on the disk.
     OnDisk,
+    /// The one that the commit has (GITLINK-043).
+    Stored,
 }
 
 /// What it takes to read the texts, worked out on the user interface thread.
@@ -50,7 +52,7 @@ pub(crate) struct AnnotationReading {
     pub(crate) guard: Arc<ReadingGuard>,
     /// The repository's top folder.
     pub(crate) top_folder: PathBuf,
-    /// The commit whose version gets the notes from Git.
+    /// The commit whose version gets the notes from Git. For [`ShownText::Stored`] it is as somebody has named it.
     pub(crate) commit: String,
     /// The path of the file in it.
     pub(crate) committed_place: RepositoryPath,
@@ -66,6 +68,8 @@ pub(crate) struct AnnotationReading {
 
 /// Both texts, once they are read and compared.
 pub(crate) struct ReadTexts {
+    /// The whole id of the commit.
+    pub(crate) commit: String,
     /// The text that gets the notes.
     pub(crate) shown: TextFile,
     /// The one that the commit has.
@@ -95,21 +99,32 @@ impl AnnotationReading {
     pub(crate) fn read(&self) -> Result<ReadTexts, String> {
         let destination = self.access.follow(&self.file)?;
         may_read(&self.guard, &self.top_folder)?;
-        let stored = self.reader.read_stored_text(&self.top_folder, &self.commit, &self.committed_place, self.detection, MAXIMUM_COMPARED_BYTES)?;
-        let shown = self.read_shown()?;
+        let commit = if matches!(self.shown, ShownText::Stored) { self.find_version()? } else { self.commit.clone() };
+        let stored = self.reader.read_stored_text(&self.top_folder, &commit, &self.committed_place, self.detection, MAXIMUM_COMPARED_BYTES)?;
+        let shown = self.read_shown(&stored)?;
         let arriving = ArrivingAnnotations::new(&stored, &TextSnapshot::new(&shown.text, TextVersion::default()));
-        Ok(ReadTexts { shown, stored, arriving, destination })
+        Ok(ReadTexts { commit, shown, stored, arriving, destination })
     }
 
-    /// Returns the text that gets the notes.
-    fn read_shown(&self) -> Result<TextFile, String> {
+    /// Returns the whole id of the commit that somebody has named.
+    fn find_version(&self) -> Result<String, String> {
+        let commit = self.reader.find_commit(&self.top_folder, &self.commit)?.id;
+        if matches!(self.reader.read_version_id(&self.top_folder, &commit, &self.committed_place), Ok(None)) {
+            return Err("This commit does not have this file, so there are no lines to put notes beside.".to_owned());
+        }
+        Ok(commit)
+    }
+
+    /// Returns the text that gets the notes, for the commit's text `stored`.
+    fn read_shown(&self, stored: &StoredText) -> Result<TextFile, String> {
         let unreadable = |reason: String| format!("The file cannot be shown with notes: {reason}");
+        let with_text = |text: String| {
+            let line_ending = LineEnding::detect(&text);
+            TextFile { text, encoding: TextEncoding::Utf8, line_ending }
+        };
         match &self.shown {
-            ShownText::Open(snapshot) => {
-                let text = snapshot.to_text();
-                let line_ending = LineEnding::detect(&text);
-                Ok(TextFile { text, encoding: TextEncoding::Utf8, line_ending })
-            }
+            ShownText::Open(snapshot) => Ok(with_text(snapshot.to_text())),
+            ShownText::Stored => Ok(with_text(stored.text.clone())),
             ShownText::OnDisk => {
                 let size = fs::metadata(&self.file).map_err(|error| unreadable(error.kind().to_string()))?.len();
                 if usize::try_from(size).is_ok_and(|bytes| bytes <= MAXIMUM_COMPARED_BYTES) {

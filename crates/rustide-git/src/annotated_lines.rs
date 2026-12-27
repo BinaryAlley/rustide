@@ -15,6 +15,17 @@ pub struct AnnotatedLines {
     pub original_first_line: usize,
     /// The lines in the version that was asked about, from 0. Git counts line feeds and nothing else.
     pub lines: Range<usize>,
+    /// The version that the commit has changed, or `None` when the file begins with it, or the history on this computer does.
+    pub previous: Option<PreviousVersion>,
+}
+
+/// The version of a file before a commit changed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviousVersion {
+    /// The id of the parent that has it.
+    pub commit: String,
+    /// The path that the file has there.
+    pub path: RepositoryPath,
 }
 
 /// What the note beside a line says of its commit.

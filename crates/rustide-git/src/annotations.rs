@@ -115,9 +115,14 @@ impl Annotations {
         &self.blocks
     }
 
-    /// Returns the paths that the file had when its lines were written, each once. In a long text this takes a while.
+    /// Returns the paths that the file had when its lines were written, and right before that, each once. In a long text this takes a while.
     pub(crate) fn paths(&self) -> HashSet<&RepositoryPath> {
-        self.told.iter().flatten().map(|told| &told.path).collect()
+        self.told.iter().flatten().flat_map(|told| [Some(&told.path), told.previous.as_ref().map(|previous| &previous.path)]).flatten().collect()
+    }
+
+    /// Returns the block that `line` of the shown text is in, if it is in one.
+    pub(crate) fn block_at(&self, line: usize) -> Option<&AnnotationBlock> {
+        self.blocks.get(self.blocks.partition_point(|block| block.lines.end <= line)).filter(|block| block.lines.contains(&line))
     }
 
     /// Returns what is known of `line` of the shown text, or `None` past its last one.

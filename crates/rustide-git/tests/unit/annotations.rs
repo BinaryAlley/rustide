@@ -13,7 +13,7 @@ use crate::{
 fn told(id: &str, lines: Range<usize>) -> AnnotatedLines {
     let author = CommitPerson { name: "Ada Example".to_owned(), email: "ada@example.invalid".to_owned() };
     let commit = AnnotatedCommit { id: id.to_owned(), author, author_date: None, summary: "a change".to_owned(), is_history_cut_off: false };
-    AnnotatedLines { commit: Arc::new(commit), path: RepositoryPath::from_bytes(b"a.txt".to_vec()), original_first_line: 10, lines }
+    AnnotatedLines { commit: Arc::new(commit), path: RepositoryPath::from_bytes(b"a.txt".to_vec()), original_first_line: 10, lines, previous: None }
 }
 
 /// Returns the notes that arrive beside `shown`, of which the commit has `stored`.

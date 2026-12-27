@@ -13,7 +13,7 @@ use std::{
 use async_channel::Sender;
 
 use crate::{
-    AnnotatedCommit, AnnotatedLines, AnnotationRequest, CommitPerson, GitMessage, GitProgram, RepositoryPath, RepositoryReading,
+    AnnotatedCommit, AnnotatedLines, AnnotationRequest, CommitPerson, GitMessage, GitProgram, PreviousVersion, RepositoryPath, RepositoryReading,
     compared_commits_read::said,
     repository_read::{RepositoryRead, read_text},
     running_program::RunningProgram,
@@ -58,6 +58,8 @@ struct ToldLines {
     author_date: Option<SystemTime>,
     /// The first line of the message.
     summary: String,
+    /// The version that the commit has changed. Git names it for each group of lines.
+    previous: Option<PreviousVersion>,
 }
 
 /// Asks Git what `request` says in the repository at `top_folder` and sends the lines to `found` as they come, the wanted ones first, or in the end why Git
@@ -118,7 +120,8 @@ impl AnnotationRead<'_> {
             read_lines(output, |described, moved_path| {
                 let commit = Arc::clone(commits.entry(described.commit.clone()).or_insert_with(|| Arc::new(described.to_commit(cut_off_at))));
                 let place = described.first_line..described.first_line.saturating_add(described.line_count);
-                let annotated = AnnotatedLines { commit, path: moved_path, original_first_line: described.original_first_line, lines: place };
+                let previous = described.previous.clone();
+                let annotated = AnnotatedLines { commit, path: moved_path, original_first_line: described.original_first_line, lines: place, previous };
                 found.try_send(Ok(annotated)).map_err(|_| io::ErrorKind::Interrupted.into())
             })
         })?;
@@ -178,11 +181,21 @@ fn read_lines(output: &mut dyn BufRead, mut hand_on: impl FnMut(&ToldLines, Repo
                 None
             }
             (Some(mut current), None) => {
-                current.take(&String::from_utf8_lossy(content));
+                match content.strip_prefix(b"previous ") {
+                    Some(version) => current.previous = Some(previous_from_output(version).ok_or_else(not_understood)?),
+                    None => current.take(&String::from_utf8_lossy(content)),
+                }
                 Some(current)
             }
         };
     }
+}
+
+/// Returns the version that Git printed as `version`: the commit's id and the path.
+fn previous_from_output(version: &[u8]) -> Option<PreviousVersion> {
+    let end = version.iter().position(|byte| *byte == b' ')?;
+    let (id, name) = version.split_at_checked(end)?;
+    Some(PreviousVersion { commit: str::from_utf8(id).ok()?.to_owned(), path: path_from_output(name.strip_prefix(b" ")?)? })
 }
 
 /// Returns the path that Git printed as `name`, in quotation marks when it has unusual characters.

@@ -49,6 +49,8 @@ pub(crate) const COMPARE_WITH_UNMODIFIED: CommandId = CommandId::new("git.compar
 pub(crate) const COMPARE_WITH_PREVIOUS: CommandId = CommandId::new("git.compare-with-previous");
 /// Annotates a file, shown until L4 (GITCHANGES-083).
 pub(crate) const TOGGLE_ANNOTATE: CommandId = CommandId::new("git.toggle-annotate");
+/// Annotates the version of a file that a commit has (GITLINK-043).
+pub(crate) const ANNOTATE_VERSION: CommandId = CommandId::new("git.annotate-version");
 /// Switches the default action between opening and comparing, shown until L1 (GITCHANGES-080).
 pub(crate) const TOGGLE_OPEN_AS_DEFAULT_ACTION: CommandId = CommandId::new("git.toggle-open-as-default-action");
 /// Switches the same for the files of a commit, whose comparison does not exist yet (COMPARE-072).

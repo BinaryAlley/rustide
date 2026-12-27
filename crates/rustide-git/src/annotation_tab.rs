@@ -1,8 +1,10 @@
-//! The [`AnnotationTab`] type: a file with who changed each of its lines last, in a tab of its own (GITLINK-040, GITLINK-041).
+//! The [`AnnotationTab`] type: a file with who changed each of its lines last, in a tab of its own (GITLINK-040, GITLINK-041, GITLINK-043).
 
 use std::{
+    collections::HashMap,
     mem,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -10,22 +12,23 @@ use gpui::{
     AnyView, App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Task, WeakEntity, Window, div,
 };
-use rustide_commands::{CommandOrigin, Guarded, ReadingNeeds};
-use rustide_editor_view::{EditorView, MarginNote, TextWithNotes};
+use rustide_commands::{CommandArguments, CommandOrigin, Guarded, ReadingNeeds};
+use rustide_editor_view::{EditorView, MarginNote, MarginNoteActions, TextWithNotes};
 use rustide_text::TextSnapshot;
 use rustide_user_interface::{
-    ActiveTheme, AgentConnections, CommandDispatcher, DocumentView, DocumentVisibility, FileAccess, TextPart, TextSurfaceHandle, drop_in_background,
-    local_time_text, to_color, to_pixels,
+    ActiveTheme, AgentConnections, CommandDispatcher, DocumentView, DocumentVisibility, FileAccess, TextPart, TextSurfaceHandle, TooltipView,
+    drop_in_background, local_time_text, menu_rows_state, to_color, to_pixels,
 };
 use serde_json::{Value, json};
 
 use crate::{
-    AnnotationRequest, RepositoryPath, RepositoryReader, StoredText,
-    annotation_reading::{AnnotationReading, ReadTexts, ToldNotes, tell_notes},
+    AnnotationRequest, RepositoryPath, StoredText,
+    annotation_block::{AnnotatedRepository, BlockDetails, CommittedBlock, DetailsReading, ShownBlock, is_told},
+    annotation_reading::{AnnotationReading, ReadTexts, ShownText, ToldNotes, tell_notes},
     annotations::{Annotations, ArrivingAnnotations, LineNote},
-    changes_rows::absolute_os_path,
     changes_window::short_id,
     compared_commits_access::{Asker, FollowedFiles, FollowedPlaces},
+    history_commands::OPEN_COMMIT_DETAILS_IN_TAB,
 };
 
 /// From how many lines on Git is asked about those in view first. In a shorter file that would only cost time.
@@ -35,8 +38,10 @@ const LONG_FILE: usize = 1_000;
 pub(crate) struct AnnotationTab {
     /// What the document well keeps the tab as.
     identifier: PathBuf,
-    /// The repository's top folder.
-    top_folder: PathBuf,
+    /// The repository.
+    repository: AnnotatedRepository,
+    /// Whether it shows the text of its commit, which stays, and not the file as it is now (GITLINK-043).
+    is_version: bool,
     /// The file.
     file: PathBuf,
     /// Its path in the repository.
@@ -45,6 +50,8 @@ pub(crate) struct AnnotationTab {
     commit: String,
     /// The commit that they are read for, which is another one while that is under way.
     pub(crate) wanted_commit: String,
+    /// What was read of the blocks whose tooltip was wanted, by their first lines.
+    details: HashMap<usize, BlockDetails>,
     /// The editor with the text.
     editor: Entity<EditorView>,
     /// What is known of the lines.
@@ -64,16 +71,27 @@ pub(crate) struct AnnotationTab {
 impl AnnotationTab {
     /// Creates the tab for what `reading` has read of the file at `place` in the repository, and begins to ask Git.
     pub(crate) fn new(identifier: PathBuf, place: RepositoryPath, reading: &AnnotationReading, texts: ReadTexts, context: &mut Context<'_, Self>) -> Self {
-        let ReadTexts { shown, stored, arriving, destination } = texts;
+        let ReadTexts { commit, shown, stored, arriving, destination } = texts;
         let text = TextWithNotes { path: reading.file.clone(), text: shown, destination: Some(destination) };
+        let actions = Self::note_actions(&context.weak_entity());
+        let editor = text.create(context);
+        editor.update(context, |view, _| view.set_margin_note_actions(actions));
+        let repository = AnnotatedRepository {
+            reader: Arc::clone(&reading.reader),
+            guard: Arc::clone(&reading.guard),
+            top_folder: reading.top_folder.clone(),
+            detection: reading.detection,
+        };
         let mut tab = Self {
             identifier,
-            top_folder: reading.top_folder.clone(),
+            repository,
+            is_version: matches!(reading.shown, ShownText::Stored),
             file: reading.file.clone(),
             place,
-            commit: reading.commit.clone(),
-            wanted_commit: reading.commit.clone(),
-            editor: text.create(context),
+            commit: commit.clone(),
+            wanted_commit: commit,
+            details: HashMap::new(),
+            editor,
             annotations: Arc::default(),
             notes: Arc::from([]),
             problem: None,
@@ -81,13 +99,26 @@ impl AnnotationTab {
             state_number: 0,
             followed: FollowedFiles::default(),
         };
-        tab.ask(&reading.reader, stored, arriving, context);
+        tab.ask(stored, arriving, context);
         tab
     }
 
-    /// Returns what the document well keeps the tab of `file` as.
-    pub(crate) fn identifier_of(file: &Path) -> PathBuf {
-        PathBuf::from(format!("annotations:{}", file.display()))
+    /// Returns what the document well keeps the tab of `file` as, or of an earlier version of it, which has a `number`. Agents can read it, so it does not name
+    /// the commit, which the title keeps from them.
+    pub(crate) fn identifier_of(file: &Path, number: Option<usize>) -> PathBuf {
+        PathBuf::from(
+            number.map_or_else(|| format!("annotations:{}", file.display()), |counted| format!("annotations-of-version:{counted}:{}", file.display())),
+        )
+    }
+
+    /// Returns whether it shows `file` as `version`, a commit, has it, or as it is now for `None`.
+    pub(crate) fn is_of(&self, file: &Path, version: Option<&str>) -> bool {
+        self.file == file && self.is_version == version.is_some() && version.is_none_or(|commit| self.commit == commit)
+    }
+
+    /// Returns whether its notes are to be those of `commit`, which is checked out now, and are of another one.
+    pub(crate) fn is_outdated(&self, commit: &str) -> bool {
+        !self.is_version && self.wanted_commit != commit
     }
 
     /// Returns the file.
@@ -109,7 +140,7 @@ impl AnnotationTab {
             self.show_notes(Arc::default(), Arc::from([]), context);
             self.editor.update(context, |editor, editor_context| editor.take_text_with_notes(shown, editor_context));
         }
-        self.ask(&reading.reader, stored, arriving, context);
+        self.ask(stored, arriving, context);
     }
 
     /// Says that there are no notes for the commit that is checked out now, for `reason`, and shows those of before no longer (GITLINK-041).
@@ -121,12 +152,12 @@ impl AnnotationTab {
     }
 
     /// Asks Git about the lines, those in view first when there are many (GITLINK-044).
-    fn ask(&mut self, reader: &Arc<dyn RepositoryReader>, stored: StoredText, arriving: ArrivingAnnotations, context: &mut Context<'_, Self>) {
+    fn ask(&mut self, stored: StoredText, arriving: ArrivingAnnotations, context: &mut Context<'_, Self>) {
         self.problem = None;
         let line_count = stored.line_count();
         let first_lines = if line_count > LONG_FILE { arriving.first_lines(&self.editor.read(context).shown_lines()) } else { None };
         let request = AnnotationRequest { commit: self.commit.clone(), path: stored.path, line_count, first_lines };
-        let running = reader.start_annotation_read(&self.top_folder, request);
+        let running = self.repository.reader.start_annotation_read(&self.repository.top_folder, request);
         // One at a time, so that a user interface that is busy gets fewer and larger parts.
         let (sender, told) = async_channel::bounded(1);
         let finding = context.background_spawn(tell_notes(arriving, running, context.background_executor().clone(), sender));
@@ -152,6 +183,8 @@ impl AnnotationTab {
 
     /// Shows `notes`, which say what `annotations` knows. Those of before are many in a long file, so they are freed in the background.
     fn show_notes(&mut self, annotations: Arc<Annotations>, notes: Arc<[MarginNote]>, context: &mut Context<'_, Self>) {
+        // A block can have grown.
+        self.details.clear();
         let before = (mem::replace(&mut self.annotations, annotations), mem::replace(&mut self.notes, Arc::clone(&notes)));
         self.editor.update(context, |editor, editor_context| editor.set_margin_notes(notes, editor_context));
         drop_in_background(before, context);
@@ -170,21 +203,118 @@ impl AnnotationTab {
         commit.map_or_else(|| format!("{name} (Annotated)"), |id| format!("{name} ({}) (Annotated)", short_id(id))).into()
     }
 
-    /// Finds out in the background where the paths that the notes name lead now, for the reading of an agent that follows. Until then nothing is told to it.
-    /// Dropping the task gives the look up.
+    /// Returns what the notes do for the pointer in `tab` (GITLINK-043).
+    fn note_actions(tab: &WeakEntity<Self>) -> MarginNoteActions {
+        let [linked, told, offered] = [tab.clone(), tab.clone(), tab.clone()];
+        MarginNoteActions {
+            open_link: Rc::new(move |line, app| {
+                let shown = linked.read_with(app, |this, _| this.annotations.block_at(line).and_then(|block| Some(block.commit.as_ref()?.id.clone())));
+                if let Ok(Some(commit)) = shown {
+                    let outcome = CommandDispatcher::run(OPEN_COMMIT_DETAILS_IN_TAB, &CommandArguments::default().with("commit", commit), app);
+                    tracing::debug!(?outcome, "the id beside a line was clicked");
+                }
+            }),
+            tooltip: Rc::new(move |line, app| Self::show_tooltip(&told, line, app)),
+            menu: Rc::new(move |line, app| {
+                offered.read_with(app, |this, tab_app| this.with_block(line, tab_app, |block, asker| block.menu(asker))).ok().flatten().unwrap_or_default()
+            }),
+        }
+    }
+
+    /// Returns the tooltip of the block at `line` in `tab`. What Git still has to be asked for comes into it when it is there.
+    fn show_tooltip(tab: &WeakEntity<Self>, line: usize, app: &mut App) -> AnyView {
+        let text_now = move |known: &WeakEntity<Self>, text_app: &App| {
+            known.read_with(text_app, |this, tab_app| this.with_block(line, tab_app, |block, asker| block.tooltip(asker))).ok().flatten().unwrap_or_default()
+        };
+        let text = text_now(tab, app);
+        let view = app.new(|_| TooltipView::wrapped(&text));
+        if let Ok(Some(reading)) = tab.update(app, |this, context| this.read_details(line, context)) {
+            let (known, shown) = (tab.clone(), view.downgrade());
+            app.spawn(async move |task_app: &mut AsyncApp| {
+                reading.await;
+                let whole = task_app.update(|text_app| text_now(&known, text_app));
+                if let Err(error) = shown.update(task_app, |tooltip, context| tooltip.set_text(&whole, context)) {
+                    tracing::trace!(%error, "a tooltip was gone before everything was read for it");
+                }
+            })
+            .detach();
+        }
+        view.into()
+    }
+
+    /// Returns what `work` makes of the block at `line`, from 0, and of who asks, or `None` where there is no block.
+    fn with_block<T>(&self, line: usize, app: &App, work: impl FnOnce(&ShownBlock<'_>, Asker<'_>) -> T) -> Option<T> {
+        let block = self.annotations.block_at(line)?;
+        let shown = ShownBlock {
+            lines: block.lines.clone(),
+            committed: self.committed_block(line),
+            details: self.details.get(&block.lines.start),
+            top_folder: &self.repository.top_folder,
+            place: &self.place,
+        };
+        let access = FileAccess::now(app);
+        let asker = Asker { access: &access, places: self.followed.known_to(CommandDispatcher::origin(app)).map(AsRef::as_ref) };
+        Some(work(&shown, asker))
+    }
+
+    /// Returns what Git said of the block at `line`, or `None` when it is not committed or there is none.
+    fn committed_block(&self, line: usize) -> Option<CommittedBlock> {
+        let lines = &self.annotations.block_at(line)?.lines;
+        let LineNote::Committed { told, original_line: first } = self.annotations.note(lines.start)? else { return None };
+        let LineNote::Committed { original_line: last, .. } = self.annotations.note(lines.end.checked_sub(1)?)? else { return None };
+        Some(CommittedBlock { told, original_lines: first..last.saturating_add(1) })
+    }
+
+    /// Reads in the background what the tooltip of the block at `line` says and is not known yet, for whoever this happens for. Returns `None` when there is
+    /// nothing to read.
+    fn read_details(&self, line: usize, context: &Context<'_, Self>) -> Option<Task<()>> {
+        let access = FileAccess::now(context);
+        let first_line = self.annotations.block_at(line)?.lines.start;
+        if self.details.get(&first_line).is_some_and(|known| known.is_whole || !access.is_unrestricted()) {
+            return None;
+        }
+        let reading = DetailsReading { repository: self.repository.clone(), block: self.committed_block(line)?, access };
+        let annotations = Arc::downgrade(&self.annotations);
+        let details = context.background_spawn(async move { reading.read() });
+        Some(context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let read = details.await;
+            let kept = tab.update(task_context, |this, tab_context| match read {
+                // Other notes can have come meanwhile.
+                Ok(found) if annotations.ptr_eq(&Arc::downgrade(&this.annotations)) => {
+                    this.details.insert(first_line, found);
+                    this.tell(tab_context);
+                }
+                Ok(_) => {}
+                Err(reason) => tracing::debug!(reason, "the commit of a note could not be read"),
+            });
+            tracing::trace!(is_there = kept.is_ok(), "the commit of a note was read");
+        }))
+    }
+
+    /// Returns the line of the caret, from 0.
+    fn caret_line(&self, app: &App) -> Option<usize> {
+        self.editor.read(app).model().map(|model| model.caret_line().get())
+    }
+
+    /// Finds out in the background what a tooltip says of the block with the caret, and where the paths that the notes name lead now, for the reading of an
+    /// agent that follows. Until then nothing is told to it. Dropping the task gives the look up.
     pub(crate) fn look_for_reading(&mut self, context: &mut Context<'_, Self>) -> Task<()> {
         let access = FileAccess::now(context);
+        let details = self.caret_line(context).and_then(|line| self.read_details(line, context));
         if access.is_unrestricted() {
-            return Task::ready(());
+            return details.unwrap_or_else(|| Task::ready(()));
         }
         let asker = CommandDispatcher::origin(context);
         self.followed.begin(asker, |known| AgentConnections::has_ended(context, known));
-        let (top_folder, place, annotations) = (self.top_folder.clone(), self.place.clone(), Arc::clone(&self.annotations));
+        let (top_folder, place, annotations) = (self.repository.top_folder.clone(), self.place.clone(), Arc::clone(&self.annotations));
         let finding = context.background_spawn(async move {
             let paths = annotations.paths();
             Arc::new(FollowedPlaces::of_paths(&top_folder, paths.into_iter().chain([&place]), &access))
         });
         context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            if let Some(reading) = details {
+                reading.await;
+            }
             let places = finding.await;
             let kept = tab.update(task_context, |this, _| this.followed.keep(asker, places));
             tracing::trace!(is_there = kept.is_ok(), "the paths that the notes beside lines name were followed");
@@ -199,17 +329,33 @@ impl AnnotationTab {
             return json!({ "withheld": true });
         }
         let count = self.annotations.noted_line_count();
-        let mut items = (first..count).filter_map(|line| line_to_json(line, &self.annotations, &self.top_folder, asker));
+        let mut items = (first..count).filter_map(|line| line_to_json(line, &self.annotations, &self.repository.top_folder, asker));
         json!({
             "path": self.file.display().to_string(),
             "commit": self.commit,
             "isReading": self.telling.is_some() || self.wanted_commit != self.commit,
             "problem": self.problem.as_ref().map(ToString::to_string),
+            "caretNote": self.caret_note(app),
             "stateNumber": self.state_number,
             "lineCount": count,
             "firstLine": first,
             "lines": read_items(&mut items),
         })
+    }
+
+    /// Returns what the state tells of the block with the caret, or null without one.
+    fn caret_note(&self, app: &App) -> Value {
+        let told = self.caret_line(app).and_then(|line| {
+            self.with_block(line, app, |block, asker| {
+                json!({
+                    "firstLine": block.lines.start.saturating_add(1),
+                    "lastLine": block.lines.end,
+                    "tooltip": block.tooltip(asker),
+                    "contextMenu": menu_rows_state(&block.menu(asker), app),
+                })
+            })
+        });
+        told.unwrap_or_default()
     }
 }
 
@@ -229,7 +375,7 @@ impl DocumentView for AnnotationTab {
     }
 
     fn tooltip(&self) -> SharedString {
-        self.file.display().to_string().into()
+        format!("{}\n{}", self.file.display(), self.commit).into()
     }
 
     fn path(&self) -> &Path {
@@ -303,8 +449,7 @@ fn line_to_json(line: usize, annotations: &Annotations, top_folder: &Path, asker
         LineNote::Awaited => Some(json!({ "line": number, "isCommitted": null })),
         LineNote::NotCommitted => Some(json!({ "line": number, "isCommitted": false })),
         LineNote::Committed { told, original_line } => {
-            let path = absolute_os_path(top_folder, &told.path);
-            let is_open = path.is_some_and(|named| asker.check_told(&named).is_ok()) || asker.access.is_unrestricted();
+            let is_open = is_told(&told.path, top_folder, asker);
             Some(json!({
                 "line": number,
                 "isCommitted": true,
