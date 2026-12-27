@@ -1,8 +1,7 @@
 //! The [`CommitDetailsFiles`] type: the files of a commit with the comparison of the chosen one (GITHISTORY-050, COMPARE-072).
 
 use std::{
-    collections::BTreeSet,
-    ops::Range,
+    mem,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -15,21 +14,24 @@ use gpui::{
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuItem, ParameterKind};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, StatusMessage, TreeView, TreeViewEvent, active_document, to_color, to_pixels,
+    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, SettingsRegistry, StatusMessage, TreeView, TreeViewEvent, active_document,
+    drop_in_background, to_color, to_pixels,
 };
 
 use crate::{
-    ChangeKind, CommitFile, GitRepositoryWindow, GitService, RepositoryPath,
+    ChangeKind, CommitFile, GitMessage, GitRepositoryWindow, GitService, RepositoryPath,
     agent_paths::{check_named, follow_then, path_argument},
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
-    commit_file_tree::{CommitFileTree, CommitTreeRow},
-    commit_files_state::unreadable_files,
-    compared_commits_commands::FOLDER,
+    commit_file_tree::CommitFileTree,
+    commit_files_state::{sorted_by_path, unreadable_files},
+    compared_commits_commands::{FOLDER, SORT_COMPARED_FILES},
+    compared_files_layout::{ArrangedFiles, ComparedFilesLayout},
+    files_section::list_columns,
+    git_settings::CHANGES_LIST_VIEW,
     history_commands::{FileOfDetails, commit_file_context_menu},
     history_comparison::DetailsComparison,
     history_details_tab::CommitDetailsTab,
-    history_window::commit_file_tree_row,
     previous_version::CommitRepository,
     repository_snapshot::named_place_in,
 };
@@ -57,16 +59,20 @@ pub(crate) struct CommitDetailsFiles {
     commit: Option<String>,
     /// The repository that the commit was shown from, to which its files belong whichever one is shown later, unless there was none that could be used.
     repository: Option<CommitRepository>,
-    /// The files that it changes, once they were read.
-    files: Vec<CommitFile>,
+    /// The files that it changes, sorted by path, once they were read.
+    files: Arc<[CommitFile]>,
     /// Why the files could not be read, if so.
     problem: Option<String>,
     /// The read of the files that is under way, which ends when it is dropped.
     reading: Option<Task<()>>,
-    /// The folders that are collapsed.
-    collapsed: BTreeSet<String>,
-    /// The rows of the tree.
-    rows: Arc<[CommitTreeRow]>,
+    /// How the files are wanted to be shown.
+    layout: ComparedFilesLayout,
+    /// The files as they are shown, which follow the layout once they were arranged in the background.
+    arranged: Arc<ArrangedFiles>,
+    /// The files as the tree draws them, which are those of the commit before while the files of another one are read.
+    drawn: Arc<ArrangedFiles>,
+    /// What arranges the files anew after the layout has changed.
+    arranging: Option<Task<()>>,
     /// The tree.
     tree: Entity<TreeView>,
     /// The focus of the tree, with which it takes the keys.
@@ -79,9 +85,12 @@ pub(crate) struct CommitDetailsFiles {
     checking: Option<Task<()>>,
     /// The comparison of the chosen file.
     pub(crate) comparison: DetailsComparison,
-    /// Follows the tree.
-    _subscription: Subscription,
+    /// Follow the tree and the settings.
+    _subscriptions: [Subscription; 2],
 }
+
+/// The files of a commit that were read, and as they are shown.
+type ReadFiles = (Arc<[CommitFile]>, ArrangedFiles);
 
 /// What whoever shows the files is told.
 #[derive(Debug, Clone)]
@@ -108,24 +117,30 @@ impl CommitDetailsFiles {
                 .without_status_slot()
                 .with_row_geometry(metrics.git_changes_tree_row_height, metrics.git_changes_tree_indent)
                 .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill)
+                .with_columns(list_columns(metrics))
         });
-        let subscription = context.subscribe(&tree, |this, _, event, event_context| this.follow_tree(event, event_context));
+        let subscriptions = [
+            context.subscribe(&tree, |this, _, event, event_context| this.follow_tree(event, event_context)),
+            context.observe_global::<SettingsRegistry>(Self::follow_settings),
+        ];
         Self {
             service: service.downgrade(),
             commit: None,
             repository: None,
-            files: Vec::new(),
+            files: Arc::default(),
             problem: None,
             reading: None,
-            collapsed: BTreeSet::new(),
-            rows: Arc::default(),
+            layout: ComparedFilesLayout { is_list: SettingsRegistry::get(context, &CHANGES_LIST_VIEW), ..ComparedFilesLayout::default() },
+            arranged: Arc::default(),
+            drawn: Arc::default(),
+            arranging: None,
             tree,
             tree_focus,
             chosen: None,
             wanted: None,
             checking: None,
             comparison: DetailsComparison::new(),
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -134,9 +149,14 @@ impl CommitDetailsFiles {
         self.commit.as_deref()
     }
 
-    /// Returns the files of the commit, as far as they were read.
-    pub(crate) fn files(&self) -> &[CommitFile] {
+    /// Returns the files of the commit, sorted by path, as far as they were read.
+    pub(crate) const fn files(&self) -> &Arc<[CommitFile]> {
         &self.files
+    }
+
+    /// Returns whether files are shown as a list with columns, which can be sorted.
+    pub(crate) fn is_list(&self) -> bool {
+        self.layout.is_list && !self.files.is_empty()
     }
 
     /// Returns the repository of the commit.
@@ -151,8 +171,8 @@ impl CommitDetailsFiles {
     /// Returns the context menu of the file at `path` on this computer, or no rows without a commit (GITHISTORY-050).
     pub(crate) fn context_menu(&self, path: &Path, app: &App) -> Vec<MenuItem> {
         let (Some(commit), Ok(CommitRepository { top_folder, .. })) = (&self.commit, self.repository()) else { return Vec::new() };
-        let is_this = |file: &CommitFile| absolute_os_path(top_folder, &file.path).is_some_and(|named| named == path);
-        let begins = self.files.iter().any(|file| file.kind == ChangeKind::Added && is_this(file));
+        let place = path.to_str().and_then(|text| named_place_in(top_folder, text).ok().flatten());
+        let begins = place.and_then(|known| self.file(&known)).is_some_and(|file| file.kind == ChangeKind::Added);
         let shown = self.service.upgrade();
         let is_shown_here = shown.is_some_and(|service| service.read(app).state().snapshot().is_some_and(|snapshot| snapshot.top_folder == *top_folder));
         let file = match (begins, is_shown_here) {
@@ -214,18 +234,19 @@ impl CommitDetailsFiles {
         }
         self.commit = commit.map(str::to_owned);
         self.repository = None;
-        self.files.clear();
+        drop_in_background(mem::take(&mut self.files), context);
         self.problem = None;
-        self.collapsed.clear();
+        self.layout.collapsed.clear();
+        self.arranging = None;
         self.chosen = None;
         self.reading = None;
         self.wanted = None;
         self.checking = None;
         // The tree goes on drawing the rows before until the new ones are there. Nothing can be done with them.
-        self.rows = Arc::default();
+        self.arranged = Arc::default();
         context.notify();
         let Some(id) = self.commit.clone() else {
-            self.arrange(context);
+            self.show_files(ArrangedFiles::default(), context);
             self.compare_chosen(context);
             return;
         };
@@ -239,7 +260,12 @@ impl CommitDetailsFiles {
         };
         let top_folder = repository.top_folder.clone();
         self.repository = Some(repository);
-        let reading = context.background_spawn(async move { reader.read_commit_files(&top_folder, &id) });
+        let layout = self.layout.clone();
+        let reading = context.background_spawn(async move {
+            let files = sorted_by_path(reader.read_commit_files(&top_folder, &id)?);
+            let arranged = ArrangedFiles::new(&files, layout);
+            Ok::<_, GitMessage>((files, arranged))
+        });
         self.reading = Some(context.spawn(async move |details: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let files = reading.await;
             let taken =
@@ -251,20 +277,29 @@ impl CommitDetailsFiles {
     }
 
     /// Takes over the files that were read, or why they could not be read.
-    fn take(&mut self, files: Result<Vec<CommitFile>, String>, context: &mut Context<'_, Self>) {
+    fn take(&mut self, files: Result<ReadFiles, String>, context: &mut Context<'_, Self>) {
         self.reading = None;
-        match files {
-            Ok(read) => self.files = read,
+        let arranged = match files {
+            Ok((read, arranged)) => {
+                self.files = read;
+                arranged
+            }
             Err(problem) => {
                 tracing::warn!(problem, "the files of a commit could not be read");
                 self.problem = Some(problem);
                 self.wanted = None;
+                ArrangedFiles::default()
             }
-        }
+        };
         context.emit(CommitDetailsFilesEvent::Arrived);
-        self.arrange(context);
+        let is_as_wanted = arranged.layout == self.layout;
+        self.show_files(arranged, context);
+        if !is_as_wanted {
+            // It has changed while the files were read.
+            self.arrange(context);
+        }
         // Git names the files in another order than the tree has them.
-        let topmost = self.rows.iter().find_map(|row| row.path.clone());
+        let topmost = self.arranged.rows.iter().find_map(|row| row.path.clone());
         // What a person wants is shown at once. For an agent it is first looked up where the file leads.
         let known = &self.files;
         let is_ready =
@@ -314,7 +349,7 @@ impl CommitDetailsFiles {
         let named = |place: &RepositoryPath| check_named(&top_folder, place, &access);
         // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
         named(path)?;
-        let known = self.files.iter().find(|file| file.path == *path);
+        let known = self.file(path);
         // The path that a file had before is told as one by the state with the files, so nothing has to be looked up to say that it is not chosen by it.
         let is_former_path = || self.files.iter().any(|file| file.old_path.as_ref() == Some(path));
         if known.is_none() && (access.is_unrestricted() || is_former_path()) {
@@ -334,7 +369,7 @@ impl CommitDetailsFiles {
             if checked.is_err() {
                 return;
             }
-            if this.files.iter().any(|file| file.path == wanted) {
+            if this.file(&wanted).is_some() {
                 this.select(&wanted, update_context);
             } else {
                 StatusMessage::set(update_context, not_in_commit(&wanted));
@@ -376,15 +411,38 @@ impl CommitDetailsFiles {
     ///
     /// Returns that the commit changes nothing in it.
     fn toggle_shown_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        if !CommitFileTree::has_folder(&self.files, path) {
-            return Err("There is no such folder among the files of this commit.".to_owned());
+        if self.layout.is_list {
+            return Err("The files are shown as a list, which has no folders.".to_owned());
         }
-        if !self.collapsed.remove(path) {
-            self.collapsed.insert(path.to_owned());
-        }
+        let folder = CommitFileTree::key_of_folder(&self.files, path);
+        self.layout.toggle_folder(folder.ok_or_else(|| "There is no such folder among the files of this commit.".to_owned())?);
         self.arrange(context);
-        context.notify();
         Ok(())
+    }
+
+    /// Sorts the list by the column that `name` names, or turns its order around when it is sorted by that already (GITCHANGES-081).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such column.
+    pub(crate) fn sort_by(&mut self, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.layout.sort_by(name)?;
+        self.arrange(context);
+        Ok(())
+    }
+
+    /// Follows the setting for a tree or a list, which is that of the Git Changes window (GITCHANGES-080).
+    fn follow_settings(&mut self, context: &mut Context<'_, Self>) {
+        let is_list = SettingsRegistry::get(context, &CHANGES_LIST_VIEW);
+        if self.layout.is_list != is_list {
+            self.layout.is_list = is_list;
+            self.arrange(context);
+        }
+    }
+
+    /// Returns the file at `path` among those of the commit.
+    fn file(&self, path: &RepositoryPath) -> Option<&CommitFile> {
+        self.files.binary_search_by(|file| file.path.cmp(path)).ok().and_then(|index| self.files.get(index))
     }
 
     /// Chooses the file at `path` and shows its comparison.
@@ -403,28 +461,45 @@ impl CommitDetailsFiles {
 
     /// Returns the row of the chosen file, unless it is in a collapsed folder.
     fn chosen_row(&self) -> Option<usize> {
-        let chosen = self.chosen.as_ref()?;
-        self.rows.iter().position(|row| row.path.as_ref() == Some(chosen))
+        self.arranged.row_of(self.chosen.as_ref()?)
     }
 
-    /// Gives the tree its rows. A folder that was selected stays so, for the next key, and otherwise it is the chosen file.
+    /// Arranges the files in the background as the layout says now. What is shown stays until then. While the files are read, they are arranged afterwards.
     fn arrange(&mut self, context: &mut Context<'_, Self>) {
-        let selected = self.tree.read(context).selected_index().and_then(|index| self.rows.get(index));
+        if self.reading.is_some() {
+            return;
+        }
+        let (files, layout) = (Arc::clone(&self.files), self.layout.clone());
+        let building = context.background_spawn(async move { ArrangedFiles::new(&files, layout) });
+        self.arranging = Some(context.spawn(async move |details: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let arranged = building.await;
+            let taken = details.update(task_context, |this, update_context| {
+                this.arranging = None;
+                this.show_files(arranged, update_context);
+            });
+            tracing::trace!(is_there = taken.is_ok(), "the files of a commit were arranged");
+        }));
+    }
+
+    /// Gives the tree the rows of `arranged`. A folder that was selected stays so, for the next key, and otherwise it is the chosen file.
+    fn show_files(&mut self, arranged: ArrangedFiles, context: &mut Context<'_, Self>) {
+        let selected = self.tree.read(context).selected_index().and_then(|index| self.arranged.rows.get(index));
         let folder = selected.filter(|row| row.is_folder).map(|row| row.tooltip.clone());
-        self.rows = CommitFileTree::build(&self.files, &self.collapsed).rows.into();
-        let folder_row = folder.and_then(|path| self.rows.iter().position(|row| row.is_folder && row.tooltip == path));
-        let (rows, marked) = (Arc::clone(&self.rows), folder_row.or_else(|| self.chosen_row()));
-        self.tree.update(context, |tree, tree_context| {
-            let source = move |range: Range<usize>, _: &App| range.filter_map(|index| rows.get(index)).map(commit_file_tree_row).collect();
-            tree.set_row_source(self.rows.len(), source, marked, tree_context);
-        });
+        self.arranged = Arc::new(arranged);
+        let before = mem::replace(&mut self.drawn, Arc::clone(&self.arranged));
+        let folder_row = folder.and_then(|path| self.arranged.rows.iter().position(|row| row.is_folder && row.tooltip == path));
+        let top_folder = self.repository.as_ref().map_or_else(PathBuf::new, |repository| repository.top_folder.clone());
+        self.arranged.show_in(&self.tree, top_folder, folder_row.or_else(|| self.chosen_row()), |_| false, context);
+        // The tree has let go of the rows of before, and thousands of them take a while to free.
+        drop_in_background(before, context);
+        context.notify();
     }
 
     /// Handles what the pointer and the keys do in the tree.
     fn follow_tree(&mut self, event: &TreeViewEvent, context: &mut Context<'_, Self>) {
         match event {
             TreeViewEvent::Selected(index) => {
-                let Some(row) = self.rows.get(*index) else { return };
+                let Some(row) = self.arranged.rows.get(*index) else { return };
                 if let Some(path) = &row.path {
                     run_later(CHOOSE_COMMIT_FILE, CommandArguments::default().with("path", path.to_text()), context);
                 } else {
@@ -446,20 +521,21 @@ impl CommitDetailsFiles {
                     context.emit(CommitDetailsFilesEvent::MenuRequested(path, *position));
                 }
             }
-            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) => {}
+            TreeViewEvent::HeadingClicked(column) => run_later(SORT_COMPARED_FILES, CommandArguments::default().with("column", *column), context),
+            TreeViewEvent::ButtonPressed { .. } => {}
         }
     }
 
     /// Collapses or expands the folder in the row at `index`, if it is one, with the command.
     fn toggle_row(&self, index: usize, context: &mut Context<'_, Self>) {
-        if let Some(folder) = self.rows.get(index).filter(|row| row.is_folder) {
+        if let Some(folder) = self.arranged.rows.get(index).filter(|row| row.is_folder) {
             run_later(TOGGLE_COMMIT_FOLDER, CommandArguments::default().with("path", folder.tooltip.clone()), context);
         }
     }
 
     /// Returns the path on this computer of the file in the row at `index`, if it is one.
     fn path_of_row(&self, index: usize) -> Option<PathBuf> {
-        absolute_os_path(&self.repository.as_ref()?.top_folder, self.rows.get(index)?.path.as_ref()?)
+        absolute_os_path(&self.repository.as_ref()?.top_folder, self.arranged.rows.get(index)?.path.as_ref()?)
     }
 
     /// Shows the comparison of the chosen file.
@@ -478,7 +554,7 @@ fn not_in_commit(path: &RepositoryPath) -> String {
 }
 
 /// Returns the files of the details that the active tab shows: those of a commit's own tab, or those in the Git Repository window.
-fn active_files(app: &App) -> Option<Entity<CommitDetailsFiles>> {
+pub(crate) fn active_files(app: &App) -> Option<Entity<CommitDetailsFiles>> {
     let view = active_document(app)?.view().clone();
     let files = match view.downcast::<CommitDetailsTab>() {
         Ok(tab) => tab.read(app).files().clone(),

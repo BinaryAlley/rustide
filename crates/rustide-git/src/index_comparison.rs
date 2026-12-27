@@ -218,7 +218,6 @@ impl GitService {
     /// Shows `comparison`, kept as its name says, in the place of `view`, whose file did not exist and is there again, and lets the tab come back as `kept` in
     /// the repository at the folder (COMPARE-051, COMPARE-064). Returns the new view, or `None` when there is none.
     pub(crate) fn show_file_again(
-        &self,
         view: &WeakEntity<ComparisonDocument>,
         (comparison, name): (ComparisonWithFile, &str),
         (kept, top_folder): (KeptComparison, &Path),
@@ -257,7 +256,7 @@ impl GitService {
             ReadComparison::Both(comparison) => view.update(context, |shown, view_context| shown.take_versions(comparison, view_context)),
             ReadComparison::WithFile(comparison) if shows_no_file(view, context) => {
                 let (place, top_folder) = (known.place.clone(), known.top_folder.clone());
-                let is_in_place = self.show_file_again(view, (comparison, NOT_STAGED_YET), (KeptComparison::NotStaged, &top_folder), context);
+                let is_in_place = Self::show_file_again(view, (comparison, NOT_STAGED_YET), (KeptComparison::NotStaged, &top_folder), context);
                 if let Some(again) = is_in_place {
                     let shown = self.followed_comparisons.iter_mut().find(|followed| followed.view == *view && followed.place == place);
                     if let Some(followed) = shown {

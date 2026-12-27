@@ -1,6 +1,6 @@
 //! Unit tests for the tree of a commit's files (GITHISTORY-050).
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::MAIN_SEPARATOR_STR};
 
 use rustide_user_interface::file_icon;
 use rustide_workspace::FileKind;
@@ -64,4 +64,53 @@ fn icon_name_when_rows_are_built_should_be_that_of_the_git_changes_window() {
         ("notes.txt", file_icon(FileKind::Other)),
     ];
     assert_eq!(icons, expected);
+}
+
+#[test]
+fn build_when_a_folder_holds_nothing_but_one_folder_should_join_them_into_one_row() {
+    // Arrange
+    let files = ["src/main/java/App.java", "src/main/java/deep/er/Tool.java", "docs/a/One.md", "docs/Two.md"].map(|path| file(path, ChangeKind::Modified));
+    let joined = |names: &[&str]| names.join(MAIN_SEPARATOR_STR);
+    let collapsed: BTreeSet<String> = ["src/main/java/deep/er".to_owned()].into_iter().collect();
+
+    // Act
+    let tree = CommitFileTree::build(&files, &collapsed);
+
+    // Assert
+    let expected = vec![
+        "docs".to_owned(),
+        "  a".to_owned(),
+        "    One.md".to_owned(),
+        "  Two.md".to_owned(),
+        joined(&["src", "main", "java"]),
+        format!("  {}", joined(&["deep", "er"])),
+        "  App.java".to_owned(),
+    ];
+    assert_eq!(texts(&tree), expected);
+    let folders: Vec<&str> = tree.rows.iter().filter(|row| row.is_folder).map(|row| row.tooltip.as_str()).collect();
+    assert_eq!(folders, ["docs", "docs/a", "src/main/java", "src/main/java/deep/er"], "a joined row stands for its last folder");
+}
+
+#[test]
+fn key_of_folder_when_folders_are_joined_should_be_that_of_their_row() {
+    // Arrange
+    let files = ["src/main/java/App.java", "src/main/java/deep/er/Tool.java", "srcs/One.cs", "top.txt"].map(|path| file(path, ChangeKind::Modified));
+    let cases = [
+        ("src", Some("src/main/java")),
+        ("src/main", Some("src/main/java")),
+        ("src/main/java", Some("src/main/java")),
+        ("src/main/java/deep", Some("src/main/java/deep/er")),
+        ("srcs", Some("srcs")),
+        ("sr", None),
+        ("top.txt", None),
+        ("", None),
+    ];
+
+    for (folder, expected) in cases {
+        // Act
+        let key = CommitFileTree::key_of_folder(&files, folder);
+
+        // Assert
+        assert_eq!(key.as_deref(), expected, "folder: {folder}");
+    }
 }

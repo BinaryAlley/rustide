@@ -49,7 +49,7 @@ use crate::{
     },
     changes_selection::{SelectedPath, SelectedRows},
     commit_details_files::register_commit_files,
-    commit_files_state::{CommitFilesState, unreadable_files},
+    commit_files_state::{CommitFilesState, sorted_by_path, unreadable_files},
     commit_messages::{CommitMessages, committed_text},
     compare_commands::{OpenComparison, register_compare_with_unmodified},
     compare_conflict::register_compare_conflict,
@@ -4103,17 +4103,16 @@ impl GitService {
     pub(crate) fn begin_commit_files(&mut self, commit: &str, context: &mut Context<'_, Self>) {
         self.commit_files_generation = self.commit_files_generation.saturating_add(1);
         let state_number = self.commit_files.state_number.saturating_add(1);
-        self.commit_files = CommitFilesState { commit: Some(commit.to_owned()), files: Vec::new(), is_loading: true, problem: None, state_number };
+        self.commit_files = CommitFilesState { commit: Some(commit.to_owned()), files: Arc::default(), is_loading: true, problem: None, state_number };
         context.notify();
     }
 
-    /// Puts the files of `commit`, or why they could not be read, into the state `git.commit-files` (GITHISTORY-091).
-    pub(crate) fn show_commit_files(&mut self, commit: &str, files: Result<Vec<CommitFile>, String>, context: &mut Context<'_, Self>) {
-        let (mut files, problem) = match files {
+    /// Puts the files of `commit`, sorted by path, or why they could not be read, into the state `git.commit-files` (GITHISTORY-091).
+    pub(crate) fn show_commit_files(&mut self, commit: &str, files: Result<Arc<[CommitFile]>, String>, context: &mut Context<'_, Self>) {
+        let (files, problem) = match files {
             Ok(read) => (read, None),
-            Err(problem) => (Vec::new(), Some(problem)),
+            Err(problem) => (Arc::default(), Some(problem)),
         };
-        files.sort_by(|one, other| one.path.cmp(&other.path));
         let state_number = self.commit_files.state_number.saturating_add(1);
         self.commit_files = CommitFilesState { commit: Some(commit.to_owned()), files, is_loading: false, problem, state_number };
         context.notify();
@@ -4133,13 +4132,14 @@ impl GitService {
         self.commit_files_generation = self.commit_files_generation.saturating_add(1);
         let generation = self.commit_files_generation;
         let state_number = self.commit_files.state_number;
-        self.commit_files = CommitFilesState { commit: Some(commit.clone()), files: Vec::new(), is_loading: true, problem: None, state_number };
+        self.commit_files = CommitFilesState { commit: Some(commit.clone()), files: Arc::default(), is_loading: true, problem: None, state_number };
         context.notify();
         let reader = Arc::clone(&self.reader);
         let folder = top_folder.to_path_buf();
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let read = task_context.background_spawn(async move { reader.read_commit_files(&folder, &commit) }).await;
+                let reading = async move { reader.read_commit_files(&folder, &commit).map(sorted_by_path) };
+                let read = task_context.background_spawn(reading).await;
                 let finished = service.update(task_context, |this, update_context| {
                     if this.commit_files_generation != generation {
                         return;
@@ -4147,13 +4147,12 @@ impl GitService {
                     this.commit_files.is_loading = false;
                     this.commit_files.state_number = this.commit_files.state_number.saturating_add(1);
                     match read {
-                        Ok(mut files) => {
-                            files.sort_by(|one, other| one.path.cmp(&other.path));
+                        Ok(files) => {
                             this.commit_files.files = files;
                             this.commit_files.problem = None;
                         }
                         Err(message) => {
-                            this.commit_files.files.clear();
+                            this.commit_files.files = Arc::default();
                             this.commit_files.problem = Some(unreadable_files(message.reason()));
                         }
                     }

@@ -5,11 +5,11 @@ use std::{fs, io};
 use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_editor_view::register_text_editor;
 use rustide_git::{
-    ChangeKind, CommitFile, CommitPerson, HistoryCommit, RepositoryPath, Stash,
+    CHANGES_LIST_VIEW, ChangeKind, CommitFile, CommitPerson, HistoryCommit, RepositoryPath, Stash,
     fixtures::{RepositorySnapshotOverrides, TestRepository},
 };
 use rustide_testkit::Override;
-use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, StateRegistry, active_document};
+use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, SettingsRegistry, StateRegistry, active_document};
 use serde_json::{Value, json};
 
 use crate::{
@@ -880,4 +880,52 @@ fn commit_details_tab_when_another_repository_is_shown_should_offer_to_compare_t
     assert_eq!(enabled, [false, false, true, false], "{menu:?}");
     assert!(is_clicked, "the row is drawn");
     assert_eq!(compared["right"]["version"].as_str(), commit.get(..8), "{compared}");
+}
+
+/// Returns how many rows the files in the details have, as far as these are five at most.
+fn rows_of_files(window: &mut RepositoryWindow) -> usize {
+    let selectors = ["git-commit-files-row-0", "git-commit-files-row-1", "git-commit-files-row-2", "git-commit-files-row-3", "git-commit-files-row-4"];
+    selectors.into_iter().take_while(|selector| window.is_drawn(selector)).count()
+}
+
+/// Covers GITHISTORY-050, GITCHANGES-046, GITCHANGES-080 and GITCHANGES-081: the files in the details of a commit are a tree with joined folders, or a list
+/// that can be sorted, by the setting of the Git Changes window.
+#[test]
+fn commit_details_when_the_setting_changes_should_show_a_tree_with_joined_folders_or_a_list() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    repository.commit_file("Start.cs", "start\n").expect("git works");
+    repository.write("outer/inner/One.cs", "one\n").expect("the file can be written");
+    repository.commit_file("outer/inner/Two.cs", "two\n").expect("git works");
+    let commit = repository.git(["rev-parse", "HEAD"]).expect("the head").trim().to_owned();
+    let mut window = open(repository).expect("the window opens");
+    window.show_repository().expect("the history is read");
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    window.wait_state("comparison.active", |state| is_comparison_of(state, "One.cs"));
+    let as_tree = rows_of_files(&mut window);
+    let set_list = |shown: &RepositoryWindow, is_on: bool| {
+        shown.git.shell.context.update(|app| SettingsRegistry::set(app, &CHANGES_LIST_VIEW, is_on));
+        shown.git.shell.context.run_until_parked();
+    };
+
+    // Act
+    let of_inner_name = window.run(TOGGLE_FOLDER, &[("path", "outer")]);
+    let collapsed = rows_of_files(&mut window);
+    drop(window.run(TOGGLE_FOLDER, &[("path", "outer/inner")]));
+    let expanded = rows_of_files(&mut window);
+    let sorted_as_tree = window.run("git.sort-compared-files", &[("column", "name")]);
+    set_list(&window, true);
+    let as_list = rows_of_files(&mut window);
+    let in_list = window.run(TOGGLE_FOLDER, &[("path", "outer")]);
+    let sorted = [window.run("git.sort-compared-files", &[("column", "name")]), window.run("git.sort-compared-files", &[("column", "name")])];
+    window.click("git-commit-files-row-0");
+    let topmost = window.wait_state("comparison.active", |state| is_comparison_of(state, "Two.cs"));
+
+    // Assert
+    assert_eq!((as_tree, collapsed, expanded, as_list), (3, 1, 3, 2), "one row for both folders, and none in a list");
+    assert_eq!(of_inner_name, CommandOutcome::Completed);
+    assert_ne!(sorted_as_tree, CommandOutcome::Completed, "a tree has no columns to sort by");
+    assert!(matches!(in_list, CommandOutcome::Failed { .. }), "a list has no folders: {in_list:?}");
+    assert_eq!(sorted, [CommandOutcome::Completed, CommandOutcome::Completed]);
+    assert!(is_comparison_of(&topmost, "Two.cs"), "the order is turned around: {topmost}");
 }

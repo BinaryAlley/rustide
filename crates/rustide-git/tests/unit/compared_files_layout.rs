@@ -1,5 +1,7 @@
 //! Unit tests for [`ArrangedFiles`] and [`ComparedFilesLayout`].
 
+use std::path::MAIN_SEPARATOR_STR;
+
 use rustide_editor_view::StepDirection;
 
 use crate::{
@@ -94,4 +96,17 @@ fn nearest_when_files_are_left_out_should_pass_over_them_and_start_at_the_place_
         // Assert
         assert_eq!(found.map(RepositoryPath::to_shown_text).as_deref(), expected, "case: {case}");
     }
+}
+
+#[test]
+fn new_when_a_filter_leaves_one_folder_should_not_join_it_with_the_one_around_it() {
+    // Arrange
+    let files = ["outer/inner/deep/x.txt", "outer/inner/z.txt"].map(|path| CommitFile { path: place(path), old_path: None, kind: ChangeKind::Modified });
+    let layout = ComparedFilesLayout { filter: ChangesFilter::new("deep"), ..ComparedFilesLayout::default() };
+
+    // Act
+    let texts: Vec<String> = ArrangedFiles::new(&files, layout).rows.into_iter().map(|row| row.text).collect();
+
+    // Assert
+    assert_eq!(texts, [format!("outer{MAIN_SEPARATOR_STR}inner"), "deep".to_owned(), "x.txt".to_owned()]);
 }

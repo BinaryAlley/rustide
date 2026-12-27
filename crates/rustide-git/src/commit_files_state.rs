@@ -1,5 +1,7 @@
 //! The [`CommitFilesState`] type: the files of one commit or stash that `git.commit-files` read (GITHISTORY-091, GITSTASH-026).
 
+use std::sync::Arc;
+
 use gpui::App;
 use rustide_user_interface::{FileAccess, StatePart};
 use serde_json::{Value, json};
@@ -15,7 +17,7 @@ pub(crate) struct CommitFilesState {
     /// The commit whose files these are or will be.
     pub(crate) commit: Option<String>,
     /// The files, sorted by path.
-    pub(crate) files: Vec<CommitFile>,
+    pub(crate) files: Arc<[CommitFile]>,
     /// Whether they are being read.
     pub(crate) is_loading: bool,
     /// What failed when they could not be read.
@@ -44,6 +46,12 @@ impl CommitFilesState {
             "files": files,
         })
     }
+}
+
+/// Returns `files` sorted by path, as the state has them. For thousands of files this takes a while, so it belongs on a background thread.
+pub(crate) fn sorted_by_path(mut files: Vec<CommitFile>) -> Arc<[CommitFile]> {
+    files.sort_by(|one, other| one.path.cmp(&other.path));
+    files.into()
 }
 
 /// Returns what is said when the files of a commit could not be read, with the `reason`.

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::register_text_editor;
-use rustide_git::{ChangeKind, ChangeSection, ChangedFile, CommitFile, CommitPerson, HistoryCommit, IndexStage, RepositoryPath, fixtures::TestRepository};
+use rustide_git::{ChangeKind, ChangeSection, CommitFile, CommitPerson, HistoryCommit, IndexStage, RepositoryPath, fixtures::TestRepository};
 use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, StateRegistry, active_document, show_returning_tab};
 use rustide_workspace::TabWords;
 use serde_json::{Value, json};
@@ -353,11 +353,12 @@ fn show_returning_tab_when_an_agent_reads_it_should_follow_its_folders() {
 #[test]
 fn show_returning_tab_when_the_file_was_deleted_or_is_back_should_keep_the_place_and_the_pin() {
     let (deleted, changed_again) = (changed("src/Cart.cs", ChangeSection::Changes, ChangeKind::Deleted), modified("src/Cart.cs"));
-    let cases: [(&str, &[(&str, &str)], [&ChangedFile; 2]); 4] = [
-        ("deleted, last commit", &[], [&changed_again, &deleted]),
-        ("deleted, not staged", &[("section", "changes")], [&changed_again, &deleted]),
-        ("back, last commit", &[], [&deleted, &changed_again]),
-        ("back, not staged", &[("section", "changes")], [&deleted, &changed_again]),
+    let (with_last_commit, not_staged) = (Vec::new(), vec![("section", "changes")]);
+    let cases = [
+        ("deleted, last commit", &with_last_commit, [&changed_again, &deleted]),
+        ("deleted, not staged", &not_staged, [&changed_again, &deleted]),
+        ("back, last commit", &with_last_commit, [&deleted, &changed_again]),
+        ("back, not staged", &not_staged, [&deleted, &changed_again]),
     ];
     for (case, arguments, [before, after]) in cases {
         // Arrange
@@ -373,7 +374,7 @@ fn show_returning_tab_when_the_file_was_deleted_or_is_back_should_keep_the_place
         // Act
         let is_there = shell.context.update(|app| {
             let is_there = show_returning_tab(words, app);
-            let waiting = active_document(app).map(|entry| entry.path().to_path_buf()).unwrap_or_default();
+            let waiting = active_document(app).map_or_default(|entry| entry.path().to_path_buf());
             shell.documents.update(app, |well, context| well.toggle_pinned(&waiting, context)).expect("the tab waits");
             is_there
         });

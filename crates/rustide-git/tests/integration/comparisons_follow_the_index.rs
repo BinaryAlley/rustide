@@ -260,7 +260,7 @@ fn comparison_when_the_deleted_file_is_there_again_should_show_it_in_the_place_o
         changes.git.window.run_until_parked();
         let documents = changes.git.shell.documents.clone();
         changes.git.shell.context.update(|app| {
-            let before = active_document(app).map(|entry| entry.path().to_path_buf()).unwrap_or_default();
+            let before = active_document(app).map_or_default(|entry| entry.path().to_path_buf());
             documents.update(app, |well, context| well.toggle_pinned(&before, context)).expect("the tab is open");
         });
         changes.run(COMPARE, &[("path", &other.to_string_lossy())]);
@@ -278,8 +278,8 @@ fn comparison_when_the_deleted_file_is_there_again_should_show_it_in_the_place_o
         assert!(tabs[0].0.ends_with("Cart.cs") && !tabs[0].0.contains(":deleted:"), "{section:?}: {tabs:?}");
         changes.git.shell.context.update(|app| documents.update(app, |well, context| well.activate(Path::new(&tabs[0].0), context)).expect("the tab is open"));
         changes.git.window.run_until_parked();
-        let (names, _) = shown(&changes).expect("a comparison is shown");
-        assert_eq!(names, ["Cart.cs (a1b2c3d4)", "Cart.cs (Working tree)"], "{section:?}");
+        let (titles, _) = shown(&changes).expect("a comparison is shown");
+        assert_eq!(titles, ["Cart.cs (a1b2c3d4)", "Cart.cs (Working tree)"], "{section:?}");
     }
 }
 

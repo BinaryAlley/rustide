@@ -5,7 +5,6 @@ use std::{
     cell::RefCell,
     collections::HashSet,
     fmt, mem,
-    ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -29,16 +28,15 @@ use crate::{
     ChangeKind, CommitFile, ComparedCommits, ComparedNames, ComparedWay, GitService, RepositoryPath, RepositoryReader,
     agent_paths::{NO_SUCH_NAME, follow_then},
     changes_filter::ChangesFilter,
-    changes_model::{SortColumn, shown_on_one_line},
-    changes_rows::{absolute_os_path, list_path},
-    commit_file_tree::{CommitFileTree, CommitTreeRow},
+    changes_rows::absolute_os_path,
+    commit_file_tree::CommitFileTree,
     compare_commands::{CommittedReading, MISSING_VERSION, may_read},
     compared_commits_access::{Asker, FollowedFiles, FollowedPlaces},
     compared_commits_commands::{CHOOSE_COMPARED_FILE, SORT_COMPARED_FILES, TOGGLE_COMPARED_FOLDER, compared_files_menu},
     compared_files_layout::{ArrangedFiles, ComparedFilesLayout},
     files_section::{list_columns, menu_width, new_filter_field},
     git_settings::{CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW},
-    history_window::{commit_file_tree_row, short_id},
+    history_window::short_id,
     reading_guard::ReadingGuard,
     returning_tabs::words_of_compared_commits,
 };
@@ -507,30 +505,22 @@ impl ComparedCommitsTab {
         if self.layout.is_list {
             return Err("The files are shown as a list, which has no folders.".to_owned());
         }
-        if !self.compared.as_ref().is_some_and(|compared| CommitFileTree::has_folder(&compared.files, path)) {
-            return Err("There is no such folder among the files that differ.".to_owned());
-        }
+        let known = self.compared.as_ref().and_then(|compared| CommitFileTree::key_of_folder(&compared.files, path));
+        let folder = known.ok_or_else(|| "There is no such folder among the files that differ.".to_owned())?;
         if access.is_unrestricted() {
-            self.toggle_shown_folder(path, context);
+            self.layout.toggle_folder(folder);
+            self.arrange(context);
             return Ok(());
         }
-        let folder = path.to_owned();
         let checking = follow_then(named.into_iter().collect(), access, context, move |this, checked, update_context| {
             if checked.is_ok() {
-                this.toggle_shown_folder(&folder, update_context);
+                this.layout.toggle_folder(folder);
+                this.arrange(update_context);
             }
         });
         // Each such command counts, so a later one does not take the place of this one.
         checking.detach();
         Ok(())
-    }
-
-    /// Collapses or expands the folder at `path`, which may be used.
-    fn toggle_shown_folder(&mut self, path: &str, context: &mut Context<'_, Self>) {
-        if !self.layout.collapsed.remove(path) {
-            self.layout.collapsed.insert(path.to_owned());
-        }
-        self.arrange(context);
     }
 
     /// Arranges the files in the background as the layout says now. What is shown stays until then.
@@ -620,8 +610,7 @@ impl ComparedCommitsTab {
     ///
     /// Returns that there is no such column.
     pub(crate) fn sort_by(&mut self, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let column = SortColumn::parse(name).ok_or_else(|| format!("The column is name or path, not \"{name}\"."))?;
-        self.layout.sort = self.layout.sort.after_click_on(column);
+        self.layout.sort_by(name)?;
         self.arrange(context);
         Ok(())
     }
@@ -738,26 +727,8 @@ impl ComparedCommitsTab {
     /// Shows the files as `arranged`.
     fn show_files(&mut self, arranged: ArrangedFiles, context: &mut Context<'_, Self>) {
         let before = mem::replace(&mut self.arranged, Arc::new(arranged));
-        let (shown, opened, top_folder) = (Arc::clone(&self.arranged), Rc::clone(&self.opened), self.top_folder.clone());
-        let selected = self.chosen_row();
-        self.tree.update(context, |tree, tree_context| {
-            let (is_list, sort, row_count) = (shown.layout.is_list, shown.layout.sort, shown.rows.len());
-            let build = move |range: Range<usize>, _: &App| {
-                let read = opened.borrow();
-                let row_of = |row: &CommitTreeRow| {
-                    let mut tree_row = commit_file_tree_row(row);
-                    let Some(path) = &row.path else { return tree_row };
-                    if is_list {
-                        tree_row = tree_row.with_second_text(shown_on_one_line(&list_path(&top_folder, path)));
-                    }
-                    if read.contains(path) { tree_row.with_dimmed_text() } else { tree_row }
-                };
-                range.filter_map(|index| shown.rows.get(index)).map(row_of).collect()
-            };
-            tree.set_columns_shown(is_list, tree_context);
-            tree.set_sorting(is_list.then_some((sort.column.name(), sort.is_ascending)), tree_context);
-            tree.set_row_source(row_count, build, selected, tree_context);
-        });
+        let opened = Rc::clone(&self.opened);
+        self.arranged.show_in(&self.tree, self.top_folder.clone(), self.chosen_row(), move |path| opened.borrow().contains(path), context);
         // The tree has let go of the rows of before, and thousands of them take a while to free.
         drop_in_background(before, context);
         self.tell(context);

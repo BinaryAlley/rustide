@@ -10,6 +10,7 @@ use crate::{
     ComparedNames, ComparedWay, GitService,
     agent_paths::path_argument,
     changes_commands::TOGGLE_CHANGES_LIST_VIEW,
+    commit_details_files::active_files,
     compared_commits_tab::ComparedCommitsTab,
     files_section::filter_row_label,
     git_commands::COMPARE_WITH_CURRENT_BRANCH,
@@ -162,10 +163,29 @@ fn register_layout(app: &mut App) -> Result<(), CommandError> {
         tab.set_filter(arguments.get("text").ok_or_else(|| "The argument text is missing.".to_owned())?, context);
         Ok(())
     })?;
-    register_in_tab(app, (SORT_COMPARED_FILES, "Sort Compared Files"), COLUMN, |tab, arguments, context| tab.sort_by(needed(arguments, "column")?, context))?;
+    register_sorting(app)?;
     enable_for(app, TOGGLE_COMPARED_FILTER, |tab| tab.compared.is_some());
     enable_for(app, SET_COMPARED_FILTER, |tab| tab.compared.is_some());
-    enable_for(app, SORT_COMPARED_FILES, |tab| tab.compared.is_some() && tab.layout.is_list);
+    Ok(())
+}
+
+/// Registers the command that sorts the list of the files of two commits, or of the commit whose details the active tab shows (GITCHANGES-081).
+fn register_sorting(app: &mut App) -> Result<(), CommandError> {
+    let command = Command::new(SORT_COMPARED_FILES, "Sort Compared Files").with_parameters(COLUMN).with_agent_access(AgentAccess::Harmless);
+    let run = Rc::new(|arguments: &CommandArguments, run_app: &mut App| {
+        let column = needed(arguments, "column")?;
+        if let Some(files) = active_files(run_app) {
+            return files.update(run_app, |shown, context| shown.sort_by(column, context));
+        }
+        let tab = active_tab(run_app).ok_or_else(|| "The active tab shows no files of commits.".to_owned())?;
+        tab.update(run_app, |shown, context| shown.sort_by(column, context))
+    });
+    CommandDispatcher::register(app, command, Some(run))?;
+    let can_sort = |enabled_app: &App| {
+        let is_list_compared = active_tab(enabled_app).is_some_and(|tab| tab.read(enabled_app).compared.is_some() && tab.read(enabled_app).layout.is_list);
+        is_list_compared || active_files(enabled_app).is_some_and(|files| files.read(enabled_app).is_list())
+    };
+    CommandDispatcher::set_enablement(app, SORT_COMPARED_FILES, Rc::new(can_sort));
     Ok(())
 }
 

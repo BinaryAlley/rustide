@@ -334,7 +334,7 @@ impl GitService {
     ) {
         let top_folder = compared.top_folder.clone();
         let comparison = (compared.into_comparison(earlier_text), LAST_COMMIT);
-        let Some(again) = self.show_file_again(view, comparison, (KeptComparison::LastCommit, &top_folder), context) else { return };
+        let Some(again) = Self::show_file_again(view, comparison, (KeptComparison::LastCommit, &top_folder), context) else { return };
         for known in self.open_comparisons.iter_mut().filter(|known| known.view == *view) {
             known.view = again.clone();
         }

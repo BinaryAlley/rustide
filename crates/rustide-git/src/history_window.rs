@@ -1292,7 +1292,7 @@ impl GitRepositoryWindow {
             }
             CommitDetailsFilesEvent::Arrived => {
                 if let Some(commit) = details.commit().map(str::to_owned) {
-                    let files = details.problem().map_or_else(|| Ok(details.files().to_vec()), |problem| Err(problem.to_owned()));
+                    let files = details.problem().map_or_else(|| Ok(Arc::clone(details.files())), |problem| Err(problem.to_owned()));
                     self.service.update(context, |git, git_context| git.show_commit_files(&commit, files, git_context));
                 }
             }

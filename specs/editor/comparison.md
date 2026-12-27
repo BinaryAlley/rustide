@@ -476,6 +476,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - The line reads "Changes (3 of 119)" while the filter has a text. Folders without a file that is shown are left out.
   - The chosen file stays chosen, and its comparison stays, when the filter leaves it out. A command can still choose
     such a file.
+  - The tree joins folders that hold nothing but one folder (GITCHANGES-046), as they are without a filter, so that no
+    row changes its name while a filter is typed. A command that names any of the joined folders means their row.
+  - The files in the details of a commit (GITHISTORY-050) are shown the same way, as a tree or a list by the same setting
+    and sorted by `git.sort-compared-files`. They have no filter.
   - F8 and Shift+F8 (COMPARE-041) go through the files in the order that is shown, and pass over those that the filter
     leaves out. From a file that is left out they go on from the place that it would have.
 ### Parts of a file
@@ -676,7 +680,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `git.toggle-changes-list-view`, that of the Git Changes window | | | CMP-4 |
   | `git.toggle-compared-filter`: shows or hides the filter box (COMPARE-078) | | | CMP-4 |
   | `git.set-compared-filter`, which shows the box when the text is not empty | `text` | | CMP-4 |
-  | `git.sort-compared-files`, for the list only; sorted by it already, the order turns around | `column` (`name`, `path`) | | CMP-4 |
+  | `git.sort-compared-files`, for the list only, that of the details of a commit too; sorted by it already, the order turns around | `column` (`name`, `path`) | | CMP-4 |
   | `git.switch-compared-branches`, enabled for two branches | | | CMP-4 |
   | `git.set-compared-way`, enabled for two branches with a commit in common | `way` | | CMP-4 |
   | `git.compare-newest-commits`, enabled after a branch has moved | | | CMP-4 |
