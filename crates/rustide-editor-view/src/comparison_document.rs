@@ -614,6 +614,11 @@ impl ComparisonDocument {
             self.bring_together(self.keyboard_side(), context);
         }
         if is_left_text_new {
+            if self.mode == ComparisonMode::Inline {
+                // The caret of the text at the right was carried along all the time, also while it was in a removed line, which can be gone now.
+                self.joined_selection = None;
+                self.follow_joined_selection(ComparedSide::Right, context);
+            }
             self.go_on(comparison, context);
         }
         context.notify();

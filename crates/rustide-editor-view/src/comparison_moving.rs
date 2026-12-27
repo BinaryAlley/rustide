@@ -11,6 +11,7 @@ use rustide_user_interface::{CommandDispatcher, CommandHandler};
 use crate::{
     ComparisonDocument, StepDirection,
     comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison, enable_in_comparison},
+    comparison_modes::ComparisonMode,
     comparison_state::lines_on,
     editor_navigation::NavigationReport,
     editor_view::PlaceToShow,
@@ -72,9 +73,10 @@ impl ComparisonDocument {
         }
     }
 
-    /// Returns the side with the keyboard and the caret there, or `None` without a text.
+    /// Returns the side with the keyboard and the caret there, or `None` without a text. With both texts in one editor it is the place in the right one, which
+    /// stays when the left text is another one.
     fn place_of_caret(&self, app: &App) -> Option<(ComparedSide, TextPosition)> {
-        let side = self.keyboard_side();
+        let side = if self.mode == ComparisonMode::Inline { ComparedSide::Right } else { self.keyboard_side() };
         let model = self.editor(side).read(app).model()?;
         Some((side, model.snapshot().position_of(model.selection().head)))
     }

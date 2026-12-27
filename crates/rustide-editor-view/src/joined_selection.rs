@@ -182,6 +182,10 @@ impl ComparisonDocument {
     /// an equal line goes on in the right text, which can be edited.
     pub(crate) fn follow_joined_selection(&mut self, changed: ComparedSide, context: &mut Context<'_, Self>) {
         let leaving = self.editor(changed).clone().update(context, |view, _| view.take_leaving_caret());
+        if self.is_left_text_new {
+            // Until its differences are known, nobody can say which lines of the new left text belong to those at the right.
+            return;
+        }
         let known = self.joined_selection.take();
         let Some((comparison, own)) = self.selections(context).filter(|_| self.mode == ComparisonMode::Inline) else {
             if known.is_some() {

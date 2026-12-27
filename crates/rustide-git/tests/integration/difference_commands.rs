@@ -189,6 +189,36 @@ fn comparison_of_changes_when_another_program_stages_should_keep_the_caret() {
     assert_eq!(left_to_stage(&after), (vec!["5".to_owned()], json!(2)), "{after}");
 }
 
+/// Covers COMPARE-051 and COMPARE-053: with both texts in one editor, the caret goes to the next change that is left after one was staged, from the added line
+/// as well as from the removed one above it. When another program stages it, the caret stays in its line.
+#[test]
+fn comparison_of_changes_when_both_texts_are_in_one_editor_should_carry_the_caret_over() {
+    for (case, is_own, is_in_removed_line, expected) in
+        [("own", true, false, 6), ("own, from the removed line", true, true, 6), ("other program", false, false, 2)]
+    {
+        // Arrange
+        let mut window = comparing(COMMITTED, Some("changes")).expect("the comparison opens");
+        window.run("comparison.set-view-mode", &[("mode", "inline")]);
+        window.run("comparison.go-to-difference", &[("index", "0")]);
+        if is_in_removed_line {
+            window.run("editor.caret-up", &[]);
+        }
+
+        // Act
+        if is_own {
+            run(&mut window, STAGE, &[("index", "0")]);
+        } else {
+            window.repo.write(FILE, "one\n2\n2b\nthree\nfour\nfive\n").and_then(|()| window.repo.git(["add", "--all"])).expect("git works");
+            window.repo.write(FILE, CHANGED).expect("the file can be written");
+            window.run("git.refresh", &[]);
+        }
+        let after = window.wait_state("comparison.active", |state| state["differenceCount"] == json!(1) && state["isComputing"] == json!(false));
+
+        // Assert
+        assert_eq!(left_to_stage(&after), (vec!["5".to_owned()], json!(expected)), "{case}: {after}");
+    }
+}
+
 /// Covers COMPARE-081: in the comparison of staged changes a difference is unstaged, and the file stays as it is.
 #[test]
 fn unstage_difference_when_run_should_take_it_out_of_the_index_only() {
