@@ -194,6 +194,9 @@ THEMEDARK-175 to THEMEDARK-183.
     and the band links — show a hand pointer and underline under the pointer when they can be used; disabled links do
     neither (operator, 2026-12-21, for Revert and Reset).
   - For a commit with a tag, a line "Tag:" with its label stands above the message (observed).
+  - The details can be those of a commit that the history does not list, because it is on another branch or the history is
+    still being read (decision). The commit is then read by its id, and the selected row of the history stays. When there
+    is no such commit, the message bar says so. While the window is not open, the command answers that.
   - "Reset ▾" holds "Reset and Keep Changes (--mixed)" and "Reset and Delete Changes (--hard)" (GITHISTORY-061).
   - "..." beside it holds "New Tag..."; "Cherry-Pick", disabled for a commit of the current branch; "Copy Commit ID" and
     "Copy Commit Details"; and "Go to Parent" (Alt+PgDn).

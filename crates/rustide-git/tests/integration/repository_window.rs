@@ -576,6 +576,64 @@ fn show_commit_details_should_show_its_files_toggle_full_height_and_open_in_a_ta
     assert_eq!(closed, Value::Null, "closing removes the details");
 }
 
+/// Covers GITHISTORY-050: the details of a commit that is only on another branch are shown too, by the whole id, a short one or the branch, and the selected
+/// row of the history stays.
+#[test]
+fn show_commit_details_when_the_history_does_not_list_the_commit_should_read_it() {
+    let branch = "feature/cart-total";
+    for digit_count in [Some(40), Some(7), None] {
+        // Arrange
+        let mut window = RepositoryWindow::open(example_repository()).expect("the window opens");
+        let tip = window.repo.git(["rev-parse", branch]).expect("the branch is there");
+        let named = digit_count.and_then(|count| tip.get(..count)).unwrap_or(branch);
+        let selected = window.state()["selectedCommit"].clone();
+
+        // Act
+        let outcome = window.run("git.show-commit-details", &[("commit", named)]);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "named: {named}");
+        let shown = window.wait_history(|state| state["details"]["commit"] == json!(tip));
+        assert_eq!((&shown["details"]["commit"], &shown["selectedCommit"]), (&json!(tip), &selected), "named: {named}");
+        let files = window.wait_state("git.commit-files", |read| read["fileCount"] == json!(1));
+        assert_eq!((&files["commit"], &files["files"][0]["path"]), (&json!(tip), &json!("src/Cart.cs")), "named: {named}");
+        assert!(window.is_drawn("git-details-right"), "named: {named}");
+        assert_eq!(window.run("git.open-commit-details-in-new-tab", &[]), CommandOutcome::Completed, "named: {named}");
+    }
+}
+
+/// Covers GITHISTORY-050: what is no commit is told in the message bar, and the details stay as they are.
+#[test]
+fn show_commit_details_when_there_is_no_such_commit_should_say_so() {
+    // Arrange
+    let mut window = RepositoryWindow::open(example_repository()).expect("the window opens");
+    let head = window.repo.git(["rev-parse", "HEAD"]).expect("the head");
+    drop(window.run("git.show-commit-details", &[("commit", &head)]));
+
+    // Act
+    drop(window.run("git.show-commit-details", &[("commit", "0123456789")]));
+
+    // Assert
+    let state = window.wait_history(|state| state["message"].is_object());
+    assert!(state["message"].to_string().contains("no commit"), "{}", state["message"]);
+    assert_eq!(state["details"]["commit"], json!(head));
+}
+
+/// Covers GITHISTORY-050: while the window is not open there is no history whose details could show, and the command says that.
+#[test]
+fn show_commit_details_when_the_window_is_not_open_should_say_so() {
+    // Arrange
+    let mut window = RepositoryWindow::open_changes_only(example_repository()).expect("the window opens");
+    let head = window.repo.git(["rev-parse", "HEAD"]).expect("the head");
+
+    // Act
+    let outcome = window.run("git.show-commit-details", &[("commit", &head)]);
+
+    // Assert
+    let CommandOutcome::Failed { message } = outcome else { panic!("the command must fail: {outcome:?}") };
+    assert!(message.contains("not open"), "{message}");
+}
+
 /// Returns the answers of a question state as (id, label, isDefault) triples.
 fn answers_of(question: &Value) -> Vec<(String, String, bool)> {
     question

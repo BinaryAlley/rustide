@@ -31,6 +31,7 @@ use crate::{
     author_pictures::AuthorPictureCommit,
     bar_message::BarMessage,
     commit_file_tree::{CommitFileTree, CommitTreeRow},
+    compare_commands::may_read,
     git_commands::{CLOSE_MESSAGE, REFRESH},
     git_settings::CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
     history_author::{color_index, initials},
@@ -248,6 +249,10 @@ pub struct GitRepositoryWindow {
     multi_selected: BTreeSet<String>,
     /// The commit whose details are shown, if they are (GITHISTORY-050).
     details_commit: Option<String>,
+    /// The commit whose details are shown when the history does not list it, such as one of another branch (GITHISTORY-050).
+    unlisted_commit: Option<HistoryCommit>,
+    /// The search for the commit whose details are to be shown, which ends when it is dropped.
+    finding_commit: Option<Task<()>>,
     /// Whether the commit details take the whole height (GITHISTORY-050).
     is_details_full_height: bool,
     /// Whether the message of the newest commit is being edited (GITHISTORY-051).
@@ -425,6 +430,8 @@ impl GitRepositoryWindow {
             selected_commit: None,
             multi_selected: BTreeSet::new(),
             details_commit: None,
+            unlisted_commit: None,
+            finding_commit: None,
             is_details_full_height: false,
             is_editing_message: false,
             details_files: Vec::new(),
@@ -992,15 +999,18 @@ impl GitRepositoryWindow {
         if let Some(index) = self.commits.iter().position(|commit| commit.id.starts_with(text)) {
             return Some(index);
         }
+        let commit = self.commit_named(text)?;
+        self.commits.iter().position(|known| known.id == commit)
+    }
+
+    /// Returns the id of the commit that the branch or tag named `text` points at.
+    fn commit_named(&self, text: &str) -> Option<String> {
         let refs = self.refs.as_ref()?;
-        let commit = refs
-            .branches
+        refs.branches
             .iter()
             .find(|branch| branch.name == text || branch.ref_name() == text)
             .map(|branch| branch.commit.clone())
-            .or_else(|| refs.tags.iter().find(|tag| tag.name == text).map(|tag| tag.commit.clone()));
-        let commit = commit?;
-        self.commits.iter().position(|known| known.id == commit)
+            .or_else(|| refs.tags.iter().find(|tag| tag.name == text).map(|tag| tag.commit.clone()))
     }
 
     /// Makes the selected commit the newest one of the history when none is selected (GITHISTORY-013, GITHISTORY-032).
@@ -1404,10 +1414,10 @@ impl GitRepositoryWindow {
         self.details_commit.clone().zip(self.details_selected_file.clone())
     }
 
-    /// Returns the commit whose details are shown, if it is among the commits read.
+    /// Returns the commit whose details are shown, if it was read.
     fn details_commit_info(&self) -> Option<&HistoryCommit> {
         let id = self.details_commit.as_deref()?;
-        self.commits.iter().find(|commit| commit.id == id)
+        self.commits.iter().chain(&self.unlisted_commit).find(|commit| commit.id == id)
     }
 
     /// Returns whether the commit `commit` is the newest commit of the current branch, which can be amended (GITHISTORY-051).
@@ -1738,6 +1748,7 @@ impl GitRepositoryWindow {
     fn select_commit_id(&mut self, id: &str, context: &mut Context<'_, Self>) {
         self.selected_commit = Some(id.to_owned());
         self.multi_selected.clear();
+        self.finding_commit = None;
         if self.details_commit.is_some() && self.details_commit.as_deref() != Some(id) {
             self.details_commit = Some(id.to_owned());
             self.is_editing_message = false;
@@ -1799,6 +1810,7 @@ impl GitRepositoryWindow {
             SHOW_COMMIT_DETAILS => self.show_commit_details(arguments, context),
             CLOSE_COMMIT_DETAILS => {
                 self.details_commit = None;
+                self.finding_commit = None;
                 self.details_files.clear();
                 self.details_files_commit = None;
                 self.details_collapsed.clear();
@@ -2064,12 +2076,51 @@ impl GitRepositoryWindow {
     /// Shows the details of the commit that `arguments` names, or of the selected one (GITHISTORY-050).
     fn show_commit_details(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let text = arguments.get("commit").map(str::to_owned).or_else(|| self.selected_commit.clone()).ok_or_else(|| "No commit is selected.".to_owned())?;
-        let index = self.find_commit(&text).ok_or_else(|| format!("There is no commit {text} in the history."))?;
-        let id = self.commits.get(index).map(|commit| commit.id.clone()).ok_or_else(|| format!("There is no commit {text} in the history."))?;
+        if self.documents.read(context).find(&self.document_path).is_none() {
+            return Err("The history is not open. The Git Repository window shows it.".to_owned());
+        }
+        self.finding_commit = None;
+        let listed = self.find_commit(&text).and_then(|index| self.commits.get(index)).map(|commit| commit.id.clone());
+        let Some(id) = listed else { return self.find_unlisted_commit(self.commit_named(&text).unwrap_or(text), context) };
         if self.selected_commit.as_deref() != Some(id.as_str()) {
             self.selected_commit = Some(id.clone());
             self.multi_selected.clear();
         }
+        self.show_details_of(id, context);
+        Ok(())
+    }
+
+    /// Reads the commit whose id begins with `id`, which the history does not list, in the background, and shows its details. When there is none, the message
+    /// bar says so.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no repository that can be used.
+    fn find_unlisted_commit(&mut self, id: String, context: &Context<'_, Self>) -> Result<(), String> {
+        let git = self.service.read(context);
+        let top_folder = git.state().usable_snapshot()?.top_folder.clone();
+        let (reader, guard) = (git.repository_reader(), git.reading_guard());
+        let finding = context.background_spawn(async move {
+            may_read(&guard, &top_folder)?;
+            reader.find_commit(&top_folder, &id)
+        });
+        self.finding_commit = Some(context.spawn(async move |window: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let found = finding.await;
+            let shown = window.update(task_context, |this, update_context| match found {
+                Ok(commit) => {
+                    let id = commit.id.clone();
+                    this.unlisted_commit = Some(commit);
+                    this.show_details_of(id, update_context);
+                }
+                Err(message) => this.service.update(update_context, |service, git_context| service.show_information(message, git_context)),
+            });
+            tracing::trace!(is_there = shown.is_ok(), "a commit that the history does not list was looked for");
+        }));
+        Ok(())
+    }
+
+    /// Shows the details of the commit with the whole id `id`.
+    fn show_details_of(&mut self, id: String, context: &mut Context<'_, Self>) {
         if self.details_commit.as_deref() != Some(id.as_str()) {
             self.details_commit = Some(id);
             self.is_editing_message = false;
@@ -2082,7 +2133,6 @@ impl GitRepositoryWindow {
             self.read_details_files(context);
         }
         context.notify();
-        Ok(())
     }
 
     /// Opens the details of the commit that is shown in a tab of their own (GITHISTORY-050).
@@ -2099,6 +2149,9 @@ impl GitRepositoryWindow {
             .or_else(|| self.details_commit.clone())
             .or_else(|| self.selected_commit.clone())
             .ok_or_else(|| "No commit is selected.".to_owned())?;
+        if let Some(shown) = self.details_commit_info().filter(|commit| commit.id == text) {
+            return Ok(shown.clone());
+        }
         let index = self.find_commit(&text).ok_or_else(|| format!("There is no commit {text} in the history."))?;
         self.commits.get(index).cloned().ok_or_else(|| format!("There is no commit {text} in the history."))
     }
