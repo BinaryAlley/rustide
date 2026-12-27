@@ -459,17 +459,17 @@ fn annotated(repository: &TestRepository, name: &str) -> GitShell {
 fn note_at(shell: &mut GitShell, line: &str) -> Value {
     shell.run("edit.go-to-line", &[("line", line)]);
     shell.context.update(|app| StateRegistry::prepare(app, ANNOTATIONS)).detach();
-    let note = |waiting: &GitShell| state(waiting, ANNOTATIONS)["caretNote"].clone();
+    let note = |waiting: &GitShell| field(&state(waiting, ANNOTATIONS), "/caretNote").unwrap_or_default();
     shell.wait_until("the note is read", |waiting| {
-        note(waiting)["tooltip"].as_str().is_some_and(|told| !told.contains("Commit:") || told.contains("Committer:"))
+        note(waiting).get("tooltip").and_then(Value::as_str).is_some_and(|told| !told.contains("Commit:") || told.contains("Committer:"))
     });
     note(shell)
 }
 
 /// Returns the label of each row of the menu of `note` with whether it can be chosen.
 fn menu_of(note: &Value) -> Vec<(String, bool)> {
-    let rows = note["contextMenu"].as_array().cloned().unwrap_or_default();
-    let labeled = rows.iter().filter_map(|row| Some((row["label"].as_str()?.to_owned(), row["isEnabled"] == json!(true))));
+    let rows = note.get("contextMenu").and_then(Value::as_array).cloned().unwrap_or_default();
+    let labeled = rows.iter().filter_map(|row| Some((row.get("label")?.as_str()?.to_owned(), row.get("isEnabled") == Some(&json!(true)))));
     labeled.collect()
 }
 

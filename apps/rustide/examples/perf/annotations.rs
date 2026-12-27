@@ -63,7 +63,7 @@ pub(crate) fn measure_annotations() -> anyhow::Result<AnnotationFigures> {
 
 /// Returns a shell whose active tab shows the file in `folder` with all its notes.
 fn shell_with_notes(folder: &TempDir) -> anyhow::Result<GitShell> {
-    let text: String = (0..LINES).map(|line| format!("    total {line} = first {line} + second {line};\n")).collect();
+    let text = (0..LINES).map(|line| format!("    total {line} = first {line} + second {line};\n")).collect::<Vec<String>>().concat();
     let file = folder.path().join(FILE);
     fs::write(&file, &text).context("writing the annotated file")?;
     let reader = FakeRepositoryReader::default();
@@ -77,7 +77,9 @@ fn shell_with_notes(folder: &TempDir) -> anyhow::Result<GitShell> {
     shell.run_command("git.toggle-annotate", &[("path", &file.to_string_lossy())])?;
     shell.context.run_until_parked();
     let read = reader.next_annotation_read().ok_or_else(|| anyhow!("Git is not asked who changed the lines"))?;
-    tell_notes(read)?;
+    tell_notes(&read)?;
+    // Git has ended.
+    drop(read);
     for _ in 0..CLOCK_STEPS {
         shell.context.run_until_parked();
         let annotations = read_annotations(&shell);
@@ -91,7 +93,7 @@ fn shell_with_notes(folder: &TempDir) -> anyhow::Result<GitShell> {
 }
 
 /// Tells for `read` that each line was written by another commit than the one above.
-fn tell_notes(read: FakeAnnotationRead) -> anyhow::Result<()> {
+fn tell_notes(read: &FakeAnnotationRead) -> anyhow::Result<()> {
     let path = RepositoryPath::from_bytes(FILE.as_bytes().to_vec());
     let commits: Vec<Arc<AnnotatedCommit>> = (0..COMMITS)
         .map(|number| {

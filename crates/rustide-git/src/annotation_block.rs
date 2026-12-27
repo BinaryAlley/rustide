@@ -133,16 +133,13 @@ impl ShownBlock<'_> {
     pub(crate) fn tooltip(&self, asker: Asker<'_>) -> String {
         let numbers = shown_numbers(&self.lines);
         let mut told = Vec::new();
-        let path = match &self.committed {
-            Some(block) => {
-                told.extend(self.commit_lines(block));
-                told.push(format!("{}: {numbers}", self.change_word(block, asker)));
-                &block.told.path
-            }
-            None => {
-                told.push(format!("Not committed: {numbers}"));
-                self.place
-            }
+        let path = if let Some(block) = &self.committed {
+            told.extend(self.commit_lines(block));
+            told.push(format!("{}: {numbers}", self.change_word(block, asker)));
+            &block.told.path
+        } else {
+            told.push(format!("Not committed: {numbers}"));
+            self.place
         };
         if asker.access.is_unrestricted() || asker.check_named(self.top_folder).is_ok() {
             told.push(format!("Repository: {}", self.top_folder.display()));
@@ -189,17 +186,15 @@ impl ShownBlock<'_> {
     fn commit_lines(&self, block: &CommittedBlock) -> Vec<String> {
         let told = &block.told.commit;
         let id = format!("Commit: {}", told.id);
-        match self.details.map(|details| &details.commit) {
-            Some(commit) => vec![
+        if let Some(commit) = self.details.map(|details| &details.commit) {
+            return vec![
                 id,
                 format!("Author: {} <{}> {}", commit.author.name, commit.author.email, commit.author_date),
                 format!("Committer: {} <{}> {}", commit.committer.name, commit.committer.email, commit.committer_date),
-            ],
-            None => {
-                let date = told.author_date.and_then(local_time_text).unwrap_or_default();
-                vec![id, format!("Author: {} <{}> {date}", told.author.name, told.author.email)]
-            }
+            ];
         }
+        let date = told.author_date.and_then(local_time_text).unwrap_or_default();
+        vec![id, format!("Author: {} <{}> {date}", told.author.name, told.author.email)]
     }
 
     /// Returns what stands before the numbers of the lines of `block`: whether they were added or changed, when that is known and `asker` may be told.

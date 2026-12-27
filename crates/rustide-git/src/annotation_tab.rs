@@ -216,7 +216,7 @@ impl AnnotationTab {
             }),
             tooltip: Rc::new(move |line, app| Self::show_tooltip(&told, line, app)),
             menu: Rc::new(move |line, app| {
-                offered.read_with(app, |this, tab_app| this.with_block(line, tab_app, |block, asker| block.menu(asker))).ok().flatten().unwrap_or_default()
+                offered.read_with(app, |this, tab_app| this.with_block(line, tab_app, |asker, block| block.menu(asker))).ok().flatten().unwrap_or_default()
             }),
         }
     }
@@ -224,7 +224,7 @@ impl AnnotationTab {
     /// Returns the tooltip of the block at `line` in `tab`. What Git still has to be asked for comes into it when it is there.
     fn show_tooltip(tab: &WeakEntity<Self>, line: usize, app: &mut App) -> AnyView {
         let text_now = move |known: &WeakEntity<Self>, text_app: &App| {
-            known.read_with(text_app, |this, tab_app| this.with_block(line, tab_app, |block, asker| block.tooltip(asker))).ok().flatten().unwrap_or_default()
+            known.read_with(text_app, |this, tab_app| this.with_block(line, tab_app, |asker, block| block.tooltip(asker))).ok().flatten().unwrap_or_default()
         };
         let text = text_now(tab, app);
         let view = app.new(|_| TooltipView::wrapped(&text));
@@ -247,7 +247,7 @@ impl AnnotationTab {
     }
 
     /// Returns what `work` makes of the block at `line`, from 0, and of who asks, or `None` where there is no block.
-    fn with_block<T>(&self, line: usize, app: &App, work: impl FnOnce(&ShownBlock<'_>, Asker<'_>) -> T) -> Option<T> {
+    fn with_block<T>(&self, line: usize, app: &App, work: impl FnOnce(Asker<'_>, &ShownBlock<'_>) -> T) -> Option<T> {
         let block = self.annotations.block_at(line)?;
         let shown = ShownBlock {
             lines: block.lines.clone(),
@@ -258,7 +258,7 @@ impl AnnotationTab {
         };
         let access = FileAccess::now(app);
         let asker = Asker { access: &access, places: self.followed.known_to(CommandDispatcher::origin(app)).map(AsRef::as_ref) };
-        Some(work(&shown, asker))
+        Some(work(asker, &shown))
     }
 
     /// Returns what Git said of the block at `line`, or `None` when it is not committed or there is none.
@@ -350,7 +350,7 @@ impl AnnotationTab {
     /// Returns what the state tells of the block with the caret, or null without one.
     fn caret_note(&self, app: &App) -> Value {
         let told = self.caret_line(app).and_then(|line| {
-            self.with_block(line, app, |block, asker| {
+            self.with_block(line, app, |asker, block| {
                 json!({
                     "firstLine": block.lines.start.saturating_add(1),
                     "lastLine": block.lines.end,

@@ -63,15 +63,24 @@ pub struct MarginNote {
     pub end: SharedString,
 }
 
+/// Does what a click on the link of the note that begins at a line, from 0, stands for.
+pub type NoteLinkAction = Rc<dyn Fn(usize, &mut App)>;
+
+/// Returns the tooltip of the note that begins at a line, from 0.
+pub type NoteTooltip = Rc<dyn Fn(usize, &mut App) -> AnyView>;
+
+/// Returns the rows of the menu of the note that begins at a line, from 0.
+pub type NoteMenu = Rc<dyn Fn(usize, &App) -> Vec<MenuItem>>;
+
 /// What the notes of a [`TextWithNotes`] do for the pointer. Each gets the first line of the note, from 0, by which the feature finds it.
 #[derive(Clone)]
 pub struct MarginNoteActions {
     /// Does what a click on the link of the note stands for. The editor can be read and changed then.
-    pub open_link: Rc<dyn Fn(usize, &mut App)>,
+    pub open_link: NoteLinkAction,
     /// Returns the tooltip of the note, when the pointer has rested on it. It may go on looking for what it says while it shows.
-    pub tooltip: Rc<dyn Fn(usize, &mut App) -> AnyView>,
+    pub tooltip: NoteTooltip,
     /// Returns the rows of the menu that the right button opens beside the note.
-    pub menu: Rc<dyn Fn(usize, &App) -> Vec<MenuItem>>,
+    pub menu: NoteMenu,
 }
 
 impl fmt::Debug for MarginNoteActions {
@@ -255,7 +264,7 @@ impl NotesMargin {
         }
         let [_, _, color] = self.fill_of(shown.number, note).colors(&paint.colors);
         let open = Rc::clone(&actions.open_link);
-        let link = div()
+        let target = div()
             .debug_selector(move || format!("editor-margin-link-{}", line.saturating_add(1)))
             .absolute()
             .left(px(self.gap))
@@ -269,7 +278,7 @@ impl NotesMargin {
                 let opened = Rc::clone(&open);
                 app.defer(move |later_app| opened(line, later_app));
             });
-        Some(link.into_any_element())
+        Some(target.into_any_element())
     }
 
     /// Paints what is beside `line`, whose row has its top left corner at `origin`.
