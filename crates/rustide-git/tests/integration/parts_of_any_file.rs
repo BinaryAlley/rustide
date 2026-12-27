@@ -215,16 +215,21 @@ fn stage_part_when_lines_are_staged_and_unstaged_in_any_order_should_change_only
 }
 
 /// Covers COMPARE-004 and COMPARE-086: an added empty line is staged from the comparison with the last commit, which goes on showing it, and then white space
-/// at the ends of lines is ignored. The one difference that is left is the same change, shown at the line above, and the staged version is the whole file
+/// at the ends of lines is ignored. The one difference that is left is the same change, shown at the line below, and the staged version is the whole file
 /// already. Staging it puts one more line in, which the file does not have.
 #[test]
 fn stage_part_when_white_space_is_ignored_after_a_line_was_staged_should_not_stage_it_twice() {
     // Arrange
-    let (committed, on_disk) = ("{\n    \nx\n}\n", "{\n    \n\nx\n}\n");
+    let (committed, on_disk) = ("{\n    \nx\n}\n", "{\n\n    \nx\n}\n");
     let repository = TestRepository::new().expect("git works");
     repository.commit_file(FILE, committed).expect("git works");
     repository.write(FILE, on_disk).expect("the file can be written");
     let (left, right, program) = (snapshot(committed), snapshot(on_disk), repository.program());
+    let added_line = |white_space| {
+        let whole = compare(&left, &right, white_space).expect("the texts can be compared").difference(0).expect("the difference is there");
+        whole.right_lines.start.get()
+    };
+    assert!(added_line(WhiteSpaceAtEnds::Counted) < added_line(WhiteSpaceAtEnds::Ignored), "the same change is shown at the line below");
     let stage = |white_space| {
         let comparison = compare(&left, &right, white_space).expect("the texts can be compared");
         let part = part_of(FILE, &comparison, (0, &ChosenLines::All), ComparedSide::Left).expect("the difference is there");

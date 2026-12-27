@@ -375,13 +375,18 @@ fn text_with_lines_after_when_all_before_is_noted_should_never_refuse_or_err() {
 #[test]
 fn text_with_lines_when_a_line_beside_the_row_has_changed_should_not_take_an_equal_one() {
     // Arrange
+    let line = |text: &str| Some(text.to_owned());
     let cases = [
-        ("an empty line", ("\ncount++;\n", "{\ncount++;\ncount++;\n}"), ComparedSide::Left, 2, "\n\n\n}", "\n\ncount++;\n}"),
-        ("a brace", ("}\n}\ny\nz\nz", "y\n}"), ComparedSide::Right, 3, "}\n}\nz", "}\nz\nz"),
+        ("an empty line", ("\ncount++;\n", "{\ncount++;\ncount++;\n}"), (1, "count++;"), (2, "", "count++;"), "\n\n\n}", "\n\ncount++;\n}"),
+        ("a brace", ("y\n}", "}\n}\ny\nz\nz"), (2, "y"), (3, "}", "z"), "}\n}\nz", "}\nz\nz"),
     ];
-    for (case, (left, right), into, row, now, expected) in cases {
+    for (case, (left, right), (beside, changed), (row, goes, comes), now, expected) in cases {
+        let walk = Walk::new(left, right, ComparedSide::Left, WhiteSpaceAtEnds::Counted);
+        assert_eq!(walk.rows[beside], (line(changed), line(changed), None), "case: {case}: the line beside the row does not differ");
+        assert_eq!((&walk.rows[row].0, &walk.rows[row].1), (&line(goes), &line(comes)), "case: {case}: the row is the one that is meant");
+
         // Act
-        let text = Walk::new(left, right, into, WhiteSpaceAtEnds::Counted).part(row, row).text_with_lines(&snapshot(now));
+        let text = walk.part(row, row).text_with_lines(&snapshot(now));
 
         // Assert
         assert!(text.is_err() || text.as_deref() == Ok(expected), "case: {case}: {text:?}");
