@@ -48,7 +48,7 @@ use crate::{
     },
     changes_selection::{SelectedPath, SelectedRows},
     commit_details_files::register_commit_files,
-    commit_files_state::CommitFilesState,
+    commit_files_state::{CommitFilesState, unreadable_files},
     commit_messages::{CommitMessages, committed_text},
     compare_commands::{OpenComparison, register_compare_with_unmodified},
     compare_conflict::register_compare_conflict,
@@ -4080,11 +4080,15 @@ impl GitService {
         context.notify();
     }
 
-    /// Puts the files of `commit` into the state `git.commit-files` (GITHISTORY-091).
-    pub(crate) fn show_commit_files(&mut self, commit: &str, mut files: Vec<CommitFile>, context: &mut Context<'_, Self>) {
+    /// Puts the files of `commit`, or why they could not be read, into the state `git.commit-files` (GITHISTORY-091).
+    pub(crate) fn show_commit_files(&mut self, commit: &str, files: Result<Vec<CommitFile>, String>, context: &mut Context<'_, Self>) {
+        let (mut files, problem) = match files {
+            Ok(read) => (read, None),
+            Err(problem) => (Vec::new(), Some(problem)),
+        };
         files.sort_by(|one, other| one.path.cmp(&other.path));
         let state_number = self.commit_files.state_number.saturating_add(1);
-        self.commit_files = CommitFilesState { commit: Some(commit.to_owned()), files, is_loading: false, problem: None, state_number };
+        self.commit_files = CommitFilesState { commit: Some(commit.to_owned()), files, is_loading: false, problem, state_number };
         context.notify();
     }
 
@@ -4123,7 +4127,7 @@ impl GitService {
                         }
                         Err(message) => {
                             this.commit_files.files.clear();
-                            this.commit_files.problem = Some(format!("The files of the commit could not be read. {}", message.reason()));
+                            this.commit_files.problem = Some(unreadable_files(message.reason()));
                         }
                     }
                     update_context.notify();

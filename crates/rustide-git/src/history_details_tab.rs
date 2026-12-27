@@ -58,9 +58,10 @@ impl CommitDetailsTab {
         };
         let tree = div().debug_selector(|| "git-details-changes-tree".to_owned()).relative().flex_1().min_h_0();
         let tree = tree.border_1().border_color(to_color(colors.git_box_border));
-        let tree = match sentence {
-            Some(told) => tree.p(to_pixels(metrics.git_history_gap_medium)).text_color(to_color(colors.text_secondary)).child(told),
-            None => tree.child(files.tree().clone()),
+        let tree = match (files.render_problem(theme), sentence) {
+            (Some(problem), _) => tree.child(problem),
+            (None, Some(told)) => tree.p(to_pixels(metrics.git_history_gap_medium)).text_color(to_color(colors.text_secondary)).child(told),
+            (None, None) => tree.child(files.tree().clone()),
         };
         let person = format!("{} <{}>  {}", self.commit.author.name, self.commit.author.email, self.commit.author_date);
         let message = div()
@@ -89,7 +90,7 @@ impl CommitDetailsTab {
             .child(div().debug_selector(|| "git-commit-details-tab-title".to_owned()).font_weight(gpui::FontWeight::BOLD).child(self.title.clone()))
             .child(div().text_color(to_color(colors.git_history_meta_text)).child(person))
             .child(message)
-            .child(div().font_weight(gpui::FontWeight::BOLD).child(format!("Changes ({})", files.files().len())))
+            .child(div().font_weight(gpui::FontWeight::BOLD).child(files.heading()))
             .child(tree)
             .into_any_element()
     }
@@ -146,8 +147,14 @@ impl DocumentView for CommitDetailsTab {
     }
 
     fn state(&self, app: &App) -> serde_json::Value {
-        let file_count = self.files.read(app).files().len();
-        serde_json::json!({ "kind": "commit-details", "commit": self.commit.id, "message": self.commit.message, "fileCount": file_count })
+        let files = self.files.read(app);
+        serde_json::json!({
+            "kind": "commit-details",
+            "commit": self.commit.id,
+            "message": self.commit.message,
+            "fileCount": files.files().len(),
+            "problem": files.problem(),
+        })
     }
 
     fn held_view(&self, app: &App) -> Option<AnyView> {

@@ -8,16 +8,21 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Pixels, Point, Subscription, Task, WeakEntity};
+use gpui::{
+    AnyElement, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point,
+    Styled as _, Subscription, Task, WeakEntity, div,
+};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, FileAccess, TreeView, TreeViewEvent, active_document};
+use rustide_theme::Theme;
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, FileAccess, TreeView, TreeViewEvent, active_document, to_color, to_pixels};
 
 use crate::{
-    CommitFile, GitMessage, GitRepositoryWindow, GitService, RepositoryPath,
+    CommitFile, GitRepositoryWindow, GitService, RepositoryPath,
     agent_paths::{check_named, follow_then, path_argument},
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
     commit_file_tree::{CommitFileTree, CommitTreeRow},
+    commit_files_state::unreadable_files,
     compared_commits_commands::FOLDER,
     history_comparison::DetailsComparison,
     history_details_tab::CommitDetailsTab,
@@ -47,6 +52,8 @@ pub(crate) struct CommitDetailsFiles {
     commit: Option<String>,
     /// The files that it changes, once they were read.
     files: Vec<CommitFile>,
+    /// Why the files could not be read, if so.
+    problem: Option<String>,
     /// The read of the files that is under way, which ends when it is dropped.
     reading: Option<Task<()>>,
     /// The folders that are collapsed.
@@ -70,7 +77,7 @@ pub(crate) struct CommitDetailsFiles {
 pub(crate) enum CommitDetailsFilesEvent {
     /// The files of the commit are being read.
     Began,
-    /// The files of the commit were read.
+    /// The files of the commit were read, or could not be read.
     Arrived,
     /// The context menu of the file at the path was asked for, at a place of the window.
     MenuRequested(PathBuf, Point<Pixels>),
@@ -93,6 +100,7 @@ impl CommitDetailsFiles {
             service: service.downgrade(),
             commit: None,
             files: Vec::new(),
+            problem: None,
             reading: None,
             collapsed: BTreeSet::new(),
             rows: Arc::default(),
@@ -114,6 +122,23 @@ impl CommitDetailsFiles {
         &self.files
     }
 
+    /// Returns why the files could not be read, if so.
+    pub(crate) fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
+    /// Returns the heading above the files. Their number is not known when they could not be read.
+    pub(crate) fn heading(&self) -> String {
+        if self.problem.is_some() { "Changes".to_owned() } else { format!("Changes ({})", self.files.len()) }
+    }
+
+    /// Draws why the files could not be read, which stands in the place of the tree, if so (GITHISTORY-050).
+    pub(crate) fn render_problem(&self, theme: &Theme) -> Option<AnyElement> {
+        let problem = self.problem.clone()?;
+        let line = div().debug_selector(|| "git-details-problem".to_owned()).whitespace_normal().p(to_pixels(theme.metrics.git_history_gap_medium));
+        Some(line.text_color(to_color(theme.colors.text_secondary)).child(problem).into_any_element())
+    }
+
     /// Returns whether the files are being read.
     pub(crate) const fn is_reading(&self) -> bool {
         self.reading.is_some()
@@ -132,6 +157,7 @@ impl CommitDetailsFiles {
         }
         self.commit = commit.map(str::to_owned);
         self.files.clear();
+        self.problem = None;
         self.collapsed.clear();
         self.chosen = None;
         self.reading = None;
@@ -144,30 +170,34 @@ impl CommitDetailsFiles {
             self.compare_chosen(context);
             return;
         };
-        let known = self.service.upgrade().and_then(|service| {
+        let known = self.service.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned()).and_then(|service| {
             let git = service.read(context);
-            Some((git.state().snapshot()?.top_folder.clone(), git.repository_reader()))
+            Ok((git.state().usable_snapshot()?.top_folder.clone(), git.repository_reader()))
         });
-        let Some((top_folder, reader)) = known else { return };
+        let (top_folder, reader) = match known {
+            Ok(both) => both,
+            Err(reason) => return self.take(Err(unreadable_files(&reason)), context),
+        };
         let reading = context.background_spawn(async move { reader.read_commit_files(&top_folder, &id) });
         self.reading = Some(context.spawn(async move |details: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let files = reading.await;
-            let taken = details.update(task_context, |this, update_context| this.take(files, update_context));
+            let taken = details.update(task_context, |this, update_context| this.take(files.map_err(|message| unreadable_files(message.reason())), update_context));
             tracing::trace!(is_there = taken.is_ok(), "the files of a commit were read");
         }));
         context.emit(CommitDetailsFilesEvent::Began);
     }
 
-    /// Takes over the files that were read, or none when they could not be read.
-    fn take(&mut self, files: Result<Vec<CommitFile>, GitMessage>, context: &mut Context<'_, Self>) {
+    /// Takes over the files that were read, or why they could not be read.
+    fn take(&mut self, files: Result<Vec<CommitFile>, String>, context: &mut Context<'_, Self>) {
         self.reading = None;
         match files {
-            Ok(read) => {
-                self.files = read;
-                context.emit(CommitDetailsFilesEvent::Arrived);
+            Ok(read) => self.files = read,
+            Err(problem) => {
+                tracing::warn!(problem, "the files of a commit could not be read");
+                self.problem = Some(problem);
             }
-            Err(message) => tracing::warn!(reason = message.reason(), "the files of a commit could not be read"),
         }
+        context.emit(CommitDetailsFilesEvent::Arrived);
         self.chosen = self.files.first().map(|file| file.path.clone());
         self.arrange(context);
         self.compare_chosen(context);
@@ -353,7 +383,7 @@ pub(crate) fn register_commit_files(app: &mut App) -> Result<(), CommandError> {
 }
 
 /// Registers the command `id` with `label` and `parameters`, which runs `run` with the files of the details that the active tab shows, and is enabled while it
-/// shows some.
+/// shows some whose files are not unreadable.
 fn register_in_details(
     app: &mut App,
     (id, label): (CommandId, &'static str),
@@ -366,7 +396,8 @@ fn register_in_details(
         files.update(run_app, |shown, context| run(shown, arguments, context))
     });
     CommandDispatcher::register(app, command, Some(handler))?;
-    CommandDispatcher::set_enablement(app, id, Rc::new(|enabled_app| active_files(enabled_app).is_some()));
+    let is_enabled = |enabled_app: &App| active_files(enabled_app).is_some_and(|files| files.read(enabled_app).problem.is_none());
+    CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
     Ok(())
 }
 

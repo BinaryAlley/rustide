@@ -41,3 +41,8 @@ impl CommitFilesState {
         })
     }
 }
+
+/// Returns what is said when the files of a commit could not be read, with the `reason`.
+pub(crate) fn unreadable_files(reason: &str) -> String {
+    format!("The files of the commit could not be read. {reason}")
+}

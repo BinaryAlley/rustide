@@ -203,6 +203,9 @@ THEMEDARK-175 to THEMEDARK-183.
     (GITHISTORY-091) goes on telling the files of the details in the window, not those of a tab (decision).
   - Collapsing and expanding a folder of the files, in the details or in such a tab, runs `git.toggle-commit-folder`
     (COMPARE-100).
+  - When the files of a commit cannot be read, the details and such a tab say why in the place of the tree, and
+    `git.commit-files` and the state of the tab have it as `problem`. "Changes" then has no number, nothing is compared,
+    and the commands for the files are disabled (decision).
   - "Reset ▾" holds "Reset and Keep Changes (--mixed)" and "Reset and Delete Changes (--hard)" (GITHISTORY-061).
   - "..." beside it holds "New Tag..."; "Cherry-Pick", disabled for a commit of the current branch; "Copy Commit ID" and
     "Copy Commit Details"; and "Go to Parent" (Alt+PgDn).

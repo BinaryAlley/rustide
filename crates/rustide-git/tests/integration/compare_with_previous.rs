@@ -1,5 +1,7 @@
 //! Integration tests for Compare with Previous, which compares a file of a commit with the version before (COMPARE-072, GITHISTORY-050, GITSTASH-026).
 
+use std::fs;
+
 use rustide_commands::CommandOutcome;
 use rustide_editor_view::register_text_editor;
 use rustide_git::{
@@ -14,6 +16,7 @@ use crate::{
     agent_folders::{OUTSIDE_REFUSAL, path_in_repository, run_as_agent, window_above_the_solution},
     changes_window::{ChangesWindow, snapshot_of},
     compare_staged::{line_above_one_editor, shown},
+    compared_commits_tab::state,
     git_shell::{GitShell, work_path},
     repository_window::{RepositoryWindow, example_repository},
 };
@@ -562,4 +565,54 @@ fn toggle_commit_folder_when_an_agent_runs_it_should_stay_in_its_folders() {
     assert!(is_still_expanded, "nothing collapses");
     assert_eq!(allowed, CommandOutcome::Completed);
     assert!(!window.is_drawn("git-commit-files-row-3"), "the folder that is open to the agent collapses");
+}
+
+/// Opens the window over a repository of which Git cannot read the files of the commit before the newest one, and returns it with the id of that commit.
+///
+/// # Errors
+///
+/// Returns why that could not be set up.
+fn window_with_an_unreadable_commit() -> Result<(RepositoryWindow, String), String> {
+    let repository = example_repository();
+    repository.commit_file("src/Lost.cs", "lost\n").map_err(|error| error.to_string())?;
+    let [commit, tree] = ["HEAD", "HEAD^{tree}"].map(|name| repository.git(["rev-parse", name]).unwrap_or_default().trim().to_owned());
+    repository.commit_file("src/Zone.cs", "zone\n").map_err(|error| error.to_string())?;
+    let (folder, name) = tree.split_at_checked(2).ok_or("the commit has a tree")?;
+    let object = repository.path(&format!(".git/objects/{folder}/{name}"));
+    fs::rename(&object, object.with_extension("lost")).map_err(|error| error.to_string())?;
+    Ok((open(repository)?, commit))
+}
+
+/// Covers GITHISTORY-050 and GITHISTORY-091: when the files of a commit cannot be read, the state, the details in the window and those in a tab say why. No file
+/// can be chosen and no folder collapsed, and nothing is compared.
+#[test]
+fn commit_details_when_the_files_cannot_be_read_should_say_why_and_offer_nothing_else() {
+    // Arrange
+    let (mut window, commit) = window_with_an_unreadable_commit().expect("the window opens");
+    let tab = format!("commit-details:{commit}");
+    let tab_state = |documents: &Value| {
+        let listed = documents["documents"].as_array().cloned().unwrap_or_default();
+        listed.into_iter().find(|entry| entry["path"] == json!(tab)).map(|entry| entry["state"].clone()).unwrap_or_default()
+    };
+
+    // Act
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    let told = window.wait_state("git.commit-files", |files| files["commit"] == json!(commit) && files["isLoading"] == json!(false));
+    let is_drawn_in_the_window = window.is_drawn("git-details-problem");
+    let mut enabled = [CHOOSE, TOGGLE_FOLDER].map(|id| window.git.shell.is_enabled(id)).to_vec();
+    drop(window.run("git.open-commit-details-in-new-tab", &[]));
+    window.git.shell.wait_until("the tab says why", |shell| tab_state(&state(shell, "shell.documents"))["problem"].is_string());
+    let documents = state(&window.git.shell, "shell.documents");
+    let is_drawn_in_the_tab = window.is_drawn("git-commit-details-tab") && window.is_drawn("git-details-problem");
+    enabled.extend([CHOOSE, TOGGLE_FOLDER].map(|id| window.git.shell.is_enabled(id)));
+
+    // Assert
+    assert_eq!((&told["isLoading"], &told["fileCount"]), (&json!(false), &json!(0)), "{told}");
+    let problem = told["problem"].as_str().unwrap_or_default();
+    let reason = problem.strip_prefix("The files of the commit could not be read. ").unwrap_or_default();
+    assert!(!reason.is_empty(), "the reason is told: {told}");
+    assert_eq!(tab_state(&documents)["problem"], told["problem"], "{documents}");
+    assert!(is_drawn_in_the_window && is_drawn_in_the_tab, "in the window: {is_drawn_in_the_window}, in the tab: {is_drawn_in_the_tab}");
+    assert_eq!(enabled, [false; 4]);
+    assert_eq!(window.git.state("comparison.active"), Value::Null);
 }

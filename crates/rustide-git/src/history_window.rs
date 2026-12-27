@@ -1290,7 +1290,7 @@ impl GitRepositoryWindow {
             }
             CommitDetailsFilesEvent::Arrived => {
                 if let Some(commit) = details.commit().map(str::to_owned) {
-                    let files = details.files().to_vec();
+                    let files = details.problem().map_or_else(|| Ok(details.files().to_vec()), |problem| Err(problem.to_owned()));
                     self.service.update(context, |git, git_context| git.show_commit_files(&commit, files, git_context));
                 }
             }
@@ -3746,7 +3746,6 @@ impl GitRepositoryWindow {
         let committer_row =
             commit.has_other_committer().then(|| render_person_line(&commit.committer, "Committer", &commit.committer_date, committer_picture.as_ref(), theme));
         let details_files = self.details_files.read(context);
-        let files_count = details_files.files().len();
         let changes_menu_bounds = ToolbarButtonBounds::default();
         let changes_menu_bounds_click = Rc::clone(&changes_menu_bounds);
         let changes_menu_window = context.weak_entity();
@@ -3787,7 +3786,7 @@ impl GitRepositoryWindow {
                     .id("git-details-changes-title")
                     .debug_selector(|| "git-details-changes-title".to_owned())
                     .flex_1()
-                    .child(format!("Changes ({files_count})"))
+                    .child(details_files.heading())
                     .font_weight(FontWeight::BOLD),
             )
             .child(changes_more);
@@ -3798,7 +3797,7 @@ impl GitRepositoryWindow {
             .min_h(to_pixels(metrics.git_history_message_edit_min_height))
             .border_1()
             .border_color(to_color(colors.git_box_border))
-            .child(details_files.tree().clone());
+            .child(details_files.render_problem(theme).unwrap_or_else(|| details_files.tree().clone().into_any_element()));
         let right = div()
             .debug_selector(|| "git-details-right".to_owned())
             .flex_none()
