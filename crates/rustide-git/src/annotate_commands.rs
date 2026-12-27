@@ -154,7 +154,9 @@ impl GitService {
 
     /// Reads what `reading` says of the file at `place` in the repository, and shows it on behalf of whoever this happens for. What goes wrong is said in the
     /// message bar.
-    fn show_annotations(place: RepositoryPath, reading: AnnotationReading, context: &Context<'_, Self>) {
+    fn show_annotations(place: RepositoryPath, mut reading: AnnotationReading, context: &Context<'_, Self>) {
+        // Git separates the folders with slashes. The state and the identifier of the tab have the separators of the system (GITLINK-045).
+        reading.file = reading.file.components().collect();
         let origin = CommandDispatcher::origin(context);
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {

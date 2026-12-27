@@ -192,6 +192,8 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
     tab, dropping the selected text elsewhere too, first look up in the background where the file's path leads now. When it
     is closed by then, or another tab is the active one, nothing is copied or changed and the status bar says why. That the
     text cannot be changed is said at once. A person's command looks up nothing.
+  - A file is found by its path as it is written there. An open file whose path is spelled in an unusual way, which Git
+    does not take for one of the repository, is one that is not in the repository.
 - **GITLINK-042** (L4) — Lines changed since the last commit show "Not committed" (decision; the product "Local",
   observed). Rustide compares the text of that commit with the shown one for it, so line endings and the encoding make
   no line a changed one (decision). The empty line behind the last line break has no note.
@@ -240,7 +242,10 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   the path of the version before is closed to it. The rows that name a closed path are disabled for it, without the path
   (decision). An earlier path that is not valid text is told to an agent in the quoted form of GITBASE-090 when the
   deepest folder above it that has a readable name is open to it. The agent cannot name such a file, so the rows for that
-  version stay disabled for it (decision, 2026-12-27).
+  version stay disabled for it (decision, 2026-12-27). The path of the file in the state and in the identifier of the tab
+  has the separators of the system, so that it compares equal to that of the open document. The path of a line is one in
+  the repository, below its top folder, and has slashes as in every state of Git. An agent for which the file of the tab
+  is outside its folders is told nothing of the tab's notes, not even that there are any (decision, 2026-12-27).
 
 ## Edge cases
 

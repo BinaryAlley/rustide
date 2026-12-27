@@ -334,6 +334,25 @@ fn annotations_when_an_open_earlier_path_is_no_text_should_tell_it_quoted() {
     assert_eq!(compare, Some(("Compare with Previous...".to_owned(), false)));
 }
 
+/// Covers GITLINK-045: the path of the file and the identifier of the tab have the separators of the system.
+#[test]
+fn annotations_when_the_file_is_in_a_folder_should_name_it_with_the_separators_of_the_system() {
+    // Arrange
+    let (repository, mut shell) = moved_into_the_solution();
+    let expected = repository.path("Shop").join("moved.txt").components().collect::<PathBuf>().display().to_string();
+
+    // Act
+    shell.run(ANNOTATE, &[("path", &path_of(&repository, "Shop/moved.txt"))]);
+    shell.wait_until("the tab is there", |waiting| !state(waiting, ANNOTATIONS).is_null());
+    let annotations = finished(&shell);
+
+    // Assert
+    assert_eq!(annotations["path"], json!(expected));
+    let documents = state(&shell, "shell.documents");
+    let paths: Vec<&Value> = documents["documents"].as_array().into_iter().flatten().map(|entry| &entry["path"]).collect();
+    assert!(paths.contains(&&json!(format!("annotations:{expected}"))), "{documents}");
+}
+
 /// Covers GITLINK-045, GITBASE-085 and MCPOPTIONS-062: a file that is closed to the agent is not read for it, nor told when a person has opened it.
 #[test]
 fn toggle_annotate_when_the_file_is_closed_to_the_agent_should_refuse_and_tell_nothing() {
