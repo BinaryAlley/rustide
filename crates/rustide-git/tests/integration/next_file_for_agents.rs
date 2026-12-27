@@ -2,10 +2,10 @@
 
 use rustide_commands::{AgentConnectionId, CommandOutcome};
 use rustide_user_interface::{AgentConnections, StatusMessage, active_document};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
-    agent_folders::{how_it_ended, run_as_agent},
+    agent_folders::{end_of_command, run_as_agent},
     compared_commits_tab::{compare_four_files, compare_with_a_lane, finished_comparison, lead_outside, state},
     git_shell::GitShell,
 };
@@ -55,6 +55,7 @@ fn next_difference_when_another_agent_has_opened_the_tab_should_go_on_to_the_nex
     let files: Vec<&Value> = reached.iter().map(|(path, _, _)| path).collect();
     assert_eq!(files, ["c.txt", "d.txt"], "{reached:?}");
 }
+
 /// Covers COMPARE-041 and COMPARE-104: an agent goes on from a file without a text as a person does, who has opened the comparison.
 #[test]
 fn next_difference_when_a_picture_is_chosen_should_run_for_an_agent() {
@@ -71,8 +72,8 @@ fn next_difference_when_a_picture_is_chosen_should_run_for_an_agent() {
     finished_comparison(&shell);
     assert!(is_enabled, "a person can go on");
     assert_eq!(
-        outcomes.each_ref().map(|outcome| how_it_ended(&shell, outcome)),
-        [[json!("finished"), Value::Null], [json!("finished"), Value::Null]],
+        outcomes.each_ref().map(|outcome| end_of_command(&shell, outcome)),
+        [("finished".to_owned(), None), ("finished".to_owned(), None)],
         "{outcomes:?}"
     );
     assert_eq!(state(&shell, "comparison.files")["chosenFile"]["path"], "c.txt");
