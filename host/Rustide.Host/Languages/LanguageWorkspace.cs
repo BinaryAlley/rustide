@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.Xml;
 using Microsoft.CodeAnalysis.Completion;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.FindSymbols;
@@ -34,6 +35,8 @@ internal sealed class LanguageWorkspace : IDisposable
     private Workspace? _solutionWorkspace;
     private Solution? _solution;
     private Solution _looseSolution;
+    // Why uses in the solution cannot be counted, although it was opened (REFHINT-016).
+    private string? _reasonWithoutCounts;
     private int _loadingSolutionCount;
     private readonly List<(string ProjectPath, string Path)> _addedWhileLoading = [];
     // The text each document had last whose file is to be read anew, for a file that cannot be read.
@@ -81,7 +84,7 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             if (!await MSBuildRegistration.TryRegisterAsync(solutionFolder, Console.Error, cancellationToken).ConfigureAwait(false))
             {
-                return new EvaluationCompletion.Failed(RequestedSdk.DescribeMissingForLoading(solutionFolder));
+                return FailToLoad(RequestedSdk.DescribeMissingForLoading(solutionFolder));
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -94,10 +97,17 @@ internal sealed class LanguageWorkspace : IDisposable
         }
         try
         {
-            Workspace workspace = await new SolutionLoader(solutionPath, configuration, platform).LoadAsync(cancellationToken).ConfigureAwait(false);
+            SolutionLoader loader = new(solutionPath, configuration, platform);
+            Workspace workspace = await loader.LoadAsync(cancellationToken).ConfigureAwait(false);
+            string? reasonWithoutCounts = ReasonWithout(loader.UnloadedProjects);
+            if (reasonWithoutCounts is not null)
+            {
+                await Console.Error.WriteLineAsync(reasonWithoutCounts).ConfigureAwait(false);
+            }
             lock (_lock)
             {
                 CloseSolutionLocked();
+                _reasonWithoutCounts = reasonWithoutCounts;
                 _solutionWorkspace = workspace;
                 _solution = workspace.CurrentSolution;
                 foreach ((string projectPath, string path) in _addedWhileLoading)
@@ -118,9 +128,10 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             return new EvaluationCompletion.Cancelled();
         }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or InvalidDataException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception
+            is IOException or InvalidOperationException or ArgumentException or InvalidDataException or UnauthorizedAccessException or XmlException)
         {
-            return new EvaluationCompletion.Failed(exception.Message);
+            return FailToLoad(exception.Message);
         }
         finally
         {
@@ -595,7 +606,8 @@ internal sealed class LanguageWorkspace : IDisposable
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>
     /// The number, which is <see langword="null"/> when no declared name begins at the position; or cancelled when the
-    /// document is not open at that version or the request was cancelled; or failed when the position is outside the text.
+    /// document is not open at that version or the request was cancelled; or failed when the position is outside the text, or
+    /// code of the solution is not known in which the symbol could be used (REFHINT-016).
     /// </returns>
     public async Task<CountReferencesOutcome> CountReferencesAsync(string path, ulong version, uint position, uint limit, CancellationToken cancellationToken)
     {
@@ -610,6 +622,10 @@ internal sealed class LanguageWorkspace : IDisposable
             if (position > document.Text.Length)
             {
                 return new CountReferencesOutcome.Failed($"the position {position} is outside the text, which is {document.Text.Length} code units long");
+            }
+            if (_reasonWithoutCounts is not null)
+            {
+                return new CountReferencesOutcome.Failed(_reasonWithoutCounts);
             }
             isLoose = document.IsLoose;
             roslynDocument = (isLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
@@ -1244,8 +1260,36 @@ internal sealed class LanguageWorkspace : IDisposable
         return document.TryGetText(out SourceText? text) || (document.TryGetSyntaxTree(out SyntaxTree? tree) && tree.TryGetText(out text)) ? text : null;
     }
 
+    /// <summary>Notes that the solution could not be loaded because of <paramref name="message"/>. What an earlier load brought stays.</summary>
+    private EvaluationCompletion.Failed FailToLoad(string message)
+    {
+        lock (_lock)
+        {
+            if (_solution is null)
+            {
+                _reasonWithoutCounts = "The solution could not be loaded, so nobody knows how often something is used.";
+            }
+        }
+        return new EvaluationCompletion.Failed(message);
+    }
+
+    /// <summary>Returns why nothing can be counted without <paramref name="projects"/>, or <see langword="null"/> when there are none.</summary>
+    private static string? ReasonWithout(IReadOnlyList<string> projects)
+    {
+        const int NamedCount = 5;
+        if (projects.Count == 0)
+        {
+            return null;
+        }
+        // Agents may read this, so it names no folder.
+        string names = string.Join(", ", projects.Take(NamedCount).Select(Path.GetFileName));
+        string others = projects.Count > NamedCount ? $" and {projects.Count - NamedCount} more" : "";
+        return $"These projects could not be loaded, so nobody knows how often something is used: {names}{others}.";
+    }
+
     private void CloseSolutionLocked()
     {
+        _reasonWithoutCounts = null;
         foreach (string path in _warmUps.Keys.ToArray())
         {
             StopWarmUpLocked(path);

@@ -21,6 +21,12 @@ internal sealed class SolutionLoader(string solutionPath, string? configuration,
     private readonly Dictionary<ProjectId, ProjectInfo> _kept = [];
     private readonly Dictionary<string, List<ProjectInfo>> _keptByPath = new(ProjectPath.Comparer);
 
+    /// <summary>
+    /// The files of the C# projects that the solution names and whose code is not known after the load (REFHINT-016): the file is not there or cannot be
+    /// read, or nothing that the project refers to was found.
+    /// </summary>
+    public IReadOnlyList<string> UnloadedProjects { get; private set; } = [];
+
     /// <summary>Loads the solution.</summary>
     /// <param name="cancellationToken">Cancels the load.</param>
     /// <returns>A workspace with the solution, which the caller disposes.</returns>
@@ -67,6 +73,11 @@ internal sealed class SolutionLoader(string solutionPath, string? configuration,
                 Keep(await LoadPartAsync(LoaderFor(pair), paths, cancellationToken).ConfigureAwait(false), pair);
             }
         }
+        UnloadedProjects =
+        [
+            .. pairs.ProjectPaths.Where(path => Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase)
+                && (!_keptByPath.TryGetValue(path, out List<ProjectInfo>? kept) || kept.Exists(IsUnknown))),
+        ];
         // A project outside the solution that only projects with another pair need has not been loaded in its own one yet.
         foreach (string path in _loaded.Values.Select(project => project.FilePath).OfType<string>().Distinct(ProjectPath.Comparer).ToArray())
         {
@@ -99,6 +110,10 @@ internal sealed class SolutionLoader(string solutionPath, string? configuration,
             }
         }
     }
+
+    // Roslyn gives an empty project without an output for a project file that cannot be read, and one without references where the framework is missing.
+    private static bool IsUnknown(ProjectInfo project) =>
+        project.Documents.Count == 0 ? project.OutputFilePath is null : project.MetadataReferences.Count == 0 && project.ProjectReferences.Count == 0;
 
     // Roslyn takes some of a solution's projects only from a filter file, which names them.
     private async Task<IEnumerable<ProjectInfo>> LoadPartAsync(MSBuildProjectLoader loader, string[] projectPaths, CancellationToken cancellationToken)
