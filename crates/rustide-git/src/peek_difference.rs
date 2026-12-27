@@ -7,7 +7,11 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError};
 use rustide_editor_view::{AGENT_OPERATION_NOTE, AgentOperations, DifferencePlace, PEEK_DIFFERENCE, PEEK_DIFFERENCE_ARGUMENTS};
 use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage};
 
-use crate::{GitService, agent_paths::follow_then, compare_commands::LAST_COMMIT};
+use crate::{
+    GitService,
+    agent_paths::follow_then,
+    compare_commands::{LAST_COMMIT, remember_as},
+};
 
 /// Where the key of the command is bound: in the texts of the editor.
 const KEY_CONTEXT: &str = "Editor";
@@ -107,6 +111,8 @@ impl GitService {
                     }
                     match shown {
                         Ok(view) => {
+                            // Promoted to a tab it is the same comparison, which then comes back as any other does.
+                            remember_as(&view, compared.words(), app);
                             let followed = service.update(app, |git, update_context| git.follow_comparison(compared.opened_in(view), update_context));
                             if let Err(error) = followed {
                                 tracing::debug!(%error, "Git ended before a comparison opened");

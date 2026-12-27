@@ -592,7 +592,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - Opened again elsewhere in the document, the same view moves to the new line, shows the change there, takes the
     keyboard and keeps its height (decision).
   - Promote to Document puts this same comparison, with its carets, into a tab. When the comparison with the last commit
-    has a tab already, that one is shown, with the caret where it was in the view (decision).
+    has a tab already, that one is shown, with the caret where it was in the view (decision). The tab comes back after a
+    restart as any other of its kind (COMPARE-016).
   - It closes when the tab of the document closes and when the document is saved or moved to another path, whose changes
     are others (decision). When the document was closed or renamed before the version was read, nothing opens and the
     status bar says so (decision).

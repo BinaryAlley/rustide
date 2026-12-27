@@ -409,11 +409,16 @@ impl WantedComparison {
     /// Returns why the editor opened none.
     fn open(self, earlier_text: EarlierText, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
         let is_deleted = self.existing == ExistingVersions::Committed;
-        let words = KeptComparison::LastCommit.to_words(&self.top_folder, &self.file, is_deleted);
+        let words = self.words();
         let comparison = self.into_comparison(earlier_text);
         let view = if is_deleted { comparison.open_deleted(LAST_COMMIT, app) } else { comparison.open_kept_as(LAST_COMMIT, app) }?;
         remember_as(&view, words, app);
         Ok(view)
+    }
+
+    /// Returns the words by which its tab comes back with the solution (COMPARE-016).
+    pub(crate) fn words(&self) -> TabWords {
+        KeptComparison::LastCommit.to_words(&self.top_folder, &self.file, self.existing == ExistingVersions::Committed)
     }
 
     /// Returns the comparison for the editor, with `earlier_text` as what the last commit has.
