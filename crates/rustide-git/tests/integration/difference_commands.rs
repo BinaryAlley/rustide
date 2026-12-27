@@ -12,7 +12,7 @@ use rustide_user_interface::{CommandDispatcher, OUTSIDE_REFUSAL, StatusMessage, 
 use serde_json::{Value, json};
 
 use crate::{
-    agent_folders::{how_it_ended, run_as_agent},
+    agent_folders::{end_of_command, run_as_agent},
     repository_window::RepositoryWindow,
 };
 
@@ -429,7 +429,7 @@ fn difference_commands_when_an_agent_runs_them_should_need_a_permission_only_to_
     assert!(is_staged(&window, "one\ntwo\nthree\nfour\n5\n"));
     assert!(matches!(&refused, CommandOutcome::Failed { message } if message.contains("Discard Unsaved Work")), "{refused:?}");
     assert_eq!(count_after_refusal, json!(2));
-    assert_eq!(how_it_ended(&window.git.shell, &undone), [json!("finished"), Value::Null], "{undone:?}");
+    assert_eq!(end_of_command(&window.git.shell, &undone), ("finished".to_owned(), None), "{undone:?}");
     assert_eq!(state(&mut window)["differenceCount"], json!(1));
 }
 
@@ -498,7 +498,7 @@ fn undo_difference_when_something_changes_during_the_look_at_the_disk_should_do_
         let status = status_at_the_end(&window);
 
         // Assert
-        assert_eq!(how_it_ended(&window.git.shell, &outcome), [json!("failed"), json!(status)], "{case}: {outcome:?}");
+        assert_eq!(end_of_command(&window.git.shell, &outcome), ("failed".to_owned(), Some(status.clone())), "{case}: {outcome:?}");
         assert!(status.contains(said), "{case}: {status}");
         if case == "tab" {
             let path = window.repo.path(FILE).to_string_lossy().into_owned();
@@ -525,7 +525,7 @@ fn undo_difference_when_the_caret_moves_during_the_look_at_the_disk_should_undo_
 
     // Assert
     assert_eq!(moved, CommandOutcome::Completed);
-    assert_eq!(how_it_ended(&window.git.shell, &outcome), [json!("finished"), Value::Null], "{outcome:?}");
+    assert_eq!(end_of_command(&window.git.shell, &outcome), ("finished".to_owned(), None), "{outcome:?}");
     assert_eq!(after["differenceCount"], json!(1), "{after}");
     assert_eq!(after["differences"][0]["right"]["firstLine"], json!(5), "the second difference stays: {after}");
 }

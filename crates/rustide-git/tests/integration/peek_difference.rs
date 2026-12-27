@@ -14,7 +14,7 @@ use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, State
 use serde_json::{Value, json};
 
 use crate::{
-    agent_folders::{OUTSIDE_REFUSAL, how_it_ended, path_in_repository, run_as_agent, window_above_the_solution},
+    agent_folders::{OUTSIDE_REFUSAL, end_of_command, path_in_repository, run_as_agent, window_above_the_solution},
     changes_window::modified,
     repository_window::RepositoryWindow,
 };
@@ -726,8 +726,8 @@ fn peek_difference_when_an_agent_runs_it_in_its_folders_should_open_the_view() {
     let closed = run_as_agent(&window.git.shell, None, &[], "editor.peek-close", &[]);
 
     // Assert
-    let ended = [&outcome, &closed].map(|answer| how_it_ended(&window.git.shell, answer));
-    assert_eq!(ended, [[json!("finished"), Value::Null], [json!("finished"), Value::Null]], "{outcome:?}, {closed:?}");
+    let ended = [&outcome, &closed].map(|answer| end_of_command(&window.git.shell, answer));
+    assert_eq!(ended, [("finished".to_owned(), None), ("finished".to_owned(), None)], "{outcome:?}, {closed:?}");
     assert_eq!((shown["line"].clone(), shown["lineActions"][0].clone()), (json!(10), json!("Stage Line 10")), "{shown}");
 }
 
@@ -763,12 +763,10 @@ fn peek_difference_when_nothing_opens_should_tell_the_agent_why_its_operation_fa
         let outcome = run_as_agent(&window.git.shell, None, &[], PEEK, &[("path", path.as_str()), ("line", "10")]);
 
         // Assert
-        let context = window.git.shell.context.clone();
-        let ended = || how_it_ended(&window.git.shell, &outcome);
-        window.git.shell.wait_until("the operation has ended", |_| ended()[0] != json!("running"));
-        let [status, message] = ended();
-        assert_eq!((status, &message), (json!("failed"), &json!(context.read(StatusMessage::text).to_string())), "{case}: {outcome:?}");
-        assert!(message.as_str().is_some_and(|text| text.contains(said)), "{case}: {message}");
+        let (status, message) = end_of_command(&window.git.shell, &outcome);
+        let shown = window.git.shell.context.read(StatusMessage::text).to_string();
+        assert!(shown.contains(said), "{case}: {shown}");
+        assert_eq!((status.as_str(), message), ("failed", Some(shown)), "{case}: {outcome:?}");
         assert_eq!(document(&mut window)["peekDifference"], Value::Null, "{case}");
     }
 }

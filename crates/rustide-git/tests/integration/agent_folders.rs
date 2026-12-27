@@ -91,12 +91,15 @@ pub(crate) fn path_in_repository(name: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Waits until the command of an agent that answered with `outcome` has ended, and returns its `status` and `message` in `editor.agent-commands`.
+/// Waits until the command of an agent that answered with `outcome` has ended, and returns its `status` and `message`, as the state `editor.agent-commands`
+/// tells them to that agent, which is one without a connection.
 #[expect(clippy::panic, reason = "a command that did not begin must fail the test that waits for it")]
 pub(crate) fn end_of_command(shell: &GitShell, outcome: &CommandOutcome) -> (String, Option<String>) {
     let CommandOutcome::Started { operation } = outcome else { panic!("the command must answer with an operation: {outcome:?}") };
     let entry = |waiting: &GitShell| {
-        let told = waiting.context.read(|app| StateRegistry::read(app, "editor.agent-commands")).unwrap_or_default();
+        let read =
+            |app: &mut App| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StateRegistry::read(agent_app, "editor.agent-commands"));
+        let told = waiting.context.update(read).unwrap_or_default();
         let entries = told.get("operations").and_then(Value::as_array).cloned().unwrap_or_default();
         entries.into_iter().find(|entry| entry.get("operation").and_then(Value::as_u64) == Some(*operation)).unwrap_or_default()
     };
@@ -122,16 +125,6 @@ pub(crate) fn run_as_agent(
     let outcome = shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(connection), names_on, run));
     shell.context.run_until_parked();
     outcome
-}
-
-/// Returns how the operation ended that `outcome` answered an agent with, as the state `editor.agent-commands` tells that agent: its status and its message.
-/// They are nothing when the command answered otherwise, or when the state has no such operation.
-pub(crate) fn how_it_ended(shell: &GitShell, outcome: &CommandOutcome) -> [Value; 2] {
-    let CommandOutcome::Started { operation: number } = outcome else { return [Value::Null, Value::Null] };
-    let read = |app: &mut App| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StateRegistry::read(agent_app, "editor.agent-commands"));
-    let told = shell.context.update(read).unwrap_or_default();
-    let found = told.get("operations").and_then(Value::as_array).and_then(|all| all.iter().find(|entry| entry.get("operation") == Some(&json!(number))));
-    ["status", "message"].map(|field| found.and_then(|entry| entry.get(field)).cloned().unwrap_or_default())
 }
 
 /// Returns what `outcome` answered in a word: started, asked, completed or [`REFUSED_AS_OUTSIDE`], and any other answer as it is.
