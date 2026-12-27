@@ -30,7 +30,7 @@ use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
 use crate::{
-    ComparisonOfVersions, EditorView, StepDirection,
+    ComparisonOfVersions, EditorView, StepDirection, VersionName,
     compared_editor::{ComparedRole, KeyboardSide, join_editors},
     comparison_access::{FollowedPaths, number_of_name},
     comparison_file_list::PlaceInFileList,
@@ -82,11 +82,11 @@ pub struct ComparisonWithFile {
     /// What the file is called in this version, which differs when it was renamed since. Its extension tells the language.
     pub earlier_path: PathBuf,
     /// What the earlier version is called, such as the short id of a commit.
-    pub earlier_version: SharedString,
+    pub earlier_version: VersionName,
     /// What the earlier version is: a text, or why there is none.
     pub earlier_text: EarlierText,
     /// What the file as it is now is called, such as "Working tree".
-    pub version: SharedString,
+    pub version: VersionName,
 }
 
 /// What a comparison shows at its right.
@@ -145,7 +145,7 @@ pub struct ComparisonDocument {
     /// What the file was called in the version at the left.
     pub(crate) earlier_path: PathBuf,
     /// What the versions are called, the left one first.
-    pub(crate) versions: [SharedString; 2],
+    pub(crate) versions: [VersionName; 2],
     /// Where the paths of both versions lead, as far as somebody looked: what decides about agents.
     pub(crate) followed: FollowedPaths,
     /// The identifier under which the document well keeps the tab.
@@ -222,7 +222,7 @@ impl ComparisonWithFile {
     ///
     /// Returns why it was not opened: an agent wants it that may not use one of the files, or there is no main window.
     pub fn open(self, app: &mut App) -> Result<(), String> {
-        let version = self.earlier_version.clone();
+        let version = self.earlier_version.shown().clone();
         self.open_kept_as(&version, app).map(drop)
     }
 
@@ -383,13 +383,23 @@ impl ComparisonDocument {
     /// Returns what stands above the text on `side` (COMPARE-012).
     pub fn name_above(&self, side: ComparedSide, app: &App) -> SharedString {
         let name = self.name(side);
-        // One editor for both has both names above it, unless they are versions of a file that has kept its name (COMPARE-012).
-        let is_renamed = self.earlier_path.file_name() != self.document().read(app).file_path().file_name();
-        if self.drawn_mode(app) != ComparisonMode::Inline || !(self.is_of_two_files() || is_renamed) {
+        if self.drawn_mode(app) != ComparisonMode::Inline {
             return name;
         }
-        let between = if self.is_of_two_files() { "vs." } else { "\u{2192}" };
-        format!("{} {between} {name}", self.name(ComparedSide::Left)).into()
+        // One editor for both has both names above it, unless they are versions of a file that has kept its name and the left one goes without saying
+        // (COMPARE-012).
+        let left_name = self.name(ComparedSide::Left);
+        if self.is_of_two_files() {
+            return format!("{left_name} vs. {name}").into();
+        }
+        let [left_version, right_version] = &self.versions;
+        if self.earlier_path.file_name() != self.document().read(app).file_path().file_name() {
+            format!("{left_name} \u{2192} {name}").into()
+        } else if left_version.is_told_at_left() {
+            format!("{left_name} \u{2192} ({})", right_version.shown()).into()
+        } else {
+            name
+        }
     }
 
     /// Shows the earlier version that `comparison` has in place of the one at the left, unless it is that. What is in view stays (COMPARE-051).
@@ -923,7 +933,8 @@ fn title_of(right: RightText, left: &Path, file: &Path) -> Guarded<SharedString>
 }
 
 /// Returns the name of the file at `path` with `version`, if it has one, and the full path for the tooltip.
-fn name_of(path: &Path, version: &str) -> (SharedString, SharedString) {
+fn name_of(path: &Path, version: &VersionName) -> (SharedString, SharedString) {
+    let version = version.shown();
     if version.is_empty() {
         return (file_name(path).into(), path.display().to_string().into());
     }

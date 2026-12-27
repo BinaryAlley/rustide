@@ -16,7 +16,7 @@ use gpui::{
     point, px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, MenuItem};
-use rustide_editor_view::{ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, StepDirection};
+use rustide_editor_view::{ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, StepDirection, VersionName};
 use rustide_text::{ComparedSide, EncodingDetection};
 use rustide_user_interface::{
     ActiveTheme, AgentConnections, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, FileAccess, ListScrollBar, MenuPopup, MenuPopupEvent,
@@ -1114,7 +1114,7 @@ impl WantedVersions {
             ComparedSide::Right => ((right, &self.file.path), (left, old_place), right_path, ChangeKind::Deleted),
         };
         if self.file.kind == missing_kind {
-            return ComparedVersion { path: path.clone(), version: MISSING_VERSION.into(), text: EarlierText::Missing };
+            return ComparedVersion { path: path.clone(), version: VersionName::from(MISSING_VERSION).told_at_left(), text: EarlierText::Missing };
         }
         let reading = CommittedReading {
             reader: Arc::clone(&self.reader),
@@ -1125,7 +1125,7 @@ impl WantedVersions {
             detection: self.detection,
             compared_with: Some((other.0.clone(), other.1.clone())),
         };
-        ComparedVersion { path: path.clone(), version: short_id(this.0).into(), text: reading.read_or_tell() }
+        ComparedVersion { path: path.clone(), version: VersionName::from(short_id(this.0)).told_at_left(), text: reading.read_or_tell() }
     }
 }
 

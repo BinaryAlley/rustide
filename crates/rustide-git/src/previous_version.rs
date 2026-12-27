@@ -7,7 +7,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Task};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandParameter, ParameterKind};
-use rustide_editor_view::ComparisonOfVersions;
+use rustide_editor_view::{ComparisonOfVersions, VersionName};
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{CommandDispatcher, FileAccess, SystemEncoding};
 
@@ -140,7 +140,7 @@ impl CommittedFile {
             revision: commit.parents.first().cloned(),
             path: on_this_computer(&self.top_folder, &earlier_place)?,
             place: earlier_place,
-            name: self.name_before(&commit).into(),
+            name: self.name_before(&commit),
         };
         let right = WantedVersion {
             revision: Some(self.revision_of(&commit, &changed, reader)),
@@ -159,10 +159,11 @@ impl CommittedFile {
     }
 
     /// Returns what the version before `commit` is called: the short id of its first parent, which says so when there are others.
-    fn name_before(&self, commit: &HistoryCommit) -> String {
+    fn name_before(&self, commit: &HistoryCommit) -> VersionName {
         let parent = commit.parents.first().map_or_default(|id| short_id(id));
         // The other parents of a stash are how Git keeps it, not something that was merged.
-        if commit.is_merge() && !self.is_stash { format!("{parent}, first parent") } else { parent }
+        let shown = if commit.is_merge() && !self.is_stash { format!("{parent}, first parent") } else { parent.clone() };
+        VersionName::new(shown, parent).told_at_left()
     }
 
     /// Returns the commit that has the text of `changed`: `commit`, or the one in which Git keeps the files of a stash that it did not know.

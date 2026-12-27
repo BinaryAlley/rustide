@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, AppContext as _, AsyncApp, Context, SharedString, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, WeakEntity};
 use rustide_commands::CommandOrigin;
-use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EarlierText};
+use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EarlierText, VersionName};
 use rustide_user_interface::{FileAccess, SystemEncoding};
 
 use crate::{
@@ -15,9 +15,6 @@ use crate::{
     compare_conflict::ConflictSides,
     compared_versions::{AskedComparison, ReadComparison, ReadVersions, ShownVersions, WantedRight, WantedVersion, WantedVersions},
 };
-
-/// What the staged version is called above the texts (COMPARE-012).
-const STAGED: &str = "Staged";
 
 /// What the tab of a comparison with the staged version is kept as, whichever that is (COMPARE-051).
 const STAGED_VERSION: &str = "the staged version";
@@ -74,8 +71,8 @@ impl IndexComparison {
         };
         let path = on_this_computer(place)?;
         let in_stage =
-            |stage: IndexStage, name: SharedString| WantedVersion { revision: Some(stage.name().to_owned()), place: place.clone(), path: path.clone(), name };
-        let staged = in_stage(IndexStage::Staged, STAGED.into());
+            |stage: IndexStage, name: VersionName| WantedVersion { revision: Some(stage.name().to_owned()), place: place.clone(), path: path.clone(), name };
+        let staged = in_stage(IndexStage::Staged, VersionName::new("Staged", "staged").told_at_left());
         let (left, right, kept_as) = match self {
             Self::CommitWithStaged => {
                 let commit = snapshot.commit.clone().ok_or_else(|| "The repository has no commit to compare with yet.".to_owned())?;

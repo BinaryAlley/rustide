@@ -84,7 +84,7 @@ impl ComparisonDocument {
         json!({
             "name": file_name(&path),
             "path": path.display().to_string(),
-            "version": (!self.is_of_two_files()).then_some(version.as_ref()),
+            "version": (!self.is_of_two_files()).then(|| version.in_state().as_ref()),
             "snapshotVersion": model.map(|text| text.version().get()),
             "canEdit": has_document && model.is_some(),
             "lineEnding": line_ending.map(LineEnding::name),

@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, SharedString, WeakEntity};
-use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, ComparisonWithFile, EarlierText};
+use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, ComparisonWithFile, EarlierText, VersionName};
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{CommandDispatcher, FileAccess};
 
@@ -16,9 +16,6 @@ use crate::{
     index_comparison::IndexComparison,
     reading_guard::ReadingGuard,
 };
-
-/// What the file on the disk is called above the texts (COMPARE-012).
-pub(crate) const WORKING_TREE: &str = "Working tree";
 
 /// Which comparison is asked for, as far as that is known before Git is asked.
 pub(crate) struct AskedComparison {
@@ -40,7 +37,7 @@ pub(crate) struct WantedVersion {
     /// That path on this computer.
     pub(crate) path: PathBuf,
     /// What the version is called when it exists.
-    pub(crate) name: SharedString,
+    pub(crate) name: VersionName,
 }
 
 /// What stands at the right.
@@ -88,7 +85,7 @@ pub(crate) struct ShownVersions {
     /// Which versions they are, the left one first.
     ids: [VersionId; 2],
     /// What they are called.
-    names: [SharedString; 2],
+    names: [VersionName; 2],
     /// The path that the file has in the left one.
     left_path: PathBuf,
 }
@@ -120,6 +117,11 @@ pub(crate) struct VersionsReader {
     guard: Arc<ReadingGuard>,
 }
 
+/// Returns what the file on the disk is called (COMPARE-012, COMPARE-101).
+pub(crate) fn working_tree() -> VersionName {
+    VersionName::new("Working tree", "workingTree")
+}
+
 impl WantedRight {
     /// Returns the path of the file at the right.
     pub(crate) fn path(&self) -> &Path {
@@ -130,10 +132,10 @@ impl WantedRight {
     }
 
     /// Returns what the version at the right is called when it exists.
-    fn name(&self) -> SharedString {
+    fn name(&self) -> VersionName {
         match self {
             Self::Version(version) => version.name.clone(),
-            Self::File(_) => WORKING_TREE.into(),
+            Self::File(_) => working_tree(),
             Self::DeletedFile(_) => MISSING_VERSION.into(),
         }
     }
@@ -250,7 +252,9 @@ impl VersionsReader {
     /// Reads `version` of `wanted`, which has `id` and is compared with `other`, or with the file when that is `None`.
     fn version(&self, wanted: &WantedVersions, (version, id): (&WantedVersion, &VersionId), other: Option<&WantedVersion>) -> ComparedVersion {
         let Some(commit) = version.revision.clone().filter(|_| *id != VersionId::Missing) else {
-            return ComparedVersion { path: version.path.clone(), version: MISSING_VERSION.into(), text: EarlierText::Missing };
+            let missing = VersionName::from(MISSING_VERSION);
+            let name = if version.name.is_told_at_left() { missing.told_at_left() } else { missing };
+            return ComparedVersion { path: version.path.clone(), version: name, text: EarlierText::Missing };
         };
         let reading = CommittedReading {
             reader: Arc::clone(&self.reader),

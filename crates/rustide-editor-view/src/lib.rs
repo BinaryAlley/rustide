@@ -129,6 +129,7 @@ mod text_pieces;
 mod text_room;
 mod unnecessary_code;
 mod using_directives;
+mod version_name;
 mod white_space_marks;
 mod whole_text_request;
 mod whole_versions;
@@ -155,3 +156,4 @@ pub use shown_completion_list::{ShownCompletionList, answered_completion_list, o
 pub use structure_providers::StructureProviders;
 pub use symbol_results_windows::register_symbol_results_window;
 pub use text_editor::{TEXT_EDITOR, register_text_editor};
+pub use version_name::VersionName;

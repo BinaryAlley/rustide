@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use crate::{
     agent_folders::{OUTSIDE_REFUSAL, path_in_repository, run_as_agent, window_above_the_solution},
     changes_window::{ChangesWindow, in_conflict, modified, row_selector, staged},
-    git_shell::{changed, work_path},
+    git_shell::{GitShell, changed, work_path},
+    repository_window::{RepositoryWindow, example_repository},
 };
 
 /// The command.
@@ -33,6 +34,18 @@ pub(crate) fn shown(changes: &ChangesWindow) -> Option<Shown> {
         let text = |side| view.editor(side).read(app).model().map_or_default(|model| model.snapshot().to_text());
         let sides = [ComparedSide::Left, ComparedSide::Right];
         Some((sides.map(|side| view.name(side).to_string()), sides.map(text)))
+    })
+}
+
+/// Shows the comparison in the active tab in one editor for both texts, and returns the line above it (COMPARE-012) and what the state calls its versions.
+pub(crate) fn line_above_one_editor(shell: &mut GitShell) -> Option<(String, [Value; 2])> {
+    shell.run("comparison.set-view-mode", &[("mode", "inline")]);
+    shell.context.run_until_parked();
+    shell.context.read(|app| {
+        let comparison = shell.documents.read(app).active()?.view().clone().downcast::<ComparisonDocument>().ok()?;
+        let state = StateRegistry::read(app, "comparison.active")?;
+        let line = comparison.read(app).name_above(ComparedSide::Right, app).to_string();
+        Some((line, ["left", "right"].map(|side| state[side]["version"].clone())))
     })
 }
 
@@ -105,6 +118,38 @@ fn compare_with_unmodified_when_the_file_was_changed_after_staging_should_compar
         assert_eq!(texts[0], expected_text, "section: {section:?}");
         assert!(expected_name.is_none_or(|name| names[0] == name), "section: {section:?}, {names:?}");
         assert_eq!(names[1], "Cart.cs (Working tree)", "section: {section:?}");
+    }
+}
+
+/// Covers COMPARE-012 and COMPARE-101: with one editor for both, the line above names the left version too unless it is the last commit. The state calls the
+/// versions by names of its own.
+#[test]
+fn compare_with_unmodified_when_shown_in_one_editor_should_name_what_is_not_the_last_commit() {
+    let cases = [
+        (Some("changes"), "Cart.cs (Staged) \u{2192} (Working tree)", Some("staged"), "workingTree"),
+        (Some("staged"), "Cart.cs (Staged)", None, "staged"),
+        (None, "Cart.cs (Working tree)", None, "workingTree"),
+    ];
+    for (section, expected, left, right) in cases {
+        // Arrange
+        let repository = example_repository();
+        repository.write("src/Cart.cs", "cart\nstaged\n").expect("the file can be written");
+        repository.git(["add", "--all"]).expect("git works");
+        repository.write("src/Cart.cs", "cart\nstaged\nchanged\n").expect("the file can be written");
+        let commit = repository.git(["rev-parse", "HEAD"]).expect("the head");
+        let mut window = RepositoryWindow::open(repository).expect("the window opens");
+        window.git.shell.context.update(register_text_editor).expect("the editor registers once");
+        let path = window.repo.path("src/Cart.cs").to_string_lossy().into_owned();
+        let arguments: Vec<(&str, &str)> = [("path", path.as_str())].into_iter().chain(section.map(|name| ("section", name))).collect();
+
+        // Act
+        window.run(COMPARE, &arguments);
+
+        // Assert
+        window.wait_state("comparison.active", |state| state["differenceCount"].is_number());
+        let (line, versions) = line_above_one_editor(&mut window.git.shell).expect("a comparison is shown");
+        assert_eq!(line, expected, "section: {section:?}");
+        assert_eq!(versions, [json!(left.or_else(|| commit.get(..8))), json!(right)], "section: {section:?}");
     }
 }
 

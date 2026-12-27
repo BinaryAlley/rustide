@@ -2,8 +2,9 @@
 
 use std::{path::Path, rc::Rc};
 
-use gpui::{App, Context, Entity, SharedString};
+use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_editor_view::VersionName;
 use rustide_user_interface::{CommandDispatcher, FileAccess};
 
 use crate::{GitService, IndexStage, OngoingOperation, OngoingOperationKind, index_comparison::IndexComparison};
@@ -67,13 +68,13 @@ impl ConflictSides {
     }
 
     /// Returns where Git has the version at the left and that at the right while `operation` is in progress, each with what it is called.
-    pub(crate) fn versions(self, operation: Option<&OngoingOperation>) -> [(IndexStage, SharedString); 2] {
+    pub(crate) fn versions(self, operation: Option<&OngoingOperation>) -> [(IndexStage, VersionName); 2] {
         let versions = match self {
             Self::CurrentAndIncoming => [ConflictVersion::Current, ConflictVersion::Incoming],
             Self::Current => [ConflictVersion::Common, ConflictVersion::Current],
             Self::Incoming => [ConflictVersion::Common, ConflictVersion::Incoming],
         };
-        versions.map(|version| (version.stage(operation), version.shown_name(operation)))
+        versions.map(|version| (version.stage(operation), version.name(operation)))
     }
 }
 
@@ -88,15 +89,16 @@ impl ConflictVersion {
         }
     }
 
-    /// Returns what the version is called above its text, with its branch or commit when `operation` tells it.
-    fn shown_name(self, operation: Option<&OngoingOperation>) -> SharedString {
-        match (self, operation) {
-            (Self::Common, _) => "Common".into(),
-            (Self::Current, Some(ongoing)) => format!("Current, {}", ongoing.current).into(),
-            (Self::Current, None) => "Current".into(),
-            (Self::Incoming, Some(ongoing)) => format!("Incoming, {}", ongoing.incoming).into(),
-            (Self::Incoming, None) => "Incoming".into(),
-        }
+    /// Returns what the version is called: above its text with its branch or commit when `operation` tells it, and in the state without (COMPARE-101).
+    fn name(self, operation: Option<&OngoingOperation>) -> VersionName {
+        let name = match (self, operation) {
+            (Self::Common, _) => VersionName::new("Common", "common"),
+            (Self::Current, Some(ongoing)) => VersionName::new(format!("Current, {}", ongoing.current), "current"),
+            (Self::Current, None) => VersionName::new("Current", "current"),
+            (Self::Incoming, Some(ongoing)) => VersionName::new(format!("Incoming, {}", ongoing.incoming), "incoming"),
+            (Self::Incoming, None) => VersionName::new("Incoming", "incoming"),
+        };
+        name.told_at_left()
     }
 }
 

@@ -18,7 +18,7 @@ use crate::{
     changes_commands::{COMPARE_WITH_UNMODIFIED, TOGGLE_OPEN_AS_DEFAULT_ACTION},
     changes_rows::absolute_os_path,
     changes_window::{section_named, short_id},
-    compared_versions::WORKING_TREE,
+    compared_versions::working_tree,
     git_settings::OPEN_FILE_AS_DEFAULT_ACTION,
     reading_guard::{LookedUp, ReadingGuard},
     repository_snapshot::document_path_in,
@@ -328,8 +328,8 @@ impl WantedComparison {
     /// Returns the comparison for the editor, with `earlier_text` as what the last commit has.
     fn into_comparison(self, earlier_text: EarlierText) -> ComparisonWithFile {
         let (earlier, present) = match self.existing {
-            ExistingVersions::Both => (short_id(&self.commit).into(), WORKING_TREE.into()),
-            ExistingVersions::Present => (MISSING_VERSION.into(), WORKING_TREE.into()),
+            ExistingVersions::Both => (short_id(&self.commit).into(), working_tree()),
+            ExistingVersions::Present => (MISSING_VERSION.into(), working_tree()),
             ExistingVersions::Committed => (short_id(&self.commit).into(), MISSING_VERSION.into()),
         };
         ComparisonWithFile { file: self.file, earlier_path: self.committed_path, earlier_version: earlier, earlier_text, version: present }

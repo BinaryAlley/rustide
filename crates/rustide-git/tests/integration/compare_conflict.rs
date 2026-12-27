@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::{
     agent_folders::{OUTSIDE_REFUSAL, path_in_repository, run_as_agent, window_above_the_solution},
     changes_window::{ChangesWindow, in_conflict, modified, row_selector, snapshot_of},
-    compare_staged::shown,
+    compare_staged::{line_above_one_editor, shown},
     git_shell::work_path,
 };
 
@@ -192,5 +192,25 @@ fn compare_conflict_when_an_agent_compares_a_file_should_stay_in_its_folders() {
         assert_eq!(outcome, expected, "path: {path}");
         assert_eq!(shown(&changes).is_some(), is_open, "path: {path}");
         assert_eq!(changes.git.shell.reader.committed_file_reads().is_empty(), !is_open, "path: {path}");
+    }
+}
+
+/// Covers COMPARE-012 and COMPARE-101: with one editor for both, the line above says what the removed lines are of. The state names the sides without a branch.
+#[test]
+fn compare_conflict_when_shown_in_one_editor_should_name_both_sides() {
+    let cases = [
+        ("currentAndIncoming", "clash.txt (Current, main) \u{2192} (Incoming, topic)", ["current", "incoming"]),
+        ("current", "clash.txt (Common) \u{2192} (Current, main)", ["common", "current"]),
+        ("incoming", "clash.txt (Common) \u{2192} (Incoming, topic)", ["common", "incoming"]),
+    ];
+    for (sides, line, versions) in cases {
+        // Arrange
+        let mut changes = window_during(Some(OngoingOperationKind::Merge)).expect("the window opens");
+
+        // Act
+        compare(&mut changes, sides);
+
+        // Assert
+        assert_eq!(line_above_one_editor(&mut changes.git.shell), Some((line.to_owned(), versions.map(|name| json!(name)))), "sides: {sides}");
     }
 }

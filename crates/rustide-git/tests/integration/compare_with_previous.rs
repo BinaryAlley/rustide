@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     agent_folders::{OUTSIDE_REFUSAL, path_in_repository, run_as_agent, window_above_the_solution},
     changes_window::{ChangesWindow, snapshot_of},
-    compare_staged::shown,
+    compare_staged::{line_above_one_editor, shown},
     git_shell::work_path,
     repository_window::{RepositoryWindow, example_repository},
 };
@@ -144,6 +144,31 @@ fn compare_with_previous_when_a_version_is_special_should_name_it() {
 
         // Assert
         assert_eq!(shown(&changes), Some((names, texts.map(str::to_owned))), "case: {case}, message bar: {}", changes.bar_text());
+    }
+}
+
+/// Covers COMPARE-012, COMPARE-072 and COMPARE-101: with one editor for both, the line above names the version before too, and says when it is only the first
+/// parent of a merge. The state has the commits alone.
+#[test]
+fn compare_with_previous_when_shown_in_one_editor_should_name_both_versions() {
+    let cases = [
+        (vec![PARENT], None, "New.cs (a1a2a3a4) \u{2192} (c1c2c3c4)"),
+        (vec![PARENT, OTHER_PARENT], None, "New.cs (a1a2a3a4, first parent) \u{2192} (c1c2c3c4)"),
+        (vec![PARENT], Some("Old.cs"), "Old.cs (a1a2a3a4) \u{2192} New.cs (c1c2c3c4)"),
+    ];
+    for (parents, old_path, expected) in cases {
+        // Arrange
+        let mut changes = ChangesWindow::with_files(Vec::new()).expect("the window opens");
+        changes.git.shell.context.update(register_text_editor).expect("the editor registers once");
+        let texts = [(PARENT, old_path.unwrap_or("New.cs"), "old\n"), (COMMIT, "New.cs", "new\n")];
+        add_commit(&changes, &parents, vec![file("New.cs", ChangeKind::Modified, old_path)], &texts);
+
+        // Act
+        compare(&mut changes, "New.cs", COMMIT);
+
+        // Assert
+        let versions = [json!("a1a2a3a4"), json!("c1c2c3c4")];
+        assert_eq!(line_above_one_editor(&mut changes.git.shell), Some((expected.to_owned(), versions)), "parents: {}, before: {old_path:?}", parents.len());
     }
 }
 

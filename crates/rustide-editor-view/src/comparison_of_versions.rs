@@ -2,11 +2,11 @@
 
 use std::{path::PathBuf, rc::Rc};
 
-use gpui::{App, AppContext as _, Entity, SharedString, WeakEntity};
+use gpui::{App, AppContext as _, Entity, WeakEntity};
 use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, main_document_well};
 
 use crate::{
-    ComparedFileList, ComparisonDocument, ComparisonWithFile, EarlierText, StepDirection,
+    ComparedFileList, ComparisonDocument, ComparisonWithFile, EarlierText, StepDirection, VersionName,
     comparison_access::number_of_name,
     comparison_document::{RightSource, RightText},
     comparison_file_list::PlaceInFileList,
@@ -47,7 +47,7 @@ pub struct ComparedVersion {
     /// The full path that the file has in this version. Its extension tells the language.
     pub path: PathBuf,
     /// What the version is called, such as the short id of a commit.
-    pub version: SharedString,
+    pub version: VersionName,
     /// What it is: a text, or why there is none.
     pub text: EarlierText,
 }
