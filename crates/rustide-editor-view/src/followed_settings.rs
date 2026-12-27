@@ -14,7 +14,7 @@ use std::mem;
 
 use gpui::{App, Context, Subscription};
 use rustide_commands::{CommandError, CommandId};
-use rustide_editor::{EditorModel, Indentation, LineSpacing, TypingOverSelection};
+use rustide_editor::{EditorModel, Indentation, LineSpacing, RectangleEditing, TypingOverSelection};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{Setting, SettingsRegistry};
 
@@ -136,6 +136,13 @@ pub(crate) const ADAPTIVE_FORMATTING: Setting<bool> = Setting {
     description: "Whether a file that is indented with tabs goes on with tabs. While it is off, every file is indented with spaces.",
 };
 
+/// Whether a rectangle is edited as one box (EDITOR-144).
+pub(crate) const BOX_SELECTION: Setting<bool> = Setting {
+    name: "editor.box-selection",
+    default: false,
+    description: "Whether a selected rectangle is one box, which is copied and pasted as a block and which an arrow key leaves, instead of a caret on each line.",
+};
+
 /// A setting that is on or off and that every open editor follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditorSwitch {
@@ -185,6 +192,8 @@ pub(crate) enum EditorSwitch {
     ShowErrorSquiggles,
     /// [`ADAPTIVE_FORMATTING`].
     AdaptiveFormatting,
+    /// [`BOX_SELECTION`].
+    BoxSelection,
 }
 
 impl EditorSwitch {
@@ -213,6 +222,7 @@ impl EditorSwitch {
         Self::ViewZeroWidthCharacters,
         Self::ShowErrorSquiggles,
         Self::AdaptiveFormatting,
+        Self::BoxSelection,
     ];
 
     /// Returns its setting.
@@ -241,6 +251,7 @@ impl EditorSwitch {
             Self::ViewZeroWidthCharacters => &VIEW_ZERO_WIDTH_CHARACTERS,
             Self::ShowErrorSquiggles => &SHOW_ERROR_SQUIGGLES,
             Self::AdaptiveFormatting => &ADAPTIVE_FORMATTING,
+            Self::BoxSelection => &BOX_SELECTION,
         }
     }
 
@@ -345,6 +356,7 @@ impl EditorView {
             model.hide_structure_guides();
         }
         model.set_indentation(own_indentation.unwrap_or(Indentation::Spaces));
+        model.set_rectangle_editing(if settings.is_on(EditorSwitch::BoxSelection) { RectangleEditing::Box } else { RectangleEditing::Carets });
         let surrounds = settings.is_on(EditorSwitch::SurroundSelections);
         model.set_typing_over_selection(if surrounds { TypingOverSelection::Surrounds } else { TypingOverSelection::Replaces });
         let layout = model.settings().column_layout();

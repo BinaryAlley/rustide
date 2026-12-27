@@ -1,5 +1,6 @@
 //! Integration tests for `rustide-editor`.
 
+mod box_selection;
 mod brace_indentation_provider;
 mod bracket_pair;
 mod hostile_input;

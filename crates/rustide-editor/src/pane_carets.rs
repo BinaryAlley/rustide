@@ -15,6 +15,8 @@ pub struct PaneCarets {
     pub(crate) selections: Selections,
     /// The rectangle that the column caret commands extend, while they run one after another.
     pub(crate) column_selection: Option<ColumnSelection>,
+    /// Whether the carets are those of a rectangle (EDITOR-144).
+    pub(crate) has_rectangle: bool,
     /// The selections that Expand Selection grew from, most recent last.
     pub(crate) expansions: Vec<Selections>,
     /// The pairs that typing inserted and a caret is still between.
@@ -47,7 +49,7 @@ impl PaneCarets {
 
     /// Returns `selections` of the text at `version`, with nothing under way.
     pub(crate) const fn new(selections: Selections, version: TextVersion) -> Self {
-        Self { selections, column_selection: None, expansions: Vec::new(), inserted_pairs: Vec::new(), version }
+        Self { selections, column_selection: None, has_rectangle: false, expansions: Vec::new(), inserted_pairs: Vec::new(), version }
     }
 
     /// Returns the carets and their selections where they are in the text of `buffer` as it is now. Carets that came to touch are one.

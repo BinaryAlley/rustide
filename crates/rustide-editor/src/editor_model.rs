@@ -17,8 +17,8 @@ use rustide_text::{
 use crate::{
     BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, ColumnLayout, ComparedRows, CopiedText, DisplayRow, EditorError, EditorSettings,
     Indentation, IndentationProvider, InvisibleCharacters, LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining,
-    PaneCarets, PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion,
-    TextToChange, TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
+    PaneCarets, PreparedChange, RectangleEditing, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind,
+    StructureRegion, TextToChange, TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{
         first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_part_around,
@@ -52,6 +52,10 @@ pub struct EditorModel {
     selections: Selections,
     /// The rectangle the column caret commands extend, while they run one after another (EDITOR-103).
     column_selection: Option<ColumnSelection>,
+    /// Whether the carets are those of a rectangle, which typing leaves as it is (EDITOR-144).
+    has_rectangle: bool,
+    /// How a rectangle is edited (EDITOR-144).
+    rectangle_editing: RectangleEditing,
     /// The selections Expand Selection grew from, most recent last, for Contract Selection (EDITOR-108).
     expansions: Vec<Selections>,
     /// The line ending new lines get.
@@ -105,6 +109,8 @@ impl EditorModel {
             buffer,
             selections: Selections::default(),
             column_selection: None,
+            has_rectangle: false,
+            rectangle_editing: RectangleEditing::default(),
             expansions: Vec::new(),
             line_ending,
             settings,
@@ -346,6 +352,7 @@ impl EditorModel {
         }
         mem::swap(&mut self.selections, &mut carets.selections);
         mem::swap(&mut self.column_selection, &mut carets.column_selection);
+        mem::swap(&mut self.has_rectangle, &mut carets.has_rectangle);
         mem::swap(&mut self.expansions, &mut carets.expansions);
         mem::swap(&mut self.inserted_pairs, &mut carets.inserted_pairs);
     }
@@ -393,10 +400,13 @@ impl EditorModel {
     }
 
     /// Moves every caret by `movement`, moving or extending its selection by `mode`. Collapsed regions are stepped over
-    /// as a whole, and carets that come to touch merge (EDITOR-100).
+    /// as a whole, and carets that come to touch merge (EDITOR-100). A box is left first, for its primary caret (EDITOR-144).
     pub fn move_caret(&mut self, movement: Movement, mode: SelectionMode) {
         let snapshot = self.buffer.snapshot();
         self.history.break_merging();
+        if self.has_box() {
+            self.selections = Selections::new(self.selection());
+        }
         let has_virtual_space = !self.selections.is_single() && self.selections.virtual_spaces().any(|space| space != VirtualSpace::default());
         let carets: Vec<Caret> = self
             .selections
@@ -412,6 +422,7 @@ impl EditorModel {
         let moved = Selections::from_carets(carets, primary);
         self.selections = if moved.is_single() { moved.without_virtual_space() } else { moved };
         self.column_selection = None;
+        self.has_rectangle = false;
         self.expansions.clear();
         if mode == SelectionMode::Move && matches!(movement, Movement::Up | Movement::Down | Movement::LineStart | Movement::LineEnd) {
             self.place_caret_at_indentation();
@@ -833,8 +844,18 @@ impl EditorModel {
         Ok(self.restore_selections(last.map(|entry| entry.after)))
     }
 
+    /// Sets how a rectangle is edited (EDITOR-144), which counts at once for one that is selected.
+    pub const fn set_rectangle_editing(&mut self, editing: RectangleEditing) {
+        self.rectangle_editing = editing;
+    }
+
+    /// Returns whether a rectangle of several lines is selected that is edited as one box (EDITOR-144).
+    pub fn has_box(&self) -> bool {
+        self.has_rectangle && self.rectangle_editing == RectangleEditing::Box && !self.selections.is_single()
+    }
+
     /// Returns the selected texts, one per line in text order when there are several selections, or the carets' whole
-    /// lines when nothing is selected (EDITOR-071, EDITOR-101).
+    /// lines when nothing is selected (EDITOR-071, EDITOR-101). A box also has a line for each row without text (EDITOR-144).
     pub fn copy(&self) -> CopiedText {
         let snapshot = self.buffer.snapshot();
         if self.selections.all().all(|selection| selection.is_empty()) {
@@ -844,7 +865,7 @@ impl EditorModel {
         let texts: Vec<String> = self
             .selections
             .all()
-            .filter(|selection| !selection.is_empty())
+            .filter(|selection| !selection.is_empty() || self.has_box())
             .filter_map(|selection| snapshot.text_in(selection.range()).ok())
             .map(Cow::into_owned)
             .collect();
@@ -1795,6 +1816,7 @@ impl EditorModel {
     fn replace_selections(&mut self, selections: Selections) {
         self.selections = selections;
         self.column_selection = None;
+        self.has_rectangle = false;
         self.expansions.clear();
         self.history.break_merging();
         self.forget_pairs_left();
@@ -2042,6 +2064,7 @@ impl EditorModel {
         });
         let primary = head.0.get().saturating_sub(first.get());
         self.selections = Selections::from_carets(carets.collect(), primary);
+        self.has_rectangle = true;
         self.history.break_merging();
         self.expansions.clear();
         self.forget_pairs_left();
@@ -2366,16 +2389,21 @@ impl EditorModel {
     /// at the indentation of an empty line with the line's whole indentation, in the file's kind, in place of the white
     /// space the line holds (EDITOR-131).
     fn typing_edit(&self, snapshot: &TextSnapshot, caret: &Caret, text: &str, head: usize) -> CaretEdit {
-        let (range, fill) = match caret.padding {
+        let (range, fill) = self.place_to_type(snapshot, caret);
+        let head = fill.len().saturating_add(head);
+        CaretEdit { range, text: format!("{fill}{text}"), anchor: head, head, virtual_space: VirtualSpace::default() }
+    }
+
+    /// Returns what a text that is typed at `caret` replaces, and what goes before it to fill the line up to the caret.
+    pub(crate) fn place_to_type(&self, snapshot: &TextSnapshot, caret: &Caret) -> (Range<ByteOffset>, String) {
+        match caret.padding {
             Padding::Indentation if caret.selection.is_empty() => {
                 let line = snapshot.line_of(caret.selection.head);
                 let columns = line_indentation(snapshot, line, &self.settings).saturating_add(caret.virtual_space.head);
                 (snapshot.line_start(line).unwrap_or_default()..caret.selection.head, self.indentation_text(columns))
             }
             Padding::Indentation | Padding::Spaces => (caret.selection.range(), " ".repeat(caret.start_virtual_columns())),
-        };
-        let head = fill.len().saturating_add(head);
-        CaretEdit { range, text: format!("{fill}{text}"), anchor: head, head, virtual_space: VirtualSpace::default() }
+        }
     }
 
     /// Applies `edits`, one per caret in text order, as one undoable step recorded as `record` says; each

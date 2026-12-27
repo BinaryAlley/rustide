@@ -88,7 +88,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | none | Default completion mode: | list | Automatic | Automatic, Tab-only, Last used (documentation) | whether a list opens ready to complete or only suggests | `completion-list.default-mode` (COMPLETION-080) |
   | none | Allow reference hints to displace the caret line | check box | on | — | — | planned |
   | none | Show file level reference hints | check box | off | — | hints about the whole file, at the editor's lower edge | planned |
-  | none | Use box selection | check box | off | — | Shift+Alt with the arrows selects a rectangle instead of adding carets | as off (EDITOR-103) |
+  | none | Use box selection | check box | off | — | Shift+Alt with the arrows selects a rectangle instead of adding carets | `editor.box-selection` (EDITOR-144) |
   | none | Use adaptive formatting | check box | on | — | takes tabs or spaces from what the file uses already | `editor.adaptive-formatting` (EDITOR-143) |
   | none | Use indexing with Find in Files | check box | on | — | — | planned |
   | frame | Copy rich text on copy/cut | check box as a heading | on | — | the copied text keeps its colors for other programs | not decided |

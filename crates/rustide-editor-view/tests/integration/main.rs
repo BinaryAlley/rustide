@@ -3,6 +3,7 @@
 mod adaptive_formatting;
 mod agent_operations;
 mod awaited_commits;
+mod box_selection;
 mod boxes_and_menus;
 mod bracket_marks;
 mod change_tracking;

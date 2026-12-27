@@ -97,6 +97,9 @@ const LARGE_CLASSIFICATION: usize = 64 * 1024;
 /// The clipboard metadata that marks a whole line copied with nothing selected (EDITOR-071).
 pub(crate) const WHOLE_LINE_METADATA: &str = "rustide.whole-line";
 
+/// The clipboard metadata that marks a rectangle that was copied as one box (EDITOR-144).
+const BOX_METADATA: &str = "rustide.box";
+
 /// The view of a text document: it loads the file in the background, shows its text with line numbers, outlining
 /// and structure guides, and edits it through an [`EditorModel`].
 pub struct EditorView {
@@ -2139,14 +2142,17 @@ fn apply_edit(model: &mut EditorModel, action: EditAction, arguments: &CommandAr
         EditAction::Outdent => model.outdent(),
         EditAction::DeleteLines => model.delete_lines(),
         EditAction::CutLines => model.cut_lines().map(|copied| write_clipboard(&copied, app)),
-        EditAction::Cut => model.cut().map(|copied| write_clipboard(&copied, app)),
+        EditAction::Cut => {
+            let is_box = model.has_box();
+            model.cut().map(|copied| write_copied(&copied, is_box, app))
+        }
         EditAction::Copy => {
-            write_clipboard(&model.copy(), app);
+            write_copied(&model.copy(), model.has_box(), app);
             Ok(())
         }
         EditAction::Paste => {
-            let copied = read_clipboard(app).ok_or_else(|| "The clipboard holds no text.".to_owned())?;
-            model.paste(&copied)
+            let (copied, is_box) = read_clipboard(app).ok_or_else(|| "The clipboard holds no text.".to_owned())?;
+            if is_box { model.paste_box(&copied) } else { model.paste(&copied) }
         }
         EditAction::InsertText => model.insert_text(arguments.get("text").ok_or_else(|| "The text to insert is missing.".to_owned())?),
         EditAction::ToggleOverwriteMode => {
@@ -2212,22 +2218,27 @@ fn line_argument(arguments: &CommandArguments) -> Result<LineIndex, String> {
     }
 }
 
-/// Puts `copied` on the clipboard, marking a whole line so that pasting puts it above the caret's line.
+/// Puts `copied`, which is no box, on the clipboard.
 fn write_clipboard(copied: &CopiedText, app: &mut App) {
-    let item = if copied.is_whole_line {
-        ClipboardItem::new_string_with_metadata(copied.text.clone(), WHOLE_LINE_METADATA.to_owned())
-    } else {
-        ClipboardItem::new_string(copied.text.clone())
-    };
-    app.write_to_clipboard(item);
+    write_copied(copied, false, app);
 }
 
-/// Returns the text on the clipboard, and whether it is a whole line copied by the editor.
-fn read_clipboard(app: &App) -> Option<CopiedText> {
+/// Puts `copied` on the clipboard, marking a whole line so that pasting puts it above the caret's line, and a box so that it is pasted as one.
+fn write_copied(copied: &CopiedText, is_box: bool, app: &mut App) {
+    let metadata = if copied.is_whole_line { Some(WHOLE_LINE_METADATA) } else { is_box.then_some(BOX_METADATA) };
+    let text = copied.text.clone();
+    app.write_to_clipboard(match metadata {
+        Some(metadata) => ClipboardItem::new_string_with_metadata(text, metadata.to_owned()),
+        None => ClipboardItem::new_string(text),
+    });
+}
+
+/// Returns the text on the clipboard with whether it is a whole line that the editor copied, and whether it is a box that it copied.
+fn read_clipboard(app: &App) -> Option<(CopiedText, bool)> {
     let item = app.read_from_clipboard()?;
     let text = item.text()?;
-    let is_whole_line = item.metadata().is_some_and(|metadata| metadata == WHOLE_LINE_METADATA);
-    Some(CopiedText { text, is_whole_line })
+    let is_marked = |mark: &str| item.metadata().is_some_and(|metadata| metadata == mark);
+    Some((CopiedText { text, is_whole_line: is_marked(WHOLE_LINE_METADATA) }, is_marked(BOX_METADATA)))
 }
 
 impl Focusable for EditorView {

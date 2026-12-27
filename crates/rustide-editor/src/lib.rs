@@ -3,6 +3,7 @@
 //! selection.
 
 mod block_brackets;
+mod box_paste;
 mod brace_indentation_provider;
 mod brace_structure_provider;
 mod bracket_block;
@@ -46,6 +47,7 @@ mod opening_brace_style;
 mod outlining;
 mod pane_carets;
 mod placeholder;
+mod rectangle_editing;
 mod reference_hint;
 mod reference_hints;
 mod region_index;
@@ -113,6 +115,7 @@ pub use opening_brace_style::OpeningBraceStyle;
 pub use outlining::Outlining;
 pub use pane_carets::PaneCarets;
 pub use placeholder::Placeholder;
+pub use rectangle_editing::RectangleEditing;
 pub use reference_hint::ReferenceHint;
 pub use reference_hints::ReferenceHints;
 pub use region_index::RegionIndex;

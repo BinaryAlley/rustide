@@ -903,8 +903,8 @@ submenu; its exact items are inferred from the command names).
   every line (EDITOR-104), and the Shift+Alt+arrow carets are four separately drawn carets in one column, the bottom
   one in another color (EDITOR-117). So "box selection" in the operator's answer names the rectangle's look, and
   "select with multiple carets" in the public documentation names how it is edited; both describe the behavior this
-  requirement gives, which is the one Rustide implements. What the product does with the option on was not observed
-  and stays out of scope.
+  requirement gives, which is the one Rustide implements. What the product does with the option on was not observed;
+  EDITOR-144 follows the public documentation.
 - **EDITOR-104** — **Column carets with the mouse**: Shift+Alt+drag and Alt+drag make the same rectangle as
   EDITOR-103, from the press point to the pointer (public documentation for Shift+Alt+drag; Alt+drag from the earlier
   key documentation of EDITOR-063). The bottom bar's caret position (EDITOR-046) shows the primary caret (inferred).
@@ -922,6 +922,20 @@ submenu; its exact items are inferred from the command names).
   selection"; Ctrl+Shift+drag is not in the public documentation, question 27). *Revised (operator, 2026-12-17):*
   only Alt+drag and Shift+Alt+drag make this rectangle. Ctrl+Shift+drag makes no rectangle; the earlier feedback
   meant Shift+Alt+drag. Rustide gives Ctrl+Shift+drag no column behavior.
+- **EDITOR-144** — **Box selection**: with the setting `editor.box-selection` on (options page Text Editor > Advanced,
+  OPTEDITOR-002; off by default, capture), the keys of EDITOR-103 and the mouse of EDITOR-104 select one box instead of
+  adding carets (documentation). It looks the same, and typing goes on every line of it as before (decision). What
+  differs:
+  - An arrow key leaves the box and goes on with a single caret (documentation): the primary one, and every other
+    movement of the caret does the same (decision).
+  - It is copied and pasted as one block (documentation). Copying keeps a line for each row, also for one behind the end
+    of its line. Pasted at one caret, each row goes on a line of its own, from the caret down and in its column: lines
+    that end before that are filled up with spaces, lines that the text lacks are added, and a row that is shorter than
+    the others is filled up where text follows it. Pasted over a box, it takes its place. The caret is behind the last
+    row then, and all of it is one step to undo (decision). At several carets that are no box it is pasted as EDITOR-101
+    says (decision).
+  - What was copied as a box is pasted as one, whatever the setting says by then (decision). Other programs get its lines.
+  A rectangle that is selected follows a change of the setting at once (decision). Agents may change the setting.
 - **EDITOR-116** — **Carets past the end of a line**: a column caret (EDITOR-103, EDITOR-104) may stand in the empty
   space past the end of its line. There it is drawn exactly as on a long line, at the x of its column, with nothing
   between the line's last character and the caret (capture, third round: on two lines that end 8 and 14 columns before
@@ -1266,7 +1280,7 @@ captured item. Single-pixel samples as above.
   warnings and messages in [diagnostics.md](diagnostics.md).
 - The option that lets a single caret stand past a line's end everywhere (EDITOR-116 allows it only for column
   carets).
-- The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); word wrap, the scroll bar's
+- Word wrap, the scroll bar's
   map mode, bookmarks and breakpoints; Hide Selection and Stop Hiding Current (user-defined
   regions); next and previous highlighted reference. Formatting code is in [formatting.md](formatting.md).
 - Converting a file to another encoding (how files are read and written is in [file-encodings.md](file-encodings.md)).
