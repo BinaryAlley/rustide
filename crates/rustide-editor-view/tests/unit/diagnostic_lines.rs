@@ -40,18 +40,25 @@ fn lines_of(model: &EditorModel, scroll_left: f32) -> Vec<(usize, Range<usize>, 
     lines_in_view(found, model, &frame, 100).into_iter().map(|DiagnosticLine { number, columns, severity }| (number, columns, severity)).collect()
 }
 
-/// Covers DIAG-022 to DIAG-024 where tabs, line breaks of two characters and a scrolled view make a difference.
+/// Covers DIAG-022 to DIAG-024 and DIAG-027 where tabs, line breaks of two characters and a scrolled view make a difference.
 #[test]
 fn lines_in_view_when_columns_are_no_bytes_should_run_under_the_text() {
     let cases = [
         ("behind a tab", "\tab", vec![(0, 3, Error)], 0.0, vec![(1, 4..6, Error)]),
         ("a tab between words", "a\tb", vec![(0, 3, Error)], 0.0, vec![(1, 0..5, Error)]),
-        ("empty before a tab at the beginning of a line", "\tb", vec![(0, 0, Error)], 0.0, vec![(1, 0..4, Error)]),
+        ("empty before a tab at the beginning of a line", "\tb", vec![(0, 0, Error)], 0.0, vec![(1, 0..1, Error)]),
+        ("empty before a tab inside a warning", "a\tb", vec![(0, 3, Warning), (1, 1, Error)], 0.0, vec![(1, 0..1, Warning), (1, 1..2, Error), (1, 2..5, Warning)]),
+        ("empty before a character", "ab;c", vec![(2, 2, Error)], 0.0, vec![(1, 2..3, Error)]),
+        ("empty behind the last character", "ab\nc", vec![(2, 2, Error)], 0.0, vec![(1, 2..3, Error)]),
+        ("empty behind a tab at the end of a line", "a\t\nc", vec![(2, 2, Error)], 0.0, vec![(1, 4..5, Error)]),
+        ("empty behind a word with a warning", "ab\nc", vec![(0, 2, Warning), (2, 2, Error)], 0.0, vec![(1, 0..2, Warning), (1, 2..3, Error)]),
+        ("empty behind a line that ends right before the view", "ab\nabcdef", vec![(2, 2, Error)], 2.0, vec![(1, 2..3, Error)]),
+        ("empty behind a line that ends left of the view", "ab\nabcdef", vec![(2, 2, Error)], 3.0, vec![]),
         ("empty behind a space", "a ", vec![(2, 2, Error)], 0.0, vec![(1, 1..2, Error)]),
-        ("white space at the beginning of a line", "  ab", vec![(0, 2, Error)], 0.0, vec![(1, 2..3, Error)]),
+        ("white space at the beginning of a line", "  ab", vec![(0, 2, Error)], 0.0, vec![(1, 0..1, Error)]),
         ("a line of white space", "  \na", vec![(0, 3, Error)], 0.0, vec![(1, 0..1, Error)]),
-        ("a line break of two characters", "ab\r\nc", vec![(2, 4, Error)], 0.0, vec![(1, 1..2, Error)]),
-        ("the end of a text that ends with a line break", "ab\n", vec![(3, 3, Error)], 0.0, vec![(2, 0..1, Error)]),
+        ("a line break of two characters", "ab\r\nc", vec![(2, 4, Error)], 0.0, vec![(1, 2..3, Error)]),
+        ("the end of a text that ends with a line break", "ab\n", vec![(3, 3, Error)], 0.0, vec![(1, 2..3, Error)]),
         ("two on an empty line", "\na", vec![(0, 0, Message), (0, 0, Warning)], 0.0, vec![(1, 0..1, Warning)]),
         ("an empty line left of the view", "\nabcdef", vec![(0, 0, Error)], 2.0, vec![]),
         ("begun left of the view", "abcdef", vec![(0, 4, Error), (0, 5, Message)], 2.0, vec![(1, 2..4, Error), (1, 4..5, Message)]),
@@ -114,8 +121,8 @@ fn diagnostics_at_when_lines_overlap_should_tell_the_worst_first() {
         ("under all three", 2, false, vec!["1", "2", "0"]),
         ("on a space inside", 3, false, vec!["2", "0"]),
         ("behind the error, for the caret", 3, true, vec!["1", "2", "0"]),
-        ("the character that stands for the empty place", 6, false, vec!["3", "0"]),
-        ("behind the last character", 7, false, vec![]),
+        ("the last character", 6, false, vec!["0"]),
+        ("the cell behind the last character, where the empty place is", 7, false, vec!["3"]),
         ("behind the last character, for the caret", 7, true, vec!["3", "0"]),
         ("on the empty line", 8, false, vec!["4"]),
         ("on a line without any", 9, false, vec![]),

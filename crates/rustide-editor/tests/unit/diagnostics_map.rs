@@ -105,12 +105,12 @@ fn change_text_when_a_place_is_edited_should_keep_what_is_left_of_it() {
     }
 }
 
-/// Covers DIAG-020: an empty place stays where it is, text typed there comes behind it, and it goes only with the text on both of its sides.
+/// Covers DIAG-020: an empty place moves behind text typed at it, and goes only with the text on both of its sides.
 #[test]
 fn change_text_when_a_place_is_empty_should_remove_it_only_with_both_its_sides() {
-    let cases: [EditCase<'_>; 9] = [
+    let cases: [EditCase<'_>; 11] = [
         ("text before it", vec![(0..0, "ab")], vec![(9, 9)]),
-        ("text at it", vec![(7..7, "ab")], vec![(7, 7)]),
+        ("text at it", vec![(7..7, "ab")], vec![(9, 9)]),
         ("text behind it", vec![(8..8, "ab")], vec![(7, 7)]),
         ("text before it is deleted", vec![(5..7, "")], vec![(5, 5)]),
         ("text before it is replaced", vec![(5..7, "xyz")], vec![(8, 8)]),
@@ -118,10 +118,57 @@ fn change_text_when_a_place_is_empty_should_remove_it_only_with_both_its_sides()
         ("text on both sides is deleted", vec![(6..8, "")], vec![]),
         ("text on both sides is replaced", vec![(6..8, "ab")], vec![]),
         ("both sides are deleted for themselves", vec![(6..7, ""), (7..8, "")], vec![]),
+        ("both sides are deleted around text typed at it", vec![(6..7, ""), (7..7, "ab"), (7..8, "")], vec![]),
+        ("text at it and more behind it", vec![(7..7, "ab"), (8..8, "c")], vec![(9, 9)]),
     ];
     for (case, edits, expected) in cases {
         // Arrange
         let mut model = model_with(&[(7, 7)]);
+
+        // Act
+        change(&mut model, edits);
+
+        // Assert
+        assert_eq!(places(&model), expected, "case: {case}");
+    }
+}
+
+/// Covers DIAG-027: what is missing at the end of the file is missing behind its last text; any other place stays.
+#[test]
+fn set_diagnostics_when_a_place_is_empty_at_the_end_should_put_it_behind_the_last_text() {
+    let cases = [
+        ("empty lines behind the text", "a {\n\n", (5, 5), (3, 3)),
+        ("spaces and line breaks of two characters", "\u{e9} \t\r\n ", (7, 7), (2, 2)),
+        ("directly behind the text", "ab", (2, 2), (2, 2)),
+        ("no text at all", " \n", (2, 2), (2, 2)),
+        ("an empty file", "", (0, 0), (0, 0)),
+        ("text behind it", "a\n\nb", (2, 2), (2, 2)),
+        ("an empty line behind it", "a\n\n", (2, 2), (2, 2)),
+        ("not empty", "a\n\n", (1, 3), (1, 3)),
+    ];
+    for (case, text, place, expected) in cases {
+        // Arrange
+        let mut model = EditorModel::new(text, LineEnding::LineFeed, EditorSettings::default());
+
+        // Act
+        model.set_diagnostics(found_at(&[place]), model.version());
+
+        // Assert
+        assert_eq!(places(&model), [expected], "case: {case}");
+    }
+}
+
+/// Covers DIAG-027: line breaks typed at the end leave the place at the last text, and text typed there takes it along.
+#[test]
+fn change_text_when_the_end_of_the_file_is_edited_should_keep_the_place_behind_the_last_text() {
+    let cases: [EditCase<'_>; 3] = [
+        ("a line break", vec![(18..18, "\n")], vec![(18, 18)]),
+        ("text", vec![(18..18, " x")], vec![(20, 20)]),
+        ("the last word is deleted", vec![(14..18, "")], vec![(13, 13)]),
+    ];
+    for (case, edits, expected) in cases {
+        // Arrange
+        let mut model = model_with(&[(18, 18)]);
 
         // Act
         change(&mut model, edits);

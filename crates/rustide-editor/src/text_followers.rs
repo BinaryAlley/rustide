@@ -52,7 +52,7 @@ impl TextFollowers {
         self.is_classified = false;
         self.semantic_classifications.apply_edits_by_meaning(edits, before, after);
         self.unnecessary_code.apply_edits(edits);
-        self.diagnostics.apply_edits(edits);
+        self.diagnostics.apply_edits(edits, after);
         let ranges: Vec<_> = edited.new_ranges().collect();
         match reach {
             RegionReach::Expands => self.outlining.map_forward(buffer, before.version(), &ranges),

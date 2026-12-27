@@ -120,7 +120,7 @@ fn insert_text_when_diagnostics_are_known_should_move_them_and_keep_what_is_left
         ("over the middle of one", missing.start + 2..missing.start + 5, with_missing(Some(missing.start..missing.end - 2), -2)),
         ("over a whole one", missing.clone(), with_missing(None, -6)),
         ("over one and what is around it", missing.start - 1..missing.end + 1, with_missing(None, -8)),
-        ("at an empty one", semicolon.clone(), [Some(missing.clone()), Some(late.clone()), Some(semicolon.clone()), Some(moved(&old, 1))]),
+        ("at an empty one", semicolon.clone(), [Some(missing.clone()), Some(late.clone()), Some(moved(&semicolon, 1)), Some(moved(&old, 1))]),
         ("over both sides of an empty one", semicolon.start - 1..semicolon.end + 1, [Some(missing.clone()), Some(late.clone()), None, Some(moved(&old, -1))]),
         ("from one into another", joined, {
             let rest = late.start + 2..late.end;
@@ -381,13 +381,14 @@ fn options_page_when_opened_should_show_the_setting_of_the_lines() {
     assert_eq!((listed.get("isForUserOnly"), listed.get("default")), (Some(&json!(false)), Some(&json!(true))), "{listed}");
 }
 
-/// Covers DIAG-043: a diagnostic whose place does not fit the text is left out, the others are kept, and the next right answer is taken as usual.
+/// Covers DIAG-027 and DIAG-043: a diagnostic whose place does not fit the text is left out, the others are kept, and the next right answer is taken as usual.
 #[test]
 fn answer_when_places_do_not_fit_the_text_should_keep_only_those_that_do() {
     // Arrange
     let text = "// é𝄞\nMissing\n";
     let right = Diagnostic::new("error", place_of(text, "Missing"));
-    let end = Diagnostic::new("error", text.len()..text.len());
+    // What is missing at the end of the text is missing behind its last word (DIAG-027).
+    let end = Diagnostic::new("error", right.place.end..right.place.end);
     let comment = Diagnostic::new("error", 0..2);
     let only = || vec![right.clone()];
     let cases = [

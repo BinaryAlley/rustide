@@ -288,7 +288,7 @@ fn simulate_input_when_a_slip_is_typed_should_underline_it_and_list_it_until_it_
         let found: Vec<(String, u64)> = shell.found().into_iter().map(|(code, line, _)| (code, line)).collect();
         let expected: Vec<(String, u64)> = slip.found.iter().map(|(code, line)| ((*code).to_owned(), *line)).collect();
         if found != expected {
-            others.push(format!("{}: found {found:?}, not {expected:?}", slip.what));
+            others.push(format!("{}: found {found:?}, not {expected:?}, in {:?}", slip.what, shell.text()));
         }
         assert!(shell.wave_count() > 0, "{}: no line is drawn", slip.what);
         shell.wait_for_the_list(slip.what);
@@ -324,6 +324,26 @@ fn simulate_input_when_a_letter_is_replaced_by_two_open_braces_should_say_that_o
         assert_eq!(shell.wave_count(), 1, "{keys}");
         shell.wait_for_the_list(keys);
     }
+}
+
+/// Covers DIAG-020, DIAG-027 and DIAG-050: a brace that is missing at the end of the file is missing behind the last text, also after more line breaks.
+#[test]
+fn simulate_input_when_empty_lines_follow_an_open_brace_should_show_the_error_at_the_brace() {
+    // Arrange
+    let mut shell = TypedProgram::new(&[("Program.cs", TOP_LEVEL)]).expect("the project can be opened");
+
+    // Act
+    shell.paste(&format!("{TOP_LEVEL}{{ {{\n\n"));
+
+    // Assert: pasting has put the second brace on a line of its own.
+    let expected = [("CS1513".to_owned(), 4, 6)];
+    assert_eq!(shell.found(), expected);
+    shell.wait_for_the_list("the braces are there");
+    shell.put_caret_behind("{\n    {");
+    shell.press("enter");
+    shell.wait_for_the_answer();
+    assert_eq!(shell.found(), expected);
+    shell.wait_for_the_list("a line break was typed");
 }
 
 /// Covers DIAG-011, DIAG-050, DIAG-051 and DIAG-054: an edit makes something wrong in another file. The one that is open says so when it is shown, and has no

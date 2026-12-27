@@ -119,11 +119,12 @@ impl EditorView {
     }
 
     /// Brings the Error List up to date after something else than an answer (DIAG-051): an edit that has deleted the text of a diagnostic takes its entry away,
-    /// and a document that is another one now, or whose text was read anew, has no entries until its next answer. The list moves the places by itself.
+    /// and a document that is another one now, or whose text was read anew, has no entries until its next answer. The list moves the places by itself, except
+    /// empty ones, which it cannot tell from the beginning of a word (DIAG-020).
     fn follow_in_error_list(&mut self, context: &mut Context<'_, Self>) {
         let Some((path, count)) = &self.diagnostics.listed else { return };
         let found = self.model().and_then(EditorModel::diagnostics).filter(|_| path == self.file_path() && self.owns_language_document());
-        match found.map(|now| now.diagnostics.len() == *count) {
+        match found.map(|now| now.diagnostics.len() == *count && !now.diagnostics.iter().any(|diagnostic| diagnostic.range.is_empty())) {
             Some(true) => {}
             Some(false) => self.show_in_error_list(context),
             None => self.take_from_error_list(context),

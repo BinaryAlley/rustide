@@ -3,14 +3,15 @@
 use std::{ops::Range, sync::Arc};
 
 use rustide_language::{Diagnostic, DocumentDiagnostics};
-use rustide_text::{ByteOffset, TextBuffer, TextEdit, TextVersion};
+use rustide_text::{ByteOffset, TextBuffer, TextEdit, TextSnapshot, TextVersion};
 
 use crate::classification_map::{growth_of, shifted};
 
 /// The errors, warnings and messages of a document's text, which the editor underlines (DIAG-022).
 ///
 /// They follow edits with the other things known about the text ([`crate::text_followers::TextFollowers`]). Unlike unnecessary code, one whose text is edited
-/// stays as long as something of it is left (DIAG-020). An edit costs a few short steps for each. Copies share them.
+/// stays as long as something of it is left (DIAG-020). An edit costs a few short steps for each. Copies share them. What is missing at the end of the file is
+/// behind its last text here (DIAG-027), so that everything that shows or tells the places has it there.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DiagnosticsMap {
     /// What was found, in the order of [`Diagnostic::order`]; `None` before the first answer.
@@ -40,18 +41,18 @@ impl DiagnosticsMap {
         if !edits.is_empty() {
             found.diagnostics = moved(&found.diagnostics, &edits);
         }
-        let length = buffer.snapshot().length();
-        found.diagnostics.retain(|diagnostic| diagnostic.range.end <= length);
-        found.diagnostics.sort_by(|first, second| first.order().cmp(&second.order()));
+        let snapshot = buffer.snapshot();
+        found.diagnostics.retain(|diagnostic| diagnostic.range.end <= snapshot.length());
+        settle(&mut found.diagnostics, &snapshot);
         *self = Self { found: Some(Arc::new(found)), answered: version };
     }
 
-    /// Moves the diagnostics along with `edits`, whose ranges refer to the text before them, in order. One is gone when nothing is left of its text, and an
-    /// empty one when the text on both of its sides is gone.
-    pub(crate) fn apply_edits(&mut self, edits: &[TextEdit]) {
+    /// Moves the diagnostics along with `edits`, whose ranges refer to the text before them, in order, and which made the text `after`. One is gone when
+    /// nothing is left of its text, and an empty one when the text on both of its sides is gone.
+    pub(crate) fn apply_edits(&mut self, edits: &[TextEdit], after: &TextSnapshot) {
         let Some(found) = self.found.as_deref().filter(|found| !found.diagnostics.is_empty() && !edits.is_empty()) else { return };
         let mut diagnostics = moved(&found.diagnostics, edits);
-        diagnostics.sort_by(|first, second| first.order().cmp(&second.order()));
+        settle(&mut diagnostics, after);
         self.found = Some(Arc::new(DocumentDiagnostics { diagnostics, ..*found }));
     }
 }
@@ -61,6 +62,31 @@ fn moved(diagnostics: &[Diagnostic], edits: &[TextEdit]) -> Vec<Diagnostic> {
     let places = EditedPlaces::new(edits);
     let keep = |diagnostic: &Diagnostic| Some(Diagnostic { range: places.moved(&diagnostic.range)?, ..diagnostic.clone() });
     diagnostics.iter().filter_map(keep).collect()
+}
+
+/// Puts those of `diagnostics` that are empty and at the end of `snapshot`, their text, directly behind its last character that is not white space (DIAG-027),
+/// and all into their order.
+fn settle(diagnostics: &mut [Diagnostic], snapshot: &TextSnapshot) {
+    let end = snapshot.length();
+    let mut at_end = diagnostics.iter_mut().filter(|diagnostic| diagnostic.range.start == end).peekable();
+    if at_end.peek().is_some()
+        && let Some(text_end) = end_of_text(snapshot)
+    {
+        at_end.for_each(|diagnostic| diagnostic.range = text_end..text_end);
+    }
+    diagnostics.sort_by(|first, second| first.order().cmp(&second.order()));
+}
+
+/// Returns the place behind the last character of `snapshot` that is not white space, or `None` when it has none.
+fn end_of_text(snapshot: &TextSnapshot) -> Option<ByteOffset> {
+    let mut end = snapshot.length().get();
+    for character in snapshot.chars_before(snapshot.length()) {
+        if !character.is_whitespace() {
+            return Some(ByteOffset::new(end));
+        }
+        end = end.saturating_sub(character.len_utf8());
+    }
+    None
 }
 
 /// Where edits move the places of a text. Finding one takes time in proportion to the logarithm of the number of edits.
@@ -113,12 +139,13 @@ impl<'edits> EditedPlaces<'edits> {
         }
     }
 
-    /// Returns where the empty `place` is after the edits, before any text that was put there, or `None` when text on both of its sides was taken away.
+    /// Returns where the empty `place` is after the edits, behind any text that was put there, or `None` when text on both of its sides was taken away.
     fn moved_empty(&self, place: ByteOffset) -> Option<ByteOffset> {
-        let next = self.edits.partition_point(|(edit, _)| edit.range.end < place || (edit.range.end == place && !edit.range.is_empty()));
-        let is_gone_before = next.checked_sub(1).and_then(|last| self.edits.get(last)).is_some_and(|(edit, _)| edit.range.end == place);
+        let next = self.edits.partition_point(|(edit, _)| edit.range.end <= place);
+        let mut ending_there = self.edits.iter().take(next).rev().take_while(|(edit, _)| edit.range.end == place);
+        let is_gone_before = ending_there.any(|(edit, _)| !edit.range.is_empty());
         match self.edits.get(next) {
-            Some((edit, _)) if edit.range.start < place || (is_gone_before && edit.range.start == place && !edit.range.is_empty()) => None,
+            Some((edit, _)) if edit.range.start < place || (is_gone_before && edit.range.start == place) => None,
             Some((_, before)) => Some(shifted(place, *before)),
             None => Some(shifted(place, self.growth)),
         }

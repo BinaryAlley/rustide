@@ -411,7 +411,7 @@ fn box_of_a_diagnostic_when_the_pointer_goes_into_it_should_stay() {
 #[test]
 fn box_of_a_diagnostic_when_its_line_is_under_no_text_should_open_there() {
     let cases: [(&str, usize, Deed); 3] = [
-        ("the pointer on a space", 17, |shell| shell.rest_on(16)),
+        ("the pointer on the character behind the space", 17, |shell| shell.rest_on(17)),
         ("the caret behind the space", 17, |shell| {
             shell.put_caret(17);
             shell.shell.run("edit.quick-info", &[]);

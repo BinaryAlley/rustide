@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui::{Pixels, UnderlineStyle, Window, px};
-use rustide_editor::{ColumnLayout, EditorModel, shown_characters};
+use rustide_editor::{ColumnLayout, EditorModel, shown_characters, text_columns};
 use rustide_language::{Diagnostic, DiagnosticSeverity};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 use rustide_theme::ThemeColors;
@@ -32,34 +32,23 @@ pub(crate) struct DiagnosticLine {
 /// The text under which a diagnostic has its line, on however many lines of the text.
 #[derive(Debug)]
 struct DrawnPlace {
-    /// Where the text is.
+    /// Where the text is. It is empty when the diagnostic has no text that can be seen, and is shown in the cell that begins there then (DIAG-023).
     range: Range<ByteOffset>,
-    /// Whether this is one character that stands for a place without any that can be seen; empty on an empty line (DIAG-023).
-    is_stand_in: bool,
 }
 
 impl DrawnPlace {
     /// Returns the one of a diagnostic at `range` of `snapshot`.
     fn new(snapshot: &TextSnapshot, range: &Range<ByteOffset>) -> Self {
         if !is_blank(snapshot, range) {
-            return Self { range: range.clone(), is_stand_in: false };
+            return Self { range: range.clone() };
         }
-        let line = snapshot.line_of(range.start);
-        let (line_start, line_end) = (snapshot.line_start(line).unwrap_or_default(), snapshot.line_end(line).unwrap_or_default());
+        let line_end = snapshot.line_end(snapshot.line_of(range.start)).unwrap_or_default();
         let place = range.start.min(line_end);
-        let character = if place > line_start {
-            let length = snapshot.chars_before(place).next().map_or(0, char::len_utf8);
-            ByteOffset::new(place.get().saturating_sub(length))..place
-        } else {
-            let behind = if range.end < line_end { range.end } else { place };
-            let length = if behind < line_end { snapshot.chars_after(behind).next().map_or(0, char::len_utf8) } else { 0 };
-            behind..ByteOffset::new(behind.get().saturating_add(length))
-        };
-        Self { range: character, is_stand_in: true }
+        Self { range: place..place }
     }
 
     /// Returns the part of it on the line with the text `text` that begins at `line_start`, in bytes of that text, from the first character that is not white
-    /// space to the last one, or `None` when it has none. It is empty only on an empty line.
+    /// space to the last one, or `None` when it has none. It is empty where it stands for the cell that begins there.
     fn on_line(&self, line_start: ByteOffset, text: &str) -> Option<Range<usize>> {
         let line_end = line_start.get().saturating_add(text.len());
         if self.range.start.get() > line_end || self.range.end < line_start {
@@ -67,8 +56,8 @@ impl DrawnPlace {
         }
         let in_line = |offset: ByteOffset| offset.get().min(line_end).saturating_sub(line_start.get());
         let (start, end) = (in_line(self.range.start), in_line(self.range.end));
-        if self.is_stand_in {
-            return (start < end || text.is_empty()).then_some(start..end);
+        if self.range.is_empty() {
+            return Some(start..end);
         }
         let part = text.get(start..end)?;
         let trimmed = part.trim_start();
@@ -121,7 +110,7 @@ pub(crate) fn lines_in_view(diagnostics: &[Diagnostic], model: &EditorModel, fra
 }
 
 /// Adds the lines under `parts` of the line with the number `number` and the text `text` to `lines`, as far as they are in the columns `shown`. `parts` are in
-/// the order in which they begin.
+/// the order in which they begin; an empty one is under one cell, also behind the last character.
 fn add_lines_of_row(
     lines: &mut Vec<DiagnosticLine>,
     parts: &[(Range<usize>, DiagnosticSeverity)],
@@ -130,36 +119,54 @@ fn add_lines_of_row(
     shown: Range<usize>,
     layout: ColumnLayout,
 ) {
-    if text.is_empty() {
-        let worst = parts.iter().map(|(_, severity)| *severity).min().filter(|_| shown.contains(&0));
-        lines.extend(worst.map(|severity| DiagnosticLine { number, columns: 0..1, severity }));
-        return;
-    }
+    let mut worst_there: Vec<Option<DiagnosticSeverity>> = vec![None; shown.len()];
+    let mut put = |column: usize, severity: DiagnosticSeverity| {
+        if let Some(there) = column.checked_sub(shown.start).and_then(|index| worst_there.get_mut(index)) {
+            *there = Some(there.map_or(severity, |known| known.min(severity)));
+        }
+    };
     let mut parts_left = parts.iter().peekable();
     // Up to where the diagnostics of each severity cover the text, the worst first.
     let mut covered = [(DiagnosticSeverity::Error, 0_usize), (DiagnosticSeverity::Warning, 0), (DiagnosticSeverity::Message, 0)];
-    for character in shown_characters(text, shown, layout) {
+    let mut last_shown = None;
+    for character in shown_characters(text, shown.clone(), layout) {
         while let Some((part, severity)) = parts_left.next_if(|(part, _)| part.start <= character.offset) {
+            if part.is_empty() && part.start == character.offset {
+                put(character.column, *severity);
+            }
             for (_, until) in covered.iter_mut().filter(|(kind, _)| kind == severity) {
                 *until = part.end.max(*until);
             }
         }
-        let Some((severity, _)) = covered.iter().find(|(_, until)| character.offset < *until).copied() else { continue };
-        let columns = character.column..character.column.saturating_add(character.count);
-        match lines.last_mut().filter(|line| line.number == number && line.severity == severity && line.columns.end == columns.start) {
-            Some(line) => line.columns.end = columns.end,
-            None => lines.push(DiagnosticLine { number, columns, severity }),
+        let behind = character.column.saturating_add(character.count);
+        if let Some((severity, _)) = covered.iter().find(|(_, until)| character.offset < *until) {
+            (character.column..behind).for_each(|column| put(column, *severity));
+        }
+        last_shown = Some((character.offset, behind));
+    }
+    let mut behind_text = parts_left.filter(|(part, _)| part.is_empty() && part.start == text.len()).peekable();
+    if behind_text.peek().is_some() {
+        // The line ends in view, or is so far left of it that no character of it is shown.
+        let end = match last_shown {
+            Some((offset, behind)) => text.get(offset..).is_some_and(|rest| rest.chars().nth(1).is_none()).then_some(behind),
+            None => Some(text_columns(text, layout)),
+        };
+        behind_text.for_each(|(_, severity)| end.into_iter().for_each(|column| put(column, *severity)));
+    }
+    for (column, severity) in shown.zip(worst_there).filter_map(|(column, worst)| Some((column, worst?))) {
+        match lines.last_mut().filter(|line| line.number == number && line.severity == severity && line.columns.end == column) {
+            Some(line) => line.columns.end = column.saturating_add(1),
+            None => lines.push(DiagnosticLine { number, columns: column..column.saturating_add(1), severity }),
         }
     }
 }
-
 /// Returns the line of the text that `row` shows.
 const fn line_of(row: &FrameRow) -> LineIndex {
     LineIndex::new(row.number.saturating_sub(1))
 }
 
-/// Returns the diagnostics of `model` whose line runs under the character at `offset`, or also under the one before it when `is_end_included`, the worst first
-/// and then in the order of the text (DIAG-030, DIAG-033).
+/// Returns the diagnostics of `model` whose line runs under the character at `offset`, or in the cell that begins there when that is the end of the line, or
+/// also under the character before it when `is_end_included`, the worst first and then in the order of the text (DIAG-030, DIAG-033).
 pub(crate) fn diagnostics_at(model: &EditorModel, offset: ByteOffset, is_end_included: bool) -> Vec<&Diagnostic> {
     let Some(found) = model.diagnostics() else { return Vec::new() };
     let snapshot = model.snapshot();

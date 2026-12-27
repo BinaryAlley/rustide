@@ -143,9 +143,14 @@ impl DrawnShell {
 
     /// Moves the pointer to the middle of the character at `offset`, and rests it there until a box can open.
     fn rest_on(&mut self, offset: usize) {
+        self.rest_behind(offset, 0.0);
+    }
+
+    /// Moves the pointer to `cells` cells behind the middle of the character at `offset`, and rests it there until a box can open.
+    fn rest_behind(&mut self, offset: usize, cells: f32) {
         let place = self.place(offset..offset + 1);
         let scale = self.window.update(|drawn, _| drawn.scale_factor());
-        let center = place.center();
+        let center = place.center() + point(place.size.width * cells, ScaledPixels::default());
         self.window.simulate_mouse_move(point(px(center.x.as_f32() / scale), px(center.y.as_f32() / scale)), None, Modifiers::none());
         self.draw();
         self.diagnostics.shell.context.executor().advance_clock(Duration::from_millis(100));
@@ -208,13 +213,13 @@ fn open_file_when_diagnostics_are_found_should_draw_a_wavy_line_under_each() {
         ("an error inside a warning", "abcdefgh\n", vec![warning(0..8), error(2..5)], &["wweeewww"]),
         ("a message under both", "abcdefgh\n", vec![message(0..8), warning(1..6), error(2..4)], &["mweewwmm"]),
         ("two errors over each other", "abcdefgh\n", vec![error(0..4), error(2..6)], &["eeeeee.."]),
-        ("empty at the end of a line", "abc\nd\n", vec![error(3..3)], &["..e", "."]),
+        ("empty at the end of a line", "abc\nd\n", vec![error(3..3)], &["...", "."]),
         ("empty at the beginning of a line", "abc\ndef\n", vec![error(4..4)], &["...", "e.."]),
-        ("empty inside a line", "abc\n", vec![error(1..1)], &["e.."]),
-        ("empty at the end of the text", "abc", vec![error(3..3)], &["..e"]),
-        ("only white space", "ab  cd\n", vec![error(2..4)], &[".e...."]),
-        ("only a line break", "ab\ncd\n", vec![error(2..3)], &[".e", ".."]),
-        ("empty behind a warning", "abc\n", vec![warning(0..3), error(3..3)], &["wwe"]),
+        ("empty inside a line", "abc\n", vec![error(1..1)], &[".e."]),
+        ("empty at the end of the text", "abc", vec![error(3..3)], &["..."]),
+        ("only white space", "ab  cd\n", vec![error(2..4)], &["..e..."]),
+        ("only a line break", "ab\ncd\n", vec![error(2..3)], &["..", ".."]),
+        ("empty behind a warning", "abc\n", vec![warning(0..3), error(3..3)], &["www"]),
         ("characters of several bytes", "é𝄞b\n", vec![error(2..6)], &[".e."]),
         ("none", "abc\n", Vec::new(), &["..."]),
     ];
@@ -246,6 +251,24 @@ fn open_file_when_an_empty_line_has_a_diagnostic_should_draw_a_line_of_one_chara
     assert!((wave.bounds.left().as_f32() - above.left().as_f32()).abs() <= 2.0, "the line is not at the beginning of its line");
     let middle = wave.bounds.center().y.as_f32();
     assert!(above.bottom().as_f32() < middle && middle < below.center().y.as_f32(), "the line is not on the empty line");
+}
+
+/// Covers DIAG-023: what is missing behind a word is shown in the cell behind it, one character wide.
+#[test]
+fn open_file_when_something_is_missing_behind_the_text_should_draw_a_line_of_one_character_there() {
+    for (case, text) in [("another line follows", "abc\nd\n"), ("the end of the file", "abc")] {
+        // Act
+        let mut shell = DrawnShell::new(text, &[Diagnostic::new("error", 3..3)]).unwrap_or_else(|reason| panic!("case: {case}: {reason}"));
+
+        // Assert
+        let last = shell.place(2..3);
+        let waves = shell.waves();
+        let [wave] = waves.as_slice() else { panic!("case: {case}: there is not one line: {waves:?}") };
+        let (left, width) = (wave.bounds.left().as_f32(), wave.bounds.size.width.as_f32());
+        assert!((left - last.right().as_f32()).abs() <= 2.0, "case: {case}: the line begins at {left}, the text ends at {:?}", last.right());
+        assert!((width - last.size.width.as_f32()).abs() <= 2.0, "case: {case}: the line is {width} wide");
+        assert!(last.center().y < wave.bounds.center().y && wave.bounds.top() < last.bottom(), "case: {case}: the line is on another line of the text");
+    }
 }
 
 /// Covers DIAG-020: the line follows its text and grows with it in the frame of the edit, without an answer.
@@ -572,22 +595,24 @@ fn pointer_move_when_many_diagnostics_are_at_one_place_should_tell_the_worst_ten
     assert!(shell.wait_for_box(&box_without_symbol(&name, &expected)), "{}", shell.shown_box());
 }
 
-/// Covers DIAG-033: an empty place is reached at the character that has its line, and nowhere else.
+/// Covers DIAG-033: an empty place is reached in the cell that has its line, also behind the last character, and nowhere else.
 #[test]
-fn pointer_move_when_the_place_is_empty_should_tell_it_at_the_character_with_the_line() {
+fn pointer_move_when_the_place_is_empty_should_tell_it_in_the_cell_with_the_line() {
     // Arrange
     let text = "int late = 1\nint more;\n";
     let error = Diagnostic::new("error", 12..12);
     let mut shell = DrawnShell::new(text, slice::from_ref(&error)).expect("the file opens");
 
     // Act
-    shell.rest_on(11);
+    shell.rest_behind(11, 1.0);
 
     // Assert
     assert!(shell.wait_for_box(&box_without_symbol(&error.place, slice::from_ref(&error))), "{}", shell.shown_box());
-    shell.rest_on(9);
-    shell.diagnostics.shell.settle();
-    assert_eq!(shell.shown_box(), Value::Null, "the box is there beside the line too");
+    for (beside, cells) in [("on the last character", 0.0), ("two cells behind it", 2.0)] {
+        shell.rest_behind(11, cells);
+        shell.diagnostics.shell.settle();
+        assert_eq!(shell.shown_box(), Value::Null, "the box is there {beside} too");
+    }
 }
 
 /// Covers DIAG-032 and SYMINFO-030: the option for the pointer switches this box off too, and the command opens it all the same.
