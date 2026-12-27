@@ -23,6 +23,12 @@ use crate::{
 /// told Git to look past, with `blame.ignoreRevsFile`, are looked past here too.
 const ANNOTATE: [&str; 5] = ["blame", "--incremental", "--root", "--no-textconv", "--encoding=UTF-8"];
 
+/// What Git tells for every time after this one, in seconds since 1970, which is in the year 2106. Which one is meant cannot be known.
+const BEYOND_TIME: u64 = 4_294_967_295;
+
+/// The time zone that Git tells for a commit whose date it cannot write.
+const UNKNOWN_TIME_ZONE: &str = "(unknown)";
+
 /// A read of the notes beside the lines of one version of a file.
 struct AnnotationRead<'request> {
     /// What runs Git.
@@ -145,7 +151,12 @@ impl ToldLines {
         match name {
             "author" => value.clone_into(&mut self.author),
             "author-mail" => value.trim_start_matches('<').trim_end_matches('>').clone_into(&mut self.email),
-            "author-time" => self.author_date = value.parse().ok().and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds))),
+            "author-time" => {
+                let seconds = value.parse().ok().filter(|told| *told != BEYOND_TIME);
+                self.author_date = seconds.and_then(|told| UNIX_EPOCH.checked_add(Duration::from_secs(told)));
+            }
+            // Git writes the first second of 1970 for a date that it cannot write, and this for its time zone. It comes after the time.
+            "author-tz" if value == UNKNOWN_TIME_ZONE => self.author_date = None,
             "summary" => value.clone_into(&mut self.summary),
             _ => {}
         }

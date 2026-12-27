@@ -172,7 +172,8 @@ impl ShownBlock<'_> {
             let of_version = |row: MenuCommandRow| row.with_argument("path", &path).with_argument("commit", &block.told.commit.id);
             let line = block.original_lines.start.saturating_add(1).to_string();
             compare = of_version(compare).with_argument("line", &line).available_when(self.has_version_before(block));
-            annotate = of_version(annotate);
+            // Git takes the name of the file as text, so it cannot be asked about another one (GITLINK-043).
+            annotate = of_version(annotate).available_when(str::from_utf8(block.told.path.as_bytes()).is_ok());
         } else {
             compare = compare.available_when(false);
             annotate = annotate.available_when(false);

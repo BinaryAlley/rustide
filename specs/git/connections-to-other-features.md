@@ -224,7 +224,8 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
     of the block's commit, under the path of that time.
   - "Annotate This Version" runs `git.annotate-version` with `path` and `commit`. It opens the text that Git has stored
     for that version with its notes, in a tab for each version. That stays as it is when another commit is checked out.
-    Its title is made as that of the other tab.
+    Its title is made as that of the other tab. The row is disabled when the path in that version is not valid text,
+    because Git cannot be asked about it (decision, 2026-12-27).
 - **GITLINK-044** (L4) — The notes appear in parts, from the visible lines on, and the work can be cancelled
   (decision). They need an extension point for a margin with text in the editor. Decisions:
   - Git is asked about the version of the last commit, never about the file on the disk, and the text that it has
@@ -301,7 +302,6 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 6. For the operator: GITLINK-027 calls a version of more than 2 MiB too large, although opening a file has no limit. Should
    a comparison take larger ones, and up to which size? *Settled (2026-12-26):* a comparison takes up to 16 MiB; the change
    marks keep their limit.
-   a comparison take larger ones, and up to which size?
 7. What does the tab of Blame (Annotate) say when its title is long, what is its tooltip, and which file does a click on
    a commit's id show first?
    **Observed 2026-12-27:** The captures are kept in `plan/inspiration/observer-2026-12-27/`.

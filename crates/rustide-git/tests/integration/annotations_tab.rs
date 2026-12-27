@@ -334,6 +334,33 @@ fn annotations_when_an_open_earlier_path_is_no_text_should_tell_it_quoted() {
     assert_eq!(compare, Some(("Compare with Previous...".to_owned(), false)));
 }
 
+/// Covers GITLINK-043: Git cannot be asked who changed the lines of a file whose name is not valid text, so the row for that version is disabled for a person
+/// too. The details of the commit can still be opened.
+#[test]
+fn caret_note_when_the_earlier_path_is_no_text_should_disable_the_notes_of_that_version() {
+    // Arrange
+    let (repository, mut shell) = moved_into_the_solution();
+    shell.context.update(register_text_editor).unwrap_or_default();
+    repository.add_to_index(&[("100644", 0, b"Shop/caf\xE9/one.txt")]).expect("the index takes the name");
+    repository.git(["commit", "--message", "a name"]).expect("it can be committed");
+    repository.write("Shop/plain.txt", "text\n").expect("the file can be written");
+    repository.git(["add", "--all"]).and_then(|_| repository.git(["commit", "--message", "another name"])).expect("it can be committed");
+    shell.refresh();
+    shell.finish_reading();
+    shell.run(ANNOTATE, &[("path", &path_of(&repository, "Shop/plain.txt"))]);
+    shell.wait_until("the tab is there", |waiting| !state(waiting, ANNOTATIONS).is_null());
+    let told = finished(&shell);
+
+    // Act
+    let note = note_at(&mut shell, "1");
+
+    // Assert
+    assert_eq!(told["lines"][0]["path"], json!(r#""Shop/caf\351/one.txt""#), "the line comes from the file with that name");
+    let rows = menu_of(&note);
+    let is_enabled = |wanted: &str| rows.iter().find(|(label, _)| label == wanted).map(|(_, is_enabled)| *is_enabled);
+    assert_eq!((is_enabled("View Commit Details"), is_enabled("Annotate This Version")), (Some(true), Some(false)), "{note}");
+}
+
 /// Covers GITLINK-045: the path of the file and the identifier of the tab have the separators of the system.
 #[test]
 fn annotations_when_the_file_is_in_a_folder_should_name_it_with_the_separators_of_the_system() {

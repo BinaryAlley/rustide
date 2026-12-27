@@ -1,8 +1,8 @@
 //! Hostile-input tests for commits whose date Git cannot write, which any program can make and a server can bring (GITBASE-097, GITHISTORY-036).
 
-use std::io;
+use std::{io, iter, time::UNIX_EPOCH};
 
-use rustide_git::{BranchListing, HistoryRequest, RepositoryReader as _, fixtures::TestRepository};
+use rustide_git::{AnnotationRequest, BranchListing, HistoryRequest, RepositoryPath, RepositoryReader as _, fixtures::TestRepository};
 
 use crate::reading::snapshot;
 
@@ -89,5 +89,42 @@ fn start_read_when_a_stash_has_a_date_that_git_cannot_write_should_leave_out_its
         assert_eq!(stashes, [("strange", "stash@{0}", true), ("ordinary", "stash@{1}", false)], "{case}");
         let ordinary = read.stashes.last().expect("the ordinary stash");
         assert!(ordinary.timestamp > 0 && ordinary.date.len() == "2026-12-21 09:29:03 +0200".len(), "{case}: {ordinary:?}");
+    }
+}
+
+/// Covers GITBASE-097 and GITLINK-040: the notes of who changed a line have no date for such a commit either, and those of the others stay with theirs, also
+/// one at the first second that Git can count.
+#[test]
+fn start_annotation_read_when_a_commit_has_a_date_that_git_cannot_write_should_leave_out_its_date_alone() {
+    let first_second = [("the first second of 1970", " 0 +0000", Some(0))];
+    for (case, date, expected) in DATES.map(|(case, date)| (case, date, None)).into_iter().chain(first_second) {
+        // Arrange
+        let repository = TestRepository::new().expect("git works");
+        repository.commit_file("a.txt", "a\n").expect("git works");
+        repository.write("a.txt", "a\nstrange\n").expect("the file can be written");
+        repository.git(["add", "--all"]).expect("git works");
+        let [tree, parent] = [["write-tree"].as_slice(), &["rev-parse", "HEAD"]].map(|arguments| repository.git(arguments).expect("git works"));
+        let person = format!("Ada <ada@example.invalid>{date}");
+        let commit = format!("tree {}\nparent {}\nauthor {person}\ncommitter {person}\n\nstrange\n", tree.trim(), parent.trim());
+        let id = repository.git_in(&repository.folder(), ["hash-object", "-t", "commit", "-w", "--stdin", "--literally"], commit.as_bytes());
+        let request = AnnotationRequest {
+            commit: id.expect("git works").trim().to_owned(),
+            path: RepositoryPath::from_bytes(b"a.txt".to_vec()),
+            line_count: 2,
+            first_lines: None,
+        };
+
+        // Act
+        let running = repository.program().start_annotation_read(&repository.folder(), request);
+        let told: Result<Vec<_>, _> = iter::from_fn(|| running.found.recv_blocking().ok()).collect();
+
+        // Assert
+        let mut lines = told.expect("Git tells of every line");
+        lines.sort_by_key(|annotated| annotated.lines.start);
+        let dates: Vec<_> =
+            lines.iter().map(|line| line.commit.author_date.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map(|since| since.as_secs())).collect();
+        let [Some(ordinary), strange] = dates.as_slice() else { panic!("{case}: {dates:?}") };
+        assert!(*ordinary > 0, "{case}: {ordinary}");
+        assert_eq!(*strange, expected, "{case}");
     }
 }

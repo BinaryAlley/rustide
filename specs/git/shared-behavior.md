@@ -328,7 +328,9 @@ All of this is a decision of 2026-12-18.
   `gpg.program`, also not that of the history, which an agent can open (decision, 2026-12-26). When an agent
   could have changed what such a filter does, reading waits for a person (GITBASE-103). A commit can have a date that Git
   cannot write, such as one before 1970 or one that is no number. That commit has no date, everywhere, a stash no age,
-  and everything else of the repository is read as usual (decision, 2026-12-27).
+  and everything else of the repository is read as usual (decision, 2026-12-27). Beside the lines of an annotated file
+  (GITLINK-040) there is also no date for a commit from the year 2106 on, because Git tells the same second for all of
+  them there (decision, 2026-12-27).
 - **GITBASE-096** (stage 1) — **Name and e-mail address for commits** are set with `git.set-identity` (`name`, `email`,
   `scope`): `scope` is `all` for every repository, the default when left out, or `repository` for this repository
   only, and any other value is refused. For an agent it needs the permission Commit, because it decides in whose name
