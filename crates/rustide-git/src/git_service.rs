@@ -1622,7 +1622,7 @@ impl GitService {
         );
         let commit_files_service = service.downgrade();
         let commit_files_reader = Rc::new(move |reader_app: &App, part: StatePart| {
-            commit_files_service.upgrade().map_or_default(|upgraded| upgraded.read(reader_app).commit_files_json(part))
+            commit_files_service.upgrade().map_or_default(|upgraded| upgraded.read(reader_app).commit_files_json(part, reader_app))
         });
         let commit_files = StateRegistry::register_long(
             app,
@@ -4087,8 +4087,8 @@ impl GitService {
     }
 
     /// Returns the state `git.commit-files` with the part `part` of its list (GITHISTORY-091).
-    fn commit_files_json(&self, part: StatePart) -> Value {
-        self.commit_files.to_json(part)
+    fn commit_files_json(&self, part: StatePart, app: &App) -> Value {
+        self.commit_files.to_json(part, app)
     }
 
     /// Tells the state `git.commit-files` that the files of `commit` are being read (GITHISTORY-091).

@@ -2,14 +2,14 @@
 
 use std::fs;
 
-use rustide_commands::CommandOutcome;
+use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_editor_view::register_text_editor;
 use rustide_git::{
     ChangeKind, CommitFile, CommitPerson, HistoryCommit, RepositoryPath, Stash,
     fixtures::{RepositorySnapshotOverrides, TestRepository},
 };
 use rustide_testkit::Override;
-use rustide_user_interface::{ClosedFolder, ClosedFolders, active_document};
+use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, StateRegistry, active_document};
 use serde_json::{Value, json};
 
 use crate::{
@@ -656,4 +656,29 @@ fn commit_details_tab_when_a_file_is_right_clicked_should_show_the_menu_of_the_w
     assert_eq!(after_escape, (json!([]), false));
     assert!(is_clicked, "the row is drawn");
     assert_eq!(compared["right"]["version"].as_str(), commit.get(..8), "{compared}");
+}
+
+/// Covers GITHISTORY-050, GITHISTORY-091 and COMPARE-105: why the files of a commit cannot be read can hold paths, so an agent reads in both states only that
+/// it is so, and a person reads the reason.
+#[test]
+fn commit_details_when_the_files_cannot_be_read_should_tell_an_agent_no_reason() {
+    // Arrange
+    let (mut window, commit) = window_with_an_unreadable_commit().expect("the window opens");
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    drop(window.wait_state("git.commit-files", |files| files["commit"] == json!(commit) && files["isLoading"] == json!(false)));
+    drop(window.run("git.open-commit-details-in-new-tab", &[]));
+    window.git.shell.wait_until("the tab says why", |shell| state(shell, "shell.documents").to_string().contains("could not be read. "));
+
+    // Act
+    let read = |name: &str| {
+        let agent = CommandOrigin::Agent(None);
+        window.git.shell.context.update(|app| CommandDispatcher::run_for(app, agent, |agent_app| StateRegistry::read(agent_app, name))).unwrap_or_default()
+    };
+    let (files, documents) = (read("git.commit-files"), read("shell.documents"));
+
+    // Assert
+    let sentence = json!("The files of the commit could not be read.");
+    let listed = documents["documents"].as_array().cloned().unwrap_or_default();
+    let of_the_tab = listed.into_iter().find(|entry| entry["isActive"] == json!(true)).map_or_default(|entry| entry["state"]["problem"].clone());
+    assert_eq!((&files["problem"], &of_the_tab), (&sentence, &sentence), "{files}, {documents}");
 }

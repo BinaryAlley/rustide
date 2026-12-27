@@ -16,6 +16,7 @@ use rustide_user_interface::{
 use crate::{
     GitService, HistoryCommit,
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
+    commit_files_state::told_problem,
     history_commands::commit_file_context_menu,
 };
 
@@ -199,7 +200,7 @@ impl DocumentView for CommitDetailsTab {
             "commit": self.commit.id,
             "message": self.commit.message,
             "fileCount": files.files().len(),
-            "problem": files.problem(),
+            "problem": told_problem(files.problem(), app),
             "contextMenu": menu_rows_state(self.menu.as_ref().map_or(&[][..], |menu| &menu.rows), app),
         })
     }

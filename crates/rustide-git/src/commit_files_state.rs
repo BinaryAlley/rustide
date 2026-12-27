@@ -1,9 +1,13 @@
 //! The [`CommitFilesState`] type: the files of one commit or stash that `git.commit-files` read (GITHISTORY-091, GITSTASH-026).
 
-use rustide_user_interface::StatePart;
+use gpui::App;
+use rustide_user_interface::{FileAccess, StatePart};
 use serde_json::{Value, json};
 
 use crate::{CommitFile, RepositoryPath};
+
+/// What is said of a commit whose files could not be read, before the reason.
+const UNREADABLE_FILES: &str = "The files of the commit could not be read.";
 
 /// The files of the commit or stash that was read last, and whether a read is running.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -21,8 +25,8 @@ pub(crate) struct CommitFilesState {
 }
 
 impl CommitFilesState {
-    /// Returns the part `part` of the state `git.commit-files` (GITHISTORY-091).
-    pub(crate) fn to_json(&self, part: StatePart) -> Value {
+    /// Returns the part `part` of the state `git.commit-files` for whoever reads it now (GITHISTORY-091).
+    pub(crate) fn to_json(&self, part: StatePart, app: &App) -> Value {
         let files = part.read_items(self.files.iter().skip(part.start()).map(|file| {
             json!({
                 "path": file.path.to_text(),
@@ -33,7 +37,7 @@ impl CommitFilesState {
         json!({
             "commit": self.commit,
             "isLoading": self.is_loading,
-            "problem": self.problem,
+            "problem": told_problem(self.problem.as_deref(), app),
             "stateNumber": self.state_number,
             "fileCount": self.files.len(),
             "firstFile": part.start(),
@@ -44,5 +48,11 @@ impl CommitFilesState {
 
 /// Returns what is said when the files of a commit could not be read, with the `reason`.
 pub(crate) fn unreadable_files(reason: &str) -> String {
-    format!("The files of the commit could not be read. {reason}")
+    format!("{UNREADABLE_FILES} {reason}")
+}
+
+/// Returns what whoever reads a state now is told of `problem`, which says why the files of a commit could not be read. The reason can hold paths, so an agent
+/// does not get it (COMPARE-105).
+pub(crate) fn told_problem<'problem>(problem: Option<&'problem str>, app: &App) -> Option<&'problem str> {
+    if FileAccess::now(app).is_unrestricted() { problem } else { problem.map(|_| UNREADABLE_FILES) }
 }
