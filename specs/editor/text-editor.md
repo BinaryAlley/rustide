@@ -702,6 +702,13 @@ All keys below are the documented defaults of the General profile (public docume
 - **EDITOR-067** — Tab inserts indentation at the caret: spaces up to the next indent stop when the file indents with
   spaces, otherwise a tab (public documentation: insert spaces or keep tabs; default sizes 4). With a selection over
   several lines, Tab indents every selected line by one level (inferred).
+- **EDITOR-143** — **Adaptive formatting**: which kind of indentation a file gets is what most of its first indented
+  lines have when it is opened, as long as the setting `editor.adaptive-formatting` is on, which is the default
+  (capture; documentation). While it is off, the options for tabs count instead (documentation); as long as Rustide has
+  no pages for them, that is spaces, four for each level, for every file (decision). A file in which no line is indented
+  gets the same. Open documents follow a change of the setting at once, with their peek views and comparisons; no text
+  changes (decision). Only the kind of indentation is taken from the file, not its width (decision). Agents may change
+  the setting. The options page is Text Editor > Advanced (OPTEDITOR-002).
 - **EDITOR-068** — Shift+Tab removes one level of indentation from the caret's line, or from every selected line
   (public documentation for the key; the multi-line behavior is inferred).
 - **EDITOR-069** — Ctrl+Z undoes the last edit; Alt+Backspace does the same. Ctrl+Y redoes; Ctrl+Shift+Z and

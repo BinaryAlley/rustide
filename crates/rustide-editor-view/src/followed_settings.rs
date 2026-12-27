@@ -14,7 +14,7 @@ use std::mem;
 
 use gpui::{App, Context, Subscription};
 use rustide_commands::{CommandError, CommandId};
-use rustide_editor::{EditorModel, LineSpacing, TypingOverSelection};
+use rustide_editor::{EditorModel, Indentation, LineSpacing, TypingOverSelection};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{Setting, SettingsRegistry};
 
@@ -129,6 +129,13 @@ pub(crate) const SHOW_ERROR_SQUIGGLES: Setting<bool> = Setting {
     description: "Whether errors, warnings and messages have a wavy line under their text. They are found and told all the same while it is off.",
 };
 
+/// Whether a file's own kind of indentation is used (EDITOR-143).
+pub(crate) const ADAPTIVE_FORMATTING: Setting<bool> = Setting {
+    name: "editor.adaptive-formatting",
+    default: true,
+    description: "Whether a file that is indented with tabs goes on with tabs. While it is off, every file is indented with spaces.",
+};
+
 /// A setting that is on or off and that every open editor follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditorSwitch {
@@ -176,6 +183,8 @@ pub(crate) enum EditorSwitch {
     ViewZeroWidthCharacters,
     /// [`SHOW_ERROR_SQUIGGLES`].
     ShowErrorSquiggles,
+    /// [`ADAPTIVE_FORMATTING`].
+    AdaptiveFormatting,
 }
 
 impl EditorSwitch {
@@ -203,6 +212,7 @@ impl EditorSwitch {
         Self::ViewBidirectionalControlCharacters,
         Self::ViewZeroWidthCharacters,
         Self::ShowErrorSquiggles,
+        Self::AdaptiveFormatting,
     ];
 
     /// Returns its setting.
@@ -230,6 +240,7 @@ impl EditorSwitch {
             Self::ViewBidirectionalControlCharacters => &VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS,
             Self::ViewZeroWidthCharacters => &VIEW_ZERO_WIDTH_CHARACTERS,
             Self::ShowErrorSquiggles => &SHOW_ERROR_SQUIGGLES,
+            Self::AdaptiveFormatting => &ADAPTIVE_FORMATTING,
         }
     }
 
@@ -326,12 +337,14 @@ impl EditorView {
     pub(crate) fn apply_followed_settings(&mut self, app: &App) {
         let settings = self.followed_settings;
         self.take_over_line_spacing(app);
+        let own_indentation = self.own_indentation.filter(|_| settings.is_on(EditorSwitch::AdaptiveFormatting));
         let Ok(model) = self.model_mut() else { return };
         if settings.is_on(EditorSwitch::ShowStructureGuideLines) {
             model.show_structure_guides();
         } else {
             model.hide_structure_guides();
         }
+        model.set_indentation(own_indentation.unwrap_or(Indentation::Spaces));
         let surrounds = settings.is_on(EditorSwitch::SurroundSelections);
         model.set_typing_over_selection(if surrounds { TypingOverSelection::Surrounds } else { TypingOverSelection::Replaces });
         let layout = model.settings().column_layout();

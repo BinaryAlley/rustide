@@ -244,6 +244,23 @@ fn indent_when_the_caret_is_inside_a_line_should_insert_up_to_the_next_stop() {
     assert_eq!(text_of(&tabs), "a\tb");
 }
 
+/// Covers EDITOR-143: the text stays as it is, and what is indented afterwards gets the new kind.
+#[test]
+fn set_indentation_when_the_text_has_the_other_kind_should_change_only_what_is_written_next() {
+    // Arrange
+    let mut editor = model("    a");
+    editor.set_selection(caret(0));
+
+    // Act
+    editor.set_indentation(Indentation::Tabs);
+    let unchanged = text_of(&editor);
+    editor.indent().expect("the edit applies");
+
+    // Assert
+    assert_eq!((unchanged.as_str(), editor.settings().indentation), ("    a", Indentation::Tabs));
+    assert_eq!(text_of(&editor), "\t    a");
+}
+
 #[test]
 fn outdent_when_lines_are_indented_should_remove_one_level() {
     // Arrange

@@ -89,7 +89,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | none | Allow reference hints to displace the caret line | check box | on | — | — | planned |
   | none | Show file level reference hints | check box | off | — | hints about the whole file, at the editor's lower edge | planned |
   | none | Use box selection | check box | off | — | Shift+Alt with the arrows selects a rectangle instead of adding carets | as off (EDITOR-103) |
-  | none | Use adaptive formatting | check box | on | — | takes tabs or spaces from what the file uses already | not decided |
+  | none | Use adaptive formatting | check box | on | — | takes tabs or spaces from what the file uses already | `editor.adaptive-formatting` (EDITOR-143) |
   | none | Use indexing with Find in Files | check box | on | — | — | planned |
   | frame | Copy rich text on copy/cut | check box as a heading | on | — | the copied text keeps its colors for other programs | not decided |
   | frame | Max length: | number | 10240 | — | longer texts are copied without colors | not decided |

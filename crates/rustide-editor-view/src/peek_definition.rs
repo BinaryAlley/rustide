@@ -712,6 +712,7 @@ impl EditorView {
             "version": model.version().get(),
             "zoomPercent": model.zoom().get(),
             "lineSpacing": self.line_spacing_state(),
+            "indentation": model.settings().indentation.short_name(),
             "caret": { "line": number(model.caret_line()), "character": model.caret_character_column().saturating_add(1) },
             "selection": { "anchor": model.selection().anchor.get(), "head": model.selection().head.get() },
             "stickyLines": self.sticky_lines_state(),

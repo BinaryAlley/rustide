@@ -73,14 +73,15 @@ fn options_page_when_it_is_shown_should_mark_the_rows_without_a_setting_as_not_i
             "comparison.show-overview-margin",
             "comparison.open-from-margin",
             "completion-list.default-mode",
+            "editor.adaptive-formatting",
             "editor.vertical-scrolling-sensitivity",
             "editor.horizontal-scrolling-sensitivity",
         ]
     );
 }
 
-/// Covers OPTEDITOR-002, OPTIONS-081, COMPARE-091, COMPARE-092, COMPARE-094, COMPLETION-080 and EDITOR-040: each setting of the page has the default of its
-/// specification, says what it takes, and agents may change it.
+/// Covers OPTEDITOR-002, OPTIONS-081, COMPARE-091, COMPARE-092, COMPARE-094, COMPLETION-080, EDITOR-040 and EDITOR-143: each setting of the page has the
+/// default of its specification, says what it takes, and agents may change it.
 #[test]
 fn options_settings_when_read_should_have_the_defaults_and_the_page_of_the_specification() {
     // Arrange
@@ -91,6 +92,7 @@ fn options_settings_when_read_should_have_the_defaults_and_the_page_of_the_speci
         ("comparison.show-overview-margin", json!(true), json!({ "kind": "boolean" })),
         ("comparison.open-from-margin", json!("singleClick"), choice(json!(["singleClick", "doubleClick", "off"]))),
         ("completion-list.default-mode", json!("automatic"), choice(json!(["automatic", "tab-only", "last-used"]))),
+        ("editor.adaptive-formatting", json!(true), json!({ "kind": "boolean" })),
         ("editor.vertical-scrolling-sensitivity", json!(3), json!({ "kind": "number", "minimum": 1, "maximum": 100 })),
         ("editor.horizontal-scrolling-sensitivity", json!(10), json!({ "kind": "number", "minimum": 1, "maximum": 100 })),
     ];

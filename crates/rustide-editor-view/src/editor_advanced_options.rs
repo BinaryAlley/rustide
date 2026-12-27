@@ -9,6 +9,7 @@ use crate::{
     comparison_modes::DISPLAY_MODE,
     comparison_overview::SHOW_OVERVIEW_MARGIN,
     completion_settings::DEFAULT_COMPLETION_MODE,
+    followed_settings::ADAPTIVE_FORMATTING,
     scrolling_sensitivity::{HORIZONTAL_SCROLLING_SENSITIVITY, VERTICAL_SCROLLING_SENSITIVITY},
 };
 
@@ -86,7 +87,7 @@ fn rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(OptionsSetting::planned("Allow reference hints to displace the caret line")),
         OptionsItem::Setting(OptionsSetting::planned("Show file level reference hints")),
         OptionsItem::Setting(OptionsSetting::planned("Use box selection")),
-        OptionsItem::Setting(OptionsSetting::planned("Use adaptive formatting")),
+        OptionsItem::Setting(OptionsSetting::check_box(&ADAPTIVE_FORMATTING, "Use adaptive formatting").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Use indexing with Find in Files")),
         OptionsItem::Group { heading: Some(OptionsHeading::CheckBox(OptionsSetting::planned("Copy rich text on copy/cut"))), items: rich_text_rows() },
         OptionsItem::Group { heading: Some(OptionsHeading::Text("Touchpad and mouse wheel scrolling sensitivity")), items: scrolling_rows() },

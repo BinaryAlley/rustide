@@ -10,7 +10,7 @@ use gpui::{
     AnyElement, App, BorrowAppContext as _, Context, Entity, EntityId, Global, InteractiveElement as _, IntoElement as _, MouseDownEvent, ParentElement as _,
     Styled as _, Subscription, WeakEntity, Window, div, px,
 };
-use rustide_editor::{DisplayRow, EditorModel, EditorSettings, RegionIndex, Selection};
+use rustide_editor::{DisplayRow, EditorModel, EditorSettings, Indentation, RegionIndex, Selection};
 use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::{Bias, ByteOffset, ComparedSide, EncodingDetection, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_theme::{Theme, ThemeMetrics};
@@ -179,6 +179,8 @@ pub(crate) struct FollowedText {
     detection: Option<EncodingDetection>,
     /// The document's settings.
     settings: EditorSettings,
+    /// What the file was indented with when it was read (EDITOR-143).
+    own_indentation: Option<Indentation>,
     /// Where the document's path was found to lead.
     destination: Option<PathDestination>,
     /// The language service's view of the document, to ask through.
@@ -517,6 +519,7 @@ impl EditorView {
             written_as,
             detection: self.detection,
             settings: *model.settings(),
+            own_indentation: self.own_indentation,
             destination: self.path_destination().cloned(),
             language_document,
         })
@@ -548,6 +551,7 @@ impl EditorView {
     pub(crate) fn follow(&mut self, text: FollowedText, context: &mut Context<'_, Self>) {
         self.stop_loading();
         self.detection = text.detection;
+        self.own_indentation = text.own_indentation;
         let refusal = self.embedding.access().and_then(|access| access.check(self.file_path(), text.destination.as_ref()).err());
         let subscriptions = text.source.upgrade().map(|source| {
             [

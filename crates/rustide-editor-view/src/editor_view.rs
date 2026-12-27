@@ -173,6 +173,8 @@ pub struct EditorView {
     load_task: Option<Task<()>>,
     /// How the encoding of the file was found when it was opened, which goes on to count for this editor (ENCODING-006); `None` until then.
     pub(crate) detection: Option<EncodingDetection>,
+    /// What the file was indented with when it was read, unless that could not be told (EDITOR-143).
+    pub(crate) own_indentation: Option<Indentation>,
     /// Closes when the save that was started last has ended. The next one waits for that.
     last_save: Option<Receiver<()>>,
     /// The fingerprint of the content that the file had when the document last read or wrote it, over which it can be saved without asking (OUTSIDE-040). A
@@ -501,6 +503,7 @@ impl EditorView {
                 _subscriptions: Self::follow_surroundings(context),
                 load_task: None,
                 detection: None,
+                own_indentation: None,
                 last_save: None,
                 disk_content: Arc::default(),
                 destination: None,
@@ -726,10 +729,10 @@ impl EditorView {
         // A version in a comparison can be another text later, which must not have the number of this one. A document that is read again goes on after the
         // versions that it had, so that whoever still knows one of them never takes the new text for it.
         let version = if self.shows_version() { next_version_text() } else { self.version_after_all().unwrap_or_default() };
+        self.own_indentation = result.as_ref().ok().and_then(|file| file.indentation);
         let opened = result.map(|file| {
-            let indentation = file.indentation.unwrap_or(Indentation::Spaces);
-            let settings = EditorSettings { indentation, ..EditorSettings::default() };
-            let mut model = EditorModel::of_snapshot(file.snapshot.at_version(version), file.line_ending.unwrap_or_else(LineEnding::of_system), settings);
+            let line_ending = file.line_ending.unwrap_or_else(LineEnding::of_system);
+            let mut model = EditorModel::of_snapshot(file.snapshot.at_version(version), line_ending, EditorSettings::default());
             model.set_indentation_provider(self.indentation_provider.clone());
             model.set_bracket_pairs(self.bracket_pairs);
             model.set_opening_brace_style(self.opening_brace_style);

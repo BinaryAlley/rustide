@@ -186,6 +186,11 @@ impl EditorModel {
         self.settings.line_spacing = spacing;
     }
 
+    /// Sets what indentation is written with from now on (EDITOR-143). The text stays as it is.
+    pub const fn set_indentation(&mut self, indentation: Indentation) {
+        self.settings.indentation = indentation;
+    }
+
     /// Sets what decides the indentation a line needs (EDITOR-129); `None` indents a line like the nearest line above it
     /// that holds text.
     pub fn set_indentation_provider(&mut self, provider: Option<Arc<dyn IndentationProvider>>) {
