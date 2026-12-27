@@ -346,7 +346,93 @@ Sizes are screen pixels at 100%, measured on captures.
 ## Open questions
 
 1. How do values behind the lines look, and when are they shown?
+   **Observed 2026-12-28:** none were seen, so their look and what a click does stay open. The option "Show variable
+   values inline in editor while debugging" was on (2026-12-28-01-27-34.png). At a breakpoint, after steps over lines
+   that change variables and on the second round of a loop, the only thing behind a line was the elapsed time of the
+   step (2026-12-28-01-27-12.png). What else the product needs for them was not found.
 2. What do the windows show while the program runs?
    **Observed 2026-12-25:** the last rows, dimmed; see VARIABLES-089. Captures 2026-12-25-03-17-00.png and
    2026-12-25-03-17-02.png.
 3. Which text do Copy and Hexadecimal Display of the product give (VARIABLES-066, VARIABLES-067)?
+   **Observed 2026-12-28,** pasted into an empty text file (captures of Watch: 2026-12-28-01-22-33.png,
+   2026-12-28-01-23-26.png):
+   - **Copy** gives a line for each selected row, each with a line end, also after the last. A line is: `-` for an open
+     row, `+` for a closed one that can be opened, nothing for others; two tabs; the name; a tab; the value; a tab; the
+     type. The names of members are not indented and stand alone, such as `Asked`, not `hold.Asked`. Text is as the list
+     shows it, in quotation marks and with `\t` and `\r\n` written out. *Differs from VARIABLES-067,* which has neither
+     the mark nor the two tabs before the name.
+   - **Copy Value** gives a text **as it really is**: without quotation marks, with a real tab and a real line break. A
+     character is `107 'k'`, as shown. Of several rows it gives each value in a line, a value of two lines in two,
+     without a line end after the last. *Differs from VARIABLES-067* only if that keeps the quotation marks or puts a
+     value of two lines into one.
+   - **Hexadecimal Display** changes all windows at once and nothing turns red. Lowercase digits, as many as the type
+     has: `int` 2 is `0x00000002`, `byte` 200 `0xc8`, `long` -5 `0xfffffffffffffffb`, `char` `0x006b 'k'` with the
+     character kept. Counts change too: `Count = 0x00000002`, `{int[0x00000003]}`. A `double` stays `2.5`. Rows that are
+     out of date (dimmed, with the button) stay decimal until they are evaluated again. Copy gives what is shown.
+     *Agrees with VARIABLES-066* for numbers; that says nothing about counts in the text of a value, nor about the
+     character behind the number.
+4. Which keys and which mouse work in the list of Watch, beyond VARIABLES-080 to 085?
+   **Observed 2026-12-28:**
+   - **Esc** while typing a new expression adds nothing and selects the empty row again; while changing one it leaves
+     the old expression (2026-12-28-01-20-19.png, 2026-12-28-01-20-23.png). A new expression once needed Esc twice; the
+     first press probably closed the completion list (assumed). This confirms what VARIABLES-080 and 083 infer.
+   - **F2** opens the text box of the **name** on a watch and that of the **value** on a member below it, each with
+     everything selected (2026-12-28-01-20-26.png, 2026-12-28-01-20-49.png). No requirement names F2.
+   - **An emptied box** and Enter remove the watch; the row that takes its place is selected (2026-12-28-01-20-33.png).
+     Agrees with VARIABLES-083 and 084.
+   - **Del** on a member does nothing, and Delete Watch is dimmed in its menu (2026-12-28-01-20-46.png,
+     2026-12-28-01-21-39.png). Of two watches selected with Ctrl, both go. Agrees with VARIABLES-084.
+   - **Paste** (Ctrl+V or the menu) adds the text of the clipboard at the end; **a text of two lines adds two watches**,
+     one for each line, and the first of them is selected (2026-12-28-01-23-49.png). VARIABLES-094 infers one.
+   - **Clear All** asks nothing (2026-12-28-01-30-13.png). Agrees with VARIABLES-094.
+   - **Dragging from the editor:** the selected text, dropped on the list, is added at the end; the text and its
+     selection stay as they are in the editor, which keeps the focus (2026-12-28-01-21-09.png, 2026-12-28-01-21-11.png).
+     **Dragging a row of Locals** onto a Watch adds its expression there (2026-12-28-01-29-48.png). No requirement names
+     either.
+   - **The completion list** has the usual filter row and the box with the signature beside it, and also offers snippets
+     such as `for` (2026-12-28-01-19-45.png, 2026-12-28-01-19-52.png).
+5. What does the product show for expressions with side effects (VARIABLES-023, VARIABLES-087)?
+   **Observed 2026-12-28:**
+   - **When added,** a call without a result such as `hold.Add(7)` runs at once; its value is a sentence that it was
+     evaluated and has no value, its type `void`. An assignment `total = 50` runs too and shows 50; `total * 2` in the
+     list became 100 with it (2026-12-28-01-20-05.png). Both have the icon of a variable. After that they are dimmed as
+     VARIABLES-087 says for calls.
+   - **In the next session** such expressions are **not evaluated**: `hold.CountTwice()`, `hold.Add(7)` and `total = 50`
+     had, in place of a value, a sentence that the expression has side effects and is not evaluated, no type, the icon
+     of a method and the button. They were bright at the first pause and dimmed after the list was changed
+     (2026-12-28-01-29-28.png, 2026-12-28-01-29-58.png). VARIABLES-090 says that the expressions are kept, not that
+     these wait for the button.
+   - **Tooltips:** a dimmed row says that its value is out of date and points to the button; the button says that the
+     value may be wrong, why, and that it evaluates again (2026-12-28-01-23-49.png, 2026-12-28-01-24-05.png).
+   - The first pause of a new session compares with the last values of the session before: `total * 2`, `round` and
+     `total` were red, `far` was not (2026-12-28-01-29-28.png). *Differs from VARIABLES-063,* where a row not known
+     before is not red. Rows that were open are closed, as VARIABLES-088 infers.
+   - **Edit Value** is dimmed for a calculation such as `total * 2` (2026-12-28-01-23-53.png).
+6. What can be done while the program runs and without a session?
+   **Observed 2026-12-28:** while it runs, the last row is empty, without "Add item to watch"; a double click and typing
+   do nothing and a right click opens no menu; changed values stay red, dimmed (2026-12-28-01-28-06.png,
+   2026-12-28-01-28-10.png). Agrees with VARIABLES-089, which does not name the menu. Without a session Ctrl+D, W does
+   nothing, and no Watch is shown (2026-12-28-01-29-03.png), so watches cannot be prepared before a start.
+7. How do Watch 1 to Watch 4 work together?
+   **Observed 2026-12-28:** Debug > Windows > Watch has Watch 1 (Ctrl+D, W), Watch 2, 3 and 4 (Ctrl+Alt+W, then the
+   digit; 2026-12-28-01-25-54.png). Watch 2 opened at the left of the group that Watch 1 is in, beside it, not as a tab
+   of it (2026-12-28-01-26-12.png). Each has its own expressions, and both were back in the next session
+   (2026-12-28-01-29-28.png). Add Watch of the editor and of Quick Watch adds to **Watch 1**, also when an expression
+   was typed in Watch 2 last (2026-12-28-01-27-00.png, 2026-12-28-01-25-01.png). Watch 3 and 4 were not opened.
+8. How does Quick Watch work (VARIABLES-040, VARIABLES-041)?
+   **Observed 2026-12-28.** It is titled "QuickWatch", and the editor's menu has it below Add Watch.
+   - **What it starts with:** the selected text, else **only the word** at the caret: `Length` in `list.Length`, which
+     then gives an error (2026-12-28-01-25-19.png, 2026-12-28-01-25-29.png). On an operator the box is empty. *Differs
+     from VARIABLES-040,* which infers the expression at the caret. The text is evaluated at once and stands selected in
+     the box, which has the focus.
+   - **Layout** (988 px wide, 2026-12-28-01-24-26.png): "Expression:" with a box and an arrow at its right end; below it
+     "Value:" with a list of one watch (Name, Value, Type) without toolbar; at the right Reevaluate (Alt+R) and Add
+     Watch (Alt+W) one below the other, and Close in the lower right corner. The title bar has help, maximize and close.
+     It is a dialog: the rest of the window waits.
+   - **Keys:** Enter evaluates and leaves the dialog open; Enter again evaluates again. The completion list comes while
+     typing. **Esc closes the dialog, also while the completion list is open** (2026-12-28-01-24-32.png). The letters
+     with Alt are read from the underlines, not tried.
+   - **Add Watch** adds the expression to Watch 1 and brings that into view; the dialog stays open. A call in it is
+     dimmed then, with its button, because the program's state may have changed (2026-12-28-01-25-01.png).
+   - **The arrow** opens the expressions evaluated before, the newest first, also those of an earlier opening in the
+     session (2026-12-28-01-25-03.png). No requirement names this.
