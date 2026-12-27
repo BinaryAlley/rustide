@@ -9,6 +9,9 @@ use rustide_git::{GitOperation, HistoryRequest, OperationOutcome, RepositoryRead
 
 use crate::{branches_support::repository_with_remote, git_operations::run, reading::snapshot};
 
+/// Makes an operation out of the commits of a repository, the oldest first.
+type OperationOn = fn(Vec<String>) -> GitOperation;
+
 /// Returns whether `outcome` succeeded, with the commit it names.
 #[expect(clippy::option_option, reason = "the outer Option says whether it succeeded, the inner the commit that was made, which some operations do not make")]
 fn succeeded(outcome: Option<OperationOutcome>) -> Option<Option<String>> {
@@ -91,7 +94,7 @@ fn readings_when_files_are_called_like_the_commits_should_read_the_commits() {
 /// Covers GITHISTORY-060 to GITHISTORY-062 and GITBASE-104: files that are called like the commits, and one that is called like the newest, hide none of them.
 #[test]
 fn operations_when_files_are_called_like_the_commits_should_take_the_commits() {
-    let cases: [(&str, fn(Vec<String>) -> GitOperation); 5] = [
+    let cases: [(&str, OperationOn); 5] = [
         ("checkout", |mut commits| GitOperation::CheckoutCommit { commit: commits.remove(1) }),
         ("revert", |mut commits| GitOperation::RevertCommit { commit: commits.remove(2) }),
         ("keep", |mut commits| GitOperation::ResetBranch { commit: commits.remove(1), mode: ResetMode::KeepChanges }),

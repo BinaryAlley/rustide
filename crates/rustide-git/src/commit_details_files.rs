@@ -12,6 +12,7 @@ use gpui::{
     MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Styled as _, Subscription, Task, WeakEntity, Window, div,
 };
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuItem, ParameterKind};
+use rustide_platform::is_same_path;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, SettingsRegistry, StatusMessage, TreeView, TreeViewEvent, active_document,
@@ -232,10 +233,12 @@ impl CommitDetailsFiles {
         self.show_in(repository, commit, context);
     }
 
-    /// Reads the files of `commit` in `repository`, or says why there is none, unless that commit is shown already, and chooses the topmost. Until then the
-    /// comparison before stays. Without a commit nothing is shown.
-    pub(crate) fn show_in(&mut self, repository: Result<TabRepository, String>, commit: Option<&str>, context: &mut Context<'_, Self>) {
-        if self.commit.as_deref() == commit {
+    /// Reads the files of `commit` in the repository `wanted`, or says why there is none, unless that commit of it is shown already, and chooses the topmost.
+    /// Until then the comparison before stays. Without a commit nothing is shown.
+    pub(crate) fn show_in(&mut self, wanted: Result<TabRepository, String>, commit: Option<&str>, context: &mut Context<'_, Self>) {
+        // A copy of a repository has the same commits.
+        let is_elsewhere = matches!((&self.repository, &wanted), (Some(shown), Ok(other)) if !is_same_path(&shown.top_folder, &other.top_folder));
+        if self.commit.as_deref() == commit && (commit.is_none() || !is_elsewhere) {
             return;
         }
         self.commit = commit.map(str::to_owned);
@@ -257,7 +260,7 @@ impl CommitDetailsFiles {
             return;
         };
         let service = self.service.upgrade().ok_or_else(ended);
-        let known = repository.and_then(|of_commit| Ok((of_commit, service?.read(context).repository_reader())));
+        let known = wanted.and_then(|of_commit| Ok((of_commit, service?.read(context).repository_reader())));
         let (repository, reader) = match known {
             Ok(both) => both,
             Err(reason) => return self.take(Err(unreadable_files(&reason)), context),

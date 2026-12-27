@@ -275,7 +275,7 @@ impl GitService {
             self.follows_shown_repository(&known.top_folder, &known.file) && (known.commit != commit || is_back())
         };
         let are_outdated: Vec<bool> = self.open_comparisons.iter().map(is_outdated).collect();
-        for (known, _) in self.open_comparisons.iter_mut().zip(are_outdated).filter(|(_, is_outdated)| *is_outdated) {
+        for (known, _) in self.open_comparisons.iter_mut().zip(are_outdated).filter(|(_, is_followed)| *is_followed) {
             known.commit.clone_from(&commit);
             known.top_folder.clone_from(&top_folder);
             outdated.push((known.view.clone(), known.file.clone()));

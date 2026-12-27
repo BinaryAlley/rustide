@@ -12,7 +12,7 @@ use crate::{
     agent_folders::{OUTSIDE_REFUSAL, run_as_agent},
     branches_support::shell_with_repository,
     compared_commits_tab::state,
-    git_shell::GitShell,
+    git_shell::{GitShell, field},
     repository_window::RepositoryWindow,
 };
 
@@ -58,7 +58,7 @@ fn shell_after(repository: &TestRepository, command: &'static str) -> GitShell {
 
 /// Waits until the notes of the active tab are read, and returns their state.
 fn annotated(shell: &GitShell) -> Value {
-    shell.wait_until("the notes are read", |waiting| state(waiting, ANNOTATIONS)["isReading"] == json!(false));
+    shell.wait_until("the notes are read", |waiting| field(&state(waiting, ANNOTATIONS), "/isReading") == Some(json!(false)));
     state(shell, ANNOTATIONS)
 }
 
@@ -120,6 +120,29 @@ fn caret_note_when_another_repository_is_shown_should_only_offer_what_the_reposi
     let expected = [("View Commit Details", true), ("View History", false), ("Compare with Previous...", true), ("Annotate This Version", true)];
     assert_eq!(json!(offered), json!(expected));
     assert_eq!((&details(shell)["commit"], &details(shell)["problem"]), (&json!(commit), &Value::Null));
+}
+
+/// Covers GITBASE-104 and GITHISTORY-050: the Git Repository window shows the details of the repository that is shown, also when the one before has the same
+/// commit.
+#[test]
+fn show_commit_details_when_a_copy_with_the_commit_is_shown_should_compare_its_file() {
+    // Arrange
+    let (repository, copy) = (repository_with_a_changed_line(), TestRepository::new().expect("a repository can be made"));
+    copy.git(["fetch", "--quiet", &repository.folder().to_string_lossy(), "main"]).expect("the commits can be copied");
+    copy.git(["reset", "--quiet", "--hard", "FETCH_HEAD"]).expect("git works");
+    let (commit, file) = (last_commit(&repository), json!(copy.path("a.txt").to_string_lossy()).to_string());
+    let mut window = RepositoryWindow::open(repository).expect("the window opens");
+    window.git.shell.context.update(register_text_editor).expect("nothing else has registered it");
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    let before = window.wait_state(COMPARISON, |told| told["differenceCount"].is_number());
+    show(&mut window.git.shell, &copy);
+
+    // Act
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    let after = window.wait_state(COMPARISON, |told| told["differenceCount"].is_number() && told["right"]["path"] != before["right"]["path"]);
+
+    // Assert
+    assert!(!before.to_string().contains(&file) && after.to_string().contains(&file), "{before}, {after}");
 }
 
 /// Covers GITBASE-104, GITLINK-043 and COMPARE-089: the version of a note's commit is compared and annotated in the repository of the tab, whichever is shown.
