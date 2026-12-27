@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use gpui::{Bounds, PathBuilder, Pixels, Point, Window, fill, point, px, quad, size};
+use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, fill, point, px, quad, size};
 use rustide_editor::{ComparedRows, DisplayMap, EditorModel, RowArrangement, visual_column};
 use rustide_text::{ByteOffset, ComparedSide, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors, ThemeMetrics};
@@ -58,7 +58,7 @@ pub(crate) struct ComparisonMetrics {
     pub(crate) sign_strip_width: f32,
     /// How far the strip is from the text.
     sign_strip_gap: f32,
-    /// The thickness of the border of a changed word.
+    /// The thickness of the border of a changed word, whose middle is the edge of the word.
     pub(crate) word_border: f32,
     /// The thickness of the slanted lines in the room for lines that only the other text has.
     pub(crate) filler_line_width: f32,
@@ -74,7 +74,7 @@ impl ComparisonMetrics {
         Self {
             sign_strip_width: metrics.comparison_sign_strip_width.get() * scale,
             sign_strip_gap: metrics.comparison_sign_strip_gap.get() * scale,
-            word_border: metrics.comparison_word_border_width.get(),
+            word_border: metrics.comparison_word_border_width.get() * scale,
             filler_line_width: metrics.comparison_filler_line_width.get(),
             filler_line_distance: metrics.comparison_filler_line_distance.get(),
             display,
@@ -220,20 +220,12 @@ impl ComparisonFrame {
         for run in self.line_outlines(metrics.display, (strip_left, width)) {
             let bounds = Bounds::new(at(run.left, run.top), size(px(run.width), px(run.height)));
             let border = to_color(colors.word_border);
-            window.paint_quad(quad(bounds, px(0.0), gpui::transparent_black(), px(metrics.word_border), border, gpui::BorderStyle::Solid));
+            window.paint_quad(quad(bounds, px(0.0), gpui::transparent_black(), px(metrics.word_border.round().max(1.0)), border, gpui::BorderStyle::Solid));
         }
         for line in &self.lines {
             self.paint_sign((strip_left, line.row_top, metrics.sign_strip_width), geometry, colors.sign, at, window);
         }
-        let word_fill = if metrics.display == DifferenceDisplay::BlockOutline { gpui::transparent_black() } else { to_color(colors.word) };
-        let text_bounds = Bounds::from_corners(at(geometry.text_left, 0.0), at(width, 1.0e6));
-        window.with_content_mask(Some(gpui::ContentMask { bounds: text_bounds }), |masked| {
-            for word in &self.words {
-                let bounds = Bounds::new(at(word.left, word.top), size(px(word.width), px(word.height)));
-                let border = to_color(colors.word_border);
-                masked.paint_quad(quad(bounds, px(0.0), word_fill, px(metrics.word_border), border, gpui::BorderStyle::Solid));
-            }
-        });
+        self.paint_words((geometry, metrics, colors), width, at, window);
         for filler in &self.fillers {
             let mut lines = PathBuilder::stroke(px(metrics.filler_line_width));
             for ((from_left, from_top), (to_left, to_top)) in slanted_lines(*filler, metrics.filler_line_distance, scrolled) {
@@ -244,6 +236,41 @@ impl ComparisonFrame {
                 window.paint_path(path, to_color(colors.filler_line));
             }
         }
+    }
+
+    /// Paints the boxes of the changed words in a text that ends at `width`: first what fills them, then their borders, so that those of boxes in rows above
+    /// each other lie on one another (COMPARE-032).
+    fn paint_words(
+        &self,
+        (geometry, metrics, colors): (&EditorGeometry, ComparisonMetrics, SideColors),
+        width: f32,
+        at: &impl Fn(f32, f32) -> Point<Pixels>,
+        window: &mut Window,
+    ) {
+        let scale = window.scale_factor();
+        let on_screen = |word: &FrameRectangle| {
+            let origin = at(word.left, word.top);
+            let (left, top) = (f32::from(origin.x) * scale, f32::from(origin.y) * scale);
+            FrameRectangle { left, top, width: word.width * scale, height: word.height * scale }
+        };
+        let quad_of = |place: FrameRectangle, color: Hsla| {
+            fill(Bounds::new(point(px(place.left / scale), px(place.top / scale)), size(px(place.width / scale), px(place.height / scale))), color)
+        };
+        let boxes: Vec<FrameRectangle> = self.words.iter().map(on_screen).collect();
+        let border = to_color(colors.word_border);
+        let text_bounds = Bounds::from_corners(at(geometry.text_left - metrics.word_border / 2.0, 0.0), at(width, 1.0e6));
+        window.with_content_mask(Some(gpui::ContentMask { bounds: text_bounds }), |masked| {
+            if metrics.display != DifferenceDisplay::BlockOutline {
+                for word in &boxes {
+                    let (left, top) = (word.left.round(), word.top.round());
+                    let (right, bottom) = ((word.left + word.width).round(), (word.top + word.height).round());
+                    masked.paint_quad(quad_of(FrameRectangle { left, top, width: right - left, height: bottom - top }, to_color(colors.word)));
+                }
+            }
+            for (piece, strength) in boxes.iter().flat_map(|word| border_pieces(*word, metrics.word_border * scale)) {
+                masked.paint_quad(quad_of(piece, border.opacity(strength)));
+            }
+        });
     }
 
     /// Paints the sign of a line in the strip that is `strip_width` wide from `left` on, in the row at `top`: a minus for a removed line, a plus for an added
@@ -311,6 +338,43 @@ impl SideColors {
             },
         }
     }
+}
+
+/// Returns what to paint for a border of `thickness` whose middle is the edge of `area`, all in pixels of the screen: whole pixels, and how much of each of
+/// them the border covers, from 0 to 1. So it is as thick as it should be also where it begins or ends within a pixel (COMPARE-032).
+pub(crate) fn border_pieces(area: FrameRectangle, thickness: f32) -> Vec<(FrameRectangle, f32)> {
+    let half = thickness / 2.0;
+    let (right, bottom) = (area.left + area.width, area.top + area.height);
+    let around = |edge: f32| covered_pixels(edge - half, edge + half);
+    let whole_width = covered_pixels(area.left - half, right + half);
+    let between = covered_pixels(area.top + half, bottom - half);
+    let strips = [(around(area.top), whole_width.clone()), (around(bottom), whole_width), (between.clone(), around(area.left)), (between, around(right))];
+    let mut pieces = Vec::new();
+    for (rows, columns) in strips {
+        for (top, height, row_strength) in &rows {
+            let row_pieces = columns.iter().map(|(left, width, strength)| {
+                let piece = FrameRectangle { left: *left, top: *top, width: *width, height: *height };
+                (piece, strength * row_strength)
+            });
+            pieces.extend(row_pieces);
+        }
+    }
+    pieces
+}
+
+/// Returns the pixels in a row that the stretch from `start` to `end` covers: where they begin, how many there are, and how much of each is covered.
+fn covered_pixels(start: f32, end: f32) -> Vec<(f32, f32, f32)> {
+    /// What is covered less than this cannot be seen.
+    const LEAST: f32 = 0.01;
+    let (first, last) = (start.floor(), end.ceil());
+    let pixels = if last - first <= 1.0 {
+        vec![(first, 1.0, end - start)]
+    } else if first + 1.0 - start > 1.0 - LEAST && end - (last - 1.0) > 1.0 - LEAST {
+        vec![(first, last - first, 1.0)]
+    } else {
+        vec![(first, 1.0, first + 1.0 - start), (first + 1.0, last - first - 2.0, 1.0), (last - 1.0, 1.0, end - (last - 1.0))]
+    };
+    pixels.into_iter().filter(|(_, count, strength)| *count > 0.0 && *strength > LEAST).collect()
 }
 
 /// Returns how high the hint above `line` is, an added line, when removed lines are right above it in the same editor, so that the hint stands within the

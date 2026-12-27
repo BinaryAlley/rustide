@@ -199,7 +199,11 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   "+" for an added line (observed; documented). The strip always has the stronger fill, also beside a line with marked
   words (observed). Between the strip and the text are 2 px with the line's own fill (observed), so that a sign does not
   touch a text that begins in the first column. Rows of one difference join without a gap (observed).
-- **COMPARE-032** (CMP-2) — **Marked words** are filled boxes over the row's height with a 2 px border (observed).
+- **COMPARE-032** (CMP-2) — **Marked words** are filled boxes over the row's height with a border 2 px thick at 100 %,
+  which grows and shrinks with the zoom. The middle of the border is the edge of the word: half of it lies outside, at the
+  top and the bottom too, so the borders of words in rows above each other lie on one another. Where it ends within a
+  pixel, that pixel has only a part of its color. The letters are drawn over it (observed, operator, 27 Dec, at 90 % and
+  100 %). A word that goes on out of view has no border where the view ends (inferred).
 - **COMPARE-033** (CMP-2) — **Filler rows** have the editor's background with thin lines slanted like "/" (published).
   They have no line number, no sign and no caret, and nothing in them can be selected.
 - **COMPARE-034** (CMP-2) — **Drawn over it** (observed): the text with its syntax colors, the caret line's frame, find
@@ -925,7 +929,7 @@ twice the size, whose lengths are halved.
 | Strip with the sign | 8 px wide; #265E4D and #3C0000 | #D7E3BC, #FF9999 | capture; published for the red one |
 | Between the strip and the first column | 2 px, in the line's fill | not measured | capture |
 | Sign | #DCDCDC | the text color | capture |
-| Border of words | 2 px | 2 px | capture |
+| Border of words | 2 px at 100 %, half of it outside the word; 1.8 px at 90 % | 2 px | capture |
 | Slanted lines of filler rows | #413F41 on #1E1E1E, 1 px, every 10 px | #AAA4AF on #FFFFFF, every 10 px | published |
 | Mark on the scroll bar, border | words' border at 50%: #526035 on #2E2E2E, 2 px above and below | the same way | capture; published for the red one |
 | Mark on the scroll bar, fill | line's fill at 35%: #2A463D on #2E2E2E | the same way | capture; published for the red one |

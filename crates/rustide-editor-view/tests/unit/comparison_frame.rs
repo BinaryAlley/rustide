@@ -7,7 +7,7 @@ use rustide_text::{ByteOffset, ComparedSide, ComparisonSummary, LineEnding, Line
 use rustide_theme::Theme;
 
 use crate::{
-    comparison_frame::{ComparisonFrame, ComparisonMetrics, slanted_lines},
+    comparison_frame::{ComparisonFrame, ComparisonMetrics, border_pieces, slanted_lines},
     comparison_modes::DifferenceDisplay,
     editor_frame::{EditorFrame, FrameRectangle, Viewport},
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
@@ -243,4 +243,30 @@ fn build_when_lines_are_folded_should_show_how_many_in_one_row() {
     assert!(frame.rows.iter().all(|row| row.is_folded == row.text.is_empty()), "the text of a folded line is not seen");
     assert_eq!(frame.carets, [(geometry.text_left, 0.0)]);
     assert_eq!(frame.caret_line_top, Some(0.0));
+}
+
+/// Covers COMPARE-032: half of the border is outside of the word, and it is as thick as it should be wherever it begins.
+#[test]
+fn border_pieces_when_called_should_lie_around_the_edge_with_the_whole_thickness() {
+    let cases =
+        [("whole pixels", 10.0, 2.0), ("between two pixels", 10.5, 1.8), ("anywhere", 10.3, 1.8), ("a thick one", 10.0, 3.0), ("a thin one", 10.2, 0.4)];
+    for (case, left, thickness) in cases {
+        // Arrange
+        let area = FrameRectangle { left, top: 20.0, width: 30.0, height: 15.0 };
+
+        // Act
+        let pieces = border_pieces(area, thickness);
+
+        // Assert: in a row through the middle of the word there is the border at the left and at the right.
+        let in_middle: Vec<_> = pieces.iter().filter(|(piece, _)| piece.top <= 27.0 && piece.top + piece.height >= 28.0).collect();
+        let covered = |start: f32, end: f32| -> f32 {
+            in_middle.iter().map(|(piece, strength)| ((piece.left + piece.width).min(end) - piece.left.max(start)).max(0.0) * strength).sum()
+        };
+        assert!((covered(0.0, 25.0) - thickness).abs() < 0.05, "{case}: {in_middle:?}");
+        assert!((covered(25.0, 60.0) - thickness).abs() < 0.05, "{case}: {in_middle:?}");
+        let is_whole = |number: f32| (number - number.round()).abs() < f32::EPSILON;
+        assert!(pieces.iter().all(|(piece, _)| [piece.left, piece.top, piece.width, piece.height].into_iter().all(is_whole)), "{case}: {pieces:?}");
+        let (outside, inside) = (covered(0.0, 10.0), covered(11.0, 25.0));
+        assert!(thickness < 1.0 || (outside > 0.0 && inside < thickness), "{case}: a part is outside of the word: {in_middle:?}");
+    }
 }
