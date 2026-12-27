@@ -21,8 +21,7 @@ The work comes in stages:
 |---|---|---|
 | 1 | the lines in the text, the box, the setting and the state | DIAG-001 to DIAG-044 |
 | 2 | the same diagnostics in the Error List | DIAG-050 to DIAG-056 |
-| 3 | marks in the scroll bar | OPTEDITOR-008, "Show errors" |
-| 2 | the marks in the scroll bar and the file health indicator | DIAG-060 to DIAG-062, EDITOR-045 |
+| 3 | the marks in the scroll bar, with the setting "Show errors", and the file health indicator | DIAG-060 to DIAG-062, OPTEDITOR-008, EDITOR-045 |
 | 5 | what the analyzers of the project's packages find | none yet |
 
 ## Requirements
@@ -265,7 +264,7 @@ They come with version 17 of the protocol (AGENTS.md rule 26).
   move it.
 - A line that holds only a line break has no visible character, so DIAG-023 gives it the width of one.
 
-### Marks and indicator (stage 2)
+### Marks and indicator (stage 3)
 
 Observed 2026-12-28; sizes and colors under question 6.
 
