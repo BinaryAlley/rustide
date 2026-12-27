@@ -271,7 +271,7 @@ impl DocumentEntry {
     }
 
     /// Returns the view of an open file that the tab shows beside something else ([`DocumentView::second_view`]).
-    pub(crate) fn second_view(&self, app: &App) -> Option<SecondView> {
+    pub fn second_view(&self, app: &App) -> Option<SecondView> {
         (self.second_view)(app)
     }
 

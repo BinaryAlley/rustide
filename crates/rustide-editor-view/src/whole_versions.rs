@@ -32,8 +32,8 @@ pub(crate) const NOT_COMPARED: &str = "Not compared";
 /// What it says until that is known.
 pub(crate) const COMPARING: &str = "Comparing...";
 
-/// What tells one state of the file at the right from another: its path, what it holds when it is a text, and whether it could not be opened.
-type FileState = (PathBuf, Option<FileFingerprint>, bool);
+/// What tells one state of the file at the right from another: its path, what it holds when it is a text, and which reading it was that led to no text.
+type FileState = (PathBuf, Option<FileFingerprint>, Option<u64>);
 
 /// What was found out in the background about the versions of a comparison as a whole.
 #[derive(Debug, Default)]
@@ -172,11 +172,12 @@ impl ComparisonDocument {
     /// was asked last.
     pub(crate) fn look_at_whole_versions(&mut self, context: &mut Context<'_, Self>) {
         let document = self.document().read(context);
-        let is_failed = document.load_error().is_some();
+        let failed_reading = document.failed_reading();
+        let is_failed = failed_reading.is_some();
         if document.model().is_none() && !is_failed {
             return;
         }
-        let state = (document.file_path().to_path_buf(), document.disk_fingerprint(), is_failed);
+        let state = (document.file_path().to_path_buf(), document.disk_fingerprint(), failed_reading);
         if self.whole.asked_for.as_ref() == Some(&state) {
             return;
         }

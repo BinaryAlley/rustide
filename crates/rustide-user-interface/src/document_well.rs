@@ -30,6 +30,9 @@ pub enum DocumentWellEvent {
     Closed(PathBuf),
     /// The document at this path was closed with unsaved changes, which are gone now. [`Self::Closed`] follows.
     ChangesDiscarded(PathBuf),
+    /// The files at these paths changed on the disk, whether they have a tab or not. The documents that have one follow by themselves
+    /// ([`crate::follow_changed_files`]).
+    ChangedOnDisk(Vec<PathBuf>),
     /// An open document is that of another file now (FILECMD-049).
     PathChanged {
         /// Its path before.

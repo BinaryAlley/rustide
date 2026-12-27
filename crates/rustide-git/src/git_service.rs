@@ -3685,9 +3685,10 @@ impl GitService {
         if is_followable && is_followed && (changes_working_folder || !changed_paths.is_empty()) {
             if changes_working_folder && let Some(snapshot) = self.state.snapshot() {
                 for entry in self.documents.read(context).documents() {
-                    if entry.is_file_document() && snapshot.document_path(entry.path()).is_some() {
-                        changed_paths.push(entry.path().to_path_buf());
-                    }
+                    // A comparison can show a file that has no tab of its own.
+                    let beside = entry.second_view(context).map(|second| second.entry.path().to_path_buf());
+                    let own = entry.is_file_document().then(|| entry.path().to_path_buf());
+                    changed_paths.extend([own, beside].into_iter().flatten().filter(|path| snapshot.document_path(path).is_some()));
                 }
             }
             follow_changed_files(&self.documents, &changed_paths, context);

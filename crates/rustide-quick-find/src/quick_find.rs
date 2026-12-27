@@ -83,7 +83,7 @@ impl QuickFind {
                     this.searches.insert(text, search);
                 }
             }
-            DocumentWellEvent::ChangesDiscarded(_) => {}
+            DocumentWellEvent::ChangesDiscarded(_) | DocumentWellEvent::ChangedOnDisk(_) => {}
         });
         let solution = SolutionService::main(context).map(|service| {
             context.observe(&service, |this: &mut Self, followed, solution_context| {

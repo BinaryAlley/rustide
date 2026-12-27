@@ -13,7 +13,7 @@ use rustide_text::TextVersion;
 use rustide_workspace::FileFingerprint;
 
 use crate::{
-    CommandDispatcher, DocumentEntry, DocumentWell, PreparedQuestion, Question, QuestionItem, QuestionService, StatusMessage,
+    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, PreparedQuestion, Question, QuestionItem, QuestionService, StatusMessage,
     disk_state::DiskState,
     loading_from_disk::{DiskText, OtherVersion, load_from_disk, load_from_disk_replacing, opened, read_for},
     saving_before_closing::CHANGED_ON_DISK_KIND,
@@ -47,7 +47,12 @@ impl Global for ChangedOnDisk {}
 /// OUTSIDE-016). A document whose file is gone stays open with its text and counts as changed (OUTSIDE-030). A document with unsaved edits keeps them and is
 /// asked which version to keep, in one question for all of them, at a quiet moment (OUTSIDE-020, OUTSIDE-021, QUESTION-040, QUESTION-041). Reading happens in
 /// the background.
+///
+/// What shows a file in another way than in a tab of its own hears of the change by [`DocumentWellEvent::ChangedOnDisk`].
 pub fn follow_changed_files(documents: &Entity<DocumentWell>, paths: &[PathBuf], app: &mut App) {
+    if !paths.is_empty() {
+        documents.update(app, |_, context| context.emit(DocumentWellEvent::ChangedOnDisk(paths.to_vec())));
+    }
     let mut found: Vec<DocumentEntry> = Vec::new();
     {
         let well = documents.read(app);

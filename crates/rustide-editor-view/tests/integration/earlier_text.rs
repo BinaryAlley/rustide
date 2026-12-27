@@ -4,13 +4,14 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    slice,
     time::{Duration, SystemTime},
 };
 
 use rustide_commands::{CommandId, CommandOutcome};
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EarlierText, SameVersionCheck, VersionReading, VersionWithoutText};
 use rustide_text::{ComparedSide, TextEncoding};
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, StateRegistry, follow_changed_files};
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
@@ -118,6 +119,36 @@ fn open_when_the_mode_is_inline_and_a_side_has_no_text_should_show_both_sides() 
         let drawn = ["comparison-text-left", "comparison-text-right"].map(|side| window.debug_bounds(side).is_some());
         assert_eq!((outcome, drawn), (CommandOutcome::Completed, [true; 2]), "case: {case}");
     }
+}
+
+/// Covers COMPARE-062: whether the versions are the same is asked again when a file without a text changes on the disk while it is compared.
+#[test]
+fn follow_changed_files_when_the_file_without_text_changes_should_ask_again_whether_the_versions_differ() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let file = fixture.file("Sample.png", NO_TEXT).expect("the file can be written");
+    let is_same = |file: &Path| fs::read(file).ok().map(|bytes| bytes == NO_TEXT);
+    open(&fixture, &file, without_text(is_same)).expect("the comparison opens");
+    let before = upper_line(&fixture);
+    let changed = [NO_TEXT, b"\0more"].concat();
+    fs::write(&file, &changed).expect("the file can be written");
+
+    // Act
+    fixture.context.update(|app| follow_changed_files(&fixture.documents, slice::from_ref(&file), app));
+    fixture.wait_for_structure();
+
+    // Assert
+    assert_eq!(before.as_deref(), Some("The versions are the same."));
+    assert_eq!(upper_line(&fixture).as_deref(), Some("The versions differ."));
+    assert_eq!(state(&fixture)["right"]["withoutText"]["size"], json!(changed.len()));
+
+    // Act
+    fs::write(&file, "text\n").expect("the file can be written");
+    fixture.context.update(|app| follow_changed_files(&fixture.documents, slice::from_ref(&file), app));
+    fixture.wait_for_structure();
+
+    // Assert
+    assert_eq!(right_text(&fixture).as_deref(), Some("text\n"), "a file that is a text now shows it");
 }
 
 /// Covers COMPARE-062: a file that is no text now is told with its size and date, and differs from every version that is a text or does not exist.

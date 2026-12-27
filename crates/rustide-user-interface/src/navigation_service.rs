@@ -162,7 +162,7 @@ impl NavigationService {
                 }
                 DocumentWellEvent::ChangesDiscarded(path) => DocumentEdits::report_discarded(context, path),
                 DocumentWellEvent::PathChanged { from, to } => this.changing(context, |changed| changed.history.rename_document(from, to)),
-                DocumentWellEvent::Activated(_) => {}
+                DocumentWellEvent::Activated(_) | DocumentWellEvent::ChangedOnDisk(_) => {}
             });
             Self {
                 history: NavigationHistory::new(),

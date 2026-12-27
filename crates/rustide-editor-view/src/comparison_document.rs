@@ -643,6 +643,19 @@ impl ComparisonDocument {
         }
     }
 
+    /// Reads the file at the right again when it is one of those at `paths`, which changed on the disk, and has no text, so that whether the versions are the
+    /// same is asked again (COMPARE-062). A document with a text takes the new one by itself.
+    fn follow_file_without_text(&self, paths: &[PathBuf], context: &mut Context<'_, Self>) {
+        let document = self.document.read(context);
+        let is_changed = || paths.iter().any(|path| is_same_path(path, document.file_path()));
+        if !self.has_document() || !document.is_not_showable() || !is_changed() {
+            return;
+        }
+        let editor = self.document.clone();
+        // This goes on with what is open, whoever has changed the file.
+        context.defer(move |app| CommandDispatcher::run_for(app, CommandOrigin::Rustide, |load_app| editor.update(load_app, EditorView::load)));
+    }
+
     /// Reads the file again when the document's tab closed and its changes were given up, because the comparison goes on showing the document. Between the
     /// lines of the document it goes with it, and when the document has another file (COMPARE-087).
     fn follow_tabs(&mut self, event: &DocumentWellEvent, context: &mut Context<'_, Self>) {
@@ -659,6 +672,7 @@ impl ComparisonDocument {
                 self.comparing = None;
                 self.document.update(context, EditorView::load);
             }
+            DocumentWellEvent::ChangedOnDisk(paths) => self.follow_file_without_text(paths, context),
             DocumentWellEvent::ChangesDiscarded(_) | DocumentWellEvent::Activated(_) | DocumentWellEvent::Closed(_) | DocumentWellEvent::PathChanged { .. } => {
             }
         }

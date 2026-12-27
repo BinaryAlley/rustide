@@ -381,7 +381,7 @@ impl MemoryProfilerService {
                 }
             }
             // A document of the Memory Profiler has no text, so it never becomes that of a file.
-            DocumentWellEvent::ChangesDiscarded(_) | DocumentWellEvent::PathChanged { .. } => {}
+            DocumentWellEvent::ChangesDiscarded(_) | DocumentWellEvent::ChangedOnDisk(_) | DocumentWellEvent::PathChanged { .. } => {}
         }
     }
 

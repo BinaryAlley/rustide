@@ -349,7 +349,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     document.
   - Whether the versions are the same is found in the background, for a committed version by the ids that Git has for both
     contents, and for two files byte by byte. It is asked again when the file at the right changes on the disk and is read
-    again. Until it is known the upper line says "Comparing...", and "Not compared" when it cannot be found out. A text
+    again, also when it has no text and no tab of its own. Until it is known the upper line says "Comparing...", and "Not compared" when it cannot be found out. A text
     with unsaved changes differs, and so does a version without a text from one that does not exist. Two versions that
     Git keeps are the same when it has both under one id, for example after only the right to run the file changed.
   - The reason is worded alike for a version from Git and for the file itself, and does not repeat the path, which the

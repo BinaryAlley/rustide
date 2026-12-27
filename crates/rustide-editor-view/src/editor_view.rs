@@ -185,6 +185,8 @@ pub struct EditorView {
     is_refused: bool,
     /// Why the file that was read is no text, without its path, when it is none.
     not_text: Option<String>,
+    /// How many times reading the file has led to no text.
+    failed_reading_count: u64,
     /// What is still to happen because the document came back with its solution.
     pub(crate) coming_back: ComingBack,
     /// The open zoom list and the subscription to its events.
@@ -503,6 +505,7 @@ impl EditorView {
                 destination: None,
                 is_refused: false,
                 not_text: None,
+                failed_reading_count: 0,
                 last_version: None,
                 coming_back: ComingBack::default(),
                 zoom_menu: None,
@@ -699,6 +702,11 @@ impl EditorView {
         self.not_text.as_deref()
     }
 
+    /// Returns which reading of the file has led to no text, when the last one has, so that what is told of one such file is not taken for another.
+    pub(crate) fn failed_reading(&self) -> Option<u64> {
+        self.load_error().map(|_| self.failed_reading_count)
+    }
+
     /// Shows the file read, or why it could not be.
     pub(crate) fn finish_load(&mut self, result: Result<TextFile, String>, context: &mut Context<'_, Self>) {
         self.load_task = None;
@@ -759,6 +767,7 @@ impl EditorView {
         self.unnecessary_code.reset();
         self.diagnostics.reset();
         self.last_version = self.model().map(EditorModel::version).max(self.last_version);
+        self.failed_reading_count = self.failed_reading_count.saturating_add(u64::from(opened.is_err()));
         self.state = match opened {
             Ok((model, encoding)) => DocumentState::Ready { model: Box::new(model), encoding },
             Err(message) => DocumentState::Failed(message),
