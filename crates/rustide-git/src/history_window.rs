@@ -45,8 +45,8 @@ use crate::{
         SET_BRANCH_FILTER, SET_HISTORY_FILTER, SET_NEW_TAG_MESSAGE, SET_NEW_TAG_NAME, SET_SQUASH_MESSAGE, SHOW_COMMIT_DETAILS, SHOW_NEW_TAG_DIALOG,
         SHOW_SQUASH_DIALOG, SQUASH_COMMITS, SYNC, TOGGLE_BRANCH_FOLDER, TOGGLE_BRANCH_IN_HISTORY, TOGGLE_BRANCHES_PANE, TOGGLE_COMMIT_DETAILS_FULL_HEIGHT,
         TOGGLE_FIRST_PARENT, TOGGLE_HISTORY_BAND, TOGGLE_LOCAL_BRANCH_LABELS, TOGGLE_REMOTE_BRANCH_LABELS, TOGGLE_TAG_LABELS, TOGGLE_UNSYNCED_ONLY,
-        VIEW_FILE_HISTORY, VIEW_GIT_REPOSITORY as OPEN_GIT_REPOSITORY, branch_context_menu, commit_context_menu, commit_file_context_menu,
-        details_changes_menu, details_more_menu, remote_folder_context_menu, reset_submenu, tag_context_menu, window_commands,
+        VIEW_FILE_HISTORY, VIEW_GIT_REPOSITORY as OPEN_GIT_REPOSITORY, branch_context_menu, commit_context_menu, details_changes_menu, details_more_menu,
+        remote_folder_context_menu, reset_submenu, tag_context_menu, window_commands,
     },
     history_details_tab::open_commit_details_tab,
     history_dialogs::{open_new_tag_dialog, open_squash_dialog},
@@ -2543,10 +2543,7 @@ impl GitRepositoryWindow {
                 let is_head = self.selected_row_is_current_branch() && self.commits.first().is_some_and(|newest| newest.id == commit.id);
                 commit_context_menu(&commit.id, is_head, commit.is_merge(), &selected)
             }
-            ContextTarget::File(path) => {
-                let begins = self.details_files.read(app).begins_with_commit(path, app);
-                self.details_commit_info().map_or_else(Vec::new, |commit| commit_file_context_menu(&path.to_string_lossy(), &commit.id, begins))
-            }
+            ContextTarget::File(path) => self.details_commit_info().map_or_else(Vec::new, |_| self.details_files.read(app).context_menu(path, app)),
             ContextTarget::DetailsMore => {
                 self.details_commit_info().map_or_else(Vec::new, |commit| details_more_menu(&commit.id, self.is_newest_commit(app, &commit.id)))
             }

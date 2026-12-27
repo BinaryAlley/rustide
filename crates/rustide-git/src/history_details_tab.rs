@@ -19,7 +19,6 @@ use crate::{
     changes_model::{shown_in_lines, shown_on_one_line},
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
     commit_files_state::told_problem,
-    history_commands::commit_file_context_menu,
     returning_tabs::words_of_commit_details,
 };
 
@@ -31,8 +30,7 @@ pub(crate) struct CommitDetailsTab {
     files: Entity<CommitDetailsFiles>,
     /// The identifier under which the document well keeps the tab.
     path: PathBuf,
-    /// The top folder of the repository that has it, while there was one that could be used.
-    top_folder: Option<PathBuf>,
+
     /// The title that the tab shows.
     title: SharedString,
     /// The focus handle of the view.
@@ -59,7 +57,7 @@ impl CommitDetailsTab {
     /// Creates the tab of `commit`.
     fn new(service: &Entity<GitService>, commit: HistoryCommit, path: PathBuf, context: &mut Context<'_, Self>) -> Self {
         let title = SharedString::from(format!("Commit {}", commit.short_id()));
-        let top_folder = service.read(context).state().snapshot().map(|snapshot| snapshot.top_folder.clone());
+
         let files = context.new(|files_context| {
             let mut files = CommitDetailsFiles::new(service, files_context);
             files.show(Some(&commit.id), files_context);
@@ -75,7 +73,7 @@ impl CommitDetailsTab {
                 CommitDetailsFilesEvent::Began | CommitDetailsFilesEvent::Arrived => {}
             }),
         ];
-        Self { commit, files, path, top_folder, title, focus_handle: context.focus_handle(), wanted_menu: None, menu: None, _subscriptions: subscriptions }
+        Self { commit, files, path, title, focus_handle: context.focus_handle(), wanted_menu: None, menu: None, _subscriptions: subscriptions }
     }
 
     /// Returns the files of the commit.
@@ -86,8 +84,7 @@ impl CommitDetailsTab {
     /// Opens the context menu that was asked for, which is that of the details in the window (GITHISTORY-050).
     fn open_wanted_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some((file, position)) = self.wanted_menu.take() else { return };
-        let begins = self.files.read(context).begins_with_commit(&file, context);
-        let rows = commit_file_context_menu(&file.to_string_lossy(), &self.commit.id, begins);
+        let rows = self.files.read(context).context_menu(&file, context);
         let shown = rows.clone();
         let popup = context.new(|popup_context| MenuPopup::new(shown, position, window, popup_context));
         let closing = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, event_context| match event {
@@ -224,8 +221,8 @@ impl DocumentView for CommitDetailsTab {
         })
     }
 
-    fn words(&self, _: &App) -> Option<TabWords> {
-        Some(words_of_commit_details(self.top_folder.as_deref()?, &self.commit.id))
+    fn words(&self, app: &App) -> Option<TabWords> {
+        Some(words_of_commit_details(&self.files.read(app).repository().ok()?.top_folder, &self.commit.id))
     }
 
     fn held_view(&self, app: &App) -> Option<AnyView> {

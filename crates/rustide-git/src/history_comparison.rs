@@ -77,7 +77,10 @@ impl CommitDetailsFiles {
             context.notify();
             return;
         };
-        let reading = service.read(context).read_with_previous(&file, &commit, context);
+        let reading = match self.repository() {
+            Ok(repository) => service.read(context).read_with_previous(repository.clone(), &file, &commit, context),
+            Err(sentence) => Task::ready(Err(sentence)),
+        };
         self.comparison.reading = Some(context.spawn(async move |details: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let versions = reading.await;
             let shown = details.update(task_context, |this, update_context| this.show_details_comparison(versions, update_context));

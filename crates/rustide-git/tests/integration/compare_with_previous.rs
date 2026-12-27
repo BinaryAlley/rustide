@@ -1,6 +1,6 @@
 //! Integration tests for Compare with Previous, which compares a file of a commit with the version before (COMPARE-072, GITHISTORY-050, GITSTASH-026).
 
-use std::fs;
+use std::{fs, io};
 
 use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_editor_view::register_text_editor;
@@ -826,4 +826,58 @@ fn commit_details_when_the_file_begins_with_the_commit_should_disable_comparing(
 
     // Assert
     assert_eq!(told, [Some(json!(true)), Some(json!(false))], "Order.cs was changed, and Zone.cs is new");
+}
+
+/// Opens the details of a commit that changes `Alpha.cs` and `Zone.cs` in a tab, and then shows another repository. Returns the window and the commit.
+///
+/// # Errors
+///
+/// Returns why that could not be set up.
+fn details_beside_another_repository() -> Result<(RepositoryWindow, String, TestRepository), String> {
+    let told = |error: io::Error| error.to_string();
+    let (repository, other) = (TestRepository::new().map_err(told)?, TestRepository::new().map_err(told)?);
+    other.commit_file("Other.cs", "other\n").map_err(told)?;
+    for name in ["Alpha.cs", "Zone.cs"] {
+        repository.write(name, "before\n").map_err(told)?;
+    }
+    repository.commit_file("Start.cs", "start\n").map_err(told)?;
+    repository.write("Alpha.cs", "alpha\n").map_err(told)?;
+    repository.commit_file("Zone.cs", "zone\n").map_err(told)?;
+    let commit = repository.git(["rev-parse", "HEAD"]).map_err(told)?.trim().to_owned();
+    let (first, second) = (repository.folder(), other.folder());
+    let mut window = open(repository)?;
+    for folder in [&second, &first] {
+        window.git.shell.open_solution(folder);
+        window.git.shell.finish_reading();
+    }
+    window.show_repository()?;
+    drop(window.run("git.open-commit-details-in-new-tab", &[("commit", &commit)]));
+    window.wait_state("comparison.active", |state| is_comparison_of(state, "Alpha.cs"));
+    let switched = window.run("git.switch-repository", &[("path", &second.to_string_lossy())]);
+    window.git.shell.finish_reading();
+    if switched == CommandOutcome::Completed { Ok((window, commit, other)) } else { Err(format!("{switched:?}")) }
+}
+
+/// Covers COMPARE-072 and GITHISTORY-050: the menu of a file in the details of a commit compares it in the repository of the commit when another one is shown
+/// by then, and does not offer what is about the repository that is shown.
+#[test]
+fn commit_details_tab_when_another_repository_is_shown_should_offer_to_compare_the_file_of_the_commit() {
+    // Arrange
+    let (mut window, commit, _other) = details_beside_another_repository().expect("the details are shown");
+    window.right_click("git-commit-files-row-1");
+    let documents = window.git.state("shell.documents");
+    let listed = documents["documents"].as_array().cloned().unwrap_or_default();
+    let active = listed.into_iter().find(|entry| entry["isActive"] == json!(true)).unwrap_or_default();
+    let menu = active["state"]["contextMenu"].as_array().cloned().unwrap_or_default();
+    let index = menu.iter().position(|row| row["command"] == json!(COMPARE)).expect("the menu has the row");
+
+    // Act
+    let is_clicked = window.click(format!("menu-0-row-{index}").leak());
+    let compared = window.wait_state("comparison.active", |state| is_comparison_of(state, "Zone.cs"));
+
+    // Assert
+    let enabled: Vec<bool> = menu.iter().map(|row| row["isEnabled"] == json!(true)).collect();
+    assert_eq!(enabled, [false, false, true, false], "{menu:?}");
+    assert!(is_clicked, "the row is drawn");
+    assert_eq!(compared["right"]["version"].as_str(), commit.get(..8), "{compared}");
 }

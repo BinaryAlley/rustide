@@ -217,7 +217,7 @@ impl GitService {
                 let (_, wanted) = self.wanted_comparison(Some(path), context)?;
                 return Ok(self.show_with_last_commit(wanted, FileAccess::now(context), context));
             }
-            KeptComparison::Previous(commit) => return self.show_with_previous(path, Some(commit), None, context),
+            KeptComparison::Previous(commit) => return self.show_with_previous((path, Some(commit)), None, None, context),
             KeptComparison::Staged => IndexComparison::CommitWithStaged,
             KeptComparison::NotStaged => IndexComparison::NotStagedYet,
         };

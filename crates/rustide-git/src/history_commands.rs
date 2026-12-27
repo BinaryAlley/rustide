@@ -423,19 +423,37 @@ fn compare_commits_row(selected: &[String]) -> MenuItem {
     })
 }
 
-/// Returns the context menu of a file in the commit details (GITHISTORY-050), with `path` its absolute path in the repository. A file that `begins` with the
-/// commit has no version before to compare with (COMPARE-089).
-pub(crate) fn commit_file_context_menu(path: &str, commit: &str, begins: bool) -> Vec<MenuItem> {
+/// What decides which commands the context menu of a file in the commit details has to offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileOfDetails {
+    /// The commit changes a file of the repository that is shown.
+    Changed,
+    /// The file begins with the commit, so that there is no version before to compare with (COMPARE-089).
+    Begun,
+    /// The commit changes a file of another repository than the one that is shown by now. The commands for the file as it is now are about the one that is
+    /// shown.
+    ChangedElsewhere,
+    /// The file begins with a commit of such a repository.
+    BegunElsewhere,
+}
+
+/// Returns the context menu of a file in the details of `commit` (GITHISTORY-050), with `path` its absolute path in the repository of the commit.
+pub(crate) fn commit_file_context_menu(path: &str, commit: &str, file: FileOfDetails) -> Vec<MenuItem> {
+    let has_version_before = matches!(file, FileOfDetails::Changed | FileOfDetails::ChangedElsewhere);
+    let is_shown_here = matches!(file, FileOfDetails::Changed | FileOfDetails::Begun);
+    let of_file = |id: CommandId, label: &'static str| {
+        MenuItem::CommandRow(MenuCommandRow::new(id).with_label(label).with_argument("path", path).available_when(is_shown_here))
+    };
     let compare = MenuCommandRow::new(COMPARE_WITH_PREVIOUS)
         .with_label("Compare with Previous...")
         .with_argument("path", path)
         .with_argument("commit", commit)
-        .available_when(!begins);
+        .available_when(has_version_before);
     vec![
-        MenuItem::CommandRow(MenuCommandRow::new(OPEN_CHANGED_FILE).with_label("Open").with_argument("path", path)),
-        MenuItem::CommandRow(MenuCommandRow::new(VIEW_FILE_HISTORY).with_label("View History").with_argument("path", path)),
+        of_file(OPEN_CHANGED_FILE, "Open"),
+        of_file(VIEW_FILE_HISTORY, "View History"),
         MenuItem::CommandRow(compare),
-        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_ANNOTATE).with_label("Blame (Annotate)").with_argument("path", path)),
+        of_file(TOGGLE_ANNOTATE, "Blame (Annotate)"),
     ]
 }
 

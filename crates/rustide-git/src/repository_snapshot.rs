@@ -77,19 +77,7 @@ impl RepositorySnapshot {
     ///
     /// Returns why it names none, in a sentence.
     pub(crate) fn named_place(&self, text: &str) -> Result<Option<RepositoryPath>, String> {
-        let is_quoted = text.starts_with('"');
-        let quoted = if is_quoted {
-            RepositoryPath::from_text(text).ok_or_else(|| format!("{text} is not a path in the quoted form that Git prints."))?
-        } else {
-            RepositoryPath::from_bytes(text.as_bytes().to_vec())
-        };
-        let place = match str::from_utf8(quoted.as_bytes()) {
-            Ok(path) if !Path::new(path).is_absolute() => return Err(format!("The path has to be absolute, and \"{path}\" is not.")),
-            Ok(path) => Path::new(path).strip_prefix(&self.top_folder).ok().and_then(to_repository_path),
-            Err(_) => self.path_below_top_folder(quoted.as_bytes(), <[u8]>::eq),
-        };
-        let place = place.ok_or_else(|| format!("{text} is not in the repository {}.", self.top_folder.display()))?;
-        Ok((!place.as_bytes().is_empty()).then_some(place))
+        named_place_in(&self.top_folder, text)
     }
 
     /// Returns the files that an operation on `section` has to name for `place`, sorted: the file there, or else all files below it, and all of the section
@@ -179,11 +167,6 @@ impl RepositorySnapshot {
         document_path_in(&self.top_folder, path)
     }
 
-    /// Returns the part of `path` below the top folder, or `None` when it lies elsewhere; `is_same` compares the names of the top folder.
-    fn path_below_top_folder(&self, path: &[u8], is_same: fn(&[u8], &[u8]) -> bool) -> Option<RepositoryPath> {
-        path_below(&self.top_folder, path, is_same)
-    }
-
     /// Returns whether `path`, an absolute one, is one of the ignored folders that are watched ([`Self::ignored_folders`]) or lies in one, so that a
     /// change there changes nothing here.
     pub(crate) fn is_ignored(&self, path: &Path) -> bool {
@@ -194,6 +177,28 @@ impl RepositorySnapshot {
         // The operating system reports a folder itself when something in it has changed. A file that took its place need not be ignored.
         self.ignored_folders.iter().any(|folder| path_inside.is_inside(folder) || (path_inside == *folder && path.is_dir()))
     }
+}
+
+/// Returns the place in the repository with the top folder `top_folder` that `text`, an absolute path or its quoted form, names, or `None` for that folder
+/// itself.
+///
+/// # Errors
+///
+/// Returns why it names none, in a sentence.
+pub(crate) fn named_place_in(top_folder: &Path, text: &str) -> Result<Option<RepositoryPath>, String> {
+    let is_quoted = text.starts_with('"');
+    let quoted = if is_quoted {
+        RepositoryPath::from_text(text).ok_or_else(|| format!("{text} is not a path in the quoted form that Git prints."))?
+    } else {
+        RepositoryPath::from_bytes(text.as_bytes().to_vec())
+    };
+    let place = match str::from_utf8(quoted.as_bytes()) {
+        Ok(path) if !Path::new(path).is_absolute() => return Err(format!("The path has to be absolute, and \"{path}\" is not.")),
+        Ok(path) => Path::new(path).strip_prefix(top_folder).ok().and_then(to_repository_path),
+        Err(_) => path_below(top_folder, quoted.as_bytes(), <[u8]>::eq),
+    };
+    let place = place.ok_or_else(|| format!("{text} is not in the repository {}.", top_folder.display()))?;
+    Ok((!place.as_bytes().is_empty()).then_some(place))
 }
 
 /// Returns the path in the repository with the top folder `top_folder` of `path`, or `None` when it lies elsewhere or in Git's own data. Letters that

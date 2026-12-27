@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Styled as _, Subscription, Task, WeakEntity, Window, div,
 };
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuItem, ParameterKind};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, StatusMessage, TreeView, TreeViewEvent, active_document, to_color, to_pixels,
@@ -26,9 +26,12 @@ use crate::{
     commit_file_tree::{CommitFileTree, CommitTreeRow},
     commit_files_state::unreadable_files,
     compared_commits_commands::FOLDER,
+    history_commands::{FileOfDetails, commit_file_context_menu},
     history_comparison::DetailsComparison,
     history_details_tab::CommitDetailsTab,
     history_window::commit_file_tree_row,
+    previous_version::CommitRepository,
+    repository_snapshot::named_place_in,
 };
 
 /// Shows the comparison of one of the files of the commit whose details are shown.
@@ -52,6 +55,8 @@ pub(crate) struct CommitDetailsFiles {
     service: WeakEntity<GitService>,
     /// The commit, unless no details are shown.
     commit: Option<String>,
+    /// The repository that the commit was shown from, to which its files belong whichever one is shown later, unless there was none that could be used.
+    repository: Option<CommitRepository>,
     /// The files that it changes, once they were read.
     files: Vec<CommitFile>,
     /// Why the files could not be read, if so.
@@ -108,6 +113,7 @@ impl CommitDetailsFiles {
         Self {
             service: service.downgrade(),
             commit: None,
+            repository: None,
             files: Vec::new(),
             problem: None,
             reading: None,
@@ -133,13 +139,29 @@ impl CommitDetailsFiles {
         &self.files
     }
 
-    /// Returns whether the file at `path` on this computer begins with the commit, so that there is no version before it (COMPARE-089).
-    pub(crate) fn begins_with_commit(&self, path: &Path, app: &App) -> bool {
-        let Some(service) = self.service.upgrade() else { return false };
-        service.read(app).state().snapshot().is_some_and(|snapshot| {
-            let is_this = |file: &CommitFile| absolute_os_path(&snapshot.top_folder, &file.path).is_some_and(|named| named == path);
-            self.files.iter().any(|file| file.kind == ChangeKind::Added && is_this(file))
-        })
+    /// Returns the repository of the commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there was none that could be used, in a sentence.
+    pub(crate) fn repository(&self) -> Result<&CommitRepository, String> {
+        self.repository.as_ref().ok_or_else(|| "The repository of this commit is not known.".to_owned())
+    }
+
+    /// Returns the context menu of the file at `path` on this computer, or no rows without a commit (GITHISTORY-050).
+    pub(crate) fn context_menu(&self, path: &Path, app: &App) -> Vec<MenuItem> {
+        let (Some(commit), Ok(CommitRepository { top_folder, .. })) = (&self.commit, self.repository()) else { return Vec::new() };
+        let is_this = |file: &CommitFile| absolute_os_path(top_folder, &file.path).is_some_and(|named| named == path);
+        let begins = self.files.iter().any(|file| file.kind == ChangeKind::Added && is_this(file));
+        let shown = self.service.upgrade();
+        let is_shown_here = shown.is_some_and(|service| service.read(app).state().snapshot().is_some_and(|snapshot| snapshot.top_folder == *top_folder));
+        let file = match (begins, is_shown_here) {
+            (false, true) => FileOfDetails::Changed,
+            (true, true) => FileOfDetails::Begun,
+            (false, false) => FileOfDetails::ChangedElsewhere,
+            (true, false) => FileOfDetails::BegunElsewhere,
+        };
+        commit_file_context_menu(&path.to_string_lossy(), commit, file)
     }
 
     /// Returns why the files could not be read, if so.
@@ -191,6 +213,7 @@ impl CommitDetailsFiles {
             return;
         }
         self.commit = commit.map(str::to_owned);
+        self.repository = None;
         self.files.clear();
         self.problem = None;
         self.collapsed.clear();
@@ -208,12 +231,14 @@ impl CommitDetailsFiles {
         };
         let known = self.service.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned()).and_then(|service| {
             let git = service.read(context);
-            Ok((git.state().usable_snapshot()?.top_folder.clone(), git.repository_reader()))
+            Ok((CommitRepository::shown(git.state().usable_snapshot()?, &id), git.repository_reader()))
         });
-        let (top_folder, reader) = match known {
+        let (repository, reader) = match known {
             Ok(both) => both,
             Err(reason) => return self.take(Err(unreadable_files(&reason)), context),
         };
+        let top_folder = repository.top_folder.clone();
+        self.repository = Some(repository);
         let reading = context.background_spawn(async move { reader.read_commit_files(&top_folder, &id) });
         self.reading = Some(context.spawn(async move |details: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let files = reading.await;
@@ -285,7 +310,7 @@ impl CommitDetailsFiles {
     ///
     /// Returns why not: an agent may not use the file by its name, or the commit does not change it.
     pub(crate) fn choose(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let (access, top_folder) = (FileAccess::now(context), self.top_folder(context)?);
+        let (access, top_folder) = (FileAccess::now(context), self.repository()?.top_folder.clone());
         let named = |place: &RepositoryPath| check_named(&top_folder, place, &access);
         // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
         named(path)?;
@@ -327,7 +352,7 @@ impl CommitDetailsFiles {
     pub(crate) fn toggle_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let access = FileAccess::now(context);
         // First, so that nothing else is said about a folder outside (MCPOPTIONS-062).
-        let named = check_named(&self.top_folder(context)?, &RepositoryPath::from_bytes(path.as_bytes().to_vec()), &access)?;
+        let named = check_named(&self.repository()?.top_folder, &RepositoryPath::from_bytes(path.as_bytes().to_vec()), &access)?;
         if access.is_unrestricted() {
             return self.toggle_shown_folder(path, context);
         }
@@ -360,16 +385,6 @@ impl CommitDetailsFiles {
         self.arrange(context);
         context.notify();
         Ok(())
-    }
-
-    /// Returns the top folder of the repository.
-    ///
-    /// # Errors
-    ///
-    /// Returns that there is no repository that can be used.
-    fn top_folder(&self, app: &App) -> Result<PathBuf, String> {
-        let service = self.service.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned())?;
-        Ok(service.read(app).state().usable_snapshot()?.top_folder.clone())
     }
 
     /// Chooses the file at `path` and shows its comparison.
@@ -421,13 +436,13 @@ impl CommitDetailsFiles {
             TreeViewEvent::Toggled(index) => self.toggle_row(*index, context),
             TreeViewEvent::Activated(index) => {
                 self.toggle_row(*index, context);
-                if let Some((path, commit)) = self.path_of_row(*index, context).zip(self.commit.clone()) {
+                if let Some((path, commit)) = self.path_of_row(*index).zip(self.commit.clone()) {
                     let arguments = CommandArguments::default().with("path", path.to_string_lossy().into_owned()).with("commit", commit);
                     run_later(COMPARE_WITH_PREVIOUS, arguments, context);
                 }
             }
             TreeViewEvent::ContextMenuRequested { index, position } => {
-                if let Some(path) = self.path_of_row(*index, context) {
+                if let Some(path) = self.path_of_row(*index) {
                     context.emit(CommitDetailsFilesEvent::MenuRequested(path, *position));
                 }
             }
@@ -443,10 +458,8 @@ impl CommitDetailsFiles {
     }
 
     /// Returns the path on this computer of the file in the row at `index`, if it is one.
-    fn path_of_row(&self, index: usize, app: &App) -> Option<PathBuf> {
-        let service = self.service.upgrade()?;
-        let top_folder: &Path = &service.read(app).state().snapshot()?.top_folder;
-        absolute_os_path(top_folder, self.rows.get(index)?.path.as_ref()?)
+    fn path_of_row(&self, index: usize) -> Option<PathBuf> {
+        absolute_os_path(&self.repository.as_ref()?.top_folder, self.rows.get(index)?.path.as_ref()?)
     }
 
     /// Shows the comparison of the chosen file.
@@ -472,6 +485,15 @@ fn active_files(app: &App) -> Option<Entity<CommitDetailsFiles>> {
         Err(other) => other.downcast::<GitRepositoryWindow>().ok()?.read(app).details_files().clone(),
     };
     files.read(app).commit.is_some().then_some(files)
+}
+
+/// Returns the repository of the details that the active tab shows, when they are those of `commit` and `path` names a file in it. So a file that is compared
+/// from them is that of the commit, also when another repository is shown by then (COMPARE-072).
+pub(crate) fn repository_of_shown_details(path: &str, commit: &str, app: &App) -> Option<CommitRepository> {
+    let files = active_files(app)?;
+    let shown = files.read(app);
+    let repository = shown.repository.as_ref().filter(|known| shown.commit() == Some(commit) && named_place_in(&known.top_folder, path).is_ok())?;
+    Some(repository.clone())
 }
 
 /// Registers the commands that choose a file and collapse a folder in the details of a commit.

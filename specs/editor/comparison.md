@@ -405,6 +405,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - Selecting a file in the commit's details shows its comparison there, and a double click opens it in a tab. While the
     details are shown, the commands and the state of comparisons are about the one in them. Until the next one is read,
     the one before stays.
+  - The details of a commit belong to the repository that they were opened from. When another repository is shown by then,
+    they go on comparing the files of their commit, also in a tab of its own from the menu of a file, and an agent's paths
+    are checked in theirs. "Open", "View History" and "Blame (Annotate)", which are about the repository that is shown,
+    are disabled in that menu then (decision, 2026-12-27).
 - **COMPARE-073** (CMP-4) — **Two commits or two branches** open one tab, "Comparing Branches - A with B" or "Comparing
   Commits - A with B" (observed), where A is Base and B is Compare. At its left is the comparison of the chosen file, at first the topmost. At its right is a part
   headed "Comparing Branches" or "Comparing Commits" with (published): "Base:" and "Compare:", each with the name and
