@@ -15,7 +15,7 @@ use rustide_user_interface::{CommandDispatcher, FileAccess, ReturningTab, Status
 use rustide_workspace::{TabWords, TextFile, TextFileError};
 
 use crate::{
-    ComparisonWithFile, EarlierText, MAXIMUM_COMPARED_BYTES, SameVersionCheck, VersionReading, VersionWithoutText,
+    AGENT_OPERATION_NOTE, AgentOperations, ComparisonWithFile, EarlierText, MAXIMUM_COMPARED_BYTES, SameVersionCheck, VersionReading, VersionWithoutText,
     comparison_document::{RightText, file_name, title_of},
 };
 
@@ -57,12 +57,13 @@ const SAME_FILE: &str = "Both are the same file, so there is nothing to compare.
 const NOT_COMPARED: &str = "A file cannot be compared.";
 
 /// Shows the files that `arguments` name beside each other, once the left one is read. What goes wrong then is said in the status bar. An agent can use this
-/// for files of its folders: their names decide here, and where they lead is looked up before anything is read (COMPARE-104).
+/// for files of its folders: their names decide here, and where they lead is looked up before anything is read (COMPARE-104). So it gets the number of an
+/// operation, under which it reads how that ended (COMPARE-105).
 ///
 /// # Errors
 ///
 /// Returns why they cannot be compared: a path is missing or not a full one, an agent may not use a file, or both are the same.
-fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
+fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
     let (left, right) = (path_argument(arguments, "leftPath")?, path_argument(arguments, "rightPath")?);
     let (origin, access, detection) = (CommandDispatcher::origin(app), FileAccess::now(app), SystemEncoding::detection(app));
     // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
@@ -71,6 +72,7 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
     if is_same_path(&left, &right) {
         return Err(SAME_FILE.to_owned());
     }
+    let operation = (!access.is_unrestricted()).then(|| AgentOperations::start(app));
     let reading = app.background_executor().spawn(async move {
         // What refuses an agent names no file.
         access.check_on_disk(&left).and_then(|()| access.check_on_disk(&right)).map_err(TextByReader::new)?;
@@ -93,17 +95,20 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
     });
     app.spawn(async move |task_context| {
         let read = reading.await;
-        task_context.update(|updated| match read {
-            Ok(comparison) => {
-                if let Err(message) = CommandDispatcher::run_for(updated, origin, |origin_app| open_read(comparison, origin_app)) {
-                    StatusMessage::set(updated, message);
-                }
+        task_context.update(|updated| {
+            let opened = read
+                .and_then(|comparison| CommandDispatcher::run_for(updated, origin, |origin_app| open_read(comparison, origin_app)).map_err(TextByReader::new));
+            if let Err(message) = &opened {
+                StatusMessage::set_by_reader(updated, message.clone());
             }
-            Err(message) => StatusMessage::set_by_reader(updated, message),
+            if let Some(number) = operation {
+                let access_now = FileAccess::of(updated, origin);
+                AgentOperations::end(updated, number, opened.map_err(|message| message.for_reader(&access_now).to_owned()));
+            }
         });
     })
     .detach();
-    Ok(())
+    Ok(operation)
 }
 
 /// Reads the file at `left` for its comparison with that at `right`. Blocks, as [`read_file`] does.
@@ -214,7 +219,11 @@ fn path_argument(arguments: &CommandArguments, name: &str) -> Result<PathBuf, St
 ///
 /// Returns [`CommandError::DuplicateId`] when it is already registered.
 pub(crate) fn register_comparing_files(app: &mut App) -> Result<(), CommandError> {
-    let command = Command::new(COMPARE_FILES, "Compare Two Files").with_icon("compare").with_parameters(PARAMETERS).with_agent_access(AgentAccess::Harmless);
+    let command = Command::new(COMPARE_FILES, "Compare Two Files")
+        .with_icon("compare")
+        .with_parameters(PARAMETERS)
+        .with_agent_access(AgentAccess::Harmless)
+        .with_result_note(AGENT_OPERATION_NOTE);
     register_returning_tabs(app, COMPARED_FILES, Rc::new(returning_comparison));
-    CommandDispatcher::register(app, command, Some(Rc::new(compare_files)))
+    CommandDispatcher::register_maybe_starting(app, command, Rc::new(compare_files))
 }

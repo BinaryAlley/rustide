@@ -801,8 +801,11 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     own, and a person those of every agent. The same holds for the commands of a text with notes beside its lines
     (GITLINK-041), for `git.undo-difference` (COMPARE-082) and for the commands that choose a file or collapse a folder
     among the files of a commit or of two commits (COMPARE-072, COMPARE-073) (decision). A choice before whose look has
-    ended another file is chosen has failed (decision, 2026-12-27). A command that opens a comparison, or something with
-    one in it, answers "completed", as it does for whoever opens something: the state of what it opened says the rest.
+    ended another file is chosen has failed (decision, 2026-12-27).
+  - `git.peek-difference` and `comparison.compare-files` answer an agent the same way, because where the paths lead is
+    looked up before anything opens. The operation has finished once the comparison is open. What follows from the names
+    in the arguments alone is still said at once (decision). The other commands that open a comparison, or something with
+    one in it, answer "completed": the state of what they opened says the rest.
   - `git.peek-difference` for a path behind a link that leads outside answers with the sentence of a file outside, also
     when no document has the file open and whether or not a file is there.
   - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there. An

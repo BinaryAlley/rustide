@@ -8,8 +8,9 @@ use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcom
 use rustide_editor::{NavigationOutline, StructureProvider, StructureRegion};
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_git::fixtures::TestRepository;
+use rustide_testkit::link_folder;
 use rustide_text::TextSnapshot;
-use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StateRegistry, install_key_bindings};
+use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StateRegistry, StatusMessage, install_key_bindings};
 use serde_json::{Value, json};
 
 use crate::{
@@ -23,6 +24,9 @@ const PEEK: &str = "git.peek-difference";
 
 /// The file.
 const FILE: &str = "Cart.cs";
+
+/// A file in a folder that a link can take the place of.
+const FILE_IN_LANE: &str = "Lane/Tapir.cs";
 
 /// The room of the view between the lines of the document.
 const VIEW: &str = "editor-embedded-box";
@@ -707,7 +711,8 @@ fn peek_difference_when_there_is_no_such_place_should_fail() {
     }
 }
 
-/// Covers COMPARE-104 and COMPARE-105: an agent opens, resizes and closes the view of a file in its folders as a person does.
+/// Covers COMPARE-104 and COMPARE-105: an agent opens, resizes and closes the view of a file in its folders as a person does, and reads that both operations
+/// have finished.
 #[test]
 fn peek_difference_when_an_agent_runs_it_in_its_folders_should_open_the_view() {
     // Arrange
@@ -721,9 +726,51 @@ fn peek_difference_when_an_agent_runs_it_in_its_folders_should_open_the_view() {
     let closed = run_as_agent(&window.git.shell, None, &[], "editor.peek-close", &[]);
 
     // Assert
-    assert_eq!(outcome, CommandOutcome::Completed);
-    assert_eq!(how_it_ended(&window.git.shell, &closed), [json!("finished"), Value::Null], "{closed:?}");
+    let ended = [&outcome, &closed].map(|answer| how_it_ended(&window.git.shell, answer));
+    assert_eq!(ended, [[json!("finished"), Value::Null], [json!("finished"), Value::Null]], "{outcome:?}, {closed:?}");
     assert_eq!((shown["line"].clone(), shown["lineActions"][0].clone()), (json!(10), json!("Stage Line 10")), "{shown}");
+}
+
+/// Covers COMPARE-087 and COMPARE-105: when no view opens, the operation of the agent has failed with the sentence of the status bar. Of a file behind a link
+/// that leads outside that is the sentence of a file outside, whether or not it is open or there.
+#[test]
+fn peek_difference_when_nothing_opens_should_tell_the_agent_why_its_operation_failed() {
+    let not_open = "is not open";
+    let cases = [
+        ("a file that is not open", "Lane/Other.cs", false, not_open),
+        ("a file behind a link", FILE_IN_LANE, true, OUTSIDE_REFUSAL),
+        ("a file behind a link that is not open", "Lane/Other.cs", true, OUTSIDE_REFUSAL),
+        ("a file behind a link that is not there", "Lane/Gone.cs", true, OUTSIDE_REFUSAL),
+    ];
+    for (case, named, is_led_outside, said) in cases {
+        // Arrange
+        let mut window = editing(&changed()).expect("the file opens");
+        window.repo.commit_file(FILE_IN_LANE, &committed()).expect("the file can be committed");
+        window.repo.write(FILE_IN_LANE, &changed()).expect("the file can be written");
+        window.git.shell.refresh();
+        window.git.shell.finish_reading();
+        window.run("file.open-file", &[("path", &window.repo.path(FILE_IN_LANE).to_string_lossy())]);
+        wait_document(&mut window, |state| value_of(state, "changesComparedWith") == json!("lastCommit"));
+        let outside = tempfile::tempdir().expect("a folder can be made");
+        fs::write(outside.path().join("Other.cs"), changed()).expect("the file can be written");
+        if is_led_outside {
+            fs::remove_dir_all(window.repo.path("Lane")).expect("the folder is there");
+            link_folder(outside.path(), &window.repo.path("Lane")).expect("a link can be made");
+        }
+        let path = window.repo.path(named).to_string_lossy().into_owned();
+
+        // Act
+        let outcome = run_as_agent(&window.git.shell, None, &[], PEEK, &[("path", path.as_str()), ("line", "10")]);
+
+        // Assert
+        let context = window.git.shell.context.clone();
+        let ended = || how_it_ended(&window.git.shell, &outcome);
+        window.git.shell.wait_until("the operation has ended", |_| ended()[0] != json!("running"));
+        let [status, message] = ended();
+        assert_eq!((status, &message), (json!("failed"), &json!(context.read(StatusMessage::text).to_string())), "{case}: {outcome:?}");
+        assert!(message.as_str().is_some_and(|text| text.contains(said)), "{case}: {message}");
+        assert_eq!(document(&mut window)["peekDifference"], Value::Null, "{case}");
+    }
 }
 
 /// Covers COMPARE-105 and MCPOPTIONS-062: about a file outside its folders an agent learns only that it is outside, whether it is open or not, and nothing is

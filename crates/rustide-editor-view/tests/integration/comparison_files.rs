@@ -8,7 +8,7 @@ use rustide_testkit::link_folder;
 use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, OUTSIDE_REFUSAL, StateRegistry};
 use serde_json::{Value, json};
 
-use crate::{comparison_document::status, editor_fixture::EditorFixture};
+use crate::{agent_operations::operation_of, comparison_document::status, editor_fixture::EditorFixture};
 
 /// The command.
 const COMPARE_FILES: &str = "comparison.compare-files";
@@ -23,16 +23,27 @@ fn compare_files(fixture: &EditorFixture, left: &Path, right: &Path) -> CommandO
     outcome
 }
 
-/// Compares the files at `left` and `right` for [`AGENT`].
-fn compare_files_as_the_agent(fixture: &EditorFixture, left: &Path, right: &Path) -> CommandOutcome {
+/// Compares the files at `left` and `right` for [`AGENT`], without waiting for what it leaves for later.
+fn start_comparing_as_the_agent(fixture: &EditorFixture, left: &Path, right: &Path) -> CommandOutcome {
     let arguments = CommandArguments::default().with("leftPath", left.to_string_lossy()).with("rightPath", right.to_string_lossy());
-    let outcome = fixture.context.update(|app| {
+    fixture.context.update(|app| {
         CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(AGENT)), |agent_app| {
             CommandDispatcher::run(CommandId::new(COMPARE_FILES), &arguments, agent_app)
         })
-    });
+    })
+}
+
+/// Compares the files at `left` and `right` for [`AGENT`].
+fn compare_files_as_the_agent(fixture: &EditorFixture, left: &Path, right: &Path) -> CommandOutcome {
+    let outcome = start_comparing_as_the_agent(fixture, left, right);
     fixture.wait_for_structure();
     outcome
+}
+
+/// Returns the status and the message of the operation that `outcome` answered [`AGENT`] with, as that reads them.
+fn how_it_goes(fixture: &EditorFixture, outcome: &CommandOutcome) -> [Value; 2] {
+    let operation = operation_of(fixture, CommandOrigin::Agent(Some(AGENT)), outcome);
+    ["status", "message"].map(|field| operation.get(field).cloned().unwrap_or_default())
 }
 
 /// Returns the state `name` as the user reads it.
@@ -156,7 +167,8 @@ fn compare_files_when_the_left_file_has_no_text_to_show_should_compare_them_as_a
     }
 }
 
-/// Covers COMPARE-104 and COMPARE-105: an agent compares files of its folders, and is refused with the sentence of the closed place when one is outside.
+/// Covers COMPARE-104 and COMPARE-105: an agent compares files of its folders, which is an operation that has finished later, and is refused with the sentence
+/// of the closed place when one is outside.
 #[test]
 fn compare_files_when_an_agent_asks_should_stay_in_its_folders() {
     // Arrange
@@ -172,15 +184,49 @@ fn compare_files_when_an_agent_asks_should_stay_in_its_folders() {
     // Act
     let refused = [(&outside, &inside), (&inside, &outside), (&outside, &outside)].map(|(left, right)| compare_files_as_the_agent(&fixture, left, right));
     let nothing_open = read(&fixture, "comparison.active");
-    let allowed = compare_files_as_the_agent(&fixture, &inside, &other);
+    let allowed = start_comparing_as_the_agent(&fixture, &inside, &other);
+    let running = how_it_goes(&fixture, &allowed);
+    fixture.wait_for_structure();
 
     // Assert
     for outcome in refused {
         assert!(matches!(&outcome, CommandOutcome::Failed { message } if message == OUTSIDE_REFUSAL), "{outcome:?}");
     }
     assert_eq!(nothing_open, Value::Null);
-    assert_eq!(allowed, CommandOutcome::Completed);
+    assert_eq!([running, how_it_goes(&fixture, &allowed)], [[json!("running"), Value::Null], [json!("finished"), Value::Null]], "{allowed:?}");
     assert_eq!(read(&fixture, "comparison.active").get("differenceCount"), Some(&json!(1)));
+}
+
+/// Covers COMPARE-066 and COMPARE-105: when the look at the disk finds that the files cannot be compared, the operation of the agent has failed with the
+/// sentence of the status bar. Of a file behind a link that leads outside that is the sentence of a file outside, whether or not a file is there.
+#[test]
+fn compare_files_when_the_disk_does_not_allow_it_should_tell_the_agent_why_its_operation_failed() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let inside = fixture.file("Inside.cs", "one").expect("the file can be written");
+    let folder = inside.parent().expect("the file is in a folder").to_path_buf();
+    let elsewhere = tempfile::tempdir().expect("a temporary folder can be created");
+    fs::write(elsewhere.path().join("There.cs"), "two").expect("the file can be written");
+    let (lane, around) = (folder.join("Lane"), folder.join("Around"));
+    link_folder(elsewhere.path(), &lane).expect("a link can be made");
+    link_folder(&folder, &around).expect("a link can be made");
+    fixture.context.update(|app| AgentFolders::give(app, AGENT, vec![FolderPlace::new(&folder).follow()]));
+    let cases = [
+        (folder.join("Gone.cs"), "Gone.cs cannot be compared, because it is not there."),
+        (around.join("Inside.cs"), "Both are the same file, so there is nothing to compare."),
+        (lane.join("There.cs"), OUTSIDE_REFUSAL),
+        (lane.join("Gone.cs"), OUTSIDE_REFUSAL),
+    ];
+
+    for (left, expected) in cases {
+        // Act
+        let outcome = compare_files_as_the_agent(&fixture, &left, &inside);
+
+        // Assert
+        assert_eq!(how_it_goes(&fixture, &outcome), [json!("failed"), json!(expected)], "{}: {outcome:?}", left.display());
+        assert_eq!(status(&fixture), expected, "{}", left.display());
+        assert_eq!(read(&fixture, "comparison.active"), Value::Null, "{}", left.display());
+    }
 }
 
 /// Covers COMPARE-105: the tab of a comparison that the user opened does not tell an agent the name of a file outside its folders.

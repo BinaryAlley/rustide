@@ -60,7 +60,7 @@ fn go_to_second(fixture: &EditorFixture, origin: CommandOrigin) -> CommandOutcom
 pub(crate) fn operation_of(fixture: &EditorFixture, reader: CommandOrigin, outcome: &CommandOutcome) -> Value {
     let CommandOutcome::Started { operation: number } = outcome else { return Value::Null };
     let told = operations(fixture, reader);
-    let found = told.as_array().and_then(|all| all.iter().find(|entry| entry["operation"] == json!(number)));
+    let found = told.as_array().and_then(|all| all.iter().find(|entry| entry.get("operation") == Some(&json!(number))));
     found.cloned().unwrap_or_default()
 }
 
