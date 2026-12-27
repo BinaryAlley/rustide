@@ -176,8 +176,7 @@ fn returning_commits(git: &WeakEntity<GitService>, words: &TabWords, _: &mut App
         Some(way) => ComparedNames::Branches { base: first, compare: second, way: ComparedWay::from_name(way)? },
         None => ComparedNames::Commits([first, second]),
     };
-    let [left, right] = names.shown();
-    let title = SharedString::from(format!("Comparing {left} with {right}"));
+    let title = SharedString::from(names.title(&names.shown()));
     Some(ReturningTab {
         identifier: compared_commits_identifier(&names),
         title: title.clone(),

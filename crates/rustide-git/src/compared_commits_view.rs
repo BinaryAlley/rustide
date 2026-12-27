@@ -256,8 +256,8 @@ impl ComparedCommitsTab {
     fn render_ways(&self, chosen: ComparedWay, theme: &Theme) -> AnyElement {
         let can_choose = self.can_choose_way();
         let ways = [
-            (ComparedWay::SinceParted, "git-compared-since-parted", "Changes since the branches parted"),
             (ComparedWay::Direct, "git-compared-direct", "Direct comparison"),
+            (ComparedWay::SinceParted, "git-compared-since-parted", "Changes since the branches parted"),
         ];
         let rows = ways.map(|(way, selector, label)| {
             let colors = &theme.colors;

@@ -968,8 +968,7 @@ impl fmt::Debug for ComparedCommitsTab {
 impl DocumentView for ComparedCommitsTab {
     fn title(&self) -> SharedString {
         let read = self.compared.as_ref().map(|compared| [compared.base.title(), compared.compare.title()]);
-        let [base, compare] = read.unwrap_or_else(|| self.names.shown());
-        format!("Comparing {base} with {compare}").into()
+        self.names.title(&read.unwrap_or_else(|| self.names.shown())).into()
     }
 
     fn path(&self) -> &Path {

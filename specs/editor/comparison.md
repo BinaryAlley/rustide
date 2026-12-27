@@ -608,7 +608,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-090** (CMP-3; CMP-5 for the last) — **Kept from the comparison itself** (decision; the product keeps them
   too, observed for the mode): `comparison.view-mode` (`sideBySide`, `inline`, `leftOnly`, `rightOnly`; first value),
   `comparison.ignore-trim-whitespace` (on), `comparison.synchronize-views` (on), `comparison.show-staging-controls` (on),
-  `comparison.branches-from-merge-base` (on; COMPARE-074).
+  `comparison.branches-from-merge-base` (off; COMPARE-074).
   They have no row on a page of the options window.
 - **COMPARE-091** (CMP-3) — **Difference display mode** (OPTEDITOR-002; documented), `comparison.display-mode`:
   "Whole line" (`wholeLine`, the default) fills the width of the view; "Code contour" (`codeContour`) fills each line

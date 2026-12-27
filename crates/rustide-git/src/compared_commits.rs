@@ -50,6 +50,15 @@ impl ComparedNames {
             Self::Commits(ids) => ids.each_ref().map(|id| short_id(id)),
         }
     }
+
+    /// Returns the title of the tab that compares both, which are called `base` and `compare` in it (COMPARE-073).
+    pub(crate) fn title(&self, [base, compare]: &[String; 2]) -> String {
+        let kind = match self {
+            Self::Branches { .. } => "Branches",
+            Self::Commits(_) => "Commits",
+        };
+        format!("Comparing {kind} - {base} with {compare}")
+    }
 }
 
 /// One of the two that are compared.

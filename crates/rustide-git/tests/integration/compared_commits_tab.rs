@@ -811,3 +811,24 @@ fn choose_compared_file_when_the_name_is_not_valid_text_should_take_the_quoted_f
     assert_eq!((outcome, &after["chosenFile"]["path"]), (CommandOutcome::Completed, &json!(r#""caf\351.txt""#)));
     assert!(matches!(cut_off, CommandOutcome::Failed { .. }), "{cut_off:?}");
 }
+
+/// Covers COMPARE-073, COMPARE-074 and COMPARE-090: until a person chooses otherwise two branches are compared directly, which is the upper row of the choice,
+/// and the title says that they are branches.
+#[test]
+fn compare_branches_when_nothing_was_chosen_should_compare_them_directly() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    let mut window = GitWindow::new(shell_with_repository(&repository)).expect("the window opens");
+
+    // Act
+    let outcome = window.shell.run("git.compare-branches", &[("branch", "main"), ("with", "feature")]);
+
+    // Assert
+    let files = finish(&window.shell);
+    window.window.run_until_parked();
+    let [direct, since_parted] = ["git-compared-direct", "git-compared-since-parted"].map(|row| window.bounds(row).expect("both rows are drawn"));
+    assert_eq!((outcome, title(&window.shell)), (CommandOutcome::Completed, "Comparing Branches - main with feature".to_owned()));
+    assert_eq!(files["way"], "direct");
+    assert!(paths(&files).contains(&"shared.txt"), "what only the base has changed shows too: {files}");
+    assert!(direct.bottom() <= since_parted.top(), "{direct:?}, {since_parted:?}");
+}

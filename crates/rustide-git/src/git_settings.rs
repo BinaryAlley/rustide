@@ -58,7 +58,7 @@ pub const ALLOW_FORCE_PUSH: Setting<bool> = Setting {
 /// comparisons.
 pub const BRANCHES_FROM_MERGE_BASE: Setting<bool> = Setting {
     name: "comparison.branches-from-merge-base",
-    default: true,
+    default: false,
     description: "Compare two branches from the commit at which they parted, so that only what the second one changed shows. When this is off, they are compared directly.",
 };
 
