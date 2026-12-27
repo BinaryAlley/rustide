@@ -254,3 +254,11 @@ changed), 2026-12-25-02-59-52.png (interface implemented), 2026-12-25-03-00-07.p
 2. Why did the glyph not come after some mouse clicks in the product? Default: QUICKACT-003, always.
 3. What should a Fix all do that changes hundreds of files that are not open? QUICKACT-012 opens each one, unsaved. Default: refuse above 100
    (QUICKACT-028). The alternative is to write them on disk at once, as rename and Replace in Files do, with the permission Change Closed Files for agents.
+4. What do the menu and its preview show for a suggestion beside a refactoring without a diagnostic?
+   **Observed 2026-12-27:** Ctrl+. on an `if` with a return in it gave two rows, "Convert to conditional expression" and
+   "Invert if", the first one selected and its preview open at once. The preview of the first has a heading with an
+   icon, the id IDE0046 as a link and the message, then the changed lines, "Preview changes" and "Fix all occurrences
+   in:" with Document, Project, Solution, Containing Member and Containing Type (2026-12-27-09-31-42.png). That of the
+   second has neither heading nor "Fix all" (2026-12-27-09-31-45.png). Near the lower edge of the window the preview
+   stood higher than its row, to stay inside. No difference from the requirements was seen. The captures are kept in
+   `plan/inspiration/observer-2026-12-27/`.

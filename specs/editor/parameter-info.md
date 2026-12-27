@@ -114,3 +114,8 @@ Screen pixels at 100%, from 2026-12-25-03-27-21.png; the box does not scale with
 1. What do overloads look like that come from a library and are many?
    **Observed 2026-12-25:** the same: `Console.WriteLine(` shows "1 of 18" with the overload without parameters first, and the
    library's documentation, without a third part because there is no parameter (2026-12-25-03-29-51.png).
+2. Which overload is shown in a finished call of a library's method, and what does Down do there?
+   **Observed 2026-12-27:** as PARAMINFO-008 and PARAMINFO-009 say: Ctrl+Shift+Space in `Console.WriteLine(total)`, with
+   an `int`, showed "8 of 18", the overload for `int` that is called, with its parameter in bold, the summary and the
+   parameter's text (2026-12-27-09-31-51.png); Down showed "9 of 18", the one for `long`, and the code stayed as it was
+   (2026-12-27-09-31-57.png). The captures are kept in `plan/inspiration/observer-2026-12-27/`.

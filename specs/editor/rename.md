@@ -293,3 +293,11 @@ name than its file).
 
 1. Does a rename of a property written in XAML or Razor files change them? Not observed. Default: only C# files change.
 2. How long may the box say that it searches in a large solution? Not observed. Default: until the answer or Esc.
+3. What is seen when a method is renamed that is used in several files, some of them not open?
+   **Observed 2026-12-27:** as RENAME-020 and the requirements of the box say. Ctrl+R, Ctrl+R opens the box described there;
+   it said "Rename will update 7 references in 4 files." where the hint above the method counted 6 references, because
+   the declaration counts here (2026-12-27-09-30-56.png). While typing, the name at the declaration follows, and the
+   open document and the comparison that shows it count as changed (2026-12-27-09-30-58.png). Shift+Enter lists the
+   files that are not open too, each place with a check box (2026-12-27-09-31-17.png). Cancel and then Esc in the box
+   brought the old name back and left no file changed. Enter was not pressed. The captures are kept in
+   `plan/inspiration/observer-2026-12-27/`.

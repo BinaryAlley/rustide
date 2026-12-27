@@ -180,6 +180,14 @@ Screen pixels at 100%, from 2026-12-25-03-20-46.png.
 ## Open questions
 
 1. Is the word at the caret taken when the caret stands in it only, or also directly behind it? Default: both.
+   **Observed 2026-12-27:** also directly behind it: with the caret at the end of the line `namespace Orchard` the field
+   held "Orchard", selected, with its results (2026-12-27-09-31-36.png, kept in
+   `plan/inspiration/observer-2026-12-27/`).
 2. Does Go To Line... (Ctrl+G) lead here too? No: it has its own small dialog
    ([../editor/go-to-line.md](../editor/go-to-line.md)); `:20` is a second way.
 3. Does the box remember its size and place? Default: yes.
+4. What does the box say while the solution is still being read?
+   **Observed 2026-12-27:** some seconds after the solution was opened, "Incomplete results" with a blue information
+   icon stood at the right end of the row of filters, over results that were already usable (2026-12-27-09-24-08.png).
+   Some minutes later it was gone. A file without a preview, here a project file, has its name and one sentence in the
+   middle of the preview (2026-12-27-09-31-36.png).
