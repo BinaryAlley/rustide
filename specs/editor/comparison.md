@@ -603,8 +603,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   only to its last character; "Block outline" (`blockOutline`) draws lines and words as outlined boxes without a fill;
   "Mixed outline" (`mixedOutline`) draws lines as outlined boxes and words filled. Outlines have the border colors of
   the words; a run of lines has one outline (decision).
-- **COMPARE-092** (CMP-3) — **Show the difference overview margin** (OPTEDITOR-002), on by default (documented; the
-  operator has it off). With it a margin stands at the right edge of a comparison, right of the scroll bar, side by side
+- **COMPARE-092** (CMP-3) — **Show the difference overview margin** (OPTEDITOR-002), `comparison.show-overview-margin`,
+  on by default (documented; the operator has it off). With it a margin stands at the right edge of a comparison, right of the scroll bar, side by side
   and inline, over the height of the text (observed 2026-12-27; sizes and colors in open question 2):
   - Two columns stand for the whole left and the whole right text, from top to bottom. A mark shows each removed line in
     the left one, each added line in the right one, a changed line in both. Lines that are hidden as white space have
@@ -613,6 +613,24 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     scrolls along.
   - In the modes with one side alone the margin shows too, with both columns (decision; not observed).
   - The marks of a long text are gathered to at most one for each pixel, away from the UI thread (decision).
+  - In detail (decisions):
+    - A mark is at least 3 px high, as on the scroll bar, and marks that would overlap are one. The marks are worked out
+      anew when the differences were found anew or the height changes. After typing they stay until then, and scrolling
+      moves only the frame.
+    - The frame goes from the first line in view to the last one, also when only a part of it is seen, and is at least
+      8 px high. Where a side has filler rows at an edge of the view, the line above them counts. A text that is shorter
+      than the view has the frame around all of its column. With one side alone the frame shows, for the other text, the
+      lines beside those in view.
+    - A click counts for the column in whose half of the margin it is, and a drag stays with that column, also outside the
+      margin and the window. Above the column is the first line and below it the last one. The other side comes along as
+      for any scrolling, so not while each side scrolls by itself (COMPARE-043). With one side alone that side goes to the
+      line beside the clicked one. While the texts are being compared a click works too.
+    - Lines that the summary folds (COMPARE-055) keep their place in the columns; a click on one goes to the row that
+      stands for it.
+    - The margin is there in every tab that has a comparison, also in one with a list of files, but not in the view between
+      the lines of a document (COMPARE-087), and not while a side has no text to show (COMPARE-062, COMPARE-063).
+    - There is no command for it: an agent scrolls and goes to differences with those that exist. `comparison.active` says
+      whether the margin is shown (COMPARE-101).
 - **COMPARE-093** (CMP-3) — A changed setting takes effect at once in every open comparison (decision).
 - **COMPARE-094** (CMP-5) — **Click to peek in margin** (OPTEDITOR-002; documented), `comparison.open-from-margin`:
   "Single click" (`singleClick`, the default), "Double click" (`doubleClick`), "Off" (`off`).
@@ -679,7 +697,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   (decision): a commit by its short id alone, also when it is a first parent, and the sides of a conflict as `current`,
   `incoming` and `common`. One that is not there is "Does not exist".
   `actions` has the commands of COMPARE-080 to COMPARE-082 that are for
-  this comparison, `fileActions` those that the upper line has for the whole file (COMPARE-020), `showsStagingControls` whether their buttons are shown, and `contextMenuStart` the rows of COMPARE-085
+  this comparison, `fileActions` those that the upper line has for the whole file (COMPARE-020), `showsStagingControls` whether their buttons are shown, `showsOverviewMargin` whether the margin of COMPARE-092 is there, and `contextMenuStart` the rows of COMPARE-085
   (decision).
   The view of COMPARE-087 is told by the state of its document as `peekDifference`, null without one: the `line` it
   stands below, its height in `rows`, `hasKeyboard`, the `pane` as in PEEK-026, the `title`, `changes` as its upper line
@@ -819,6 +837,10 @@ twice the size, whose lengths are halved.
 | Mark on the scroll bar, border | words' border at 50%: #526035 on #2E2E2E, 2 px above and below | the same way | capture; published for the red one |
 | Mark on the scroll bar, fill | line's fill at 35%: #2A463D on #2E2E2E | the same way | capture; published for the red one |
 | Mark for one line | 3 px high, border color only | — | capture |
+| Overview margin | 68 px wide, #1E1E1E; at the right of the scroll bar | — | capture |
+| Its columns | 16 px wide, 12 px apart and from the edges of the margin, 10 px from its top and bottom, #252925 | — | capture |
+| Its marks | #FF6666 and #76923C, as wide as the column | — | capture |
+| Its frame | 2 px, #424042, 5 px outside the columns at the sides, 1 px above and below the lines in view | — | capture |
 | Upper line and names of the texts, together | 56 px high, #1F1F1F | #F7F9FE | capture |
 | Grounds of the counts | 20 px high | 20 px | capture |
 | View under a mark | upper line 30 px; blue line above it 1 px, #007ACC | — | capture |
@@ -861,7 +883,7 @@ there, #256954, are the merge editor's.
    the number of hidden lines, which is a decision there.
 2. What does the difference overview margin look like (COMPARE-092)? Please switch on Tools > Options > Text Editor >
    Advanced > "Show the difference overview margin" and capture the right edge of a side-by-side comparison with a
-   removed, an added and a changed line. Until then the setting stays red.
+   removed, an added and a changed line.
    **Observed 2026-12-27** (100% scale, Dark theme; the option was off, and OK in the options applied it to the open
    comparison at once):
    - Off, there is nothing between the right scroll bar and the edge of the tab (2026-12-27-09-25-11.png). On, a margin

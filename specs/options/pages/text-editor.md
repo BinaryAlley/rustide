@@ -80,7 +80,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
   | none | Difference display mode: | list | Whole line | Whole line, Code contour, Block outline, Mixed outline (documentation) | how changed lines are marked in a comparison | setting exists: `comparison.display-mode` (COMPARE-091) |
-  | none | Show the difference overview margin | check box | off | — | — | stays red (COMPARE-092) |
+  | none | Show the difference overview margin | check box | off | — | — | setting exists: `comparison.show-overview-margin`, on by default (COMPARE-092) |
   | none | Responsive code completion | check box | on | — | — | always so (AGENTS.md rule 24) |
   | none | Click to peek in margin: | list | Single click | Single click, Double click, off (documentation) | shows the old text of a change marked in the margin | setting exists: `comparison.open-from-margin` (COMPARE-094) |
   | none | Word Based Suggestions in files handled by TextMate grammars | check box | on | — | suggests words of the file where there is no language support | not decided |
