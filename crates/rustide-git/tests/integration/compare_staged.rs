@@ -45,7 +45,7 @@ pub(crate) fn line_above_one_editor(shell: &mut GitShell) -> Option<(String, [Va
         let comparison = shell.documents.read(app).active()?.view().clone().downcast::<ComparisonDocument>().ok()?;
         let state = StateRegistry::read(app, "comparison.active")?;
         let line = comparison.read(app).name_above(ComparedSide::Right, app).to_string();
-        Some((line, ["left", "right"].map(|side| state[side]["version"].clone())))
+        Some((line, ["/left/version", "/right/version"].map(|place| state.pointer(place).cloned().unwrap_or_default())))
     })
 }
 

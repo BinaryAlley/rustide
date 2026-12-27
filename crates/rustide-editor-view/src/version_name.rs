@@ -23,6 +23,7 @@ impl VersionName {
 
     /// Returns the name of a version that nobody expects at the left of a comparison. One editor for both texts names it above them too, which it otherwise
     /// does only for a file that was renamed (COMPARE-012).
+    #[must_use]
     pub fn told_at_left(self) -> Self {
         Self { is_told_at_left: true, ..self }
     }

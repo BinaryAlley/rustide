@@ -260,7 +260,7 @@ fn commit_details_when_shown_should_hold_the_comparison_of_the_chosen_file() {
 
 /// Returns whether `state` tells the comparison of the file called `name`, with its differences.
 fn is_comparison_of(state: &Value, name: &str) -> bool {
-    state["right"]["name"] == json!(name) && state["differenceCount"].is_number()
+    state.pointer("/right/name") == Some(&json!(name)) && state.get("differenceCount").is_some_and(Value::is_number)
 }
 
 /// Opens the window over a repository whose newest commit changes `src/Order.cs` and adds `src/Zone.cs`, and returns it with the id of that commit.

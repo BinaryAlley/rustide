@@ -1988,9 +1988,9 @@ impl GitRepositoryWindow {
             let found = finding.await;
             let shown = window.update(task_context, |this, update_context| match found {
                 Ok(commit) => {
-                    let id = commit.id.clone();
+                    let whole_id = commit.id.clone();
                     this.unlisted_commit = Some(commit);
-                    this.show_details_of(id, update_context);
+                    this.show_details_of(whole_id, update_context);
                 }
                 Err(message) => this.service.update(update_context, |service, git_context| service.show_information(message, git_context)),
             });
