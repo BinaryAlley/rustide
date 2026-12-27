@@ -123,9 +123,9 @@ fn message_to_host_when_a_quick_actions_request_is_malformed_should_be_refused()
     }
 }
 
-/// Covers QUICKACT-023: every outcome, with an action of every kind, is written with these names, in this order.
+/// Covers QUICKACT-023: a list with an action of every kind is written with these names, in this order.
 #[test]
-fn encode_message_line_when_message_is_a_quick_actions_response_should_produce_the_wire_format() {
+fn encode_message_line_when_a_quick_actions_response_has_every_kind_of_action_should_produce_the_wire_format() {
     // Arrange
     let missing_type =
         QuickActionDiagnostic { id: "CS0246".to_owned(), message: "no such type".to_owned(), start: Utf16Offset::new(3), end: Utf16Offset::new(8) };
@@ -134,11 +134,11 @@ fn encode_message_line_when_message_is_a_quick_actions_response_should_produce_t
         title: "As a class".to_owned(),
         group: 1,
         kind: QuickActionKind::Error,
-        diagnostic: Some(missing_type.clone()),
+        diagnostic: Some(missing_type),
         fix_all_scopes: Vec::new(),
         children: Vec::new(),
     };
-    let here = QuickAction { action: QuickActionNumber::new(1), title: "Here".to_owned(), group: 0, children: vec![as_a_class.clone()], ..as_a_class.clone() };
+    let here = QuickAction { action: QuickActionNumber::new(1), title: "Here".to_owned(), group: 0, children: vec![as_a_class.clone()], ..as_a_class };
     let add_a_type = QuickAction { action: QuickActionNumber::new(0), title: "Add a type".to_owned(), children: vec![here.clone()], ..here };
     let remove = QuickAction {
         action: QuickActionNumber::new(3),
@@ -177,9 +177,21 @@ fn encode_message_line_when_message_is_a_quick_actions_response_should_produce_t
         fix_all_scopes: vec![FixAllScope::Solution],
         children: Vec::new(),
     };
-    let every_kind = vec![add_a_type, remove, refactoring, suggestion];
+    let outcome = QuickActionsOutcome::Listed { list: QuickActionListId::new(5), actions: vec![add_a_type, remove, refactoring, suggestion] };
+    let response = QuickActionsResponse { request_id: RequestId::new(7), outcome };
+
+    // Act
+    let line = encode_message_line(&response);
+
+    // Assert
+    assert_eq!(line, Ok(format!("{EVERY_KIND_BODY}\n")));
+}
+
+/// Covers QUICKACT-023: an empty list and every other ending are written with these names, in this order.
+#[test]
+fn encode_message_line_when_a_quick_actions_response_has_no_action_should_produce_the_wire_format() {
+    // Arrange
     let cases = [
-        ("every kind", QuickActionsOutcome::Listed { list: QuickActionListId::new(5), actions: every_kind }, EVERY_KIND_BODY),
         (
             "nothing",
             QuickActionsOutcome::Listed { list: QuickActionListId::new(u64::MAX), actions: Vec::new() },
@@ -230,13 +242,13 @@ fn decode_message_from_host_when_line_is_a_quick_actions_response_should_keep_ev
     }
 }
 
-/// Covers QUICKACT-023: an answer that is not a message of this version is refused whole. Each case is the well-formed line with one thing changed, so that
-/// nothing but the change can be what is refused.
+/// Covers QUICKACT-023: an answer with an action that is not one of this version is refused whole. Each case is the well-formed line with one thing changed, so
+/// that nothing but the change can be what is refused.
 #[test]
-fn decode_message_from_host_when_a_quick_actions_response_is_malformed_should_return_invalid_message() {
+fn decode_message_from_host_when_a_quick_action_is_malformed_should_return_invalid_message() {
     // Arrange
-    let deep_children = format!(r#""children":{}{}"#, r#"[{"children":"#.repeat(1_000), "}]".repeat(1_000));
-    let two_messages = format!("}}]}}}}}}{LISTED_LINE}");
+    let opened_action = ACTION.strip_suffix("]}").expect("an action ends with its children");
+    let deep_children = format!(r#""children":[{}{}]"#, opened_action.repeat(1_000), "]}".repeat(1_000));
     let cases = [
         ("a kind the protocol does not define", r#""kind":"error""#, r#""kind":"message""#),
         ("a kind in other letters", r#""kind":"error""#, r#""kind":"Error""#),
@@ -274,6 +286,28 @@ fn decode_message_from_host_when_a_quick_actions_response_is_malformed_should_re
         ("a diagnostic with a negative start", r#""start":3"#, r#""start":-3"#),
         ("a diagnostic with an end past 32 bits", r#""end":8"#, r#""end":4294967296"#),
         ("a diagnostic whose id is null", r#""id":"CS0246""#, r#""id":null"#),
+    ];
+
+    for (case, from, to) in cases {
+        let line = LISTED_LINE.replacen(from, to, 1);
+
+        // Act
+        let unchanged = decode_message_from_host(LISTED_LINE);
+        let result = decode_message_from_host(&line);
+
+        // Assert
+        assert_ne!(line, LISTED_LINE, "case: {case}: the line does not hold what the case changes");
+        assert!(unchanged.is_ok(), "case: {case}: the line does not decode before it is changed: {:?}", unchanged.as_ref().map(|_| ()));
+        assert!(matches!(result, Err(ProtocolError::InvalidMessage { .. })), "case: {case}, unexpected result: {:?}", result.as_ref().map(|_| ()));
+    }
+}
+
+/// Covers QUICKACT-023: an answer whose list or ending is not one of this version is refused whole, each case for the one thing that it changes.
+#[test]
+fn decode_message_from_host_when_a_quick_actions_response_is_malformed_should_return_invalid_message() {
+    // Arrange
+    let two_messages = format!("}}]}}}}}}{LISTED_LINE}");
+    let cases = [
         ("an outcome without its list", r#""list":5,"#, ""),
         ("a negative list", r#""list":5"#, r#""list":-5"#),
         ("a list past 64 bits", r#""list":5"#, r#""list":18446744073709551616"#),
