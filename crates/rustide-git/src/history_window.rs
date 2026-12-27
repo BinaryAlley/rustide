@@ -1978,8 +1978,8 @@ impl GitRepositoryWindow {
         Ok(())
     }
 
-    /// Reads the commit whose id begins with `id`, which the history does not list, in the background, and does `work` with it, unless another repository is open
-    /// by then. When there is none, the message bar says so.
+    /// Reads the commit whose id begins with `id`, which the history does not list, in the background, and does `work` with it, unless another repository is
+    /// open by then. When there is none, the message bar says so.
     ///
     /// # Errors
     ///

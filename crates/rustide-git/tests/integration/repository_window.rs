@@ -1990,9 +1990,9 @@ fn context_menus_when_opened_with_the_keyboard_should_stand_below_the_selected_r
 /// Returns the paths of the open documents, with that of the active one first.
 fn documents_with_the_active_first(window: &RepositoryWindow) -> Vec<String> {
     let documents = window.git.state("shell.documents");
-    let mut listed = documents["documents"].as_array().cloned().unwrap_or_default();
-    listed.sort_by_key(|entry| entry["isActive"] != json!(true));
-    listed.iter().filter_map(|entry| entry["path"].as_str().map(str::to_owned)).collect()
+    let mut listed = documents.get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
+    listed.sort_by_key(|entry| entry.get("isActive") != Some(&json!(true)));
+    listed.iter().filter_map(|entry| entry.get("path")?.as_str().map(str::to_owned)).collect()
 }
 
 /// Waits until a tab with the details of a commit is open.

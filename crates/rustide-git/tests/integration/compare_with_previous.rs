@@ -583,8 +583,8 @@ fn window_with_an_unreadable_commit() -> Result<(RepositoryWindow, String), Stri
     Ok((open(repository)?, commit))
 }
 
-/// Covers GITHISTORY-050 and GITHISTORY-091: when the files of a commit cannot be read, the state, the details in the window and those in a tab say why. No file
-/// can be chosen and no folder collapsed, and nothing is compared.
+/// Covers GITHISTORY-050 and GITHISTORY-091: when the files of a commit cannot be read, the state, the details in the window and those in a tab say why. No
+/// file can be chosen and no folder collapsed, and nothing is compared.
 #[test]
 fn commit_details_when_the_files_cannot_be_read_should_say_why_and_offer_nothing_else() {
     // Arrange
@@ -592,7 +592,7 @@ fn commit_details_when_the_files_cannot_be_read_should_say_why_and_offer_nothing
     let tab = format!("commit-details:{commit}");
     let tab_state = |documents: &Value| {
         let listed = documents["documents"].as_array().cloned().unwrap_or_default();
-        listed.into_iter().find(|entry| entry["path"] == json!(tab)).map(|entry| entry["state"].clone()).unwrap_or_default()
+        listed.into_iter().find(|entry| entry["path"] == json!(tab)).map_or_default(|entry| entry["state"].clone())
     };
 
     // Act
@@ -633,7 +633,7 @@ fn commit_details_tab_when_a_file_is_right_clicked_should_show_the_menu_of_the_w
     let menu_of_the_tab = |shown: &RepositoryWindow| {
         let documents = shown.git.state("shell.documents");
         let listed = documents["documents"].as_array().cloned().unwrap_or_default();
-        listed.into_iter().find(|entry| entry["isActive"] == json!(true)).map(|entry| entry["state"]["contextMenu"].clone()).unwrap_or_default()
+        listed.into_iter().find(|entry| entry["isActive"] == json!(true)).map_or_default(|entry| entry["state"]["contextMenu"].clone())
     };
 
     // Act

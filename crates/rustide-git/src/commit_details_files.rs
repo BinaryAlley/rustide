@@ -181,7 +181,8 @@ impl CommitDetailsFiles {
         let reading = context.background_spawn(async move { reader.read_commit_files(&top_folder, &id) });
         self.reading = Some(context.spawn(async move |details: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let files = reading.await;
-            let taken = details.update(task_context, |this, update_context| this.take(files.map_err(|message| unreadable_files(message.reason())), update_context));
+            let taken =
+                details.update(task_context, |this, update_context| this.take(files.map_err(|message| unreadable_files(message.reason())), update_context));
             tracing::trace!(is_there = taken.is_ok(), "the files of a commit were read");
         }));
         context.emit(CommitDetailsFilesEvent::Began);
@@ -376,7 +377,9 @@ fn active_files(app: &App) -> Option<Entity<CommitDetailsFiles>> {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_commit_files(app: &mut App) -> Result<(), CommandError> {
-    register_in_details(app, (CHOOSE_COMMIT_FILE, "Compare File of Commit"), PATH, |shown, arguments, context| shown.choose(&path_argument(arguments)?, context))?;
+    register_in_details(app, (CHOOSE_COMMIT_FILE, "Compare File of Commit"), PATH, |shown, arguments, context| {
+        shown.choose(&path_argument(arguments)?, context)
+    })?;
     register_in_details(app, (TOGGLE_COMMIT_FOLDER, "Expand or Collapse Folder"), FOLDER, |shown, arguments, context| {
         shown.toggle_folder(arguments.get("path").unwrap_or_default(), context)
     })

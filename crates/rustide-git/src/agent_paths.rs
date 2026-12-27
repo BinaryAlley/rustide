@@ -11,8 +11,8 @@ use crate::{RepositoryPath, changes_rows::absolute_os_path};
 /// What is said of a file whose name this computer cannot have, so that nobody can tell where it would lie.
 pub(crate) const NO_SUCH_NAME: &str = "This computer cannot have a file with this name.";
 
-/// Returns the path of a file below the repository's top folder that `arguments` have under `path`, written as the states give it: in the quoted form when it is
-/// not valid text (GITBASE-090).
+/// Returns the path of a file below the repository's top folder that `arguments` have under `path`, written as the states give it: in the quoted form when it
+/// is not valid text (GITBASE-090).
 ///
 /// # Errors
 ///
@@ -21,8 +21,8 @@ pub(crate) fn path_argument(arguments: &CommandArguments) -> Result<RepositoryPa
     arguments.get("path").and_then(RepositoryPath::from_text).ok_or_else(|| "The path is missing or is none.".to_owned())
 }
 
-/// Returns where the file or folder at `path` below `top_folder` is on this computer, if it can have that name, after checking by the name alone that whoever has
-/// `access` may use it.
+/// Returns where the file or folder at `path` below `top_folder` is on this computer, if it can have that name, after checking by the name alone that whoever
+/// has `access` may use it.
 ///
 /// # Errors
 ///

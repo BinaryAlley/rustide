@@ -785,8 +785,8 @@ fn compare_commits_row_when_two_commits_are_selected_should_compare_both() {
     assert_eq!((&files["base"]["commit"], &files["compare"]["commit"]), (&json!(older), &json!(newer)));
 }
 
-/// Covers COMPARE-100 and GITBASE-090: a file whose name is not valid text is chosen by the quoted form that `comparison.files` gives it, and a quoted form that
-/// is cut off names none.
+/// Covers COMPARE-100 and GITBASE-090: a file whose name is not valid text is chosen by the quoted form that `comparison.files` gives it, and a quoted form
+/// that is cut off names none.
 #[test]
 fn choose_compared_file_when_the_name_is_not_valid_text_should_take_the_quoted_form() {
     // Arrange

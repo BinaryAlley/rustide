@@ -120,9 +120,7 @@ const SIDE: &[CommandParameter] = &[CommandParameter { name: "side", description
 pub(crate) fn register_compared_commits(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
     register_opening(app, service)?;
     register_layout(app)?;
-    register_in_tab(app, (CHOOSE_COMPARED_FILE, "Compare File"), PATH, |tab, arguments, context| {
-        tab.choose(&path_argument(arguments)?, context)
-    })?;
+    register_in_tab(app, (CHOOSE_COMPARED_FILE, "Compare File"), PATH, |tab, arguments, context| tab.choose(&path_argument(arguments)?, context))?;
     register_in_tab(app, (TOGGLE_COMPARED_FOLDER, "Expand or Collapse Folder"), FOLDER, |tab, arguments, context| {
         tab.toggle_folder(needed(arguments, "path")?, context)
     })?;
