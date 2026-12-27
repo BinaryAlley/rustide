@@ -393,8 +393,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - Selecting a file in the commit's details shows its comparison there, and a double click opens it in a tab. While the
     details are shown, the commands and the state of comparisons are about the one in them. Until the next one is read,
     the one before stays.
-- **COMPARE-073** (CMP-4) — **Two commits or two branches** open one tab, "Comparing A with B" (published), where A is
-  Base and B is Compare. At its left is the comparison of the chosen file, at first the topmost. At its right is a part
+- **COMPARE-073** (CMP-4) — **Two commits or two branches** open one tab, "Comparing Branches - A with B" or "Comparing
+  Commits - A with B" (observed), where A is Base and B is Compare. At its left is the comparison of the chosen file, at first the topmost. At its right is a part
   headed "Comparing Branches" or "Comparing Commits" with (published): "Base:" and "Compare:", each with the name and
   short id as a link to the commit, its message in a box, author and date; then "Changes" with the number of files and
   their tree (GITCHANGES-045, GITCHANGES-081, GITCHANGES-082). "Switch Branches", at the upper right, swaps the two
@@ -415,12 +415,13 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   branch is Base and the current one Compare (published: "BugFix with main"). For two commits the older one is Base,
   whatever was clicked first: the one from which the other comes, or else the one with the earlier committer date
   (decision). Two commits are compared directly.
-  - **Two branches are compared from where they parted** at first (decision): the texts at the left are those of the
-    commit that both have in common, their merge base, so only what Compare changed shows, as in a pull request. When
-    there are several such commits, Git's choice counts.
-  - Below the two ends the part has the choice "Changes since the branches parted" and "Direct comparison". Direct, the
-    texts at the left are those of Base, and what only Base has shows as removed. What a person chooses is remembered
-    as the setting `comparison.branches-from-merge-base` (on at first) for the comparisons opened after that.
+  - **Two branches are compared directly** at first (observed 2026-12-27): the texts at the left are those of Base, and
+    what only Base has shows as removed.
+  - Below the two ends the part has the choice "Direct comparison" and "Changes since the branches parted" (decision).
+    With the second one the texts at the left are those of the commit that both have in common, their merge base, so
+    only what Compare changed shows, as in a pull request. When there are several such commits, Git's choice counts.
+    What a person chooses is remembered as the setting `comparison.branches-from-merge-base` (off at first) for the
+    comparisons opened after that.
   - Branches without a commit in common are compared directly, and the part says "These branches have no commit in
     common.". The choice is disabled then.
   - The state says which way it is and names the merge base (COMPARE-102). A command can name the way with its argument
@@ -561,9 +562,16 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   only to its last character; "Block outline" (`blockOutline`) draws lines and words as outlined boxes without a fill;
   "Mixed outline" (`mixedOutline`) draws lines as outlined boxes and words filled. Outlines have the border colors of
   the words; a run of lines has one outline (decision).
-- **COMPARE-092** (CMP-3) — **Show the difference overview margin** (OPTEDITOR-002) stays red: documentation says that it
-  is a margin beside the scroll bar with red for removed and green for added, on by default; the operator has it off, and
-  no source shows it (open question 2).
+- **COMPARE-092** (CMP-3) — **Show the difference overview margin** (OPTEDITOR-002), on by default (documented; the
+  operator has it off). With it a margin stands at the right edge of a comparison, right of the scroll bar, side by side
+  and inline, over the height of the text (observed 2026-12-27; sizes and colors in open question 2):
+  - Two columns stand for the whole left and the whole right text, from top to bottom. A mark shows each removed line in
+    the left one, each added line in the right one, a changed line in both. Lines that are hidden as white space have
+    none. A frame around both columns shows the part in view of either side.
+  - A click scrolls both sides so that the clicked line stands a quarter down the view, and leaves the caret; dragging
+    scrolls along.
+  - In the modes with one side alone the margin shows too, with both columns (decision; not observed).
+  - The marks of a long text are gathered to at most one for each pixel, away from the UI thread (decision).
 - **COMPARE-093** (CMP-3) — A changed setting takes effect at once in every open comparison (decision).
 - **COMPARE-094** (CMP-5) — **Click to peek in margin** (OPTEDITOR-002; documented), `comparison.open-from-margin`:
   "Single click" (`singleClick`, the default), "Double click" (`doubleClick`), "Off" (`off`).
