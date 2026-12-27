@@ -3,27 +3,20 @@
 use std::{iter, path::Path};
 
 use rustide_platform::PathSet;
-use serde_json::Value;
 
-use crate::{RememberedDocument, SolutionStateError, SolutionStateFolder, StateFileName};
+use crate::{
+    RememberedDocument, SolutionStateError, SolutionStateFolder,
+    remembered_list::{read_list, write_list},
+};
 
 /// The name of the file in the solution's state folder.
 const FILE_NAME: &str = "documents.json";
 
-/// What the content of the file begins with: its kind and the number of its format (ADR 0007).
-const BEGINNING: &str = r#"{"kind":"open-documents","format":1,"documents":"#;
-
-/// The kind that the file has to be of.
-const KIND: &str = "open-documents";
-
-/// The format that this Rustide reads and writes.
-const FORMAT: u64 = 1;
+/// The kind that the file has to be of, and the field with the list.
+const KIND: (&str, &str) = ("open-documents", "documents");
 
 /// How many documents are remembered (SOLSTATE-032).
 const DOCUMENT_LIMIT: usize = 2_000;
-
-/// How long the content of the file can be, in bytes (SOLSTATE-032).
-const LENGTH_LIMIT: u64 = 16 * 1_048_576;
 
 /// The documents that were open with a solution, in tab order, as `documents.json` in its state folder keeps them (SOLSTATE-020).
 ///
@@ -44,14 +37,10 @@ impl RememberedDocuments {
     /// Reads what [`Self::read`] does, without the documents whose path `may_come_back` refuses. Those do not count for the limit of documents (SOLSTATE-032),
     /// so somebody who gets only a part gets as many of them as anybody else.
     pub fn read_where(folder: &SolutionStateFolder, may_come_back: impl Fn(&Path) -> bool) -> Option<Self> {
-        let content = serde_json::from_slice::<Value>(&folder.read_at_most(&file_name(), LENGTH_LIMIT)?).ok()?;
-        if content.get("kind")?.as_str()? != KIND || content.get("format")?.as_u64()? != FORMAT {
-            return None;
-        }
-        let listed = content.get("documents")?.as_array()?.iter();
+        let listed = read_list(folder, FILE_NAME, KIND)?;
         let mut known = PathSet::default();
         let mut documents = Vec::new();
-        for document in listed.filter_map(|value| RememberedDocument::from_json(value, folder.solution_folder())) {
+        for document in listed.iter().filter_map(|value| RememberedDocument::from_json(value, folder.solution_folder())) {
             if documents.len() == DOCUMENT_LIMIT {
                 break;
             }
@@ -69,16 +58,7 @@ impl RememberedDocuments {
     ///
     /// Returns [`SolutionStateError::Unwritable`] when the folder says so.
     pub fn write(&self, folder: &SolutionStateFolder) -> Result<(), SolutionStateError> {
-        let listed: Vec<Value> = self.documents.iter().filter_map(|document| document.to_json(folder.solution_folder())).take(DOCUMENT_LIMIT).collect();
-        if listed.is_empty() {
-            return folder.remove(&file_name());
-        }
-        folder.write(&file_name(), format!("{BEGINNING}{}}}\n", Value::Array(listed)).as_bytes())
+        let listed = self.documents.iter().filter_map(|document| document.to_json(folder.solution_folder())).take(DOCUMENT_LIMIT).collect();
+        write_list(folder, FILE_NAME, KIND, listed)
     }
-}
-
-/// Returns the name of the file.
-#[expect(clippy::expect_used, reason = "the constant is one ordinary name, which every test that remembers documents goes through")]
-fn file_name() -> StateFileName {
-    StateFileName::try_new(FILE_NAME).expect("the constant is an ordinary name")
 }

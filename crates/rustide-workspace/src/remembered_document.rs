@@ -59,7 +59,7 @@ pub(crate) fn path_inside(path: &Path, folder: &Path) -> Option<String> {
 }
 
 /// Returns the path that `written` stands for with the solution in `folder`, or `None` when it is neither a full path nor one that stays inside the folder.
-fn full_path(written: &str, folder: &Path) -> Option<PathBuf> {
+pub(crate) fn full_path(written: &str, folder: &Path) -> Option<PathBuf> {
     if written.contains('\0') {
         return None;
     }
