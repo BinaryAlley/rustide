@@ -1,7 +1,7 @@
 # Quick actions
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, dark theme, 100% scale, editor zoom 90%
-Observer: agent session, 2026-12-25
+Observer: agent session, 2026-12-25; open questions also 2026-12-27 and 2026-12-28
 Sources: a sample solution of our own with two projects; public documentation
 (https://learn.microsoft.com/en-us/visualstudio/ide/quick-actions); for the messages, the public interface and the MIT-licensed
 source of Roslyn 5.12.0 (https://github.com/dotnet/roslyn). The captures named are kept in
@@ -251,7 +251,18 @@ changed), 2026-12-25-02-59-52.png (interface implemented), 2026-12-25-03-00-07.p
 
 1. How do several namespaces with the same type name show? Not observed. Default: a row for each, sorted, those of the solution's
    own projects first.
+   **Observed 2026-12-28:** a row for each, as the default says, but in another order: the namespace of `System` first, then the
+   solution's own by the alphabet: `using System.IO.Compression;`, `using Pebble.Shore.Dry;`, `using Pebble.Shore.Wet;`
+   (2026-12-28-00-35-31.png). Only these three were tried; a package's namespace was not among them. Differs from the default (own projects first).
+   After them, in the same group, one row "Fully qualify 'ZipFile'" with a submenu of the three types in the same order, written as short as the place
+   allows: `System.IO.Compression.ZipFile`, `Dry.ZipFile`, `Wet.ZipFile` (2026-12-28-00-42-55.png). With one candidate it is a row of its own
+   (QUICKACT-014).
 2. Why did the glyph not come after some mouse clicks in the product? Default: QUICKACT-003, always.
+   **Observed 2026-12-28:** apparently because the pointer was on marked code (inferred from the tries). On text without a mark the glyph came after every click (7 of 7 where there was
+   something to offer), 0.7 to 1.0 s after it, as after a key (0.9 to 1.0 s, three times each, upper limits). After a click on a word with an error the
+   glyph of the box at the pointer (QUICKACT-005) came instead, and the one in the margin was missing in 6 of 8 tries; it did not come later either when the
+   pointer was moved away at once, in 5.5 s of waiting (2026-12-28-00-41-50.png, 2026-12-28-00-41-53.png). On `return` in `return text;` there was no glyph
+   and no menu: nothing to offer. The default, always, stays possible; the product looks like it has one glyph at a time.
 3. What should a Fix all do that changes hundreds of files that are not open? QUICKACT-012 opens each one, unsaved. Default: refuse above 100
    (QUICKACT-028). The alternative is to write them on disk at once, as rename and Replace in Files do, with the permission Change Closed Files for agents.
 4. What do the menu and its preview show for a suggestion beside a refactoring without a diagnostic?
@@ -262,3 +273,47 @@ changed), 2026-12-25-02-59-52.png (interface implemented), 2026-12-25-03-00-07.p
    second has neither heading nor "Fix all" (2026-12-27-09-31-45.png). Near the lower edge of the window the preview
    stood higher than its row, to stay inside. No difference from the requirements was seen. The captures are kept in
    `plan/inspiration/observer-2026-12-27/`.
+5. Where is the preview, how big is it, when does it come, and what does it show for a long change?
+   **Observed 2026-12-28**, zoom 100%:
+   - *Place*: it begins at the menu's right edge, sharing the 1 px frame, and its upper edge is that of the menu's **first row**, also when the second row is
+     selected (2026-12-28-00-35-32.png). For a submenu it stands beside the submenu in the same way (2026-12-28-00-42-55.png).
+   - *Size*: as wide as the longest line needs, at least about 410 px here with a heading (412 x 143 px for one added using directive with an empty line).
+     A line of 170 characters made it 1370 px wide, over the Solution Explorer, without wrapping (2026-12-28-00-39-10.png). As high as the
+     change needs, up to about the height of the window, which was maximized.
+   - *Long change* ("Implement interface" with 13 members): the box reached from the top of the window down to the status bar at least, over title bar and toolbar, with a vertical
+     scroll bar for the code; the heading above and "Preview changes" below stay in view (2026-12-28-00-35-40.png). Added lines are all shown, not shortened.
+   - *When*: the menu was there 0.2 s after Ctrl+., the preview 0.85 to 1.25 s after it (six times). When another row is selected, the old
+     preview goes at once and the new one comes 1.0 to 1.7 s later (three times); between them the menu stands alone.
+   - *Rows with a submenu* had none 0.6 s after they were selected; no longer wait was tried (2026-12-28-00-42-51.png).
+   - *Colors*: frame `#424242`, ground `#2e2e2e`, code on `#1e1e1e`, whole added lines `#265e4d`, a changed line `#15352c` with its changed parts on `#265e4d` framed
+     `#76923c`, the removed parts on `#3c0000` framed `#ff6666` with a 2 px frame. Below the heading a light line of 1 px, `#a0a0a0`. As the table of
+     measurements has them, except for the frame (`#3d3d3d` there).
+   - A refactoring has no heading: the box begins with the code (2026-12-28-00-37-49.png). As QUICKACT-010 has it.
+6. What is in the dialog behind "Preview changes", and which keys work?
+   **Observed 2026-12-28:**
+   - *Opening*: Right on the row, which underlines the link, and Enter. The menu closes; Esc goes back to the code, not to the menu.
+   - *Layout* at first 544 x 404 px (outer frame less shadow), resizable by a grip at the lower right: title bar 30 px with "Preview Changes", a help button `?` and
+     a cross; the action's name; the tree, 523 x 105 px; "Preview Code Changes:"; the code, 523 x 170 px, with line numbers, outlining, both scroll bars and the place of the
+     caret at its lower right; Apply (default) and Cancel at the lower right, 86 x 24 px each, 7 px apart (2026-12-28-00-37-05.png).
+   - *Tree*: "Changes", below it a row for each file with its icon, below that a row for each changed place with its first line of text. All unfolded, the first row selected.
+     **No check boxes**: they are only in the dialogs of rename (2026-12-28-00-38-49.png) and Fix all. As QUICKACT-011 and QUICKACT-013 have it. A long
+     row is not cut; the tree gets a horizontal scroll bar.
+   - *Code*: the file as it would be, long lines wrapped, with every changed place on dark blue with a thin gray frame. Selecting a place in the tree scrolls the code to it, with
+     some lines above it (2026-12-28-00-37-24.png).
+   - *Keys*: the focus begins in the tree, where the arrow keys move; Tab goes to the code, Apply, Cancel and back to the tree; Enter in the tree applies; Esc cancels.
+   - After Apply the caret stood at its place in the code.
+7. What happens after "Extract method"?
+   **Observed 2026-12-28:** three lines were selected; the menu had "Extract method" and "Extract local function".
+   - The change is made at once with the name `NewMethod`, and the **box of rename** opens at the **call**, not at the new method: 221 x 123 px, its left edge at the name's, 5 px
+     below its line. The name is selected in the box, so typing replaces it. It is the same box as in [rename.md](rename.md), RENAME-006 and what follows: field, arrow button, how many
+     places in how many files, "Include comments", "Include strings", the line about the keys (2026-12-28-00-37-59.png). The name typed shows in the
+     code at once, at both places (2026-12-28-00-38-01.png).
+   - *Enter* renames, and the caret stands behind the name at the call. The product saved the file by that, as after every rename; before it the file was changed and not saved
+     (2026-12-28-00-38-04.png). Rustide does not save (UNDOREDO-051).
+   - *Esc* closes the box and **leaves the extracted method**, called `NewMethod` (2026-12-28-00-38-34.png).
+   - *Shift+Enter* opens "Preview Changes - Rename" with a check box in every row (2026-12-28-00-38-49.png); Esc there goes back to the box with the typed name
+     (2026-12-28-00-38-52.png).
+   - *Undo*: the first takes the renaming back, the second the extraction. Two steps, as QUICKACT-028 has it.
+
+Not looked at: Fix all over many files (left out on purpose) and how the box of a very long message unfolds. The captures of questions 1, 2 and 5 to 7 are in
+`plan/inspiration/observer-2026-12-28/`.
