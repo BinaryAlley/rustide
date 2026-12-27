@@ -457,7 +457,9 @@ impl ComparedCommitsTab {
             return Ok(None);
         }
         // A link can lead elsewhere since somebody looked. What is shown stays until it is known that the agent may use the file.
-        self.checking_file = None;
+        if self.checking_file.take().is_some() {
+            self.stay_with_file(context);
+        }
         self.choosing = Some(follow_as_operation(named, access, context, move |this, operation, checked, update_context| {
             let is_wanted = this.choosing.take_if(|latest| *latest == operation).is_some();
             this.tell(update_context);
@@ -510,6 +512,7 @@ impl ComparedCommitsTab {
                         if let Some(next) = this.neighbor(direction, update_context).cloned() {
                             this.show(&next, direction, update_context);
                         } else {
+                            this.stay_with_file(update_context);
                             StatusMessage::set(update_context, NO_OTHER_FILE);
                         }
                         this.tell(update_context);
@@ -520,6 +523,13 @@ impl ComparedCommitsTab {
         }));
         self.tell(context);
         Ok(())
+    }
+
+    /// Lets the comparison that is shown know that no other file is opened in its place, so that the next one can go on from it (COMPARE-041).
+    fn stay_with_file(&self, context: &mut Context<'_, Self>) {
+        if let ShownFile::Comparison(comparison) = &self.shown {
+            comparison.update(context, |shown, _| shown.stay_in_list());
+        }
     }
 
     /// Collapses or expands the folder at `path`. For an agent it is looked up first where the path leads, so the number of an operation is returned.

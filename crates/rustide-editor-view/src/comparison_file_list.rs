@@ -29,7 +29,8 @@ pub enum StepDirection {
 /// whoever runs the command, so for an agent they pass over the files that are closed to it.
 ///
 /// It gets in return: the commands of comparisons say how to go on after the last difference, and call [`Self::open_file`] when the same command is run again.
-/// They call it once; the comparison that is shown then is another one, which the feature creates with the direction that it was given.
+/// They call it once; the comparison that is shown then is another one, which the feature creates with the direction that it was given. When no other one opens
+/// after all, the feature calls [`ComparisonDocument::stay_in_list`], so that whoever is next can go on from there.
 pub trait ComparedFileList {
     /// Returns whether there is a file in `direction` from the one that is compared.
     fn has_file(&self, direction: StepDirection, app: &App) -> bool;
@@ -91,8 +92,16 @@ impl ComparisonDocument {
         take_hint_back(direction, context);
         if let Some(left) = &mut self.in_list {
             left.is_left = true;
+            left.first_press = None;
         }
         Ok(())
+    }
+
+    /// Notes that no other file is opened in place of this one, although [`ComparedFileList::open_file`] had begun to.
+    pub fn stay_in_list(&mut self) {
+        if let Some(place) = &mut self.in_list {
+            place.is_left = false;
+        }
     }
 
     /// Makes the next press a first one again, because something else was done, and takes away what the status bar says of the second one.
