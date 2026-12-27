@@ -273,9 +273,9 @@ pub(crate) fn register_undo_difference(app: &mut App, service: &Entity<GitServic
         .with_parameters(DIFFERENCE_ARGUMENTS)
         .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]))
         .with_result_note(AGENT_OPERATION_NOTE);
-    let git = service.downgrade();
+    let undoing_service = service.downgrade();
     let undo = move |arguments: &CommandArguments, run_app: &mut App| {
-        let running = git.upgrade().ok_or("The Git service has ended.")?;
+        let running = undoing_service.upgrade().ok_or("The Git service has ended.")?;
         running.update(run_app, |this, context| this.undo_difference(arguments, context))
     };
     CommandDispatcher::register_maybe_starting(app, command, Rc::new(undo))?;

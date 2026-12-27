@@ -58,7 +58,7 @@ fn go_to_second(fixture: &EditorFixture, origin: CommandOrigin) -> CommandOutcom
 /// Returns the operations as `reader` reads them.
 fn operations(fixture: &EditorFixture, reader: CommandOrigin) -> Value {
     let state = fixture.context.update(|app| CommandDispatcher::run_for(app, reader, |origin_app| StateRegistry::read(origin_app, "editor.agent-commands")));
-    state.map_or(Value::Null, |mut told| told["operations"].take())
+    state.and_then(|mut told| told.get_mut("operations").map(Value::take)).unwrap_or_default()
 }
 
 /// Covers COMPARE-105: the answer to an agent is an operation that runs, and later says that it is finished. A person's command is over at once.

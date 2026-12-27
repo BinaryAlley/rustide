@@ -1,5 +1,7 @@
 //! Behavior tests for what is drawn over the colored lines of a comparison (COMPARE-034).
 
+use std::ops::Range;
+
 use rustide_editor::TextMarks;
 use rustide_editor_view::ComparisonWithFile;
 use rustide_text::{ByteOffset, TextEncoding};
@@ -13,7 +15,7 @@ use crate::text_surface_shell::SurfaceShell;
 const NOW: &str = "one\nadded word\nthree\n";
 
 /// Where "word" is in it.
-const WORD: std::ops::Range<usize> = 10..14;
+const WORD: Range<usize> = 10..14;
 
 /// A mark over the text, as the results of a search have one.
 static MARK: TextMarkKind = TextMarkKind { id: "test.found", order: 11, fill: found_fill, border: None, scroll_bar: None, text: None, margin_icon: None };
