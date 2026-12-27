@@ -19,8 +19,26 @@ use crate::ComparisonDocument;
 /// The paths of both versions, the left one first, with where each was found to lead.
 type FoundPaths = [(PathBuf, PathDestination); 2];
 
-/// Finds the comparison that a command acts on now, if there is one.
-pub(crate) type ComparisonFinder = fn(&App) -> Option<Entity<ComparisonDocument>>;
+/// Finds the view that a command acts on now, if there is one.
+pub(crate) type ViewFinder<View> = fn(&App) -> Option<Entity<View>>;
+
+/// A view that shows texts of files, and in which a command of an agent does something only when a look at the disk says that they are open to it
+/// ([`after_look`]).
+pub(crate) trait LookedAt: Sized + 'static {
+    /// What the status bar says when the command was for another view than the one that is shown once the look has ended.
+    const REPLACED: &'static str;
+
+    /// Looks up in the background where the paths lead now, for the command of the agent behind what runs. When a name alone says that a file is closed to it,
+    /// the disk is asked nothing (MCPOPTIONS-062).
+    fn look_for_command(&mut self, context: &Context<'_, Self>) -> Task<()>;
+
+    /// Checks by what was found that whoever asks right now may use the files.
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence that the agent gets.
+    fn check_open(&self, app: &App) -> Result<(), String>;
+}
 
 /// What a look at the disk is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,22 +201,34 @@ impl ComparisonDocument {
     }
 }
 
-/// Returns the handler of a command that does `act` with the comparison that `find` finds. For a person it does so at once. For an agent `check` says first
-/// what is wrong with the arguments, then it is looked up in the background where the paths of both versions lead now, and `act` follows only when they are
-/// open to the agent and the comparison is still the one that the command acts on. Otherwise nothing changes and the status bar says why (COMPARE-105). A
-/// command that finds no comparison acts at once, since `act` knows what to do without one.
-pub(crate) fn after_look(
-    find: ComparisonFinder,
+impl LookedAt for ComparisonDocument {
+    const REPLACED: &'static str = "Another comparison is shown by now, so nothing was done.";
+
+    fn look_for_command(&mut self, context: &Context<'_, Self>) -> Task<()> {
+        self.look_unless_closed(LookPurpose::Command, context)
+    }
+
+    fn check_open(&self, app: &App) -> Result<(), String> {
+        self.check_open_to_asker(app)
+    }
+}
+
+/// Returns the handler of a command that does `act` with the view that `find` finds, such as a comparison. For a person it does so at once. For an agent
+/// `check` says first what is wrong with the arguments, then it is looked up in the background where the paths of the view lead now, and `act` follows only
+/// when they are open to the agent and the view is still the one that the command acts on. Otherwise nothing changes and the status bar says why
+/// (COMPARE-105). A command that finds no view acts at once, since `act` knows what to do without one.
+pub(crate) fn after_look<View: LookedAt>(
+    find: ViewFinder<View>,
     check: impl Fn(&CommandArguments, &App) -> Result<(), String> + 'static,
     act: impl Fn(&CommandArguments, &mut App) -> Result<(), String> + 'static,
 ) -> CommandHandler {
     let act = Rc::new(act);
     Rc::new(move |arguments, app| {
-        let Some(comparison) = find(app).filter(|_| !FileAccess::now(app).is_unrestricted()) else { return act(arguments, app) };
+        let Some(shown) = find(app).filter(|_| !FileAccess::now(app).is_unrestricted()) else { return act(arguments, app) };
         check(arguments, app)?;
         let origin = CommandDispatcher::origin(app);
-        let looking = comparison.update(app, |view, context| view.look_unless_closed(LookPurpose::Command, context));
-        let (known, wanted, work) = (comparison.downgrade(), arguments.clone(), Rc::clone(&act));
+        let looking = shown.update(app, |view, context| view.look_for_command(context));
+        let (known, wanted, work) = (shown.downgrade(), arguments.clone(), Rc::clone(&act));
         let acting = app.spawn(async move |task_app: &mut AsyncApp| {
             looking.await;
             task_app.update(|update_app| {
@@ -209,8 +239,8 @@ pub(crate) fn after_look(
                 CommandDispatcher::run_for(update_app, origin, |origin_app| {
                     let still = known.upgrade().filter(|view| find(origin_app).is_some_and(|now| now == *view));
                     let done = still
-                        .ok_or_else(|| "Another comparison is shown by now, so nothing was done.".to_owned())
-                        .and_then(|view| view.read(origin_app).check_open_to_asker(origin_app))
+                        .ok_or_else(|| View::REPLACED.to_owned())
+                        .and_then(|view| view.read(origin_app).check_open(origin_app))
                         .and_then(|()| work(&wanted, origin_app));
                     if let Err(problem) = done {
                         StatusMessage::set(origin_app, problem);

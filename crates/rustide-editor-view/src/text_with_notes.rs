@@ -3,20 +3,20 @@
 use std::{cell::Cell, fmt, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, AnyView, App, Bounds, ContentMask, Context, Entity, Font, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Pixels,
-    Point, SharedString, StatefulInteractiveElement as _, Styled as _, TextAlign, TextRun, Window, div, fill, px, size,
+    AnyElement, AnyView, App, AppContext as _, Bounds, ContentMask, Context, Entity, Font, InteractiveElement as _, IntoElement as _, MouseButton,
+    ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _, Task, TextAlign, TextRun, Window, div, fill, px, size,
 };
 use rustide_commands::MenuItem;
 use rustide_editor::EditorModel;
 use rustide_platform::PathDestination;
 use rustide_text::{ComparedSide, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors, ThemeMetrics};
-use rustide_user_interface::to_color;
+use rustide_user_interface::{FileAccess, to_color};
 use rustide_workspace::TextFile;
 
 use crate::{
-    EditorView, compared_editor::ComparedRole, editor_frame::FrameRow, editor_navigation::NavigationReport, editor_painter::EditorPaint,
-    editor_view::PlaceToShow,
+    EditorView, compared_editor::ComparedRole, comparison_access::LookedAt, editor_frame::FrameRow, editor_navigation::NavigationReport,
+    editor_painter::EditorPaint, editor_view::PlaceToShow,
 };
 
 /// A text that nobody can change, with a margin left of everything else in which a feature writes notes beside the lines, such as who changed them last.
@@ -39,7 +39,9 @@ use crate::{
 /// It may rely on this: only the notes of the rows on the screen are looked at, so that scrolling costs the same with a hundred thousand notes as with ten, and
 /// handing them in costs no more than a drawing. Whoever has the notes in the background makes them there.
 ///
-/// For an agent the text counts as closed until `destination` says that the path leads to a file that is open to it.
+/// For an agent the text counts as closed until `destination` says that the path leads to a file that is open to it. Its commands look at the disk anew first
+/// and copy nothing when the path leads to a closed file by then (COMPARE-105). When the feature has read the file again, it says where the path led then with
+/// [`EditorView::set_noted_destination`].
 #[derive(Debug)]
 pub struct TextWithNotes {
     /// The full path of the file.
@@ -146,6 +148,37 @@ impl TextWithNotes {
     }
 }
 
+/// Only the editor of a [`TextWithNotes`] is ever looked at so.
+impl LookedAt for EditorView {
+    const REPLACED: &'static str = "Another tab is shown by now, so nothing was done.";
+
+    fn look_for_command(&mut self, context: &Context<'_, Self>) -> Task<()> {
+        let path = self.file_path().to_path_buf();
+        let is_closed = FileAccess::now(context).check(&path, None).is_err();
+        let Some(role) = self.embedding.compared_role_mut().filter(|_| !is_closed) else { return Task::ready(()) };
+        role.look_count = role.look_count.saturating_add(1);
+        let number = role.look_count;
+        let finding = context.background_spawn(async move { PathDestination::of(&path) });
+        context.spawn(async move |view, task_context| {
+            let destination = finding.await;
+            let kept = view.update(task_context, |this, _| {
+                // An older look that ends last replaces nothing that a newer one found.
+                if let Some(ended) = this.embedding.compared_role_mut().filter(|known| known.newest_look < number) {
+                    ended.newest_look = number;
+                    this.destination = Some(destination);
+                }
+            });
+            if let Err(error) = kept {
+                tracing::debug!(%error, "a text with notes closed before its path was followed");
+            }
+        })
+    }
+
+    fn check_open(&self, app: &App) -> Result<(), String> {
+        self.check_text_may_be_taken(app)
+    }
+}
+
 impl EditorView {
     /// Shows `notes` in the margin of a [`TextWithNotes`], in place of those that are there. In another editor this does nothing.
     pub fn set_margin_notes(&mut self, notes: Arc<[MarginNote]>, context: &mut Context<'_, Self>) {
@@ -159,6 +192,13 @@ impl EditorView {
     pub fn set_margin_note_actions(&mut self, actions: MarginNoteActions) {
         if self.margin_notes.is_some() {
             self.margin_note_actions = Some(actions);
+        }
+    }
+
+    /// Notes that the path of a [`TextWithNotes`] was found to lead to `destination` when the file was read again. In another editor this does nothing.
+    pub fn set_noted_destination(&mut self, destination: PathDestination) {
+        if self.margin_notes.is_some() {
+            self.destination = Some(destination);
         }
     }
 

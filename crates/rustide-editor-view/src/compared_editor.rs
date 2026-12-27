@@ -42,6 +42,10 @@ pub(crate) struct ComparedRole {
     pub(crate) is_between_lines: bool,
     /// Whether there is no other text, but a margin with notes (GITLINK-041).
     pub(crate) is_beside_notes: bool,
+    /// How often it was looked up for a command where the path leads, while the text is beside a margin with notes.
+    pub(crate) look_count: u64,
+    /// The number of the newest of those looks that has ended.
+    pub(crate) newest_look: u64,
     /// Which side has the keyboard.
     pub(crate) keyboard: KeyboardSide,
     /// Where the last change left the carets. Typing that goes on there goes on with the step of the document's history.
@@ -64,6 +68,8 @@ impl ComparedRole {
             is_version: false,
             is_between_lines: false,
             is_beside_notes: false,
+            look_count: 0,
+            newest_look: 0,
             keyboard,
             last_carets: None,
             marks: ComparisonMarks::default(),

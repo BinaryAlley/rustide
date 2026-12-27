@@ -6,7 +6,7 @@ use rustide_user_interface::{EditTarget, TextField};
 
 use crate::{
     EditorView,
-    editor_commands::{CaretAction, EditAction, EditorAction, editor_in_use},
+    editor_commands::{CaretAction, EditAction, EditorAction, editor_in_use, text_with_notes},
     embedded_editor::editor_with_keyboard,
 };
 
@@ -40,6 +40,12 @@ impl FocusedAction {
             EditorAction::Caret(CaretAction::SelectAll) => Some(Self::SelectAll),
             EditorAction::Caret(_) | EditorAction::Edit(_) | EditorAction::Outlining(_) | EditorAction::View(_) => None,
         }
+    }
+
+    /// Returns the editor with notes beside its lines that such an action would run on now, if it is one.
+    pub(crate) fn text_with_notes(app: &App) -> Option<Entity<EditorView>> {
+        let Some(EditTarget::Document(entry)) = EditTarget::current(app) else { return None };
+        text_with_notes(&entry, app)
     }
 
     /// Returns the name of the icon menus show for it (THEMEDARK-144).

@@ -2,21 +2,26 @@
 
 use std::{
     cell::RefCell,
+    error::Error,
+    fs,
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
 };
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, MouseButton, ParentElement as _, Render, SharedString,
-    Styled as _, Task, VisualTestContext, Window, div,
+    AnyView, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, MouseButton, ParentElement as _, Render,
+    SharedString, Styled as _, Task, VisualTestContext, Window, div,
 };
-use rustide_commands::{CommandId, CommandOutcome, MenuItem};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome, MenuItem};
 use rustide_editor_view::{EditorView, MarginNote, MarginNoteActions, TextWithNotes};
+use rustide_platform::PathDestination;
+use rustide_testkit::link_folder;
 use rustide_text::TextEncoding;
-use rustide_user_interface::{DocumentEntry, DocumentView, TooltipView};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, DocumentEntry, DocumentView, FolderPlace, OUTSIDE_REFUSAL, StatusMessage, TooltipView};
 use rustide_workspace::TextFile;
 use serde_json::Value;
+use tempfile::TempDir;
 
 use crate::{comparison_document::status, editor_fixture::EditorFixture};
 
@@ -81,9 +86,17 @@ fn file_of(text: &str) -> TextFile {
 ///
 /// Returns why there is none.
 fn hold(fixture: &EditorFixture, text: &str) -> Result<Entity<EditorView>, String> {
-    let path = fixture.file("Sample.cs", "the file itself\n")?;
+    hold_file(fixture, fixture.file("Sample.cs", "the file itself\n")?, None, text)
+}
+
+/// Does what [`hold`] does for the file at `path`, which was found to lead to `destination`.
+///
+/// # Errors
+///
+/// Returns why there is none.
+fn hold_file(fixture: &EditorFixture, path: PathBuf, destination: Option<PathDestination>, text: &str) -> Result<Entity<EditorView>, String> {
     let editor = fixture.context.update(|app| {
-        let editor = TextWithNotes { path, text: file_of(text), destination: None }.create(app);
+        let editor = TextWithNotes { path, text: file_of(text), destination }.create(app);
         let held = editor.clone();
         let holder = app.new(|_| Holder { editor: held, path: "held:1".into() });
         let entry = DocumentEntry::new(&holder, app);
@@ -259,4 +272,186 @@ fn set_margin_note_actions_when_the_pointer_rests_on_a_note_should_show_its_tool
     // Assert
     assert_eq!((before, asked.borrow().first().cloned()), (0, Some("tooltip 2".to_owned())));
     assert!(window.debug_bounds("tooltip").is_some(), "the tooltip is drawn");
+}
+
+/// The agent that may use the folder of the files.
+const AGENT: CommandOrigin = CommandOrigin::Agent(Some(AgentConnectionId::new(1)));
+
+/// A file in a folder below that of an agent, whose text a tab shows with notes.
+struct NotedInTab {
+    /// The editor with the tab.
+    fixture: EditorFixture,
+    /// The editor in the tab.
+    editor: Entity<EditorView>,
+    /// The folder of the file.
+    lane: PathBuf,
+    /// A folder that the agent may not use.
+    outside: TempDir,
+}
+
+impl NotedInTab {
+    /// Opens the tab, with the whole text selected, and puts "kept" onto the clipboard.
+    ///
+    /// # Errors
+    ///
+    /// Returns what could not be made.
+    fn new() -> Result<Self, Box<dyn Error>> {
+        let fixture = EditorFixture::new()?;
+        let folder = fixture.file("Seed.cs", "")?.with_file_name("");
+        let lane = folder.join("Lane");
+        fs::create_dir_all(&lane)?;
+        fixture.context.update(|app| AgentFolders::give(app, AgentConnectionId::new(1), vec![FolderPlace::new(&folder).follow()]));
+        let path = lane.join("Sample.cs");
+        fs::write(&path, "one\ntwo\n")?;
+        let destination = PathDestination::of(&path);
+        let editor = hold_file(&fixture, path, Some(destination), "one\ntwo\n")?;
+        fixture.run("edit.select-all", &[]);
+        fixture.context.update(|app| app.write_to_clipboard(ClipboardItem::new_string("kept".to_owned())));
+        Ok(Self { fixture, editor, lane, outside: TempDir::new()? })
+    }
+
+    /// Puts a link that leads outside in the place of the folder of the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns why that failed.
+    fn lead_outside(&self) -> Result<(), Box<dyn Error>> {
+        fs::remove_dir_all(&self.lane)?;
+        link_folder(self.outside.path(), &self.lane)?;
+        Ok(())
+    }
+
+    /// Returns what is on the clipboard.
+    fn clipboard(&self) -> Option<String> {
+        self.fixture.context.read(App::read_from_clipboard).and_then(|item| item.text())
+    }
+
+    /// Goes to the tab of the document at path and returns its text.
+    fn text_at(&self, path: &Path) -> String {
+        let gone = self.fixture.context.update(|app| self.fixture.documents.update(app, |well, context| well.activate(path, context)));
+        assert_eq!(gone, Ok(()), "the document is open");
+        self.fixture.text()
+    }
+
+    /// Runs the command `id` for `origin`, without waiting for what it leaves for later.
+    fn run(&self, origin: CommandOrigin, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let arguments = pairs.iter().fold(CommandArguments::default(), |known, &(name, value)| known.with(name, value));
+        self.fixture.context.update(|app| {
+            StatusMessage::set(app, "nothing yet");
+            CommandDispatcher::run_for(app, origin, |origin_app| CommandDispatcher::run(CommandId::new(id), &arguments, origin_app))
+        })
+    }
+}
+
+/// Covers GITLINK-041 and COMPARE-105: a link leads the file outside after the tab was opened, and the agent has read nothing since. It copies nothing.
+#[test]
+fn run_when_a_link_closes_a_text_with_notes_unread_should_copy_nothing_for_an_agent() {
+    // Arrange
+    let noted = NotedInTab::new().expect("the tab opens");
+    noted.lead_outside().expect("the folder can be replaced");
+
+    // Act
+    let outcome = noted.run(AGENT, "edit.copy", &[]);
+    noted.fixture.wait_for_structure();
+
+    // Assert
+    assert_eq!(noted.clipboard().as_deref(), Some("kept"), "{outcome:?}");
+    assert!(status(&noted.fixture).contains(OUTSIDE_REFUSAL), "{outcome:?} {}", status(&noted.fixture));
+}
+
+/// Covers GITLINK-041 and COMPARE-105: a selected text is not dropped into a file of the agent either.
+#[test]
+fn run_when_a_link_closes_a_text_with_notes_should_not_drop_its_text_into_another_document() {
+    // Arrange
+    let noted = NotedInTab::new().expect("the tab opens");
+    let target = noted.fixture.open("Target.cs", "mine\n").expect("the document opens");
+    noted
+        .fixture
+        .context
+        .update(|app| noted.fixture.documents.update(app, |well, context| well.activate(Path::new("held:1"), context)))
+        .expect("the tab is open");
+    noted.lead_outside().expect("the folder can be replaced");
+    let named = target.display().to_string();
+
+    // Act
+    let outcome = noted.run(AGENT, "editor.move-selection", &[("toPath", &named), ("offset", "0"), ("copy", "true")]);
+    noted.fixture.wait_for_structure();
+
+    // Assert
+    let text = noted.text_at(&target);
+    assert_eq!(text, "mine\n", "{outcome:?}");
+    assert!(status(&noted.fixture).contains(OUTSIDE_REFUSAL), "{outcome:?} {}", status(&noted.fixture));
+}
+
+/// Covers GITLINK-041 and COMPARE-105: of a file that is open to it an agent copies the text once it is known where the path leads, and a person at once.
+#[test]
+fn run_when_a_text_with_notes_is_open_should_copy_at_once_only_for_a_person() {
+    for origin in [CommandOrigin::User, AGENT] {
+        // Arrange
+        let noted = NotedInTab::new().expect("the tab opens");
+        let is_an_agent = origin == AGENT;
+
+        // Act
+        let outcome = noted.run(origin, "edit.copy", &[]);
+        let at_once = noted.clipboard();
+        noted.fixture.wait_for_structure();
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "an agent: {is_an_agent}");
+        assert_eq!(at_once.as_deref() == Some("kept"), is_an_agent, "{at_once:?}");
+        assert_eq!(noted.clipboard().map(|text| text.replace("\r\n", "\n")).as_deref(), Some("one\ntwo\n"), "an agent: {is_an_agent}");
+    }
+}
+
+/// Covers GITLINK-041: that the text cannot be changed is the answer itself, for an agent as for a person.
+#[test]
+fn run_when_a_command_would_change_a_text_with_notes_should_answer_an_agent_as_a_person() {
+    // Arrange
+    let noted = NotedInTab::new().expect("the tab opens");
+
+    // Act
+    let answers = [CommandOrigin::User, AGENT].map(|origin| noted.run(origin, "editor.insert-text", &[("text", "x")]));
+
+    // Assert
+    assert!(matches!(&answers, [CommandOutcome::Failed { message }, other] if !message.is_empty() && *other == answers[0]), "{answers:?}");
+}
+
+/// Covers COMPARE-105: the command was for the tab that was shown then, so it does nothing once that is closed.
+#[test]
+fn run_when_another_tab_is_shown_meanwhile_should_copy_nothing_for_an_agent() {
+    // Arrange
+    let noted = NotedInTab::new().expect("the tab opens");
+    let outcome = noted.run(AGENT, "edit.copy", &[]);
+
+    // Act
+    noted.fixture.open("Other.cs", "other\n").expect("the other document opens");
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(noted.clipboard().as_deref(), Some("kept"));
+    assert!(status(&noted.fixture).contains("Another tab"), "{}", status(&noted.fixture));
+}
+
+/// Covers COMPARE-105: when the file was read again and its path leads into the folders of the agent by then, it copies again.
+#[test]
+fn set_noted_destination_when_the_file_is_open_again_should_let_an_agent_copy() {
+    // Arrange
+    let noted = NotedInTab::new().expect("the tab opens");
+    noted.lead_outside().expect("the folder can be replaced");
+    noted.run(AGENT, "edit.copy", &[]);
+    noted.fixture.wait_for_structure();
+    let refused = noted.clipboard();
+    fs::remove_dir(&noted.lane).or_else(|_| fs::remove_file(&noted.lane)).expect("the link can be removed");
+    fs::create_dir_all(&noted.lane).expect("the folder can be made");
+    let path = noted.lane.join("Sample.cs");
+    fs::write(&path, "one\ntwo\n").expect("the file can be written");
+
+    // Act
+    noted.fixture.context.update(|app| noted.editor.update(app, |view, _| view.set_noted_destination(PathDestination::of(&path))));
+
+    // Assert
+    noted.run(AGENT, "edit.copy", &[]);
+    noted.fixture.wait_for_structure();
+    assert_eq!(refused.as_deref(), Some("kept"));
+    assert_ne!(noted.clipboard().as_deref(), Some("kept"));
 }

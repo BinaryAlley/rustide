@@ -135,7 +135,8 @@ impl AnnotationTab {
     pub(crate) fn take(&mut self, reading: &AnnotationReading, texts: ReadTexts, context: &mut Context<'_, Self>) {
         self.commit.clone_from(&reading.commit);
         self.wanted_commit.clone_from(&reading.commit);
-        let ReadTexts { shown, stored, arriving, .. } = texts;
+        let ReadTexts { shown, stored, arriving, destination, .. } = texts;
+        self.editor.update(context, |editor, _| editor.set_noted_destination(destination));
         if !self.text(context).is_some_and(|known| known.has_text(&shown.text)) {
             self.show_notes(Arc::default(), Arc::from([]), context);
             self.editor.update(context, |editor, editor_context| editor.take_text_with_notes(shown, editor_context));

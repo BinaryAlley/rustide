@@ -188,6 +188,10 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   - The menus know that a file is new, also when it is staged already, and that it was deleted; the row is disabled then.
   - The tab's tooltip names the file's path and, below it, the whole id of the commit, because the title is cut off at the
     usual width of a tab. Agents are told tooltips of tabs nowhere; the state has the id for those who may have it.
+  - The text is a version, not an open document, so an agent copies from it by COMPARE-105. Its commands on the text of the
+    tab, dropping the selected text elsewhere too, first look up in the background where the file's path leads now. When it
+    is closed by then, or another tab is the active one, nothing is copied or changed and the status bar says why. That the
+    text cannot be changed is said at once. A person's command looks up nothing.
 - **GITLINK-042** (L4) — Lines changed since the last commit show "Not committed" (decision; the product "Local",
   observed). Rustide compares the text of that commit with the shown one for it, so line endings and the encoding make
   no line a changed one (decision). The empty line behind the last line break has no note.

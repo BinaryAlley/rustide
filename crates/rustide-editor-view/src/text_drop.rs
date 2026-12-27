@@ -10,7 +10,7 @@ use rustide_user_interface::{CommandDispatcher, FileAccess};
 
 use crate::{
     EditorView,
-    editor_commands::{document_editor, target_editor},
+    editor_commands::{active_text_with_notes, after_look_at_notes, document_editor, target_editor},
     editor_navigation::NavigationReport,
     split_editor::SplitPane,
 };
@@ -72,7 +72,7 @@ pub(crate) fn register_text_drag(app: &mut App) -> Result<(), CommandError> {
     let has_text = |enabled_app: &App| target_editor(None, enabled_app).is_ok_and(|editor| editor.read(enabled_app).model().is_some());
     CommandDispatcher::set_enablement(app, MOVE_SELECTION, Rc::new(has_text));
     let command = Command::new(MOVE_SELECTION, "Move Selection to Place").with_parameters(MOVE_PARAMETERS);
-    CommandDispatcher::register(app, command, Some(Rc::new(move_selection)))
+    CommandDispatcher::register(app, command, Some(after_look_at_notes(active_text_with_notes, |_, _| Ok(()), move_selection)))
 }
 
 /// Runs the command. Everything is checked before anything changes (TEXTDRAG-041).

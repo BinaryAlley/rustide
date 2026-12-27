@@ -4,11 +4,16 @@
 use std::{path::Path, rc::Rc};
 
 use gpui::{App, Entity};
-use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_editor::EditorModel;
 use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, READ_THE_CLIPBOARD, active_document, open_document};
 
-use crate::{ComparisonDocument, EditorView, embedded_editor::editor_with_keyboard, focused_commands::FocusedAction};
+use crate::{
+    ComparisonDocument, EditorView,
+    comparison_access::{ViewFinder, after_look},
+    embedded_editor::editor_with_keyboard,
+    focused_commands::FocusedAction,
+};
 
 /// The key context of the editor: its commands' shortcuts work only while an editor holds the focus.
 pub(crate) const KEY_CONTEXT: &str = "Editor";
@@ -476,7 +481,9 @@ fn holds_for_active_text(condition: TextCondition, app: &App) -> bool {
 /// Returns the handler of the command `id`, which runs `action` on the target editor. When no document is named, a focused action goes to the text field or the
 /// tool window in use instead.
 fn handler_for(id: CommandId, action: EditorAction) -> CommandHandler {
-    Rc::new(move |arguments, app| {
+    let find: ViewFinder<EditorView> = if FocusedAction::of(action).is_some() { FocusedAction::text_with_notes } else { active_text_with_notes };
+    let check = move |editor: &EditorView, app: &App| if action.changes_text() { editor.check_access(app) } else { Ok(()) };
+    after_look_at_notes(find, check, move |arguments, app| {
         let path = arguments.get("path");
         let editor = match FocusedAction::of(action).filter(|_| path.is_none()) {
             Some(focused) => match focused.run_or_editor(id, app)? {
@@ -487,6 +494,36 @@ fn handler_for(id: CommandId, action: EditorAction) -> CommandHandler {
         };
         editor.update(app, |view, context| view.run_action(action, arguments, context))
     })
+}
+
+/// Returns the handler of a command that does `act` with the editor that has the keyboard, or with that of the argument `path`. When `find` finds a text with
+/// notes beside its lines, an agent acts on it only after a look at the disk, and `check` says at once what can be said without one ([`after_look`]).
+pub(crate) fn after_look_at_notes(
+    find: ViewFinder<EditorView>,
+    check: impl Fn(&EditorView, &App) -> Result<(), String> + 'static,
+    act: impl Fn(&CommandArguments, &mut App) -> Result<(), String> + 'static,
+) -> CommandHandler {
+    let act: CommandHandler = Rc::new(act);
+    let named = Rc::clone(&act);
+    let check_now = move |_: &CommandArguments, app: &App| {
+        find(app).map_or(Ok(()), |editor| {
+            let view = editor.read(app);
+            view.check_text_may_be_taken(app)?;
+            check(view, app)
+        })
+    };
+    let looking = after_look(find, check_now, move |arguments, app| act(arguments, app));
+    Rc::new(move |arguments, app| if arguments.get("path").is_some() { named(arguments, app) } else { looking(arguments, app) })
+}
+
+/// Returns the editor of the active tab when it has notes beside its lines.
+pub(crate) fn active_text_with_notes(app: &App) -> Option<Entity<EditorView>> {
+    text_with_notes(&active_document(app)?, app)
+}
+
+/// Returns the editor that `entry`, a tab of a feature, holds when it has notes beside its lines.
+pub(crate) fn text_with_notes(entry: &DocumentEntry, app: &App) -> Option<Entity<EditorView>> {
+    entry.main_view(app).downcast::<EditorView>().ok().filter(|editor| editor.read(app).margin_notes.is_some())
 }
 
 /// Returns the editor of the open document at `path`, or the part of the active document that has the keyboard when `path` is `None`, or why there is
@@ -514,10 +551,9 @@ pub(crate) fn document_editor(path: Option<&str>, app: &App) -> Result<Entity<Ed
 /// Returns why there is none: another editor shows the document, or the earlier text of a comparison has the keyboard, which is closed to the agent that wants
 /// this (COMPARE-105). The text at the right is the document, whose own rules hold wherever it is shown.
 pub(crate) fn editor_in_use(entry: &DocumentEntry, app: &App) -> Result<Entity<EditorView>, String> {
-    let main_view = entry.main_view(app);
-    let Ok(comparison) = main_view.clone().downcast::<ComparisonDocument>() else {
+    let Ok(comparison) = entry.main_view(app).downcast::<ComparisonDocument>() else {
         // A tab of a feature can hold an editor of its own, whose text is closed to an agent that may not use the file (GITLINK-041).
-        if let Some(editor) = main_view.downcast::<EditorView>().ok().filter(|editor| editor.read(app).margin_notes.is_some()) {
+        if let Some(editor) = text_with_notes(entry, app) {
             editor.read(app).check_text_may_be_taken(app)?;
             return Ok(editor);
         }
