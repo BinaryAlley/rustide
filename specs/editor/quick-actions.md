@@ -177,6 +177,10 @@ request is answered exactly once, a cancelled one too.
   - `expired`: the list or the action is not known, or the solution has changed since the list was made. The frontend then asks for the list again and takes the action with the same title, kind and diagnostic id, once; if there is none, or more than one, the
     status bar says "This action does not fit the code any more." (QUICKACT-012);
   - `cancelled` or `failed`, as above.
+
+  In detail (decisions, 2026-12-27): an action with children, and a scope in `fixAll` that the action does not offer, are answered with `failed`; a list used with the path of another
+  document with `expired`. A file in `files` that has both `version` and `textHash`, or neither, or a hash of another form, can be read, and the frontend refuses the answer (QUICKACT-028).
+  `group` and the number of an action have 32 bits, that of a list 64. Rename has no messages yet; its `files` will be of the same type.
 - **QUICKACT-026** — **Cancelling and order.** At most one `quickActionsRequest` and one `quickActionChangesRequest` are under way in the window; a new one cancels the one before it. Moving the caret,
   changing the text and Esc cancel both. Enter on a row uses the answer of its preview if it is there. The host works on them in the background and gives way to
   completion, classification and diagnostics. When the host stops, glyph and menu go.
@@ -199,7 +203,7 @@ request is answered exactly once, a cancelled one too.
   - An action that would open more than 100 files is not applied: "This would open 140 files. Choose a smaller scope." (decision; open question 3).
   - The step is called after the action's title.
   - The caret stays at its place in the code (QUICKACT-012). With `newName` the box of rename opens there afterwards; its rename is a step of its own.
-  - The frontend refuses an answer as RENAME-033 says. In a list it refuses a number that comes twice, an unknown `kind` or scope, a place outside the text and what is beyond the limits; there is then no glyph, and the log has the reason.
+  - The frontend refuses an answer as RENAME-033 says. An unknown `kind`, scope or `reason` cannot be read at all, as in the other messages, and counts as an error of the host. In a list it refuses a number that comes twice, a place outside the text and what is beyond the limits; there is then no glyph, and the log has the reason.
 - **QUICKACT-029** — **A name typed over** (stage 4). The frontend remembers the old name when a name in a declaration is changed by typing. `renameTypedRequest` has `requestId`, `path`, `version`, `start` and `end` of the
   name as it stands now, and `oldName`. The host puts the old name back in a copy of the solution and renames there. `renameTypedResponse` has the outcomes of RENAME-029, with all edits in the offsets of the version that was sent and
   none for the typed name itself. It is asked for with the other actions of the place, and the row is shown for `renamed` with at least one edit.
