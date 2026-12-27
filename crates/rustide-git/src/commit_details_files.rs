@@ -14,7 +14,7 @@ use rustide_user_interface::{ActiveTheme, CommandDispatcher, FileAccess, TreeVie
 
 use crate::{
     CommitFile, GitMessage, GitRepositoryWindow, GitService, RepositoryPath,
-    agent_paths::{NO_SUCH_NAME, follow_then},
+    agent_paths::{NO_SUCH_NAME, follow_then, path_argument},
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
     commit_file_tree::{CommitFileTree, CommitTreeRow},
@@ -310,7 +310,7 @@ pub(crate) fn register_commit_files(app: &mut App) -> Result<(), CommandError> {
     let command = Command::new(CHOOSE_COMMIT_FILE, "Compare File of Commit").with_parameters(PATH).with_agent_access(AgentAccess::Harmless);
     let run = Rc::new(|arguments: &CommandArguments, run_app: &mut App| {
         let files = active_files(run_app).ok_or_else(|| "The active tab shows no details of a commit.".to_owned())?;
-        let place = arguments.get("path").and_then(RepositoryPath::from_text).ok_or_else(|| "The path is missing or is none.".to_owned())?;
+        let place = path_argument(arguments)?;
         files.update(run_app, |shown, context| shown.choose(&place, context))
     });
     CommandDispatcher::register(app, command, Some(run))?;

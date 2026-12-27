@@ -553,6 +553,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `comparison.toggle-staging-controls` | | | CMP-5 |
   | `git.stage-difference`, `git.unstage-difference`, `git.undo-difference` | COMPARE-103 | | CMP-5 |
   | `git.peek-difference` | `path`, `line` | Alt+F8 | CMP-5 |
+
+  `git.choose-commit-file` and `git.choose-compared-file` take the path of a file as the states give it: in the quoted
+  form of GITBASE-090 when it is not valid text. The commands for folders take the path that the tree shows (decision).
 - **COMPARE-101** (CMP-2) — **State `comparison.active`**, a long state (LONGSTATE-001), null without a comparison. Its
   list is `differences`: for each its `index`, `kind` (`added`, `removed`, `changed`), the first line and the number of
   lines on each side, the texts of those lines, and the marked words as ranges in bytes of their line. Next to it:

@@ -784,3 +784,30 @@ fn compare_commits_row_when_two_commits_are_selected_should_compare_both() {
     assert!(is_drawn, "the row is drawn");
     assert_eq!((&files["base"]["commit"], &files["compare"]["commit"]), (&json!(older), &json!(newer)));
 }
+
+/// Covers COMPARE-100 and GITBASE-090: a file whose name is not valid text is chosen by the quoted form that `comparison.files` gives it, and a quoted form that
+/// is cut off names none.
+#[test]
+fn choose_compared_file_when_the_name_is_not_valid_text_should_take_the_quoted_form() {
+    // Arrange
+    let repository = TestRepository::new().expect("a temporary repository is made");
+    repository.commit_file("first.txt", "first\n").expect("git works");
+    repository.write("added.txt", "added\n").expect("the file can be written");
+    repository.git(["add", "--all"]).expect("git works");
+    repository.add_to_index(&[("100644", 0, b"caf\xe9.txt")]).expect("the index holds the name that is not valid text");
+    repository.git(["commit", "--quiet", "--message", "encoded"]).expect("git works");
+    let [older, newer] = ["HEAD~1", "HEAD"].map(|name| repository.git(["rev-parse", name]).expect("the commit is there"));
+    let mut shell = shell_with_repository(&repository);
+    shell.run("git.compare-commits", &[("commit", older.trim()), ("other-commit", newer.trim())]);
+    let before = finish(&shell);
+
+    // Act
+    let outcome = shell.run("git.choose-compared-file", &[("path", r#""caf\351.txt""#)]);
+    let after = finish(&shell);
+    let cut_off = shell.run("git.choose-compared-file", &[("path", r#""caf\35"#)]);
+
+    // Assert
+    assert_eq!((paths(&before), &before["chosenFile"]["path"]), (vec!["added.txt", r#""caf\351.txt""#], &json!("added.txt")));
+    assert_eq!((outcome, &after["chosenFile"]["path"]), (CommandOutcome::Completed, &json!(r#""caf\351.txt""#)));
+    assert!(matches!(cut_off, CommandOutcome::Failed { .. }), "{cut_off:?}");
+}

@@ -7,7 +7,8 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, Com
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, SettingsRegistry, active_document};
 
 use crate::{
-    ComparedNames, ComparedWay, GitService, RepositoryPath,
+    ComparedNames, ComparedWay, GitService,
+    agent_paths::path_argument,
     changes_commands::TOGGLE_CHANGES_LIST_VIEW,
     compared_commits_tab::ComparedCommitsTab,
     files_section::filter_row_label,
@@ -80,10 +81,18 @@ const BRANCH: &[CommandParameter] = &[
 /// The input of [`SET_COMPARED_WAY`].
 const WAY: &[CommandParameter] = &[CommandParameter { name: "way", description: WAY_DESCRIPTION, kind: ParameterKind::Text, is_required: true }];
 
-/// The input of [`CHOOSE_COMPARED_FILE`] and [`TOGGLE_COMPARED_FOLDER`].
+/// The input of [`CHOOSE_COMPARED_FILE`].
 const PATH: &[CommandParameter] = &[CommandParameter {
     name: "path",
     description: "The path below the repository's top folder, as comparison.files gives it.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of [`TOGGLE_COMPARED_FOLDER`].
+const FOLDER: &[CommandParameter] = &[CommandParameter {
+    name: "path",
+    description: "The path of the folder below the repository's top folder, as the tree shows it.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -112,9 +121,9 @@ pub(crate) fn register_compared_commits(app: &mut App, service: &Entity<GitServi
     register_opening(app, service)?;
     register_layout(app)?;
     register_in_tab(app, (CHOOSE_COMPARED_FILE, "Compare File"), PATH, |tab, arguments, context| {
-        tab.choose(&RepositoryPath::from_bytes(needed(arguments, "path")?.as_bytes().to_vec()), context)
+        tab.choose(&path_argument(arguments)?, context)
     })?;
-    register_in_tab(app, (TOGGLE_COMPARED_FOLDER, "Expand or Collapse Folder"), PATH, |tab, arguments, context| {
+    register_in_tab(app, (TOGGLE_COMPARED_FOLDER, "Expand or Collapse Folder"), FOLDER, |tab, arguments, context| {
         tab.toggle_folder(needed(arguments, "path")?, context)
     })?;
     register_in_tab(app, (SWITCH_COMPARED_BRANCHES, "Switch Branches"), &[], |tab, _, context| tab.switch_branches(context))?;
