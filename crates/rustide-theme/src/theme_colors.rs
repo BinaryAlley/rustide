@@ -288,6 +288,16 @@ pub struct ThemeColors {
     pub comparison_added_scroll_mark: ThemeColor,
     /// The border of that mark.
     pub comparison_added_scroll_mark_border: ThemeColor,
+    /// The ground of the overview margin of a comparison (COMPARE-092).
+    pub comparison_overview_background: ThemeColor,
+    /// The two columns in it.
+    pub comparison_overview_column: ThemeColor,
+    /// The marks of removed lines in the column of the left text.
+    pub comparison_overview_removed_mark: ThemeColor,
+    /// The marks of added lines in the column of the right text.
+    pub comparison_overview_added_mark: ThemeColor,
+    /// The frame around what is in view.
+    pub comparison_overview_frame: ThemeColor,
     /// The fill of the editor's bottom bar (THEMEDARK-060).
     pub editor_bottom_bar: ThemeColor,
     /// The fill of the bottom bar's zoom box (THEMEDARK-060).

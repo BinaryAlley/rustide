@@ -1388,6 +1388,30 @@ fn dark_theme_when_called_should_size_a_comparison_as_specified() {
     assert!(metrics.comparison_upper_line_height > metrics.editor_line_height && metrics.comparison_names_height > metrics.editor_line_height, "COMPARE-010");
 }
 
+/// Covers COMPARE-092: the columns, their marks and the frame of the overview margin can be told apart, and both columns have room in the margin.
+#[test]
+fn dark_theme_when_called_should_have_room_for_both_columns_of_the_overview_margin() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    let drawn = [
+        colors.comparison_overview_background,
+        colors.comparison_overview_column,
+        colors.comparison_overview_removed_mark,
+        colors.comparison_overview_added_mark,
+        colors.comparison_overview_frame,
+    ];
+    for (index, color) in drawn.iter().enumerate() {
+        assert!(!drawn[..index].contains(color), "color {index} is that of another part");
+    }
+    let taken = 2.0 * metrics.comparison_overview_column_width.get() + 3.0 * metrics.comparison_overview_column_gap.get();
+    assert!(taken <= metrics.comparison_overview_width.get());
+    assert!(metrics.comparison_overview_frame_room < metrics.comparison_overview_column_gap, "the frame is inside the margin");
+    assert!(metrics.comparison_overview_frame_height.get() >= 2.0 * metrics.comparison_overview_frame_radius.get(), "its corners have room");
+}
+
 /// Covers COMPARE-035: plain text is readable on every fill of a comparison, with a contrast of at least 4.5 to 1.
 #[test]
 fn dark_theme_when_called_should_keep_plain_text_readable_on_each_fill_of_a_comparison() {

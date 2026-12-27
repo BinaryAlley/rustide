@@ -261,6 +261,26 @@ pub struct ThemeMetrics {
     pub comparison_scroll_mark_height: LogicalPixels,
     /// The thickness of the border above and below such a mark.
     pub comparison_scroll_mark_border: LogicalPixels,
+    /// The width of the overview margin of a comparison (COMPARE-092).
+    pub comparison_overview_width: LogicalPixels,
+    /// The width of each of the two columns in it.
+    pub comparison_overview_column_width: LogicalPixels,
+    /// The room left of each column.
+    pub comparison_overview_column_gap: LogicalPixels,
+    /// The room above and below the columns.
+    pub comparison_overview_column_inset: LogicalPixels,
+    /// The least height of a mark in a column.
+    pub comparison_overview_mark_height: LogicalPixels,
+    /// The thickness of the frame around what is in view.
+    pub comparison_overview_frame_thickness: LogicalPixels,
+    /// How far the outer edge of the frame is from the columns at the sides.
+    pub comparison_overview_frame_room: LogicalPixels,
+    /// How far the outer edge of the frame is above and below the lines in view.
+    pub comparison_overview_frame_room_above: LogicalPixels,
+    /// The radius of the corners of the frame.
+    pub comparison_overview_frame_radius: LogicalPixels,
+    /// The least height that the frame stands for in a column.
+    pub comparison_overview_frame_height: LogicalPixels,
     /// The height of the ground of a number of lines in it.
     pub comparison_line_count_height: LogicalPixels,
     /// The room left and right of the number on that ground, and after the ground.
