@@ -10,6 +10,7 @@ use crate::{
     comparison_overview::SHOW_OVERVIEW_MARGIN,
     completion_settings::DEFAULT_COMPLETION_MODE,
     followed_settings::{ADAPTIVE_FORMATTING, BOX_SELECTION},
+    horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     scrolling_sensitivity::{HORIZONTAL_SCROLLING_SENSITIVITY, VERTICAL_SCROLLING_SENSITIVITY},
 };
 
@@ -66,6 +67,13 @@ const DEFAULT_COMPLETION_MODE_NAMES: &[OptionsChoice] = &[
     OptionsChoice { value: "last-used", name: "Last used" },
 ];
 
+/// What the list of places of the horizontal scroll bar calls each value of the setting (EDITOR-039).
+const SCROLL_BAR_LOCATION_NAMES: &[OptionsChoice] = &[
+    OptionsChoice { value: "adjust", name: "Adjust according to available space" },
+    OptionsChoice { value: "in-bottom-bar", name: "Always show in the bottom bar" },
+    OptionsChoice { value: "above-bottom-bar", name: "Always show above the bottom bar" },
+];
+
 /// Registers the page. A row whose behavior Rustide does not have yet is on it as not implemented (OPTIONS-033).
 ///
 /// # Errors
@@ -91,7 +99,9 @@ fn rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(OptionsSetting::planned("Use indexing with Find in Files")),
         OptionsItem::Group { heading: Some(OptionsHeading::CheckBox(OptionsSetting::planned("Copy rich text on copy/cut"))), items: rich_text_rows() },
         OptionsItem::Group { heading: Some(OptionsHeading::Text("Touchpad and mouse wheel scrolling sensitivity")), items: scrolling_rows() },
-        OptionsItem::Setting(OptionsSetting::planned_choice("Editor horizontal scrollbar location:")),
+        OptionsItem::Setting(
+            OptionsSetting::choice(&HORIZONTAL_SCROLL_BAR_LOCATION, "Editor horizontal scrollbar location:", SCROLL_BAR_LOCATION_NAMES).harmless_for_agents(),
+        ),
         OptionsItem::Setting(OptionsSetting::planned_choice("Text rendering method")),
     ]
 }

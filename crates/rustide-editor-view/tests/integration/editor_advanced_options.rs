@@ -77,6 +77,7 @@ fn options_page_when_it_is_shown_should_mark_the_rows_without_a_setting_as_not_i
             "editor.adaptive-formatting",
             "editor.vertical-scrolling-sensitivity",
             "editor.horizontal-scrolling-sensitivity",
+            "editor.horizontal-scroll-bar-location",
         ]
     );
 }
@@ -97,6 +98,7 @@ fn options_settings_when_read_should_have_the_defaults_and_the_page_of_the_speci
         ("editor.adaptive-formatting", json!(true), json!({ "kind": "boolean" })),
         ("editor.vertical-scrolling-sensitivity", json!(3), json!({ "kind": "number", "minimum": 1, "maximum": 100 })),
         ("editor.horizontal-scrolling-sensitivity", json!(10), json!({ "kind": "number", "minimum": 1, "maximum": 100 })),
+        ("editor.horizontal-scroll-bar-location", json!("adjust"), choice(json!(["adjust", "in-bottom-bar", "above-bottom-bar"]))),
     ];
 
     // Act
@@ -122,6 +124,7 @@ fn options_page_when_values_are_chosen_should_give_them_to_the_settings_with_ok(
         ("comparison.show-overview-margin", "false", json!(false)),
         ("comparison.open-from-margin", "off", json!("off")),
         ("completion-list.default-mode", "tab-only", json!("tab-only")),
+        ("editor.horizontal-scroll-bar-location", "above-bottom-bar", json!("above-bottom-bar")),
     ];
 
     // Act

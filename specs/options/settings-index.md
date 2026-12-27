@@ -74,7 +74,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Copy rich text on copy/cut | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | — | — | on | behavior missing | — |
 | Editor | Vertical scrolling sensitivity (lines per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | 3 | 3 | setting exists | `editor.vertical-scrolling-sensitivity` |
 | Editor | Horizontal scrolling sensitivity (characters per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | 10 | 10 | setting exists | `editor.horizontal-scrolling-sensitivity` |
-| Editor | Editor horizontal scrollbar location | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-039 | Adjust according to available space | Adjust according to available space | fixed in the spec | `editor.horizontal-scroll-bar-location` |
+| Editor | Editor horizontal scrollbar location | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-039 | Adjust according to available space | Adjust according to available space | setting exists | `editor.horizontal-scroll-bar-location` |
 | Editor | Text rendering method | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | — | — | Automatic | behavior missing | — |
 | Editor | Enable virtual space | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-059 | off | off | fixed in the spec | for each language; column carets are apart from it (EDITOR-116) |
 | Editor | Word wrap | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | off for C# | behavior missing | for each language; out of scope in text-editor.md |
