@@ -133,7 +133,7 @@ pub struct DocumentEntry {
     /// The text for features that mark it or put a box over it, or `None` when the editor shows none.
     text_surface: Option<TextSurfaceHandle>,
     /// Reads which texts the view shows beside each other.
-    text_parts: DocumentReader<Vec<TextPart>>,
+    text_parts: DocumentReader<Result<Vec<TextPart>, String>>,
     /// Reads which document the view shows a text of.
     shown_document: DocumentReader<Option<Self>>,
     /// Reads which view of an open file is inside the view.
@@ -578,7 +578,19 @@ impl DocumentEntry {
     /// Returns the texts that the tab shows beside each other, when it shows several, the one with the keyboard first ([`DocumentView::text_parts`]). There are
     /// none for whoever the tab is closed to.
     pub fn text_parts(&self, app: &App) -> Vec<TextPart> {
-        if self.check_access(app).is_err() { Vec::new() } else { (self.text_parts)(app) }
+        self.searchable_parts(app).unwrap_or_default()
+    }
+
+    /// Does what [`Self::text_parts`] does for whoever wants to know why there are none.
+    ///
+    /// # Errors
+    ///
+    /// Returns why whoever asks right now cannot search in the tab.
+    pub fn searchable_parts(&self, app: &App) -> Result<Vec<TextPart>, String> {
+        // A tab without a file has no path that lies in a folder of an agent, so what the view says comes before that.
+        let parts = (self.text_parts)(app)?;
+        self.check_access(app)?;
+        Ok(parts)
     }
 
     /// Returns how many of the document's steps can be undone, or redone.

@@ -6,7 +6,7 @@ use rustide_commands::{CommandId, CommandOutcome};
 use rustide_editor::DisplayRow;
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
 use rustide_text::{ComparedSide, TextEncoding};
-use rustide_user_interface::{CommandDispatcher, StateRegistry, active_document};
+use rustide_user_interface::{AgentPermissions, CommandDispatcher, SEARCH_CLOSED_TO_AGENTS, SharedSearch, StateRegistry, active_document};
 use rustide_workspace::TextFile;
 use serde_json::Value;
 
@@ -169,6 +169,27 @@ fn quick_find_when_an_agent_asks_in_a_comparison_should_refuse() {
     assert_ne!(outcome, CommandOutcome::Completed);
     assert!(told.as_array().is_some_and(|all| all.iter().all(|entry| entry.get("side").is_none())), "{told}");
     assert!(shell.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new("edit.quick-find"))), "a person can still search it");
+}
+
+/// Covers COMPARE-105: the refusal says that agents cannot search in a comparison, and not that it has no text or that its folder is closed, which would be
+/// wrong: the file is open to the agent. The same holds for the words that a person took from there to search for them.
+#[test]
+fn quick_find_when_an_agent_is_refused_in_a_comparison_should_tell_the_right_reason() {
+    // Arrange
+    let shell = QuickFindShell::new().expect("the shell can be set up");
+    compare(&shell).expect("the comparison opens");
+    shell.run("editor.set-selection", &[("anchor", "0"), ("head", "5")]);
+    shell.run("edit.quick-find", &[]);
+    shell.run("quick-find.find-next", &[]);
+    shell.settle();
+
+    // Act
+    let outcome = shell.run_as_an_agent("edit.quick-find", &[]);
+
+    // Assert
+    let words = shell.as_an_agent(|app| AgentPermissions::check_needs(app, SharedSearch::last_query(app).needs()));
+    assert_eq!(outcome, CommandOutcome::Failed { message: SEARCH_CLOSED_TO_AGENTS.into() });
+    assert!(words.as_ref().is_err_and(|reason| reason.contains("comparison") && !reason.contains("folder")), "{words:?}");
 }
 
 /// The current text of a comparison with "word" in equal, removed and added lines.

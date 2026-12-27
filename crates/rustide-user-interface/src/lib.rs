@@ -643,7 +643,7 @@ pub use text_history::{HistoryStep, TakenStep, TextHistory};
 pub use text_lines::TextLines;
 pub use text_mark_kind::TextMarkKind;
 pub use text_measure::text_width;
-pub use text_part::TextPart;
+pub use text_part::{SEARCH_CLOSED_TO_AGENTS, TextPart};
 pub use text_step::TextStep;
 pub use text_surface::TextSurface;
 pub use text_surface_focus::TextSurfaceFocus;

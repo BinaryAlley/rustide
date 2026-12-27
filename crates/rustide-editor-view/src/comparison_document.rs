@@ -24,8 +24,9 @@ use rustide_platform::is_same_path;
 use rustide_text::{ComparedSide, ComparisonSummary, LineIndex, TextComparison, TextPosition, TextVersion, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SecondView, SettingsRegistry,
-    TextPart, TextSurfaceHandle, TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SEARCH_CLOSED_TO_AGENTS,
+    SecondView, SettingsRegistry, TextPart, TextSurfaceHandle, TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color,
+    to_pixels,
 };
 use rustide_workspace::{DocumentPlace, TabWords, TextFile};
 use serde_json::{Value, json};
@@ -1271,10 +1272,10 @@ impl DocumentView for ComparisonDocument {
         Task::ready(Ok(()))
     }
 
-    fn text_parts(&self, app: &App) -> Vec<TextPart> {
+    fn text_parts(&self, app: &App) -> Result<Vec<TextPart>, String> {
         // Searching a comparison stays closed to agents until it is decided what they may learn from it.
         if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
-            return Vec::new();
+            return Err(SEARCH_CLOSED_TO_AGENTS.to_owned());
         }
         let with_keyboard = self.keyboard_side();
         // In one editor the removed lines belong to the text at the right, which is the only one to search (COMPARE-053).
@@ -1285,7 +1286,7 @@ impl DocumentView for ComparisonDocument {
             let joined = if side == ComparedSide::Right { self.joined_text(app) } else { None };
             TextPart { name: side_name(side), surface: TextSurfaceHandle::new(editor), changes, joined }
         };
-        [with_keyboard, with_keyboard.other()].into_iter().filter(|side| Some(*side) != hidden).map(part).collect()
+        Ok([with_keyboard, with_keyboard.other()].into_iter().filter(|side| Some(*side) != hidden).map(part).collect())
     }
 
     fn second_view(&self, app: &App) -> Option<SecondView> {

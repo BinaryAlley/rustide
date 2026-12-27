@@ -12,22 +12,35 @@ pub struct ReadingNeeds {
     permissions: Vec<&'static AgentPermission>,
     /// Whether some of it was taken from a file in a folder that is closed to agents.
     is_of_closed_file: bool,
+    /// Whether some of it was taken from a text in which agents cannot search, such as that of a comparison.
+    is_of_closed_search: bool,
 }
 
 impl ReadingNeeds {
     /// Returns the needs of what was taken from a file in a folder that is closed to agents: no agent may read it, whatever is switched on.
     pub const fn of_closed_file() -> Self {
-        Self { permissions: Vec::new(), is_of_closed_file: true }
+        Self { permissions: Vec::new(), is_of_closed_file: true, is_of_closed_search: false }
+    }
+
+    /// Returns the needs of what was searched for or found in a text in which agents cannot search, such as that of a comparison (COMPARE-105): no agent may
+    /// read it, whatever is switched on.
+    pub const fn of_closed_search() -> Self {
+        Self { permissions: Vec::new(), is_of_closed_file: false, is_of_closed_search: true }
     }
 
     /// Returns whether everybody may read it.
     pub const fn is_empty(&self) -> bool {
-        self.permissions.is_empty() && !self.is_of_closed_file
+        self.permissions.is_empty() && !self.is_of_closed_file && !self.is_of_closed_search
     }
 
     /// Returns whether some of it was taken from a file in a folder that is closed to agents, so that no agent may read it.
     pub const fn is_of_closed_file(&self) -> bool {
         self.is_of_closed_file
+    }
+
+    /// Returns whether some of it was taken from a text in which agents cannot search, so that no agent may read it.
+    pub const fn is_of_closed_search(&self) -> bool {
+        self.is_of_closed_search
     }
 
     /// Returns the permissions, sorted by their names.
@@ -40,6 +53,7 @@ impl ReadingNeeds {
     pub fn and(mut self, others: impl Into<Self>) -> Self {
         let added = others.into();
         self.is_of_closed_file |= added.is_of_closed_file;
+        self.is_of_closed_search |= added.is_of_closed_search;
         self.permissions.extend(added.permissions);
         self.permissions.sort_by_key(|permission| permission.name);
         self.permissions.dedup();
@@ -49,7 +63,7 @@ impl ReadingNeeds {
 
 impl From<Option<&'static AgentPermission>> for ReadingNeeds {
     fn from(permission: Option<&'static AgentPermission>) -> Self {
-        Self { permissions: permission.into_iter().collect(), is_of_closed_file: false }
+        Self { permissions: permission.into_iter().collect(), is_of_closed_file: false, is_of_closed_search: false }
     }
 }
 

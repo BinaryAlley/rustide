@@ -37,6 +37,20 @@ fn and_when_one_part_comes_from_a_closed_file_should_keep_that() {
     assert_eq!((closed.is_empty(), first.is_of_closed_file()), (false, false));
 }
 
+/// Covers COMPARE-105: what was taken from a text that agents cannot search is kept from them like that of a closed file, and is told apart from it.
+#[test]
+fn and_when_one_part_was_closed_to_searching_should_keep_that() {
+    // Arrange
+    let (closed, first) = (ReadingNeeds::of_closed_search(), ReadingNeeds::from(Some(&FIRST)));
+
+    // Act
+    let mixed = [closed.clone().and(&first), first.and(&closed)];
+
+    // Assert
+    assert_eq!(mixed.each_ref().map(|needs| (needs.is_of_closed_search(), needs.is_of_closed_file(), needs.is_empty())), [(true, false, false); 2]);
+    assert!(!closed.is_empty());
+}
+
 #[test]
 fn is_empty_when_no_permission_is_needed_should_say_so() {
     // Arrange

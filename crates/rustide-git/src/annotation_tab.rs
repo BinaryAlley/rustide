@@ -17,8 +17,8 @@ use rustide_editor_view::{EditorView, MarginNote, MarginNoteActions, TextWithNot
 use rustide_platform::is_same_path;
 use rustide_text::TextSnapshot;
 use rustide_user_interface::{
-    ActiveTheme, AgentConnections, CommandDispatcher, DocumentView, DocumentVisibility, FileAccess, TextPart, TextSurfaceHandle, TooltipView,
-    drop_in_background, local_time_text, menu_rows_state, to_color, to_pixels,
+    ActiveTheme, AgentConnections, CommandDispatcher, DocumentView, DocumentVisibility, FileAccess, SEARCH_CLOSED_TO_AGENTS, TextPart, TextSurfaceHandle,
+    TooltipView, drop_in_background, local_time_text, menu_rows_state, to_color, to_pixels,
 };
 use serde_json::{Value, json};
 
@@ -440,12 +440,12 @@ impl DocumentView for AnnotationTab {
         Some(self.editor.clone().into())
     }
 
-    fn text_parts(&self, app: &App) -> Vec<TextPart> {
+    fn text_parts(&self, app: &App) -> Result<Vec<TextPart>, String> {
         // As in a comparison, searching stays closed to agents here.
         if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
-            return Vec::new();
+            return Err(SEARCH_CLOSED_TO_AGENTS.to_owned());
         }
-        vec![TextPart { name: "text", surface: TextSurfaceHandle::new(&self.editor), changes: None, joined: None }]
+        Ok(vec![TextPart { name: "text", surface: TextSurfaceHandle::new(&self.editor), changes: None, joined: None }])
     }
 
     fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {

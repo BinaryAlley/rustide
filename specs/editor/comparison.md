@@ -790,7 +790,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     nothing and waits for nothing.
   - `git.peek-difference` for a path behind a link that leads outside answers with the sentence of a file outside, also
     when no document has the file open and whether or not a file is there.
-  - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there.
+  - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there. An
+    agent is told just that, with the same sentence whichever files are compared: not that there is no text, and not
+    that a folder is closed. The same holds for a text with notes beside its lines (GITLINK-041).
   - In `comparison.files` a file of which one path is closed to the agent is `{ "withheld": true }` at its place in the
     list, and nothing else; it counts in `fileCount`. As `chosenFile` it is the same.
   - A filter (COMPARE-078) tells an agent nothing about a withheld file, or trying out texts would give its name away:

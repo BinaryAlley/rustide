@@ -145,6 +145,8 @@ impl SearchedText {
         match self {
             Self::Document(path) => {
                 let entry = documents.find(path).ok_or("The document was closed.")?;
+                // An agent gets here for a tab with several texts too, of which it is told none.
+                entry.searchable_parts(app)?;
                 entry.text_surface(app)?.ok_or_else(|| "This document shows no text that can be searched.".to_owned())
             }
             Self::Part(..) => Ok(self.part(documents, app)?.surface),
@@ -164,7 +166,7 @@ impl SearchedText {
     fn part(&self, documents: &DocumentWell, app: &App) -> Result<TextPart, String> {
         let Self::Part(path, name) = self else { return Err("This text is the only one of its document.".to_owned()) };
         let entry = documents.find(path).ok_or("The document was closed.")?;
-        entry.text_parts(app).into_iter().find(|part| part.name == *name).ok_or_else(|| "This document shows no text that can be searched.".to_owned())
+        entry.searchable_parts(app)?.into_iter().find(|part| part.name == *name).ok_or_else(|| "This document shows no text that can be searched.".to_owned())
     }
 
     /// Returns the document that changes the text.
@@ -181,11 +183,11 @@ impl SearchedText {
     }
 
     /// Returns what an agent needs to read what was taken from the text or found in it: the permission for a sensitive output (DEBUGRUN-082), and what no agent
-    /// has for a document from a folder that is closed to agents (MCPOPTIONS-054).
+    /// has for a document from a folder that is closed to agents (MCPOPTIONS-054), or for a text in which agents cannot search (COMPARE-105).
     pub(crate) fn needs(&self, app: &App) -> ReadingNeeds {
         match self {
-            // A text of a comparison is as closed as a file outside all folders until agents may read comparisons (COMPARE-105).
-            Self::Part(..) => ReadingNeeds::of_closed_file(),
+            // Agents may read a comparison that is open to them, but not search in it, whichever files it compares.
+            Self::Part(..) => ReadingNeeds::of_closed_search(),
             Self::Document(path) => {
                 let destination = open_document(app, path).and_then(|entry| entry.destination(app));
                 FileAccess::needs_of(app, path, destination.as_ref())

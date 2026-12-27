@@ -234,8 +234,8 @@ impl DocumentView for CommitDetailsTab {
         self.files.read(app).comparison.view().map(|comparison| comparison.clone().into())
     }
 
-    fn text_parts(&self, app: &App) -> Vec<TextPart> {
-        self.files.read(app).comparison.view().map_or_else(Vec::new, |comparison| comparison.read(app).text_parts(app))
+    fn text_parts(&self, app: &App) -> Result<Vec<TextPart>, String> {
+        self.files.read(app).comparison.view().map_or_else(|| Ok(Vec::new()), |comparison| comparison.read(app).text_parts(app))
     }
 
     fn second_view(&self, app: &App) -> Option<SecondView> {

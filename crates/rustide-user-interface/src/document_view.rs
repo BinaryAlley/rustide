@@ -240,8 +240,12 @@ pub trait DocumentView: Render + Focusable {
 
     /// Returns the texts that the view shows beside each other, when it shows several, the one with the keyboard first. Each can be searched by itself. A view
     /// with one text keeps the default and has [`Self::text_surface`].
-    fn text_parts(&self, _app: &App) -> Vec<TextPart> {
-        Vec::new()
+    ///
+    /// # Errors
+    ///
+    /// Returns why whoever asks right now cannot search them, such as [`crate::SEARCH_CLOSED_TO_AGENTS`].
+    fn text_parts(&self, _app: &App) -> Result<Vec<TextPart>, String> {
+        Ok(Vec::new())
     }
 
     /// Returns the view of an open file that this one shows beside something else, as a comparison does, so that features which mark texts or act at the caret
