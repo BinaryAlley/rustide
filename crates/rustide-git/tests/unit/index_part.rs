@@ -2,6 +2,7 @@
 
 use std::sync::atomic::AtomicBool;
 
+use rustide_testkit::DeterministicRandom;
 use rustide_text::{ChosenLines, ComparedSide, EncodingDetection, LineIndex, TextComparison, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
 
 use super::PartProblem;
@@ -83,4 +84,103 @@ fn text_with_lines_when_the_lines_have_no_place_should_say_why() {
         // Assert
         assert_eq!(text, Err(expected), "case: {case}");
     }
+}
+
+/// Covers COMPARE-083 and COMPARE-086: what does not fit is not guessed. The difference has the lines "}", "" and "}", and the last one is staged. The staged
+/// "}" can be the first or the last one, and the empty line is put below it as if it were the first, so the two are staged in the wrong order without a word.
+#[test]
+fn text_with_lines_when_an_equal_line_of_the_difference_is_staged_should_not_mix_up_their_order() {
+    // Arrange
+    let (left, right) = ("old\nend\n", "}\n\n}\nend\n");
+    let last = part(left, right, &added(2), ComparedSide::Left).text_with_lines(&snapshot(left)).expect("the last line has its place");
+
+    // Act
+    let both = part(left, right, &added(1), ComparedSide::Left).text_with_lines(&snapshot(&last));
+
+    // Assert
+    assert_eq!(last, "old\n}\nend\n");
+    assert!(both.is_err() || both.as_deref() == Ok("old\n\n}\nend\n"), "{both:?}");
+}
+/// Returns a text of up to six lines, many of which are equal.
+fn random_text(random: &mut DeterministicRandom) -> String {
+    (0..random.usize_in(0..=6))
+        .map(|_| {
+            if random.usize_in(0..=2) == 0 {
+                "a\n"
+            } else if random.usize_in(0..=1) == 0 {
+                "b\n"
+            } else {
+                "c\n"
+            }
+        })
+        .collect()
+}
+
+/// Returns the lines of `text` in alphabetical order.
+fn sorted_lines(text: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// Covers COMPARE-083 and COMPARE-086: rows of differences that are taken one by one, in any order, each change nothing but their own lines, or are refused.
+/// When all were taken, the text is the other one. It is not when equal lines are in a difference, whose neighbors are then put on the wrong side of them.
+#[test]
+fn text_with_lines_when_rows_are_taken_in_any_order_should_change_nothing_but_their_lines() {
+    let mut random = DeterministicRandom::default();
+    let mut complete_count = 0;
+    for _ in 0..4_000 {
+        // Arrange
+        let (left, right) = (random_text(&mut random), random_text(&mut random));
+        let into = if random.usize_in(0..=1) == 0 { ComparedSide::Left } else { ComparedSide::Right };
+        let comparison =
+            TextComparison::try_new(&snapshot(&left), &snapshot(&right), WhiteSpaceAtEnds::Counted, &AtomicBool::new(false)).expect("nobody stops it");
+        let path = RepositoryPath::from_bytes(b"Program.cs".to_vec());
+        let mut rows = Vec::new();
+        for index in 0..comparison.difference_count() {
+            let whole = comparison.difference(index).expect("the difference is there");
+            let (removed, came) = (whole.left_lines.start.get()..whole.left_lines.end.get(), whole.right_lines.start.get()..whole.right_lines.end.get());
+            let is_longer_left = removed.len() > came.len();
+            for line in if is_longer_left { removed } else { came } {
+                let only = LineIndex::new(line)..LineIndex::new(line + 1);
+                let chosen = if is_longer_left { ChosenLines::Removed(only) } else { ChosenLines::Added(only) };
+                let row = comparison.part_of_difference(index, &chosen).expect("the line is in the difference");
+                rows.insert(random.usize_in(0..=rows.len()), (index, row));
+            }
+        }
+        let [start, end] = if into == ComparedSide::Left { [&left, &right] } else { [&right, &left] };
+        let (mut now, mut is_complete) = (start.clone(), true);
+
+        for (index, row) in rows {
+            // Act
+            let taken = IndexPart::new((path.clone(), path.clone()), &comparison, (index, &row), into, EncodingDetection::default()).expect("the row is there");
+            let Ok(text) = taken.text_with_lines(&snapshot(&now)) else {
+                is_complete = false;
+                continue;
+            };
+
+            // Assert
+            let [goes, comes] = if into == ComparedSide::Left {
+                [(&left, &row.left_lines), (&right, &row.right_lines)]
+            } else {
+                [(&right, &row.right_lines), (&left, &row.left_lines)]
+            }
+            .map(|(from, lines)| from.lines().skip(lines.start.get()).take(lines.end.get() - lines.start.get()).collect::<Vec<_>>());
+            let mut expected = sorted_lines(&now);
+            for line in &goes {
+                let place = expected.iter().position(|known| known == line);
+                assert!(place.is_some(), "{left:?} and {right:?}, {now:?} has no {line:?} to give");
+                expected.remove(place.unwrap_or_default());
+            }
+            expected.extend(comes);
+            expected.sort_unstable();
+            assert_eq!(sorted_lines(&text), expected, "{left:?} and {right:?} into {into:?}: {row:?} of {now:?} gave {text:?}");
+            now = text;
+        }
+        if is_complete {
+            assert_eq!(&now, end, "{left:?} and {right:?} into {into:?}");
+            complete_count += 1;
+        }
+    }
+    assert!(complete_count > 2_000, "only {complete_count} texts were taken over whole");
 }
