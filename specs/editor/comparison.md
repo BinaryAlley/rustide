@@ -549,7 +549,14 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 
 - **COMPARE-089** (CMP-6) — Annotating is GITLINK-040 to GITLINK-045. "Compare with Previous..." in its context menu and
   in that of a commit's file (GITHISTORY-050) opens the comparison of COMPARE-072 for the block's commit, at the block's
-  first line (decision). It is disabled for the commit in which the file began (observed: dimmed).
+  first line (decision). It is disabled for the commit in which the file began (observed: dimmed). In detail (decisions):
+  - `line` of `git.compare-with-previous` is that line in the version of the commit, from 1. The caret is put there in the
+    right text, in the middle of the view, once the differences are found. A line behind the end is the last one. From the
+    menu of a commit's file there is none, and the comparison begins as COMPARE-014 says.
+  - A file that was renamed is named by the path that it has in the commit, and is compared with the version under the
+    path before. The commit that renamed it is not the one in which it began.
+  - The row is disabled as well where the history on this computer begins because it was fetched only in part.
+  - In a merge a file counts as begun when the first parent does not have it.
 
 ### Settings
 
@@ -598,7 +605,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `solution-explorer.compare-selected` | | | CMP-3 |
   | `solution-explorer.compare-with` | asks for the other file | | CMP-3 |
   | `git.compare-with-unmodified` | `path`, `section` | | CMP-2, `section` CMP-4 |
-  | `git.compare-with-previous` | `path`, `commit` | | CMP-4 |
+  | `git.compare-with-previous` | `path`, `commit`, `line` (COMPARE-089) | | CMP-4, `line` CMP-6 |
   | `git.compare-commits` | `commit`, `other-commit`: their ids | | CMP-4 |
   | `git.compare-branches` | `branch`: Base; `with`: Compare, the current branch when left out; `way` (COMPARE-074) | | CMP-4 |
   | `git.compare-with-current-branch` | `branch`: Base; `way` | | CMP-4 |

@@ -185,6 +185,9 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
     and opens nothing. The same holds for a file above 16 MiB.
   - A row in a menu annotates the file that it is for, as it is now, also in the files of an older commit.
   - Without a `path` it takes the active document, or the file of the active tab with notes.
+  - The menus know that a file is new, also when it is staged already, and that it was deleted; the row is disabled then.
+  - The tab's tooltip names the file's path and, below it, the whole id of the commit, because the title is cut off at the
+    usual width of a tab. Agents are told tooltips of tabs nowhere; the state has the id for those who may have it.
 - **GITLINK-042** (L4) — Lines changed since the last commit show "Not committed" (decision; the product "Local",
   observed). Rustide compares the text of that commit with the shown one for it, so line endings and the encoding make
   no line a changed one (decision). The empty line behind the last line break has no note.
@@ -192,7 +195,22 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   stage 6 on. A block's tooltip gives the whole id, author and committer with e-mail addresses and dates, whether the
   lines were added or changed, their numbers, the repository's and the file's path, and the whole message (observed).
   Its context menu holds "View Commit Details"; "View History", "Compare with Previous..." and "Annotate This Version"
-  (observed).
+  (observed). Decisions:
+  - The id shows a hand pointer and is underlined under the pointer. The click runs
+    `git.open-commit-details-in-new-tab`, as "View Commit Details" does. A press beside the id is one in the margin.
+  - The tooltip is that of the whole block, and wraps at the usual width of tooltips. The numbers are those of the lines
+    in the tab. The path is the one that the file had in the commit. Of a message above 2,000 characters or 30 lines the
+    beginning is shown, with "..." after it. What Git still has to be asked for is read when the pointer rests on the
+    block, and the tooltip gets it as soon as it is there; until then it says what the note is made of.
+  - Lines count as added when the version before has no lines in their place, and as changed otherwise. When the versions
+    cannot be compared, this is left out.
+  - The tooltip of lines that are not committed says so, with their numbers and the path. In their menu only "View
+    History" can be used. Lines that Git has not told of have neither.
+  - "View History" is about the file of the tab under the path that it has there. The other two rows are about the version
+    of the block's commit, under the path of that time.
+  - "Annotate This Version" runs `git.annotate-version` with `path` and `commit`. It opens the text that Git has stored
+    for that version with its notes, in a tab for each version. That stays as it is when another commit is checked out.
+    Its title is made as that of the other tab.
 - **GITLINK-044** (L4) — The notes appear in parts, from the visible lines on, and the work can be cancelled
   (decision). They need an extension point for a margin with text in the editor. Decisions:
   - Git is asked about the version of the last commit, never about the file on the disk, and the text that it has
@@ -210,6 +228,11 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   commit with author, e-mail address, date and first line of the message, the path and the line that it had there. While
   Git reads, `isReading` is true and lines that it has not told of have `isCommitted: null`. An agent gets the state only
   when the file is open to it, and a path from before a move only when that is open to it too (decision).
+  `caretNote` is the block with the caret's line, or null without a note there: `firstLine`, `lastLine`, `tooltip`, which
+  is what the tooltip says, and `contextMenu`, the rows of its menu. For an agent the tooltip leaves out a path that is
+  closed to it, the repository's path when that is outside its folders, and whether the lines were added or changed when
+  the path of the version before is closed to it. The rows that name a closed path are disabled for it, without the path
+  (decision).
 
 ## Edge cases
 
