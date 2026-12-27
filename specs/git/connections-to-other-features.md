@@ -185,7 +185,8 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
     and opens nothing. The same holds for a file above 16 MiB.
   - A row in a menu annotates the file that it is for, as it is now, also in the files of an older commit.
   - Without a `path` it takes the active document, or the file of the active tab with notes.
-  - The menus know that a file is new, also when it is staged already, and that it was deleted; the row is disabled then.
+  - The menus know that a file is new, also when it is staged already, and that it was deleted; the row is disabled then,
+    in the Git Changes window too.
   - The tab's tooltip names the file's path and, below it, the whole id of the commit, because the title is cut off at the
     usual width of a tab. Agents are told tooltips of tabs nowhere; the state has the id for those who may have it.
   - The text is a version, not an open document, so an agent copies from it by COMPARE-105. Its commands on the text of the

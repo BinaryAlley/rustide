@@ -308,8 +308,9 @@ fn file_menu(section: ChangeSection, file_kind: ChangeKind, on_row: &impl Fn(Com
         }
     }
     rows.push(MenuItem::Separator);
-    // The last commit does not have a new file, staged or not (GITLINK-041).
-    let annotate = if file_kind == ChangeKind::Added { MenuItem::DisabledCommand(TOGGLE_ANNOTATE) } else { on_row(TOGGLE_ANNOTATE) };
+    // The last commit does not have a new file, staged or not, and a deleted one has no lines to put notes beside (GITLINK-041).
+    let has_no_notes = is_deleted || file_kind == ChangeKind::Added;
+    let annotate = if has_no_notes { MenuItem::DisabledCommand(TOGGLE_ANNOTATE) } else { on_row(TOGGLE_ANNOTATE) };
     let compare =
         MenuItem::CommandRow(MenuCommandRow::new(COMPARE_WITH_UNMODIFIED).with_argument("path", path).with_argument("section", section_name(section)));
     if is_untracked {
