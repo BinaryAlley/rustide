@@ -88,6 +88,31 @@ pub(crate) fn follow_as_operation<T: 'static>(
     work: impl FnOnce(&mut T, u64, Result<(), String>, &mut Context<'_, T>) -> Result<(), String> + 'static,
 ) -> u64 {
     let operation = AgentOperations::start(context);
+    let ending = move |outcome: &Result<(), String>, app: &mut App| AgentOperations::end(app, operation, outcome.clone());
+    follow_and_tell(paths, access, context, move |this, checked, update_context| work(this, operation, checked, update_context), ending);
+    operation
+}
+
+/// Does what [`follow_as_operation`] does for a command that has answered "completed" already, so there is no operation (COMPARE-105). `work` keeps the reason
+/// why nothing was done for the state of what the command opened.
+pub(crate) fn follow_after_answer<T: 'static>(
+    paths: Vec<PathBuf>,
+    access: FileAccess,
+    context: &Context<'_, T>,
+    work: impl FnOnce(&mut T, Result<(), String>, &mut Context<'_, T>) -> Result<(), String> + 'static,
+) {
+    follow_and_tell(paths, access, context, work, |_, _| {});
+}
+
+/// Follows `paths` in the background, does `work` on behalf of the agent that runs the command, says in the status bar why nothing was done, if so, and hands
+/// how it ended to `ending`.
+fn follow_and_tell<T: 'static>(
+    paths: Vec<PathBuf>,
+    access: FileAccess,
+    context: &Context<'_, T>,
+    work: impl FnOnce(&mut T, Result<(), String>, &mut Context<'_, T>) -> Result<(), String> + 'static,
+    ending: impl FnOnce(&Result<(), String>, &mut App) + 'static,
+) {
     let origin = CommandDispatcher::origin(context);
     let following = context.background_spawn(async move {
         let followed: Result<Vec<_>, String> = paths.iter().map(|path| access.follow(path)).collect();
@@ -100,7 +125,7 @@ pub(crate) fn follow_as_operation<T: 'static>(
         };
         task_context.update(|app| {
             CommandDispatcher::run_for(app, origin, |origin_app| {
-                let done = view.update(origin_app, |this, update_context| work(this, operation, checked, update_context));
+                let done = view.update(origin_app, |this, update_context| work(this, checked, update_context));
                 let outcome = done.unwrap_or_else(|_| Err(CLOSED_MEANWHILE.to_owned()));
                 if let Err(problem) = &outcome {
                     // What refuses an agent names no file.
@@ -110,10 +135,9 @@ pub(crate) fn follow_as_operation<T: 'static>(
                     });
                     StatusMessage::set_by_reader(origin_app, told);
                 }
-                AgentOperations::end(origin_app, operation, outcome);
+                ending(&outcome, origin_app);
             });
         });
     });
     working.detach();
-    operation
 }

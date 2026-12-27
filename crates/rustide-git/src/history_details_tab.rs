@@ -203,6 +203,7 @@ impl DocumentView for CommitDetailsTab {
             "date": self.commit.author_date,
             "fileCount": files.files().len(),
             "problem": told_problem(files.problem(), app),
+            "pathProblem": files.told_not_chosen(app),
             "contextMenu": menu_rows_state(self.menu.as_ref().map_or(&[][..], |menu| &menu.rows), app),
         });
         self.pane.read(app).with_state(state, app)

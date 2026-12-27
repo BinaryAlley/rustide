@@ -1140,8 +1140,7 @@ fn reason_by_reader_when_a_command_fails_should_show_agents_the_other_text() {
     // Arrange
     let context = TestAppContext::single();
     let id = CommandId::new("test.fails");
-    let fail: CommandHandler =
-        Rc::new(|_, app| Err(CommandDispatcher::reason_by_reader(app, TextByReader::new(REASON).or_for_agents("Nothing was changed."))));
+    let fail: CommandHandler = Rc::new(|_, app| Err(CommandDispatcher::reason_by_reader(app, TextByReader::new(REASON).or_for_agents("Nothing was changed."))));
     let read = |app: &mut App| {
         let told = CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StatusMessage::text_for_reader(agent_app));
         [StatusMessage::text(app), told]

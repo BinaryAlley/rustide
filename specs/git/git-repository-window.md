@@ -223,7 +223,9 @@ THEMEDARK-175 to THEMEDARK-183.
     to it. When the commit does not change the file, the tab is opened all the same, and the status bar or the answer
     of the command says so. An agent is refused a closed path as by `git.choose-commit-file`, before anything else is
     said, and no tab opens; a path that leads outside is not shown, and the status bar says why (COMPARE-105, decision,
-    2026-12-27).
+    2026-12-27). When it turns out only after the answer that the file is not shown, the state of the tab says why as
+    `pathProblem`, until another file is chosen; an agent reads there only what became of its own command, and otherwise
+    null (decision, 2026-12-27).
   - Selecting a file, in the details or in such a tab, runs `git.choose-commit-file` (COMPARE-100). `git.commit-files`
     (GITHISTORY-091) goes on telling the files of the details in the window, not those of a tab (decision).
   - Collapsing and expanding a folder of the files, in the details or in such a tab, runs `git.toggle-commit-folder`

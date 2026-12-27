@@ -16,13 +16,13 @@ use rustide_editor_view::AGENT_OPERATION_NOTE;
 use rustide_platform::is_same_path;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, SettingsRegistry, TreeView, TreeViewEvent, active_document,
-    drop_in_background, to_color, to_pixels,
+    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, SettingsRegistry, TreeView, TreeViewEvent, active_document, drop_in_background, to_color,
+    to_pixels,
 };
 
 use crate::{
     ChangeKind, CommitFile, GitMessage, GitRepositoryWindow, GitService, RepositoryPath,
-    agent_paths::{CHOSEN_OTHERWISE, check_named, follow_as_operation, path_argument, reason_naming_file},
+    agent_paths::{CHOSEN_OTHERWISE, check_named, follow_after_answer, follow_as_operation, path_argument, reason_naming_file},
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
     commit_file_tree::CommitFileTree,
@@ -83,8 +83,12 @@ pub(crate) struct CommitDetailsFiles {
     chosen: Option<RepositoryPath>,
     /// The file that is to be chosen instead of the topmost once the files are there, and who wants that.
     wanted: Option<(RepositoryPath, CommandOrigin)>,
-    /// The operation of an agent that has chosen a file, while it is looked up whether it may use that one. Until that is known, the one before stays chosen.
+    /// The number of the choice of an agent, while it is looked up whether it may use the file. Until that is known, the one before stays chosen.
     choosing: Option<u64>,
+    /// How many files agents have chosen so far.
+    choice_count: u64,
+    /// Why the file with which the details were opened is not chosen, when that turned out only after the command had answered, and who wanted it.
+    not_chosen: Option<(CommandOrigin, String)>,
     /// The comparison of the chosen file.
     pub(crate) comparison: DetailsComparison,
     /// Follow the tree and the settings.
@@ -93,6 +97,15 @@ pub(crate) struct CommitDetailsFiles {
 
 /// The files of a commit that were read, and as they are shown.
 type ReadFiles = (Arc<[CommitFile]>, ArrangedFiles);
+
+/// Where an agent reads how its choice of a file ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChoiceEnd {
+    /// Under the number of an operation, with which the command answers.
+    Operation,
+    /// In the state of the details, because the command that opened them has answered "completed".
+    State,
+}
 
 /// What whoever shows the files is told.
 #[derive(Debug, Clone)]
@@ -141,6 +154,8 @@ impl CommitDetailsFiles {
             chosen: None,
             wanted: None,
             choosing: None,
+            choice_count: 0,
+            not_chosen: None,
             comparison: DetailsComparison::new(),
             _subscriptions: subscriptions,
         }
@@ -188,6 +203,14 @@ impl CommitDetailsFiles {
     /// Returns why the files could not be read, if so.
     pub(crate) fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
+    }
+
+    /// Returns why the file with which the details were opened is not chosen, for whoever reads the state now. The sentence can name the file, so an agent
+    /// reads only what became of its own command (COMPARE-105).
+    pub(crate) fn told_not_chosen(&self, app: &App) -> Option<&str> {
+        let reader = CommandDispatcher::origin(app);
+        let (_, reason) = self.not_chosen.as_ref().filter(|(origin, _)| !matches!(reader, CommandOrigin::Agent(_)) || *origin == reader)?;
+        Some(reason)
     }
 
     /// Returns the heading above the files. Their number is not known when they could not be read.
@@ -252,6 +275,7 @@ impl CommitDetailsFiles {
         self.reading = None;
         self.wanted = None;
         self.choosing = None;
+        self.not_chosen = None;
         // The tree goes on drawing the rows before until the new ones are there. Nothing can be done with them.
         self.arranged = Arc::default();
         context.notify();
@@ -324,13 +348,14 @@ impl CommitDetailsFiles {
     ///
     /// # Errors
     ///
-    /// Returns why not, when that is known now. Otherwise the status bar says it later.
+    /// Returns why not, when that is known now. Otherwise the status bar says it later, and [`Self::told_not_chosen`].
     pub(crate) fn choose_when_read(&mut self, path: RepositoryPath, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.not_chosen = None;
         if self.reading.is_some() {
             self.wanted = Some((path, CommandDispatcher::origin(context)));
             return Ok(());
         }
-        if self.problem.is_some() { Ok(()) } else { self.choose(&path, context).map(drop) }
+        if self.problem.is_some() { Ok(()) } else { self.choose_ending_in(ChoiceEnd::State, &path, context).map(drop) }
     }
 
     /// Chooses the file that was wanted before the files of `details` were there, on behalf of the one who wants it.
@@ -340,7 +365,11 @@ impl CommitDetailsFiles {
             return;
         }
         CommandDispatcher::run_for(app, origin, |origin_app| {
-            if let Ok(Err(problem)) = details.update(origin_app, |this, context| this.choose(&path, context)) {
+            let chosen = details.update(origin_app, |this, context| {
+                let begun = this.choose_ending_in(ChoiceEnd::State, &path, context);
+                begun.inspect_err(|problem| this.keep_not_chosen(origin, problem.clone(), context))
+            });
+            if let Ok(Err(problem)) = chosen {
                 CommandDispatcher::tell_reason(origin_app, problem);
             }
         });
@@ -353,6 +382,21 @@ impl CommitDetailsFiles {
     ///
     /// Returns why not: an agent may not use the file by its name, or the commit does not change it.
     pub(crate) fn choose(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        self.choose_ending_in(ChoiceEnd::Operation, path, context)
+    }
+
+    /// Keeps for the state why the file with which `origin` has opened the details is not chosen.
+    fn keep_not_chosen(&mut self, origin: CommandOrigin, reason: String, context: &mut Context<'_, Self>) {
+        self.not_chosen = Some((origin, reason));
+        context.notify();
+    }
+
+    /// Does what [`Self::choose`] does. An agent reads at `end` what comes of it, and a number is returned only for an operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not, as [`Self::choose`] does.
+    fn choose_ending_in(&mut self, end: ChoiceEnd, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let (access, top_folder) = (FileAccess::now(context), self.repository()?.top_folder.clone());
         let named = |place: &RepositoryPath| check_named(&top_folder, place, &access);
         // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
@@ -371,9 +415,11 @@ impl CommitDetailsFiles {
             return Ok(None);
         }
         // Only the disk knows where the paths lead. What is shown stays until then.
-        let wanted = path.clone();
-        self.choosing = Some(follow_as_operation(paths, access, context, move |this, operation, checked, update_context| {
-            let is_wanted = this.choosing.take_if(|latest| *latest == operation).is_some();
+        self.choice_count = self.choice_count.saturating_add(1);
+        let (wanted, choice) = (path.clone(), self.choice_count);
+        self.choosing = Some(choice);
+        let finish = move |this: &mut Self, checked: Result<(), String>, update_context: &mut Context<'_, Self>| {
+            let is_wanted = this.choosing.take_if(|latest| *latest == choice).is_some();
             checked?;
             if !is_wanted {
                 return Err(CHOSEN_OTHERWISE.to_owned());
@@ -383,8 +429,26 @@ impl CommitDetailsFiles {
             }
             this.select(&wanted, update_context);
             Ok(())
-        }));
-        Ok(self.choosing)
+        };
+        match end {
+            ChoiceEnd::Operation => {
+                Ok(Some(follow_as_operation(paths, access, context, move |this, _, checked, update_context| finish(this, checked, update_context))))
+            }
+            ChoiceEnd::State => {
+                let origin = CommandDispatcher::origin(context);
+                follow_after_answer(paths, access, context, move |this, checked, update_context| {
+                    let chosen = finish(this, checked, update_context);
+                    // What a later choice of an agent came to counts instead.
+                    if this.choice_count == choice
+                        && let Err(problem) = &chosen
+                    {
+                        this.keep_not_chosen(origin, problem.clone(), update_context);
+                    }
+                    chosen
+                });
+                Ok(None)
+            }
+        }
     }
 
     /// Collapses or expands the folder at `path`, on behalf of whoever runs the command (GITHISTORY-050). An agent is told whether the commit changes something
@@ -453,6 +517,7 @@ impl CommitDetailsFiles {
     /// Chooses the file at `path` and shows its comparison.
     fn select(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) {
         self.chosen = Some(path.clone());
+        self.not_chosen = None;
         let row = self.chosen_row();
         self.tree.update(context, |tree, tree_context| {
             tree.set_selected(row, tree_context);

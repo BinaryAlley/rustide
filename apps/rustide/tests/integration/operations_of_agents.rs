@@ -247,3 +247,39 @@ fn run_when_an_agent_opens_a_commit_with_a_file_should_add_no_operation_that_it_
     // Assert
     assert_eq!(versions.compared.ended_operations_of(AGENT), Vec::<Value>::new());
 }
+
+/// Covers GITHISTORY-050 and COMPARE-105: when the file with which an agent opens a commit turns out later not to be shown, the state of the tab tells that
+/// agent why, whether the tab is new or open already. Another agent reads nothing of it, and there is no operation. Choosing a file ends it.
+#[test]
+fn run_when_the_file_of_an_opened_commit_is_refused_later_should_tell_the_agent_in_the_state_of_the_tab() {
+    for is_open_already in [false, true] {
+        for (path, expected) in [(TAPIR.path, OUTSIDE_REFUSAL), ("App/Nothing.cs", "App/Nothing.cs is not one of the files of this commit.")] {
+            // Arrange
+            let (versions, commit) = workbench("App").expect("the workbench opens");
+            let compared = &versions.compared;
+            if is_open_already {
+                compared.shell().run(OPEN_IN_TAB, &[("commit", &commit)]);
+                versions.wait_for(QUOKKA, ["before", "after"]);
+            }
+            compared.lead_lane_outside().expect("the folder can be replaced");
+            let read = |agent: AgentConnectionId| {
+                let documents = compared.read_as(agent, "shell.documents");
+                let told = documents["documents"].as_array().into_iter().flatten().find(|entry| entry["isActive"] == json!(true)).cloned();
+                told.unwrap_or_default()["state"]["pathProblem"].clone()
+            };
+
+            // Act
+            let answer = compared.run_as(AGENT, OPEN_IN_TAB, &[("commit", &commit), ("path", path)]);
+            compared.shell().settle();
+            versions.wait_for(QUOKKA, ["before", "after"]);
+            let (own, of_another) = (read(AGENT), read(GIVEN));
+            let operations = compared.ended_operations_of(AGENT);
+            compared.shell().run("git.choose-commit-file", &[("path", HERON.path)]);
+
+            // Assert
+            let case = format!("open already: {is_open_already}, {path}");
+            assert_eq!((answer, own, of_another), (CommandOutcome::Completed, json!(expected), Value::Null), "{case}");
+            assert_eq!((operations, read(AGENT)), (Vec::new(), Value::Null), "{case}");
+        }
+    }
+}

@@ -119,8 +119,8 @@ const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, s
 /// Why a command failed goes into the status bar, where agents read it too. A handler whose reason repeats or tells something of what is kept from agents
 /// returns what [`CommandDispatcher::reason_for`] makes of it, one whose reason is about a frame of a paused program what
 /// [`CommandDispatcher::reason_about_frame`] does, and one whose reason names files, or projects by their files, what
-/// [`CommandDispatcher::reason_naming_files`] does (FILEOP-217). [`CommandDispatcher::reason_by_reader`] is for one of which agents read another text for another
-/// cause.
+/// [`CommandDispatcher::reason_naming_files`] does (FILEOP-217). [`CommandDispatcher::reason_by_reader`] is for one of which agents read another text for
+/// another cause.
 #[derive(Default)]
 pub struct CommandDispatcher {
     /// Every registered command.
@@ -375,8 +375,8 @@ impl CommandDispatcher {
     }
 
     /// Returns `reason`, for which the command that runs now fails, as its handler returns it. The status bar then shows it as
-    /// [`StatusMessage::set_by_reader`] does: some agents read another text in its place. Whoever runs the command gets the reason as a person reads it, so what
-    /// [`Self::reason_naming_files`] says of the handler holds here too.
+    /// [`StatusMessage::set_by_reader`] does: some agents read another text in its place. Whoever runs the command gets the reason as a person reads it, so
+    /// what [`Self::reason_naming_files`] says of the handler holds here too.
     pub fn reason_by_reader(app: &mut App, reason: TextByReader) -> String {
         let told = reason.text().to_owned();
         let dispatcher = app.default_global::<Self>();
