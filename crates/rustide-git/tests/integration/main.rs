@@ -79,6 +79,7 @@ mod next_file_for_agents;
 mod ongoing_operations;
 mod open_programs;
 mod operation_commands;
+mod parts_of_any_file;
 mod peek_difference;
 mod promoted_comparison;
 mod questions_about_unsaved_files;
