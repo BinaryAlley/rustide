@@ -217,7 +217,9 @@ impl GitService {
     /// Lets `opened` follow the last commit from now on, also when that is another one already.
     fn follow_comparison(&mut self, opened: OpenComparison, context: &mut Context<'_, Self>) {
         self.open_comparisons.retain(|known| known.view != opened.view && known.view.upgrade().is_some());
+        let view = opened.view.clone();
         self.open_comparisons.push(opened);
+        self.offer_difference_actions(&view, context);
         self.follow_last_commit(context);
     }
 

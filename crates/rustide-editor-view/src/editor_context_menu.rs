@@ -8,6 +8,7 @@ use rustide_user_interface::{CommandDispatcher, MenuPopup, MenuPopupEvent, RUN_P
 
 use crate::{
     EditorView,
+    difference_actions::difference_menu_rows,
     editor_commands::KEY_CONTEXT,
     editor_view::report,
     peek_definition::PEEK_DEFINITION,
@@ -108,9 +109,11 @@ pub(crate) fn register_editor_context_menu(app: &mut App) -> Result<(), CommandE
 /// a feature gives them for the active document (GITLINK-025). Without such a feature the submenu is empty and marked as not implemented.
 pub const EDITOR_GIT_ROWS: &str = "editor.context-menu.git";
 
-/// Returns the rows of the editor's context menu, as the capture shows them without the Copilot row (EDCTX-001, EDCTX-002).
+/// Returns the rows of the editor's context menu, as the capture shows them without the Copilot row (EDCTX-001, EDCTX-002). In a comparison they begin with
+/// what can be done with the difference that has the caret (COMPARE-085).
 pub(crate) fn editor_context_menu(app: &App) -> Vec<MenuItem> {
-    vec![
+    let mut rows = difference_menu_rows(app);
+    rows.extend([
         MenuItem::Command(CommandId::new(QUICK_ACTIONS)),
         MenuItem::Command(RENAME),
         MenuItem::Command(REMOVE_AND_SORT_USINGS),
@@ -146,7 +149,8 @@ pub(crate) fn editor_context_menu(app: &App) -> Vec<MenuItem> {
         MenuItem::Submenu { label: "Outlining", items: outlining_menu_items() },
         MenuItem::Separator,
         MenuItem::Submenu { label: "Git", items: menu_group_rows(EDITOR_GIT_ROWS, app).unwrap_or_default() },
-    ]
+    ]);
+    rows
 }
 
 impl EditorView {

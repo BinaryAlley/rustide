@@ -22,8 +22,9 @@ fn started(changes: &ChangesWindow) -> Option<(&'static str, Vec<String>)> {
     match operation.operation() {
         GitOperation::Stage { paths } => Some(("stage", names(paths))),
         GitOperation::Unstage { paths } => Some(("unstage", names(paths))),
-        GitOperation::StagePart { .. } | GitOperation::UnstagePart { .. } => None,
-        GitOperation::Commit { .. }
+        GitOperation::StagePart { .. }
+        | GitOperation::UnstagePart { .. }
+        | GitOperation::Commit { .. }
         | GitOperation::SetIdentity { .. }
         | GitOperation::UndoChanges { .. }
         | GitOperation::Ignore { .. }

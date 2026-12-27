@@ -4337,6 +4337,11 @@ impl GitService {
     }
 }
 
+/// Returns what the message bar says when all `count` stashes were dropped.
+fn dropped_stashes_message(count: usize) -> String {
+    if count == 1 { "The stash was dropped.".to_owned() } else { format!("All {count} stashes were dropped.") }
+}
+
 /// Returns what the message bar says when `operation` succeeds, when it says more than that a commit was made (GITSTASH-011, GITSTASH-024).
 fn success_message_of(operation: &GitOperation, snapshot: &RepositorySnapshot) -> Option<String> {
     match operation {
@@ -4345,10 +4350,7 @@ fn success_message_of(operation: &GitOperation, snapshot: &RepositorySnapshot) -
             Some(format!("Stashed {count} {}.", files_word(count)))
         }
         GitOperation::DropStash { .. } => Some("The stash was dropped.".to_owned()),
-        GitOperation::DropAllStashes => {
-            let count = snapshot.stashes.len();
-            Some(if count == 1 { "The stash was dropped.".to_owned() } else { format!("All {count} stashes were dropped.") })
-        }
+        GitOperation::DropAllStashes => Some(dropped_stashes_message(snapshot.stashes.len())),
         GitOperation::RestoreStash { .. } => Some("The stash was restored.".to_owned()),
         GitOperation::Stage { .. }
         | GitOperation::Unstage { .. }

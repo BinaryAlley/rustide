@@ -1,7 +1,7 @@
 //! Behavior tests for staging, unstaging and undoing single differences of a comparison (COMPARE-080 to COMPARE-086, COMPARE-103, COMPARE-104). They run the
 //! installed Git in repositories of their own.
 
-use std::fs;
+use std::{fs, io};
 
 use rustide_commands::CommandOutcome;
 use rustide_editor_view::register_text_editor;
@@ -46,7 +46,7 @@ fn comparing(staged: &str, section: Option<&str>) -> Result<RepositoryWindow, St
         repository.write(FILE, staged)?;
         repository.git(["add", "--all"])?;
         repository.write(FILE, CHANGED)?;
-        Ok::<_, std::io::Error>(repository)
+        Ok::<_, io::Error>(repository)
     };
     let mut window = RepositoryWindow::open_changes_only(set_up().map_err(|error| error.to_string())?)?;
     window.git.shell.context.update(register_text_editor).map_err(|error| error.to_string())?;
@@ -54,7 +54,7 @@ fn comparing(staged: &str, section: Option<&str>) -> Result<RepositoryWindow, St
     let arguments: Vec<(&str, &str)> = [("path", path.as_str())].into_iter().chain(section.map(|name| ("section", name))).collect();
     let outcome = window.run("git.compare-with-unmodified", &arguments);
     let shown = state(&mut window);
-    if shown["differences"].is_array() { Ok(window) } else { Err(format!("{outcome:?}, {shown}")) }
+    if shown.get("differences").is_some_and(Value::is_array) { Ok(window) } else { Err(format!("{outcome:?}, {shown}")) }
 }
 
 /// Returns `arguments` with the versions of both texts as the comparison shows them now.
@@ -74,7 +74,7 @@ fn borrowed(arguments: &[(String, String)]) -> Vec<(&str, &str)> {
 fn run(window: &mut RepositoryWindow, command: &'static str, arguments: &[(&str, &str)]) -> CommandOutcome {
     let arguments = with_versions(window, arguments);
     let outcome = window.run(command, &borrowed(&arguments));
-    let answers = window.question()["answers"].as_array().cloned().unwrap_or_default();
+    let answers = window.question().get("answers").and_then(Value::as_array).cloned().unwrap_or_default();
     if let Some(answer) = answers.iter().find(|answer| answer["isWayOut"] == json!(false)).and_then(|answer| answer["id"].as_str()) {
         window.answer(answer);
     }
@@ -95,7 +95,7 @@ fn on_disk(window: &RepositoryWindow) -> String {
 
 /// Returns the version of the text on `side`, as an agent hands it over.
 fn version(shown: &Value, side: &str) -> String {
-    shown[side]["snapshotVersion"].to_string()
+    shown.get(side).and_then(|text| text.get("snapshotVersion")).cloned().unwrap_or_default().to_string()
 }
 
 /// Covers COMPARE-080, COMPARE-083 and COMPARE-103: a difference or lines of it are staged, and the file stays as it is.
@@ -163,12 +163,15 @@ fn difference_commands_when_the_comparison_is_of_other_versions_should_be_disabl
 
         // Act
         let enabled = [STAGE, UNSTAGE, UNDO].map(|command| window.git.shell.is_enabled(command));
+        let offered = state(&mut window)["actions"].clone();
         window.run("file.close", &[]);
         window.git.window.run_until_parked();
         let without_comparison = [STAGE, UNSTAGE, UNDO].map(|command| window.git.shell.is_enabled(command));
 
         // Assert
         assert_eq!(enabled, expected, "section: {section:?}");
+        let ids: Vec<&str> = [STAGE, UNSTAGE, UNDO].into_iter().zip(expected).filter_map(|(id, is_for)| is_for.then_some(id)).collect();
+        assert_eq!(offered, json!(ids), "the comparison shows a button for each that can run");
         assert_eq!(without_comparison, [false; 3], "section: {section:?}");
     }
 }
@@ -222,15 +225,14 @@ fn difference_commands_when_the_arguments_do_not_fit_should_do_nothing_and_say_w
     window.run(UNDO, &borrowed(&earlier));
     let after = state(&mut window);
     let other = window.repo.path("Other.cs").to_string_lossy().into_owned();
-    let now = |window: &mut RepositoryWindow, arguments: &[(&str, &str)]| with_versions(window, arguments);
     let cases = [
         (earlier, "Cart.cs has changed since then. Nothing was"),
-        (now(&mut window, &[("index", "0"), ("path", &other)]), "another file"),
-        (now(&mut window, &[("index", "7")]), "7"),
-        (now(&mut window, &[("index", "first")]), "first"),
-        (now(&mut window, &[("index", "0"), ("firstLine", "1"), ("lastLine", "6")]), "not all in the difference"),
-        (now(&mut window, &[("index", "0"), ("lastLine", "5")]), "firstLine"),
-        (now(&mut window, &[]), "index is missing"),
+        (with_versions(&mut window, &[("index", "0"), ("path", &other)]), "another file"),
+        (with_versions(&mut window, &[("index", "7")]), "7"),
+        (with_versions(&mut window, &[("index", "first")]), "first"),
+        (with_versions(&mut window, &[("index", "0"), ("firstLine", "1"), ("lastLine", "6")]), "not all in the difference"),
+        (with_versions(&mut window, &[("index", "0"), ("lastLine", "5")]), "firstLine"),
+        (with_versions(&mut window, &[]), "index is missing"),
         (vec![("index".to_owned(), "0".to_owned())], "leftVersion is missing"),
     ];
     for command in [STAGE, UNDO] {
@@ -286,7 +288,7 @@ fn unstage_difference_when_the_staged_version_is_another_should_refuse_the_earli
 
     // Assert
     assert_eq!(after["differenceCount"], json!(1), "{after}");
-    assert_ne!(version(&after, "right"), earlier.last().map(|(_, value)| value.clone()).unwrap_or_default());
+    assert_ne!(version(&after, "right"), earlier.last().map_or_else(String::new, |(_, value)| value.clone()));
     let expected = CommandOutcome::Failed { message: "Cart.cs has changed since then. Nothing was unstaged.".to_owned() };
     assert_eq!(outcome, expected);
     assert!(is_staged(&window, "one\ntwo\nthree\nfour\n5\n"));

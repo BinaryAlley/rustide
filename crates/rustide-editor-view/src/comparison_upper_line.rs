@@ -5,25 +5,19 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
 };
-use rustide_commands::{Command, CommandError, CommandId};
+use rustide_commands::CommandId;
 use rustide_text::ComparedSide;
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
-use rustide_user_interface::{CommandDispatcher, ToolbarButton, TooltipView, to_color, to_pixels, toolbar_separator};
+use rustide_user_interface::{ToolbarButton, TooltipView, to_color, to_pixels, toolbar_separator};
 
 use crate::{
     ComparisonDocument,
     comparison_modes::{SHOW_OPTIONS, comparison_options_menu},
-    comparison_moving::{NEXT_DIFFERENCE, NEXT_DIFFERENCE_ICON, PREVIOUS_DIFFERENCE, PREVIOUS_DIFFERENCE_ICON, READ_AGAIN, in_comparison},
-    comparison_options::TOGGLE_IGNORE_TRIM_WHITESPACE,
+    comparison_moving::{NEXT_DIFFERENCE, NEXT_DIFFERENCE_ICON, PREVIOUS_DIFFERENCE, PREVIOUS_DIFFERENCE_ICON, READ_AGAIN},
+    comparison_options::{STAGING_CONTROLS_ICON, TOGGLE_IGNORE_TRIM_WHITESPACE, TOGGLE_STAGING_CONTROLS},
     comparison_summary::{SUMMARY_ICON, ShownLines, TOGGLE_SUMMARY},
     whole_versions::COMPARING,
 };
-
-/// Shows or hides what stages single differences (COMPARE-084), which is not built yet.
-const TOGGLE_STAGING_CONTROLS: CommandId = CommandId::new("comparison.toggle-staging-controls");
-
-/// The icon of [`TOGGLE_STAGING_CONTROLS`], a square with a slash (COMPARE-020).
-const STAGING_CONTROLS_ICON: &str = "staging-controls";
 
 impl ComparisonDocument {
     /// Returns what the upper line says about the number of differences: that it is not known yet (COMPARE-015), the number, that there are none
@@ -100,13 +94,13 @@ impl ComparisonDocument {
         let summary = button(TOGGLE_SUMMARY, SUMMARY_ICON, "Show Only What Differs (Ctrl+\\, Ctrl+5)")
             .with_text("Summary")
             .checked(self.shown_lines == ShownLines::Differing);
-        let switches = div()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .overflow_hidden()
-            .child(button(TOGGLE_STAGING_CONTROLS, STAGING_CONTROLS_ICON, "Toggle staging controls visibility").with_text("Show Staging Controls"))
-            .child(summary);
+        // Nothing is said about staging where nothing can be staged.
+        let staging = (!self.offered_actions().is_empty()).then(|| {
+            button(TOGGLE_STAGING_CONTROLS, STAGING_CONTROLS_ICON, "Toggle staging controls visibility")
+                .with_text("Show Staging Controls")
+                .checked(self.options.shows_staging_controls)
+        });
+        let switches = div().flex().items_center().min_w_0().overflow_hidden().children(staging).child(summary);
         div()
             .debug_selector(|| "comparison-upper-line".to_owned())
             .flex_none()
@@ -152,14 +146,4 @@ fn line_count(selector: &'static str, text: Option<String>, ground: ThemeColor, 
             .tooltip(TooltipView::builder(tooltip))
             .into_any_element()
     })
-}
-
-/// Registers the command of the upper line whose stage is not built, which is red until then.
-///
-/// # Errors
-///
-/// Returns [`CommandError::DuplicateId`] when it is already registered.
-pub(crate) fn register_upper_line(app: &mut App) -> Result<(), CommandError> {
-    let command = Command::new(TOGGLE_STAGING_CONTROLS, "Show Staging Controls").with_icon(STAGING_CONTROLS_ICON);
-    CommandDispatcher::register_placeholder(app, in_comparison(command))
 }

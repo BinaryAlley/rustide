@@ -13,7 +13,8 @@ use std::{
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px,
+    MouseMoveEvent, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
+    canvas, div, px,
 };
 use rustide_commands::{
     AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, Guarded, ParameterKind, ReadingNeeds,
@@ -39,6 +40,7 @@ use crate::{
     comparison_state::lines_on,
     comparison_summary::{ShownLines, compared_rows},
     comparison_upper_line::render_failure,
+    difference_actions::DifferenceActions,
     earlier_text::{EarlierSide, EarlierText, HiddenDifference, empty_text},
     editor_view::PlaceToShow,
     held_documents::{document_to_compare, give_tab, hold_document},
@@ -203,6 +205,8 @@ pub struct ComparisonDocument {
     pub(crate) display: DifferenceDisplay,
     /// What is switched on and off in the menu of the gear.
     pub(crate) options: ComparisonOptions,
+    /// What can be done with a difference.
+    pub(crate) actions: DifferenceActions,
     /// The selection of both texts, while they are in one editor.
     pub(crate) joined_selection: Option<JoinedSelection>,
     /// The comparison itself, for what it hands out.
@@ -314,6 +318,7 @@ impl ComparisonDocument {
             display: SettingsRegistry::get(context, &DISPLAY_MODE),
             options: ComparisonOptions::now(context),
             this: context.weak_entity(),
+            actions: DifferenceActions::default(),
             joined_selection: None,
             options_menu: OptionsMenu::default(),
             identifier,
@@ -965,6 +970,13 @@ impl Render for ComparisonDocument {
         let theme = ActiveTheme::of(context);
         let area = Rc::clone(&self.area);
         self.open_wanted_options(window, context);
+        let actions = self.area.get().and_then(|place| self.render_actions(place, &theme, context));
+        let point = context.listener(|this, event: &MouseMoveEvent, _, move_context| this.point_at(Some(event.position), move_context));
+        let leave = context.listener(|this, is_over: &bool, _, hover_context| {
+            if !*is_over {
+                this.point_at(None, hover_context);
+            }
+        });
         let [names, texts] = self.render_texts(&theme, context);
         div()
             .key_context(COMPARISON_KEY_CONTEXT)
@@ -981,11 +993,15 @@ impl Render for ComparisonDocument {
             .child(names.flex_none().h(to_pixels(theme.metrics.comparison_names_height)))
             .child(
                 div()
+                    .id("comparison-texts")
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .on_mouse_move(point)
+                    .on_hover(leave)
                     .child(canvas(move |bounds, _, _| area.set(Some(bounds)), |_, (), _, _| {}).absolute().size_full())
-                    .child(texts.h_full()),
+                    .child(texts.h_full())
+                    .children(actions),
             )
             .children(self.render_drag(context))
     }

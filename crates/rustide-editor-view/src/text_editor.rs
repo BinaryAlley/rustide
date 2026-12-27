@@ -21,7 +21,6 @@ use crate::{
     comparison_moving::register_moving,
     comparison_state::register_comparison_state,
     comparison_summary::register_summary,
-    comparison_upper_line::register_upper_line,
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
     csharp_options::register_csharp_options,
@@ -148,7 +147,6 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_moving(app)?;
     register_comparison_state(app)?;
     register_summary(app)?;
-    register_upper_line(app)?;
     register_modes(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;

@@ -454,6 +454,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-080** (CMP-5) — **Stage one difference.** Pointing at a difference in a comparison of the working file shows
   a button at the right end of its first line, "Stage Change" with a plus (documented; published). It puts just this
   difference into the next commit. The rest stays in Changes, and the file shows in both sections (GITCHANGES-050).
+  Beside it is "Undo Change" with an arrow curving back (COMPARE-082). The buttons are over the right text, or the only
+  one that is shown, and stay at its top while the first line is above the view (decision).
 - **COMPARE-081** (CMP-5) — **Unstage one difference** the same way in a comparison of staged changes, "Unstage Change"
   with a minus (documented for lines). The working file does not change.
 - **COMPARE-082** (CMP-5) — **Undo one difference** (observed in the view under a mark). It puts the left lines in the
@@ -464,7 +466,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   first three; documented for unstaging lines). With an added line goes the removed one that stands beside it
   (COMPARE-002); a removed line beside a filler row goes by itself when it is selected (decision).
 - **COMPARE-084** (CMP-5) — **Show Staging Controls** switches the buttons over the text off and on (documented). It is a
-  setting, on at first (documented). The commands work either way.
+  setting, on at first (documented). The commands work either way. The switch is drawn as checked while it is on
+  (decision).
 - **COMPARE-085** (CMP-5) — **From the keyboard and the menu** (decision). The text's context menu begins with "Stage
   Change", "Unstage Change" and "Undo Change" for the difference with the caret, those that apply. They have no
   shortcuts.
@@ -590,6 +593,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   `differenceCount` before the texts were compared. The version is named for programs and not as above the texts
   (decision): a commit by its short id alone, also when it is a first parent, and the sides of a conflict as `current`,
   `incoming` and `common`. One that is not there is "Does not exist".
+  `actions` has the commands of COMPARE-080 to COMPARE-082 that are for
+  this comparison, `showsStagingControls` whether their buttons are shown, and `contextMenuStart` the rows of COMPARE-085
+  (decision).
 - **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073, null when the active
   tab is none: its list `files` with `path`, `oldPath` and `letter`; `fileCount` and `firstFile`; `kind` (`branches`,
   `commits`); both ends, `base` and `compare`, with `name` (null for a commit), `commit`, `author`, `date` and

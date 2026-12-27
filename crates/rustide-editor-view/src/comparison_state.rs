@@ -5,20 +5,21 @@ use std::{ops::Range, rc::Rc};
 use gpui::{App, Task};
 use rustide_commands::{CommandError, CommandId};
 use rustide_text::{ComparedSide, LineEnding, LineIndex, TextComparison, TextDifference, TextEncoding};
-use rustide_user_interface::{StatePart, StateRegistry};
+use rustide_user_interface::{StatePart, StateRegistry, menu_rows_state};
 use serde_json::{Value, json};
 
 use crate::{
     ComparisonDocument,
     comparison_document::{active_comparison, file_name, side_name},
     comparison_summary::ShownLines,
+    difference_actions::difference_menu_rows,
 };
 
 /// The state.
 const ACTIVE_COMPARISON: &str = "comparison.active";
 
 /// What the state shows.
-const DESCRIPTION: &str = "The comparison in the active tab, or null. Its list is `differences`: each with its index, its kind (added, removed or changed) and, for the left and the right text, the first line, counted from 1 (without lines there, the line before which they would be), the number of lines, and their texts with the changed words as ranges in bytes of the line. Of a very long difference only the first lines are given, and isCutOff says so. Both texts have their name, path, version, the version of the snapshot, whether they can be edited, the line ending, the encoding (null when it is not known), withoutText (null, or the reason, size in bytes and date in seconds since 1970 of a version whose text cannot be shown), and the caret and selection. differenceCount is null until the texts were compared; while isComputing is true, the differences are those from before the last change. An agent is told a comparison only when the files of both versions are in its folders. Otherwise the state holds withheld and nothing else.";
+const DESCRIPTION: &str = "The comparison in the active tab, or null. Its list is `differences`: each with its index, its kind (added, removed or changed) and, for the left and the right text, the first line, counted from 1 (without lines there, the line before which they would be), the number of lines, and their texts with the changed words as ranges in bytes of the line. Of a very long difference only the first lines are given, and isCutOff says so. Both texts have their name, path, version, the version of the snapshot, whether they can be edited, the line ending, the encoding (null when it is not known), withoutText (null, or the reason, size in bytes and date in seconds since 1970 of a version whose text cannot be shown), and the caret and selection. differenceCount is null until the texts were compared; while isComputing is true, the differences are those from before the last change. The commands in actions act on a difference: they take its index, or lines of it, with both snapshot versions. contextMenuStart has the rows for the difference with the caret. An agent is told a comparison only when the files of both versions are in its folders. Otherwise the state holds withheld and nothing else.";
 
 /// The most lines of a text that are given for one difference, so that the work for it has a limit (LONGSTATE-030).
 const MAXIMUM_LINE_COUNT: usize = 1_000;
@@ -51,6 +52,9 @@ impl ComparisonDocument {
             "mode": self.mode.name(),
             "ignoresTrimWhitespace": self.options.ignores_white_space(),
             "synchronizesViews": self.options.synchronizes_views,
+            "contextMenuStart": menu_rows_state(&difference_menu_rows(app), app),
+            "showsStagingControls": self.options.shows_staging_controls,
+            "actions": self.offered_actions().iter().map(|action| action.command.as_str()).collect::<Vec<_>>(),
             "isSummary": self.shown_lines == ShownLines::Differing,
             "keyboardSide": side_name(self.keyboard_side()),
             "left": self.side_state(ComparedSide::Left, app),

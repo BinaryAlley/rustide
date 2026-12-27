@@ -156,7 +156,9 @@ impl GitService {
         context: &mut Context<'_, Self>,
     ) {
         self.followed_comparisons.retain(|known| known.view != view);
+        let followed = view.clone();
         self.followed_comparisons.push(FollowedComparison { view, kind, top_folder, place, shown, look_count: 0 });
+        self.offer_difference_actions(&followed, context);
         self.follow_index(context);
     }
 

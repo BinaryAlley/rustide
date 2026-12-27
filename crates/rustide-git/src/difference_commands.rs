@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, PermissionNeed};
-use rustide_editor_view::{ComparisonDocument, DIFFERENCE_ARGUMENTS, active_comparison};
+use rustide_editor_view::{ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, active_comparison};
 use rustide_text::ComparedSide;
 use rustide_user_interface::{CommandDispatcher, DISCARD_UNSAVED_WORK, SystemEncoding};
 
@@ -69,6 +69,16 @@ impl DifferenceDeed {
             Self::Unstage => "unstaged",
             Self::Undo => "undone",
         }
+    }
+
+    /// Returns it as a comparison shows it.
+    fn action(self) -> DifferenceAction {
+        let (command, verb, icon, tooltip) = match self {
+            Self::Stage => (OperationCommand::StageDifference.command().id, "Stage", "stage", "Put This into the Next Commit"),
+            Self::Unstage => (OperationCommand::UnstageDifference.command().id, "Unstage", "unstage", "Take This out of the Next Commit"),
+            Self::Undo => (UNDO_DIFFERENCE, "Undo", "undo", "Bring the Left Text Back"),
+        };
+        DifferenceAction { command, verb, icon, tooltip }
     }
 
     /// Returns why it cannot be done in a comparison of something else.
@@ -154,6 +164,20 @@ impl GitService {
                 self.show_information(problem.clone(), context);
             }
         })
+    }
+
+    /// Lets the comparison `view`, which has just been followed, offer what can be done with its differences.
+    pub(crate) fn offer_difference_actions(&self, view: &WeakEntity<ComparisonDocument>, context: &mut Context<'_, Self>) {
+        let stages = self.compared_stages(view);
+        let offered = view.update(context, |shown, view_context| {
+            let has_document = shown.has_document();
+            let deeds = [DifferenceDeed::Stage, DifferenceDeed::Unstage, DifferenceDeed::Undo].into_iter();
+            let possible = deeds.filter(|deed| stages.is_some_and(|compared| deed.is_for(compared, has_document)));
+            shown.offer_actions(possible.map(DifferenceDeed::action).collect(), view_context);
+        });
+        if let Err(error) = offered {
+            tracing::debug!(%error, "a comparison was closed before its differences could be staged");
+        }
     }
 
     /// Returns which versions `view` compares, or `None` when nothing can be staged in it.

@@ -10,6 +10,12 @@ use crate::git_operations::{failure, run};
 /// The file that the tests are about.
 const FILE: &str = "Cart.cs";
 
+/// How a text is written to a file.
+type Encoder<'encoder> = &'encoder dyn Fn(&str) -> Vec<u8>;
+
+/// An entry of the index: its mode, its stage and the path.
+type Entry = (&'static str, u8, &'static [u8]);
+
 /// The outcome of an operation that did what it should.
 const DONE: Option<OperationOutcome> = Some(OperationOutcome::Succeeded { commit: None });
 
@@ -76,7 +82,7 @@ fn in_utf_16(text: &str) -> Vec<u8> {
 fn stage_part_when_a_line_is_staged_should_change_nothing_else_of_the_staged_version() {
     let in_windows_lines = |text: &str| text.replace('\n', "\r\n").into_bytes();
     let with_mark = |text: &str| [b"\xEF\xBB\xBF".as_slice(), text.as_bytes()].concat();
-    let encoders: [(&str, &dyn Fn(&str) -> Vec<u8>); 4] =
+    let encoders: [(&str, Encoder<'_>); 4] =
         [("plain", &|text| text.as_bytes().to_vec()), ("CRLF", &in_windows_lines), ("byte order mark", &with_mark), ("UTF-16", &in_utf_16)];
     for (case, encode) in encoders {
         // Arrange
@@ -182,7 +188,7 @@ fn stage_part_when_a_version_has_changed_should_write_nothing_and_say_so() {
         let outcome = run(&repository, stage(part((committed, lines(1, 2)), (changed, lines(1, 2)))));
 
         // Assert
-        let message = failure(outcome).map(|(_, message)| message.as_str().to_owned()).unwrap_or_default();
+        let message = failure(outcome).map_or_else(String::new, |(_, message)| message.as_str().to_owned());
         assert!(message.contains(said) && message.contains(FILE), "case: {case}, {message}");
         assert_eq!(staged(&repository), before, "case: {case}");
     }
@@ -191,7 +197,7 @@ fn stage_part_when_a_version_has_changed_should_write_nothing_and_say_so() {
 /// Covers COMPARE-086: a file in conflict, one that is not in the index any more, and what is no ordinary file are refused, and the index stays as it is.
 #[test]
 fn stage_part_when_the_index_has_no_ordinary_file_should_refuse() {
-    let cases: [(&str, &[(&str, u8, &[u8])], &str); 3] = [
+    let cases: [(&str, &[Entry], &str); 3] = [
         ("in conflict", &[("100644", 1, b"Cart.cs"), ("100644", 2, b"Cart.cs"), ("100644", 3, b"Cart.cs")], "conflict"),
         ("not there", &[], "not in Git's index"),
         ("a link", &[("120000", 0, b"Cart.cs")], "no ordinary file"),
@@ -209,7 +215,7 @@ fn stage_part_when_the_index_has_no_ordinary_file_should_refuse() {
         let outcome = run(&repository, stage(part(("text\n", lines(0, 1)), ("other\n", lines(0, 1)))));
 
         // Assert
-        let message = failure(outcome).map(|(_, message)| message.as_str().to_owned()).unwrap_or_default();
+        let message = failure(outcome).map_or_else(String::new, |(_, message)| message.as_str().to_owned());
         assert!(message.contains(said), "case: {case}, {message}");
         assert_eq!(index(), before, "case: {case}");
     }

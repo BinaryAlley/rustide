@@ -64,22 +64,21 @@ impl ComparisonDocument {
         if let Some(missing) = ["index", "leftVersion", "rightVersion"].into_iter().find(|name| is_named && arguments.get(name).is_none()) {
             return Err(format!("The argument {missing} is missing."));
         }
-        for (side, name) in [(ComparedSide::Left, "leftVersion"), (ComparedSide::Right, "rightVersion")] {
+        for (side, argument) in [(ComparedSide::Left, "leftVersion"), (ComparedSide::Right, "rightVersion")] {
             let compared = comparison.text(side).version();
             let is_shown = self.editor(side).read(app).model().is_some_and(|model| model.version() == compared);
-            let is_meant = number(arguments, name)?.is_none_or(|version| u64::try_from(version) == Ok(compared.get()));
+            let is_meant = number(arguments, argument)?.is_none_or(|version| u64::try_from(version) == Ok(compared.get()));
             if self.is_left_text_new || !is_shown || !is_meant {
                 let name = file_name(self.document().read(app).file_path());
                 return Err(format!("{name} has changed since then. Nothing was {done}."));
             }
         }
         let named = named_lines(arguments)?;
-        let (index, lines) = match number(arguments, "index")? {
-            Some(index) => (index, named.unwrap_or_default()),
-            None => {
-                let index = self.current_difference(&comparison, app).ok_or_else(|| "The caret is in no difference.".to_owned())?;
-                (index, named.unwrap_or_else(|| self.selected_lines(&comparison, index, app)))
-            }
+        let (index, lines) = if let Some(index) = number(arguments, "index")? {
+            (index, named.unwrap_or_default())
+        } else {
+            let index = self.current_difference(&comparison, app).ok_or_else(|| "The caret is in no difference.".to_owned())?;
+            (index, self.selected_lines(&comparison, index, app))
         };
         if comparison.difference(index).is_none() {
             return Err(format!("There is no difference with the number {index}; the first one is 0."));

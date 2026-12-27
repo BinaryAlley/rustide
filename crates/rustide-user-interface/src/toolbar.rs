@@ -41,6 +41,8 @@ pub type ToolbarButtonBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 pub struct ToolbarButton {
     /// The command the button runs.
     command: CommandId,
+    /// What it is run with.
+    arguments: CommandArguments,
     /// The icon's name, or `None` for a button with only a text.
     icon: Option<&'static str>,
     /// The icon's name while the command is disabled, if it has one of its own.
@@ -80,6 +82,7 @@ impl ToolbarButton {
     pub fn new(command: CommandId, icon: &'static str, tooltip: impl Into<SharedString>) -> Self {
         Self {
             command,
+            arguments: CommandArguments::default(),
             icon: Some(icon),
             disabled_icon: None,
             text: None,
@@ -110,6 +113,13 @@ impl ToolbarButton {
     #[must_use]
     pub fn with_text(mut self, text: impl Into<SharedString>) -> Self {
         self.text = Some(text.into());
+        self
+    }
+
+    /// Returns the button running its command with `arguments`, such as which of several things it stands at.
+    #[must_use]
+    pub fn with_arguments(mut self, arguments: CommandArguments) -> Self {
+        self.arguments = arguments;
         self
     }
 
@@ -383,8 +393,9 @@ impl RenderOnce for ToolbarButton {
             glyph_part.children(text).child(glyph.ml(px(theme.metrics.toolbar_text_button_gap.get())))
         };
         if is_enabled && self.drop_down != DropDown::Menu {
+            let arguments = self.arguments.clone();
             glyph_part = glyph_part.on_click(move |_, _, click_app| {
-                let outcome = CommandDispatcher::run(command, &CommandArguments::default(), click_app);
+                let outcome = CommandDispatcher::run(command, &arguments, click_app);
                 tracing::debug!(%command, ?outcome, "toolbar button clicked");
             });
         }

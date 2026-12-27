@@ -29,6 +29,19 @@ const SYNCHRONIZE_VIEWS: Setting<bool> = Setting {
 /// Lets each text scroll by itself, or both together (COMPARE-043).
 const TOGGLE_SYNCHRONIZED_VIEWS: CommandId = CommandId::new("comparison.toggle-synchronized-views");
 
+/// Whether the buttons that act on a difference are shown over the text.
+const SHOW_STAGING_CONTROLS: Setting<bool> = Setting {
+    name: "comparison.show-staging-controls",
+    default: true,
+    description: "Whether pointing at a difference in a comparison shows the buttons that stage, unstage and undo it.",
+};
+
+/// Shows or hides those buttons (COMPARE-084).
+pub(crate) const TOGGLE_STAGING_CONTROLS: CommandId = CommandId::new("comparison.toggle-staging-controls");
+
+/// The icon of [`TOGGLE_STAGING_CONTROLS`], a square with a slash (COMPARE-020).
+pub(crate) const STAGING_CONTROLS_ICON: &str = "staging-controls";
+
 /// What every comparison does as the settings say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ComparisonOptions {
@@ -36,6 +49,8 @@ pub(crate) struct ComparisonOptions {
     pub(crate) white_space: WhiteSpaceAtEnds,
     /// Whether both texts are scrolled together while they are beside each other.
     pub(crate) synchronizes_views: bool,
+    /// Whether the buttons that act on a difference are shown over the text.
+    pub(crate) shows_staging_controls: bool,
 }
 
 impl ComparisonOptions {
@@ -43,7 +58,11 @@ impl ComparisonOptions {
     pub(crate) fn now(app: &App) -> Self {
         let is_ignored = SettingsRegistry::get(app, &IGNORE_TRIM_WHITESPACE);
         let white_space = if is_ignored { WhiteSpaceAtEnds::Ignored } else { WhiteSpaceAtEnds::Counted };
-        Self { white_space, synchronizes_views: SettingsRegistry::get(app, &SYNCHRONIZE_VIEWS) }
+        Self {
+            white_space,
+            synchronizes_views: SettingsRegistry::get(app, &SYNCHRONIZE_VIEWS),
+            shows_staging_controls: SettingsRegistry::get(app, &SHOW_STAGING_CONTROLS),
+        }
     }
 
     /// Returns whether white space at the ends of lines is ignored.
@@ -68,7 +87,9 @@ pub(crate) fn register_options(app: &mut App) -> Result<(), CommandError> {
     let ignore = Command::new(TOGGLE_IGNORE_TRIM_WHITESPACE, "Ignore Trim Whitespace").with_shortcut("Ctrl+\\, Ctrl+Space");
     register_switch(app, ignore, &IGNORE_TRIM_WHITESPACE)?;
     let synchronize = Command::new(TOGGLE_SYNCHRONIZED_VIEWS, "Auto-Synchronize Views").with_shortcut("Ctrl+\\, Ctrl+Down Arrow");
-    register_switch(app, synchronize, &SYNCHRONIZE_VIEWS)
+    register_switch(app, synchronize, &SYNCHRONIZE_VIEWS)?;
+    let controls = Command::new(TOGGLE_STAGING_CONTROLS, "Show Staging Controls").with_icon(STAGING_CONTROLS_ICON);
+    register_switch(app, controls, &SHOW_STAGING_CONTROLS)
 }
 
 /// Registers `setting` and `command`, which switches it on or off.
