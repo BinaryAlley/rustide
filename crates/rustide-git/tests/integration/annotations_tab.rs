@@ -349,8 +349,8 @@ fn annotations_when_the_file_is_in_a_folder_should_name_it_with_the_separators_o
     // Assert
     assert_eq!(annotations["path"], json!(expected));
     let documents = state(&shell, "shell.documents");
-    let paths: Vec<&Value> = documents["documents"].as_array().into_iter().flatten().map(|entry| &entry["path"]).collect();
-    assert!(paths.contains(&&json!(format!("annotations:{expected}"))), "{documents}");
+    let identifier = json!(format!("annotations:{expected}"));
+    assert!(documents["documents"].as_array().into_iter().flatten().any(|entry| entry["path"] == identifier), "{documents}");
 }
 
 /// Covers GITLINK-045, GITBASE-085 and MCPOPTIONS-062: a file that is closed to the agent is not read for it, nor told when a person has opened it.

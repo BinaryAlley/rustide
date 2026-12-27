@@ -42,7 +42,7 @@ fn wait_for_file(window: &mut RepositoryWindow, name: &str) {
 /// Returns the identifiers of the tabs with the details of a commit.
 fn details_tabs(window: &RepositoryWindow) -> Vec<Value> {
     let documents = state(&window.git.shell, "shell.documents");
-    let paths = documents["documents"].as_array().into_iter().flatten().map(|entry| entry["path"].clone());
+    let paths = documents.get("documents").and_then(Value::as_array).into_iter().flatten().filter_map(|entry| entry.get("path").cloned());
     paths.filter(|path| path.as_str().is_some_and(|named| named.starts_with("commit-details:"))).collect()
 }
 

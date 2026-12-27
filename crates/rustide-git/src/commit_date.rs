@@ -14,7 +14,7 @@ use rustide_user_interface::local_time_text;
 pub(crate) fn local_minute_text(seconds: &str) -> String {
     let time = seconds.parse().ok().and_then(|counted| UNIX_EPOCH.checked_add(Duration::from_secs(counted)));
     let text = time.and_then(local_time_text).unwrap_or_default();
-    text.rsplit_once(':').map(|(minute, _)| minute.to_owned()).unwrap_or_default()
+    text.rsplit_once(':').map_or_default(|(minute, _)| minute.to_owned())
 }
 
 /// Returns the date that Git tells as `raw`, the seconds from 1970 and the author's time zone, in the form of ISO 8601, such as `2026-12-19T10:30:00+01:00`. It

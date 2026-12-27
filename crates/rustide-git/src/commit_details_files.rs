@@ -241,9 +241,9 @@ impl CommitDetailsFiles {
         // Git names the files in another order than the tree has them.
         let topmost = self.rows.iter().find_map(|row| row.path.clone());
         // What a person wants is shown at once. For an agent it is first looked up where the file leads.
-        let files = &self.files;
+        let known = &self.files;
         let is_ready =
-            |(path, origin): &mut (RepositoryPath, CommandOrigin)| !matches!(origin, CommandOrigin::Agent(_)) && files.iter().any(|file| file.path == *path);
+            |(path, origin): &mut (RepositoryPath, CommandOrigin)| !matches!(origin, CommandOrigin::Agent(_)) && known.iter().any(|file| file.path == *path);
         match self.wanted.take_if(is_ready).map(|(path, _)| path).or(topmost) {
             Some(first) => self.select(&first, context),
             None => self.compare_chosen(context),

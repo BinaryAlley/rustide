@@ -86,15 +86,11 @@ fn file_of(text: &str) -> TextFile {
 ///
 /// Returns why there is none.
 fn hold(fixture: &EditorFixture, text: &str) -> Result<Entity<EditorView>, String> {
-    hold_file(fixture, fixture.file("Sample.cs", "the file itself\n")?, None, text)
+    Ok(hold_file(fixture, fixture.file("Sample.cs", "the file itself\n")?, None, text))
 }
 
 /// Does what [`hold`] does for the file at `path`, which was found to lead to `destination`.
-///
-/// # Errors
-///
-/// Returns why there is none.
-fn hold_file(fixture: &EditorFixture, path: PathBuf, destination: Option<PathDestination>, text: &str) -> Result<Entity<EditorView>, String> {
+fn hold_file(fixture: &EditorFixture, path: PathBuf, destination: Option<PathDestination>, text: &str) -> Entity<EditorView> {
     let editor = fixture.context.update(|app| {
         let editor = TextWithNotes { path, text: file_of(text), destination }.create(app);
         let held = editor.clone();
@@ -104,7 +100,7 @@ fn hold_file(fixture: &EditorFixture, path: PathBuf, destination: Option<PathDes
         editor
     });
     fixture.wait_for_structure();
-    Ok(editor)
+    editor
 }
 
 /// Returns the text of `editor` and the line of its caret, from 0.
@@ -304,7 +300,7 @@ impl NotedInTab {
         let path = lane.join("Sample.cs");
         fs::write(&path, "one\ntwo\n")?;
         let destination = PathDestination::of(&path);
-        let editor = hold_file(&fixture, path, Some(destination), "one\ntwo\n")?;
+        let editor = hold_file(&fixture, path, Some(destination), "one\ntwo\n");
         fixture.run("edit.select-all", &[]);
         fixture.context.update(|app| app.write_to_clipboard(ClipboardItem::new_string("kept".to_owned())));
         Ok(Self { fixture, editor, lane, outside: TempDir::new()? })
