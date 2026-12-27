@@ -2193,3 +2193,67 @@ fn render_when_the_preview_is_used_with_the_mouse_should_keep_it_or_leave_it() {
         assert_eq!(previews(&context), expected, "{case}, active: {is_active}");
     }
 }
+
+/// Returns a document at the path of the file `name`, which is not in the well yet.
+fn entry_of(context: &TestAppContext, name: &str) -> DocumentEntry {
+    context.update(|app| {
+        let view = app.new(|view_context| FakeDocumentView::new(&file(name), view_context));
+        DocumentEntry::new(&view, app)
+    })
+}
+
+#[test]
+fn open_in_place_of_when_the_tab_is_open_should_keep_its_place_its_pin_and_which_tab_is_active() {
+    for (case, active) in [("the tab is active", "b.txt"), ("another one is active", "c.txt")] {
+        // Arrange
+        let context = TestAppContext::single();
+        let (documents, _) = documents(&context).expect("the commands are new");
+        open_left_to_right(&context, &["a.txt", "b.txt", "c.txt"].map(str::to_owned));
+        for name in ["a.txt", "b.txt"] {
+            run(&context, PIN_TAB, Some(&file(name)));
+        }
+        run(&context, ACTIVATE_DOCUMENT, Some(&file(active)));
+        let entry = entry_of(&context, "new.txt");
+
+        // Act
+        let result = context.update(|app| documents.update(app, |well, well_context| well.open_in_place_of(&file("b.txt"), entry, well_context)));
+
+        // Assert
+        assert!(result.is_ok(), "case: {case}, unexpected result: {result:?}");
+        let expected_active = if active == "b.txt" { "new.txt" } else { active };
+        assert_eq!(tabs(&context, &documents), (["a.txt", "new.txt", "c.txt"].map(file).to_vec(), Some(file(expected_active))), "case: {case}");
+        assert!(context.read(|app| documents.read(app).is_pinned(&file("new.txt"))), "case: {case}");
+    }
+}
+
+#[test]
+fn open_in_place_of_when_the_document_is_open_elsewhere_should_leave_one_tab_of_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, _) = documents(&context).expect("the commands are new");
+    open_left_to_right(&context, &["a.txt", "b.txt", "c.txt"].map(str::to_owned));
+    let entry = entry_of(&context, "a.txt");
+
+    // Act
+    let result = context.update(|app| documents.update(app, |well, well_context| well.open_in_place_of(&file("c.txt"), entry, well_context)));
+
+    // Assert
+    assert!(result.is_ok(), "unexpected result: {result:?}");
+    assert_eq!(tabs(&context, &documents), (["a.txt", "b.txt"].map(file).to_vec(), Some(file("a.txt"))));
+}
+
+#[test]
+fn open_in_place_of_when_the_tab_is_not_open_should_fail_and_open_nothing() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, _) = documents(&context).expect("the commands are new");
+    open_left_to_right(&context, &["a.txt".to_owned()]);
+    let entry = entry_of(&context, "new.txt");
+
+    // Act
+    let result = context.update(|app| documents.update(app, |well, well_context| well.open_in_place_of(&file("gone.txt"), entry, well_context)));
+
+    // Assert
+    assert!(result.is_err(), "unexpected result: {result:?}");
+    assert_eq!(tabs(&context, &documents), (vec![file("a.txt")], Some(file("a.txt"))));
+}

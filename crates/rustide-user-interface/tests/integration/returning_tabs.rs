@@ -9,7 +9,9 @@ use std::{
 use futures_channel::oneshot;
 use gpui::{App, AppContext as _, AsyncApp};
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, DocumentEntry, REOPEN_DOCUMENTS, ReturningTab, main_document_well, register_returning_tabs};
+use rustide_user_interface::{
+    CommandDispatcher, DocumentEntry, REOPEN_DOCUMENTS, ReturningTab, keep_waiting_tab_as, main_document_well, register_returning_tabs,
+};
 use rustide_workspace::{RememberedTabs, TabWords, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
@@ -320,4 +322,38 @@ fn open_when_documents_are_not_to_come_back_should_bring_back_no_tabs() {
 
     // Assert
     assert_eq!(shell.tabs().0, Vec::<String>::new());
+}
+
+#[test]
+fn keep_waiting_tab_as_when_the_feature_finds_another_identifier_should_let_it_open_in_the_place_of_the_tab() {
+    // Arrange
+    let files = solution_with(&["first", "second", "b.txt"]);
+    let shell = started(&files, &Rc::default());
+    shell.open_solution(&files);
+
+    // Act
+    shell.context.update(|app| {
+        keep_waiting_tab_as(Path::new("note:second"), Path::new("note:other"), app);
+        open_note("other", app);
+    });
+    shell.settle();
+
+    // Assert
+    assert_eq!(shell.tabs(), (names(&["first", "note:other", "b.txt"]), "note:other".to_owned()));
+}
+
+#[test]
+fn keep_waiting_tab_as_when_something_is_open_as_that_should_leave_the_tab_as_it_was() {
+    // Arrange
+    let files = solution_with(&["first", "second", "b.txt"]);
+    let shell = started(&files, &Rc::default());
+    shell.open_solution(&files);
+    let before = shell.tabs();
+
+    // Act
+    shell.context.update(|app| keep_waiting_tab_as(Path::new("note:second"), Path::new("note:first"), app));
+    shell.settle();
+
+    // Assert
+    assert_eq!(shell.tabs(), before);
 }

@@ -21,7 +21,7 @@ use crate::{
     changes_window::{section_named, short_id},
     compared_versions::working_tree,
     git_settings::OPEN_FILE_AS_DEFAULT_ACTION,
-    index_comparison::IndexComparison,
+    index_comparison::{IndexComparison, shows_no_file},
     reading_guard::{LookedUp, ReadingGuard},
     repository_snapshot::document_path_in,
     returning_tabs::KeptComparison,
@@ -263,14 +263,15 @@ impl GitService {
         self.follow_last_commit(context);
     }
 
-    /// Reads the version of the last commit again for every open comparison that shows that of another one (COMPARE-051). One whose version cannot be read
-    /// keeps the version it has, whose name says from which commit it is.
+    /// Reads the version of the last commit again for every open comparison that shows that of another one, or a deleted file that is there again
+    /// (COMPARE-051). One whose version cannot be read keeps the version it has, whose name says from which commit it is.
     pub(crate) fn follow_last_commit(&mut self, context: &mut Context<'_, Self>) {
         let Some(commit) = self.state().snapshot().and_then(|snapshot| snapshot.commit.clone()) else { return };
         self.follow_annotations(&commit, context);
         self.open_comparisons.retain(|known| known.view.upgrade().is_some());
         let mut outdated = Vec::new();
-        for known in self.open_comparisons.iter_mut().filter(|known| known.commit != commit) {
+        let is_back: Vec<bool> = self.open_comparisons.iter().map(|known| shows_no_file(&known.view, context) && !self.is_deleted_now(&known.file)).collect();
+        for (known, _) in self.open_comparisons.iter_mut().zip(is_back).filter(|(known, is_back)| *is_back || known.commit != commit) {
             known.commit.clone_from(&commit);
             outdated.push((known.view.clone(), known.file.clone()));
         }
@@ -302,6 +303,13 @@ impl GitService {
         if !self.open_comparisons.iter().any(|known| known.view == *view && known.commit == compared.commit) {
             return;
         }
+        if shows_no_file(view, context) && compared.existing != ExistingVersions::Committed {
+            match text {
+                Ok(earlier_text) => self.show_committed_file_again(view, compared, earlier_text, context),
+                Err(message) => self.show_information(message, context),
+            }
+            return;
+        }
         let shows_text = view.upgrade().is_some_and(|shown| shown.read(context).shows_earlier_text());
         let is_kept = |found: &EarlierText| shows_text && matches!(found, EarlierText::NotShown(_) | EarlierText::Unreadable { .. });
         match text {
@@ -314,6 +322,23 @@ impl GitService {
             }
             Err(message) => self.show_information(message, context),
         }
+    }
+
+    /// Shows `compared` with `earlier_text` in the place of `view`, whose file is there again, and follows the last commit in the new view.
+    fn show_committed_file_again(
+        &mut self,
+        view: &WeakEntity<ComparisonDocument>,
+        compared: WantedComparison,
+        earlier_text: EarlierText,
+        context: &mut Context<'_, Self>,
+    ) {
+        let top_folder = compared.top_folder.clone();
+        let comparison = (compared.into_comparison(earlier_text), LAST_COMMIT);
+        let Some(again) = self.show_file_again(view, comparison, (KeptComparison::LastCommit, &top_folder), context) else { return };
+        for known in self.open_comparisons.iter_mut().filter(|known| known.view == *view) {
+            known.view = again.clone();
+        }
+        self.offer_difference_actions(&again, context);
     }
 
     /// Returns what [`Self::compare_with_unmodified`] compares, with the path of the file in the repository.

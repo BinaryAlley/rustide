@@ -590,7 +590,7 @@ pub use renamed_files::RenamedFiles;
 pub use replacing_solution::SolutionReplacement;
 #[cfg(any(test, feature = "fixtures"))]
 pub use returning_tabs::show_returning_tab;
-pub use returning_tabs::{ReturningTab, TabOpener, TabRestorer, register_returning_tabs};
+pub use returning_tabs::{ReturningTab, TabOpener, TabRestorer, keep_waiting_tab_as, register_returning_tabs};
 pub use row_highlight::RowHighlight;
 pub use run_place::RunPlace;
 pub use rustide_editor::{to_count, to_float};

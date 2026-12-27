@@ -1,20 +1,21 @@
 //! Comparisons in which a version from Git's index has part, and how they follow the index (COMPARE-051, COMPARE-071, COMPARE-076).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use rustide_commands::CommandOrigin;
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EarlierText, VersionName};
-use rustide_user_interface::{FileAccess, SystemEncoding};
+use rustide_user_interface::{CommandDispatcher, FileAccess, SystemEncoding};
 
 use crate::{
     ChangeKind, ChangeSection, ChangedFile, GitService, IndexStage, RepositoryPath, RepositorySnapshot,
     changes_rows::absolute_os_path,
     changes_window::short_id,
-    compare_commands::{NO_COMMITTED_TEXT, NO_STAGED_TEXT},
+    compare_commands::{NO_COMMITTED_TEXT, NO_STAGED_TEXT, remember_as},
     compare_conflict::ConflictSides,
     compared_versions::{AskedComparison, ReadComparison, ReadVersions, ShownVersions, WantedRight, WantedVersion, WantedVersions},
     difference_commands::ComparedStages,
+    returning_tabs::KeptComparison,
 };
 
 /// What the tab of a comparison with the staged version is kept as, whichever that is (COMPARE-051).
@@ -110,7 +111,7 @@ impl IndexComparison {
             Self::NotStagedYet => {
                 let is_staged = change_in(snapshot, ChangeSection::Staged, place).is_some();
                 let left = if is_staged { staged } else { in_last_commit(ChangeSection::Changes)? };
-                let is_deleted = change_in(snapshot, ChangeSection::Changes, place).is_some_and(|file| file.kind == ChangeKind::Deleted);
+                let is_deleted = is_deleted_in(snapshot, place);
                 (left, if is_deleted { WantedRight::DeletedFile(path) } else { WantedRight::File(path) }, NOT_STAGED_YET)
             }
             Self::Conflict(sides) => {
@@ -166,6 +167,15 @@ impl GitService {
         Ok(self.show_versions(asked, move |_| Ok(wanted), context))
     }
 
+    /// Returns whether the file at `path` is deleted now, as far as the repository was read.
+    pub(crate) fn is_deleted_now(&self, path: &Path) -> bool {
+        let is_deleted = |snapshot: &RepositorySnapshot| {
+            let place = path.to_str().and_then(|text| snapshot.named_place(text).ok().flatten());
+            place.is_some_and(|known| is_deleted_in(snapshot, &known))
+        };
+        self.state().snapshot().is_some_and(is_deleted)
+    }
+
     /// Lets the comparison `view` of the file at `place` in the repository at `top_folder` follow the index from now on, also when a version is another one
     /// already.
     pub(crate) fn follow_comparison_in_index(
@@ -205,6 +215,23 @@ impl GitService {
         }
     }
 
+    /// Shows `comparison`, kept as its name says, in the place of `view`, whose file did not exist and is there again, and lets the tab come back as `kept` in
+    /// the repository at the folder (COMPARE-051, COMPARE-064). Returns the new view, or `None` when there is none.
+    pub(crate) fn show_file_again(
+        &self,
+        view: &WeakEntity<ComparisonDocument>,
+        (comparison, name): (ComparisonWithFile, &str),
+        (kept, top_folder): (KeptComparison, &Path),
+        context: &mut Context<'_, Self>,
+    ) -> Option<WeakEntity<ComparisonDocument>> {
+        let words = kept.to_words(top_folder, &comparison.file, false);
+        // This goes on with what is open, whoever has opened it.
+        let shown = CommandDispatcher::run_for(context, CommandOrigin::Rustide, |app| comparison.open_in_place_of(view, name, app));
+        let again = shown.inspect_err(|reason| tracing::debug!(reason, "a file that is there again is not shown")).ok()?;
+        remember_as(&again, words, context);
+        Some(again)
+    }
+
     /// Returns the looks at the versions of open comparisons of the repository that is open, each of which replaces the one before. One of which the state does
     /// not tell the versions any more keeps those that it shows.
     fn looks_to_start(&mut self, app: &App) -> Vec<StartedLook> {
@@ -228,6 +255,18 @@ impl GitService {
         let is_staged = self.state.snapshot().is_some_and(|snapshot| change_in(snapshot, ChangeSection::Staged, &known.place).is_some());
         let taken = match versions.comparison {
             ReadComparison::Both(comparison) => view.update(context, |shown, view_context| shown.take_versions(comparison, view_context)),
+            ReadComparison::WithFile(comparison) if shows_no_file(view, context) => {
+                let (place, top_folder) = (known.place.clone(), known.top_folder.clone());
+                let is_in_place = self.show_file_again(view, (comparison, NOT_STAGED_YET), (KeptComparison::NotStaged, &top_folder), context);
+                if let Some(again) = is_in_place {
+                    let shown = self.followed_comparisons.iter_mut().find(|followed| followed.view == *view && followed.place == place);
+                    if let Some(followed) = shown {
+                        followed.view = again.clone();
+                    }
+                    self.offer_difference_actions(&again, context);
+                }
+                return;
+            }
             ReadComparison::WithFile(comparison) | ReadComparison::WithDeletedFile(comparison) if keeps_text(view, &comparison, context) => {
                 self.show_information(if is_staged { NO_STAGED_TEXT } else { NO_COMMITTED_TEXT }, context);
                 Ok(())
@@ -240,6 +279,17 @@ impl GitService {
             tracing::debug!(%error, "the comparison was closed before it was brought up to date");
         }
     }
+}
+
+/// Returns whether `view` shows at its right that the file does not exist.
+pub(crate) fn shows_no_file(view: &WeakEntity<ComparisonDocument>, app: &App) -> bool {
+    view.upgrade().is_some_and(|shown| !shown.read(app).has_document())
+}
+
+/// Returns whether the file at `place` is deleted by `snapshot`: nothing is there, whether that is staged or not.
+fn is_deleted_in(snapshot: &RepositorySnapshot, place: &RepositoryPath) -> bool {
+    let change = change_in(snapshot, ChangeSection::Changes, place).or_else(|| change_in(snapshot, ChangeSection::Staged, place));
+    change.is_some_and(|file| file.kind == ChangeKind::Deleted)
 }
 
 /// Returns whether `view` keeps the text at its left, because `comparison` has none there.

@@ -1,12 +1,17 @@
 //! The extension point for tabs that are no files and come back with their solution: [`ReturningTab`] and [`register_returning_tabs`].
 
-use std::{collections::HashMap, fmt, path::PathBuf, rc::Rc};
+use std::{
+    collections::HashMap,
+    fmt,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{App, AppContext as _, Entity, Global, SharedString, Task};
 use rustide_commands::Guarded;
 use rustide_workspace::{RememberedTab, TabWords};
 
-use crate::{DocumentEntry, DocumentWell, returning_document::ReturningDocument, waiting_tab::WaitingTab};
+use crate::{DocumentEntry, DocumentWell, main_document_well, returning_document::ReturningDocument, waiting_tab::WaitingTab};
 
 /// A tab that is no file and comes back with its solution, as its feature knows it from its words alone (SOLSTATE-035).
 ///
@@ -25,6 +30,9 @@ use crate::{DocumentEntry, DocumentWell, returning_document::ReturningDocument, 
 ///
 /// The feature gets in return: when the task ends with a reason, the tab shows it, and `open` runs again when the tab is shown the next time. The task is
 /// dropped when the tab closes, so it must not detach what opens the view. A tab that was never opened stays remembered by its words.
+///
+/// When what the feature finds has another identifier than the words told, as a file that was deleted since, it says so with [`keep_waiting_tab_as`] before it
+/// opens the view, which then finds its place all the same.
 #[derive(Clone)]
 pub struct ReturningTab {
     /// What the well keeps the view as ([`crate::DocumentView::path`]).
@@ -64,10 +72,19 @@ pub fn register_returning_tabs(app: &mut App, kind: &'static str, restore: TabRe
     app.default_global::<TabRestorers>().0.insert(kind, restore);
 }
 
+/// Lets the tab that waits as `before` for its feature to open it be kept as `identifier` instead, unless something is open as that already ([`ReturningTab`]).
+pub fn keep_waiting_tab_as(before: &Path, identifier: &Path, app: &mut App) {
+    let Some(well) = main_document_well(app).filter(|well| well.read(app).find(identifier).is_none()) else { return };
+    let Some(waiting) = well.read(app).find(before).and_then(DocumentEntry::waiting_tab) else { return };
+    waiting.update(app, |tab, _| tab.keep_as(identifier.to_path_buf()));
+    let renewed = DocumentEntry::new(&waiting, app);
+    well.update(app, |documents, context| documents.replace(renewed, context));
+}
+
 /// Brings back the tab with `words` alone and shows it, as opening its solution does, for the tests of features. Returns whether there is one.
 #[cfg(any(test, feature = "fixtures"))]
 pub fn show_returning_tab(words: TabWords, app: &mut App) -> bool {
-    let Some(well) = crate::main_document_well(app) else { return false };
+    let Some(well) = main_document_well(app) else { return false };
     let remembered = RememberedTab { words, index: 0, is_pinned: false, recency: 0 };
     let Some(entry) = bring_tab_back(remembered, &well, app).and_then(|tab| tab.entry) else { return false };
     well.update(app, |documents, context| documents.open(entry, context));

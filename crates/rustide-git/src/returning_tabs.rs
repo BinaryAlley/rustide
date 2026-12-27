@@ -10,7 +10,7 @@ use gpui::{App, AppContext as _, Entity, SharedString, Task, WeakEntity};
 use rustide_commands::{Guarded, ReadingNeeds};
 use rustide_editor_view::{ComparisonOfVersions, ComparisonWithFile};
 use rustide_platform::is_same_path;
-use rustide_user_interface::{ReturningTab, TabOpener, TabRestorer, file_icon, register_returning_tabs};
+use rustide_user_interface::{ReturningTab, TabOpener, TabRestorer, file_icon, keep_waiting_tab_as, register_returning_tabs};
 use rustide_workspace::{FileKind, TabWords};
 
 use crate::{
@@ -157,7 +157,13 @@ fn returning_comparison(git: &WeakEntity<GitService>, words: &TabWords, app: &mu
         guarded_title,
         tooltip: file.display().to_string().into(),
         icon_name: "compare",
-        open: opener(git, words, move |service, open_app| service.update(open_app, |known, context| known.compare_again(&kept, &file, context)))?,
+        open: opener(git, words, move |service, open_app| {
+            // The file can have been deleted since the words were written, or be there again, which are two kinds of tabs.
+            let is_deleted = service.read(open_app).is_deleted_now(&file);
+            let [before, now] = [!is_deleted, is_deleted].map(|deleted| kept.identifier(&file, deleted, open_app));
+            keep_waiting_tab_as(&before, &now, open_app);
+            service.update(open_app, |known, context| known.compare_again(&kept, &file, context))
+        })?,
     };
     Some(tab)
 }

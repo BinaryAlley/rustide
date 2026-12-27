@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::register_text_editor;
-use rustide_git::{ChangeKind, ChangeSection, CommitFile, CommitPerson, HistoryCommit, IndexStage, RepositoryPath, fixtures::TestRepository};
+use rustide_git::{ChangeKind, ChangeSection, ChangedFile, CommitFile, CommitPerson, HistoryCommit, IndexStage, RepositoryPath, fixtures::TestRepository};
 use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, StateRegistry, active_document, show_returning_tab};
 use rustide_workspace::TabWords;
 use serde_json::{Value, json};
@@ -346,4 +346,47 @@ fn show_returning_tab_when_an_agent_reads_it_should_follow_its_folders() {
     assert_eq!(comparison, json!({ "withheld": true }));
     let outcome = run_as_agent(&changes.git.shell, None, &[], "comparison.go-to-difference", &[("index", "0")]);
     assert!(!matches!(outcome, CommandOutcome::Completed), "{outcome:?}");
+}
+
+/// Covers COMPARE-016: a comparison whose file was deleted, or is there again, since its solution closed takes the place of the tab that waited for it, pinned
+/// as that was.
+#[test]
+fn show_returning_tab_when_the_file_was_deleted_or_is_back_should_keep_the_place_and_the_pin() {
+    let (deleted, changed_again) = (changed("src/Cart.cs", ChangeSection::Changes, ChangeKind::Deleted), modified("src/Cart.cs"));
+    let cases: [(&str, &[(&str, &str)], [&ChangedFile; 2]); 4] = [
+        ("deleted, last commit", &[], [&changed_again, &deleted]),
+        ("deleted, not staged", &[("section", "changes")], [&changed_again, &deleted]),
+        ("back, last commit", &[], [&deleted, &changed_again]),
+        ("back, not staged", &[("section", "changes")], [&deleted, &changed_again]),
+    ];
+    for (case, arguments, [before, after]) in cases {
+        // Arrange
+        let mut changes = ChangesWindow::with_files(vec![before.clone()]).expect("the window opens");
+        changes.git.shell.context.update(register_text_editor).expect("the editor can be registered");
+        changes.git.shell.reader.answer_committed_file(&last_commit(&changes), "src/Cart.cs", Some("committed\n"));
+        compare(&mut changes, "git.compare-with-unmodified", arguments);
+        let (_, words) = close_active(&changes.git.shell).expect("the comparison has words");
+        changes.read_again(vec![after.clone()]).expect("the repository is read");
+        changes.git.shell.reader.answer_committed_file(&last_commit(&changes), "src/Cart.cs", Some("committed\n"));
+        let shell = &changes.git.shell;
+
+        // Act
+        let is_there = shell.context.update(|app| {
+            let is_there = show_returning_tab(words, app);
+            let waiting = active_document(app).map(|entry| entry.path().to_path_buf()).unwrap_or_default();
+            shell.documents.update(app, |well, context| well.toggle_pinned(&waiting, context)).expect("the tab waits");
+            is_there
+        });
+        shell.context.run_until_parked();
+
+        // Assert
+        let (_, identifier) = active_tab(shell).expect("a tab is shown");
+        let (count, is_pinned) = shell.context.read(|app| {
+            let well = shell.documents.read(app);
+            (well.documents().len(), well.is_pinned(Path::new(&identifier)))
+        });
+        assert!(is_there, "case: {case}");
+        assert_eq!((count, is_pinned), (1, true), "case: {case}, tab: {identifier}, said: {}", problem(shell));
+        assert_eq!(identifier.contains(":deleted:"), after.kind == ChangeKind::Deleted, "case: {case}, tab: {identifier}");
+    }
 }

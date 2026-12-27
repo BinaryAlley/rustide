@@ -1,20 +1,21 @@
 //! Integration tests for what an open comparison does when one of its versions is another one now, after staging and after a commit (COMPARE-051).
 
-use std::fs;
+use std::{fs, path::Path};
 
 use rustide_commands::CommandOutcome;
 use rustide_editor_view::register_text_editor;
 use rustide_git::{
-    ChangedFile, CommittedVersion, IndexStage, RepositoryReading,
+    ChangeKind, ChangeSection, ChangedFile, CommittedVersion, IndexStage, RepositoryReading,
     fixtures::{RepositorySnapshotOverrides, TestRepository},
 };
 use rustide_testkit::Override;
+use rustide_user_interface::active_document;
 use serde_json::json;
 
 use crate::{
     changes_window::{ChangesWindow, modified, snapshot_of, staged},
     compare_staged::shown,
-    git_shell::work_path,
+    git_shell::{changed, work_path},
     repository_window::RepositoryWindow,
 };
 
@@ -238,4 +239,66 @@ fn comparison_when_an_operation_replaces_the_file_without_text_should_tell_that_
     assert_eq!(before["message"], json!("The versions differ."), "{before}");
     assert_eq!(after["message"], json!("The versions are the same."), "{after}");
     assert_eq!(after["right"]["withoutText"]["size"], json!(committed.len()), "{after}");
+}
+
+/// Covers COMPARE-051 and COMPARE-064: when a deleted file is there again, its comparison shows it in the same place among the tabs, pinned as before.
+#[test]
+fn comparison_when_the_deleted_file_is_there_again_should_show_it_in_the_place_of_the_tab() {
+    for section in [Some("changes"), None] {
+        // Arrange
+        let deleted = changed(FILE, ChangeSection::Changes, ChangeKind::Deleted);
+        let RepositoryReading::Ready(snapshot) = reading(FIRST, vec![deleted, modified("src/Other.cs")]) else { panic!("there is a repository") };
+        let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+        changes.git.shell.context.update(register_text_editor).expect("the editor can be registered");
+        for name in [FILE, "src/Other.cs"] {
+            changes.git.shell.reader.answer_committed_file(FIRST, name, Some("committed\n"));
+        }
+        let (path, other) = (work_path(FILE), work_path("src/Other.cs"));
+        let named = [Some(("path", path.to_str().expect("a plain path"))), section.map(|name| ("section", name))];
+        let arguments: Vec<(&str, &str)> = named.into_iter().flatten().collect();
+        changes.run(COMPARE, &arguments);
+        changes.git.window.run_until_parked();
+        let documents = changes.git.shell.documents.clone();
+        changes.git.shell.context.update(|app| {
+            let before = active_document(app).map(|entry| entry.path().to_path_buf()).unwrap_or_default();
+            documents.update(app, |well, context| well.toggle_pinned(&before, context)).expect("the tab is open");
+        });
+        changes.run(COMPARE, &[("path", &other.to_string_lossy())]);
+        changes.git.window.run_until_parked();
+
+        // Act
+        read_again(&mut changes, reading(FIRST, vec![modified(FILE), modified("src/Other.cs")]));
+
+        // Assert
+        let tabs: Vec<(String, bool)> = changes.git.shell.context.read(|app| {
+            let well = documents.read(app);
+            well.documents().iter().map(|entry| (entry.path().to_string_lossy().into_owned(), well.is_pinned(entry.path()))).collect()
+        });
+        assert_eq!(tabs.iter().map(|(_, is_pinned)| *is_pinned).collect::<Vec<_>>(), [true, false], "{section:?}: {tabs:?}");
+        assert!(tabs[0].0.ends_with("Cart.cs") && !tabs[0].0.contains(":deleted:"), "{section:?}: {tabs:?}");
+        changes.git.shell.context.update(|app| documents.update(app, |well, context| well.activate(Path::new(&tabs[0].0), context)).expect("the tab is open"));
+        changes.git.window.run_until_parked();
+        let (names, _) = shown(&changes).expect("a comparison is shown");
+        assert_eq!(names, ["Cart.cs (a1b2c3d4)", "Cart.cs (Working tree)"], "{section:?}");
+    }
+}
+
+/// Covers COMPARE-051 and COMPARE-064: a deleted file stays one that does not exist when its deletion is staged.
+#[test]
+fn comparison_when_the_deletion_is_staged_should_go_on_showing_that_the_file_does_not_exist() {
+    // Arrange
+    let deleted_in = |section: ChangeSection| changed(FILE, section, ChangeKind::Deleted);
+    let RepositoryReading::Ready(snapshot) = reading(FIRST, vec![deleted_in(ChangeSection::Changes)]) else { panic!("there is a repository") };
+    let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+    changes.git.shell.reader.answer_committed_file(FIRST, FILE, Some("committed\n"));
+    changes.run(COMPARE, &[("path", &work_path(FILE).to_string_lossy()), ("section", "changes")]);
+    changes.git.window.run_until_parked();
+
+    // Act
+    read_again(&mut changes, reading(FIRST, vec![deleted_in(ChangeSection::Staged)]));
+
+    // Assert
+    let (names, _) = shown(&changes).expect("a comparison is shown");
+    assert_eq!(names[1], "Cart.cs (Does not exist)");
+    assert_eq!(tab_count(&changes), 1);
 }

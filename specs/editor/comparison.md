@@ -112,6 +112,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     the staged version now, and a branch with the commit that it is at now. A commit that is gone, a repository that is
     not the one of the solution any more and a file that a version does not have are told in the tab (decision).
   - One of two files that is gone has its side say so, with "Try Again"; the other side stays readable (decision).
+  - A file that was deleted after its solution closed, or is there again, is compared as what it is now, in the place
+    that the tab had and pinned as that was (decision, 2026-12-27).
   - The caret and the place of the text at the right come back as in a file (SOLSTATE-021), in place of the first
     difference. A tab that compares commits or shows one begins with its first file again (decision).
   - What a tab that came back shows an agent follows COMPARE-105, as for any other (decision).
@@ -363,7 +365,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   leaves the other as it is. Both sides can be versions that Git keeps (COMPARE-073); each has the link then.
 - **COMPARE-064** (CMP-2) — **New and deleted files** (GITLINK-011): the missing side is empty and named "(Does not
   exist)". All lines of the other are added or removed. In Side-By-Side Mode both sides show (decision). At the right,
-  a file that does not exist cannot be edited.
+  a file that does not exist cannot be edited. When it is there again, the comparison shows it and it can be edited, in
+  the same place among the tabs, pinned or not and active or not as before. A deletion that is staged stays one
+  (decisions, 2026-12-27).
 
 ### Two files of the user
 

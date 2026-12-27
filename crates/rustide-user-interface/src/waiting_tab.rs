@@ -1,6 +1,9 @@
 //! The [`WaitingTab`] type.
 
-use std::{path::Path, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{
     App, AsyncApp, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task,
@@ -40,6 +43,11 @@ impl WaitingTab {
     /// Returns whether its feature opens the tab now.
     pub(crate) const fn is_opening(&self) -> bool {
         self.opening.is_some()
+    }
+
+    /// Lets the tab be kept as `identifier` from now on. The well has to be told ([`crate::DocumentWell::replace`]).
+    pub(crate) fn keep_as(&mut self, identifier: PathBuf) {
+        self.tab.identifier = identifier;
     }
 
     /// Lets the feature open the tab, once whatever happens now is over. It is done for the person, whoever has shown the tab.

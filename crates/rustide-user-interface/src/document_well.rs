@@ -251,14 +251,58 @@ impl DocumentWell {
             context.defer(move |app| opened.put_place(returned, app));
         }
         if is_active {
-            if ToolWindowInUse::current(context).is_none() && TextFieldInUse::current(context).is_none() {
-                Self::request_focus(path, context);
-            }
-            self.tell_active(DocumentVisibility::Shown, context);
+            self.show_in_place(path, context);
         } else if is_asked_for {
             self.make_active(path, DocumentFocus::Moves, context);
         }
         context.notify();
+    }
+
+    /// Puts `entry` in the place of the document at `before`, which closes: a view that shows the same thing in another way than it can, such as a file that
+    /// is there again. The tab stays where it is, pinned or not, the preview or not, and as recently used. When that is the active one, `entry` is on screen
+    /// now, and has the focus unless the user works elsewhere. When `entry` is open in another tab already, that one stays the only one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DocumentError::NotOpen`] when no document has the path `before`.
+    pub fn open_in_place_of(&mut self, before: &Path, entry: DocumentEntry, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+        let (from, index) = (self.own_path(before)?, self.require(before)?);
+        let to = entry.path().to_path_buf();
+        let is_active = self.active().is_some_and(|active| active.path() == from);
+        if self.position(&to).is_some_and(|open| open != index) {
+            self.close(&from, context)?;
+            return if is_active { self.activate(&to, context) } else { Ok(()) };
+        }
+        let color = entry.is_file_document().then(|| self.coloring.color_of(&to, context)).flatten();
+        let followed = Self::follow(entry, context);
+        let Some(document) = self.documents.get_mut(index) else { return Ok(()) };
+        *document = OpenDocument { is_pinned: document.is_pinned, is_preview: document.is_preview, last_use: document.last_use, color, ..followed };
+        self.rename_uses(&from, &to);
+        self.arrangement += 1;
+        context.emit(DocumentWellEvent::Closed(from));
+        if is_active {
+            self.show_in_place(to, context);
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Tells the active document at `path`, which has just taken the place of another one, that it is on screen, and gives it the focus unless the user works
+    /// elsewhere.
+    fn show_in_place(&self, path: PathBuf, context: &mut Context<'_, Self>) {
+        if ToolWindowInUse::current(context).is_none() && TextFieldInUse::current(context).is_none() {
+            Self::request_focus(path, context);
+        }
+        self.tell_active(DocumentVisibility::Shown, context);
+    }
+
+    /// Writes `to` wherever the path `from` of a document is noted, which has that path from now on.
+    fn rename_uses(&mut self, from: &Path, to: &Path) {
+        for path in self.recent.iter_mut().chain(&mut self.drawn.hidden).chain(self.drawn.rows.iter_mut().flatten()) {
+            if path == from {
+                to.clone_into(path);
+            }
+        }
     }
 
     /// Makes the document at `path` an ordinary one if it is the preview: its tab goes where a new one goes (DOCWELL-051).
@@ -446,11 +490,7 @@ impl DocumentWell {
         let Some(document) = self.documents.iter_mut().find(|document| document.entry.view().entity_id() == view) else { return };
         let from = document.entry.path().to_path_buf();
         *document = OpenDocument { is_pinned: document.is_pinned, is_preview: document.is_preview, last_use: document.last_use, color, ..followed };
-        for path in self.recent.iter_mut().chain(&mut self.drawn.hidden).chain(self.drawn.rows.iter_mut().flatten()) {
-            if *path == from {
-                path.clone_from(&to);
-            }
-        }
+        self.rename_uses(&from, &to);
         self.arrangement += 1;
         context.emit(DocumentWellEvent::PathChanged { from, to });
         context.notify();

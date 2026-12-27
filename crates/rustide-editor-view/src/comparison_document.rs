@@ -291,6 +291,32 @@ impl ComparisonWithFile {
         self.open_in_tab(identifier, RightText::Version, app)
     }
 
+    /// Shows the comparison as [`Self::open_kept_as`] does in the place of `before`, which shows that the file does not exist, when the file is there again
+    /// (COMPARE-051, COMPARE-064). Which tab is the active one stays.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::open`] returns, or that `before` was closed.
+    pub fn open_in_place_of(self, before: &WeakEntity<ComparisonDocument>, earlier: &str, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
+        let gone = || "The comparison was closed.".to_owned();
+        let access = FileAccess::now(app);
+        access.check(&self.earlier_path, None)?;
+        access.check(&self.file, None)?;
+        let identifier = Self::kept_identifier(&self.file, earlier, app);
+        let well = main_document_well(app).ok_or_else(|| "There is no window to show a comparison in.".to_owned())?;
+        let place = before.upgrade().ok_or_else(gone)?.read(app).identifier.clone();
+        let open = well.read(app).find(&identifier).and_then(|entry| entry.view().clone().downcast::<ComparisonDocument>().ok());
+        let view = if let Some(known) = open {
+            known
+        } else {
+            let source = RightSource::Document(document_to_compare(&self.file, app)?);
+            app.new(|context| ComparisonDocument::new(self, (identifier, RightText::File), source, &well, context))
+        };
+        let entry = DocumentEntry::new(&view, app);
+        well.update(app, |documents, context| documents.open_in_place_of(&place, entry, context)).map_err(|error| error.to_string())?;
+        Ok(view.downgrade())
+    }
+
     /// Returns what [`Self::open_kept_as`] keeps the tab as in which `file` is compared with what `earlier` names, for a tab that comes back
     /// ([`rustide_user_interface::ReturningTab::identifier`]).
     pub fn kept_identifier(file: &Path, earlier: &str, app: &mut App) -> PathBuf {
