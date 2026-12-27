@@ -6,10 +6,10 @@ use std::{cell::RefCell, fs, rc::Rc, time::Duration};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use rustide_commands::CommandArguments;
 use rustide_editor::{EditorModel, Selection};
-use rustide_text::{ComparedSide, LineIndex, TextEncoding};
+use rustide_text::{ComparedSide, LineIndex, TextEdit, TextEncoding, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DocumentEdits, DocumentEditsEvent, DocumentVisibility, DocumentWell, SolutionService, StatusMessage, register_shell_commands,
+    ActiveTheme, DocumentEdits, DocumentEditsEvent, DocumentVisibility, DocumentWell, SolutionService, StatusMessage, TextStep, register_shell_commands,
 };
 use rustide_workspace::{HostLaunchOptions, TextFile};
 use tempfile::TempDir;
@@ -251,4 +251,87 @@ fn set_visibility_when_the_comparison_is_hidden_should_forget_the_step_until_it_
 
     // Assert
     assert_eq!(states, [false, true]);
+}
+
+/// What happens to a comparison whose step was worked out ahead.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Happening {
+    /// The left text gets another one, of which one difference is left too.
+    OtherLeftText,
+    /// The left text comes once more, in another encoding.
+    OtherEncoding,
+    /// White space at the ends of lines is ignored, so that less differs.
+    IgnoredWhiteSpace,
+    /// The document is edited by another view of it.
+    EditElsewhere,
+}
+
+/// Covers COMPARE-082, COMPARE-086 and COMPARE-110: a step that was worked out ahead is never put in place once the left text, its encoding, the setting for
+/// white space or the document is another one, neither at once nor after the texts were compared again, nor while the step is worked out anew.
+#[test]
+fn take_left_lines_when_something_changed_since_the_step_was_worked_out_should_not_use_the_old_one() {
+    use Happening::{EditElsewhere, IgnoredWhiteSpace, OtherEncoding, OtherLeftText};
+    // Each line is another one, so that it is certain which ones differ.
+    let numbered = |line_break: &str, others: &[(usize, &str)]| -> String {
+        let line = |number: usize| others.iter().find(|(other, _)| *other == number).map_or_else(|| format!("line {number}"), |(_, text)| (*text).to_owned());
+        (0..LINE_COUNT).map(|number| line(number) + line_break).collect()
+    };
+    let (left, right) = (numbered("\n", &[]), numbered("\r\n", &[(3, "new"), (4, "line 4 ")]));
+    for happening in [OtherLeftText, OtherEncoding, IgnoredWhiteSpace, EditElsewhere] {
+        for settling in ["at once", "compared", "worked out"] {
+            // Arrange
+            let compared = Compared::open(&left, &right).expect("the comparison opens");
+            compared.comparison.update(&mut compared.context.clone(), |view, context| {
+                view.options.white_space = WhiteSpaceAtEnds::Counted;
+                view.compare(context);
+            });
+            compared.wait();
+            assert!(compared.is_prepared(), "{happening:?}");
+            let other_left = numbered("\n", &[(2, "other")]);
+            let text_file = |text: &str, encoding| TextFile { text: text.to_owned(), encoding, line_ending: None };
+            compared.comparison.update(&mut compared.context.clone(), |view, context| match happening {
+                OtherLeftText => view.take_text(ComparedSide::Left, text_file(&other_left, TextEncoding::Utf8).into(), context),
+                OtherEncoding => view.take_text(ComparedSide::Left, text_file(&left, TextEncoding::Utf16LittleEndian).into(), context),
+                IgnoredWhiteSpace => {
+                    view.options.white_space = WhiteSpaceAtEnds::Ignored;
+                    view.compare(context);
+                }
+                EditElsewhere => view.document().clone().update(context, |document, document_context| {
+                    let snapshot = document.model().expect("the text is there").snapshot();
+                    let start = snapshot.line_start(LineIndex::new(5)).expect("the line is there");
+                    let edits = vec![TextEdit { range: start..start, text: "typed ".to_owned() }];
+                    let step = TextStep { name: "Typing".into(), version: snapshot.version(), edits };
+                    document.make_step(step, document_context).expect("the document can be edited");
+                }),
+            });
+            match settling {
+                "at once" => {}
+                "compared" => compared.context.run_until_parked(),
+                _ => compared.wait(),
+            }
+            let before = compared.seen().texts;
+
+            // Act
+            let first = compared.undo_difference();
+            let after_first = compared.seen().texts;
+            if first.is_err() {
+                compared.wait();
+                assert_eq!(compared.undo_difference(), Ok(()), "{happening:?}, {settling}");
+            }
+            compared.wait();
+
+            // Assert
+            assert!(first.is_ok() || (settling == "at once" && after_first[0] == before[0]), "{happening:?}, {settling}: {first:?}");
+            let expected = match happening {
+                OtherLeftText => other_left,
+                OtherEncoding | EditElsewhere => left.clone(),
+                IgnoredWhiteSpace => numbered("\r\n", &[(4, "line 4 ")]),
+            };
+            let encoding = if happening == OtherEncoding { TextEncoding::Utf16LittleEndian } else { TextEncoding::Utf8 };
+            let written = compared.comparison.read_with(&compared.context, |view, app| view.document().read(app).written_as());
+            let texts = compared.seen().texts;
+            assert!(texts.iter().all(|text| *text == expected), "{happening:?}, {settling}: {:?}", texts[0].lines().take(6).collect::<Vec<_>>());
+            assert_eq!(written.map(|known| known.0), Some(encoding), "{happening:?}, {settling}");
+        }
+    }
 }
