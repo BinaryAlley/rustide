@@ -265,6 +265,10 @@ impl SolutionDocuments {
         // The first tab behind a document goes there last, so that it is the first.
         for (before, tab) in tabs.into_iter().rev() {
             let Some(brought) = bring_tab_back(tab, &documents, context) else { continue };
+            if returning.iter().any(|document| document.path == brought.path) {
+                // Somebody else has written the file, because no two tabs show the same.
+                continue;
+            }
             let index = before.and_then(|path| returning.iter().position(|document| document.path == path)).map_or(0, |index| index + 1);
             returning.insert(index, brought);
         }

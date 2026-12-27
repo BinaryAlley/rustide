@@ -258,6 +258,23 @@ fn open_when_nothing_makes_a_tab_of_the_words_should_leave_it_out_without_a_word
 }
 
 #[test]
+fn open_when_the_same_words_are_remembered_twice_should_bring_back_one_tab() {
+    // Arrange
+    let files = solution_with(&["first", "a.txt"]);
+    let mut remembered_tabs = RememberedTabs::read(&files.state_folder()).unwrap_or_default();
+    remembered_tabs.tabs.extend(remembered_tabs.tabs.clone());
+    remembered_tabs.write(&files.state_folder()).expect("the folder is writable");
+    let shell = started(&files, &Rc::default());
+
+    // Act
+    shell.open_solution(&files);
+
+    // Assert
+    assert_eq!(remembered_tabs.tabs.len(), 2);
+    assert_eq!(shell.tabs(), (names(&["first", "a.txt"]), "a.txt".to_owned()));
+}
+
+#[test]
 fn close_when_tabs_were_not_opened_should_close_and_remember_them() {
     // Arrange
     let files = solution_with(&["first", "a.txt", "second"]);
