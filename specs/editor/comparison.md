@@ -810,7 +810,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     comparison is the active one by then, nothing changes and the status bar says why. A person's command looks up
     nothing and waits for nothing.
   - Such a command answers the agent with the number of an operation, not with "completed", because what comes of it is
-    not known yet. The state `editor.agent-commands` has the last ten of each agent, each with its `status` (`running`,
+    not known yet. The state `editor.agent-commands` has, of each agent, all that still run (at
+    most a hundred, of which the oldest goes) and the last ten that are over, each with its `status` (`running`,
     `finished` or `failed`) and, when it failed, the sentence of the status bar as its `message`. An agent reads only its
     own, and a person those of every agent. The same holds for the commands of a text with notes beside its lines
     (GITLINK-041), for `git.undo-difference` (COMPARE-082) and for the commands that choose a file or collapse a folder

@@ -10,8 +10,11 @@ use serde_json::{Value, json};
 /// The state that has the last operations.
 const AGENT_COMMANDS_STATE: &str = "editor.agent-commands";
 
-/// How many operations of each agent the state keeps.
+/// How many operations of each agent that are over the state keeps.
 const KEPT_OPERATIONS: usize = 10;
+
+/// How many operations of each agent that still run the state keeps, so that an agent that starts one after the other takes no memory without end.
+const MAXIMUM_RUNNING_OPERATIONS: usize = 100;
 
 /// What tells an agent where it reads how a command ended that answered with an operation.
 pub const AGENT_OPERATION_NOTE: &str = "When it answers with an operation, the state editor.agent-commands says under that number how it ended.";
@@ -73,21 +76,30 @@ impl AgentOperations {
         let operations = app.default_global::<Self>();
         operations.kept = kept;
         operations.last_number = operations.last_number.saturating_add(1);
-        // One agent does not push out what another has not read yet.
-        if operations.kept.iter().filter(|operation| operation.origin == origin).count() >= KEPT_OPERATIONS
-            && let Some(oldest) = operations.kept.iter().position(|operation| operation.origin == origin)
-        {
-            operations.kept.remove(oldest);
-        }
         operations.kept.push_back(AgentOperation { number: operations.last_number, origin, status: AgentOperationStatus::Running });
+        operations.keep_last(MAXIMUM_RUNNING_OPERATIONS, |operation| operation.origin == origin && operation.status == AgentOperationStatus::Running);
         operations.last_number
     }
 
     /// Records how the operation `number` ended: `outcome` is the reason when it changed nothing.
     pub fn end(app: &mut App, number: u64, outcome: Result<(), String>) {
-        if let Some(found) = app.default_global::<Self>().kept.iter_mut().find(|operation| operation.number == number) {
-            found.status = outcome.map_or_else(AgentOperationStatus::Failed, |()| AgentOperationStatus::Finished);
-        }
+        let operations = app.default_global::<Self>();
+        let Some(found) = operations.kept.iter_mut().find(|operation| operation.number == number) else { return };
+        found.status = outcome.map_or_else(AgentOperationStatus::Failed, |()| AgentOperationStatus::Finished);
+        let origin = found.origin;
+        operations.keep_last(KEPT_OPERATIONS, |operation| operation.origin == origin && operation.status != AgentOperationStatus::Running);
+    }
+
+    /// Lets go of the oldest operations of those that `is_counted` picks until at most `maximum` of them are left. It picks those of one agent, so none
+    /// pushes out what another has not read yet, and either those that run or those that are over.
+    fn keep_last(&mut self, maximum: usize, is_counted: impl Fn(&AgentOperation) -> bool) {
+        let count = self.kept.iter().filter(|operation| is_counted(operation)).count();
+        let mut left_over = count.saturating_sub(maximum);
+        self.kept.retain(|operation| {
+            let goes = left_over > 0 && is_counted(operation);
+            left_over = left_over.saturating_sub(usize::from(goes));
+            !goes
+        });
     }
 
     /// Returns the state as whoever asks right now may read it.

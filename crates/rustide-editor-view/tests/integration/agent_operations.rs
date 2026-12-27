@@ -3,7 +3,7 @@
 use std::{error::Error, fs, path::PathBuf};
 
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_editor_view::ComparisonWithFile;
+use rustide_editor_view::{AgentOperations, ComparisonWithFile};
 use rustide_testkit::link_folder;
 use rustide_text::TextEncoding;
 use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, OUTSIDE_REFUSAL, StateRegistry};
@@ -131,4 +131,42 @@ fn run_when_an_agent_runs_many_commands_should_keep_the_last_ten_of_each_agent()
     };
     assert_eq!(numbers(OTHER_AGENT), [1]);
     assert_eq!(numbers(AGENT), (4..=13).collect::<Vec<_>>());
+}
+
+/// Covers COMPARE-105: a command that still runs is told until it is over, however many the agent runs after it.
+#[test]
+fn start_when_later_operations_are_over_should_keep_the_one_that_still_runs() {
+    // Arrange
+    let (fixture, _) = compared().expect("the comparison opens");
+    let start = || fixture.context.update(|app| CommandDispatcher::run_for(app, AGENT, AgentOperations::start));
+    let slow = start();
+
+    // Act
+    for _ in 0..12 {
+        let quick = start();
+        fixture.context.update(|app| AgentOperations::end(app, quick, Ok(())));
+    }
+
+    // Assert
+    let told = operations(&fixture, AGENT);
+    let entries = told.as_array().cloned().unwrap_or_default();
+    assert_eq!(entries.first(), Some(&json!({ "operation": slow, "status": "running", "message": null })), "{told}");
+    assert_eq!(entries.iter().filter(|entry| entry["status"] == "finished").count(), 10, "{told}");
+}
+
+/// Covers COMPARE-105: an agent that starts very many operations that never end takes no memory without end, and the last one is always told.
+#[test]
+fn start_when_very_many_operations_run_should_let_go_of_the_oldest() {
+    // Arrange
+    let (fixture, _) = compared().expect("the comparison opens");
+    let start = || fixture.context.update(|app| CommandDispatcher::run_for(app, AGENT, AgentOperations::start));
+
+    // Act
+    let numbers: Vec<u64> = (0..1_000).map(|_| start()).collect();
+
+    // Assert
+    let told = operations(&fixture, AGENT);
+    let entries = told.as_array().cloned().unwrap_or_default();
+    assert!(entries.len() < numbers.len() / 2, "{} are kept", entries.len());
+    assert_eq!(entries.last().map(|entry| entry["operation"].clone()), numbers.last().map(|number| json!(number)));
 }
