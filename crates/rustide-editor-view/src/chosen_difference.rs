@@ -7,7 +7,7 @@ use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
 use rustide_editor::EditorModel;
 use rustide_platform::is_same_path;
 use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, edit_with_lines_of};
-use rustide_user_interface::TextStep;
+use rustide_user_interface::{FileAccess, TextStep};
 
 use crate::{ComparisonDocument, comparison_document::file_name, comparison_state::lines_on};
 
@@ -52,9 +52,13 @@ impl ComparisonDocument {
     ///
     /// # Errors
     ///
-    /// Returns in a sentence why there is nothing to act on: the texts are not compared yet, the arguments name nothing, or a text has changed since they were
-    /// worked out (COMPARE-086).
+    /// Returns in a sentence why there is nothing to act on: an agent names a path that is closed to it (COMPARE-105), the texts are not compared yet, the
+    /// arguments name nothing, or a text has changed since they were worked out (COMPARE-086).
     pub fn chosen_difference(&self, arguments: &CommandArguments, done: &str, app: &App) -> Result<ChosenDifference, String> {
+        if let Some(named) = arguments.get("path") {
+            // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
+            FileAccess::now(app).check(Path::new(named), None)?;
+        }
         let comparison = self.comparison(app).ok_or_else(|| "The texts are not compared yet.".to_owned())?;
         if arguments.get("path").is_some_and(|path| !is_same_path(Path::new(path), self.document().read(app).file_path())) {
             return Err("The active comparison is of another file.".to_owned());
