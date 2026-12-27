@@ -104,6 +104,8 @@ pub(crate) struct AskedActions {
     version: TextVersion,
     /// What the language services know, by the number of changes.
     knowledge: u64,
+    /// The number of edits of other documents, which can change what is offered here.
+    edits_elsewhere: u64,
     /// The run of the language service.
     service_run: u64,
 }
@@ -317,6 +319,7 @@ impl EditorView {
             line: model.caret_line(),
             version: model.version(),
             knowledge: LanguageKnowledge::change_count(app),
+            edits_elsewhere: self.edits_elsewhere(app),
             service_run: self.service_run(),
         })
     }

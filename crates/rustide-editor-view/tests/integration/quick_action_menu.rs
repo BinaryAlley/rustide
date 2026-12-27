@@ -325,6 +325,29 @@ fn apply_when_a_closed_file_changes_too_should_open_it_unsaved() {
     assert_eq!(fixture.text(), SAMPLE);
 }
 
+/// Covers QUICKACT-003: an action that only changes a file behind the active one can change what is offered in this one, so that is
+/// asked for again.
+#[test]
+fn apply_when_only_another_file_changes_should_ask_about_this_one_again() {
+    // Arrange
+    let (fixture, service) = editor_with_known_actions().expect("the file opens");
+    let other = fixture.file("Shelf.cs", "").expect("the file can be written");
+    let asked_about_this = || service.quick_action_calls().iter().filter(|(snapshot, _)| snapshot.to_text() == SAMPLE).count();
+    wait(&fixture, 2_000);
+    choose_first(&fixture);
+    let before = asked_about_this();
+
+    // Act
+    service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(vec![change_at_start(&other, ChangedText::Closed(HASH_OF_NOTHING.to_owned()))])));
+    fixture.settle();
+    wait(&fixture, 2_000);
+
+    // Assert
+    let after = asked_about_this();
+    assert_eq!(open_document(&fixture, "Shelf.cs"), Some((ADDED.to_owned(), true)));
+    assert!(before > 0 && after > before, "{before}, then {after}");
+}
+
 /// Covers QUICKACT-012 and QUICKACT-028: when the change does not go through, the status bar says why, and nothing is changed or left open.
 #[test]
 fn apply_when_the_change_does_not_go_through_should_say_why_and_change_nothing() {

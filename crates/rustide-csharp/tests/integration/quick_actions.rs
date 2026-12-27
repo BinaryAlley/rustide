@@ -152,6 +152,8 @@ fn apply_quick_action_when_the_method_belongs_in_a_closed_file_should_open_it_un
     let (basket, _) = open_document(&shell, "Shop/Basket.cs").unwrap_or_default();
     assert!(basket.contains("void Empty(int limit)") && basket.contains("NotImplementedException") && !basket.contains('\r'), "{basket:?}");
     assert_eq!((active_text(&shell).as_str(), shell.active_state("caret").get("line").and_then(Value::as_u64)), (MISSING_METHOD, Some(7)));
+    let is_error_gone = |waiting: &CSharpShell| !waiting.active_state("diagnostics").to_string().contains("CS1061");
+    assert!(shell.wait_until(is_error_gone), "{}", shell.active_state("diagnostics"));
     assert_eq!(fs::read_to_string(shell.path_of("Shop/Basket.cs")).ok().as_deref(), Some(BASKET));
     shell.open_file("Shop/Basket.cs");
     run_with(&shell, "edit.undo", &[]);

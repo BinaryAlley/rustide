@@ -1002,6 +1002,7 @@ impl EditorView {
     /// that formats.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.follow_formatting(context);
+        self.count_edits(context);
         if self.coming_back.waits_to_be_shown {
             self.update_language_document();
             return;

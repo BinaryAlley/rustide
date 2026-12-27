@@ -87,6 +87,7 @@ impl EditorView {
         context.observe_global::<DocumentEdits>(|this, edits_context| {
             if this.visibility() == DocumentVisibility::Shown {
                 this.follow_diagnostics(edits_context);
+                this.follow_quick_actions(edits_context);
             }
         })
     }
@@ -106,7 +107,7 @@ impl EditorView {
 
     /// Tells the other documents when the text has changed since the last call. An editor that shows the text of another one counts nothing, because that one
     /// does.
-    fn count_edits(&mut self, context: &mut Context<'_, Self>) {
+    pub(crate) fn count_edits(&mut self, context: &mut Context<'_, Self>) {
         let Some(version) = self.model().map(EditorModel::version).filter(|_| self.owns_language_document()) else { return };
         let is_edited = self.diagnostics.counted.is_some_and(|counted| counted != version);
         self.diagnostics.counted = Some(version);
@@ -148,14 +149,15 @@ impl EditorView {
         }
     }
 
+    /// Returns the number of edits of the other documents since Rustide was started.
+    pub(crate) fn edits_elsewhere(&self, app: &App) -> u64 {
+        let edits = app.try_global::<DocumentEdits>().map_or(0, |edits| edits.count);
+        edits.saturating_sub(self.diagnostics.own_edits)
+    }
+
     /// Returns what decides the diagnostics of the document now, or `None` while no text is open.
     pub(crate) fn diagnostics_asked_about(&self, app: &App) -> Option<AskedAbout> {
-        let edits = app.try_global::<DocumentEdits>().map_or(0, |edits| edits.count);
-        Some(AskedAbout {
-            version: self.model()?.version(),
-            knowledge: LanguageKnowledge::change_count(app),
-            edits_elsewhere: edits.saturating_sub(self.diagnostics.own_edits),
-        })
+        Some(AskedAbout { version: self.model()?.version(), knowledge: LanguageKnowledge::change_count(app), edits_elsewhere: self.edits_elsewhere(app) })
     }
 
     /// Returns the wavy lines of `frame`, which shows `model`, as [`lines_in_view`] does; none while the setting hides them (DIAG-035).
