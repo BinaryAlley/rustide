@@ -12,6 +12,7 @@ use std::{
     thread,
 };
 
+use parking_lot::Mutex;
 use rustide_platform::{RecycleBin, hide_console_window, ignores_letter_case};
 use rustide_text::EncodingDetection;
 use rustide_workspace::find_program;
@@ -31,6 +32,7 @@ use crate::{
     repository_hooks::{hooks_setting, read_hooks_folder},
     repository_read::RepositoryRead,
     running_program::{EndOnDrop, RunningProgram},
+    taken_parts::TakenParts,
 };
 
 /// The variables with which a program that starts Rustide, such as a hook, can point Git to another repository than the one of the solution.
@@ -74,6 +76,8 @@ pub struct GitProgram {
     recycle_bin: RecycleBin,
     /// The folder from which operations take the hooks, in place of the one that the configuration names (GITBASE-101).
     hooks_folder: Option<PathBuf>,
+    /// The lines that operations staged or unstaged last, so that the next ones find their place among equal lines (COMPARE-086).
+    taken_parts: Arc<Mutex<Option<TakenParts>>>,
 }
 
 impl GitProgram {
@@ -86,6 +90,7 @@ impl GitProgram {
             is_new_enough: Arc::default(),
             recycle_bin: RecycleBin::of_the_system(),
             hooks_folder: None,
+            taken_parts: Arc::default(),
         }
     }
 
@@ -99,6 +104,11 @@ impl GitProgram {
     /// Returns where the operations of this program delete new files.
     pub(crate) fn recycle_bin(&self) -> RecycleBin {
         self.recycle_bin.clone()
+    }
+
+    /// Returns the note of the lines that were staged or unstaged last, which all operations of this program share.
+    pub(crate) fn taken_parts(&self) -> &Mutex<Option<TakenParts>> {
+        &self.taken_parts
     }
 
     /// Creates the program that a terminal would run as `git`.

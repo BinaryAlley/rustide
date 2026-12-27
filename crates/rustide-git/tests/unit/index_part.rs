@@ -184,3 +184,25 @@ fn text_with_lines_when_rows_are_taken_in_any_order_should_change_nothing_but_th
     }
     assert!(complete_count > 2_000, "only {complete_count} texts were taken over whole");
 }
+
+/// Covers COMPARE-086: the difference has the lines "}", "" and "}", and one "}" is staged. Which one that is nobody can tell, so the empty line is refused,
+/// also when something changed elsewhere. The whole difference still has its place, and so has a line that comes to stand alike either way.
+#[test]
+fn text_with_lines_when_an_equal_line_is_staged_should_refuse_only_what_is_not_certain() {
+    let (left, right) = ("a\nend\n", "a\n}\n\n}\nend\n");
+    let cases = [
+        ("the empty line", added(2), "a\n}\nend\n", Err(PartProblem::Uncertain)),
+        ("the empty line, changed elsewhere", added(2), "0\na\n}\nend\n", Err(PartProblem::Uncertain)),
+        ("the other of the equal lines", added(3), "a\n}\nend\n", Ok("a\n}\n}\nend\n")),
+        ("the whole difference", ChosenLines::All, "a\n}\nend\n", Ok(right)),
+        ("the whole difference, all but one line", ChosenLines::All, "a\n}\n\nend\n", Ok(right)),
+        ("the whole difference, all of it", ChosenLines::All, right, Err(PartProblem::Done)),
+    ];
+    for (case, chosen, now, expected) in cases {
+        // Act
+        let text = part(left, right, &chosen, ComparedSide::Left).text_with_lines(&snapshot(now));
+
+        // Assert
+        assert_eq!(text.as_deref(), expected.as_deref(), "case: {case}");
+    }
+}

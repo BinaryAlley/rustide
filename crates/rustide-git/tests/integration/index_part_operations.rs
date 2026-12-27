@@ -5,7 +5,7 @@ use std::{fs, io, ops::Range};
 use rustide_git::{GitOperation, IndexPart, OperationOutcome, RepositoryPath, fixtures::TestRepository};
 use rustide_text::{EncodingDetection, LineIndex, TextSnapshot, TextVersion};
 
-use crate::git_operations::{failure, run};
+use crate::git_operations::{failure, run, run_with};
 
 /// The file that the tests are about.
 const FILE: &str = "Cart.cs";
@@ -235,4 +235,37 @@ fn stage_part_when_the_file_can_be_run_should_keep_its_mode() {
     // Assert
     assert_eq!(outcome, DONE);
     assert_eq!(staged(&repository), ordinary(&repository, b"a\nX\n").replace("100644", "100755"));
+}
+
+/// Covers COMPARE-083 and COMPARE-086: whoever takes line after line, in whatever order, is never refused and never gets another order of the lines, although
+/// two of them are equal and the comparison goes on showing the texts from before.
+#[test]
+fn stage_part_when_equal_lines_are_taken_one_by_one_should_keep_their_order() {
+    let (without, with) = ("a\nend\n", "a\n}\n\n}\n\nend\n");
+    let orders: [[usize; 4]; 5] = [[1, 2, 3, 4], [4, 3, 2, 1], [3, 2, 1, 4], [2, 4, 3, 1], [3, 1, 4, 2]];
+    for (order, is_staged) in orders.into_iter().flat_map(|order| [(order, true), (order, false)]) {
+        // Arrange
+        let (committed, changed) = if is_staged { (without, with) } else { (with, without) };
+        let repository = repository_with(committed.as_bytes()).expect("git works");
+        fs::write(repository.path(FILE), changed).expect("the file can be written");
+        if !is_staged {
+            repository.git(["add", "--all"]).expect("git works");
+        }
+        let program = repository.program();
+        let mut taken = vec![0, 5, 6];
+
+        for line in order {
+            // Act
+            let row = part((without, lines(1, 1)), (with, lines(line, line + 1)));
+            let row = IndexPart { around: lines(1, 5), ..row };
+            let outcome = run_with(&program, &repository, if is_staged { stage(row) } else { unstage(row) });
+
+            // Assert
+            taken.push(line);
+            taken.sort_unstable();
+            let expected = taken.iter().filter_map(|known| with.split('\n').nth(*known)).collect::<Vec<_>>().join("\n");
+            assert_eq!(outcome, DONE, "line {line} of {order:?}, staged: {is_staged}");
+            assert_eq!(staged(&repository), ordinary(&repository, expected.as_bytes()), "line {line} of {order:?}, staged: {is_staged}");
+        }
+    }
 }

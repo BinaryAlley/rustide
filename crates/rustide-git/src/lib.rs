@@ -134,11 +134,13 @@ mod server_commit;
 mod server_questions;
 mod solution_explorer;
 mod solution_explorer_status;
+mod staged_rows;
 mod stash;
 mod stash_details;
 mod stash_questions;
 mod stored_text;
 mod tab_repository;
+mod taken_parts;
 mod untold_operations;
 mod work_tree_before;
 

@@ -11,7 +11,7 @@ use rustide_platform::{FolderDepth, FolderWatch};
 use crate::reading::{File, file, files, snapshot};
 
 /// Runs `operation` in `repository` with `program` and waits for its outcome, which is `None` when it ended without one.
-fn run_with(program: &GitProgram, repository: &TestRepository, operation: GitOperation) -> Option<OperationOutcome> {
+pub(crate) fn run_with(program: &GitProgram, repository: &TestRepository, operation: GitOperation) -> Option<OperationOutcome> {
     let running = program.start_operation(&repository.folder(), operation);
     running.outcome.recv_blocking().ok()
 }

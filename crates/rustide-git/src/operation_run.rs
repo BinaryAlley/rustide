@@ -135,6 +135,16 @@ impl OperationRun {
         }
     }
 
+    /// Returns the Git program.
+    pub(crate) const fn program(&self) -> &GitProgram {
+        &self.program
+    }
+
+    /// Returns the repository's top folder.
+    pub(crate) fn top_folder(&self) -> &Path {
+        &self.top_folder
+    }
+
     /// Returns the operation that stages files whose conflict markers the user confirmed to stage anyway (GITCONFLICT-021).
     pub(crate) fn with_confirmed_conflict_markers(mut self) -> Self {
         self.is_conflict_markers_confirmed = true;

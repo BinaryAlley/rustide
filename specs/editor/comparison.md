@@ -543,6 +543,11 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     differences can be staged one after the other. Where the staged version has other lines at that place than the
     comparison showed, nothing is done and the message says that the file has changed; where it has the chosen lines
     already, it says that (decision).
+  - Lines keep the order of the text they come from, also among equal ones. After lines of the same comparison were taken
+    one by one in Rustide, their places are known. Otherwise each place that fits is tried: when the staged version gets
+    the same text at all of them, the lines go there, and when not, nothing is done and the message says that the place
+    is not certain and that the whole difference or the whole file can be taken instead. The whole difference can also be
+    taken when some of its lines are staged already (decision, 2026-12-27).
   - The message is "Cart.cs has changed since then. Nothing was staged.", or "unstaged" or "undone" (decision).
   - While the texts are compared again after a change, a difference that is named by its number is refused with a message
     that says so, because the numbers can be others afterwards. The difference with the caret can still be taken

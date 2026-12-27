@@ -14,6 +14,7 @@ use crate::{
     index_part::{PartProblem, has_same_lines},
     operation_run::{OperationRun, failed},
     repository_read::{read_bytes, read_text},
+    taken_parts::TakenParts,
 };
 
 /// How Git marks an ordinary file, and one that can be run.
@@ -65,9 +66,15 @@ impl OperationRun {
             return Err(failed(&format!("{name} has changed since then, or Git stores it in another form. Nothing was {done}.")));
         }
         let into = self.stored_text(part, staged)?;
-        let text = part.text_with_lines(&into.text).map_err(|problem| match problem {
+        let noted = self.program().taken_parts().lock().clone();
+        let before = noted.as_ref().zip(staged).and_then(|(taken, file)| taken.before(self.top_folder(), part, &file.object));
+        let text = before.map_or_else(|| part.text_with_lines(&into.text), |known| part.text_with_lines_after(known, &into.text));
+        let text = text.map_err(|problem| match problem {
             PartProblem::Changed => changed(),
             PartProblem::Done => failed(&format!("These lines of {name} are {done} already.")),
+            PartProblem::Uncertain => failed(&format!(
+                "Equal lines of this difference of {name} are {done} already, so the place of these lines among them is not certain. Nothing was {done}. Take the whole difference, or else the whole file."
+            )),
         })?;
         // A file that the other side does not have goes when nothing is left of it.
         let Some(mode) = staged.or(source).map(|file| file.mode.as_str()).filter(|_| source.is_some() || !text.is_empty()) else {
@@ -83,7 +90,13 @@ impl OperationRun {
         };
         self.check_unchanged(part, staged, changed)?;
         let entry = [format!("{mode} {object}\t").as_bytes(), part.path.as_bytes(), b"\0"].concat();
-        self.change(&["update-index", "-z", "--index-info"], &entry)
+        self.change(&["update-index", "-z", "--index-info"], &entry)?;
+        // Only from the text that the comparison shows, or after lines that were noted, it is known which ones are there.
+        let all_before = before.map(<[_]>::to_vec).or_else(|| has_same_lines(&part.seen, &into.text).then(Vec::new));
+        if let Some(moved) = all_before {
+            *self.program().taken_parts().lock() = TakenParts::new(self.top_folder(), part, moved, object);
+        }
+        Ok(())
     }
 
     /// Checks right before the index is written that it still has `staged`, or returns `changed`.

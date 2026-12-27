@@ -6,7 +6,7 @@ use rustide_text::{
     ComparedSide, EncodingDetection, LineIndex, TextComparison, TextDifference, TextSnapshot, WhiteSpaceAtEnds, apply_edits, edit_with_lines_of,
 };
 
-use crate::RepositoryPath;
+use crate::{RepositoryPath, staged_rows::places_of, taken_parts::MovedLines};
 
 /// Lines that a comparison showed and that are put in the place of others in the staged version of a file: lines of the file when they are staged, and lines of
 /// the last commit when they are unstaged.
@@ -37,6 +37,8 @@ pub(crate) enum PartProblem {
     Changed,
     /// The lines are there already.
     Done,
+    /// Equal lines are there, and between which of them the lines belong cannot be told.
+    Uncertain,
 }
 
 impl IndexPart {
@@ -65,42 +67,126 @@ impl IndexPart {
     ///
     /// Returns why the lines have no place there.
     pub(crate) fn text_with_lines(&self, now: &TextSnapshot) -> Result<String, PartProblem> {
-        let lines = self.place_in(now)?;
-        let edit = edit_with_lines_of(now, lines, &self.source, self.taken.clone());
+        self.text_with(self.place_in(None, now)?, now)
+    }
+
+    /// Does what `text_with_lines` says when `before` are all lines of the same comparison that were taken over until `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the lines have no place there.
+    pub(crate) fn text_with_lines_after(&self, before: &[MovedLines], now: &TextSnapshot) -> Result<String, PartProblem> {
+        self.text_with(self.place_in(Some(before), now)?, now)
+    }
+
+    /// Returns `now` with the taken lines in the place of its lines `lines`.
+    fn text_with(&self, lines: Range<usize>, now: &TextSnapshot) -> Result<String, PartProblem> {
+        let edit = edit_with_lines_of(now, LineIndex::new(lines.start)..LineIndex::new(lines.end), &self.source, self.taken.clone());
         apply_edits(&now.to_text(), &[edit]).map_err(|_| PartProblem::Changed)
     }
 
     /// Returns the lines of `now` that give way to the taken ones.
-    fn place_in(&self, now: &TextSnapshot) -> Result<Range<LineIndex>, PartProblem> {
+    fn place_in(&self, before: Option<&[MovedLines]>, now: &TextSnapshot) -> Result<Range<usize>, PartProblem> {
+        let before = before.or_else(|| has_same_lines(&self.seen, now).then_some(&[]));
+        if let Some(known) = before.map(|moved| self.place_after(moved, now)).transpose()?.flatten() {
+            return Ok(known);
+        }
+        let [seen, source, there] = [&self.seen, &self.source, now].map(all_lines_of);
+        let places = places_of(self, [&seen, &source], &there).ok_or(PartProblem::Uncertain)?;
+        if places.is_empty() { self.place_beside_changes(now, &there) } else { self.agreed_place(places, &there) }
+    }
+
+    /// Returns the lines of `now` that give way when `before` are all lines that were taken over until then, or `None` when these are partly the same.
+    fn place_after(&self, before: &[MovedLines], now: &TextSnapshot) -> Result<Option<Range<usize>>, PartProblem> {
+        if before.iter().any(|(gone, come)| has_all(gone, &self.replaced) && has_all(come, &self.taken)) {
+            return Err(PartProblem::Done);
+        }
+        if before.iter().any(|(gone, come)| have_common(gone, &self.replaced) || have_common(come, &self.taken)) {
+            return Ok(None);
+        }
+        let own = (self.replaced.start, self.taken.start);
+        let above = before.iter().filter(|(gone, come)| (gone.start, come.start) < own);
+        let (gone, come) =
+            above.fold((0_usize, 0_usize), |(gone, come), moved| (gone.saturating_add(count_of(&moved.0)), come.saturating_add(count_of(&moved.1))));
+        let start = self.replaced.start.get().saturating_add(come).saturating_sub(gone);
+        let place = start..start.saturating_add(count_of(&self.replaced));
+        let is_there = lines_of(now, &(LineIndex::new(place.start)..LineIndex::new(place.end))) == lines_of(&self.seen, &self.replaced);
+        Ok(is_there.then_some(place))
+    }
+
+    /// Returns one of `places`, of which there are some, when it makes no difference which: the text is the same with the taken lines at each. Those where the
+    /// lines are already do not count.
+    fn agreed_place(&self, places: Vec<Range<usize>>, there: &[Cow<'_, str>]) -> Result<Range<usize>, PartProblem> {
+        let taken = lines_of(&self.source, &self.taken);
+        let mut open = places.into_iter().filter(|place| there.get(place.clone()) != Some(taken.as_slice()));
+        let first = open.next().ok_or(PartProblem::Done)?;
+        let is_same = |other: &Range<usize>| {
+            let (start, end) = (first.start.min(other.start), first.end.max(other.end));
+            let with_lines = |place: &Range<usize>| {
+                let [above, below] = [start..place.start, place.end..end].map(|around| there.get(around).unwrap_or_default());
+                [above, taken.as_slice(), below].concat()
+            };
+            with_lines(&first) == with_lines(other)
+        };
+        if open.all(|other| is_same(&other)) { Ok(first) } else { Err(PartProblem::Uncertain) }
+    }
+
+    /// Returns the lines of `now`, which are `there`, that give way when it has other lines than those of the comparison somewhere.
+    fn place_beside_changes(&self, now: &TextSnapshot, there: &[Cow<'_, str>]) -> Result<Range<usize>, PartProblem> {
         let comparison = TextComparison::try_new(&self.seen, now, WhiteSpaceAtEnds::Counted, &AtomicBool::new(false)).ok_or(PartProblem::Changed)?;
         let (start, end) = (self.replaced.start, self.replaced.end);
         let is_touched = |lines: &Range<LineIndex>| {
             if start == end { lines.start <= start && start <= lines.end } else { lines.start < end && start < lines.end }
         };
-        let changes = (0..comparison.difference_count()).filter_map(|index| comparison.difference(index));
-        let near: Vec<TextDifference> = changes.take_while(|change| change.left_lines.start <= end).collect();
-        let touching: Vec<&TextDifference> = near.iter().filter(|change| is_touched(&change.left_lines)).collect();
+        let changes: Vec<TextDifference> = (0..comparison.difference_count()).filter_map(|index| comparison.difference(index)).collect();
+        let touching: Vec<&TextDifference> = changes.iter().filter(|change| is_touched(&change.left_lines)).collect();
         if touching.is_empty() {
-            let above = near.iter().rfind(|change| change.left_lines.end <= start);
+            if changes.iter().any(|change| self.can_be_moved_here(change, now)) {
+                return Err(PartProblem::Uncertain);
+            }
+            let above = changes.iter().rfind(|change| change.left_lines.end <= start);
             let (seen_end, now_end) = above.map_or_default(|change| (change.left_lines.end.get(), change.right_lines.end.get()));
             let first = start.get().saturating_sub(seen_end).saturating_add(now_end);
-            return Ok(LineIndex::new(first)..LineIndex::new(first.saturating_add(end.get().saturating_sub(start.get()))));
+            return Ok(first..first.saturating_add(count_of(&self.replaced)));
         }
-        if let ([change], true) = (touching.as_slice(), start == end)
-            && let Some(line) = self.place_among(&lines_of(now, &change.right_lines), change.right_lines.start)
-        {
-            return Ok(line..line);
+        if let ([change], true) = (touching.as_slice(), start == end) {
+            let places = self.places_among(&lines_of(now, &change.right_lines), change.right_lines.start);
+            if !places.is_empty() {
+                return self.agreed_place(places, there);
+            }
         }
         Err(if self.is_done(&touching, now) { PartProblem::Done } else { PartProblem::Changed })
     }
 
-    /// Returns the line at which the taken lines come among `there`, the lines from `first` on that are where they go: below those that the source has above
-    /// them and above those that it has below them. Returns `None` when others are there.
-    fn place_among(&self, there: &[Cow<'_, str>], first: LineIndex) -> Option<LineIndex> {
+    /// Returns whether `change`, by which the staged text `now` differs from the seen one, can just as well be where the part is: lines that came or went can
+    /// be moved past lines that are equal to them.
+    fn can_be_moved_here(&self, change: &TextDifference, now: &TextSnapshot) -> bool {
+        let (text, moved) = if change.left_lines.is_empty() {
+            (now, &change.right_lines)
+        } else if change.right_lines.is_empty() {
+            (&self.seen, &change.left_lines)
+        } else {
+            return false;
+        };
+        let (first, end) = (moved.start.get(), moved.end.get());
+        let line = |number: usize| text.line_text(LineIndex::new(number));
+        // Beside lines that go, it has to be moved over one of them.
+        let into = usize::from(!self.replaced.is_empty());
+        if change.left_lines.end <= self.replaced.start {
+            let distance = count_of(&(change.left_lines.end..self.replaced.start)).saturating_add(into);
+            return (0..distance).all(|step| line(first.saturating_add(step)) == line(end.saturating_add(step)));
+        }
+        let distance = count_of(&(self.replaced.end..change.left_lines.start)).saturating_add(into);
+        (1..=distance).all(|step| first.checked_sub(step).is_some_and(|above| line(above) == line(end.saturating_sub(step))))
+    }
+
+    /// Returns the places at which the taken lines can come among `there`, the lines from `first` on that are where they go: below those that the source has
+    /// above them and above those that it has below them. There are none when others are there.
+    fn places_among(&self, there: &[Cow<'_, str>], first: LineIndex) -> Vec<Range<usize>> {
         let above = lines_of(&self.source, &(self.around.start..self.taken.start));
         let below = lines_of(&self.source, &(self.taken.end..self.around.end));
         let fits = |count: &usize| there.split_at_checked(*count).is_some_and(|(before, after)| is_part_of(before, &above) && is_part_of(after, &below));
-        (0..=there.len()).rev().find(fits).map(|count| LineIndex::new(first.get().saturating_add(count)))
+        (0..=there.len()).filter(fits).map(|count| first.get().saturating_add(count)).map(|line| line..line).collect()
     }
 
     /// Returns whether `changes`, those that the staged text `now` has at the lines, are what the part would do.
@@ -114,6 +200,26 @@ impl IndexPart {
         let taken = lines_of(&self.source, &self.taken);
         changes.iter().any(|change| lines_of(now, &change.right_lines).windows(taken.len()).any(|lines| lines == taken))
     }
+}
+
+/// Returns how many lines `lines` are.
+pub(crate) fn count_of(lines: &Range<LineIndex>) -> usize {
+    lines.end.get().saturating_sub(lines.start.get())
+}
+
+/// Returns whether `lines` has all of `others`.
+pub(crate) fn has_all(lines: &Range<LineIndex>, others: &Range<LineIndex>) -> bool {
+    others.is_empty() || (lines.start <= others.start && others.end <= lines.end)
+}
+
+/// Returns whether a line is in both.
+pub(crate) fn have_common(lines: &Range<LineIndex>, others: &Range<LineIndex>) -> bool {
+    lines.start.max(others.start) < lines.end.min(others.end)
+}
+
+/// Returns all lines of `text` without their line breaks.
+fn all_lines_of(text: &TextSnapshot) -> Vec<Cow<'_, str>> {
+    lines_of(text, &(LineIndex::new(0)..LineIndex::new(text.line_count())))
 }
 
 /// Returns the lines `lines` of `text` without their line breaks.
