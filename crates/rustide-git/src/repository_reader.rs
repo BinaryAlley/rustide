@@ -6,8 +6,8 @@ use async_channel::Receiver;
 use rustide_text::EncodingDetection;
 
 use crate::{
-    BranchListing, CommitFile, CommitSets, CommittedVersion, ComparedCommits, ComparedNames, GitConfiguration, GitMessage, HistoryCommit, HistoryReading,
-    HistoryRequest, RefsReading, RepositoryPath, RepositoryReading,
+    AnnotatedLines, AnnotationRequest, BranchListing, CommitFile, CommitSets, CommittedVersion, ComparedCommits, ComparedNames, GitConfiguration, GitMessage,
+    HistoryCommit, HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading, StoredText,
 };
 
 /// Reads the state of repositories. [`crate::GitProgram`] does it with the installed Git.
@@ -45,6 +45,26 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     /// asks Git more than reading the text alone does. Blocks, so it is called on a background thread (AGENTS.md rule 24). Whoever tells an agent of the answer
     /// checks first that it may read the file (COMPARE-105).
     fn read_committed_version(&self, top_folder: &Path, commit: &str, path: &RepositoryPath, detection: EncodingDetection, limit: usize) -> CommittedVersion;
+
+    /// Reads the text that Git has stored for the file at `path` in `commit` of the repository at `top_folder`, without the conversions of a checkout, for
+    /// which Git can start programs that the repository names (GITLINK-044). The path is found as [`RepositoryReader::read_committed_file`] finds it. Blocks,
+    /// so it is called on a background thread (AGENTS.md rule 24).
+    ///
+    /// # Errors
+    ///
+    /// Returns in a sentence why there is no text whose lines Git can tell apart: the commit has no such file, it is none or has more than `limit` bytes, or
+    /// what Git stores is not what the file holds.
+    fn read_stored_text(&self, _top_folder: &Path, _commit: &str, _path: &RepositoryPath, _: EncodingDetection, _limit: usize) -> Result<StoredText, String> {
+        Err("This reader has no stored texts.".to_owned())
+    }
+
+    /// Starts asking who changed the lines of the version that `request` names last, in the repository at `top_folder`, and returns at once (GITLINK-040,
+    /// GITLINK-044). The lines arrive in parts as they are found, the wanted ones first. No program that the repository names is started (GITBASE-097).
+    fn start_annotation_read(&self, _top_folder: &Path, _request: AnnotationRequest) -> RunningAnnotationRead {
+        let (sender, found) = async_channel::bounded(1);
+        let _is_sent: bool = sender.try_send(Err("This reader cannot tell who changed a line.".to_owned())).is_ok();
+        RunningAnnotationRead { found, guard: None }
+    }
 
     /// Returns whether the file at `file` in the repository at `top_folder` is the same as the version of `path` in `commit`, which it is when Git would store
     /// both under one id, or `None` when Git cannot tell it (GITLINK-027). Neither is held in memory by Rustide, however large it is. Blocks, so it is called
@@ -199,5 +219,21 @@ pub struct RunningComparedRead {
 impl fmt::Debug for RunningComparedRead {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("RunningComparedRead").field("result", &self.result).finish_non_exhaustive()
+    }
+}
+
+/// A read of who changed the lines of a file that was started. Dropping it ends the read, because nobody wants the rest any more.
+///
+/// Keep the whole value until the end, as for [`RunningRead`].
+pub struct RunningAnnotationRead {
+    /// Where the lines arrive, in any order, and at last why Git could not tell the others, if that is so. It closes when the read has ended.
+    pub found: Receiver<Result<AnnotatedLines, String>>,
+    /// What ends the read when it is dropped. A reader that notices the closed channel by itself needs nothing here.
+    pub guard: Option<Box<dyn Send>>,
+}
+
+impl fmt::Debug for RunningAnnotationRead {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("RunningAnnotationRead").field("found", &self.found).finish_non_exhaustive()
     }
 }

@@ -166,23 +166,46 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 - **GITLINK-040** (L4) — **Blame (Annotate)** shows, left of the text, for each line its last commit: the commit's short
   id as a link, author and date (observed). Lines of the same commit that follow each other form one block, which shows
   it once, at its first line (observed). The blocks have two fills in turn, and the block with the caret's line a blue
-  one (observed; #383838, #252526 and #007ACC, the column 200 px wide).
+  one (observed; #383838, #252526 and #007ACC, the column 200 px wide). The column is at the left edge, before the
+  indicator margin, and grows with the zoom (decision). The date is that of the author, in the computer's time zone, as
+  year, month and day; a name that is too long is cut off (decision).
 - **GITLINK-041** (L4) — It is run from the context menus of the Git Changes window (capture), Solution Explorer and
   the editor (observed), and opens a tab of its own, whose title holds the file's name, the commit and "(Annotated)";
   its text cannot be changed and has no change marks or reference counts (observed). Running it again goes to that tab,
   and closing the tab ends it (inferred). It is disabled for a file without commits and for one that is no text (public
-  documentation).
+  documentation). Decisions:
+  - The tab shows the file as it was when the command ran, with the changes that are not saved. Running it again
+    brings the tab up to date, with the caret in its line.
+  - When another commit is checked out, the notes are read again for the same text, and the title follows.
+  - Whether a file is text is found out when it is read, so for one that is none the command says so in the message bar
+    and opens nothing. The same holds for a file above 16 MiB.
+  - A row in a menu annotates the file that it is for, as it is now, also in the files of an older commit.
+  - Without a `path` it takes the active document.
 - **GITLINK-042** (L4) — Lines changed since the last commit show "Not committed" (decision; the product "Local",
-  observed).
+  observed). Rustide compares the text of that commit with the shown one for it, so line endings and the encoding make
+  no line a changed one (decision). The empty line behind the last line break has no note.
 - **GITLINK-043** (L4) — A click on the id shows the commit's details in a tab (observed; GITHISTORY-050), from
   stage 6 on. A block's tooltip gives the whole id, author and committer with e-mail addresses and dates, whether the
   lines were added or changed, their numbers, the repository's and the file's path, and the whole message (observed).
   Its context menu holds "View Commit Details"; "View History", "Compare with Previous..." and "Annotate This Version"
   (observed).
 - **GITLINK-044** (L4) — The notes appear in parts, from the visible lines on, and the work can be cancelled
-  (decision). They need an extension point for a margin with text in the editor.
+  (decision). They need an extension point for a margin with text in the editor. Decisions:
+  - Git is asked about the version of the last commit, never about the file on the disk, and the text that it has
+    stored is read without conversions, so that it starts no program that the repository names (GITBASE-097). A file for
+    which the repository names a filter, and one in an encoding in which Git takes the lines apart elsewhere, are not
+    annotated, and the message bar says why.
+  - A file that was moved as a whole keeps the notes from before. Commits that the user's `blame.ignoreRevsFile` names
+    are looked past, as Git does.
+  - Where the history on this computer begins because it was fetched only in part, the lines can be older than the commit
+    that is named; the date has `≤` before it then.
+  - When Git ends without having told of every line, the lines keep their empty notes and the tab says why above the
+    text.
 - **GITLINK-045** (L4) — Automation: `git.toggle-annotate` (`path`); the notes are a long state, `git.annotations`, for
-  the active document, one item for each line.
+  the active document, one item for each line. An item has the line's number and either `isCommitted: false` or the
+  commit with author, e-mail address, date and first line of the message, the path and the line that it had there. While
+  Git reads, `isReading` is true and lines that it has not told of have `isCommitted: null`. An agent gets the state only
+  when the file is open to it, and a path from before a move only when that is open to it too (decision).
 
 ## Edge cases
 

@@ -16,7 +16,8 @@ use rustide_user_interface::MAXIMUM_CHANGE_MARK_BYTES;
 use rustide_workspace::TextFile;
 
 use crate::{
-    CommittedVersion, GitMessage, GitProgram, IndexStage, RepositoryPath, commit_files::finish_reading, history_read, repository_snapshot::document_path_in,
+    CommittedVersion, GitMessage, GitProgram, IndexStage, RepositoryPath, StoredText, commit_files::finish_reading, history_read,
+    repository_snapshot::document_path_in,
 };
 
 /// How many times larger a text can be in the form that Git stores than in the one that a checkout writes. A character takes at most three bytes in UTF-8 for
@@ -85,6 +86,58 @@ fn find_version(
         }
         Err(reason) => CommittedVersion::NotText { reason, size, date },
     }))
+}
+
+/// Returns the text that Git has stored for `path` in `commit` of the repository at `top_folder`, in the encoding that `detection` finds, without the
+/// conversions of a checkout, so that no program of the repository is started (GITBASE-097, GITLINK-044). Blocks, so it is called on a background thread
+/// (AGENTS.md rule 24).
+///
+/// # Errors
+///
+/// Returns in a sentence why there is no such text.
+pub(crate) fn read_stored(
+    program: &GitProgram,
+    top_folder: &Path,
+    commit: &str,
+    (path, detection, limit): (&RepositoryPath, EncodingDetection, usize),
+) -> Result<StoredText, String> {
+    let said = |error: GitMessage| {
+        // What Git says can name files, and agents read the message bar (GITLINK-027).
+        tracing::debug!(reason = %error.reason(), "the stored text of a file could not be read");
+        "Git cannot read the version of the last commit.".to_owned()
+    };
+    if program.is_missing() {
+        return Err("Git was not found on this computer.".to_owned());
+    }
+    if is_no_commit(commit) {
+        return Err(format!("{commit} is not a commit."));
+    }
+    let found = find_file(program, top_folder, commit, path).map_err(said)?;
+    let (stored_path, entry) = found.ok_or_else(|| "The last commit does not have this file.".to_owned())?;
+    let maximum = u64::try_from(limit).unwrap_or(u64::MAX);
+    if entry.size.is_none_or(|size| size > maximum) {
+        return Err("The file is too large to tell who changed its lines.".to_owned());
+    }
+    let place = path_on_this_computer(&stored_path).map_err(said)?;
+    if has_filter(program, top_folder, &place).map_err(said)? {
+        return Err("The repository has another program change this file for Git, so its lines are not those that Git knows.".to_owned());
+    }
+    let mut command = program.reading_command(&["cat-file", "blob", &entry.object]);
+    let bytes = finish_reading(command.current_dir(top_folder).stdin(Stdio::null())).map_err(said)?;
+    let decoded = detection.decode_file(&place, &bytes).map_err(|error| format!("Git cannot tell who changed the lines: {error}."))?;
+    let line_breaks = |counted: &[u8]| counted.split(|byte| *byte == b'\n').count();
+    if line_breaks(&bytes) != line_breaks(decoded.text.as_bytes()) {
+        return Err("Git takes the lines of this file apart in another place, because of its encoding.".to_owned());
+    }
+    Ok(StoredText { path: stored_path, text: decoded.text })
+}
+
+/// Returns whether the attributes of the file at `path` name a filter, a program that changes what Git stores of it. Looking there starts none.
+fn has_filter(program: &GitProgram, top_folder: &Path, path: &Path) -> Result<bool, GitMessage> {
+    let mut command = program.reading_command(&["check-attr", "-z", "filter", "--"]);
+    let output = finish_reading(command.arg(path).current_dir(top_folder).stdin(Stdio::null()))?;
+    let value = output.split(|byte| *byte == 0).nth(2).unwrap_or_default();
+    Ok(![&b"unspecified"[..], b"unset", b"set", b""].contains(&value))
 }
 
 /// Returns whether Git would store the file at `file` in the repository at `top_folder` under the same id as the version of `path` in `commit`, or `None` when

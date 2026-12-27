@@ -17,8 +17,10 @@ use rustide_text::EncodingDetection;
 use rustide_workspace::find_program;
 
 use crate::{
-    CommitFile, CommitSets, CommittedVersion, ComparedNames, GitConfiguration, GitMessage, GitOperation, HistoryCommit, HistoryReading, HistoryRequest,
-    OperationRunner, RefsReading, RepositoryPath, RepositoryReader, RunningBranchRead, RunningComparedRead, RunningOperation, RunningRead,
+    AnnotationRequest, CommitFile, CommitSets, CommittedVersion, ComparedNames, GitConfiguration, GitMessage, GitOperation, HistoryCommit, HistoryReading,
+    HistoryRequest, OperationRunner, RefsReading, RepositoryPath, RepositoryReader, RunningAnnotationRead, RunningBranchRead, RunningComparedRead,
+    RunningOperation, RunningRead, StoredText,
+    annotation_read::read_annotations,
     branch_read::read_branch_list,
     commit_cancellation::CommitCancellation,
     commit_files, committed_file,
@@ -280,6 +282,28 @@ impl RepositoryReader for GitProgram {
             tracing::error!(%error, "nothing can be compared because no thread could be started");
         }
         RunningComparedRead { result, guard: Some(Box::new(EndOnDrop::new(running))) }
+    }
+
+    fn read_stored_text(
+        &self,
+        top_folder: &Path,
+        commit: &str,
+        path: &RepositoryPath,
+        detection: EncodingDetection,
+        limit: usize,
+    ) -> Result<StoredText, String> {
+        committed_file::read_stored(self, top_folder, commit, (path, detection, limit))
+    }
+
+    fn start_annotation_read(&self, top_folder: &Path, request: AnnotationRequest) -> RunningAnnotationRead {
+        let (sender, found) = async_channel::unbounded();
+        let running = Arc::new(RunningProgram::default());
+        let (program, folder, ending) = (self.clone(), top_folder.to_owned(), Arc::clone(&running));
+        let spawned = thread::Builder::new().name("git annotate".to_owned()).spawn(move || read_annotations(program, folder, &request, ending, &sender));
+        if let Err(error) = spawned {
+            tracing::error!(%error, "nobody can be told who changed the lines because no thread could be started");
+        }
+        RunningAnnotationRead { found, guard: Some(Box::new(EndOnDrop::new(running))) }
     }
 
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {

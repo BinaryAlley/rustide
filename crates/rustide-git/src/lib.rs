@@ -7,6 +7,8 @@
 mod agent_operations;
 mod agent_paths;
 mod agent_reach;
+mod annotated_lines;
+mod annotation_read;
 mod author_image_downloader;
 mod author_picture_url;
 mod author_pictures;
@@ -127,6 +129,7 @@ mod solution_explorer_status;
 mod stash;
 mod stash_details;
 mod stash_questions;
+mod stored_text;
 mod untold_operations;
 mod work_tree_before;
 
@@ -134,6 +137,7 @@ mod work_tree_before;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+pub use annotated_lines::{AnnotatedCommit, AnnotatedLines, AnnotationRequest};
 pub use author_image_downloader::AuthorImageDownloader;
 pub use branch::{Branch, BranchCommit, UniqueCommits};
 pub use branch_list::BranchList;
@@ -174,8 +178,9 @@ pub use program_starter::{ProgramStarter, SystemProgramStarter};
 pub use remote::Remote;
 pub use remote_ahead::RemoteAhead;
 pub use repository_path::RepositoryPath;
-pub use repository_reader::{RepositoryReader, RunningBranchRead, RunningComparedRead, RunningRead};
+pub use repository_reader::{RepositoryReader, RunningAnnotationRead, RunningBranchRead, RunningComparedRead, RunningRead};
 pub use repository_reading::RepositoryReading;
 pub use repository_snapshot::{CommitCounts, FollowedBranch, LastCommit, RepositorySnapshot};
 pub use server_commit::ServerCommit;
 pub use stash::Stash;
+pub use stored_text::StoredText;

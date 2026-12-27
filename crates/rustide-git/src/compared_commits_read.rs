@@ -157,7 +157,7 @@ impl ComparedRead {
 }
 
 /// Returns in a sentence why Git could not read something.
-fn said(reading: RepositoryReading) -> String {
+pub(crate) fn said(reading: RepositoryReading) -> String {
     match reading {
         RepositoryReading::Unreadable { message } => message.reason().to_owned(),
         RepositoryReading::GitNotFound => "Git was not found on this computer.".to_owned(),
