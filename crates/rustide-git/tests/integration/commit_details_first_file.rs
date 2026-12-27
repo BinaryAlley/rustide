@@ -76,7 +76,7 @@ fn open_commit_details_in_new_tab_when_a_path_is_named_should_show_that_file() {
 
     // Assert
     assert_eq!([first, second], [CommandOutcome::Completed, CommandOutcome::Completed]);
-    assert_eq!(details_tabs(&window), [json!(format!("commit-details:{commit}"))]);
+    assert_eq!(details_tabs(&window), [json!(format!("commit-details:0:{commit}"))]);
 }
 
 /// Covers GITHISTORY-050: when the commit does not change the file, the tab opens with the topmost one and the status bar says so.
@@ -140,5 +140,5 @@ fn margin_link_when_clicked_should_open_the_details_with_the_file_of_the_note() 
 
     // Assert
     assert!(is_clicked);
-    assert_eq!(details_tabs(&window), [json!(format!("commit-details:{changed}"))]);
+    assert_eq!(details_tabs(&window), [json!(format!("commit-details:0:{changed}"))]);
 }

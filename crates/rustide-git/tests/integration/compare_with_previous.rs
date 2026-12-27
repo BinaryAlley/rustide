@@ -589,7 +589,7 @@ fn window_with_an_unreadable_commit() -> Result<(RepositoryWindow, String), Stri
 fn commit_details_when_the_files_cannot_be_read_should_say_why_and_offer_nothing_else() {
     // Arrange
     let (mut window, commit) = window_with_an_unreadable_commit().expect("the window opens");
-    let tab = format!("commit-details:{commit}");
+    let tab = format!("commit-details:0:{commit}");
     let tab_state = |documents: &Value| {
         let listed = documents["documents"].as_array().cloned().unwrap_or_default();
         listed.into_iter().find(|entry| entry["path"] == json!(tab)).map_or_default(|entry| entry["state"].clone())

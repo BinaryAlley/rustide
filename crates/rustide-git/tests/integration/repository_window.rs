@@ -567,7 +567,7 @@ fn show_commit_details_should_show_its_files_toggle_full_height_and_open_in_a_ta
     let details_tab = documents
         .get("documents")
         .and_then(Value::as_array)
-        .and_then(|entries| entries.iter().find(|entry| entry.get("path") == Some(&json!(format!("commit-details:{head}")))))
+        .and_then(|entries| entries.iter().find(|entry| entry.get("path") == Some(&json!(format!("commit-details:0:{head}")))))
         .cloned()
         .unwrap_or_default();
     assert_eq!(details_tab.get("title"), Some(&json!(format!("Commit {short}"))));
@@ -2025,7 +2025,7 @@ fn open_commit_details_in_new_tab_when_a_commit_is_named_should_open_that_one_an
         // Assert
         assert_eq!(outcome, CommandOutcome::Completed, "named: {named}");
         wait_for_a_details_tab(&window);
-        assert_eq!(documents_with_the_active_first(&window), [format!("commit-details:{wanted}"), DOCUMENT.to_owned()], "named: {named}");
+        assert_eq!(documents_with_the_active_first(&window), [format!("commit-details:0:{wanted}"), DOCUMENT.to_owned()], "named: {named}");
         window.settle();
         assert_eq!(told(&window), before, "named: {named}");
     }
@@ -2062,5 +2062,5 @@ fn open_commit_details_in_new_tab_when_the_window_is_not_open_should_open_the_na
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
     wait_for_a_details_tab(&window);
-    assert_eq!(documents_with_the_active_first(&window), [format!("commit-details:{head}")]);
+    assert_eq!(documents_with_the_active_first(&window), [format!("commit-details:0:{head}")]);
 }
