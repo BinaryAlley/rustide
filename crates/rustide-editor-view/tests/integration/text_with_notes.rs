@@ -20,10 +20,10 @@ use rustide_testkit::link_folder;
 use rustide_text::TextEncoding;
 use rustide_user_interface::{AgentFolders, CommandDispatcher, DocumentEntry, DocumentView, FolderPlace, OUTSIDE_REFUSAL, StatusMessage, TooltipView};
 use rustide_workspace::TextFile;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::{comparison_document::status, editor_fixture::EditorFixture};
+use crate::{agent_operations::operation_of, comparison_document::status, editor_fixture::EditorFixture};
 
 /// A tab that holds an editor with notes.
 struct Holder {
@@ -390,10 +390,16 @@ fn run_when_a_text_with_notes_is_open_should_copy_at_once_only_for_a_person() {
         // Act
         let outcome = noted.run(origin, "edit.copy", &[]);
         let at_once = noted.clipboard();
+        let running = operation_of(&noted.fixture, origin, &outcome);
         noted.fixture.wait_for_structure();
 
         // Assert
-        assert_eq!(outcome, CommandOutcome::Completed, "an agent: {is_an_agent}");
+        let ended = operation_of(&noted.fixture, origin, &outcome);
+        if is_an_agent {
+            assert_eq!((&running["status"], &ended["status"], &ended["message"]), (&json!("running"), &json!("finished"), &Value::Null), "{outcome:?}");
+        } else {
+            assert_eq!(outcome, CommandOutcome::Completed);
+        }
         assert_eq!(at_once.as_deref() == Some("kept"), is_an_agent, "{at_once:?}");
         assert_eq!(noted.clipboard().map(|text| text.replace("\r\n", "\n")).as_deref(), Some("one\ntwo\n"), "an agent: {is_an_agent}");
     }
@@ -423,7 +429,8 @@ fn run_when_another_tab_is_shown_meanwhile_should_copy_nothing_for_an_agent() {
     noted.fixture.open("Other.cs", "other\n").expect("the other document opens");
 
     // Assert
-    assert_eq!(outcome, CommandOutcome::Completed);
+    let ended = operation_of(&noted.fixture, AGENT, &outcome);
+    assert_eq!((&ended["status"], &ended["message"]), (&json!("failed"), &json!(status(&noted.fixture))), "{outcome:?}");
     assert_eq!(noted.clipboard().as_deref(), Some("kept"));
     assert!(status(&noted.fixture).contains("Another tab"), "{}", status(&noted.fixture));
 }

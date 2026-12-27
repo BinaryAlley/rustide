@@ -13,7 +13,7 @@ use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StatePart, Sta
 use serde_json::{Value, json};
 
 use crate::{
-    agent_folders::{OUTSIDE_REFUSAL, run_as_agent},
+    agent_folders::{OUTSIDE_REFUSAL, how_it_ended, run_as_agent},
     branches_support::shell_with_repository,
     compared_commits::repository_with_parted_branches,
     git_shell::{GitShell, field},
@@ -499,11 +499,11 @@ fn next_difference_when_the_other_files_are_closed_to_the_agent_should_say_that_
     // Act
     for command in ["comparison.next-difference", "comparison.next-difference", "comparison.previous-difference", "comparison.previous-difference"] {
         let outcome = run_as_agent(&shell, None, &[], command, &[]);
-        told.push((outcome, shell.context.read(StatusMessage::text).to_string(), place_in(&shell).0));
+        told.push((how_it_ended(&shell, &outcome), shell.context.read(StatusMessage::text).to_string(), place_in(&shell).0));
     }
 
     // Assert
-    let expected = (CommandOutcome::Completed, "There are no more differences.".to_owned(), "folder/open.txt".to_owned());
+    let expected = ([json!("finished"), Value::Null], "There are no more differences.".to_owned(), "folder/open.txt".to_owned());
     assert_eq!(told, vec![expected; 4]);
 }
 
@@ -581,7 +581,7 @@ fn next_difference_when_the_nearest_file_is_behind_a_link_should_pass_over_it_fo
 
     // Assert
     let files = finish(&shell);
-    assert_eq!(outcomes, [CommandOutcome::Completed, CommandOutcome::Completed]);
+    assert_eq!(outcomes.each_ref().map(|outcome| how_it_ended(&shell, outcome)), [[json!("finished"), Value::Null], [json!("finished"), Value::Null]]);
     assert_eq!(files["chosenFile"]["path"], "folder/a.txt", "{files}");
     assert_eq!((&files["problem"], shell.context.read(StatusMessage::text).as_ref()), (&Value::Null, "There is no other file to compare."));
 }

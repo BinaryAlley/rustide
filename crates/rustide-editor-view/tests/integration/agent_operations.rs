@@ -55,6 +55,15 @@ fn go_to_second(fixture: &EditorFixture, origin: CommandOrigin) -> CommandOutcom
     fixture.context.update(|app| CommandDispatcher::run_for(app, origin, run))
 }
 
+/// Returns the operation that `outcome` answered `reader` with, as that reads it now, or nothing when the command answered otherwise or the state has none
+/// under that number.
+pub(crate) fn operation_of(fixture: &EditorFixture, reader: CommandOrigin, outcome: &CommandOutcome) -> Value {
+    let CommandOutcome::Started { operation: number } = outcome else { return Value::Null };
+    let told = operations(fixture, reader);
+    let found = told.as_array().and_then(|all| all.iter().find(|entry| entry["operation"] == json!(number)));
+    found.cloned().unwrap_or_default()
+}
+
 /// Returns the operations as `reader` reads them.
 fn operations(fixture: &EditorFixture, reader: CommandOrigin) -> Value {
     let state = fixture.context.update(|app| CommandDispatcher::run_for(app, reader, |origin_app| StateRegistry::read(origin_app, "editor.agent-commands")));

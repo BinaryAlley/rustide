@@ -109,6 +109,16 @@ pub(crate) fn run_as_agent(
     outcome
 }
 
+/// Returns how the operation ended that `outcome` answered an agent with, as the state `editor.agent-commands` tells that agent: its status and its message.
+/// They are nothing when the command answered otherwise, or when the state has no such operation.
+pub(crate) fn how_it_ended(shell: &GitShell, outcome: &CommandOutcome) -> [Value; 2] {
+    let CommandOutcome::Started { operation: number } = outcome else { return [Value::Null, Value::Null] };
+    let read = |app: &mut App| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StateRegistry::read(agent_app, "editor.agent-commands"));
+    let told = shell.context.update(read).unwrap_or_default();
+    let found = told["operations"].as_array().and_then(|all| all.iter().find(|entry| entry["operation"] == json!(number)));
+    ["status", "message"].map(|field| found.map_or(Value::Null, |entry| entry[field].clone()))
+}
+
 /// Returns what `outcome` answered in a word: started, asked, completed or [`REFUSED_AS_OUTSIDE`], and any other answer as it is.
 fn answer_of(outcome: &CommandOutcome) -> String {
     match outcome {

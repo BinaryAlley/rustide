@@ -13,7 +13,7 @@ use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, State
 use serde_json::{Value, json};
 
 use crate::{
-    agent_folders::{OUTSIDE_REFUSAL, path_in_repository, run_as_agent, window_above_the_solution},
+    agent_folders::{OUTSIDE_REFUSAL, how_it_ended, path_in_repository, run_as_agent, window_above_the_solution},
     changes_window::modified,
     repository_window::RepositoryWindow,
 };
@@ -721,7 +721,8 @@ fn peek_difference_when_an_agent_runs_it_in_its_folders_should_open_the_view() {
     let closed = run_as_agent(&window.git.shell, None, &[], "editor.peek-close", &[]);
 
     // Assert
-    assert_eq!((outcome, closed), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(how_it_ended(&window.git.shell, &closed), [json!("finished"), Value::Null], "{closed:?}");
     assert_eq!((shown["line"].clone(), shown["lineActions"][0].clone()), (json!(10), json!("Stage Line 10")), "{shown}");
 }
 

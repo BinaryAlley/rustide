@@ -11,7 +11,10 @@ use rustide_testkit::link_folder;
 use rustide_user_interface::{CommandDispatcher, OUTSIDE_REFUSAL, StatusMessage, fixtures::switch_agent_permissions_off};
 use serde_json::{Value, json};
 
-use crate::{agent_folders::run_as_agent, repository_window::RepositoryWindow};
+use crate::{
+    agent_folders::{how_it_ended, run_as_agent},
+    repository_window::RepositoryWindow,
+};
 
 /// Stages a difference.
 const STAGE: &str = "git.stage-difference";
@@ -375,7 +378,8 @@ fn difference_commands_when_an_agent_runs_them_should_need_a_permission_only_to_
     assert!(is_staged(&window, "one\ntwo\nthree\nfour\n5\n"));
     assert!(matches!(&refused, CommandOutcome::Failed { message } if message.contains("Discard Unsaved Work")), "{refused:?}");
     assert_eq!(count_after_refusal, json!(2));
-    assert_eq!(undone, CommandOutcome::Completed);
+    assert_eq!(how_it_ended(&window.git.shell, &undone), [json!("finished"), Value::Null], "{undone:?}");
+    assert_eq!(state(&mut window)["differenceCount"], json!(1));
 }
 
 /// Covers COMPARE-086 and COMPARE-101: a version from Git has another number as soon as another text is loaded there, so that arguments for the earlier one
@@ -443,7 +447,7 @@ fn undo_difference_when_something_changes_during_the_look_at_the_disk_should_do_
         let status = status_at_the_end(&window);
 
         // Assert
-        assert_eq!(outcome, CommandOutcome::Completed, "{case}");
+        assert_eq!(how_it_ended(&window.git.shell, &outcome), [json!("failed"), json!(status)], "{case}: {outcome:?}");
         assert!(status.contains(said), "{case}: {status}");
         if case == "tab" {
             let path = window.repo.path(FILE).to_string_lossy().into_owned();
@@ -469,7 +473,8 @@ fn undo_difference_when_the_caret_moves_during_the_look_at_the_disk_should_undo_
     let after = state(&mut window);
 
     // Assert
-    assert_eq!((outcome, moved), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(moved, CommandOutcome::Completed);
+    assert_eq!(how_it_ended(&window.git.shell, &outcome), [json!("finished"), Value::Null], "{outcome:?}");
     assert_eq!(after["differenceCount"], json!(1), "{after}");
     assert_eq!(after["differences"][0]["right"]["firstLine"], json!(5), "the second difference stays: {after}");
 }

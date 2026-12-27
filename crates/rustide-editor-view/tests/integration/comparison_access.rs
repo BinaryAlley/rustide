@@ -11,7 +11,7 @@ use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::editor_fixture::EditorFixture;
+use crate::{agent_operations::operation_of, editor_fixture::EditorFixture};
 
 /// The agent that may use the folder of the files.
 const AGENT: CommandOrigin = CommandOrigin::Agent(Some(AgentConnectionId::new(1)));
@@ -132,7 +132,7 @@ fn run_when_a_link_closes_a_comparison_in_a_tab_unread_should_refuse_an_agent() 
 }
 
 /// Covers COMPARE-104 and COMPARE-105: in a comparison that is open to it an agent does what a person does, once it is known where the files lie. A person's
-/// command does not wait for that.
+/// command does not wait for that and is over at once, while the agent's is an operation that has finished later.
 #[test]
 fn run_when_a_comparison_in_a_tab_is_open_should_act_at_once_only_for_a_person() {
     for origin in [CommandOrigin::User, AGENT] {
@@ -143,10 +143,16 @@ fn run_when_a_comparison_in_a_tab_is_open_should_act_at_once_only_for_a_person()
         // Act
         let outcome = compared.run(origin, "comparison.go-to-difference", Some(("index", "1")));
         let at_once = compared.seen()["currentDifference"].clone();
+        let running = operation_of(&compared.fixture, origin, &outcome);
         compared.fixture.wait_for_structure();
 
         // Assert
-        assert_eq!(outcome, CommandOutcome::Completed, "an agent: {is_an_agent}");
+        let ended = operation_of(&compared.fixture, origin, &outcome);
+        if is_an_agent {
+            assert_eq!((&running["status"], &ended["status"], &ended["message"]), (&json!("running"), &json!("finished"), &Value::Null), "{outcome:?}");
+        } else {
+            assert_eq!(outcome, CommandOutcome::Completed);
+        }
         assert_eq!(at_once, json!(i32::from(!is_an_agent)), "an agent: {is_an_agent}");
         assert_eq!(compared.seen()["currentDifference"], json!(1), "an agent: {is_an_agent}");
     }
@@ -173,7 +179,8 @@ fn run_when_an_argument_is_wrong_should_answer_an_agent_as_a_person() {
     }
 }
 
-/// Covers COMPARE-105: the command was for the comparison that was shown then, so it does nothing in another one that is shown by the time it may act.
+/// Covers COMPARE-105: the command was for the comparison that was shown then, so it does nothing in another one that is shown by the time it may act, and its
+/// operation has failed with the sentence of the status bar.
 #[test]
 fn run_when_another_comparison_is_shown_meanwhile_should_do_nothing_for_an_agent() {
     // Arrange
@@ -184,7 +191,8 @@ fn run_when_another_comparison_is_shown_meanwhile_should_do_nothing_for_an_agent
     compared.compare("Other.cs").expect("the other comparison opens");
 
     // Assert
-    assert_eq!(outcome, CommandOutcome::Completed);
+    let ended = operation_of(&compared.fixture, AGENT, &outcome);
+    assert_eq!((&ended["status"], &ended["message"]), (&json!("failed"), &json!(compared.status())), "{outcome:?}");
     assert_eq!((&compared.seen()["right"]["name"], &compared.seen()["currentDifference"]), (&json!("Other.cs"), &json!(0)));
     assert!(compared.status().contains("Another comparison"), "{}", compared.status());
 }
