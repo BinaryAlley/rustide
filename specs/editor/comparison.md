@@ -263,7 +263,15 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - What a comparison compares stays. That of a staged file goes on comparing the last commit with the staged version
     after a commit or after unstaging, when both are the same (COMPARE-061). A staged version that is not there any more
     does not exist (COMPARE-064).
-  - Beside the working file, a staged version without a text does not take the place of a text (GITLINK-027).
+  - A comparison opened from the section Changes (COMPARE-071) shows what is not staged yet, for as long as it is open.
+    As soon as something of the file is staged, its left side is the staged version, so a change that was just staged
+    goes away from it. When nothing of the file is staged any more, its left side is the last commit again. It is one
+    tab, whichever of the two is at the left, and another one than that of the comparison with the last commit, which
+    is opened without a section and stays that.
+  - After "Stage Change" in it, the caret goes to the next difference that is left, or to the last one when none comes
+    after. The view moves only when that is not in view. The caret stays where it is when it was moved in the
+    meantime, when no difference is left, and when another program staged something.
+  - Beside the working file, a version from Git without a text does not take the place of a text (GITLINK-027).
   - While another repository is open, a comparison keeps what it shows.
 
 ### Modes
@@ -366,8 +374,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   file that was changed again after staging compares the staged version with the working file (GITLINK-011). In detail
   (decisions):
   - The section of the Git Changes window that the file is in decides, as the argument `section`: `staged` or `changes`.
-    In `changes` a file of which nothing is staged is compared with the last commit. Without `section` it is always the
-    last commit with the file, as from Solution Explorer and the editor. `staged` for a file that is not staged, and the
+    In `changes` a file of which nothing is staged is compared with the last commit, until something of it is staged
+    (COMPARE-051). Without `section` it is always the last commit with the file, as from Solution Explorer and the editor. `staged` for a file that is not staged, and the
     section of the conflicts (COMPARE-076), are answered with a message.
   - What a double click does (GITCHANGES-054) depends on the change in that section only: a file that was modified,
     staged and then deleted still compares in Staged Changes.
