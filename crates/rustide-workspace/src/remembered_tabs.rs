@@ -53,9 +53,10 @@ impl RememberedTabs {
     /// Reads what is remembered in `folder`, or returns `None` when nothing is, or nothing that makes sense. Tabs that make no sense are left out.
     pub fn read(folder: &SolutionStateFolder) -> Option<Self> {
         let listed = read_list(folder, FILE_NAME, KIND)?;
-        let mut tabs: Vec<RememberedTab> =
-            listed.iter().filter_map(|value| RememberedTab::from_json(value, folder.solution_folder())).take(TAB_LIMIT).collect();
+        let mut tabs: Vec<RememberedTab> = listed.iter().filter_map(|value| RememberedTab::from_json(value, folder.solution_folder())).collect();
+        // First put in order, because those in front come back, wherever the file has them.
         tabs.sort_by_key(|tab| tab.index);
+        tabs.truncate(TAB_LIMIT);
         Some(Self { tabs })
     }
 

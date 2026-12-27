@@ -139,7 +139,7 @@ project, 2026-12-19).
   - They are opened for the person. When an agent opened the solution, none of them comes back, and they stay remembered
     (SOLSTATE-031).
   - One whose feature is not there, or whose words make no sense, is left out without a word but in the log. At most 200
-    come back, the ones in front.
+    come back, the ones in front, whatever order the file has them in.
   - A tab that was not opened yet closes with its solution and stays remembered. One that was opened stays open, as it
     does without this (RECENTSLN-008).
 
