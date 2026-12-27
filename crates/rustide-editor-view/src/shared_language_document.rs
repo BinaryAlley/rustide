@@ -10,7 +10,8 @@ use parking_lot::Mutex;
 use rustide_language::{
     CompletionCommit, CompletionList, EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports,
     LanguageDocument, LanguageServiceError, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation, PendingInheritanceMargin,
-    PendingSymbolLocations, PendingUnnecessaryCode, ReferenceSearch, SemanticClassification, SymbolRelation,
+    PendingQuickActionChanges, PendingQuickActions, PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId, QuickActionList, QuickActionListId,
+    ReferenceSearch, SemanticClassification, SymbolRelation,
 };
 use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
 
@@ -240,6 +241,26 @@ impl LanguageDocument for SharedLanguageDocument {
                 })
             }
         }
+    }
+
+    fn has_quick_actions(&self) -> bool {
+        self.editable().is_some_and(|shared| shared.lock().document.has_quick_actions())
+    }
+
+    fn find_quick_actions(&mut self, snapshot: &TextSnapshot, selection: Range<ByteOffset>) -> PendingQuickActions {
+        let own_version = snapshot.version();
+        let asked = self.editable().and_then(|_| self.ask(snapshot, |document, text| (text.version(), document.find_quick_actions(text, selection))));
+        let Some((given_version, pending)) = asked else { return Box::pin(ready(Err(LanguageServiceError::Outdated))) };
+        Box::pin(async move {
+            let list = pending.await?;
+            if list.version == given_version { Ok(QuickActionList { version: own_version, ..list }) } else { Err(LanguageServiceError::Outdated) }
+        })
+    }
+
+    fn quick_action_changes(&mut self, snapshot: &TextSnapshot, list: QuickActionListId, action: QuickActionId) -> PendingQuickActionChanges {
+        self.editable()
+            .and_then(|_| self.ask(snapshot, |document, text| document.quick_action_changes(text, list, action)))
+            .unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
     }
 
     fn describe_completion(&mut self, item: rustide_language::CompletionItemId) -> rustide_language::PendingDescription {

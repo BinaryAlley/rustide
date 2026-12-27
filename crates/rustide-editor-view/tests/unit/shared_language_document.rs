@@ -9,7 +9,7 @@ use std::{
 
 use rustide_language::{
     CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument as _, LanguageService as _,
-    LanguageServiceError, ReferenceSearchStep, SymbolRelation, fixtures::FakeLanguageService,
+    LanguageServiceError, QuickActionId, ReferenceSearchStep, SymbolRelation, fixtures::FakeLanguageService,
 };
 use rustide_text::{ByteOffset, LineEnding, TextSnapshot, TextVersion};
 
@@ -296,6 +296,32 @@ fn format_when_owner_and_follower_ask_should_ask_the_document_for_the_owner_only
     assert_eq!(service.format_calls().len(), 1);
     assert_eq!((document.has_formatter(), follower.has_formatter()), (true, false));
     assert_eq!((document.formats_after(FormattingTrigger::Pasted), follower.formats_after(FormattingTrigger::Pasted)), (true, false));
+}
+
+/// Covers QUICKACT-020: only the editor that owns the document has quick actions, since a follower changes no text, and its list is for its own version.
+#[test]
+fn find_quick_actions_when_owner_and_follower_ask_should_ask_the_document_for_the_owner_only() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.offer_quick_actions(Vec::new());
+    let mut document = owner(&service);
+    let mut follower = document.follower();
+    let text = snapshot(TEXT, 1);
+    let caret = ByteOffset::new(2)..ByteOffset::new(2);
+
+    // Act
+    let owned = answer_now(document.find_quick_actions(&text, caret.clone()));
+    let refused = answer_now(follower.find_quick_actions(&text, caret.clone()));
+
+    // Assert
+    let Some(Ok(list)) = owned else { panic!("the document answers at once") };
+    assert_eq!(list.version, text.version());
+    assert!(matches!(refused, Some(Err(LanguageServiceError::Outdated))));
+    assert_eq!(service.quick_action_calls(), vec![(text.clone(), caret)]);
+    assert_eq!((document.has_quick_actions(), follower.has_quick_actions()), (true, false));
+    assert!(matches!(answer_now(follower.quick_action_changes(&text, list.id, QuickActionId::new(1))), Some(Err(LanguageServiceError::Outdated))));
+    assert!(answer_now(document.quick_action_changes(&text, list.id, QuickActionId::new(1))).is_none(), "the document was asked and has not answered");
+    assert_eq!(service.quick_action_changes_calls(), vec![(text, list.id, QuickActionId::new(1))]);
 }
 
 #[test]

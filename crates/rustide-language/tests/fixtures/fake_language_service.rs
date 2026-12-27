@@ -15,8 +15,8 @@ use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
 use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
     DocumentDiagnostics, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, InheritanceRelationship,
-    LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, ReferenceSearchStep, SymbolHighlight, SymbolHighlightKind, SymbolInformation,
-    SymbolLocation, SymbolLocations, SymbolRelation,
+    LanguageDocument, LanguageService, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId,
+    ReferenceCount, ReferenceSearchStep, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation, SymbolLocations, SymbolRelation,
     fixtures::{FakeLanguageDocument, fake_reference_search::FakeReferenceSearchCall},
 };
 
@@ -132,6 +132,60 @@ impl FakeLanguageService {
     /// Answers the format call numbered `call` with `answer`. A call whose future was dropped never gives it.
     pub fn answer_format_with(&self, call: usize, answer: Result<FormattedCode, LanguageServiceError>) {
         let waker = self.shared.lock().format_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
+    }
+
+    /// Gives the language quick actions: every later call for a list, answered at once or by [`FakeLanguageService::answer_quick_actions`], gives `actions`,
+    /// wherever it is made. The number of the list is that of the call.
+    pub fn offer_quick_actions(&self, actions: Vec<QuickAction>) {
+        self.shared.lock().quick_actions = Some(actions);
+    }
+
+    /// Makes every later call for quick actions wait until the test answers it.
+    pub fn hold_quick_actions(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::QuickActions);
+    }
+
+    /// Returns every call for quick actions, oldest first, as the text it was made for and its selection.
+    pub fn quick_action_calls(&self) -> Vec<(TextSnapshot, Range<ByteOffset>)> {
+        self.shared.lock().quick_action_calls.iter().map(|call| (call.request.snapshot.clone(), call.request.selection.clone())).collect()
+    }
+
+    /// Returns whether the future of the call for quick actions numbered `call` was dropped before it gave its answer, which cancels the call.
+    pub fn is_quick_actions_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().quick_action_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the call for quick actions numbered `call` as an unheld call is answered.
+    pub fn answer_quick_actions(&self, call: usize) {
+        let answer = {
+            let shared = self.shared.lock();
+            let Some(found) = shared.quick_action_calls.get(call) else { return };
+            shared.quick_action_list(&found.request.snapshot, call)
+        };
+        self.answer_quick_actions_with(call, Ok(answer));
+    }
+
+    /// Answers the call for quick actions numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_quick_actions_with(&self, call: usize, answer: Result<QuickActionList, LanguageServiceError>) {
+        let waker = self.shared.lock().quick_action_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
+    }
+
+    /// Returns every call for the changes of a quick action, oldest first, as the text it was made for, the list and the action. Each waits until
+    /// [`FakeLanguageService::answer_quick_action_changes_with`] answers it.
+    pub fn quick_action_changes_calls(&self) -> Vec<(TextSnapshot, QuickActionListId, QuickActionId)> {
+        self.shared.lock().quick_action_changes_calls.iter().map(|call| (call.request.snapshot.clone(), call.request.list, call.request.action)).collect()
+    }
+
+    /// Returns whether the future of the call for changes numbered `call` was dropped before it gave its answer, which cancels the call.
+    pub fn is_quick_action_changes_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().quick_action_changes_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the call for the changes of a quick action numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_quick_action_changes_with(&self, call: usize, answer: Result<QuickActionChanges, LanguageServiceError>) {
+        let waker = self.shared.lock().quick_action_changes_calls.get_mut(call).and_then(|found| found.give(answer));
         wake(waker);
     }
 
@@ -645,6 +699,12 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) formatting: Vec<(String, String)>,
     /// Every format call, oldest first.
     pub(crate) format_calls: Vec<FakeCall<FakeFormatRequest, FormattedCode>>,
+    /// The actions that the language offers everywhere, once it has quick actions.
+    pub(crate) quick_actions: Option<Vec<QuickAction>>,
+    /// Every call for quick actions, oldest first.
+    pub(crate) quick_action_calls: Vec<FakeCall<FakeQuickActionsRequest, QuickActionList>>,
+    /// Every call for the changes of a quick action, oldest first.
+    pub(crate) quick_action_changes_calls: Vec<FakeCall<FakeQuickActionChangesRequest, QuickActionChanges>>,
     /// Every describe symbol call, oldest first.
     pub(crate) information_calls: Vec<FakeCall<FakeInformationRequest, Option<SymbolInformation>>>,
     /// The short name of the symbol that symbol location calls answer with.
@@ -727,6 +787,22 @@ impl FakeLanguageServiceShared {
         let mut edits: Vec<TextEdit> = self.formatting.iter().flat_map(edits_of).collect();
         edits.sort_by_key(|edit| edit.range.start);
         FormattedCode { version: snapshot.version(), edits }
+    }
+
+    /// Returns the calls for quick actions, for the future of one of them.
+    pub(crate) const fn quick_action_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeQuickActionsRequest, QuickActionList>> {
+        &mut self.quick_action_calls
+    }
+
+    /// Returns the calls for the changes of a quick action, for the future of one of them.
+    pub(crate) const fn quick_action_changes_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeQuickActionChangesRequest, QuickActionChanges>> {
+        &mut self.quick_action_changes_calls
+    }
+
+    /// Returns the list of the actions told about for `snapshot`, with the number of the call `call`.
+    pub(crate) fn quick_action_list(&self, snapshot: &TextSnapshot, call: usize) -> QuickActionList {
+        let id = QuickActionListId::new(u64::try_from(call).unwrap_or(u64::MAX));
+        QuickActionList { id, version: snapshot.version(), actions: self.quick_actions.clone().unwrap_or_default() }
     }
 
     /// Returns the describe symbol calls, for the future of one of them.
@@ -932,6 +1008,8 @@ pub(crate) enum FakeCallKind {
     DescribeSymbol,
     /// [`LanguageDocument::format`].
     Format,
+    /// [`LanguageDocument::find_quick_actions`].
+    QuickActions,
     /// [`LanguageDocument::find_symbol_locations`].
     SymbolLocations,
     /// [`LanguageDocument::complete`].
@@ -984,6 +1062,26 @@ pub(crate) struct FakeFormatRequest {
     pub(crate) scope: FormattingScope,
     /// The white space that the editor uses.
     pub(crate) style: FormattingStyle,
+}
+
+/// What a call for quick actions asked.
+#[derive(Debug)]
+pub(crate) struct FakeQuickActionsRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// The selection it was made for.
+    pub(crate) selection: Range<ByteOffset>,
+}
+
+/// What a call for the changes of a quick action asked.
+#[derive(Debug)]
+pub(crate) struct FakeQuickActionChangesRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// The list that has the action.
+    pub(crate) list: QuickActionListId,
+    /// The action.
+    pub(crate) action: QuickActionId,
 }
 
 /// What a describe symbol call asked.

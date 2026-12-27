@@ -13,13 +13,13 @@ public sealed class TestMessageCodecTests
 {
     /// <summary>Covers BUILDCONFIG-025: a host for tests announces the version of every host.</summary>
     [Fact]
-    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion26()
+    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion27()
     {
         // Act
         string line = Encode(new HostReadyNotification(ProtocolVersion.Current));
 
         // Assert
-        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":26}}""" + "\n", line);
+        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":27}}""" + "\n", line);
     }
 
     /// <summary>Covers TESTEXP-121.</summary>

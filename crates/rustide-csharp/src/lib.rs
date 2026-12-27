@@ -24,6 +24,8 @@ mod formatting_answer;
 mod links;
 mod namespace_declarations;
 mod preprocessor;
+mod quick_actions_answer;
+mod single_request;
 
 pub use csharp_classifier::CSharpClassifier;
 pub use csharp_language::register_csharp;

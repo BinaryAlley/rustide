@@ -16,21 +16,22 @@ use rustide_host_protocol::{
     EntryAccessibility, FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
     InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
     InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
-    SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation,
-    UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome, UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
+    QuickActionChangesRequest, QuickActionsRequest, SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest,
+    SymbolRelation as ProtocolSymbolRelation, UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome, UnnecessaryCodeRequest,
+    UnnecessaryRange, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, DescriptionPart, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InformationSection, InformationSectionKind,
     InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService, LanguageServiceError,
     PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode, ReferenceCount, ReferenceSearch, SemanticClassification,
-    SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, UnnecessaryCode,
-    UnnecessaryCodeKind, Utf16Column,
+    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode,
+    QuickActionId, QuickActionListId, ReferenceCount, ReferenceSearch, SemanticClassification, SymbolHighlight, SymbolHighlightKind, SymbolInformation,
+    SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, UnnecessaryCode, UnnecessaryCodeKind, Utf16Column,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
-use rustide_workspace::{LanguageHostClient, PendingResponse};
+use rustide_workspace::{LanguageHostClient, PendingResponse, WorkspaceError};
 
 use crate::{
     automatic_formatting::AutomaticFormatting,
@@ -39,6 +40,8 @@ use crate::{
     edits_since_searches::EditsSinceSearches,
     embedded_coloring::EmbeddedColoring,
     formatting_answer::{formatted_code, scope_of, style_of},
+    quick_actions_answer::{action_changes, action_list, action_of_host, list_of_host},
+    single_request::{SingleAnswer, SingleRequest},
 };
 
 /// The C# language services: the semantic pass of coloring (specs/editor/syntax-coloring.md), the completion list
@@ -57,6 +60,17 @@ pub struct CSharpLanguageService {
     formatting: Arc<AutomaticFormatting>,
     /// The edits of the open documents while references are searched.
     edits: EditsSinceSearches,
+    /// The requests about quick actions.
+    quick_actions: QuickActionRequests,
+}
+
+/// The requests about quick actions that are under way, for all documents together (QUICKACT-026).
+#[derive(Debug, Clone, Default)]
+struct QuickActionRequests {
+    /// The request for a list.
+    list: SingleRequest,
+    /// The request for the changes of an action.
+    changes: SingleRequest,
 }
 
 impl CSharpLanguageService {
@@ -69,7 +83,7 @@ impl CSharpLanguageService {
     /// Creates the semantic pass, sending its requests to `host`, which color the languages inside of strings that `coloring` says at the time.
     /// Code is formatted without being asked after what `formatting` says at the time.
     pub(crate) fn with_settings(host: LanguageHostClient, coloring: Arc<EmbeddedColoring>, formatting: Arc<AutomaticFormatting>) -> Self {
-        Self { host, coloring, formatting, edits: EditsSinceSearches::default() }
+        Self { host, coloring, formatting, edits: EditsSinceSearches::default(), quick_actions: QuickActionRequests::default() }
     }
 }
 
@@ -81,6 +95,7 @@ impl LanguageService for CSharpLanguageService {
             coloring: Arc::clone(&self.coloring),
             formatting: Arc::clone(&self.formatting),
             edits: self.edits.clone(),
+            quick_actions: self.quick_actions.clone(),
             path: path.to_owned(),
             previous: snapshot.clone(),
         })
@@ -98,6 +113,8 @@ struct CSharpLanguageDocument {
     formatting: Arc<AutomaticFormatting>,
     /// The edits of the open documents while references are searched.
     edits: EditsSinceSearches,
+    /// The requests about quick actions.
+    quick_actions: QuickActionRequests,
     /// The document's file.
     path: PathBuf,
     /// The version of the text the host was last given.
@@ -310,6 +327,41 @@ impl LanguageDocument for CSharpLanguageDocument {
         })
     }
 
+    fn has_quick_actions(&self) -> bool {
+        true
+    }
+
+    fn find_quick_actions(&mut self, snapshot: &TextSnapshot, selection: Range<ByteOffset>) -> PendingQuickActions {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let (start, end) = (utf16_offset(snapshot, selection.start), utf16_offset(snapshot, selection.end));
+        let pending = self
+            .quick_actions
+            .list
+            .start(|| self.host.request(|request_id| MessageToHost::QuickActionsRequest(QuickActionsRequest { request_id, path, version, start, end })));
+        let snapshot = snapshot.clone();
+        single_answer(pending, move |answered| {
+            let MessageFromHost::QuickActionsResponse(response) = answered else { return None };
+            Some(action_list(&snapshot, response.outcome))
+        })
+    }
+
+    fn quick_action_changes(&mut self, snapshot: &TextSnapshot, list: QuickActionListId, action: QuickActionId) -> PendingQuickActionChanges {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let (list, action) = (list_of_host(list), action_of_host(action));
+        let pending = self.quick_actions.changes.start(|| {
+            self.host.request(|request_id| {
+                MessageToHost::QuickActionChangesRequest(QuickActionChangesRequest { request_id, path, version, list, action, fix_all: None })
+            })
+        });
+        let (snapshot, own_path) = (snapshot.clone(), self.path.clone());
+        single_answer(pending, move |answered| {
+            let MessageFromHost::QuickActionChangesResponse(response) = answered else { return None };
+            Some(action_changes(&own_path, &snapshot, response.outcome))
+        })
+    }
+
     fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {
         let path = self.path.to_string_lossy().into_owned();
         let entry_id = item.get();
@@ -349,15 +401,29 @@ fn answer<Output: Send + 'static>(
     pending: PendingResponse,
     outcome: impl FnOnce(MessageFromHost) -> Option<Result<Output, LanguageServiceError>> + Send + 'static,
 ) -> Pin<Box<dyn Future<Output = Result<Output, LanguageServiceError>> + Send>> {
-    Box::pin(async move {
-        match pending.await {
-            Ok(message) => {
-                let kind = message_kind(&message);
-                outcome(message).unwrap_or_else(|| Err(LanguageServiceError::Unavailable { reason: format!("the host answered with {kind}") }))
-            }
-            Err(error) => Err(LanguageServiceError::Unavailable { reason: error.to_string() }),
+    Box::pin(async move { result_of(pending.await, outcome) })
+}
+
+/// Does what [`answer`] does for a request of which there is one at a time. It fails as outdated when a later one has taken its place.
+fn single_answer<Output: Send + 'static>(
+    pending: SingleAnswer,
+    outcome: impl FnOnce(MessageFromHost) -> Option<Result<Output, LanguageServiceError>> + Send + 'static,
+) -> Pin<Box<dyn Future<Output = Result<Output, LanguageServiceError>> + Send>> {
+    Box::pin(async move { pending.await.map_or(Err(LanguageServiceError::Outdated), |answered| result_of(answered, outcome)) })
+}
+
+/// Turns what the host `answered` into a result with `outcome`, which returns `None` for a message that is not the expected response.
+fn result_of<Output>(
+    answered: Result<MessageFromHost, WorkspaceError>,
+    outcome: impl FnOnce(MessageFromHost) -> Option<Result<Output, LanguageServiceError>>,
+) -> Result<Output, LanguageServiceError> {
+    match answered {
+        Ok(message) => {
+            let kind = message_kind(&message);
+            outcome(message).unwrap_or_else(|| Err(LanguageServiceError::Unavailable { reason: format!("the host answered with {kind}") }))
         }
-    })
+        Err(error) => Err(LanguageServiceError::Unavailable { reason: error.to_string() }),
+    }
 }
 
 /// Returns the name of the kind of `message`, at the same cost however much is in it.

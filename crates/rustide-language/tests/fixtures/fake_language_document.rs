@@ -14,12 +14,14 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 use crate::{
     CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError,
     PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, ReferenceSearch, SemanticClassification, SymbolRelation,
+    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingSymbolLocations, QuickActionId, QuickActionListId,
+    ReferenceSearch, SemanticClassification, SymbolRelation,
     fixtures::{
         FakeReferenceSearch,
         fake_language_service::{
             FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeFormatRequest, FakeHighlightRequest,
-            FakeInformationRequest, FakeInheritanceRequest, FakeInputCompletion, FakeLanguageServiceShared, FakeSymbolLocationRequest,
+            FakeInformationRequest, FakeInheritanceRequest, FakeInputCompletion, FakeLanguageServiceShared, FakeQuickActionChangesRequest,
+            FakeQuickActionsRequest, FakeSymbolLocationRequest,
         },
     },
 };
@@ -120,6 +122,26 @@ impl LanguageDocument for FakeLanguageDocument {
         let call = shared.format_calls.len();
         shared.format_calls.push(FakeCall::new(self.document, FakeFormatRequest { snapshot: snapshot.clone(), scope, style }, answer));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::format_calls_mut, call })
+    }
+
+    fn has_quick_actions(&self) -> bool {
+        self.shared.lock().quick_actions.is_some()
+    }
+
+    fn find_quick_actions(&mut self, snapshot: &TextSnapshot, selection: Range<ByteOffset>) -> PendingQuickActions {
+        let mut shared = self.shared.lock();
+        let call = shared.quick_action_calls.len();
+        let answer = (!shared.is_held(FakeCallKind::QuickActions)).then(|| Ok(shared.quick_action_list(snapshot, call)));
+        shared.quick_action_calls.push(FakeCall::new(self.document, FakeQuickActionsRequest { snapshot: snapshot.clone(), selection }, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::quick_action_calls_mut, call })
+    }
+
+    fn quick_action_changes(&mut self, snapshot: &TextSnapshot, list: QuickActionListId, action: QuickActionId) -> PendingQuickActionChanges {
+        let mut shared = self.shared.lock();
+        let call = shared.quick_action_changes_calls.len();
+        let request = FakeQuickActionChangesRequest { snapshot: snapshot.clone(), list, action };
+        shared.quick_action_changes_calls.push(FakeCall::new(self.document, request, None));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::quick_action_changes_calls_mut, call })
     }
 
     fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {

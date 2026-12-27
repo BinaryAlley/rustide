@@ -27,6 +27,8 @@ mod language_document;
 mod language_service;
 mod language_service_error;
 mod new_file_place;
+mod quick_action;
+mod quick_action_changes;
 mod reference_count;
 mod reference_search;
 mod symbol_highlight;
@@ -53,11 +55,14 @@ pub use inheritance_relationship::InheritanceRelationship;
 pub use inheritance_target::InheritanceTarget;
 pub use language_document::{
     LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
+    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode,
+    SemanticClassification,
 };
 pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;
 pub use new_file_place::NewFilePlace;
+pub use quick_action::{QuickAction, QuickActionDiagnostic, QuickActionId, QuickActionKind, QuickActionList, QuickActionListId};
+pub use quick_action_changes::{ChangedFile, ChangedPlace, ChangedText, QuickActionChanges, QuickActionObstacle, Utf16Place};
 pub use reference_count::ReferenceCount;
 pub use reference_search::{EndedReferenceSearch, PendingReferenceSearchStep, ReferenceSearch, ReferenceSearchStep};
 pub use symbol_highlight::{SymbolHighlight, SymbolHighlightKind};

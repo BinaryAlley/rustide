@@ -2949,3 +2949,137 @@ fn find_diagnostics_when_the_host_answers_should_say_what_came_of_it() {
         assert_eq!(fake_host.wait_for(pending), Some(expected), "case: {case}");
     }
 }
+
+/// Covers QUICKACT-022: the request names the document, the version and the selection in code units, and the answer becomes a list for that version.
+#[test]
+fn find_quick_actions_when_the_host_answers_should_return_the_list_for_the_text() {
+    // Arrange
+    use rustide_host_protocol::{QuickActionListId as ProtocolListId, QuickActionsOutcome, QuickActionsRequest, QuickActionsResponse};
+    use rustide_language::{QuickActionList, QuickActionListId};
+
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("// é𝄞\nclass A { }", TextVersion::new(4));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    let mut pending = document.find_quick_actions(&snapshot, ByteOffset::new(9)..ByteOffset::new(10));
+
+    // Assert
+    assert!(document.has_quick_actions());
+    assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::QuickActionsRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::QuickActionsRequest(_))) else {
+        panic!("the service asks the host for the quick actions");
+    };
+    let expected = QuickActionsRequest {
+        request_id: request.request_id,
+        path: path.to_string_lossy().into_owned(),
+        version: 4,
+        start: Utf16Offset::new(6),
+        end: Utf16Offset::new(7),
+    };
+    assert_eq!(request, expected);
+    let outcome = QuickActionsOutcome::Listed { list: ProtocolListId::new(3), actions: Vec::new() };
+    host.send(&MessageFromHost::QuickActionsResponse(QuickActionsResponse { request_id: request.request_id, outcome }))
+        .expect("the client reads the host's messages");
+    let list = QuickActionList { id: QuickActionListId::new(3), version: TextVersion::new(4), actions: Vec::new() };
+    assert_eq!(fake_host.wait_for(pending), Some(Ok(list)));
+}
+
+/// Covers QUICKACT-026: there is one request at a time in the window, whichever document asks, so the one before it is cancelled and fails as outdated.
+#[test]
+fn find_quick_actions_when_another_document_asked_before_should_cancel_that_request() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut first = service.open_document(&env::temp_dir().join("Shelf.cs"), &snapshot);
+    let mut second = service.open_document(&env::temp_dir().join("Garden.cs"), &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let caret = ByteOffset::new(0)..ByteOffset::new(0);
+    let outdated = first.find_quick_actions(&snapshot, caret.clone());
+    let Some(MessageToHost::QuickActionsRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::QuickActionsRequest(_))) else {
+        panic!("the service asks the host for the quick actions");
+    };
+
+    // Act
+    let _current = second.find_quick_actions(&snapshot, caret);
+
+    // Assert
+    let message = host.receive();
+    assert_eq!(message, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
+    assert_eq!(fake_host.wait_for(outdated), Some(Err(LanguageServiceError::Outdated)));
+}
+
+/// Covers QUICKACT-017 and QUICKACT-026: a language host that ends does not leave the requests waiting.
+#[test]
+fn find_quick_actions_when_the_host_exits_should_fail_as_unavailable() {
+    // Arrange
+    use rustide_language::{QuickActionId, QuickActionListId};
+
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&env::temp_dir().join("Shelf.cs"), &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let list = document.find_quick_actions(&snapshot, ByteOffset::new(0)..ByteOffset::new(0));
+    let changes = document.quick_action_changes(&snapshot, QuickActionListId::new(1), QuickActionId::new(1));
+    host.receive_until(|message| matches!(message, MessageToHost::QuickActionChangesRequest(_))).expect("the service asks the host for the changes");
+
+    // Act
+    host.exit();
+
+    // Assert
+    let answer = fake_host.wait_for(list);
+    assert!(matches!(answer, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {answer:?}");
+    let answer = fake_host.wait_for(changes);
+    assert!(matches!(answer, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {answer:?}");
+}
+
+/// Covers QUICKACT-024: the request names the document, the version, the list and the action, and asks for no fix of everything.
+#[test]
+fn quick_action_changes_when_the_host_answers_should_return_what_would_change() {
+    // Arrange
+    use rustide_host_protocol::{
+        QuickActionChangesOutcome, QuickActionChangesRequest, QuickActionChangesResponse, QuickActionListId as ProtocolListId, QuickActionNumber,
+    };
+    use rustide_language::{QuickActionChanges, QuickActionId, QuickActionListId};
+
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(4));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    let mut pending = document.quick_action_changes(&snapshot, QuickActionListId::new(3), QuickActionId::new(5));
+
+    // Assert
+    assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::QuickActionChangesRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::QuickActionChangesRequest(_)))
+    else {
+        panic!("the service asks the host for the changes");
+    };
+    let expected = QuickActionChangesRequest {
+        request_id: request.request_id,
+        path: path.to_string_lossy().into_owned(),
+        version: 4,
+        list: ProtocolListId::new(3),
+        action: QuickActionNumber::new(5),
+        fix_all: None,
+    };
+    assert_eq!(request, expected);
+    host.send(&MessageFromHost::QuickActionChangesResponse(QuickActionChangesResponse {
+        request_id: request.request_id,
+        outcome: QuickActionChangesOutcome::Expired {},
+    }))
+    .expect("the client reads the host's messages");
+    assert_eq!(fake_host.wait_for(pending), Some(Ok(QuickActionChanges::Expired)));
+}

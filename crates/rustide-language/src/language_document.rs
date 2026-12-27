@@ -11,8 +11,8 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, EndedReferenceSearch, FormattedCode,
-    FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError, ReferenceCount, ReferenceSearch,
-    SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
+    FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError, QuickActionChanges, QuickActionId,
+    QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -55,6 +55,12 @@ pub type PendingDiagnostics = Pin<Box<dyn Future<Output = Result<DocumentDiagnos
 
 /// The answer to [`LanguageDocument::format`]. Dropping it before it is ready cancels the request.
 pub type PendingFormatting = Pin<Box<dyn Future<Output = Result<FormattedCode, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::find_quick_actions`]. Dropping it before it is ready cancels the request.
+pub type PendingQuickActions = Pin<Box<dyn Future<Output = Result<QuickActionList, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::quick_action_changes`]. Dropping it before it is ready cancels the request.
+pub type PendingQuickActionChanges = Pin<Box<dyn Future<Output = Result<QuickActionChanges, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -215,6 +221,34 @@ pub trait LanguageDocument: Send {
         Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: "the language has no formatter".to_owned() })))
     }
 
+    /// Returns whether the language offers quick actions, so that the editor asks for them and the user can (QUICKACT-020). The editor asks each time that it
+    /// shows whether the command is enabled, so the answer comes from memory.
+    ///
+    /// A language without quick actions leaves the default.
+    fn has_quick_actions(&self) -> bool {
+        false
+    }
+
+    /// Asks which quick actions there are in `snapshot`, the version last given, for `selection`, which is empty at the caret when nothing is selected
+    /// (specs/editor/quick-actions.md). Fixes are those for the line on which the selection ends, refactorings those for the selection itself. Each action is
+    /// in the list once, and the places of the diagnostics are inside `snapshot` and never inside a character. The list can be used until the next one is asked
+    /// for or the text changes. A service has one such request at a time: a new one, for any of its documents, makes the one before it fail as outdated.
+    ///
+    /// The default fails as unavailable, which only a language without quick actions leaves.
+    fn find_quick_actions(&mut self, snapshot: &TextSnapshot, selection: Range<ByteOffset>) -> PendingQuickActions {
+        _ = (snapshot, selection);
+        Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: NO_QUICK_ACTIONS.to_owned() })))
+    }
+
+    /// Asks what `action` of the list `list`, which was made for `snapshot`, would change. Nothing is changed by that. A service has one such request at a time
+    /// too.
+    ///
+    /// The default fails as unavailable, which only a language without quick actions leaves.
+    fn quick_action_changes(&mut self, snapshot: &TextSnapshot, list: QuickActionListId, action: QuickActionId) -> PendingQuickActionChanges {
+        _ = (snapshot, list, action);
+        Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: NO_QUICK_ACTIONS.to_owned() })))
+    }
+
     /// Asks for the description of the item `item` of the latest completion list (COMPLETION-143 to COMPLETION-147).
     ///
     /// The default fails as unavailable, which only a language that offers no completion leaves.
@@ -237,3 +271,6 @@ pub trait LanguageDocument: Send {
 
 /// Why the default completion calls fail.
 const NO_COMPLETION: &str = "the language offers no completion";
+
+/// Why the default calls about quick actions fail.
+const NO_QUICK_ACTIONS: &str = "the language offers no quick actions";

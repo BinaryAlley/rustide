@@ -5,7 +5,8 @@ use std::task::{Context, Poll, Waker};
 
 use rustide_language::{
     CompletionItemId, CompletionTrigger, DocumentDiagnostics, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument,
-    LanguageServiceError, ReferenceSearchStep, SymbolLocations, SymbolRelation, fixtures::FakeLanguageDocumentWithoutCompletion,
+    LanguageServiceError, QuickActionId, QuickActionListId, ReferenceSearchStep, SymbolLocations, SymbolRelation,
+    fixtures::FakeLanguageDocumentWithoutCompletion,
 };
 use rustide_text::{ByteOffset, LineEnding, TextSnapshot, TextVersion};
 
@@ -228,4 +229,22 @@ fn service_run_when_the_language_does_not_tell_its_runs_should_stay_the_same() {
 
     // Assert
     assert_eq!(document.service_run(), at_first);
+}
+
+/// Covers QUICKACT-020: a language without quick actions says so, and fails at once when it is asked all the same.
+#[test]
+fn find_quick_actions_when_the_language_has_none_should_fail_at_once_as_unavailable() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+    let mut context = Context::from_waker(Waker::noop());
+
+    // Act
+    let mut list = document.find_quick_actions(&snapshot, ByteOffset::new(0)..ByteOffset::new(0));
+    let mut changes = document.quick_action_changes(&snapshot, QuickActionListId::new(1), QuickActionId::new(1));
+
+    // Assert
+    assert!(!document.has_quick_actions());
+    assert!(matches!(list.as_mut().poll(&mut context), Poll::Ready(Err(LanguageServiceError::Unavailable { .. }))));
+    assert!(matches!(changes.as_mut().poll(&mut context), Poll::Ready(Err(LanguageServiceError::Unavailable { .. }))));
 }
