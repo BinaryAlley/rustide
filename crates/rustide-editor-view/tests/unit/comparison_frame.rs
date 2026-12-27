@@ -121,6 +121,21 @@ fn build_when_the_view_is_scrolled_should_hold_only_what_is_in_view() {
     assert!(right.lines.len() < 60, "{}", right.lines.len());
 }
 
+/// Covers COMPARE-111: of a long line only the marked words in view are worked out. Each of the others is looked up from the start of the line on with every
+/// frame, which holds up the window for a line with thousands of them.
+#[test]
+fn build_when_a_long_line_has_many_changed_words_should_hold_only_those_in_view() {
+    // Arrange
+    let line = |changed: &str| (0..400).map(|number| format!("word{number} {changed}{number}; ")).collect::<Vec<_>>().concat();
+
+    // Act
+    let [_, (right, _)] = frames(&line("old"), &line("new"), VIEWPORT);
+
+    // Assert
+    let out_of_view = right.words.iter().filter(|word| word.left > VIEWPORT.width).count();
+    assert!(!right.words.is_empty(), "words are marked");
+    assert_eq!(out_of_view, 0, "of {} words", right.words.len());
+}
 /// Covers COMPARE-033.
 #[test]
 fn slanted_lines_when_called_should_lean_like_a_slash_and_stay_inside() {
