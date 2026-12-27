@@ -70,22 +70,23 @@ impl Render for ComparedCommitsTab {
             .text_color(to_color(theme.colors.text_primary))
             .font_family(theme.fonts.user_interface_family)
             .text_size(to_pixels(theme.fonts.user_interface_size))
-            .child(div().flex_1().min_w_0().h_full().flex().flex_col().children(self.render_moved(&theme)).child(self.render_file(&theme)))
+            .child(div().flex_1().min_w_0().h_full().flex().flex_col().children(self.render_reason_to_read(&theme)).child(self.render_file(&theme)))
             .child(self.render_part(&theme, window, context))
             .children(self.menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }
 
 impl ComparedCommitsTab {
-    /// Returns the line that says which branch has moved (COMPARE-077).
-    fn render_moved(&self, theme: &Theme) -> Option<AnyElement> {
-        let sentence = match self.moved.as_slice() {
-            [] => return None,
-            [branch] => format!("{branch} has moved since it was compared."),
-            _ => "Both branches have moved since they were compared.".to_owned(),
+    /// Returns the line that says why both ends could not be read (COMPARE-073), or which branch has moved (COMPARE-077), with the link that reads them anew.
+    fn render_reason_to_read(&self, theme: &Theme) -> Option<AnyElement> {
+        let (sentence, name, link_name, link_text) = match (self.problem(), self.moved.as_slice()) {
+            (Some(problem), _) => (shown_on_one_line(problem), "git-compared-failed", "git-compared-try-again", "Try Again"),
+            (None, []) => return None,
+            (None, [branch]) => (format!("{branch} has moved since it was compared."), "git-compared-moved", "git-compared-newest", "Compare the Newest"),
+            (None, _) => ("Both branches have moved since they were compared.".to_owned(), "git-compared-moved", "git-compared-newest", "Compare the Newest"),
         };
         let line = div()
-            .debug_selector(|| "git-compared-moved".to_owned())
+            .debug_selector(move || name.to_owned())
             .flex_none()
             .flex()
             .flex_row()
@@ -95,7 +96,7 @@ impl ComparedCommitsTab {
             .border_b_1()
             .border_color(to_color(theme.colors.git_box_border))
             .child(div().min_w_0().truncate().child(sentence))
-            .child(link("git-compared-newest", "Compare the Newest", (COMPARE_NEWEST_COMMITS, CommandArguments::default()), theme));
+            .child(link(link_name, link_text, (COMPARE_NEWEST_COMMITS, CommandArguments::default()), theme));
         Some(line.into_any_element())
     }
 
@@ -104,10 +105,12 @@ impl ComparedCommitsTab {
         if let ShownFile::Comparison(comparison) = &self.shown {
             return div().flex_1().min_h_0().child(comparison.clone()).into_any_element();
         }
-        let (sentence, selector) = match self.told_problem() {
-            Some(problem) => (Some(problem), "git-compared-sentence"),
-            None if self.is_reading() => (Some("Reading what differs...".into()), "git-compared-sentence"),
-            None => match self.compared.as_ref().map(|compared| compared.files.is_empty()) {
+        let (sentence, selector) = match &self.shown {
+            ShownFile::Sentence(sentence) => (Some(sentence.clone()), "git-compared-sentence"),
+            // The line above says why nothing could be read.
+            ShownFile::Nothing | ShownFile::Comparison(_) if self.compared.is_none() && self.problem().is_some() => (None, "git-compared-sentence"),
+            ShownFile::Nothing | ShownFile::Comparison(_) if self.is_reading() => (Some("Reading what differs...".into()), "git-compared-sentence"),
+            ShownFile::Nothing | ShownFile::Comparison(_) => match self.compared.as_ref().map(|compared| compared.files.is_empty()) {
                 Some(true) => (Some("Both have the same files.".into()), "git-compared-sentence"),
                 Some(false) => (Some("Choose a file to compare.".into()), "git-compared-choose"),
                 None => (None, "git-compared-sentence"),

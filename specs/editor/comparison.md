@@ -425,8 +425,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     place of a file, such as a repository inside this one, is told in the same way, without size and date.
   - The same two compared again bring their tab to the front and read both ends anew. Without a difference the tab says
     "Both have the same files.".
-  - What Git cannot do is said in the tab in place of the comparison, with what Git said. Closing the tab ends what Git
-    still reads for it.
+  - What Git cannot do is said in a line above the comparison, with what Git said and the link "Try Again", which runs
+    `git.compare-newest-commits`. When something was compared before, it stays below that line and can be used on. Closing
+    the tab ends what Git still reads for it.
   - The files have the icons that they have in the Git Changes window.
   - When no file is chosen, as after an agent opened the tab to which all files are closed, "Choose a file to compare."
     stands in place of the comparison.
@@ -683,7 +684,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `git.sort-compared-files`, for the list only, that of the details of a commit too; sorted by it already, the order turns around | `column` (`name`, `path`) | | CMP-4 |
   | `git.switch-compared-branches`, enabled for two branches | | | CMP-4 |
   | `git.set-compared-way`, enabled for two branches with a commit in common | `way` | | CMP-4 |
-  | `git.compare-newest-commits`, enabled after a branch has moved | | | CMP-4 |
+  | `git.compare-newest-commits`, enabled after a branch has moved, or when both ends could not be read | | | CMP-4 |
   | `git.show-compared-commit` with `side` (`base` or `compare`): the details of that commit in their own tab | | | CMP-4 |
   | `git.compare-conflict` | `path`, `sides` (`currentAndIncoming`, `current`, `incoming`) | | CMP-4 |
   | `comparison.toggle-staging-controls` | | | CMP-5 |

@@ -40,7 +40,7 @@ pub(crate) const SWITCH_COMPARED_BRANCHES: CommandId = CommandId::new("git.switc
 /// Chooses which text two branches are compared with.
 pub(crate) const SET_COMPARED_WAY: CommandId = CommandId::new("git.set-compared-way");
 
-/// Compares the newest commits of branches that have moved.
+/// Compares the newest commits of branches that have moved, or tries once more what could not be read.
 pub(crate) const COMPARE_NEWEST_COMMITS: CommandId = CommandId::new("git.compare-newest-commits");
 
 /// Shows the details of one of the two commits.
@@ -143,7 +143,7 @@ pub(crate) fn register_compared_commits(app: &mut App, service: &Entity<GitServi
     enable_for(app, SHOW_COMPARED_COMMIT, |tab| tab.compared.is_some());
     enable_for(app, SWITCH_COMPARED_BRANCHES, ComparedCommitsTab::is_of_branches);
     enable_for(app, SET_COMPARED_WAY, ComparedCommitsTab::can_choose_way);
-    enable_for(app, COMPARE_NEWEST_COMMITS, |tab| !tab.moved.is_empty());
+    enable_for(app, COMPARE_NEWEST_COMMITS, ComparedCommitsTab::can_read_anew);
     Ok(())
 }
 

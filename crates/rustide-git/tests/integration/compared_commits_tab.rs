@@ -834,3 +834,34 @@ fn compare_branches_when_nothing_was_chosen_should_compare_them_directly() {
     assert!(paths(&files).contains(&"shared.txt"), "what only the base has changed shows too: {files}");
     assert!(direct.bottom() <= since_parted.top(), "{direct:?}, {since_parted:?}");
 }
+
+/// Covers COMPARE-073 and COMPARE-077: when both ends cannot be read anew, what is compared stays, the tab says what failed, and "Try Again" reads them.
+#[test]
+fn compare_branches_when_reading_them_anew_fails_should_keep_what_is_shown_and_offer_to_try_again() {
+    // Arrange
+    let (repository, shell) = compare_branches();
+    let mut window = GitWindow::new(shell).expect("the window opens");
+    let (before, texts) = (state(&window.shell, "comparison.files"), compared(&window.shell));
+    let commit = repository.git(["rev-parse", "feature"]).expect("git works").trim().to_owned();
+    repository.git(["update-ref", "-d", "refs/heads/feature"]).expect("git works");
+
+    // Act
+    window.shell.run("git.compare-branches", &[("branch", "main"), ("with", "feature")]);
+    let failed = finish(&window.shell);
+    let kept = compared(&window.shell);
+    window.window.run_until_parked();
+    let is_link_drawn = window.bounds("git-compared-try-again").is_some();
+    repository.git(["update-ref", "refs/heads/feature", &commit]).expect("git works");
+    window.click("git-compared-try-again");
+    let after = finish(&window.shell);
+    window.window.run_until_parked();
+
+    // Assert
+    assert_eq!(failed["problem"], "There is no branch \"feature\".");
+    assert_eq!((&failed["files"], &failed["chosenFile"], &failed["compare"]), (&before["files"], &before["chosenFile"], &before["compare"]));
+    assert_eq!(kept, texts);
+    assert!(is_link_drawn);
+    assert_eq!((&after["problem"], &after["files"]), (&Value::Null, &before["files"]));
+    assert!(window.bounds("git-compared-try-again").is_none(), "there is nothing to try again");
+    assert!(!window.shell.is_enabled("git.compare-newest-commits"));
+}

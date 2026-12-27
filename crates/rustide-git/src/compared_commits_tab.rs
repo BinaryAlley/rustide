@@ -403,13 +403,23 @@ impl ComparedCommitsTab {
         self.is_of_branches() && self.compared.as_ref().is_some_and(|compared| compared.merge_base.is_some())
     }
 
-    /// Reads both ends anew, because a branch has moved (COMPARE-077).
+    /// Returns whether there is a reason to read both ends anew: a branch has moved, or they could not be read.
+    pub(crate) const fn can_read_anew(&self) -> bool {
+        !self.moved.is_empty() || self.problem.is_some()
+    }
+
+    /// Returns why both ends could not be read the last time, if so. What was read before stays then.
+    pub(crate) const fn problem(&self) -> Option<&SharedString> {
+        self.problem.as_ref()
+    }
+
+    /// Reads both ends anew, because a branch has moved (COMPARE-077) or they could not be read (COMPARE-073).
     ///
     /// # Errors
     ///
-    /// Returns that none has.
+    /// Returns that neither is so.
     pub(crate) fn compare_newest(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        if self.moved.is_empty() {
+        if !self.can_read_anew() {
             return Err("Neither branch has moved.".to_owned());
         }
         self.read(context);
@@ -674,9 +684,18 @@ impl ComparedCommitsTab {
         self.tell(context);
     }
 
-    /// Takes over both ends that were read with their files, and shows the file that was chosen before, or the topmost one.
+    /// Takes over both ends that were read with their files, and shows the file that was chosen before, or the topmost one. When they could not be read, what
+    /// is shown stays (COMPARE-073).
     fn take(&mut self, read: Result<ArrangedComparison, String>, context: &mut Context<'_, Self>) {
         self.reading = None;
+        let ArrangedComparison { compared, arranged, places } = match read {
+            Ok(both) => both,
+            Err(message) => {
+                self.problem = Some(message.into());
+                self.tell(context);
+                return;
+            }
+        };
         self.reading_file = None;
         self.checking_file = None;
         self.arranging = None;
@@ -684,37 +703,26 @@ impl ComparedCommitsTab {
         self.moved.clear();
         self.followed = FollowedFiles::default();
         self.following = None;
-        match read {
-            Ok(ArrangedComparison { compared, arranged, places }) => {
-                self.problem = None;
-                self.compared = Some(Arc::new(compared));
-                self.show_files(arranged, context);
-                if self.arranged.layout != self.layout {
-                    // It has changed while both ends were read.
-                    self.arrange(context);
-                }
-                let (access, asker) = (FileAccess::now(context), CommandDispatcher::origin(context));
-                if let Some(found) = places {
-                    self.followed.keep(asker, found);
-                } else {
-                    self.following = Some(self.look(asker, access.clone(), None, context));
-                }
-                let is_open = |file: &&CommitFile| self.check(file, Asker { access: &access, places: self.known_places(context) }).is_ok();
-                let first = self.chosen_file().filter(is_open).or_else(|| self.files_in_order().find(is_open)).cloned();
-                if let Some(file) = first {
-                    self.show(&file, StepDirection::Next, context);
-                } else {
-                    self.chosen = None;
-                    self.shown = ShownFile::Nothing;
-                }
-            }
-            Err(message) => {
-                self.problem = Some(message.into());
-                self.compared = None;
-                self.chosen = None;
-                self.shown = ShownFile::Nothing;
-                self.show_files(ArrangedFiles::default(), context);
-            }
+        self.problem = None;
+        self.compared = Some(Arc::new(compared));
+        self.show_files(arranged, context);
+        if self.arranged.layout != self.layout {
+            // It has changed while both ends were read.
+            self.arrange(context);
+        }
+        let (access, asker) = (FileAccess::now(context), CommandDispatcher::origin(context));
+        if let Some(found) = places {
+            self.followed.keep(asker, found);
+        } else {
+            self.following = Some(self.look(asker, access.clone(), None, context));
+        }
+        let is_open = |file: &&CommitFile| self.check(file, Asker { access: &access, places: self.known_places(context) }).is_ok();
+        let first = self.chosen_file().filter(is_open).or_else(|| self.files_in_order().find(is_open)).cloned();
+        if let Some(file) = first {
+            self.show(&file, StepDirection::Next, context);
+        } else {
+            self.chosen = None;
+            self.shown = ShownFile::Nothing;
         }
         self.tell(context);
     }
