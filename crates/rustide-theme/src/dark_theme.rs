@@ -593,6 +593,7 @@ const fn dark_metrics() -> ThemeMetrics {
         comparison_least_width_with_staging_texts: LogicalPixels::new(820.0),
         comparison_names_height: LogicalPixels::new(28.0),
         comparison_names_inset: LogicalPixels::new(8.0),
+        comparison_name_icon_gap: LogicalPixels::new(4.0),
         comparison_smallest_side_width: LogicalPixels::new(100.0),
         editor_outlining_margin: LogicalPixels::new(16.0),
         editor_text_inset: LogicalPixels::new(4.0),

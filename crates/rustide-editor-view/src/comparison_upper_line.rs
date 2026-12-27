@@ -121,12 +121,12 @@ impl ComparisonDocument {
         }
         let hidden_lines = self.render_hidden_lines(app).filter(|_| self.has_room(metrics.comparison_least_width_with_hidden_count));
         let has_room_for_counts = self.has_room(metrics.comparison_least_width_with_line_counts);
-        let line_counts = self.comparison(app).filter(|_| has_room_for_counts && !self.is_comparing()).map(|comparison| {
+        let line_counts = self.comparison(app).filter(|_| has_room_for_counts && !self.is_comparing() && self.whole_text(app).is_none()).map(|comparison| {
             let [removed, added] = [ComparedSide::Left, ComparedSide::Right].map(|side| comparison.changed_line_count(side));
             let colors = &theme.colors;
             [
-                line_count("comparison-removed-lines", (removed > 0).then(|| format!("-{removed}")), colors.comparison_removed_line, "Removed lines", theme),
-                line_count("comparison-added-lines", (added > 0).then(|| format!("+{added}")), colors.comparison_added_line, "Added lines", theme),
+                line_count("comparison-removed-lines", format!("-{removed}"), colors.comparison_removed_line, "Removed lines", theme),
+                line_count("comparison-added-lines", format!("+{added}"), colors.comparison_added_line, "Added lines", theme),
             ]
         });
         div()
@@ -140,7 +140,7 @@ impl ComparisonDocument {
             .child(button(PREVIOUS_DIFFERENCE, PREVIOUS_DIFFERENCE_ICON, "Previous Difference (Shift+F8)"))
             .child(button(NEXT_DIFFERENCE, NEXT_DIFFERENCE_ICON, "Next Difference (F8)"))
             .child(changes)
-            .children(line_counts.into_iter().flatten().flatten())
+            .children(line_counts.into_iter().flatten())
             .children(hidden_lines)
             .children(self.render_file_actions(theme, app))
             .children(self.render_line_actions(app))
@@ -162,18 +162,16 @@ pub(crate) fn render_failure(reason: SharedString, theme: &Theme) -> AnyElement 
     shape.child(div().max_w_full().child(reason)).child(read_again).into_any_element()
 }
 
-/// Returns the number of lines `text` on `ground`, or `None` without one. It has `tooltip`, and is called `selector` in tests.
-fn line_count(selector: &'static str, text: Option<String>, ground: ThemeColor, tooltip: &'static str, theme: &Theme) -> Option<AnyElement> {
+/// Returns the number of lines `text` on `ground`. It has `tooltip`, and is called `selector` in tests.
+fn line_count(selector: &'static str, text: String, ground: ThemeColor, tooltip: &'static str, theme: &Theme) -> AnyElement {
     let metrics = &theme.metrics;
     let shape = div().id(selector).debug_selector(move || selector.to_owned()).flex_none().flex().items_center();
-    text.map(|shown| {
-        shape
-            .h(to_pixels(metrics.comparison_line_count_height))
-            .px(to_pixels(metrics.comparison_line_count_inset))
-            .mr(to_pixels(metrics.comparison_line_count_inset))
-            .bg(to_color(ground))
-            .child(shown)
-            .tooltip(TooltipView::builder(tooltip))
-            .into_any_element()
-    })
+    shape
+        .h(to_pixels(metrics.comparison_line_count_height))
+        .px(to_pixels(metrics.comparison_line_count_inset))
+        .mr(to_pixels(metrics.comparison_line_count_inset))
+        .bg(to_color(ground))
+        .child(text)
+        .tooltip(TooltipView::builder(tooltip))
+        .into_any_element()
 }

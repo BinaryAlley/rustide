@@ -297,6 +297,8 @@ pub struct ThemeMetrics {
     pub comparison_names_height: LogicalPixels,
     /// The space left of each of those names.
     pub comparison_names_inset: LogicalPixels,
+    /// The room between the icon of a file and its name above a text of a comparison.
+    pub comparison_name_icon_gap: LogicalPixels,
     /// The least width that the line between the texts of a comparison leaves each of them (COMPARE-044).
     pub comparison_smallest_side_width: LogicalPixels,
     /// The width of the outlining margin.

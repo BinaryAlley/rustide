@@ -93,7 +93,7 @@ fn compare_with_unmodified_when_the_file_is_staged_should_compare_the_commit_wit
     assert_eq!(outcome, CommandOutcome::Completed);
     let (names, texts) = shown(&changes).expect("a comparison is shown");
     assert_eq!(texts, [COMMITTED, STAGED]);
-    assert_eq!(names[1], "Cart.cs (Staged)");
+    assert_eq!(names[1], "Cart.cs (Index)");
     assert!(last_commit(&changes).starts_with(names[0].trim_start_matches("Cart.cs (").trim_end_matches(')')), "{names:?}");
     let state = changes.git.shell.context.read(|app| StateRegistry::read(app, "comparison.active")).unwrap_or_default();
     assert_eq!((&state["left"]["canEdit"], &state["right"]["canEdit"]), (&json!(false), &json!(false)), "{state}");
@@ -102,7 +102,7 @@ fn compare_with_unmodified_when_the_file_is_staged_should_compare_the_commit_wit
 /// Covers COMPARE-071: a file that was changed again after staging compares the staged version with the file. Without a section it is the last commit's.
 #[test]
 fn compare_with_unmodified_when_the_file_was_changed_after_staging_should_compare_with_the_staged_version() {
-    for (section, expected_text, expected_name) in [(Some("changes"), STAGED, Some("Cart.cs (Staged)")), (None, COMMITTED, None)] {
+    for (section, expected_text, expected_name) in [(Some("changes"), STAGED, Some("Cart.cs (Index)")), (None, COMMITTED, None)] {
         // Arrange
         let mut changes = window_with(vec![staged("src/Cart.cs"), modified("src/Cart.cs")]).expect("the window opens");
 
@@ -121,14 +121,14 @@ fn compare_with_unmodified_when_the_file_was_changed_after_staging_should_compar
     }
 }
 
-/// Covers COMPARE-012 and COMPARE-101: with one editor for both, the line above names the left version too unless it is the last commit. The state calls the
+/// Covers COMPARE-012 and COMPARE-101: with one editor for both, the line above always names both versions. The state calls the
 /// versions by names of its own.
 #[test]
-fn compare_with_unmodified_when_shown_in_one_editor_should_name_what_is_not_the_last_commit() {
+fn compare_with_unmodified_when_shown_in_one_editor_should_name_both_versions() {
     let cases = [
-        (Some("changes"), "Cart.cs (Staged) \u{2192} (Working tree)", Some("staged"), "workingTree"),
-        (Some("staged"), "Cart.cs (Staged)", None, "staged"),
-        (None, "Cart.cs (Working tree)", None, "workingTree"),
+        (Some("changes"), "Cart.cs (Index) \u{2192} Cart.cs (Working tree)", Some("index"), "workingTree"),
+        (Some("staged"), "Cart.cs (COMMIT) \u{2192} Cart.cs (Index)", None, "index"),
+        (None, "Cart.cs (COMMIT) \u{2192} Cart.cs (Working tree)", None, "workingTree"),
     ];
     for (section, expected, left, right) in cases {
         // Arrange
@@ -148,7 +148,7 @@ fn compare_with_unmodified_when_shown_in_one_editor_should_name_what_is_not_the_
         // Assert
         window.wait_state("comparison.active", |state| state["differenceCount"].is_number());
         let (line, versions) = line_above_one_editor(&mut window.git.shell).expect("a comparison is shown");
-        assert_eq!(line, expected, "section: {section:?}");
+        assert_eq!(line, expected.replace("COMMIT", commit.get(..8).unwrap_or_default()), "section: {section:?}");
         assert_eq!(versions, [json!(left.or_else(|| commit.get(..8))), json!(right)], "section: {section:?}");
     }
 }

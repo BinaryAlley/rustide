@@ -199,9 +199,9 @@ fn compare_conflict_when_an_agent_compares_a_file_should_stay_in_its_folders() {
 #[test]
 fn compare_conflict_when_shown_in_one_editor_should_name_both_sides() {
     let cases = [
-        ("currentAndIncoming", "clash.txt (Current, main) \u{2192} (Incoming, topic)", ["current", "incoming"]),
-        ("current", "clash.txt (Common) \u{2192} (Current, main)", ["common", "current"]),
-        ("incoming", "clash.txt (Common) \u{2192} (Incoming, topic)", ["common", "incoming"]),
+        ("currentAndIncoming", "clash.txt (Current, main) \u{2192} clash.txt (Incoming, topic)", ["current", "incoming"]),
+        ("current", "clash.txt (Common) \u{2192} clash.txt (Current, main)", ["common", "current"]),
+        ("incoming", "clash.txt (Common) \u{2192} clash.txt (Incoming, topic)", ["common", "incoming"]),
     ];
     for (sides, line, versions) in cases {
         // Arrange

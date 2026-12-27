@@ -89,7 +89,7 @@ fn comparison_when_the_file_is_staged_again_should_show_the_new_staged_version()
         // Assert
         let (names, texts) = shown(&changes).expect("a comparison is shown");
         assert_eq!(texts[side], "staged again\n", "section: {section}");
-        assert_eq!(names[side], "Cart.cs (Staged)", "section: {section}");
+        assert_eq!(names[side], "Cart.cs (Index)", "section: {section}");
         assert_eq!(tab_count(&changes), 1, "section: {section}");
     }
 }
@@ -105,7 +105,7 @@ fn comparison_when_the_staged_file_is_committed_should_show_the_new_commit_at_th
     read_again(&mut changes, reading(LATER, Vec::new()));
 
     // Assert
-    let expected = (["Cart.cs (e5f6a7b8)", "Cart.cs (Staged)"], ["staged\n", "staged\n"]);
+    let expected = (["Cart.cs (e5f6a7b8)", "Cart.cs (Index)"], ["staged\n", "staged\n"]);
     assert_eq!(shown(&changes), Some((expected.0.map(str::to_owned), expected.1.map(str::to_owned))));
     assert_eq!(tab_count(&changes), 1);
 }
@@ -167,7 +167,8 @@ fn comparison_when_something_is_staged_or_nothing_any_more_should_show_what_is_n
 
         // Assert
         assert_eq!([&at_first.1, &while_staged.1, &after.1], expected, "section: {section:?}");
-        assert_eq!(while_staged.0 == "Cart.cs (Staged)", section.is_some(), "section: {section:?}, {while_staged:?}");
+        let is_index = [&at_first, &while_staged, &after].map(|(name, _)| name == "Cart.cs (Index)");
+        assert_eq!(is_index, [section.is_some(); 3], "COMPARE-012, section: {section:?}, {at_first:?}, {while_staged:?}");
         assert_eq!((after, tab_count(&changes)), (at_first, 1), "section: {section:?}");
     }
 }
@@ -184,7 +185,7 @@ fn comparison_when_the_staged_part_is_committed_should_compare_the_rest_with_the
 
     // Assert
     let (names, texts) = shown(&changes).expect("a comparison is shown");
-    assert_eq!((names[0].as_str(), texts[0].as_str()), ("Cart.cs (e5f6a7b8)", "staged\n"));
+    assert_eq!((names[0].as_str(), texts[0].as_str()), ("Cart.cs (Index)", "staged\n"));
 }
 
 /// Covers COMPARE-051: a reading after which both versions are the same reads no text, and a closed comparison is not followed.
@@ -279,7 +280,8 @@ fn comparison_when_the_deleted_file_is_there_again_should_show_it_in_the_place_o
         changes.git.shell.context.update(|app| documents.update(app, |well, context| well.activate(Path::new(&tabs[0].0), context)).expect("the tab is open"));
         changes.git.window.run_until_parked();
         let (titles, _) = shown(&changes).expect("a comparison is shown");
-        assert_eq!(titles, ["Cart.cs (a1b2c3d4)", "Cart.cs (Working tree)"], "{section:?}");
+        let left = if section.is_some() { "Cart.cs (Index)" } else { "Cart.cs (a1b2c3d4)" };
+        assert_eq!(titles, [left, "Cart.cs (Working tree)"], "{section:?}");
     }
 }
 

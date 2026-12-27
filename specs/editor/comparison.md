@@ -98,16 +98,18 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   and "left vs. right" for two files, with the middle cut out when it is too long (published). A star follows while the
   right text is not saved (observed). The tooltip gives both names and full paths (decision). This replaces the title
   that GITLINK-012 had chosen: what is compared stands above the texts.
-- **COMPARE-012** (CMP-2) — **Names above the texts** (observed; published for two sides). Each side has the file's name
-  and, in parentheses, the version: "(Working tree)", "(Staged)", or a commit's short id (observed for the first and the
-  last). The left side of a comparison with the last commit has its short id too (decision; the product has "HEAD",
-  published). With one editor for both, the line reads "left vs. right" for two files (published), and the name and
-  version of the right text for two versions of one file (observed). A renamed file has its old name at the left
-  (decision). With one editor for both, the line of a file that got another name names both versions,
-  "Ledger.cs (6f29268) → Accounts.cs (fe18f17b)", also when the texts are equal, because nothing else would say what
-  differs then (decision). It names both as well whenever the left side is another version than the last commit, because
-  the reader takes that for granted otherwise; the name of the file stands there once when it is the same: "Circle.cs
-  (Staged) → (Working tree)", "Circle.cs (Current, master) → (Incoming, feature/x)" (decision).
+- **COMPARE-012** (CMP-2) — **Names above the texts** (observed, operator, 27 Dec; published for two sides). Each name
+  has the icon of its kind of file before it and is bold. After it, in normal letters and in parentheses, comes the
+  version: "(Working tree)", "(Index)" or a commit's short id. The left side of a comparison with the last commit has its
+  short id too (decision; the product has "HEAD", published).
+  - Side by side each name is above its text. The modes that show one text name only that one (observed).
+  - One editor for both always names both, also when the name of the file is the same: "Circle.cs (Index) → Circle.cs
+    (Working tree)" (observed, operator, 27 Dec). For two files the line reads "left vs. right" (published). The tooltip
+    has the full paths of both (decision).
+  - A comparison from the section Changes calls its left side "(Index)" also while nothing of the file is staged, when
+    the text is that of the last commit (observed, operator, 27 Dec). The staged version in Staged Changes is called so
+    too (inferred).
+  - A renamed file has its old name at the left (decision).
 - **COMPARE-013** (CMP-2) — **Preview and reuse.** A comparison opened from a list or a menu is a preview tab (observed;
   DOCWELL-023), so clicking through the files of a review leaves one tab. Editing it or "Keep Tab Open" makes it an
   ordinary one. Opening the same two versions again goes to the tab that is there (inferred). A comparison and an
@@ -143,8 +145,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | Previous | arrow up | COMPARE-040 | "Previous Difference (Shift+F8)" | CMP-2 |
   | Next | arrow down | COMPARE-040 | "Next Difference (F8)" | CMP-2 |
   | "13 changes" | text | the number of differences, "1 change" for one | as COMPARE-025 | CMP-2 |
-  | "-15" | on a red ground | the number of removed lines | "Removed lines" | CMP-2 |
-  | "+142" | on a green ground | the number of added lines | "Added lines" | CMP-2 |
+  | "-15" | on a red ground | the number of removed lines, also "-0" (observed, operator, 27 Dec) | "Removed lines" | CMP-2 |
+  | "+142" | on a green ground | the number of added lines, also "+0" (observed, operator, 27 Dec) | "Added lines" | CMP-2 |
   | "2 hidden" | text | COMPARE-025 | as COMPARE-025 | CMP-4 |
   | "Stage All" | plus | `git.stage` for the file | "Stage All Changes of This File" | CMP-5 |
   | "Undo All" | arrow curving back | `git.undo-changes`, with its question | "Undo All Changes of This File" | CMP-5 |
@@ -743,7 +745,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-101** (CMP-2) — **State `comparison.active`**, a long state (LONGSTATE-001), null without a comparison. Its
   list is `differences`: for each its `index`, `kind` (`added`, `removed`, `changed`), the first line and the number of
   lines on each side, the texts of those lines, and the marked words as ranges in bytes of their line. Next to it:
-  `differenceCount` and `firstDifference`; for each side its name, path, version (commit, `staged` or `workingTree`),
+  `differenceCount` and `firstDifference`; for each side its name, path, version (commit, `index` or `workingTree`),
   the version of its snapshot, whether it can be edited, its line endings and encoding; the numbers of added and removed
   lines and of those hidden by COMPARE-004; the mode and options (`ignoresTrimWhitespace`,
   `synchronizesViews`, and `isSummary` with COMPARE-055); `isComputing`; the message of COMPARE-061 to

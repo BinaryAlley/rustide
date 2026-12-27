@@ -183,7 +183,7 @@ impl CommittedFile {
         let parent = commit.parents.first().map_or_default(|id| short_id(id));
         // The other parents of a stash are how Git keeps it, not something that was merged.
         let shown = if commit.is_merge() && !self.repository.is_stash(&commit.id) { format!("{parent}, first parent") } else { parent.clone() };
-        VersionName::new(shown, parent).told_at_left()
+        VersionName::new(shown, parent)
     }
 
     /// Returns the commit that has the text of `changed`: `commit`, or the one in which Git keeps the files of a stash that it did not know.

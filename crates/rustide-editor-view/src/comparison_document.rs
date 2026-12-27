@@ -12,9 +12,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
-    canvas, div, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
 use rustide_commands::{
     AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, Guarded, ParameterKind, ReadingNeeds,
@@ -25,10 +25,10 @@ use rustide_text::{ComparedSide, ComparisonSummary, LineIndex, TextComparison, T
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SEARCH_CLOSED_TO_AGENTS,
-    SecondView, SettingsRegistry, TextPart, TextSurfaceHandle, TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color,
-    to_pixels,
+    SecondView, SettingsRegistry, TextPart, TextSurfaceHandle, TooltipView, active_document, file_icon, icon, main_document_well, open_document,
+    pointer_capture, to_color, to_pixels,
 };
-use rustide_workspace::{DocumentPlace, TabWords};
+use rustide_workspace::{DocumentPlace, FileKind, TabWords};
 use serde_json::{Value, json};
 
 use crate::{
@@ -513,24 +513,15 @@ impl ComparisonDocument {
 
     /// Returns what stands above the text on `side` (COMPARE-012).
     pub fn name_above(&self, side: ComparedSide, app: &App) -> SharedString {
-        let name = self.name(side);
         if self.drawn_mode(app) != ComparisonMode::Inline {
-            return name;
+            return self.name(side);
         }
-        // One editor for both has both names above it, unless they are versions of a file that has kept its name and the left one goes without saying
-        // (COMPARE-012).
-        let left_name = self.name(ComparedSide::Left);
-        if self.is_of_two_files() {
-            return format!("{left_name} vs. {name}").into();
-        }
-        let [left_version, right_version] = &self.versions;
-        if self.earlier_path.file_name() != self.document().read(app).file_path().file_name() {
-            format!("{left_name} \u{2192} {name}").into()
-        } else if left_version.is_told_at_left() {
-            format!("{left_name} \u{2192} ({})", right_version.shown()).into()
-        } else {
-            name
-        }
+        format!("{} {} {}", self.name(ComparedSide::Left), self.word_between_names(), self.name(ComparedSide::Right)).into()
+    }
+
+    /// Returns what stands between both names where one editor shows both texts (COMPARE-012).
+    const fn word_between_names(&self) -> &'static str {
+        if self.is_of_two_files() { "vs." } else { "\u{2192}" }
     }
 
     /// Shows the earlier version that `comparison` has in place of the one at the left, unless it is that. What is in view stays (COMPARE-051).
@@ -899,13 +890,17 @@ impl ComparisonDocument {
     }
 
     /// Returns what of the two texts the mode shows, below their names.
-    fn render_texts(&self, theme: &Theme, context: &Context<'_, Self>) -> [Div; 2] {
+    fn render_texts(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> [Div; 2] {
         let mode = self.drawn_mode(context);
         let shown = match mode {
             ComparisonMode::SideBySide => {
                 let gap = div().flex_none().w(to_pixels(theme.metrics.splitter_width)).into_any_element();
-                let names =
-                    self.beside(self.render_name(ComparedSide::Left, theme, context), gap, self.render_name(ComparedSide::Right, theme, context), theme);
+                let names = self.beside(
+                    self.render_name(ComparedSide::Left, theme, window, context),
+                    gap,
+                    self.render_name(ComparedSide::Right, theme, window, context),
+                    theme,
+                );
                 let divider = Self::render_divider(theme, context);
                 return [names, self.beside(self.render_text(ComparedSide::Left, context), divider, self.render_text(ComparedSide::Right, context), theme)];
             }
@@ -913,7 +908,7 @@ impl ComparisonDocument {
             // The removed lines are drawn over the room for them in the editor of the right text.
             ComparisonMode::Inline | ComparisonMode::RightOnly => ComparedSide::Right,
         };
-        [div().w_full().child(self.render_name(shown, theme, context)), div().w_full().child(self.render_text(shown, context))]
+        [div().w_full().child(self.render_name(shown, theme, window, context)), div().w_full().child(self.render_text(shown, context))]
     }
 
     /// Gives the left text `share` of the width. How little each side can have depends on how wide they are drawn ([`Self::kept_share`]).
@@ -967,24 +962,46 @@ impl ComparisonDocument {
         ))
     }
 
-    /// Returns the line with the name of the text on `side` (COMPARE-012), as wide as that text.
-    fn render_name(&self, side: ComparedSide, theme: &Theme, app: &App) -> AnyElement {
+    /// Returns the line with the name of the text on `side`, or of both where one editor shows them (COMPARE-012), as wide as that text.
+    fn render_name(&self, side: ComparedSide, theme: &Theme, window: &Window, app: &App) -> AnyElement {
         let [(_, left), (_, right)] = &self.names;
+        let is_of_both = self.drawn_mode(app) == ComparisonMode::Inline;
         let (full_path, selector) = match side {
+            _ if is_of_both => (format!("{left}\n{right}").into(), "comparison-name-right"),
             ComparedSide::Left => (left.clone(), "comparison-name-left"),
             ComparedSide::Right => (right.clone(), "comparison-name-right"),
         };
-        let name = self.name_above(side, app);
-        div()
+        let line = div()
             .id(selector)
             .debug_selector(move || selector.to_owned())
             .size_full()
             .px(to_pixels(theme.metrics.comparison_names_inset))
             .flex()
             .items_center()
-            .child(div().min_w_0().truncate().child(name))
-            .tooltip(TooltipView::builder(full_path))
-            .into_any_element()
+            .gap(to_pixels(theme.metrics.comparison_names_inset));
+        let named = if is_of_both {
+            line.child(self.render_version(ComparedSide::Left, theme, window))
+                .child(div().flex_none().child(self.word_between_names()))
+                .child(self.render_version(ComparedSide::Right, theme, window))
+        } else {
+            line.child(self.render_version(side, theme, window))
+        };
+        named.tooltip(TooltipView::builder(full_path)).into_any_element()
+    }
+
+    /// Returns the icon of the file on `side`, its name in bold letters and its version (COMPARE-012).
+    fn render_version(&self, side: ComparedSide, theme: &Theme, window: &Window) -> Div {
+        let [(left_name, left_path), (right_name, right_path)] = &self.names;
+        let (name, full_path, selector) = match side {
+            ComparedSide::Left => (left_name, left_path, "comparison-name-icon-left"),
+            ComparedSide::Right => (right_name, right_path, "comparison-name-icon-right"),
+        };
+        let path = Path::new(full_path.as_ref());
+        let bold = HighlightStyle { font_weight: Some(FontWeight::BOLD), ..HighlightStyle::default() };
+        let text = StyledText::new(name.clone()).with_highlights([(0..file_name(path).len().min(name.len()), bold)]);
+        let picture = div().debug_selector(move || selector.to_owned()).flex_none().child(icon(file_icon(FileKind::of_path(path)), window));
+        let gap = to_pixels(theme.metrics.comparison_name_icon_gap);
+        div().flex().items_center().min_w_0().gap(gap).child(picture).child(div().min_w_0().truncate().child(text))
     }
 
     /// Returns `left` and `right` beside each other as wide as the texts, with `divider` between them.
@@ -1183,7 +1200,7 @@ impl Render for ComparisonDocument {
                 this.point_at(None, hover_context);
             }
         });
-        let [names, texts] = self.render_texts(&theme, context);
+        let [names, texts] = self.render_texts(&theme, window, context);
         let overview = self.render_overview(&theme, context);
         // The names are as wide as the texts, and nothing is above the margin.
         let beside_names = if overview.is_some() { to_pixels(theme.metrics.comparison_overview_width) } else { px(0.0) };

@@ -91,14 +91,13 @@ impl ConflictVersion {
 
     /// Returns what the version is called: above its text with its branch or commit when `operation` tells it, and in the state without (COMPARE-101).
     fn name(self, operation: Option<&OngoingOperation>) -> VersionName {
-        let name = match (self, operation) {
+        match (self, operation) {
             (Self::Common, _) => VersionName::new("Common", "common"),
             (Self::Current, Some(ongoing)) => VersionName::new(format!("Current, {}", ongoing.current), "current"),
             (Self::Current, None) => VersionName::new("Current", "current"),
             (Self::Incoming, Some(ongoing)) => VersionName::new(format!("Incoming, {}", ongoing.incoming), "incoming"),
             (Self::Incoming, None) => VersionName::new("Incoming", "incoming"),
-        };
-        name.told_at_left()
+        }
     }
 }
 

@@ -267,9 +267,7 @@ impl VersionsReader {
     /// Reads `version` of `wanted`, which has `id` and is compared with `other`, or with the file when that is `None`.
     fn version(&self, wanted: &WantedVersions, (version, id): (&WantedVersion, &VersionId), other: Option<&WantedVersion>) -> ComparedVersion {
         let Some(commit) = version.revision.clone().filter(|_| *id != VersionId::Missing) else {
-            let missing = VersionName::from(MISSING_VERSION);
-            let name = if version.name.is_told_at_left() { missing.told_at_left() } else { missing };
-            return ComparedVersion { path: version.path.clone(), version: name, text: EarlierText::Missing };
+            return ComparedVersion { path: version.path.clone(), version: MISSING_VERSION.into(), text: EarlierText::Missing };
         };
         let reading = CommittedReading {
             reader: Arc::clone(&self.reader),

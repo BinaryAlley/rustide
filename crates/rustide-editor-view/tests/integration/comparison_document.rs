@@ -399,6 +399,42 @@ fn open_when_there_is_a_window_should_draw_both_texts_equally_wide() {
     assert_eq!((left_name.left(), right_name.left()), (left.left(), right.left()));
 }
 
+/// Covers COMPARE-012: each name has the icon of its file, and one editor for both texts has both names above it.
+#[test]
+fn names_when_drawn_should_have_an_icon_for_each_version_that_is_shown() {
+    for (mode, expected) in [("sideBySide", [true, true]), ("inline", [true, true]), ("leftOnly", [true, false]), ("rightOnly", [false, true])] {
+        // Arrange
+        let mut fixture = EditorFixture::new().expect("the shell can be set up");
+        let mut window = fixture.open_window();
+        compare(&fixture, EARLIER, NOW).expect("the comparison opens");
+
+        // Act
+        let outcome = fixture.run("comparison.set-view-mode", &[("mode", mode)]);
+        window.run_until_parked();
+
+        // Assert
+        let drawn = ["comparison-name-icon-left", "comparison-name-icon-right"].map(|icon| window.debug_bounds(icon).is_some());
+        assert_eq!((outcome, drawn), (CommandOutcome::Completed, expected), "mode: {mode}");
+    }
+}
+
+/// Covers COMPARE-020: the numbers of removed and of added lines are both shown, also when one is zero.
+#[test]
+fn upper_line_when_no_line_was_removed_or_added_should_show_both_numbers() {
+    for (case, earlier, now) in [("only added", "one\n", "one\ntwo\n"), ("only removed", "one\ntwo\n", "one\n"), ("equal", "one\n", "one\n")] {
+        // Arrange
+        let mut fixture = EditorFixture::new().expect("the shell can be set up");
+        let mut window = fixture.open_window();
+
+        // Act
+        compare(&fixture, earlier, now).expect("the comparison opens");
+        window.run_until_parked();
+
+        // Assert
+        let drawn = ["comparison-removed-lines", "comparison-added-lines"].map(|part| window.debug_bounds(part).is_some());
+        assert_eq!(drawn, [true, true], "case: {case}");
+    }
+}
 /// Covers COMPARE-070 for agents: the state of the tab has nothing of the texts.
 #[test]
 fn state_when_a_comparison_is_open_should_have_no_text() {

@@ -503,12 +503,12 @@ fn create_when_the_language_knows_declarations_should_ask_nothing_about_the_vers
     }
 }
 
-/// Covers COMPARE-012: with one editor for both, the line above names both versions of a renamed file, also when the texts are equal.
+/// Covers COMPARE-012: with one editor for both, the line above names both versions, also when the file kept its name.
 #[test]
-fn name_above_when_a_renamed_file_is_shown_in_one_editor_should_name_both_versions() {
+fn name_above_when_both_versions_are_shown_in_one_editor_should_name_both() {
     let cases = [
         ("renamed", "Ledger.cs", "inline", "Ledger.cs (a1b2c3d4) \u{2192} Sample.cs (e5f6a7b8)"),
-        ("not renamed", "Sample.cs", "inline", "Sample.cs (e5f6a7b8)"),
+        ("not renamed", "Sample.cs", "inline", "Sample.cs (a1b2c3d4) \u{2192} Sample.cs (e5f6a7b8)"),
         ("renamed, side by side", "Ledger.cs", "sideBySide", "Sample.cs (e5f6a7b8)"),
         ("renamed, only the right text", "Ledger.cs", "rightOnly", "Sample.cs (e5f6a7b8)"),
     ];

@@ -161,8 +161,8 @@ fn compare_with_previous_when_a_version_is_special_should_name_it() {
 #[test]
 fn compare_with_previous_when_shown_in_one_editor_should_name_both_versions() {
     let cases = [
-        (vec![PARENT], None, "New.cs (a1a2a3a4) \u{2192} (c1c2c3c4)"),
-        (vec![PARENT, OTHER_PARENT], None, "New.cs (a1a2a3a4, first parent) \u{2192} (c1c2c3c4)"),
+        (vec![PARENT], None, "New.cs (a1a2a3a4) \u{2192} New.cs (c1c2c3c4)"),
+        (vec![PARENT, OTHER_PARENT], None, "New.cs (a1a2a3a4, first parent) \u{2192} New.cs (c1c2c3c4)"),
         (vec![PARENT], Some("Old.cs"), "Old.cs (a1a2a3a4) \u{2192} New.cs (c1c2c3c4)"),
     ];
     for (parents, old_path, expected) in cases {

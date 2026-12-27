@@ -7,25 +7,16 @@ use gpui::SharedString;
 /// A plain text is both names at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionName {
-    /// What stands above the text, such as "Staged".
+    /// What stands above the text, such as "Index".
     shown: SharedString,
-    /// What the state calls the version, such as "staged".
+    /// What the state calls the version, such as "index".
     in_state: SharedString,
-    /// Whether the reader has to be told that this version is at the left, also where one editor shows both texts.
-    is_told_at_left: bool,
 }
 
 impl VersionName {
     /// Creates the name `shown` of a version that the state calls `in_state`.
     pub fn new(shown: impl Into<SharedString>, in_state: impl Into<SharedString>) -> Self {
-        Self { shown: shown.into(), in_state: in_state.into(), is_told_at_left: false }
-    }
-
-    /// Returns the name of a version that nobody expects at the left of a comparison. One editor for both texts names it above them too, which it otherwise
-    /// does only for a file that was renamed (COMPARE-012).
-    #[must_use]
-    pub fn told_at_left(self) -> Self {
-        Self { is_told_at_left: true, ..self }
+        Self { shown: shown.into(), in_state: in_state.into() }
     }
 
     /// Returns what stands above the text.
@@ -37,17 +28,12 @@ impl VersionName {
     pub(crate) const fn in_state(&self) -> &SharedString {
         &self.in_state
     }
-
-    /// Returns whether one editor for both texts names the version when it is at the left.
-    pub const fn is_told_at_left(&self) -> bool {
-        self.is_told_at_left
-    }
 }
 
 impl<Text: Into<SharedString>> From<Text> for VersionName {
     fn from(text: Text) -> Self {
         let shown = text.into();
-        Self { in_state: shown.clone(), shown, is_told_at_left: false }
+        Self { in_state: shown.clone(), shown }
     }
 }
 
