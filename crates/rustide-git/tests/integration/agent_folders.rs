@@ -115,8 +115,8 @@ pub(crate) fn how_it_ended(shell: &GitShell, outcome: &CommandOutcome) -> [Value
     let CommandOutcome::Started { operation: number } = outcome else { return [Value::Null, Value::Null] };
     let read = |app: &mut App| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StateRegistry::read(agent_app, "editor.agent-commands"));
     let told = shell.context.update(read).unwrap_or_default();
-    let found = told["operations"].as_array().and_then(|all| all.iter().find(|entry| entry["operation"] == json!(number)));
-    ["status", "message"].map(|field| found.map_or(Value::Null, |entry| entry[field].clone()))
+    let found = told.get("operations").and_then(Value::as_array).and_then(|all| all.iter().find(|entry| entry.get("operation") == Some(&json!(number))));
+    ["status", "message"].map(|field| found.and_then(|entry| entry.get(field)).cloned().unwrap_or_default())
 }
 
 /// Returns what `outcome` answered in a word: started, asked, completed or [`REFUSED_AS_OUTSIDE`], and any other answer as it is.
