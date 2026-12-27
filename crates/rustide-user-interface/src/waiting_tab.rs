@@ -37,6 +37,11 @@ impl WaitingTab {
         self.words.place.clone()
     }
 
+    /// Returns whether its feature opens the tab now.
+    pub(crate) const fn is_opening(&self) -> bool {
+        self.opening.is_some()
+    }
+
     /// Lets the feature open the tab, once whatever happens now is over. It is done for the person, whoever has shown the tab.
     fn begin(&mut self, context: &mut Context<'_, Self>) {
         let open = self.tab.open.clone();

@@ -234,13 +234,15 @@ impl DocumentWell {
     }
 
     /// Puts `entry` where the tab at `index` waited for it since its solution was opened (SOLSTATE-035). When that is the active one, `entry` is on screen now,
-    /// and has the focus unless the user works elsewhere.
+    /// and has the focus unless the user works elsewhere. Another one becomes active only when somebody asked for it: the tab was not opening by itself.
     fn take_waiting_place(&mut self, index: usize, entry: DocumentEntry, context: &mut Context<'_, Self>) {
         let is_active = self.active().is_some_and(|active| active.path() == entry.path());
         let (path, opened) = (entry.path().to_path_buf(), entry.clone());
         let followed = Self::follow(entry, context);
         let Some(document) = self.documents.get_mut(index) else { return };
-        let place = document.entry.waiting_tab().and_then(|waiting| waiting.read(context).place_to_return_to());
+        let waited = document.entry.waiting_tab();
+        let is_asked_for = waited.as_ref().is_some_and(|waiting| !waiting.read(context).is_opening());
+        let place = waited.and_then(|waiting| waiting.read(context).place_to_return_to());
         *document = OpenDocument { is_pinned: document.is_pinned, last_use: document.last_use, ..followed };
         if let Some(returned) = place {
             context.defer(move |app| opened.put_place(returned, app));
@@ -250,6 +252,8 @@ impl DocumentWell {
                 Self::request_focus(path, context);
             }
             self.tell_active(DocumentVisibility::Shown, context);
+        } else if is_asked_for {
+            self.make_active(path, DocumentFocus::Moves, context);
         }
         context.notify();
     }

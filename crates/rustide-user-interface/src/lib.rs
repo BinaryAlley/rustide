@@ -588,6 +588,8 @@ pub use recovery_settings::KEEP_UNSAVED_WORK;
 pub use recycle_bin_in_use::RecycleBinInUse;
 pub use renamed_files::RenamedFiles;
 pub use replacing_solution::SolutionReplacement;
+#[cfg(any(test, feature = "fixtures"))]
+pub use returning_tabs::show_returning_tab;
 pub use returning_tabs::{ReturningTab, TabOpener, TabRestorer, register_returning_tabs};
 pub use row_highlight::RowHighlight;
 pub use run_place::RunPlace;

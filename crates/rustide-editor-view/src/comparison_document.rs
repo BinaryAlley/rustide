@@ -27,7 +27,7 @@ use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SecondView, SettingsRegistry,
     TextPart, TextSurfaceHandle, TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color, to_pixels,
 };
-use rustide_workspace::TextFile;
+use rustide_workspace::{DocumentPlace, TabWords, TextFile};
 use serde_json::{Value, json};
 
 use crate::{
@@ -245,6 +245,10 @@ pub struct ComparisonDocument {
     pub(crate) wanted_line: Option<LineIndex>,
     /// The line of the right text to go to once the differences are found (COMPARE-089).
     pub(crate) line_to_go_to: Option<LineIndex>,
+    /// What the tab shows, told in words from which whoever opened it opens it again (COMPARE-016).
+    words: Option<TabWords>,
+    /// Where the user was in the text at the right when the tab closed with its solution, until the differences are found and it is gone to.
+    returns_to: Option<DocumentPlace>,
     /// Whether the document has unsaved changes.
     is_unsaved: bool,
     /// Follow both editors, the document and the open tabs.
@@ -270,7 +274,7 @@ impl ComparisonWithFile {
     ///
     /// Returns what [`Self::open`] returns.
     pub fn open_kept_as(self, earlier: &str, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
-        let identifier = PathBuf::from(format!("comparison:{}:{}", number_of_name(earlier, app), self.file.display()));
+        let identifier = Self::kept_identifier(&self.file, earlier, app);
         self.open_in_tab(identifier, RightText::File, app)
     }
 
@@ -280,21 +284,40 @@ impl ComparisonWithFile {
     ///
     /// Returns what [`Self::open`] returns.
     pub fn open_deleted(self, earlier: &str, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
-        let identifier = PathBuf::from(format!("comparison:{}:deleted:{}", number_of_name(earlier, app), self.file.display()));
+        let identifier = Self::deleted_identifier(&self.file, earlier, app);
         self.open_in_tab(identifier, RightText::Version, app)
     }
 
+    /// Returns what [`Self::open_kept_as`] keeps the tab as in which `file` is compared with what `earlier` names, for a tab that comes back
+    /// ([`rustide_user_interface::ReturningTab::identifier`]).
+    pub fn kept_identifier(file: &Path, earlier: &str, app: &mut App) -> PathBuf {
+        PathBuf::from(format!("comparison:{}:{}", number_of_name(earlier, app), file.display()))
+    }
+
+    /// Returns what [`Self::open_deleted`] keeps the tab as, like [`Self::kept_identifier`].
+    pub fn deleted_identifier(file: &Path, earlier: &str, app: &mut App) -> PathBuf {
+        PathBuf::from(format!("comparison:{}:deleted:{}", number_of_name(earlier, app), file.display()))
+    }
+
     /// Shows the comparison as [`Self::open`] does when the text at the left is that of another file and not an earlier version. What the versions are called
-    /// is not shown then (COMPARE-012).
+    /// is not shown then (COMPARE-012). The tab comes back from `words` (COMPARE-016).
     ///
     /// # Errors
     ///
     /// Returns what [`Self::open`] returns.
-    pub(crate) fn open_with_other_file(self, app: &mut App) -> Result<(), String> {
+    pub(crate) fn open_with_other_file(self, words: TabWords, app: &mut App) -> Result<(), String> {
+        let identifier = Self::identifier_with_other_file(&self.earlier_path, &self.file, app);
+        let view = self.open_in_tab(identifier, RightText::BesideOtherFile, app)?;
+        if let Err(error) = view.update(app, |comparison, _| comparison.remember_as(words)) {
+            tracing::debug!(%error, "a comparison closed as it was opened");
+        }
+        Ok(())
+    }
+
+    /// Returns what [`Self::open_with_other_file`] keeps the tab as that compares the file at `left` with that at `right`.
+    pub(crate) fn identifier_with_other_file(left: &Path, right: &Path, app: &mut App) -> PathBuf {
         // The path of the other file can be closed to agents, which can read what the tab is kept as.
-        let number = number_of_name(&format!("file:{}", self.earlier_path.display()), app);
-        let identifier = PathBuf::from(format!("comparison:{number}:{}", self.file.display()));
-        self.open_in_tab(identifier, RightText::BesideOtherFile, app).map(drop)
+        Self::kept_identifier(right, &format!("file:{}", left.display()), app)
     }
 
     /// Shows the comparison in the tab kept as `identifier`, a new one as a preview (COMPARE-013).
@@ -358,6 +381,8 @@ impl ComparisonDocument {
             followed: FollowedPaths::default(),
             names: [name_of(&earlier_path, &earlier_version), name_of(&file, &version)],
             earlier_path,
+            words: None,
+            returns_to: None,
             is_unsaved: document.read(context).is_dirty(),
             document,
             right_text,
@@ -498,6 +523,12 @@ impl ComparisonDocument {
         if !self.has_document() {
             self.take_text(ComparedSide::Right, right.text, context);
         }
+    }
+
+    /// Makes `words` what the tab is told in when its solution closes, for whoever opened it and opens it again from them
+    /// ([`rustide_user_interface::ReturningTab`], COMPARE-016). The comparison adds where the user is in the text at the right.
+    pub fn remember_as(&mut self, words: TabWords) {
+        self.words = Some(words);
     }
 
     /// Puts `commit`, the short id of the commit that the right version is of, after the title (COMPARE-011).
@@ -690,6 +721,9 @@ impl ComparisonDocument {
             self.go_to_line(line, context);
         } else if let Some(line) = self.wanted_line.take() {
             self.show_change_at(line, context);
+        } else if let Some(place) = self.returns_to.take() {
+            self.editor(ComparedSide::Right).clone().update(context, |view, editor_context| view.return_to(place, editor_context));
+            self.bring_together(ComparedSide::Right, context);
         } else if shows_first && is_untouched {
             self.show_difference_at_start(comparison, context);
             self.bring_together(self.keyboard_side(), context);
@@ -1051,7 +1085,7 @@ fn view_of(editor: &Entity<EditorView>, app: &App) -> SeenView {
 
 /// Returns the title of a comparison that has `right` at its right: with the names of both files when it is of two. No agent reads that one, because the title
 /// is the same for all of them and one can have the folder of the file at `left` closed; `comparison.active` tells the names (COMPARE-011, COMPARE-105).
-fn title_of(right: RightText, left: &Path, file: &Path) -> Guarded<SharedString> {
+pub(crate) fn title_of(right: RightText, left: &Path, file: &Path) -> Guarded<SharedString> {
     match right {
         RightText::File | RightText::Version => Guarded::open(format!("Diff - {}", file_name(file)).into()),
         RightText::BesideOtherFile => Guarded::new(format!("Compare - {} vs. {}", file_name(left), file_name(file)).into(), ReadingNeeds::of_closed_file()),
@@ -1208,6 +1242,20 @@ impl DocumentView for ComparisonDocument {
 
     fn state(&self, _: &App) -> Value {
         json!({ "kind": "comparison", "isComparing": self.is_comparing() })
+    }
+
+    fn words(&self, app: &App) -> Option<TabWords> {
+        let place = self.returns_to.clone().or_else(|| self.editor(ComparedSide::Right).read(app).current_place());
+        self.words.clone().map(|words| words.at_place(place))
+    }
+
+    fn put_place(&mut self, place: DocumentPlace, context: &mut Context<'_, Self>) {
+        self.returns_to = Some(place);
+        if self.compared.is_some() && self.comparing.is_none() {
+            // The differences are known already, so nothing else would go there.
+            self.compared = None;
+            self.compare(context);
+        }
     }
 
     fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {

@@ -44,7 +44,7 @@ fn open_note(name: &str, app: &mut App) {
 /// Lets `shell` bring back the tabs of the feature, which notes in `notes` what it does.
 fn register(shell: &ReopeningShell, notes: &Rc<RefCell<Notes>>) {
     let known = Rc::clone(notes);
-    let restore = Rc::new(move |words: &TabWords, _: &App| {
+    let restore = Rc::new(move |words: &TabWords, _: &mut App| {
         let name = words.name("name")?.to_owned();
         let noted = Rc::clone(&known);
         let opened = name.clone();
@@ -195,6 +195,21 @@ fn close_when_a_tab_is_being_opened_should_give_that_up() {
     let answer = notes.borrow_mut().answers.pop().expect("the tab was being opened");
     assert!(answer.is_canceled(), "nothing waits for the answer any more");
     assert_eq!(shell.tabs(), (names(&["a.txt"]), "a.txt".to_owned()));
+}
+
+#[test]
+fn open_when_the_user_asks_for_a_tab_that_waits_should_show_it_in_its_place() {
+    // Arrange
+    let files = solution_with(&["first", "a.txt"]);
+    let shell = started(&files, &Rc::default());
+    shell.open_solution(&files);
+
+    // Act
+    shell.context.update(|app| open_note("first", app));
+    shell.settle();
+
+    // Assert
+    assert_eq!(shell.tabs(), (names(&["note:first", "a.txt"]), "note:first".to_owned()));
 }
 
 #[test]

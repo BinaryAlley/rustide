@@ -263,7 +263,7 @@ impl DocumentEntry {
     }
 
     /// Returns what the tab shows in words, when it is no file and can be opened again from these ([`DocumentView::words`]).
-    pub(crate) fn words(&self, app: &App) -> Option<TabWords> {
+    pub fn words(&self, app: &App) -> Option<TabWords> {
         if self.is_file { None } else { (self.words)(app) }
     }
 

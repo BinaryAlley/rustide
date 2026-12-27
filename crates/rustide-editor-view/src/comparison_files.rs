@@ -11,13 +11,25 @@ use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::EncodingDetection;
-use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage, SystemEncoding, TextByReader};
-use rustide_workspace::{TextFile, TextFileError};
+use rustide_user_interface::{CommandDispatcher, FileAccess, ReturningTab, StatusMessage, SystemEncoding, TextByReader, register_returning_tabs};
+use rustide_workspace::{TabWords, TextFile, TextFileError};
 
-use crate::{ComparisonWithFile, EarlierText, MAXIMUM_COMPARED_BYTES, SameVersionCheck, VersionReading, VersionWithoutText, comparison_document::file_name};
+use crate::{
+    ComparisonWithFile, EarlierText, MAXIMUM_COMPARED_BYTES, SameVersionCheck, VersionReading, VersionWithoutText,
+    comparison_document::{RightText, file_name, title_of},
+};
 
 /// Compares two files. Other features run it too, such as the Solution Explorer for the file that the user chooses.
 const COMPARE_FILES: CommandId = CommandId::new("comparison.compare-files");
+
+/// The kind of the words of a tab that compares two files (COMPARE-016).
+const COMPARED_FILES: &str = "compared-files";
+
+/// What the words call the file at the left.
+const LEFT: &str = "left";
+
+/// What the words call the file at the right.
+const RIGHT: &str = "right";
 
 /// How many bytes of a file are read at once to compare it as a whole.
 const READ_SIZE: usize = 64 * 1024;
@@ -63,8 +75,7 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
             Ok(metadata) if !metadata.is_file() => "it is no file",
             Err(error) if error.kind() == ErrorKind::NotFound => "it is not there",
             Ok(_) | Err(_) => {
-                let earlier_text = read_file(&left, detection);
-                return Ok(ComparisonWithFile { file: right, earlier_path: left, earlier_version: "".into(), earlier_text, version: "".into() });
+                return Ok(read_comparison(left, right, detection));
             }
         };
         let message = format!("{} cannot be compared, because {why_not}.", file_name(&left));
@@ -76,7 +87,7 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
         let read = reading.await;
         task_context.update(|updated| match read {
             Ok(comparison) => {
-                if let Err(message) = CommandDispatcher::run_for(updated, origin, |origin_app| comparison.open_with_other_file(origin_app)) {
+                if let Err(message) = CommandDispatcher::run_for(updated, origin, |origin_app| open_read(comparison, origin_app)) {
                     StatusMessage::set(updated, message);
                 }
             }
@@ -85,6 +96,45 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
     })
     .detach();
     Ok(())
+}
+
+/// Reads the file at `left` for its comparison with that at `right`. Blocks, as [`read_file`] does.
+fn read_comparison(left: PathBuf, right: PathBuf, detection: EncodingDetection) -> ComparisonWithFile {
+    let earlier_text = read_file(&left, detection);
+    ComparisonWithFile { file: right, earlier_path: left, earlier_version: "".into(), earlier_text, version: "".into() }
+}
+
+/// Shows `comparison` of two files in its tab, which comes back with its solution (COMPARE-016).
+///
+/// # Errors
+///
+/// Returns why it was not opened.
+fn open_read(comparison: ComparisonWithFile, app: &mut App) -> Result<(), String> {
+    let words = TabWords::new(COMPARED_FILES).with_path(LEFT, comparison.earlier_path.clone()).with_path(RIGHT, comparison.file.clone());
+    comparison.open_with_other_file(words, app)
+}
+
+/// Returns the tab that `words` tell of, which compares two files. When one is gone by then, the tab says so (COMPARE-016, COMPARE-063).
+fn returning_comparison(words: &TabWords, app: &mut App) -> Option<ReturningTab> {
+    let (left, right) = (words.path(LEFT)?.to_path_buf(), words.path(RIGHT)?.to_path_buf());
+    if is_same_path(&left, &right) {
+        return None;
+    }
+    Some(ReturningTab {
+        identifier: ComparisonWithFile::identifier_with_other_file(&left, &right, app),
+        title: format!("Compare - {}", file_name(&right)).into(),
+        guarded_title: Some(title_of(RightText::BesideOtherFile, &left, &right)),
+        tooltip: format!("{}\n{}", left.display(), right.display()).into(),
+        icon_name: "compare",
+        open: Rc::new(move |open_app| {
+            let (left, right, detection) = (left.clone(), right.clone(), SystemEncoding::detection(open_app));
+            let reading = open_app.background_executor().spawn(async move { read_comparison(left, right, detection) });
+            open_app.spawn(async move |task_context| {
+                let comparison = reading.await;
+                task_context.update(|app| open_read(comparison, app))
+            })
+        }),
+    })
 }
 
 /// Returns what the file at `path` is, with its text in the encoding that `detection` finds. Blocks, so it is called on a background thread (AGENTS.md rule
@@ -150,12 +200,13 @@ fn path_argument(arguments: &CommandArguments, name: &str) -> Result<PathBuf, St
     path.map(Path::to_path_buf).ok_or_else(|| format!("The argument {name} is the full path of a file."))
 }
 
-/// Registers the command.
+/// Registers the command, and how its tabs come back.
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when it is already registered.
 pub(crate) fn register_comparing_files(app: &mut App) -> Result<(), CommandError> {
     let command = Command::new(COMPARE_FILES, "Compare Two Files").with_icon("compare").with_parameters(PARAMETERS).with_agent_access(AgentAccess::Harmless);
+    register_returning_tabs(app, COMPARED_FILES, Rc::new(returning_comparison));
     CommandDispatcher::register(app, command, Some(Rc::new(compare_files)))
 }

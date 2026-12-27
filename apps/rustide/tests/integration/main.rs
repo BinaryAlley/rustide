@@ -67,6 +67,7 @@ mod immediate_completion_and_agents;
 mod immediate_limits_shell;
 mod immediate_ways_for_agents;
 mod keeping_unsaved_work;
+mod kept_comparisons;
 mod kept_documents;
 mod kept_main_window;
 mod kept_tool_windows;

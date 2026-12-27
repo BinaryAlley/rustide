@@ -1,6 +1,9 @@
 //! The [`ComparisonOfVersions`] type.
 
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{App, AppContext as _, Entity, WeakEntity};
 use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, main_document_well};
@@ -75,7 +78,7 @@ impl ComparisonOfVersions {
     /// Returns what [`Self::create`] returns.
     pub fn open_kept_as(self, name: &str, commit: Option<&str>, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
         let well = self.well(app)?;
-        let identifier = PathBuf::from(format!("comparison:{}:versions:{}", number_of_name(name, app), self.right.path.display()));
+        let identifier = Self::kept_identifier(&self.right.path, name, app);
         let shown = well.read(app).find(&identifier).and_then(|entry| entry.view().clone().downcast::<ComparisonDocument>().ok());
         if let Some(view) = shown {
             view.update(app, |known, context| known.take_versions(self, context));
@@ -89,6 +92,12 @@ impl ComparisonOfVersions {
         let entry = DocumentEntry::new(&view, app);
         well.update(app, |open, context| open.open_as_preview(entry, context));
         Ok(view.downgrade())
+    }
+
+    /// Returns what [`Self::open_kept_as`] keeps the tab as whose right version has the file at `path`, for a tab that comes back
+    /// ([`rustide_user_interface::ReturningTab::identifier`]).
+    pub fn kept_identifier(path: &Path, name: &str, app: &mut App) -> PathBuf {
+        PathBuf::from(format!("comparison:{}:versions:{}", number_of_name(name, app), path.display()))
     }
 
     /// Creates the view of the comparison as [`Self::create`] does, of a file in `list` that was gone to in `direction`: forwards it begins at its first

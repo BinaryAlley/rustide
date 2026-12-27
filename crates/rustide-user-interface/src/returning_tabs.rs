@@ -45,7 +45,7 @@ pub struct ReturningTab {
 pub type TabOpener = Rc<dyn Fn(&mut App) -> Task<Result<(), String>>>;
 
 /// Makes a tab of its words, or returns `None` when they make no sense.
-pub type TabRestorer = Rc<dyn Fn(&TabWords, &App) -> Option<ReturningTab>>;
+pub type TabRestorer = Rc<dyn Fn(&TabWords, &mut App) -> Option<ReturningTab>>;
 
 /// What makes tabs of words, by the kind of the words.
 #[derive(Default)]
@@ -62,6 +62,16 @@ impl fmt::Debug for ReturningTab {
 /// Makes `restore` what brings back tabs whose words are of the kind `kind`, in place of an earlier one ([`ReturningTab`]).
 pub fn register_returning_tabs(app: &mut App, kind: &'static str, restore: TabRestorer) {
     app.default_global::<TabRestorers>().0.insert(kind, restore);
+}
+
+/// Brings back the tab with `words` alone and shows it, as opening its solution does, for the tests of features. Returns whether there is one.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn show_returning_tab(words: TabWords, app: &mut App) -> bool {
+    let Some(well) = crate::main_document_well(app) else { return false };
+    let remembered = RememberedTab { words, index: 0, is_pinned: false, recency: 0 };
+    let Some(entry) = bring_tab_back(remembered, &well, app).and_then(|tab| tab.entry) else { return false };
+    well.update(app, |documents, context| documents.open(entry, context));
+    true
 }
 
 /// Returns `remembered` as a document that comes back into `well`, or `None` when its feature is not there or makes nothing of its words.
