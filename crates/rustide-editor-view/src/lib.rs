@@ -166,5 +166,5 @@ pub use shown_completion_list::{ShownCompletionList, answered_completion_list, o
 pub use structure_providers::StructureProviders;
 pub use symbol_results_windows::register_symbol_results_window;
 pub use text_editor::{TEXT_EDITOR, register_text_editor};
-pub use text_with_notes::{MarginNote, TextWithNotes};
+pub use text_with_notes::{MarginNote, MarginNoteActions, TextWithNotes};
 pub use version_name::VersionName;

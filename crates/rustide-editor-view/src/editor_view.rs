@@ -75,7 +75,7 @@ use crate::{
     symbol_information::InformationBox,
     text_drag::TextDrag,
     text_room::TextRoom,
-    text_with_notes::MarginNote,
+    text_with_notes::{MarginNote, MarginNoteActions},
     unnecessary_code::UnnecessaryCodeRequests,
     written_file::{WrittenFile, write_new_file},
 };
@@ -260,6 +260,8 @@ pub struct EditorView {
     pub(crate) peek: Option<PeekSession>,
     /// The notes in the margin left of everything else, for a text that has such a margin (GITLINK-040).
     pub(crate) margin_notes: Option<Arc<[MarginNote]>>,
+    /// What the notes do for the pointer, if the feature that has written them says so (GITLINK-043).
+    pub(crate) margin_note_actions: Option<MarginNoteActions>,
 }
 
 /// Where a new editor view has its text from.
@@ -536,6 +538,7 @@ impl EditorView {
                 embedding,
                 peek: None,
                 margin_notes: None,
+                margin_note_actions: None,
             };
             match source {
                 TextSource::File => view.load(context),

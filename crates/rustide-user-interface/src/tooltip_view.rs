@@ -42,6 +42,17 @@ pub struct TooltipView {
 }
 
 impl TooltipView {
+    /// Creates a tooltip that shows `text` at the pointer, wrapped at the theme's width, for whoever finds out more while it shows ([`Self::set_text`]).
+    pub fn wrapped(text: &str) -> Self {
+        Self { text: described_text(text), target: None, shape: true.into() }
+    }
+
+    /// Shows `text` in place of what it shows, laid out as before.
+    pub fn set_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
+        self.text = described_text(text);
+        context.notify();
+    }
+
     /// Returns a tooltip builder that shows `text` at the pointer, for gpui's `tooltip` method.
     pub fn builder(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let text = text.into();

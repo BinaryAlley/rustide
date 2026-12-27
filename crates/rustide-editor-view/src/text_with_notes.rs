@@ -1,16 +1,23 @@
-//! The [`TextWithNotes`] type and the margin with text beside the lines (GITLINK-040, GITLINK-041, GITLINK-044).
+//! The [`TextWithNotes`] type and the margin with text beside the lines (GITLINK-040, GITLINK-041, GITLINK-043, GITLINK-044).
 
-use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::Cell, fmt, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
-use gpui::{App, Bounds, ContentMask, Context, Entity, Font, Pixels, Point, SharedString, TextAlign, TextRun, Window, fill, px, size};
+use gpui::{
+    AnyElement, AnyView, App, Bounds, ContentMask, Context, Entity, Font, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Pixels,
+    Point, SharedString, StatefulInteractiveElement as _, Styled as _, TextAlign, TextRun, Window, div, fill, px, size,
+};
+use rustide_commands::MenuItem;
 use rustide_editor::EditorModel;
 use rustide_platform::PathDestination;
 use rustide_text::{ComparedSide, LineIndex};
-use rustide_theme::{ThemeColor, ThemeMetrics};
+use rustide_theme::{ThemeColor, ThemeColors, ThemeMetrics};
 use rustide_user_interface::to_color;
 use rustide_workspace::TextFile;
 
-use crate::{EditorView, compared_editor::ComparedRole, editor_navigation::NavigationReport, editor_painter::EditorPaint, editor_view::PlaceToShow};
+use crate::{
+    EditorView, compared_editor::ComparedRole, editor_frame::FrameRow, editor_navigation::NavigationReport, editor_painter::EditorPaint,
+    editor_view::PlaceToShow,
+};
 
 /// A text that nobody can change, with a margin left of everything else in which a feature writes notes beside the lines, such as who changed them last.
 ///
@@ -26,7 +33,8 @@ use crate::{EditorView, compared_editor::ComparedRole, editor_navigation::Naviga
 /// one, but no change marks, reference counts, breakpoints or language service, because the lines need not be those of the file. The margin has the width that
 /// the theme gives it and grows with the zoom. A note is written once, beside its first line, and fills the margin beside all of its lines; notes that follow
 /// each other have two fills in turn, and the one with the caret's line a third. [`EditorView::shown_lines`] tells which lines are in view, so that the feature
-/// can look for their notes first.
+/// can look for their notes first. What the notes do for the pointer the feature says once with [`EditorView::set_margin_note_actions`]; without that, a press
+/// beside a line is one in the margin.
 ///
 /// It may rely on this: only the notes of the rows on the screen are looked at, so that scrolling costs the same with a hundred thousand notes as with ten, and
 /// handing them in costs no more than a drawing. Whoever has the notes in the background makes them there.
@@ -55,6 +63,35 @@ pub struct MarginNote {
     pub end: SharedString,
 }
 
+/// What the notes of a [`TextWithNotes`] do for the pointer. Each gets the first line of the note, from 0, by which the feature finds it.
+#[derive(Clone)]
+pub struct MarginNoteActions {
+    /// Does what a click on the link of the note stands for. The editor can be read and changed then.
+    pub open_link: Rc<dyn Fn(usize, &mut App)>,
+    /// Returns the tooltip of the note, when the pointer has rested on it. It may go on looking for what it says while it shows.
+    pub tooltip: Rc<dyn Fn(usize, &mut App) -> AnyView>,
+    /// Returns the rows of the menu that the right button opens beside the note.
+    pub menu: Rc<dyn Fn(usize, &App) -> Vec<MenuItem>>,
+}
+
+impl fmt::Debug for MarginNoteActions {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("MarginNoteActions").finish_non_exhaustive()
+    }
+}
+
+/// The part of a note that is in view.
+struct NoteInView<'notes> {
+    /// The note.
+    note: &'notes MarginNote,
+    /// Its number from the top.
+    number: usize,
+    /// The top of its first row in view.
+    top: f32,
+    /// The top of its last row in view.
+    last_top: f32,
+}
+
 /// The margin as it is painted.
 pub(crate) struct NotesMargin {
     /// The notes.
@@ -76,6 +113,17 @@ enum NoteFill {
     Caret,
 }
 
+impl NoteFill {
+    /// Returns the colors of the ground, the words and the link.
+    const fn colors(self, colors: &ThemeColors) -> [ThemeColor; 3] {
+        match self {
+            Self::Even => [colors.notes_margin_fill, colors.text_primary, colors.link_text],
+            Self::Odd => [colors.notes_margin_other_fill, colors.text_primary, colors.link_text],
+            Self::Caret => [colors.notes_margin_caret_fill, colors.notes_margin_caret_text, colors.notes_margin_caret_text],
+        }
+    }
+}
+
 impl TextWithNotes {
     /// Creates the editor.
     pub fn create(self, app: &mut App) -> Entity<EditorView> {
@@ -95,6 +143,13 @@ impl EditorView {
         if self.margin_notes.is_some() {
             self.margin_notes = Some(notes);
             context.notify();
+        }
+    }
+
+    /// Lets the notes of a [`TextWithNotes`] do what `actions` says for the pointer. In another editor this does nothing.
+    pub fn set_margin_note_actions(&mut self, actions: MarginNoteActions) {
+        if self.margin_notes.is_some() {
+            self.margin_note_actions = Some(actions);
         }
     }
 
@@ -125,6 +180,38 @@ impl EditorView {
         let notes = Arc::clone(self.margin_notes.as_ref()?);
         Some(NotesMargin { notes, caret_line: model.caret_line().get(), gap: metrics.editor_notes_margin_gap.get() * scale })
     }
+
+    /// Returns an invisible element over each note in view, which takes the pointer for the feature that has written the notes, with one over its link
+    /// (GITLINK-043). There are as many as notes in view, however many the text has.
+    pub(crate) fn render_margin_notes(&self, paint: &EditorPaint, window: &Window, context: &mut Context<'_, Self>) -> Vec<AnyElement> {
+        let (Some(actions), Some(margin)) = (&self.margin_note_actions, &paint.notes_margin) else { return Vec::new() };
+        let geometry = &paint.geometry;
+        let draw = |shown: NoteInView<'_>| {
+            let line = shown.note.lines.start;
+            let number = line.saturating_add(1);
+            let (tooltip, menu) = (Rc::clone(&actions.tooltip), Rc::clone(&actions.menu));
+            let press = context.listener(move |view: &mut Self, event: &gpui::MouseDownEvent, press_window: &mut Window, press_context| {
+                press_context.stop_propagation();
+                press_window.focus(&view.focus_handle, press_context);
+                view.take_keyboard(press_context);
+                let rows = Rc::clone(&menu);
+                Self::defer_open_context_menu(move |app| rows(line, app), event.position, press_window, press_context);
+            });
+            div()
+                .id(("editor-margin-note", line))
+                .debug_selector(move || format!("editor-margin-note-{number}"))
+                .absolute()
+                .left_0()
+                .top(px(shown.top))
+                .w(px(geometry.indicator_left))
+                .h(px(shown.last_top - shown.top + geometry.line_height))
+                .tooltip(move |_, app| tooltip(line, app))
+                .on_mouse_down(MouseButton::Right, press)
+                .children(margin.render_link(&shown, actions, paint, window))
+                .into_any_element()
+        };
+        margin.notes_in_view(&paint.frame.rows).into_iter().map(draw).collect()
+    }
 }
 
 impl NotesMargin {
@@ -145,15 +232,51 @@ impl NotesMargin {
         }
     }
 
+    /// Returns the notes beside `rows`, from the top.
+    fn notes_in_view(&self, rows: &[FrameRow]) -> Vec<NoteInView<'_>> {
+        let mut shown: Vec<NoteInView<'_>> = Vec::new();
+        for row in rows.iter().filter(|row| !row.is_folded) {
+            let Some((number, note)) = row.number.checked_sub(1).and_then(|line| self.note_of(line)) else { continue };
+            match shown.last_mut() {
+                Some(last) if last.number == number => last.last_top = row.top,
+                Some(_) | None => shown.push(NoteInView { note, number, top: row.top, last_top: row.top }),
+            }
+        }
+        shown
+    }
+
+    /// Returns the invisible element over the link of `shown`, or `None` when it has none or its first line is not in view. The link is underlined under the
+    /// pointer.
+    fn render_link(&self, shown: &NoteInView<'_>, actions: &MarginNoteActions, paint: &EditorPaint, window: &Window) -> Option<AnyElement> {
+        let (note, line) = (shown.note, shown.note.lines.start);
+        let first_row = paint.frame.rows.iter().find(|row| !row.is_folded && row.number == line.saturating_add(1))?;
+        if note.link.is_empty() {
+            return None;
+        }
+        let [_, _, color] = self.fill_of(shown.number, note).colors(&paint.colors);
+        let open = Rc::clone(&actions.open_link);
+        let link = div()
+            .debug_selector(move || format!("editor-margin-link-{}", line.saturating_add(1)))
+            .absolute()
+            .left(px(self.gap))
+            .top(px(first_row.top - shown.top))
+            .w(width_of(&note.link, paint, window))
+            .h(px(paint.geometry.line_height))
+            .cursor_pointer()
+            .hover(|style| style.border_b_1().border_color(to_color(color)))
+            .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                app.stop_propagation();
+                let opened = Rc::clone(&open);
+                app.defer(move |later_app| opened(line, later_app));
+            });
+        Some(link.into_any_element())
+    }
+
     /// Paints what is beside `line`, whose row has its top left corner at `origin`.
     pub(crate) fn paint_row(&self, line: LineIndex, origin: Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
         let Some((number, note)) = self.note_of(line.get()) else { return };
-        let (colors, geometry) = (&paint.colors, &paint.geometry);
-        let (ground, words_color, link_color) = match self.fill_of(number, note) {
-            NoteFill::Even => (colors.notes_margin_fill, colors.text_primary, colors.link_text),
-            NoteFill::Odd => (colors.notes_margin_other_fill, colors.text_primary, colors.link_text),
-            NoteFill::Caret => (colors.notes_margin_caret_fill, colors.notes_margin_caret_text, colors.notes_margin_caret_text),
-        };
+        let geometry = &paint.geometry;
+        let [ground, words_color, link_color] = self.fill_of(number, note).colors(&paint.colors);
         let bounds = Bounds::new(origin, size(px(geometry.indicator_left), px(geometry.line_height)));
         window.paint_quad(fill(bounds, to_color(ground)));
         if note.lines.start != line.get() {

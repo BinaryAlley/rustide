@@ -211,6 +211,7 @@ impl EditorView {
     ) -> Vec<AnyElement> {
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
         let mut elements = self.render_indicator_margin(paint, theme, window, context);
+        elements.extend(self.render_margin_notes(paint, window, context));
         elements.extend(self.render_inheritance_icons(paint, theme, window, context));
         elements.extend(self.render_mark_icons(model, paint, theme, window));
         elements.extend(self.render_line_notes(model, paint, theme));
