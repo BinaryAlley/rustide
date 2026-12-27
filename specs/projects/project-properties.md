@@ -223,24 +223,26 @@ For a session that may use the product:
    | "Target framework" (01-10-46) | .NET 10.0 down to 5.0, then .NET Core 3.1 and older |
 
    The chosen entry is marked when a list opens, and Esc closes it. Choosing "Windows" as the system wrote
-   `net9.0-windows` into `TargetFramework` and brought two more rows below at once: "Target OS version", a list (7.0, 8.0
-   and the versions of 10.0), and "Supported OS version" (01-11-09, 01-11-14).
+   `net9.0-windows` into `TargetFramework` and brought two more rows below at once: "Target OS version", a list (7.0,
+   8.0 and the versions of 10.0), and "Supported OS version" (01-11-09, 01-11-14).
 2. What the product does when the project file is open in an editor with unsaved changes.
-   **Observed 2026-12-28:** Nothing is refused, and no question comes. The page keeps showing the values of the saved file:
-   "Nullable" changed to `disable` in the editor and not saved still showed "Enable" on the page (01-11-50). A row
-   changed on the page then goes into the **unsaved text in the editor** at once, beside what was typed there (01-12-09);
-   the file on disk stays as it was. Ctrl+S on the page writes the file with both changes and takes the mark off the
-   editor's tab. Not tried: the same property changed in both places.
+   **Observed 2026-12-28:** Nothing is refused, and no question comes. The page keeps showing the values of the saved
+   file: "Nullable" changed to `disable` in the editor and not saved still showed "Enable" on the page (01-11-50). A row
+   changed on the page then goes into the **unsaved text in the editor** at once, beside what was typed there
+   (01-12-09); the file on disk stays as it was. Ctrl+S on the page writes the file with both changes and takes the mark
+   off the editor's tab. Not tried: the same property changed in both places.
 3. Where does the page of a console program for .NET 9 differ from the requirements?
    **Observed 2026-12-28:** Everything looked at matches, except for rows that the spec does not name:
-   - PROJPROP-041, Build, General: "Generate assembly info", a check box, on, between "Nullable" and "Unsafe code". Build,
-     Output: "Reference assembly", a check box, on, above "Documentation file". Application, General: the two rows of
-     question 1 for a chosen system.
+   - PROJPROP-041, Build, General: "Generate assembly info", a check box, on, between "Nullable" and "Unsafe code".
+     Build, Output: "Reference assembly", a check box, on, above "Documentation file". Application, General: the two
+     rows of question 1 for a chosen system.
    - PROJPROP-042: after "Package Output Path" come "Assembly neutral language" (a list, "(None)"), "Assembly version"
-     and "File version" (texts, empty, with the result `1.0.0.0`); the section Symbols has the check box "Produce a symbol
-     package". "Icon" and "README" have "Browse...", "Description" and "Release notes" are larger boxes.
-   - PROJPROP-040: Code Analysis has two sections, "All analyzers" and ".NET analyzers", and Global Usings one, "General".
-   - PROJPROP-031 and the edge case "The file has unsaved changes in an editor": the product does not refuse (question 2).
+     and "File version" (texts, empty, with the result `1.0.0.0`); the section Symbols has the check box "Produce a
+     symbol package". "Icon" and "README" have "Browse...", "Description" and "Release notes" are larger boxes.
+   - PROJPROP-040: Code Analysis has two sections, "All analyzers" and ".NET analyzers", and Global Usings one,
+     "General".
+   - PROJPROP-031 and the edge case "The file has unsaved changes in an editor": the product does not refuse (question
+     2).
    - PROJPROP-043: the wheel over the table of usings does not scroll the page, not even at the table's end.
 
    A change of the project file by another program showed on the open page at once, as PROJPROP-035 says (01-11-26).

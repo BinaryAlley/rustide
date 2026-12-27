@@ -231,8 +231,8 @@ is `2026-12-28-00-52-36.png`.
    **Hatched rows** stand for lines that a side does not have, so that the two upper texts stay level. They are
    thin diagonal lines on the editor's background, falling to the right in the incoming text and rising in the current
    text; in the result, where a conflict has no text yet, both directions are crossed. They are red (`#822222`) while
-   the conflict is open and gray (`#7B7B7B`) once it is decided; where only the side with the missing lines is taken, they
-   are dull green (`#6A794C`) there and in the result (00-54-35, 01-07-56). While undecided, the shorter side
+   the conflict is open and gray (`#7B7B7B`) once it is decided; where only the side with the missing lines is taken,
+   they are dull green (`#6A794C`) there and in the result (00-54-35, 01-07-56). While undecided, the shorter side
    has the hatched rows **above** its lines, and the result too.
 6. Merge editor: which check boxes are there?
    **Observed 2026-12-28:** One for each block, between the line numbers and the text, 12 px in size, border `#E1E1E1`,
