@@ -26,7 +26,7 @@ use rustide_workspace::TabWords;
 
 use crate::{
     ChangeKind, CommitFile, ComparedCommits, ComparedNames, ComparedWay, GitService, RepositoryPath, RepositoryReader,
-    agent_paths::{CHOSEN_OTHERWISE, NO_SUCH_NAME, follow_as_operation},
+    agent_paths::{CHOSEN_OTHERWISE, NO_SUCH_NAME, follow_as_operation, reason_naming_file},
     changes_filter::ChangesFilter,
     changes_rows::absolute_os_path,
     commit_file_tree::CommitFileTree,
@@ -452,7 +452,7 @@ impl ComparedCommitsTab {
         let access = FileAccess::now(context);
         // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
         self.check_named(path, &access, context)?;
-        let file = self.file(path).cloned().ok_or_else(|| format!("{} is not one of the files that differ.", path.to_shown_text()))?;
+        let Some(file) = self.file(path).cloned() else { return Err(reason_naming_file(not_among_files(path), context)) };
         let paths = [file.old_path.as_ref(), Some(&file.path)].into_iter().flatten().map(|place| self.check_named(place, &access, context));
         let named = paths.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
         if access.is_unrestricted() {
@@ -1132,6 +1132,11 @@ fn new_tree(focus: FocusHandle, context: &mut Context<'_, ComparedCommitsTab>) -
             .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill)
             .with_columns(list_columns(metrics))
     })
+}
+
+/// Returns what is said of the file at `path`, which does not differ.
+fn not_among_files(path: &RepositoryPath) -> String {
+    format!("{} is not one of the files that differ.", path.to_shown_text())
 }
 
 /// Runs `command` with the argument `name`, which is `value`, once the event at hand is over.

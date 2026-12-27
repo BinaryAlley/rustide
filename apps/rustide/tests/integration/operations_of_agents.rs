@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     commit_details_tab_for_agents::{OPEN_IN_TAB, workbench},
-    compared_commits_shell::{CHOOSE, ComparedCommitsShell, HERON, IBIS, OKAPI, OPERATIONS, TAPIR, field, telling},
+    compared_commits_shell::{CHOOSE, ComparedCommitsShell, HERON, IBIS, OKAPI, OPERATIONS, QUOKKA, TAPIR, field, telling},
 };
 
 /// The agent that may use the solution's folder. [`ComparedCommitsShell::read_prepared`] reads as this one.
@@ -92,6 +92,36 @@ fn run_when_a_closed_file_cannot_be_chosen_should_not_name_it_to_another_agent()
         }));
     }
     assert_eq!(naming, Vec::<String>::new());
+}
+
+/// Covers COMPARE-105: what a person is told of a file that the comparison or the commit does not have names it to no agent when only a link in its path leads
+/// outside. A person reads the name.
+#[test]
+fn run_when_a_person_names_a_missing_file_behind_a_link_should_not_name_it_to_an_agent() {
+    for id in [CHOOSE, "git.choose-commit-file", OPEN_IN_TAB] {
+        // Arrange
+        let (versions, commit) = workbench("App").expect("the workbench opens");
+        let compared = &versions.compared;
+        if id == CHOOSE {
+            compared.compare_as_a_person().expect("the comparison opens");
+        } else {
+            compared.shell().run(OPEN_IN_TAB, &[("commit", &commit)]);
+            versions.wait_for(QUOKKA, ["before", "after"]);
+        }
+        compared.lead_lane_outside().expect("the folder can be replaced");
+        let path = ("path", "App/Lane/Axolotl.cs");
+        let pairs = if id == OPEN_IN_TAB { vec![path, ("commit", commit.as_str())] } else { vec![path] };
+
+        // Act
+        drop(compared.shell().run(id, &pairs));
+        compared.shell().settle();
+
+        // Assert
+        let said = compared.shell().state("shell.status-bar").to_string();
+        let naming: Vec<String> = compared.told_prepared().into_iter().filter(|(_, value)| value.contains("Axolotl")).map(|(state, _)| state).collect();
+        assert!(said.contains("Axolotl"), "{id}: a person reads it: {said}");
+        assert_eq!(naming, Vec::<String>::new(), "{id}");
+    }
 }
 
 /// Covers COMPARE-105 and MCPOPTIONS-062: an agent that chooses a file behind a link is refused with the sentence of a file outside, by the operation and in

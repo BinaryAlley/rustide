@@ -16,13 +16,13 @@ use rustide_editor_view::AGENT_OPERATION_NOTE;
 use rustide_platform::is_same_path;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, SettingsRegistry, StatusMessage, TreeView, TreeViewEvent, active_document,
+    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, SettingsRegistry, TreeView, TreeViewEvent, active_document,
     drop_in_background, to_color, to_pixels,
 };
 
 use crate::{
     ChangeKind, CommitFile, GitMessage, GitRepositoryWindow, GitService, RepositoryPath,
-    agent_paths::{CHOSEN_OTHERWISE, check_named, follow_as_operation, path_argument},
+    agent_paths::{CHOSEN_OTHERWISE, check_named, follow_as_operation, path_argument, reason_naming_file},
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
     commit_file_tree::CommitFileTree,
@@ -341,7 +341,7 @@ impl CommitDetailsFiles {
         }
         CommandDispatcher::run_for(app, origin, |origin_app| {
             if let Ok(Err(problem)) = details.update(origin_app, |this, context| this.choose(&path, context)) {
-                StatusMessage::set(origin_app, problem);
+                CommandDispatcher::tell_reason(origin_app, problem);
             }
         });
     }
@@ -361,7 +361,7 @@ impl CommitDetailsFiles {
         // The path that a file had before is told as one by the state with the files, so nothing has to be looked up to say that it is not chosen by it.
         let is_former_path = || self.files.iter().any(|file| file.old_path.as_ref() == Some(path));
         if known.is_none() && (access.is_unrestricted() || is_former_path()) {
-            return Err(not_in_commit(path));
+            return Err(reason_naming_file(not_in_commit(path), context));
         }
         let before = known.and_then(|file| file.old_path.as_ref());
         let paths: Vec<PathBuf> = [before, Some(path)].into_iter().flatten().map(named).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();

@@ -2037,11 +2037,11 @@ impl GitRepositoryWindow {
         let searched = repository.clone();
         let finding = self.find_unlisted_commit(&searched, id, context, move |this, commit, found_context| {
             // On behalf of whoever ran the command, because an agent may not have every file shown.
-            let opened =
-                CommandDispatcher::run_for(found_context, origin, |app| open_commit_details_tab(&this.service, &this.documents, repository, commit, file, app));
-            if let Err(problem) = opened {
-                this.service.update(found_context, |service, git_context| service.show_information(problem, git_context));
-            }
+            CommandDispatcher::run_for(found_context, origin, |app| {
+                if let Err(problem) = open_commit_details_tab(&this.service, &this.documents, repository, commit, file, app) {
+                    CommandDispatcher::tell_reason(app, problem);
+                }
+            });
         });
         // Each such command opens a tab of its own, so a later one does not take the place of this one.
         finding.detach();

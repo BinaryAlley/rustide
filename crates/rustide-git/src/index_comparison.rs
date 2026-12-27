@@ -11,7 +11,7 @@ use crate::{
     ChangeKind, ChangeSection, ChangedFile, GitService, IndexStage, RepositoryPath, RepositorySnapshot,
     changes_rows::absolute_os_path,
     changes_window::short_id,
-    compare_commands::{NO_COMMITTED_TEXT, NO_STAGED_TEXT, remember_as},
+    compare_commands::{NO_COMMITTED_TEXT, NO_STAGED_TEXT, NOT_ON_THIS_COMPUTER, remember_as},
     compare_conflict::ConflictSides,
     compared_versions::{AskedComparison, ReadComparison, ReadVersions, ShownVersions, WantedRight, WantedVersion, WantedVersions},
     difference_commands::ComparedStages,
@@ -102,9 +102,7 @@ impl IndexComparison {
     ///
     /// Returns why nothing can be compared, in a sentence.
     fn wanted(self, place: &RepositoryPath, snapshot: &RepositorySnapshot, app: &App) -> Result<WantedVersions, String> {
-        let on_this_computer = |of: &RepositoryPath| {
-            absolute_os_path(&snapshot.top_folder, of).ok_or_else(|| format!("{} cannot be opened on this computer.", of.to_shown_text()))
-        };
+        let on_this_computer = |of: &RepositoryPath| absolute_os_path(&snapshot.top_folder, of).ok_or_else(|| NOT_ON_THIS_COMPUTER.to_owned());
         let path = on_this_computer(place)?;
         let in_stage =
             |stage: IndexStage, name: VersionName| WantedVersion { revision: Some(stage.name().to_owned()), place: place.clone(), path: path.clone(), name };

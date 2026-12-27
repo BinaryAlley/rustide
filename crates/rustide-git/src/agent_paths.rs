@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, AsyncApp, Context, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use rustide_commands::CommandArguments;
 use rustide_editor_view::AgentOperations;
-use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage, TextByReader};
 
 use crate::{RepositoryPath, changes_rows::absolute_os_path};
 
@@ -17,6 +17,16 @@ const CLOSED_MEANWHILE: &str = "The tab was closed meanwhile. Nothing was change
 
 /// What an agent is told of a file that it chose when another one was chosen before the disk was looked at.
 pub(crate) const CHOSEN_OTHERWISE: &str = "Another file was chosen meanwhile.";
+
+/// What an agent reads in the status bar in the place of a reason that names a file or a folder which it may not use.
+const NOTHING_DONE: &str = "A command for a file or a folder changed nothing.";
+
+/// Returns `reason`, which names a file, as the handler returns it whose command fails for it, or as [`CommandDispatcher::tell_reason`] gets it. It is for what
+/// is said before anybody has looked where the path of the file leads. So whoever runs the command gets it, and the status bar names the file to no agent
+/// (COMPARE-105).
+pub(crate) fn reason_naming_file(reason: String, app: &mut App) -> String {
+    CommandDispatcher::reason_by_reader(app, TextByReader::new(reason).or_for_agents(NOTHING_DONE))
+}
 
 /// Returns the path of a file below the repository's top folder that `arguments` have under `path`, written as the states give it: in the quoted form when it
 /// is not valid text (GITBASE-090).
@@ -68,8 +78,9 @@ pub(crate) fn follow_then<T: 'static>(
 
 /// Checks in the background that `paths`, whose names were checked, lead where the agent that runs the command may use them, and then does `work` on its
 /// behalf, which gets the number of the operation and what the check said. The number is returned at once, and `editor.agent-commands` tells under it how the
-/// command ended: with what `work` returns. A reason why nothing was done is a message too (COMPARE-105). Each such command counts, so a later one does not
-/// take the place of this one unless `work` says so.
+/// command ended: with what `work` returns. A reason why nothing was done is a message too, which can name `paths`: another agent reads it only when it may use
+/// all of them, by their names and by where they were found to lead (COMPARE-105). Each such command counts, so a later one does not take the place of this one
+/// unless `work` says so.
 pub(crate) fn follow_as_operation<T: 'static>(
     paths: Vec<PathBuf>,
     access: FileAccess,
@@ -78,15 +89,26 @@ pub(crate) fn follow_as_operation<T: 'static>(
 ) -> u64 {
     let operation = AgentOperations::start(context);
     let origin = CommandDispatcher::origin(context);
-    let checking = context.background_spawn(async move { paths.iter().try_for_each(|path| access.check_on_disk(path)) });
+    let following = context.background_spawn(async move {
+        let followed: Result<Vec<_>, String> = paths.iter().map(|path| access.follow(path)).collect();
+        followed.map(|destinations| (paths, destinations))
+    });
     let working = context.spawn(async move |view: WeakEntity<T>, task_context: &mut AsyncApp| {
-        let checked = checking.await;
+        let (checked, places) = match following.await {
+            Ok(places) => (Ok(()), Some(places)),
+            Err(refusal) => (Err(refusal), None),
+        };
         task_context.update(|app| {
             CommandDispatcher::run_for(app, origin, |origin_app| {
                 let done = view.update(origin_app, |this, update_context| work(this, operation, checked, update_context));
                 let outcome = done.unwrap_or_else(|_| Err(CLOSED_MEANWHILE.to_owned()));
                 if let Err(problem) = &outcome {
-                    StatusMessage::set(origin_app, problem.clone());
+                    // What refuses an agent names no file.
+                    let told = places.into_iter().fold(TextByReader::new(problem.clone()), |text, (named, destinations)| {
+                        let by_name = text.or_without(named, NOTHING_DONE);
+                        destinations.into_iter().fold(by_name, |by_place, destination| by_place.or_without_place(destination, NOTHING_DONE))
+                    });
+                    StatusMessage::set_by_reader(origin_app, told);
                 }
                 AgentOperations::end(origin_app, operation, outcome);
             });

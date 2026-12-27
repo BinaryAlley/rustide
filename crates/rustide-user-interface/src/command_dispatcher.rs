@@ -14,7 +14,7 @@ use rustide_commands::{
 };
 
 use crate::{
-    AgentPermissions, ExitProgress, FileAccess, QuestionService, StatusMessage, ToolWindowId,
+    AgentPermissions, ExitProgress, FileAccess, QuestionService, StatusMessage, TextByReader, ToolWindowId,
     exiting::{EXITING_MESSAGE, exit_progress},
     origin_in_force::OriginInForce,
 };
@@ -119,7 +119,8 @@ const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, s
 /// Why a command failed goes into the status bar, where agents read it too. A handler whose reason repeats or tells something of what is kept from agents
 /// returns what [`CommandDispatcher::reason_for`] makes of it, one whose reason is about a frame of a paused program what
 /// [`CommandDispatcher::reason_about_frame`] does, and one whose reason names files, or projects by their files, what
-/// [`CommandDispatcher::reason_naming_files`] does (FILEOP-217).
+/// [`CommandDispatcher::reason_naming_files`] does (FILEOP-217). [`CommandDispatcher::reason_by_reader`] is for one of which agents read another text for another
+/// cause.
 #[derive(Default)]
 pub struct CommandDispatcher {
     /// Every registered command.
@@ -152,8 +153,8 @@ pub struct CommandDispatcher {
     guarded_reason: Option<Guarded<String>>,
     /// The file of the frame that this reason is about, if it is about one.
     reason_frame_file: Option<PathBuf>,
-    /// The files that this reason names, if it names some, and what somebody is told instead who may not use all of them.
-    reason_files: Option<(Vec<PathBuf>, String)>,
+    /// This reason with what some agents read in its place, if there is something like that.
+    reason_by_reader: Option<TextByReader>,
 }
 
 impl fmt::Debug for CommandDispatcher {
@@ -175,7 +176,7 @@ impl fmt::Debug for CommandDispatcher {
             .field("last_refusal", &self.last_refusal)
             .field("guarded_reason", &self.guarded_reason)
             .field("reason_frame_file", &self.reason_frame_file)
-            .field("reason_files", &self.reason_files)
+            .field("reason_by_reader", &self.reason_by_reader)
             .finish()
     }
 }
@@ -349,7 +350,7 @@ impl CommandDispatcher {
         let dispatcher = app.default_global::<Self>();
         dispatcher.guarded_reason = Some(reason);
         dispatcher.reason_frame_file = None;
-        dispatcher.reason_files = None;
+        dispatcher.reason_by_reader = None;
         told
     }
 
@@ -360,7 +361,7 @@ impl CommandDispatcher {
         let dispatcher = app.default_global::<Self>();
         dispatcher.guarded_reason = Some(Guarded::open(reason.clone()));
         dispatcher.reason_frame_file = frame_file.map(Path::to_path_buf);
-        dispatcher.reason_files = None;
+        dispatcher.reason_by_reader = None;
         reason
     }
 
@@ -369,11 +370,20 @@ impl CommandDispatcher {
     /// none (REFS-056, FILEOP-217). Whoever runs the command gets the reason as it is, so the handler has checked before that they may use the files, or says
     /// nothing in it that they did not give themselves.
     pub fn reason_naming_files(app: &mut App, reason: String, files: Vec<PathBuf>, instead: impl Into<String>) -> String {
+        let text = TextByReader::new(reason);
+        Self::reason_by_reader(app, if files.is_empty() { text } else { text.or_without(files, instead) })
+    }
+
+    /// Returns `reason`, for which the command that runs now fails, as its handler returns it. The status bar then shows it as
+    /// [`StatusMessage::set_by_reader`] does: some agents read another text in its place. Whoever runs the command gets the reason as a person reads it, so what
+    /// [`Self::reason_naming_files`] says of the handler holds here too.
+    pub fn reason_by_reader(app: &mut App, reason: TextByReader) -> String {
+        let told = reason.text().to_owned();
         let dispatcher = app.default_global::<Self>();
-        dispatcher.guarded_reason = Some(Guarded::open(reason.clone()));
+        dispatcher.guarded_reason = Some(Guarded::open(told.clone()));
         dispatcher.reason_frame_file = None;
-        dispatcher.reason_files = Some((files, instead.into()));
-        reason
+        dispatcher.reason_by_reader = Some(reason);
+        told
     }
 
     /// Returns on whose behalf commands run now: the user, an agent, or Rustide itself while no command runs.
@@ -589,16 +599,16 @@ impl CommandDispatcher {
         outcome
     }
 
-    /// Shows in the status bar why something failed, with what [`Self::reason_for`], [`Self::reason_about_frame`] or [`Self::reason_naming_files`] said last
-    /// about who may read it, if `message` is that reason. Whatever runs the work of a command later than the command itself, such as once the user has chosen
-    /// a file, says it with this.
-    pub(crate) fn tell_reason(app: &mut App, message: String) {
+    /// Shows in the status bar why something failed, with what [`Self::reason_for`], [`Self::reason_about_frame`] or [`Self::reason_by_reader`] said last about
+    /// who may read it, if `message` is that reason. Whatever runs the work of a command later than the command itself, such as once the user has chosen a
+    /// file, says it with this.
+    pub fn tell_reason(app: &mut App, message: String) {
         let dispatcher = app.default_global::<Self>();
         let guarded = dispatcher.guarded_reason.clone().filter(|reason| *reason.unguarded() == message);
         let frame_file = dispatcher.reason_frame_file.clone().filter(|_| guarded.is_some());
-        let named = dispatcher.reason_files.clone().filter(|_| guarded.is_some());
-        match named {
-            Some((files, instead)) => StatusMessage::set_naming_files(app, message, files, instead),
+        let by_reader = dispatcher.reason_by_reader.clone().filter(|_| guarded.is_some());
+        match by_reader {
+            Some(reason) => StatusMessage::set_by_reader(app, reason),
             None => StatusMessage::set_reason(app, guarded.unwrap_or_else(|| Guarded::open(message)), frame_file.as_deref()),
         }
     }

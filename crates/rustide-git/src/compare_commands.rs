@@ -82,6 +82,10 @@ pub(crate) enum ExistingVersions {
     Committed,
 }
 
+/// Why a file is not compared whose name this computer cannot have. The status bar and the message bar say it, which agents read, so it names no file
+/// (COMPARE-105).
+pub(crate) const NOT_ON_THIS_COMPUTER: &str = "The file cannot be opened on this computer.";
+
 /// What is compared, worked out on the UI thread and read in the background.
 #[derive(Clone)]
 pub(crate) struct WantedComparison {
@@ -210,7 +214,7 @@ impl GitService {
     ///
     /// Returns why there is nothing to compare.
     pub(crate) fn compare_again(&self, kept: &KeptComparison, file: &Path, context: &Context<'_, Self>) -> Result<Task<Result<(), String>>, String> {
-        let path = file.to_str().ok_or_else(|| "The file cannot be opened on this computer.".to_owned())?;
+        let path = file.to_str().ok_or_else(|| NOT_ON_THIS_COMPUTER.to_owned())?;
         let kind = match kept {
             KeptComparison::LastCommit => {
                 let (_, wanted) = self.wanted_comparison(Some(path), context)?;
@@ -360,7 +364,6 @@ impl GitService {
             document_path_in(&snapshot.top_folder, entry.path())
         };
         let place = place.ok_or_else(|| "This is not a file of the repository.".to_owned())?;
-        let name = place.to_shown_text();
         let commit = snapshot.commit.clone().ok_or_else(|| "The repository has no commit to compare with yet.".to_owned())?;
         let changed = snapshot.files.iter().filter(|file| file.path == place);
         let is_any = |kind: ChangeKind| changed.clone().any(|file| file.kind == kind);
@@ -371,8 +374,7 @@ impl GitService {
             (true, true) | (false, false) => ExistingVersions::Both,
         };
         let committed_place = changed.clone().find_map(|file| file.old_path.clone()).unwrap_or_else(|| place.clone());
-        let on_this_computer =
-            |of: &RepositoryPath| absolute_os_path(&snapshot.top_folder, of).ok_or_else(|| format!("{name} cannot be opened on this computer."));
+        let on_this_computer = |of: &RepositoryPath| absolute_os_path(&snapshot.top_folder, of).ok_or_else(|| NOT_ON_THIS_COMPUTER.to_owned());
         let wanted = WantedComparison {
             existing,
             top_folder: snapshot.top_folder.clone(),

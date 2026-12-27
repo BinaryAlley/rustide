@@ -23,7 +23,7 @@ use tracing::{
 };
 
 use crate::{
-    CommandDispatcher, CommandHandler, READ_PROGRAM_OUTPUT, StatusMessage, ToolWindowId,
+    CommandDispatcher, CommandHandler, READ_PROGRAM_OUTPUT, StatusMessage, TextByReader, ToolWindowId,
     command_dispatcher::{not_available_message, not_enabled_message, permission_refusal},
 };
 
@@ -1130,6 +1130,39 @@ fn reason_for_when_a_command_fails_should_tell_only_the_person() {
         as_agent(app, &|agent_app| StatusMessage::text_for_reader(agent_app).to_string())
     });
     assert_eq!(read_openly, REASON);
+}
+
+/// Covers COMPARE-105: a reason with another text for agents is told whoever runs the command as it is, and the status bar tells agents the other one. The same
+/// holds when the reason is told later than the command ran, and no longer for another reason.
+#[test]
+fn reason_by_reader_when_a_command_fails_should_show_agents_the_other_text() {
+    const REASON: &str = "Quagga.cs is not among them.";
+    // Arrange
+    let context = TestAppContext::single();
+    let id = CommandId::new("test.fails");
+    let fail: CommandHandler =
+        Rc::new(|_, app| Err(CommandDispatcher::reason_by_reader(app, TextByReader::new(REASON).or_for_agents("Nothing was changed."))));
+    let read = |app: &mut App| {
+        let told = CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StatusMessage::text_for_reader(agent_app));
+        [StatusMessage::text(app), told]
+    };
+
+    // Act
+    let (outcome, at_once, later, other) = context.update(|app| {
+        CommandDispatcher::register(app, Command::new(id, "Test"), Some(fail)).expect("the id is new");
+        let outcome = CommandDispatcher::run(id, &CommandArguments::default(), app);
+        let at_once = read(app);
+        StatusMessage::set(app, StatusMessage::READY);
+        CommandDispatcher::tell_reason(app, REASON.to_owned());
+        let later = read(app);
+        CommandDispatcher::tell_reason(app, "Another reason.".to_owned());
+        (outcome, at_once, later, read(app))
+    });
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Failed { message: REASON.to_owned() });
+    assert_eq!([at_once, later], [[REASON, "Nothing was changed."], [REASON, "Nothing was changed."]]);
+    assert_eq!(other, ["Another reason.", "Another reason."]);
 }
 
 /// Covers REFS-056 and FILEOP-217: when the reason of a command that failed names a file, a person reads it, also from a command that runs the one that
