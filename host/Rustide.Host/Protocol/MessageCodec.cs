@@ -41,6 +41,8 @@ internal static class MessageCodec
             SymbolLocationResponse => ("symbolLocationResponse", ProtocolJsonContext.Default.SymbolLocationResponse),
             UnnecessaryCodeResponse => ("unnecessaryCodeResponse", ProtocolJsonContext.Default.UnnecessaryCodeResponse),
             DiagnosticsResponse => ("diagnosticsResponse", ProtocolJsonContext.Default.DiagnosticsResponse),
+            QuickActionsResponse => ("quickActionsResponse", ProtocolJsonContext.Default.QuickActionsResponse),
+            QuickActionChangesResponse => ("quickActionChangesResponse", ProtocolJsonContext.Default.QuickActionChangesResponse),
             FormatResponse => ("formatResponse", ProtocolJsonContext.Default.FormatResponse),
             ReferencesFoundNotification => ("referencesFoundNotification", ProtocolJsonContext.Default.ReferencesFoundNotification),
             FindReferencesResponse => ("findReferencesResponse", ProtocolJsonContext.Default.FindReferencesResponse),
@@ -105,6 +107,8 @@ internal static class MessageCodec
                 "symbolLocationRequest" => body.Deserialize(ProtocolJsonContext.Default.SymbolLocationRequest),
                 "unnecessaryCodeRequest" => body.Deserialize(ProtocolJsonContext.Default.UnnecessaryCodeRequest),
                 "diagnosticsRequest" => body.Deserialize(ProtocolJsonContext.Default.DiagnosticsRequest),
+                "quickActionsRequest" => body.Deserialize(ProtocolJsonContext.Default.QuickActionsRequest),
+                "quickActionChangesRequest" => body.Deserialize(ProtocolJsonContext.Default.QuickActionChangesRequest),
                 "formatRequest" => body.Deserialize(ProtocolJsonContext.Default.FormatRequest),
                 "findReferencesRequest" => body.Deserialize(ProtocolJsonContext.Default.FindReferencesRequest),
                 "referencesTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.ReferencesTakenNotification),
@@ -147,6 +151,13 @@ internal static class MessageCodec
             if (message is SymbolLocationRequest { Relation: not (SymbolRelation.Definition or SymbolRelation.Base or SymbolRelation.Implementation) } unknownRelation)
             {
                 throw new InvalidMessageException($"the field `relation` is not a known relation: `{unknownRelation.Relation}`");
+            }
+            if (message is QuickActionChangesRequest
+                {
+                    FixAll: not (null or FixAllScope.Document or FixAllScope.Project or FixAllScope.Solution or FixAllScope.ContainingMember or FixAllScope.ContainingType)
+                } unknownScope)
+            {
+                throw new InvalidMessageException($"the field `fixAll` is not a known scope: `{unknownScope.FixAll}`");
             }
             if (message is CompletionCommitRequest { CommitCharacter: { } committing } && !IsOneCharacter(committing))
             {
