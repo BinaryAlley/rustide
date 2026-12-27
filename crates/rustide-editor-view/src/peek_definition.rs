@@ -703,7 +703,7 @@ pub(crate) fn peek_tab_buttons() -> [EmbeddedTabButton; 2] {
 }
 
 /// Runs the command `command` of a control in the strip, or of an edge.
-fn run_in_strip(command: CommandId, arguments: &CommandArguments, app: &mut App) {
+pub(crate) fn run_in_strip(command: CommandId, arguments: &CommandArguments, app: &mut App) {
     let outcome = CommandDispatcher::run(command, arguments, app);
     tracing::debug!(%command, ?outcome, "a control of the peek view was used");
 }

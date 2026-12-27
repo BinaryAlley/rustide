@@ -82,7 +82,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | none | Difference display mode: | list | Whole line | Whole line, Code contour, Block outline, Mixed outline (documentation) | how changed lines are marked in a comparison | setting exists: `comparison.display-mode` (COMPARE-091) |
   | none | Show the difference overview margin | check box | off | — | — | stays red (COMPARE-092) |
   | none | Responsive code completion | check box | on | — | — | always so (AGENTS.md rule 24) |
-  | none | Click to peek in margin: | list | Single click | Single click, Double click, off (documentation) | shows the old text of a change marked in the margin | not decided (GITLINK-010) |
+  | none | Click to peek in margin: | list | Single click | Single click, Double click, off (documentation) | shows the old text of a change marked in the margin | setting exists: `comparison.open-from-margin` (COMPARE-094) |
   | none | Word Based Suggestions in files handled by TextMate grammars | check box | on | — | suggests words of the file where there is no language support | not decided |
   | none | TextMate parser line limit (requires restart): | number | 10000 | — | — | leave out: Rustide colors with another parser and has no such limit (SYNTAX-005) |
   | none | Default completion mode: | list | Automatic | Automatic, Tab-only, Last used (documentation) | whether a list opens ready to complete or only suggests | as "Automatic" (COMPLETION-080) |

@@ -5,8 +5,8 @@ use std::{cell::Cell, mem, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, AppContext as _, AvailableSpace, Bounds, Context, CursorStyle, Div, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
-    point, px, size,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
+    canvas, div, point, px, size,
 };
 use rustide_commands::MenuItem;
 use rustide_editor::EditorModel;
@@ -19,6 +19,7 @@ use rustide_user_interface::{
 use crate::{
     EditorView,
     caret_position::{caret_position_text, longest_caret_position},
+    change_mark_press::change_mark_elements,
     change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
     comparison_frame::{ComparisonFrame, ComparisonMetrics, removed_lines_of},
     comparison_modes::DISPLAY_MODE,
@@ -54,7 +55,8 @@ impl EditorView {
         let metrics = &theme.metrics;
         let scroll_arrows = self.vertical_arrows(metrics, context);
         let scroll_bar_rows = (geometry.rows_in(viewport.height), scroll_arrows.track(viewport.height).length);
-        let (change_marks, scroll_bar_change_marks, mark_tooltips) = self.change_mark_frame(theme, model, &frame, &geometry, scroll_bar_rows);
+        let (change_marks, scroll_bar_change_marks, mark_tooltips) =
+            self.change_mark_frame(theme, model, (&frame, &geometry), &context.weak_entity(), scroll_bar_rows);
         let (rests, is_pane_with_focus) = (self.rests_beside_other_text(), self.holds_focused_pane() && !self.rests_in_comparison());
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
@@ -275,26 +277,28 @@ impl EditorView {
     }
 
     /// Returns the change marks of the margin and of the scroll bar for the frame, and an invisible element with a tooltip over each margin mark
-    /// (EDITOR-038, EDITOR-133). The scroll bar shows `visible` rows and its track is `track` high.
+    /// (EDITOR-038, EDITOR-133), which `view` follows a press on. The scroll bar shows `visible` rows and its track is `track` high.
     fn change_mark_frame(
         &self,
         theme: &Theme,
         model: &EditorModel,
-        frame: &EditorFrame,
-        geometry: &EditorGeometry,
+        (frame, geometry): (&EditorFrame, &EditorGeometry),
+        view: &WeakEntity<Self>,
         (visible, track): (usize, f32),
     ) -> (Vec<FrameChangeMark>, Rc<[ScrollBarChangeMark]>, Vec<AnyElement>) {
         let metrics = &theme.metrics;
         let display = model.outlining().display_map();
         let triangle_height = metrics.editor_change_mark_triangle_height.get() * geometry.scale;
-        let marks = if geometry.has_selection_margin() {
+        let mut marks = if geometry.has_selection_margin() {
             self.change_tracking.frame_marks(model, frame, geometry, self.scroll_top, triangle_height)
         } else {
             Vec::new()
         };
         let layout = ScrollBarLayout { rows: display.row_count().max(1), visible, track, minimum: metrics.editor_change_mark_scroll_min_height.get() };
         let scroll_bar = self.change_tracking.scroll_bar_marks(display, model.snapshot().line_count(), layout);
-        let tooltips = change_mark_tooltips(&marks, geometry);
+        let pressed = (!self.embedding.is_inside()).then_some(view);
+        marks.extend(self.mark_beside_comparison(geometry).filter(|_| geometry.has_selection_margin()));
+        let tooltips = change_mark_elements(&marks, geometry, pressed);
         (marks, scroll_bar, tooltips)
     }
 
@@ -727,26 +731,4 @@ fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>
     .top_0()
     .left_0()
     .size_full()
-}
-
-/// Returns an invisible element over each change mark with its tooltip (EDITOR-133).
-fn change_mark_tooltips(marks: &[FrameChangeMark], geometry: &EditorGeometry) -> Vec<AnyElement> {
-    marks
-        .iter()
-        .enumerate()
-        .map(|(index, mark)| {
-            let selector = format!("editor-change-mark-{index}");
-            let named = selector.clone();
-            div()
-                .id(gpui::ElementId::Name(selector.into()))
-                .debug_selector(move || named)
-                .absolute()
-                .left(px(geometry.change_mark_left))
-                .top(px(mark.top))
-                .w(px(geometry.change_mark_width))
-                .h(px(mark.height))
-                .tooltip(TooltipView::builder(mark.description()))
-                .into_any_element()
-        })
-        .collect()
 }

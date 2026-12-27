@@ -4,7 +4,7 @@ use gpui::Context;
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::ToolbarButton;
 
-use crate::ComparisonDocument;
+use crate::{ComparisonDocument, comparison_document::ComparisonPlace};
 
 /// Something that a feature does with the whole file of a comparison, such as staging it.
 ///
@@ -30,6 +30,11 @@ impl ComparisonDocument {
     pub fn offer_file_actions(&mut self, actions: Vec<FileAction>, context: &mut Context<'_, Self>) {
         self.file_actions = actions;
         context.notify();
+    }
+
+    /// Returns what the upper line offers for the whole file. Between the lines of a document it names the lines of a change instead (COMPARE-087).
+    pub(crate) fn shown_file_actions(&self) -> &[FileAction] {
+        if self.place == ComparisonPlace::Tab { &self.file_actions } else { &[] }
     }
 }
 

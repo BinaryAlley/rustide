@@ -509,7 +509,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - It stands below the line that was clicked or has the caret; for lines that were removed, below the line above them,
     or below the first line when they stood at the start. The change it shows is the one that this line belongs to, else
     the lines removed right below or right above it, else the next change, else the last one, so Alt+F8 also works in a
-    line without a change (decision).
+    line without a change. Without any change it shows the line (decision).
   - It is a peek view as that of a definition: Esc, Shift+Esc, dragging its edges and the commands
     `editor.peek-close`, `editor.peek-promote`, `editor.peek-switch-focus` and `editor.peek-set-height` do there what
     they do in PEEK-011, PEEK-012, PEEK-013 and PEEK-027. Its least height leaves room for three rows of the texts. An
@@ -523,7 +523,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     are others (decision). When the document was closed or renamed before the version was read, nothing opens and the
     status bar says so (decision).
   - Its upper line names the lines: "Stage Line 10" and "Undo Line 10" in place of "Stage All" and "Undo All"
-    (observed). They follow the difference that F8 goes to (inferred).
+    (observed). They follow the difference that F8 goes to (inferred): they are for the difference with the caret, or for
+    the lines selected in it, else for the next one, else for the last one, and are not there without a difference
+    (decision). Several lines are "Lines 12-13", as in COMPARE-083; lines that were removed are counted in the left text
+    (decision). They stand after the counts (observed).
   - A tab at its upper right corner has the title, the button "Promote to Document" (Ctrl+Alt+Home, documented) and a
     cross. Esc closes it (observed). The mark's bar runs on beside the view (observed).
   - It is the same document, so editing works in it (observed: the light bulb shows there). When the last difference
@@ -532,7 +535,12 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     (decision). That holds for a new file, also a staged one, since the last commit does not have it, and while the
     tracking mode of EDITOR-007 is "File changes". With change tracking off, the view opens as ever (decision).
 - **COMPARE-088** (CMP-5) — **One click or two** (documented): the setting of COMPARE-094 says whether a click, a double
-  click or nothing opens it from the margin. Alt+F8 always does.
+  click or nothing opens it from the margin. Alt+F8 always does. A press that belongs to the mark neither selects the
+  line nor moves the caret of the document. With "Double click" the first press, and with "Off" every press, is one in
+  the margin around the mark. Marks of "File changes" and the marks in a comparison open nothing (decision). The tooltip
+  of a mark names Alt+F8 (GITLINK-033).
+- "Peek Difference" stands below "Peek Definition" in the context menu (EDCTX-001) while the caret is in an added or
+  changed line, or right above or below removed ones (decision).
 
 ### Annotate
 

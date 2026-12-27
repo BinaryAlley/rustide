@@ -87,7 +87,7 @@ impl ComparisonDocument {
     fn render_file_actions(&self, theme: &Theme, app: &App) -> Vec<ToolbarButton> {
         let path = self.document().read(app).file_path().to_string_lossy();
         let has_texts = self.has_button_texts(theme);
-        let buttons = self.file_actions.iter().map(|action| {
+        let buttons = self.shown_file_actions().iter().map(|action| {
             let button = action.button(&path);
             if has_texts { button.with_text(action.text) } else { button }
         });
@@ -143,6 +143,7 @@ impl ComparisonDocument {
             .children(line_counts.into_iter().flatten().flatten())
             .children(hidden_lines)
             .children(self.render_file_actions(theme, app))
+            .children(self.render_line_actions(app))
             .child(div().flex_1())
             .child(self.render_switches(theme))
             .child(toolbar_separator(app))

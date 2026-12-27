@@ -13,6 +13,7 @@ use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, SettingsRegis
 
 use crate::{
     EditorView, LanguageSupport,
+    change_mark_press::register_open_from_margin,
     change_tracking::register_change_tracking,
     code_formatting::register_code_formatting,
     comparison_document::register_comparisons,
@@ -66,6 +67,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     register_completion_commands(app)?;
     register_completion_preferences(app)?;
     register_change_tracking(app)?;
+    register_open_from_margin(app)?;
     register_view_settings(app)?;
     register_code_features(app)?;
     register_language(

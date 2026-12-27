@@ -143,7 +143,8 @@ impl ComparisonDocument {
         self.bring_together(side, context);
     }
 
-    /// Goes to the difference at `line` of the right text, or to the nearest one, now or as soon as the differences are found (COMPARE-087).
+    /// Goes to the difference at `line` of the right text, or to the nearest one, now or as soon as the differences are found (COMPARE-087). Without any it
+    /// goes to the line.
     pub(crate) fn show_change_at(&mut self, line: LineIndex, context: &mut Context<'_, Self>) {
         let Some(comparison) = self.comparison(context).filter(|_| !self.is_comparing()) else {
             self.wanted_line = Some(line);
@@ -151,6 +152,8 @@ impl ComparisonDocument {
         };
         if let Some(difference) = difference_at(&comparison, line) {
             self.show_difference(&comparison, difference, context);
+        } else {
+            self.put_caret(ComparedSide::Right, TextPosition { line, ..TextPosition::default() }, PlaceToShow::CaretInMiddle, context);
         }
     }
 

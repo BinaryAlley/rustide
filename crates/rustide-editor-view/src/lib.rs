@@ -7,6 +7,7 @@ mod awaited_commits;
 mod bracket_colors;
 mod bracket_marks;
 mod caret_position;
+mod change_mark_press;
 mod change_tracking;
 mod chosen_difference;
 mod classified_ranges;

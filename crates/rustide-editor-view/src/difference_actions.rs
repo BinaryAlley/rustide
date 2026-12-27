@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use gpui::{AnyElement, App, Bounds, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point, Styled as _, div};
+use gpui::{AnyElement, App, Bounds, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point, Styled as _, div};
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_editor::{EditorModel, ZoomLevel};
 use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, TextVersion};
@@ -11,7 +11,11 @@ use rustide_theme::Theme;
 use rustide_user_interface::{ToolbarButton, to_color, to_pixels};
 
 use crate::{
-    ComparisonDocument, comparison_document::active_comparison, comparison_modes::ComparisonMode, comparison_state::lines_on, editor_geometry::to_float,
+    ComparisonDocument,
+    comparison_document::{ComparisonPlace, active_comparison},
+    comparison_modes::ComparisonMode,
+    comparison_state::lines_on,
+    editor_geometry::to_float,
 };
 
 /// Something that a feature does with a difference of a comparison, or with lines of it, such as staging it.
@@ -67,6 +71,49 @@ impl ComparisonDocument {
             ChosenLines::All => "Change".to_owned(),
             ChosenLines::Added(_) | ChosenLines::Removed(_) => name_of_lines(&part),
         };
+        self.actions_called(&named, comparison, (index, lines), app)
+    }
+
+    /// Returns what the upper line offers between the lines of a document: each action for the difference with the caret, or the next one, or the last one, or
+    /// for the lines selected in it, called by the numbers of the lines (COMPARE-087). In a tab there is none of this.
+    pub(crate) fn line_actions(&self, app: &App) -> Vec<(DifferenceAction, String, CommandArguments)> {
+        if self.place == ComparisonPlace::Tab || self.is_comparing() {
+            return Vec::new();
+        }
+        let Some((comparison, index)) = self.comparison(app).and_then(|known| self.difference_near_caret(&known, app).map(|index| (known, index))) else {
+            return Vec::new();
+        };
+        let lines = self.selected_lines(&comparison, index, app);
+        let Some(part) = comparison.part_of_difference(index, &lines) else { return Vec::new() };
+        self.actions_called(&name_of_lines(&part), &comparison, (index, lines), app)
+    }
+
+    /// Returns the number of the difference with the caret, or of the next one, or of the last one.
+    fn difference_near_caret(&self, comparison: &TextComparison, app: &App) -> Option<usize> {
+        let last = comparison.difference_count().checked_sub(1)?;
+        let side = self.keyboard_side();
+        let caret = self.editor(side).read(app).model().and_then(|model| comparison.row_of(side, model.caret_line()));
+        Some(caret.map_or(0, |row| comparison.first_difference_after(row)).min(last))
+    }
+
+    /// Returns the buttons of [`Self::line_actions`] for the upper line, if there are any.
+    pub(crate) fn render_line_actions(&self, app: &App) -> Option<Div> {
+        let actions = self.line_actions(app);
+        let buttons = actions.into_iter().map(|(action, label, arguments)| {
+            ToolbarButton::new(action.command, action.icon, action.tooltip).with_text(label).with_arguments(arguments).keeping_focus()
+        });
+        let buttons: Vec<ToolbarButton> = buttons.collect();
+        (!buttons.is_empty()).then(|| div().debug_selector(|| "comparison-line-actions".to_owned()).flex_none().flex().items_center().children(buttons))
+    }
+
+    /// Returns each action for `lines` of the difference number `index` of `comparison`, which is called `named`.
+    fn actions_called(
+        &self,
+        named: &str,
+        comparison: &TextComparison,
+        (index, lines): (usize, ChosenLines),
+        app: &App,
+    ) -> Vec<(DifferenceAction, String, CommandArguments)> {
         let version = |side: ComparedSide| comparison.text(side).version().get().to_string();
         let mut arguments = CommandArguments::default()
             .with("path", self.document().read(app).file_path().to_string_lossy())

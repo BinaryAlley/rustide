@@ -390,6 +390,26 @@ impl ChangeTracking {
         }
     }
 
+    /// Returns the kind of the added or changed lines since the last commit that `line` belongs to and whether they are saved, if it does.
+    pub(crate) fn mark_since_commit(&self, line: LineIndex) -> Option<(ChangeMarkKind, bool)> {
+        let mark = self.marks_since_commit().iter().find(|mark| mark.lines.contains(&line.get()))?;
+        Some((mark.kind, mark.is_saved))
+    }
+
+    /// Returns whether something changed at `line` since the last commit: the line itself, or lines that were removed right above or below it.
+    pub(crate) fn has_change_since_commit(&self, line: LineIndex) -> bool {
+        let (start, end) = (line.get(), line.get().saturating_add(1));
+        self.marks_since_commit().iter().any(|mark| mark.lines.contains(&start) || (mark.lines.is_empty() && (start..=end).contains(&mark.lines.start)))
+    }
+
+    /// Returns the marks while they are those of the changes since the last commit, or none.
+    fn marks_since_commit(&self) -> &[ResolvedChange] {
+        match self.compared_with {
+            ComparedWith::LastCommit => &self.marks,
+            ComparedWith::File => &[],
+        }
+    }
+
     /// Returns whether the local comparison has to work out the changed lines against the opened text too.
     fn needs_file_changes(&self, app: &App) -> bool {
         match self.mode {

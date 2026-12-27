@@ -3,13 +3,18 @@
 
 use std::{fs, io};
 
-use rustide_commands::CommandOutcome;
+use gpui::{App, MouseButton, point, px};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::register_text_editor;
 use rustide_git::fixtures::TestRepository;
-use rustide_user_interface::{StateRegistry, install_key_bindings};
+use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StateRegistry, install_key_bindings};
 use serde_json::{Value, json};
 
-use crate::repository_window::RepositoryWindow;
+use crate::{
+    agent_folders::{OUTSIDE_REFUSAL, path_in_repository, run_as_agent, window_above_the_solution},
+    changes_window::modified,
+    repository_window::RepositoryWindow,
+};
 
 /// The command.
 const PEEK: &str = "git.peek-difference";
@@ -20,9 +25,15 @@ const FILE: &str = "Cart.cs";
 /// The room of the view between the lines of the document.
 const VIEW: &str = "editor-embedded-box";
 
+/// The setting, as the settings file has it.
+const OPEN_FROM_MARGIN: Setting<String> = Setting { name: "comparison.open-from-margin", default: String::new(), description: "" };
+
+/// The mark of line 10, the first one in the margin.
+const MARK: &str = "editor-change-mark-0";
+
 /// Returns the text that the last commit has of the file: forty numbered lines.
 fn committed() -> String {
-    (1..=40).map(|number| format!("line {number}\n")).collect()
+    (1..=40).map(|number| format!("line {number}")).chain([String::new()]).collect::<Vec<_>>().join("\n")
 }
 
 /// Returns the text of the file on disk: line 10 is changed, two lines are added after line 20, and line 30, which is line 32 there, is removed.
@@ -52,8 +63,13 @@ pub(crate) fn editing(text: &str) -> Result<RepositoryWindow, String> {
     window.git.shell.context.update(install_key_bindings);
     let path = window.repo.path(FILE).to_string_lossy().into_owned();
     let outcome = window.run("file.open-file", &[("path", path.as_str())]);
-    let shown = wait_document(&mut window, |state| state["changesComparedWith"] == json!("lastCommit"));
-    if shown["changesComparedWith"] == json!("lastCommit") { Ok(window) } else { Err(format!("{outcome:?}, {shown}")) }
+    let shown = wait_document(&mut window, |state| value_of(state, "changesComparedWith") == json!("lastCommit"));
+    if value_of(&shown, "changesComparedWith") == json!("lastCommit") { Ok(window) } else { Err(format!("{outcome:?}, {shown}")) }
+}
+
+/// Returns the field `name` of `state`, or null without it.
+fn value_of(state: &Value, name: &str) -> Value {
+    state.get(name).cloned().unwrap_or_default()
 }
 
 /// Returns the state of the active document among `documents`.
@@ -78,7 +94,7 @@ fn document(window: &mut RepositoryWindow) -> Value {
 
 /// Waits until the view is there and has its differences, and returns the state of the comparison in it.
 fn wait_view(window: &mut RepositoryWindow) -> Value {
-    window.wait_state("comparison.active", |state| state["differences"].is_array() && state["isComputing"] == json!(false))
+    window.wait_state("comparison.active", |state| value_of(state, "differences").is_array() && value_of(state, "isComputing") == json!(false))
 }
 
 /// Opens the view at `line` of the active document and waits for it.
@@ -89,12 +105,12 @@ fn wait_view(window: &mut RepositoryWindow) -> Value {
 fn peek(window: &mut RepositoryWindow, line: &str) -> Result<Value, String> {
     let outcome = window.run(PEEK, &[("line", line)]);
     let shown = wait_view(window);
-    if shown["differences"].is_array() { Ok(shown) } else { Err(format!("{outcome:?}, {}", document(window)["peekDifference"])) }
+    if value_of(&shown, "differences").is_array() { Ok(shown) } else { Err(format!("{outcome:?}, {}", value_of(&document(window), "peekDifference"))) }
 }
 
 /// Returns the line that the view stands below, or null without a view.
 fn line_of_view(window: &mut RepositoryWindow) -> Value {
-    document(window)["peekDifference"]["line"].clone()
+    value_of(&value_of(&document(window), "peekDifference"), "line")
 }
 
 /// Returns the titles of the open tabs.
@@ -102,7 +118,7 @@ fn titles(window: &mut RepositoryWindow) -> Vec<String> {
     document(window);
     let documents = window.git.state("shell.documents");
     let all = documents.get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
-    all.iter().filter_map(|document| document["title"].as_str().map(str::to_owned)).collect()
+    all.iter().filter_map(|document| document.get("title")?.as_str().map(str::to_owned)).collect()
 }
 
 /// Returns the text of the status bar.
@@ -254,7 +270,7 @@ fn typing_when_the_view_has_the_keyboard_should_edit_the_document() {
     // Arrange
     let mut window = editing(&changed()).expect("the file opens");
     peek(&mut window, "10").expect("the view opens");
-    let text = |window: &mut RepositoryWindow| document(window)["text"].as_str().unwrap_or_default().to_owned();
+    let text = |shown: &mut RepositoryWindow| document(shown)["text"].as_str().unwrap_or_default().to_owned();
 
     // Act
     window.type_text("new ");
@@ -281,7 +297,7 @@ fn close_when_the_document_has_the_view_should_let_go_of_both() {
 
     // Assert
     window.wait_state("comparison.active", Value::is_null);
-    assert!(titles(&mut window).is_empty());
+    assert_eq!(titles(&mut window), Vec::<String>::new());
     assert!(host.upgrade().is_none(), "the comparison held the document open");
 }
 
@@ -338,4 +354,339 @@ fn peek_difference_when_the_document_is_unsaved_should_compare_what_it_shows() {
     let shown = wait_view(&mut window);
     assert_eq!(shown["differenceCount"], json!(1), "{shown}");
     assert_eq!(fs::read_to_string(window.repo.path(FILE)).unwrap_or_default(), committed());
+}
+
+/// Returns the text of the last commit without line 3.
+fn without_line_three() -> String {
+    committed().replace("line 3\n", "")
+}
+
+/// Returns the line of the caret in the active document.
+fn caret_line(window: &mut RepositoryWindow) -> Value {
+    value_of(&value_of(&document(window), "caret"), "line")
+}
+
+/// Covers COMPARE-087 and COMPARE-088: a click on a mark opens the view below the line, and moves no caret in the document.
+#[test]
+fn click_when_it_is_on_a_change_mark_should_open_the_view_below_the_line() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+
+    // Act
+    window.click_at(MARK);
+
+    // Assert
+    assert_eq!(wait_view(&mut window)["currentDifference"], json!(0));
+    assert_eq!((line_of_view(&mut window), caret_line(&mut window)), (json!(10), json!(1)));
+}
+
+/// Covers COMPARE-087: the bar of the mark runs on beside the view, over its whole height, and not below a line without a mark.
+#[test]
+fn peek_difference_when_the_line_has_a_mark_should_draw_its_bar_beside_the_view() {
+    for (line, is_marked) in [("10", true), ("2", false)] {
+        // Arrange
+        let mut window = editing(&changed()).expect("the file opens");
+
+        // Act
+        peek(&mut window, line).expect("the view opens");
+
+        // Assert
+        let view = window.bounds(VIEW);
+        let marks = ["editor-change-mark-0", "editor-change-mark-1", "editor-change-mark-2", "editor-change-mark-3"];
+        let drawn: Vec<_> = marks.into_iter().filter(|mark| window.is_drawn(mark)).collect();
+        let is_beside = drawn.into_iter().any(|mark| {
+            let bar = window.bounds(mark);
+            bar.right() <= view.left() && bar.top() <= view.top() && bar.bottom() >= view.bottom() && bar.size.height >= view.size.height
+        });
+        assert_eq!(is_beside, is_marked, "line {line}");
+    }
+}
+
+/// Covers COMPARE-087 and COMPARE-100: the buttons that name lines work with the mouse once the view has the keyboard, which the first press gives it.
+#[test]
+fn click_when_it_is_on_a_button_of_the_upper_line_should_undo_the_lines() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    peek(&mut window, "10").expect("the view opens");
+    window.run("editor.peek-switch-focus", &[]);
+    window.click_at("comparison-changes");
+    let has_keyboard = document(&mut window)["peekDifference"]["hasKeyboard"].clone();
+    let buttons = window.bounds("comparison-line-actions");
+
+    // Act
+    window.press_at(point(buttons.right() - px(8.0), buttons.center().y), MouseButton::Left, 1);
+
+    // Assert
+    assert_eq!(has_keyboard, json!(true));
+    let shown = window.wait_state("comparison.active", |state| state["differenceCount"] == json!(2));
+    assert_eq!(shown["differenceCount"], json!(2));
+    assert_eq!(caret_line(&mut window), json!(1), "the caret of the document stays");
+}
+
+/// Covers COMPARE-087: a mark of removed lines lies between two lines, and the view opens below the upper one. Lines removed from the start have only the
+/// first line of the text.
+#[test]
+fn click_when_the_mark_stands_for_removed_lines_should_open_the_view_below_the_line_above() {
+    for (text, line) in [(without_line_three(), 2), (committed().replacen("line 1\n", "", 1), 1)] {
+        // Arrange
+        let mut window = editing(&text).expect("the file opens");
+
+        // Act
+        window.click_at(MARK);
+
+        // Assert
+        let shown = wait_view(&mut window);
+        assert_eq!(shown["differences"][0]["kind"], json!("removed"), "{shown}");
+        assert_eq!(line_of_view(&mut window), json!(line));
+    }
+}
+
+/// Covers COMPARE-088 and COMPARE-094: the setting says whether one click, two or none open the view, and is followed at once.
+#[test]
+fn click_when_the_setting_wants_two_or_none_should_open_nothing_with_one() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    let open = |shown: &mut RepositoryWindow, setting: &str, clicks: usize| {
+        shown.git.shell.context.update(|app| SettingsRegistry::set(app, &OPEN_FROM_MARGIN, setting.to_owned()));
+        let place = shown.bounds(MARK).center();
+        for click in 1..=clicks {
+            shown.press_at(place, MouseButton::Left, click);
+        }
+        let is_open = clicks == 2 && setting == "doubleClick" && wait_view(shown)["differences"].is_array();
+        is_open || document(shown)["peekDifference"] != Value::Null
+    };
+
+    // Act
+    let opened = [open(&mut window, "off", 1), open(&mut window, "off", 2), open(&mut window, "doubleClick", 1), open(&mut window, "doubleClick", 2)];
+
+    // Assert
+    assert_eq!(opened, [false, false, false, true]);
+    assert_eq!(line_of_view(&mut window), json!(10));
+}
+
+/// Covers COMPARE-087: a second mark moves the view that is open, with its height, and gives it the keyboard again.
+#[test]
+fn click_when_the_view_is_open_should_move_it_to_the_other_mark() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    peek(&mut window, "22").expect("the view opens");
+    window.run("editor.peek-set-height", &[("rows", "12")]);
+    window.run("editor.peek-switch-focus", &[]);
+
+    // Act
+    window.click_at(MARK);
+
+    // Assert
+    window.wait_state("comparison.active", |state| state["currentDifference"] == json!(0));
+    let view = document(&mut window)["peekDifference"].clone();
+    assert_eq!((view["line"].clone(), view["rows"].clone(), view["hasKeyboard"].clone()), (json!(10), json!(12), json!(true)), "{view}");
+}
+
+/// Covers COMPARE-087 and GITLINK-034: a mark of "File changes" opens nothing.
+#[test]
+fn click_when_the_mark_is_of_file_changes_should_open_nothing() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    window.repo.write("New.cs", "new\n").expect("the file is written");
+    window.run("git.refresh", &[]);
+    let path = window.repo.path("New.cs").to_string_lossy().into_owned();
+    window.run("file.open-file", &[("path", path.as_str())]);
+    window.type_text("more ");
+    wait_document(&mut window, |state| state["changesComparedWith"] == json!("file") && state["changeMarks"] != json!([]));
+
+    // Act
+    window.click_at(MARK);
+
+    // Assert
+    assert_eq!(document(&mut window)["peekDifference"], Value::Null);
+}
+
+/// Covers COMPARE-087 and EDCTX-001: the context menu of a changed line has the command, and that of another line has not.
+#[test]
+fn context_menu_when_the_caret_is_in_a_changed_line_should_offer_the_view() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    let is_offered = |shown: &mut RepositoryWindow, line: &str| {
+        shown.run("edit.go-to-line", &[("line", line)]);
+        document(shown)["contextMenu"].as_array().is_some_and(|rows| rows.iter().any(|row| row["command"] == json!(PEEK) && row["isEnabled"] == json!(true)))
+    };
+
+    // Act
+    let offered = ["1", "10", "21", "31"].map(|line| is_offered(&mut window, line));
+
+    // Assert
+    assert_eq!(offered, [false, true, true, true]);
+}
+
+/// Covers COMPARE-087: the buttons of the upper line name the lines of the difference that F8 goes to.
+#[test]
+fn next_difference_when_the_view_is_open_should_name_its_lines_in_the_upper_line() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    peek(&mut window, "10").expect("the view opens");
+    let first = document(&mut window)["peekDifference"]["lineActions"].clone();
+
+    // Act
+    window.press("f8");
+
+    // Assert
+    assert_eq!(first, json!(["Stage Line 10", "Undo Line 10"]));
+    assert_eq!(document(&mut window)["peekDifference"]["lineActions"], json!(["Stage Lines 21-22", "Undo Lines 21-22"]));
+    assert!(window.is_drawn("comparison-line-actions"));
+}
+
+/// Covers COMPARE-087: the button "Undo Line 10" puts the lines of the last commit back, in the document, and the next difference is named then.
+#[test]
+fn undo_difference_when_run_in_the_view_should_change_the_document_and_name_the_next_lines() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    peek(&mut window, "10").expect("the view opens");
+
+    // Act
+    window.run("git.undo-difference", &[]);
+
+    // Assert
+    window.wait_state("comparison.active", |state| state["differenceCount"] == json!(2));
+    let state = document(&mut window);
+    assert!(!state["text"].as_str().unwrap_or_default().contains("line ten"));
+    assert_eq!(state["peekDifference"]["lineActions"], json!(["Stage Lines 21-22", "Undo Lines 21-22"]));
+}
+
+/// Covers COMPARE-087: without a difference nothing is offered, and a tab has no buttons that name lines.
+#[test]
+fn line_actions_when_there_is_no_difference_or_the_comparison_is_in_a_tab_should_not_be_there() {
+    // Arrange
+    let mut window = editing(&committed()).expect("the file opens");
+    peek(&mut window, "10").expect("the view opens");
+    let without_changes = document(&mut window)["peekDifference"]["lineActions"].clone();
+
+    // Act
+    window.type_text("x");
+    let with_one = wait_document(&mut window, |state| state["peekDifference"]["lineActions"] != json!([]))["peekDifference"]["lineActions"].clone();
+    window.run("editor.peek-promote", &[]);
+    wait_view(&mut window);
+
+    // Assert
+    assert_eq!((without_changes, with_one), (json!([]), json!(["Stage Line 10", "Undo Line 10"])));
+    assert!(!window.is_drawn("comparison-line-actions"));
+}
+
+/// Covers COMPARE-087: a document that is saved under another path has other changes, so its view closes.
+#[test]
+fn save_as_when_the_view_is_open_should_close_it() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    peek(&mut window, "10").expect("the view opens");
+    let other = window.repo.path("Other.cs").to_string_lossy().into_owned();
+
+    // Act
+    let outcome = window.run("file.save-as", &[]);
+    window.git.shell.context.simulate_new_path_selection(|_| Some(other.into()));
+
+    // Assert
+    let state = wait_document(&mut window, |state| state["peekDifference"].is_null() && state["path"].as_str().is_some_and(|path| path.ends_with("Other.cs")));
+    assert_eq!(state["peekDifference"], Value::Null, "{outcome:?}");
+    assert!(state["path"].as_str().is_some_and(|path| path.ends_with("Other.cs")), "{outcome:?}");
+}
+
+/// Covers COMPARE-087: a document that is closed before the version of the last commit was read gets no view, and the status bar says why.
+#[test]
+fn close_when_the_version_is_still_being_read_should_open_nothing() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    let context = window.git.shell.context.clone();
+    let arguments = CommandArguments::default().with("line", "10");
+
+    // Act
+    let outcomes = window.git.shell.context.update(|app| {
+        [CommandDispatcher::run(CommandId::new(PEEK), &arguments, app), CommandDispatcher::run(CommandId::new("file.close"), &CommandArguments::default(), app)]
+    });
+
+    // Assert
+    let is_said = || context.read(|app| StateRegistry::read(app, "shell.status-bar")).unwrap_or_default().to_string().contains("closed or renamed");
+    window.wait_state("comparison.active", |_| is_said());
+    assert!(is_said(), "{outcomes:?}, {}", status(&mut window));
+    assert_eq!(titles(&mut window), Vec::<String>::new());
+}
+
+/// Covers COMPARE-087: a path that is not open and a line that is no number open nothing, and the answer says why.
+#[test]
+fn peek_difference_when_there_is_no_such_place_should_fail() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    let other = window.repo.path("Missing.cs").to_string_lossy().into_owned();
+
+    for arguments in [[("path", other.as_str())], [("line", "0")], [("line", "ten")]] {
+        // Act
+        let outcome = window.run(PEEK, &arguments);
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{arguments:?}: {outcome:?}");
+        assert_eq!(document(&mut window)["peekDifference"], Value::Null);
+    }
+}
+
+/// Covers COMPARE-104 and COMPARE-105: an agent opens, resizes and closes the view of a file in its folders as a person does.
+#[test]
+fn peek_difference_when_an_agent_runs_it_in_its_folders_should_open_the_view() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    let path = window.repo.path(FILE).to_string_lossy().into_owned();
+
+    // Act
+    let outcome = run_as_agent(&window.git.shell, None, &[], PEEK, &[("path", path.as_str()), ("line", "10")]);
+    wait_view(&mut window);
+    let shown = state_for_agent(&window, "peekDifference");
+    let closed = run_as_agent(&window.git.shell, None, &[], "editor.peek-close", &[]);
+
+    // Assert
+    assert_eq!((outcome, closed), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!((shown["line"].clone(), shown["lineActions"][0].clone()), (json!(10), json!("Stage Line 10")), "{shown}");
+}
+
+/// Covers COMPARE-105 and MCPOPTIONS-062: about a file outside its folders an agent learns only that it is outside, whether it is open or not, and nothing is
+/// read.
+#[test]
+fn peek_difference_when_an_agent_names_a_file_outside_its_folders_should_refuse_and_read_nothing() {
+    // Arrange
+    let changes = window_above_the_solution(vec![modified("Other/outside.txt")]);
+
+    // Act
+    let outcome = run_as_agent(&changes.git.shell, None, &[], PEEK, &[("path", &path_in_repository("Other/outside.txt")), ("line", "0")]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Failed { message: OUTSIDE_REFUSAL.to_owned() });
+    assert_eq!(changes.git.shell.reader.committed_file_reads().len(), 0);
+}
+
+/// Covers COMPARE-105: a view that a person opened on a file outside the agent's folders is withheld from the agent, and the commands of the view refuse with
+/// the sentence for such files.
+#[test]
+fn peek_commands_when_the_view_is_closed_to_the_agent_should_refuse() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    peek(&mut window, "10").expect("the view opens");
+    let elsewhere = window.repo.path("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("the folder is made");
+    window.git.shell.open_solution(&elsewhere);
+    window.git.shell.finish_reading();
+    assert_eq!(line_of_view(&mut window), json!(10), "the view is open for the person");
+
+    for command in ["editor.peek-close", "editor.peek-promote", "editor.peek-switch-focus", "editor.peek-set-height"] {
+        // Act
+        let outcome = run_as_agent(&window.git.shell, None, &[], command, &[("rows", "12")]);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Failed { message: OUTSIDE_REFUSAL.to_owned() }, "{command}");
+    }
+    assert_eq!(state_for_agent(&window, "peekDifference"), json!({ "withheld": true }));
+    assert_eq!(document(&mut window)["peekDifference"]["rows"], json!(28), "nothing changed");
+}
+
+/// Returns the field `name` of the state of the active document as an agent reads it.
+fn state_for_agent(window: &RepositoryWindow, name: &str) -> Value {
+    let read = |app: &mut App| StateRegistry::read(app, "shell.documents").unwrap_or_default();
+    let context = window.git.shell.context.clone();
+    let documents = context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), read));
+    value_of(&active_of(&documents), name)
 }

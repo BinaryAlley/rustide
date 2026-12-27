@@ -341,6 +341,7 @@ They are changed where they are used, and are settings like all others (ADR 0004
 | Completion list | `completion-list.last-mode`, the mode in use when Rustide was last closed | COMPLETION-080 |
 | Editor | `editor.last-zoom`, the zoom that the user set last, at which documents open | EDITOR-139 to EDITOR-141 |
 | Comparison | Difference display mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-002 | COMPARE-091 | Whole line | Whole line | setting exists | `comparison.display-mode` |
+| Comparison | Click to peek in margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-002 | COMPARE-094 | Single click | Single click | setting exists | `comparison.open-from-margin` |
 | Comparison | Show the difference overview margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-002 | COMPARE-092 | — | off | behavior missing | stays red; no source shows the margin |
 | Comparison | View mode | none; the gear menu of a comparison | COMPARE-090 | side by side | — | setting exists | `comparison.view-mode` |
 | Comparison | Ignore Trim Whitespace | none; the gear menu of a comparison | COMPARE-004, COMPARE-090 | on | — | setting exists | `comparison.ignore-trim-whitespace` |

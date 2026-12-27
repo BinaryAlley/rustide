@@ -55,7 +55,7 @@ impl ComparisonDocument {
             "contextMenuStart": menu_rows_state(&difference_menu_rows(app), app),
             "showsStagingControls": self.options.shows_staging_controls,
             "actions": self.offered_actions().iter().map(|action| action.command.as_str()).collect::<Vec<_>>(),
-            "fileActions": self.file_actions.iter().map(|action| action.command.as_str()).collect::<Vec<_>>(),
+            "fileActions": self.shown_file_actions().iter().map(|action| action.command.as_str()).collect::<Vec<_>>(),
             "isSummary": self.shown_lines == ShownLines::Differing,
             "keyboardSide": side_name(self.keyboard_side()),
             "left": self.side_state(ComparedSide::Left, app),

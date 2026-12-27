@@ -221,6 +221,7 @@ impl EditorView {
             "pane": self.embedded_pane().map(SplitPane::name),
             "title": comparison.title(),
             "changes": comparison.counts_text(app),
+            "lineActions": comparison.line_actions(app).into_iter().map(|(_, label, _)| label).collect::<Vec<_>>(),
         }))
     }
 }
@@ -254,6 +255,14 @@ pub(crate) fn promote_comparison(host: &Entity<EditorView>, comparison: &Entity<
         tab.update(app, |view, context| view.put_caret(side, position, PlaceToShow::CaretInMiddle, context));
     }
     well.update(app, |open, context| open.keep_open(&identifier, context).and_then(|()| open.activate(&identifier, context))).map_err(|error| error.to_string())
+}
+
+/// Returns whether the caret of the active document is at a change since the last commit, for the row of the context menu.
+pub(crate) fn offers_difference(app: &App) -> bool {
+    document_editor(None, app).is_ok_and(|editor| {
+        let view = editor.read(app);
+        !view.embedding.is_inside() && view.model().is_some_and(|model| view.change_tracking.has_change_since_commit(model.caret_line()))
+    })
 }
 
 /// Draws the strip above the comparison, with the tab that names it and has the buttons of every peek view.

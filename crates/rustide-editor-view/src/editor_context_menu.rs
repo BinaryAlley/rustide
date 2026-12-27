@@ -12,6 +12,7 @@ use crate::{
     editor_commands::KEY_CONTEXT,
     editor_view::report,
     peek_definition::PEEK_DEFINITION,
+    peek_difference::{PEEK_DIFFERENCE, offers_difference},
     reference_search_command::FIND_ALL_REFERENCES,
     symbol_navigation::{GO_TO_BASE, GO_TO_DEFINITION, GO_TO_IMPLEMENTATION},
 };
@@ -119,6 +120,9 @@ pub(crate) fn editor_context_menu(app: &App) -> Vec<MenuItem> {
         MenuItem::Command(REMOVE_AND_SORT_USINGS),
         MenuItem::Separator,
         MenuItem::Command(PEEK_DEFINITION),
+    ]);
+    rows.extend(offers_difference(app).then_some(MenuItem::Command(PEEK_DIFFERENCE)));
+    rows.extend([
         MenuItem::Command(GO_TO_DEFINITION),
         MenuItem::Command(GO_TO_BASE),
         MenuItem::Command(GO_TO_IMPLEMENTATION),
