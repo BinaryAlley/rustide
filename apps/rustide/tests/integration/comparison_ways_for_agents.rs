@@ -465,8 +465,11 @@ fn answer_request_when_a_person_compared_files_in_a_closed_place_should_tell_an_
         let mut told: Vec<(&str, Vec<(String, String)>)> = vec![("shown", comparison.read_everything())];
         comparison.shell.open("Other.cs", "class Other;\n").expect("the file can be written");
         told.push(("behind a document", comparison.read_everything()));
-        comparison.shell.run("window.close-all-tabs", &[]);
-        comparison.shell.settle();
+        for _ in ["the document in front", "the comparison behind it"] {
+            comparison.shell.run("window.close-document", &[]);
+            comparison.shell.settle();
+        }
+        assert_eq!(comparison.shell.state("shell.documents").get("documents"), Some(&json!([])), "case: {case}, {left:?} and {right:?}: no tab is left");
         told.push(("closed", comparison.read_everything()));
 
         // Assert
