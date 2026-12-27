@@ -26,6 +26,9 @@ const WAIT_LIMIT: Duration = Duration::from_secs(100);
 /// The pause between two looks at whether Git has answered.
 const LOOK_INTERVAL: Duration = Duration::from_millis(5);
 
+/// The names and values of a command's arguments.
+type Arguments<'values> = &'values [(&'static str, &'values str)];
+
 /// A Rustide with its solution open.
 struct Session {
     /// The app.
@@ -111,7 +114,7 @@ impl Session {
     fn shown(&self, words: [&str; 2]) -> [Value; 3] {
         self.wait_until(&format!("the comparison of {words:?}"), |waiting| {
             let seen = waiting.state("comparison.active");
-            let differences = seen.get("differences").map(Value::to_string).unwrap_or_default();
+            let differences = seen.get("differences").map_or_default(Value::to_string);
             seen.get("isComputing") == Some(&json!(false)) && words.iter().all(|word| differences.contains(word))
         });
         let (seen, documents) = (self.state("comparison.active"), self.state("shell.documents"));
@@ -238,7 +241,7 @@ fn start_desktop_when_comparisons_with_git_were_open_should_bring_them_back() {
         let state = waiting.state("git.repository");
         state.get("isReading") == Some(&json!(false)) && state.to_string().contains("feature")
     });
-    let opened: [(&'static str, &[(&'static str, &str)], [&str; 2]); 3] = [
+    let opened: [(&'static str, Arguments<'_>, [&str; 2]); 3] = [
         ("git.compare-with-unmodified", &[("path", &cart.to_string_lossy())], ["ibis", "tapir"]),
         ("git.compare-branches", &[("branch", "main"), ("with", "feature")], ["heron", "ibis"]),
         ("git.open-commit-details-in-new-tab", &[("commit", second_commit.trim())], ["heron", "ibis"]),
