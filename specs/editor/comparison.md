@@ -522,7 +522,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     that says so, because the numbers can be others afterwards. The difference with the caret can still be taken
     (decision).
   - The number of a version from Git is a new one whenever another text is loaded there: another staged version, another
-    commit, or the comparison opened again. No two such texts have the same number while Rustide runs (decision).
+    commit, or the comparison opened again. No two such texts have the same number while Rustide runs (decision). An open
+    document whose file is read anew, for example after its changes were given up, goes on counting after the numbers it
+    has had, so an action that was made for a text from before is refused (decision).
   - A selection that goes beyond the difference is cut to it. Lines given as arguments have to lie in it completely,
     or the command is refused (decision).
   - `index`, `leftVersion` and `rightVersion` are all needed as soon as any argument is given; without `path` it is the

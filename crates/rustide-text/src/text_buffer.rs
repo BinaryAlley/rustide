@@ -12,6 +12,8 @@ use crate::{
 pub struct TextBuffer {
     /// The current text.
     snapshot: TextSnapshot,
+    /// The version of the text that the buffer was created with. An older one is of another text, which was there before.
+    first_version: TextVersion,
     /// The changes that made each version after the first, oldest first.
     history: Vec<VersionChanges>,
 }
@@ -24,7 +26,7 @@ impl TextBuffer {
 
     /// Creates a buffer holding `snapshot` at its version, which knows no version before that.
     pub const fn from_snapshot(snapshot: TextSnapshot) -> Self {
-        Self { snapshot, history: Vec::new() }
+        Self { first_version: snapshot.version(), snapshot, history: Vec::new() }
     }
 
     /// Returns the current text.
@@ -71,11 +73,10 @@ impl TextBuffer {
     ///
     /// # Errors
     ///
-    /// Returns [`TextError::UnknownVersion`] when `from` is newer than the buffer.
+    /// Returns [`TextError::UnknownVersion`] when `from` is newer than the buffer, or older than its first version.
     pub fn changed_since(&self, from: TextVersion) -> Result<Option<TextChange>, TextError> {
-        if from > self.version() {
-            return Err(TextError::UnknownVersion { version: from, current: self.version() });
-        }
+        self.check_known(from)?;
+
         // Walking back from the current text, each version's changes leave a common prefix and suffix with the text
         // before them; the prefix and suffix that every version left are unchanged across all of them.
         let mut new_length = self.snapshot.length().get();
@@ -110,11 +111,10 @@ impl TextBuffer {
     ///
     /// # Errors
     ///
-    /// Returns [`TextError::UnknownVersion`] when `from` is newer than the buffer.
+    /// Returns [`TextError::UnknownVersion`] when `from` is newer than the buffer, or older than its first version.
     pub fn edits_since(&self, from: TextVersion) -> Result<Vec<TextEdit>, TextError> {
-        if from > self.version() {
-            return Err(TextError::UnknownVersion { version: from, current: self.version() });
-        }
+        self.check_known(from)?;
+
         let later = self.history.partition_point(|changes| changes.version <= from);
         compose_changes(self.history.iter().skip(later).map(|version| &version.changes), &self.snapshot)
     }
@@ -124,14 +124,19 @@ impl TextBuffer {
     ///
     /// # Errors
     ///
-    /// Returns [`TextError::UnknownVersion`] when `from` is newer than the buffer.
+    /// Returns [`TextError::UnknownVersion`] when `from` is newer than the buffer, or older than its first version.
     pub fn map_offset(&self, offset: ByteOffset, from: TextVersion, bias: Bias) -> Result<ByteOffset, TextError> {
-        if from > self.version() {
-            return Err(TextError::UnknownVersion { version: from, current: self.version() });
-        }
+        self.check_known(from)?;
+
         let later = self.history.partition_point(|changes| changes.version <= from);
         let mapped = self.history.iter().skip(later).fold(offset.get(), |position, version| version.changes.map(position, bias));
         Ok(ByteOffset::new(mapped))
+    }
+
+    /// Checks that `version` is one that the text of this buffer has had.
+    fn check_known(&self, version: TextVersion) -> Result<(), TextError> {
+        let is_known = (self.first_version..=self.version()).contains(&version);
+        if is_known { Ok(()) } else { Err(TextError::UnknownVersion { version, current: self.version() }) }
     }
 }
 

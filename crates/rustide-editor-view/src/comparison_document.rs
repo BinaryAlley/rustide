@@ -670,7 +670,7 @@ impl ComparisonDocument {
         let [Some(left), Some(right)] = self.editors.each_ref().map(|editor| editor.read(context).model().map(EditorModel::snapshot)) else { return };
         let white_space = self.options.white_space;
         let versions = (left.version(), right.version(), white_space);
-        // A document that was read again has a new text, which can have the number of the old one, and no rows beside the other text yet.
+        // A document whose text was shown anew has no rows beside the other text yet.
         let has_rows = self.editor(ComparedSide::Right).read(context).model().is_some_and(|model| model.outlining().display_map().compared_rows().is_some());
         if self.compared == Some(versions) && (has_rows || self.comparing.is_some()) {
             return;

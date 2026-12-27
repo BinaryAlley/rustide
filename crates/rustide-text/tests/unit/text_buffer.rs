@@ -443,3 +443,20 @@ proptest! {
         prop_assert_eq!(made_again, Ok(buffer.snapshot().to_text()), "the edits make the earlier text into the current one");
     }
 }
+
+/// Covers AGENTS.md rule 25: what was found for a text that was there before the buffer's own is not taken for one of this text.
+#[test]
+fn check_known_when_the_version_is_older_than_the_first_one_should_refuse_it() {
+    // Arrange
+    let first = TextVersion::new(5);
+    let mut buffer = TextBuffer::from_snapshot(TextSnapshot::new("abc", first));
+    buffer.apply(&[TextEdit { range: ByteOffset::new(0)..ByteOffset::new(0), text: "x".to_owned() }]).expect("the edit is in the text");
+    for (version, is_known) in [(TextVersion::new(4), false), (first, true), (first.next(), true), (first.next().next(), false)] {
+        // Act
+        let outcomes =
+            [buffer.changed_since(version).is_ok(), buffer.edits_since(version).is_ok(), buffer.map_offset(ByteOffset::new(1), version, Bias::Left).is_ok()];
+
+        // Assert
+        assert_eq!(outcomes, [is_known; 3], "version: {version:?}");
+    }
+}

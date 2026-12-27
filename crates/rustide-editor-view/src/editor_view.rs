@@ -179,6 +179,8 @@ pub struct EditorView {
     disk_content: Arc<Mutex<Option<FileFingerprint>>>,
     /// Where the path was found to lead when the file was read, which decides whether agents may change the document; `None` until then.
     pub(crate) destination: Option<PathDestination>,
+    /// The newest version that a text of this editor had which another one took the place of, or `None` without one.
+    last_version: Option<TextVersion>,
     /// Whether the file was not read because it is closed to the agent that opened it.
     is_refused: bool,
     /// Why the file that was read is no text, without its path, when it is none.
@@ -501,6 +503,7 @@ impl EditorView {
                 destination: None,
                 is_refused: false,
                 not_text: None,
+                last_version: None,
                 coming_back: ComingBack::default(),
                 zoom_menu: None,
                 context_menu: None,
@@ -710,8 +713,9 @@ impl EditorView {
         // An embedded editor zooms by itself (EDITOR-140).
         let zoom = if self.embedding.is_peeked() { ZoomLevel::NORMAL } else { SettingsRegistry::get(context, &LAST_ZOOM) };
         let mut marked_block = None;
-        // A version in a comparison can be another text later, which must not have the number of this one.
-        let version = if self.shows_version() { next_version_text() } else { TextVersion::default() };
+        // A version in a comparison can be another text later, which must not have the number of this one. A document that is read again goes on after the
+        // versions that it had, so that whoever still knows one of them never takes the new text for it.
+        let version = if self.shows_version() { next_version_text() } else { self.version_after_all().unwrap_or_default() };
         let opened = result.map(|file| {
             let indentation = Indentation::detect(&file.text).unwrap_or(Indentation::Spaces);
             let settings = EditorSettings { indentation, ..EditorSettings::default() };
@@ -734,6 +738,11 @@ impl EditorView {
         self.give_text_to_embedded(context);
     }
 
+    /// Returns the version after all that the texts of this editor have had, or `None` when it has had none.
+    fn version_after_all(&self) -> Option<TextVersion> {
+        self.model().map(EditorModel::version).max(self.last_version).map(TextVersion::next)
+    }
+
     /// Shows `opened`, the text with its encoding or why there is none, and starts everything that follows the text. `document` is the language service's
     /// view of the text when another editor has the file open; without it the language service of the file opens one for this editor.
     pub(crate) fn show_opened_text(
@@ -749,6 +758,7 @@ impl EditorView {
         self.semantics = None;
         self.unnecessary_code.reset();
         self.diagnostics.reset();
+        self.last_version = self.model().map(EditorModel::version).max(self.last_version);
         self.state = match opened {
             Ok((model, encoding)) => DocumentState::Ready { model: Box::new(model), encoding },
             Err(message) => DocumentState::Failed(message),
