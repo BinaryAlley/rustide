@@ -514,6 +514,7 @@ const HARMLESS: &[&str] = &[
     "git.open-changed-file",
     "git.open-commit-details-in-new-tab",
     "git.open-identity-dialog",
+    "git.peek-difference",
     "git.pin-branch",
     "git.refresh",
     "git.rename-branch",

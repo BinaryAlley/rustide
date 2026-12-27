@@ -6,7 +6,7 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandError, CommandId};
 use rustide_text::LineIndex;
-use rustide_user_interface::{ChangeMarkKind, Setting, SettingsRegistry, TooltipView};
+use rustide_user_interface::{ChangeMarkKind, CommandDispatcher, Setting, SettingsRegistry, TooltipView};
 
 use crate::{EditorView, change_tracking::FrameChangeMark, editor_geometry::EditorGeometry, peek_definition::run_in_strip, peek_difference::PEEK_DIFFERENCE};
 
@@ -85,10 +85,11 @@ pub(crate) fn change_mark_elements(marks: &[FrameChangeMark], geometry: &EditorG
     marks.iter().enumerate().map(draw).collect()
 }
 
-/// Does what the setting says for the press `event` on `mark` in `view`. It moves no caret (COMPARE-088).
+/// Does what the setting says for the press `event` on `mark` in `view`. It moves no caret (COMPARE-088). While no feature brings the command, the press is one
+/// in the margin.
 fn press(view: &WeakEntity<EditorView>, mark: FrameChangeMark, event: &MouseDownEvent, app: &mut App) {
     let opening = SettingsRegistry::get(app, &OPEN_FROM_MARGIN);
-    if !opening.keeps(event.click_count) {
+    if !opening.keeps(event.click_count) || !CommandDispatcher::is_implemented(app, PEEK_DIFFERENCE) {
         return;
     }
     app.stop_propagation();

@@ -11,7 +11,7 @@ use rustide_commands::{CommandId, CommandParameter, ParameterKind};
 use rustide_editor::EditorModel;
 use rustide_platform::is_same_path;
 use rustide_text::{Bias, ByteOffset, LineIndex, TextVersion};
-use rustide_user_interface::{ActiveTheme, DocumentEntry, DocumentView as _, FileAccess, main_document_well, open_document};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView as _, FileAccess, main_document_well, open_document};
 use serde_json::{Value, json};
 
 use crate::{
@@ -257,12 +257,13 @@ pub(crate) fn promote_comparison(host: &Entity<EditorView>, comparison: &Entity<
     well.update(app, |open, context| open.keep_open(&identifier, context).and_then(|()| open.activate(&identifier, context))).map_err(|error| error.to_string())
 }
 
-/// Returns whether the caret of the active document is at a change since the last commit, for the row of the context menu.
+/// Returns whether the caret of the active document is at a change since the last commit and a feature brings the command, for the row of the context menu.
 pub(crate) fn offers_difference(app: &App) -> bool {
-    document_editor(None, app).is_ok_and(|editor| {
-        let view = editor.read(app);
-        !view.embedding.is_inside() && view.model().is_some_and(|model| view.change_tracking.has_change_since_commit(model.caret_line()))
-    })
+    CommandDispatcher::is_implemented(app, PEEK_DIFFERENCE)
+        && document_editor(None, app).is_ok_and(|editor| {
+            let view = editor.read(app);
+            !view.embedding.is_inside() && view.model().is_some_and(|model| view.change_tracking.has_change_since_commit(model.caret_line()))
+        })
 }
 
 /// Draws the strip above the comparison, with the tab that names it and has the buttons of every peek view.
