@@ -32,6 +32,7 @@ mod recent_solutions_file;
 mod recovery_store;
 mod remembered_documents;
 mod remembered_tabs;
+mod remembered_tabs_in_front;
 mod running_to_a_place;
 mod sample_solution_folder;
 mod settings_file;
