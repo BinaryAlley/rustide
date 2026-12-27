@@ -1,13 +1,21 @@
 //! Integration tests for what an open comparison does when one of its versions is another one now, after staging and after a commit (COMPARE-051).
 
+use std::fs;
+
 use rustide_commands::CommandOutcome;
-use rustide_git::{ChangedFile, CommittedVersion, IndexStage, RepositoryReading, fixtures::RepositorySnapshotOverrides};
+use rustide_editor_view::register_text_editor;
+use rustide_git::{
+    ChangedFile, CommittedVersion, IndexStage, RepositoryReading,
+    fixtures::{RepositorySnapshotOverrides, TestRepository},
+};
 use rustide_testkit::Override;
+use serde_json::json;
 
 use crate::{
     changes_window::{ChangesWindow, modified, snapshot_of, staged},
     compare_staged::shown,
     git_shell::work_path,
+    repository_window::RepositoryWindow,
 };
 
 /// The command.
@@ -200,4 +208,34 @@ fn comparison_when_its_versions_are_the_same_or_it_is_closed_should_read_nothing
     assert_eq!(after_the_same, before);
     assert!(is_closed, "the tab is closed");
     assert_eq!(count(&changes), before);
+}
+
+/// Covers COMPARE-062: a file without a text that has no tab of its own is looked at again when an operation in the working folder brought another one there.
+#[test]
+fn comparison_when_an_operation_replaces_the_file_without_text_should_tell_that_the_versions_are_the_same() {
+    // Arrange
+    let picture = "Cart.png";
+    let (committed, changed) = (b"\x89PNG\0one", b"\x89PNG\0another");
+    let repository = TestRepository::new().expect("git works");
+    fs::write(repository.path(picture), committed).expect("the file can be written");
+    repository.git(["add", "--all"]).expect("git works");
+    repository.git(["commit", "--quiet", "--message", "start"]).expect("git works");
+    let head = repository.git(["rev-parse", "HEAD"]).expect("git works");
+    fs::write(repository.path(picture), changed).expect("the file can be written");
+    let mut window = RepositoryWindow::open_changes_only(repository).expect("the window opens");
+    window.git.shell.context.update(register_text_editor).expect("the editor can be registered");
+    let path = window.repo.path(picture).to_string_lossy().into_owned();
+    window.run(COMPARE, &[("path", &path), ("section", "changes")]);
+    let before = window.wait_state("comparison.active", |state| state["message"] == json!("The versions differ."));
+
+    // Act
+    window.run("git.reset-branch", &[("commit", &head), ("mode", "delete-changes")]);
+    window.wait_question("git.reset-delete-changes");
+    window.answer("reset");
+    let after = window.wait_state("comparison.active", |state| state["message"] == json!("The versions are the same."));
+
+    // Assert
+    assert_eq!(before["message"], json!("The versions differ."), "{before}");
+    assert_eq!(after["message"], json!("The versions are the same."), "{after}");
+    assert_eq!(after["right"]["withoutText"]["size"], json!(committed.len()), "{after}");
 }

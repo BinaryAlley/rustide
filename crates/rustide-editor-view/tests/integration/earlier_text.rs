@@ -127,7 +127,7 @@ fn follow_changed_files_when_the_file_without_text_changes_should_ask_again_whet
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
     let file = fixture.file("Sample.png", NO_TEXT).expect("the file can be written");
-    let is_same = |file: &Path| fs::read(file).ok().map(|bytes| bytes == NO_TEXT);
+    let is_same = |compared: &Path| fs::read(compared).ok().map(|bytes| bytes == NO_TEXT);
     open(&fixture, &file, without_text(is_same)).expect("the comparison opens");
     let before = upper_line(&fixture);
     let changed = [NO_TEXT, b"\0more"].concat();

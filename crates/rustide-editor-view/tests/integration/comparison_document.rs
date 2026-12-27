@@ -887,8 +887,8 @@ fn take_left_lines_when_the_versions_are_written_otherwise_should_take_over_how_
         fixture.wait_for_structure();
         let told = || {
             let state = fixture.context.read(|app| StateRegistry::read(app, "comparison.active")).unwrap_or_default();
-            let right = |name: &str| state["right"][name].as_str().unwrap_or_default().to_owned();
-            (right("encoding"), right("lineEnding"))
+            let of_document = |name: &str| state["right"][name].as_str().unwrap_or_default().to_owned();
+            (of_document("encoding"), of_document("lineEnding"))
         };
         let names = |(encoding, line_ending): (TextEncoding, LineEnding)| (encoding.name().to_owned(), line_ending.name().to_owned());
         let before = told();
@@ -950,6 +950,6 @@ fn chosen_difference_when_the_texts_are_being_compared_again_should_take_none_by
 fn side_version(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) -> String {
     fixture.context.read(|app| {
         let model = comparison.read(app).editor(ComparedSide::Right).read(app).model();
-        model.map(|text| text.version().get().to_string()).unwrap_or_default()
+        model.map_or_else(String::new, |text| text.version().get().to_string())
     })
 }

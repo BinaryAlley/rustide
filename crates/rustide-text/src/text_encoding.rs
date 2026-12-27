@@ -77,6 +77,7 @@ impl TextEncoding {
 
     /// Returns the encoding that a file with `text` in this one gets when lines of a file in `source` come into it. Without a character outside of ASCII the
     /// bytes of a file say nothing of its encoding, so it is that of the lines, unless one of both files is one with a byte order mark (COMPARE-086).
+    #[must_use]
     pub fn with_lines_from(self, text: &TextSnapshot, source: Self) -> Self {
         let has_no_mark = |encoding| matches!(encoding, Self::Utf8 | Self::CodePage(_));
         if has_no_mark(self) && has_no_mark(source) && text.is_ascii() { source } else { self }

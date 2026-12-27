@@ -2,7 +2,7 @@
 
 use std::{ops::Range, sync::atomic::AtomicBool};
 
-use proptest::prelude::*;
+use proptest::{collection, prelude::*};
 
 use crate::{ChosenLines, LineIndex, TextBuffer, TextComparison, TextSnapshot, WhiteSpaceAtEnds, edit_with_lines_of, edits_with_lines_of};
 
@@ -109,7 +109,7 @@ fn edits_with_lines_of_when_nothing_differs_afterwards_should_give_the_source() 
 proptest! {
     #[test]
     fn edits_with_lines_of_when_the_differences_are_taken_in_any_order_should_end_with_the_source(
-        left in "[ab\r\n]{0,24}", right in "[abc\r\n]{0,24}", order in proptest::collection::vec(0..=1_000_usize, 32),
+        left in "[ab\r\n]{0,24}", right in "[abc\r\n]{0,24}", order in collection::vec(0..=1_000_usize, 32),
     ) {
         // Arrange
         let (mut buffer, source) = (TextBuffer::new(&left), snapshot(&right));
