@@ -81,7 +81,8 @@ impl CommitDetailsTab {
     /// Opens the context menu that was asked for, which is that of the details in the window (GITHISTORY-050).
     fn open_wanted_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some((file, position)) = self.wanted_menu.take() else { return };
-        let rows = commit_file_context_menu(&file.to_string_lossy(), &self.commit.id, false);
+        let begins = self.files.read(context).begins_with_commit(&file, context);
+        let rows = commit_file_context_menu(&file.to_string_lossy(), &self.commit.id, begins);
         let shown = rows.clone();
         let popup = context.new(|popup_context| MenuPopup::new(shown, position, window, popup_context));
         let closing = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, event_context| match event {

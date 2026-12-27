@@ -17,7 +17,7 @@ use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, FileAccess, StatusMessage, TreeView, TreeViewEvent, active_document, to_color, to_pixels};
 
 use crate::{
-    CommitFile, GitRepositoryWindow, GitService, RepositoryPath,
+    ChangeKind, CommitFile, GitRepositoryWindow, GitService, RepositoryPath,
     agent_paths::{check_named, follow_then, path_argument},
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
@@ -126,6 +126,15 @@ impl CommitDetailsFiles {
     /// Returns the files of the commit, as far as they were read.
     pub(crate) fn files(&self) -> &[CommitFile] {
         &self.files
+    }
+
+    /// Returns whether the file at `path` on this computer begins with the commit, so that there is no version before it (COMPARE-089).
+    pub(crate) fn begins_with_commit(&self, path: &Path, app: &App) -> bool {
+        let Some(service) = self.service.upgrade() else { return false };
+        service.read(app).state().snapshot().is_some_and(|snapshot| {
+            let is_this = |file: &CommitFile| absolute_os_path(&snapshot.top_folder, &file.path).is_some_and(|named| named == path);
+            self.files.iter().any(|file| file.kind == ChangeKind::Added && is_this(file))
+        })
     }
 
     /// Returns why the files could not be read, if so.
