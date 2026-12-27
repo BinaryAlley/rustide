@@ -592,16 +592,10 @@ impl GitOperation {
         runs_commit_hooks || (!only_moves_branch && self.work_tree_change(top_folder).is_some())
     }
 
-    /// Returns whether the operation can replace files of the working folder, so that open documents have to follow what changes (GITBRANCH-024).
-    pub(crate) const fn changes_worktree(&self) -> bool {
-        matches!(
-            self,
-            Self::CheckoutBranch { .. }
-                | Self::CheckoutRemoteBranch { .. }
-                | Self::CreateBranch { is_checked_out: true, .. }
-                | Self::SwitchWithStash { .. }
-                | Self::CheckoutRemoteWithStash { .. }
-        )
+    /// Returns whether files of the work tree below `top_folder` can be other ones after the operation, however it ended, so that open documents have to look
+    /// at theirs (GITBASE-052). When there is doubt it says so, since a document whose file is the same stays as it is.
+    pub(crate) fn is_followed_by_documents(&self, top_folder: &Path) -> bool {
+        self.can_change_files(top_folder) || self.work_tree_change(top_folder).is_some()
     }
 
     /// Returns whether the operation can replace files of the working folder in ways that are not known before it runs (GITBASE-051, GITBASE-052).

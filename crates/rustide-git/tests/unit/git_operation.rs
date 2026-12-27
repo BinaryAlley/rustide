@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rustide_workspace::{AgentChange, EvaluationCause, EvaluationGate, EvaluationWork};
 
-use crate::{BranchReference, CommitScope, GitOperation, RepositoryPath, ResetMode};
+use crate::{BranchReference, CommitScope, GitOperation, RepositoryPath, ResetMode, StashApplyMode, StashKind};
 
 #[test]
 fn full_name_when_called_should_tell_branches_from_tags_and_commits() {
@@ -85,6 +85,34 @@ fn can_change_files_when_called_should_count_commits_and_leave_out_what_only_mov
 
         // Assert
         assert_eq!(can_change, expected, "case: {operation:?}");
+    }
+}
+
+/// Covers GITBASE-052: open documents look at their files after everything that can write some: also after a stash, a merge and a commit, whose hooks can do
+/// so.
+#[test]
+fn is_followed_by_documents_when_called_should_count_whatever_can_write_files() {
+    // Arrange
+    let stash = "abc123".to_owned();
+    let cases = [
+        (GitOperation::Stash { kind: StashKind::All, message: String::new() }, true),
+        (GitOperation::ApplyStash { stash: stash.clone(), mode: StashApplyMode::AllUnstaged }, true),
+        (GitOperation::PopStash { stash: stash.clone(), mode: StashApplyMode::AllUnstaged }, true),
+        (GitOperation::Merge { branch: "topic".to_owned(), is_commit_made: true }, true),
+        (GitOperation::Rebase { branch: "topic".to_owned() }, true),
+        (GitOperation::Commit { message: "message".to_owned(), scope: CommitScope::Staged }, true),
+        (GitOperation::ResetBranch { commit: "abc123".to_owned(), mode: ResetMode::KeepChanges }, true),
+        (GitOperation::DropStash { stash }, false),
+        (GitOperation::Stage { paths: Vec::new() }, false),
+        (GitOperation::Fetch { remote: "origin".to_owned() }, false),
+    ];
+
+    for (operation, expected) in cases {
+        // Act
+        let is_followed = operation.is_followed_by_documents(Path::new("work"));
+
+        // Assert
+        assert_eq!(is_followed, expected, "case: {operation:?}");
     }
 }
 

@@ -3580,7 +3580,7 @@ impl GitService {
             .and_then(|kind| BarMessage::for_outcome(kind, outcome.as_ref(), false))
             .filter(BarMessage::is_warning)
             .map(|message| message.text().to_owned());
-        let finished_changes_worktree = self.operations.running().is_some_and(|running| running.changes_worktree);
+        let changes_working_folder = self.operations.running().is_some_and(|running| running.is_followed_by_documents);
         let is_changes_in_the_way = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay { .. }, .. }));
         if kind == Some(OperationKind::DropStash) {
             if is_done {
@@ -3604,15 +3604,7 @@ impl GitService {
             (Some(OperationOutcome::Failed { message, .. }), Some(target)) if is_refused_push(message.as_str()) => Some(target.clone()),
             _ => None,
         };
-        let is_followable = matches!(
-            &outcome,
-            Some(
-                OperationOutcome::Succeeded { .. }
-                    | OperationOutcome::Reported { .. }
-                    | OperationOutcome::Stopped
-                    | OperationOutcome::Failed { reason: FailureReason::AfterCommit, .. }
-            )
-        );
+
         if let Some(running) = self.operations.running() {
             self.untold_operations.end(running.number);
         }
@@ -3625,8 +3617,9 @@ impl GitService {
         let (origin, started_top) = self.note_ended_commit(started, is_unknown_author, is_commit, committed, context);
         let changed_paths = mem::take(&mut self.running_changed_paths);
         let is_followed = started_top.as_deref().is_none_or(|top_folder| self.is_current_repository(top_folder));
-        let changes_working_folder = kind.is_some_and(rewrites_working_files) || finished_changes_worktree;
-        self.follow_operation_changes(changed_paths, changes_working_folder, is_followable, is_followed, context);
+        if is_followed {
+            self.follow_operation_changes(changed_paths, changes_working_folder, context);
+        }
         if is_followed && let (Some(target), Some(origin), Some(top_folder)) = (push_failed, origin, started_top) {
             self.ask_push_failed(target, origin, top_folder, context);
         }
@@ -3669,25 +3662,18 @@ impl GitService {
         (origin, started_top)
     }
 
-    /// Tells the open documents to reload the files that `kind` changed on disk, or replaced (GITCHANGES-040), after an operation that is `is_followable`
-    /// and belongs to the repository that `is_followed` says.
-    fn follow_operation_changes(
-        &mut self,
-        mut changed_paths: Vec<PathBuf>,
-        changes_working_folder: bool,
-        is_followable: bool,
-        is_followed: bool,
-        context: &mut Context<'_, Self>,
-    ) {
-        if is_followable && is_followed && (changes_working_folder || !changed_paths.is_empty()) {
-            if changes_working_folder && let Some(snapshot) = self.state.snapshot() {
-                for entry in self.documents.read(context).documents() {
-                    // A comparison can show a file that has no tab of its own.
-                    let beside = entry.second_view(context).map(|second| second.entry.path().to_path_buf());
-                    let own = entry.is_file_document().then(|| entry.path().to_path_buf());
-                    changed_paths.extend([own, beside].into_iter().flatten().filter(|path| snapshot.document_path(path).is_some()));
-                }
+    /// Lets the open documents look at their files after an operation, however it ended, since one that failed or was cancelled can have written some before
+    /// (GITBASE-052): those at `changed_paths`, and every document of the repository when the operation `changes_working_folder`.
+    fn follow_operation_changes(&self, mut changed_paths: Vec<PathBuf>, changes_working_folder: bool, context: &mut Context<'_, Self>) {
+        if changes_working_folder && let Some(snapshot) = self.state.snapshot() {
+            for entry in self.documents.read(context).documents() {
+                // A comparison can show a file that has no tab of its own.
+                let beside = entry.second_view(context).map(|second| second.entry.path().to_path_buf());
+                let own = entry.is_file_document().then(|| entry.path().to_path_buf());
+                changed_paths.extend([own, beside].into_iter().flatten().filter(|path| snapshot.document_path(path).is_some()));
             }
+        }
+        if !changed_paths.is_empty() {
             follow_changed_files(&self.documents, &changed_paths, context);
         }
     }
@@ -4465,25 +4451,6 @@ fn closed_folders(reading: &RepositoryReading) -> Vec<ClosedFolder> {
 /// Returns whether the operation that ended is one that makes a commit: Commit, Amend, Commit and Push or Commit and Sync.
 const fn is_commit_kind(kind: OperationKind) -> bool {
     matches!(kind, OperationKind::Commit | OperationKind::CommitAndPush | OperationKind::CommitAndSync)
-}
-
-/// Returns whether an operation of `kind` can rewrite files on disk that open documents hold, such as a pull or an abort (GITCHANGES-040).
-const fn rewrites_working_files(kind: OperationKind) -> bool {
-    matches!(
-        kind,
-        OperationKind::Pull
-            | OperationKind::Sync
-            | OperationKind::CommitAndSync
-            | OperationKind::AbortOperation
-            | OperationKind::ContinueOperation
-            | OperationKind::SkipCommit
-            | OperationKind::UndoChanges
-            | OperationKind::CheckoutCommit
-            | OperationKind::RevertCommit
-            | OperationKind::CherryPick
-            | OperationKind::ResetBranch
-            | OperationKind::UndoBranchChange
-    )
 }
 
 /// Returns the commit that `operation` makes, for a refused commit message to be filled in again (GITBASE-043).

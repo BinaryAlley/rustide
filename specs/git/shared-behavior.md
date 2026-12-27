@@ -238,6 +238,11 @@ commit details reuse it.
   asked which version to keep (inferred). This holds for changes made by any program, not only by Git, and is
   specified in [../shell/changes-outside.md](../shell/changes-outside.md) (stages 1 and 2 there are needed before stage 2
   here).
+  - It holds for every operation that can write files of the work tree, also for stashing, applying a stash, a merge, a
+    rebase, and a commit, whose hooks can do so, and however the operation ended: one that failed or was cancelled can
+    have written some files before (decision).
+  - A document whose file has the content that it had is left alone, and nobody is asked about it, also while it has
+    unsaved changes (OUTSIDE-004).
 
 ### Questions before losing work
 

@@ -52,6 +52,7 @@ mod comparisons_follow_the_index;
 mod dates_of_commits;
 mod dialogs_over_options;
 mod difference_commands;
+mod documents_after_operations;
 mod exiting;
 mod following_changes;
 mod git_links;
