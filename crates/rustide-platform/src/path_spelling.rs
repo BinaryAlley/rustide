@@ -26,6 +26,15 @@ pub fn plain_path_on_disk(path: &Path) -> Option<PathBuf> {
     plain_path(path).or_else(|| go_up_as_linux_does(path))
 }
 
+/// Returns `path` with the separator of this system between its names, where Windows takes `/` too, and without `.` and repeated separators. It stays the same
+/// path. Whoever hands a path to a program that compares paths by their text, as the language host does, needs it written so.
+pub fn with_own_separators(path: &Path) -> PathBuf {
+    path.components().fold(PathBuf::new(), |mut written, part| {
+        push_part(&mut written, part);
+        written
+    })
+}
+
 /// Returns whether `first` and `second`, both written plainly ([`plain_path`]), are the same path. Where disks usually ignore case, so does this, and both ways
 /// in which Windows writes a drive or a share count as the same. It does not look at the disk, so it knows nothing of links, nor of a disk or folder that
 /// treats case in the unusual way.

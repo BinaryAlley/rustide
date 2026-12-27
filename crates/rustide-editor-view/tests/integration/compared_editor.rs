@@ -1,7 +1,11 @@
 //! Behavior tests for the text at the right of a comparison as an editor of the open document (COMPARE-011, COMPARE-036, COMPARE-037 and COMPARE-049 in
 //! specs/editor/comparison.md).
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui::{Entity, Modifiers};
 use rustide_commands::CommandOutcome;
@@ -39,6 +43,15 @@ impl ComparedFixture {
     ///
     /// Returns why there is no comparison.
     fn open(earlier: &str, now: &str, prepare: impl FnOnce(&FakeLanguageService)) -> Result<Self, String> {
+        Self::open_written_as(Path::to_path_buf, earlier, now, prepare)
+    }
+
+    /// Does the same as [`Self::open`] for whoever writes the path of the file as `spelling` does.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no comparison.
+    fn open_written_as(spelling: fn(&Path) -> PathBuf, earlier: &str, now: &str, prepare: impl FnOnce(&FakeLanguageService)) -> Result<Self, String> {
         let service = Arc::new(FakeLanguageService::default());
         prepare(&service);
         let editor = EditorFixture::new()?;
@@ -57,8 +70,8 @@ impl ComparedFixture {
         editor.context.update(|app| register_language(app, support));
         let file = editor.file("Use.cs", now)?;
         let compared = ComparisonWithFile {
-            earlier_path: file.clone(),
-            file: file.clone(),
+            earlier_path: spelling(&file),
+            file: spelling(&file),
             earlier_version: "a1b2c3d4".into(),
             earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
             version: "Working tree".into(),
@@ -104,6 +117,29 @@ impl ComparedFixture {
     }
 }
 
+/// Returns `file` with `separator` between its folder and its name.
+fn written_with(separator: &str, file: &Path) -> PathBuf {
+    let (folder, name) = (file.parent().unwrap_or(file), file.file_name().unwrap_or_default());
+    PathBuf::from(format!("{}{separator}{}", folder.display(), name.to_string_lossy()))
+}
+
+/// Covers COMPARE-036 for the same file in a tab of its own, which "Open" in the window of the changes gives the path of Git too.
+#[test]
+fn open_file_when_the_path_has_the_separator_of_git_should_give_the_language_the_plain_path() {
+    // Arrange
+    let fixture = ComparedFixture::open("a = 1;\n", "a = 2;\n", |_| ()).expect("the comparison opens");
+    let file = fixture.editor.file("Other.cs", "b = 1;\n").expect("the file can be written");
+
+    // Act
+    let outcome = fixture.editor.run("file.open-file", &[("path", &written_with("/", &file).to_string_lossy())]);
+
+    // Assert
+    fixture.editor.settle();
+    let opened = fixture.service.opened_documents().last().map(|(path, _)| path.to_string_lossy().into_owned());
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(opened, Some(file.to_string_lossy().into_owned()));
+}
+
 /// Returns the class `Plane`, whose text the language gives when `insertion` is complex.
 fn plane(insertion: CompletionInsertion) -> CompletionItem {
     CompletionItemFixture::default().create_with(CompletionItemOverrides {
@@ -116,6 +152,29 @@ fn plane(insertion: CompletionInsertion) -> CompletionItem {
         insertion: Override::Fixed(insertion),
         ..CompletionItemOverrides::default()
     })
+}
+
+/// Covers COMPARE-036: the language service knows the files of a project by their plain paths, so it gets such a path, whoever opens the comparison, and the
+/// same document when the file is opened by itself afterwards. Paths compare as equal whatever stands between their folders, so their texts are compared.
+#[test]
+fn open_when_the_path_is_written_in_another_way_should_give_the_language_the_plain_path() {
+    // Arrange
+    let cases: [(&str, fn(&Path) -> PathBuf); 3] = [
+        ("plain", Path::to_path_buf),
+        ("with the separator of Git", |file| written_with("/", file)),
+        ("through the same folder", |file| written_with("/./", file)),
+    ];
+
+    for (case, spelling) in cases {
+        // Act
+        let fixture = ComparedFixture::open_written_as(spelling, "a = 1;\n", "a = 2;\n", |_| ()).expect("the comparison opens");
+        fixture.editor.run("file.open-file", &[("path", &fixture.file.to_string_lossy())]);
+        fixture.editor.settle();
+
+        // Assert
+        let opened: Vec<String> = fixture.service.opened_documents().iter().map(|(path, _)| path.to_string_lossy().into_owned()).collect();
+        assert_eq!(opened, [fixture.file.to_string_lossy().into_owned()], "case: {case}");
+    }
 }
 
 /// Covers COMPARE-049: typing at the right opens the completion list there, and the item goes into the document.

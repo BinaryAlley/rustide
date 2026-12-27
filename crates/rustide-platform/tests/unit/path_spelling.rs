@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use crate::{
     is_same_path, normalize_lexically,
     path_spelling::{go_up_as_linux_does, plain_by_text},
-    plain_path, plain_path_on_disk, small_letter,
+    plain_path, plain_path_on_disk, small_letter, with_own_separators,
 };
 
 /// The root the paths of the tests start at.
@@ -95,6 +95,28 @@ fn plain_path_when_the_path_is_relative_or_plain_should_leave_it_as_it_is_writte
 
         // Assert
         assert_eq!(plain, Some(OsString::from(written)), "case: {written:?}");
+    }
+}
+
+#[test]
+fn with_own_separators_when_called_should_change_only_what_stands_between_the_names() {
+    // Arrange
+    let cases = [
+        ("plain", below_root(&["work", "notes.txt"], MAIN_SEPARATOR_STR), below_root(&["work", "notes.txt"], MAIN_SEPARATOR_STR)),
+        ("the separator of Git", below_root(&["work", "notes.txt"], "/"), below_root(&["work", "notes.txt"], MAIN_SEPARATOR_STR)),
+        ("two separators and a dot", below_root(&["work", ".", "notes.txt"], "//"), below_root(&["work", "notes.txt"], MAIN_SEPARATOR_STR)),
+        // Where that leads can depend on links.
+        ("the parent folder", below_root(&["work", "..", "notes.txt"], "/"), below_root(&["work", "..", "notes.txt"], MAIN_SEPARATOR_STR)),
+        ("a relative path", PathBuf::from("work/notes.txt"), ["work", "notes.txt"].iter().collect()),
+        ("nothing", PathBuf::new(), PathBuf::new()),
+    ];
+
+    for (case, path, expected) in cases {
+        // Act
+        let written = with_own_separators(&path);
+
+        // Assert
+        assert_eq!(written.as_os_str(), expected.as_os_str(), "case: {case}");
     }
 }
 

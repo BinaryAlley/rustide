@@ -126,7 +126,7 @@ pub use path_destination::{DISKS_USUALLY_IGNORE_CASE, PathDestination, is_in_rus
 pub use path_from_bytes::path_from_bytes;
 pub use path_map::PathMap;
 pub use path_set::PathSet;
-pub use path_spelling::{is_same_path, plain_path, plain_path_on_disk, small_letter};
+pub use path_spelling::{is_same_path, plain_path, plain_path_on_disk, small_letter, with_own_separators};
 pub use private_file::write_private_file;
 pub use private_folder::{create_new_private_folder, create_private_folder, is_private_folder};
 pub use process_meter::ProcessMeter;
