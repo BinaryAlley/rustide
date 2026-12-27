@@ -62,5 +62,11 @@ pub(crate) fn unreadable_files(reason: &str) -> String {
 /// Returns what whoever reads a state now is told of `problem`, which says why the files of a commit could not be read. The reason can hold paths, so an agent
 /// does not get it (COMPARE-105).
 pub(crate) fn told_problem<'problem>(problem: Option<&'problem str>, app: &App) -> Option<&'problem str> {
-    if FileAccess::now(app).is_unrestricted() { problem } else { problem.map(|_| UNREADABLE_FILES) }
+    told_reason(problem, UNREADABLE_FILES, app)
+}
+
+/// Returns what whoever reads a state now is told of `problem`, the reason why Git could not do something. It can hold paths, so an agent reads `for_agents` in
+/// its place, which only says that it failed (GITBASE-104).
+pub(crate) fn told_reason<'problem>(problem: Option<&'problem str>, for_agents: &'static str, app: &App) -> Option<&'problem str> {
+    if FileAccess::now(app).is_unrestricted() { problem } else { problem.map(|_| for_agents) }
 }

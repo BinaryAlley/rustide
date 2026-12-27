@@ -14,6 +14,7 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandOrigin, Guarded, ReadingNeeds};
 use rustide_editor_view::{EditorView, MarginNote, MarginNoteActions, TextWithNotes};
+use rustide_platform::is_same_path;
 use rustide_text::TextSnapshot;
 use rustide_user_interface::{
     ActiveTheme, AgentConnections, CommandDispatcher, DocumentView, DocumentVisibility, FileAccess, TextPart, TextSurfaceHandle, TooltipView,
@@ -22,12 +23,13 @@ use rustide_user_interface::{
 use serde_json::{Value, json};
 
 use crate::{
-    AnnotationRequest, RepositoryPath, StoredText,
+    AnnotationRequest, GitService, RepositoryPath, StoredText,
     annotation_block::{AnnotatedRepository, BlockDetails, CommittedBlock, DetailsReading, ShownBlock, is_told},
     annotation_reading::{AnnotationReading, ReadTexts, ShownText, ToldNotes, tell_notes},
     annotations::{Annotations, ArrivingAnnotations, LineNote},
-    changes_model::shown_in_lines,
+    changes_model::{shown_in_lines, shown_on_one_line},
     changes_window::short_id,
+    commit_files_state::told_reason,
     compared_commits_access::{Asker, FollowedFiles, FollowedPlaces},
     history_commands::OPEN_COMMIT_DETAILS_IN_TAB,
 };
@@ -35,11 +37,16 @@ use crate::{
 /// From how many lines on Git is asked about those in view first. In a shorter file that would only cost time.
 const LONG_FILE: usize = 1_000;
 
+/// What an agent is told in place of why there are no notes.
+const NO_NOTES: &str = "Git could not tell who changed these lines.";
+
 /// A file with who changed each of its lines last (GITLINK-040).
 pub(crate) struct AnnotationTab {
     /// What the document well keeps the tab as.
     identifier: PathBuf,
-    /// The repository.
+    /// The Git feature, which knows which repository is shown.
+    service: WeakEntity<GitService>,
+    /// The repository that the file is in, as it was found with the last reading (GITBASE-104).
     repository: AnnotatedRepository,
     /// Whether it shows the text of its commit, which stays, and not the file as it is now (GITLINK-043).
     is_version: bool,
@@ -70,22 +77,24 @@ pub(crate) struct AnnotationTab {
 }
 
 impl AnnotationTab {
-    /// Creates the tab for what `reading` has read of the file at `place` in the repository, and begins to ask Git.
-    pub(crate) fn new(identifier: PathBuf, place: RepositoryPath, reading: &AnnotationReading, texts: ReadTexts, context: &mut Context<'_, Self>) -> Self {
+    /// Creates the tab of `service` for what `reading` has read of the file at `place` in the repository, and begins to ask Git.
+    pub(crate) fn new(
+        service: WeakEntity<GitService>,
+        identifier: PathBuf,
+        place: RepositoryPath,
+        reading: &AnnotationReading,
+        texts: ReadTexts,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
         let ReadTexts { commit, shown, stored, arriving, destination } = texts;
         let text = TextWithNotes { path: reading.file.clone(), text: shown, destination: Some(destination) };
         let actions = Self::note_actions(&context.weak_entity());
         let editor = text.create(context);
         editor.update(context, |view, _| view.set_margin_note_actions(actions));
-        let repository = AnnotatedRepository {
-            reader: Arc::clone(&reading.reader),
-            guard: Arc::clone(&reading.guard),
-            top_folder: reading.top_folder.clone(),
-            detection: reading.detection,
-        };
         let mut tab = Self {
             identifier,
-            repository,
+            service,
+            repository: reading.repository(),
             is_version: matches!(reading.shown, ShownText::Stored),
             file: reading.file.clone(),
             place,
@@ -112,9 +121,21 @@ impl AnnotationTab {
         )
     }
 
-    /// Returns whether it shows `file` as `version`, a commit, has it, or as it is now for `None`.
-    pub(crate) fn is_of(&self, file: &Path, version: Option<&str>) -> bool {
-        self.file == file && self.is_version == version.is_some() && version.is_none_or(|commit| self.commit == commit)
+    /// Returns whether it shows `file` as `version` has it, a commit of the repository at a folder, or as it is now for `None`. The file as it is now has one
+    /// tab, whichever repository it is in.
+    pub(crate) fn is_of(&self, file: &Path, version: Option<(&Path, &str)>) -> bool {
+        let is_version = |(top_folder, commit): (&Path, &str)| self.commit == commit && is_same_path(self.top_folder(), top_folder);
+        self.file == file && self.is_version == version.is_some() && version.is_none_or(is_version)
+    }
+
+    /// Returns the top folder of the repository that the tab belongs to.
+    pub(crate) fn top_folder(&self) -> &Path {
+        &self.repository.top_folder
+    }
+
+    /// Returns whether it is the version of `commit`, or a line has a note of that. Only its whole id counts.
+    pub(crate) fn names_commit(&self, commit: &str) -> bool {
+        self.commit == commit || self.annotations.blocks().iter().any(|block| block.commit.as_ref().is_some_and(|known| known.id == commit))
     }
 
     /// Returns whether its notes are to be those of `commit`, which is checked out now, and are of another one.
@@ -132,8 +153,12 @@ impl AnnotationTab {
         self.editor.read(app).text_snapshot()
     }
 
-    /// Shows what `reading` has read, in place of what is there. The notes of before stay until others come when the text is the same.
-    pub(crate) fn take(&mut self, reading: &AnnotationReading, texts: ReadTexts, context: &mut Context<'_, Self>) {
+    /// Shows what `reading` has read of the file at `place` in the repository that it is in now, in place of what is there. The notes of before stay until
+    /// others come when the text is the same.
+    pub(crate) fn take(&mut self, place: RepositoryPath, reading: &AnnotationReading, texts: ReadTexts, context: &mut Context<'_, Self>) {
+        self.repository = reading.repository();
+        self.place = place;
+        self.followed = FollowedFiles::default();
         self.commit.clone_from(&reading.commit);
         self.wanted_commit.clone_from(&reading.commit);
         let ReadTexts { shown, stored, arriving, destination, .. } = texts;
@@ -202,7 +227,8 @@ impl AnnotationTab {
     /// Returns the title, with the commit unless `commit` is `None`.
     fn title_with(&self, commit: Option<&str>) -> SharedString {
         let name = self.file.file_name().map_or_else(|| self.file.display().to_string(), |name| name.to_string_lossy().into_owned());
-        commit.map_or_else(|| format!("{name} (Annotated)"), |id| format!("{name} ({}) (Annotated)", short_id(id))).into()
+        let title = commit.map_or_else(|| format!("{name} (Annotated)"), |id| format!("{name} ({}) (Annotated)", short_id(id)));
+        shown_on_one_line(&title).into()
     }
 
     /// Returns what the notes do for the pointer in `tab` (GITLINK-043).
@@ -258,6 +284,7 @@ impl AnnotationTab {
             details: self.details.get(&block.lines.start),
             top_folder: &self.repository.top_folder,
             place: &self.place,
+            is_repository_shown: self.service.upgrade().is_some_and(|git| git.read(app).shows_repository(self.top_folder())),
         };
         let access = FileAccess::now(app);
         let asker = Asker { access: &access, places: self.followed.known_to(CommandDispatcher::origin(app)).map(AsRef::as_ref) };
@@ -341,7 +368,7 @@ impl AnnotationTab {
             "path": self.file.display().to_string(),
             "commit": self.commit,
             "isReading": self.telling.is_some() || self.wanted_commit != self.commit,
-            "problem": self.problem.as_ref().map(ToString::to_string),
+            "problem": told_reason(self.problem.as_deref(), NO_NOTES, app),
             "caretNote": self.caret_note(app),
             "stateNumber": self.state_number,
             "lineCount": count,
@@ -382,7 +409,7 @@ impl DocumentView for AnnotationTab {
     }
 
     fn tooltip(&self) -> SharedString {
-        format!("{}\n{}", self.file.display(), self.commit).into()
+        format!("{}\n{}", shown_on_one_line(&self.file.display().to_string()), self.commit).into()
     }
 
     fn path(&self) -> &Path {

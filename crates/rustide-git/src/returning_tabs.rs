@@ -15,12 +15,14 @@ use rustide_workspace::{FileKind, TabWords};
 
 use crate::{
     ComparedNames, ComparedWay, GitService,
+    changes_model::shown_on_one_line,
     changes_window::short_id,
     compare_commands::{LAST_COMMIT, may_read},
     compared_commits_commands::{checked_name, compared_commits_identifier, ended, open_compared_commits},
     history_details_tab::{commit_details_identifier, open_commit_details_tab},
     index_comparison::{IndexComparison, NOT_STAGED_YET, STAGED_VERSION},
     repository_state::RepositoryState,
+    tab_repository::TabRepository,
 };
 
 /// The kind of the words of a file that is compared with a version of it.
@@ -146,7 +148,7 @@ pub(crate) fn words_of_commit_details(top_folder: &Path, id: &str) -> TabWords {
 fn returning_comparison(git: &WeakEntity<GitService>, words: &TabWords, app: &mut App) -> Option<ReturningTab> {
     let kept = KeptComparison::from_words(words)?;
     let file = words.path(FILE)?.to_path_buf();
-    let title = format!("Diff - {}", file.file_name()?.to_string_lossy());
+    let title = shown_on_one_line(&format!("Diff - {}", file.file_name()?.to_string_lossy()));
     let guarded_title = match &kept {
         KeptComparison::Previous(commit) => Some(Guarded::new(format!("{title} ({})", short_id(commit)).into(), ReadingNeeds::of_closed_file())),
         KeptComparison::LastCommit | KeptComparison::Staged | KeptComparison::NotStaged => None,
@@ -169,7 +171,7 @@ fn returning_comparison(git: &WeakEntity<GitService>, words: &TabWords, app: &mu
 }
 
 /// Returns the tab of `words` that compares two commits or branches. It says itself when one of them is gone.
-fn returning_commits(git: &WeakEntity<GitService>, words: &TabWords, _: &mut App) -> Option<ReturningTab> {
+fn returning_commits(git: &WeakEntity<GitService>, words: &TabWords, app: &mut App) -> Option<ReturningTab> {
     let [first, second] = [words.name(FIRST)?, words.name(SECOND)?].map(|name| checked_name(name).ok().filter(|checked| !checked.is_empty()));
     let (first, second) = first.zip(second)?;
     let names = match words.name(WAY) {
@@ -178,7 +180,7 @@ fn returning_commits(git: &WeakEntity<GitService>, words: &TabWords, _: &mut App
     };
     let title = SharedString::from(names.title(&names.shown()));
     Some(ReturningTab {
-        identifier: compared_commits_identifier(&names),
+        identifier: compared_commits_identifier(words.path(REPOSITORY)?, &names, app),
         title: title.clone(),
         guarded_title: None,
         tooltip: title,
@@ -188,15 +190,16 @@ fn returning_commits(git: &WeakEntity<GitService>, words: &TabWords, _: &mut App
 }
 
 /// Returns the tab of `words` with the details of a commit.
-fn returning_details(git: &WeakEntity<GitService>, words: &TabWords, _: &mut App) -> Option<ReturningTab> {
+fn returning_details(git: &WeakEntity<GitService>, words: &TabWords, app: &mut App) -> Option<ReturningTab> {
     let id = commit_in(words)?;
     let title = SharedString::from(format!("Commit {}", short_id(&id)));
+    let identifier = commit_details_identifier(words.path(REPOSITORY)?, &id, app);
     Some(ReturningTab {
-        identifier: commit_details_identifier(&id),
+        icon_name: file_icon(FileKind::of_path(&identifier)),
+        identifier,
         title: title.clone(),
         guarded_title: None,
         tooltip: title,
-        icon_name: file_icon(FileKind::of_path(&commit_details_identifier(&id))),
         open: opener(git, words, move |service, open_app| show_details_again(service, id.clone(), open_app))?,
     })
 }
@@ -204,7 +207,8 @@ fn returning_details(git: &WeakEntity<GitService>, words: &TabWords, _: &mut App
 /// Finds the commit `id` in the background and opens the tab with its details, which ends with why there is none.
 fn show_details_again(service: &Entity<GitService>, id: String, app: &mut App) -> Opening {
     let git = service.read(app);
-    let top_folder = git.state().usable_snapshot()?.top_folder.clone();
+    let repository = TabRepository::shown(git.state().usable_snapshot()?);
+    let top_folder = repository.top_folder.clone();
     let (reader, guard, documents, known) = (git.repository_reader(), git.reading_guard(), git.documents_well(), service.downgrade());
     let finding = app.background_spawn(async move {
         may_read(&guard, &top_folder)?;
@@ -214,7 +218,7 @@ fn show_details_again(service: &Entity<GitService>, id: String, app: &mut App) -
         let commit = finding.await?;
         task_context.update(|open_app| {
             let current = known.upgrade().ok_or_else(ended)?;
-            open_commit_details_tab(&current, &documents, commit, None, open_app)
+            open_commit_details_tab(&current, &documents, repository, commit, None, open_app)
         })
     }))
 }

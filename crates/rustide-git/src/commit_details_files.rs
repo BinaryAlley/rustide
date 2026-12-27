@@ -25,15 +25,15 @@ use crate::{
     changes_rows::absolute_os_path,
     commit_file_tree::CommitFileTree,
     commit_files_state::{sorted_by_path, unreadable_files},
-    compared_commits_commands::{FOLDER, SORT_COMPARED_FILES},
+    compared_commits_commands::{FOLDER, SORT_COMPARED_FILES, ended},
     compared_files_layout::{ArrangedFiles, ComparedFilesLayout},
     files_section::list_columns,
     git_settings::CHANGES_LIST_VIEW,
     history_commands::{FileOfDetails, commit_file_context_menu},
     history_comparison::DetailsComparison,
     history_details_tab::CommitDetailsTab,
-    previous_version::CommitRepository,
     repository_snapshot::named_place_in,
+    tab_repository::TabRepository,
 };
 
 /// Shows the comparison of one of the files of the commit whose details are shown.
@@ -58,7 +58,7 @@ pub(crate) struct CommitDetailsFiles {
     /// The commit, unless no details are shown.
     commit: Option<String>,
     /// The repository that the commit was shown from, to which its files belong whichever one is shown later, unless there was none that could be used.
-    repository: Option<CommitRepository>,
+    repository: Option<TabRepository>,
     /// The files that it changes, sorted by path, once they were read.
     files: Arc<[CommitFile]>,
     /// Why the files could not be read, if so.
@@ -164,17 +164,16 @@ impl CommitDetailsFiles {
     /// # Errors
     ///
     /// Returns that there was none that could be used, in a sentence.
-    pub(crate) fn repository(&self) -> Result<&CommitRepository, String> {
+    pub(crate) fn repository(&self) -> Result<&TabRepository, String> {
         self.repository.as_ref().ok_or_else(|| "The repository of this commit is not known.".to_owned())
     }
 
     /// Returns the context menu of the file at `path` on this computer, or no rows without a commit (GITHISTORY-050).
     pub(crate) fn context_menu(&self, path: &Path, app: &App) -> Vec<MenuItem> {
-        let (Some(commit), Ok(CommitRepository { top_folder, .. })) = (&self.commit, self.repository()) else { return Vec::new() };
+        let (Some(commit), Ok(TabRepository { top_folder, .. })) = (&self.commit, self.repository()) else { return Vec::new() };
         let place = path.to_str().and_then(|text| named_place_in(top_folder, text).ok().flatten());
         let begins = place.and_then(|known| self.file(&known)).is_some_and(|file| file.kind == ChangeKind::Added);
-        let shown = self.service.upgrade();
-        let is_shown_here = shown.is_some_and(|service| service.read(app).state().snapshot().is_some_and(|snapshot| snapshot.top_folder == *top_folder));
+        let is_shown_here = self.service.upgrade().is_some_and(|service| service.read(app).shows_repository(top_folder));
         let file = match (begins, is_shown_here) {
             (false, true) => FileOfDetails::Changed,
             (true, true) => FileOfDetails::Begun,
@@ -226,9 +225,16 @@ impl CommitDetailsFiles {
             .into_any_element()
     }
 
-    /// Reads the files of `commit`, unless it is shown already, and chooses the topmost. Until then the comparison before stays. Without a commit nothing is
-    /// shown.
+    /// Shows the files of `commit` as [`Self::show_in`] does, in the repository that is shown now.
     pub(crate) fn show(&mut self, commit: Option<&str>, context: &mut Context<'_, Self>) {
+        let service = self.service.upgrade().ok_or_else(ended);
+        let repository = service.and_then(|git| Ok(TabRepository::shown(git.read(context).state().usable_snapshot()?)));
+        self.show_in(repository, commit, context);
+    }
+
+    /// Reads the files of `commit` in `repository`, or says why there is none, unless that commit is shown already, and chooses the topmost. Until then the
+    /// comparison before stays. Without a commit nothing is shown.
+    pub(crate) fn show_in(&mut self, repository: Result<TabRepository, String>, commit: Option<&str>, context: &mut Context<'_, Self>) {
         if self.commit.as_deref() == commit {
             return;
         }
@@ -250,10 +256,8 @@ impl CommitDetailsFiles {
             self.compare_chosen(context);
             return;
         };
-        let known = self.service.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned()).and_then(|service| {
-            let git = service.read(context);
-            Ok((CommitRepository::shown(git.state().usable_snapshot()?, &id), git.repository_reader()))
-        });
+        let service = self.service.upgrade().ok_or_else(ended);
+        let known = repository.and_then(|of_commit| Ok((of_commit, service?.read(context).repository_reader())));
         let (repository, reader) = match known {
             Ok(both) => both,
             Err(reason) => return self.take(Err(unreadable_files(&reason)), context),
@@ -563,13 +567,19 @@ pub(crate) fn active_files(app: &App) -> Option<Entity<CommitDetailsFiles>> {
     files.read(app).commit.is_some().then_some(files)
 }
 
-/// Returns the repository of the details that the active tab shows, when they are those of `commit` and `path` names a file in it. So a file that is compared
-/// from them is that of the commit, also when another repository is shown by then (COMPARE-072).
-pub(crate) fn repository_of_shown_details(path: &str, commit: &str, app: &App) -> Option<CommitRepository> {
-    let files = active_files(app)?;
-    let shown = files.read(app);
-    let repository = shown.repository.as_ref().filter(|known| shown.commit() == Some(commit) && named_place_in(&known.top_folder, path).is_ok())?;
-    Some(repository.clone())
+impl GitService {
+    /// Returns the commit that a command for the file at `path` is about, with its repository, by what the active tab shows: `commit`, or without one the
+    /// commit whose details it shows. It is `None` when the tab shows no such commit, or the file is not in its repository (COMPARE-072, GITBASE-104).
+    pub(crate) fn commit_in_active_tab(&self, path: &str, commit: Option<&str>, app: &App) -> Option<(String, TabRepository)> {
+        let is_there = |repository: &TabRepository| named_place_in(&repository.top_folder, path).is_ok();
+        if let Some(files) = active_files(app) {
+            let shown = files.read(app);
+            let known = shown.commit().filter(|known| commit.is_none_or(|named| named == *known))?;
+            return shown.repository.clone().filter(is_there).map(|repository| (known.to_owned(), repository));
+        }
+        let named = commit?;
+        self.repository_of_noted_commit(named, app).filter(is_there).map(|repository| (named.to_owned(), repository))
+    }
 }
 
 /// Registers the commands that choose a file and collapse a folder in the details of a commit.

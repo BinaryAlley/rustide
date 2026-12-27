@@ -199,6 +199,8 @@ THEMEDARK-175 to THEMEDARK-183.
   - The details can be those of a commit that the history does not list, because it is on another branch or the history is
     still being read (decision). The commit is then read by its id, and the selected row of the history stays. When there
     is no such commit, the message bar says so. While the window is not open, the command answers that.
+  - A tab with the details of a commit belongs to the repository that it was opened from (GITBASE-104). Its state tells
+    `author`, `committer` and `date` as `git.history` does (decision, 2026-12-27).
   - "Open in New Tab" shows the same comparison and the same tree of files, side by side as in the details, with a chosen
     file and collapsed folders of its own (decision).
   - `git.open-commit-details-in-new-tab` opens the commit that its argument `commit` names, found as

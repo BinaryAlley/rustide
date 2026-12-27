@@ -137,6 +137,7 @@ mod stash;
 mod stash_details;
 mod stash_questions;
 mod stored_text;
+mod tab_repository;
 mod untold_operations;
 mod work_tree_before;
 

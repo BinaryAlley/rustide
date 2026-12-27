@@ -82,6 +82,8 @@ pub(crate) struct ShownBlock<'tab> {
     pub(crate) top_folder: &'tab Path,
     /// The path of the tab's file in the repository.
     pub(crate) place: &'tab RepositoryPath,
+    /// Whether this repository is the one that is shown now, whose history can be seen.
+    pub(crate) is_repository_shown: bool,
 }
 
 impl DetailsReading {
@@ -178,7 +180,7 @@ impl ShownBlock<'_> {
         vec![
             MenuItem::CommandRow(details),
             MenuItem::Separator,
-            MenuItem::CommandRow(history.with_label("View History")),
+            MenuItem::CommandRow(history.with_label("View History").available_when(self.is_repository_shown)),
             MenuItem::CommandRow(compare.with_label("Compare with Previous...")),
             MenuItem::CommandRow(annotate.with_label("Annotate This Version")),
         ]

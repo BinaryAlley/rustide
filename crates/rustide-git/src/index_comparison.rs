@@ -70,6 +70,11 @@ impl FollowedComparison {
         self.view == *view
     }
 
+    /// Returns the top folder of the repository that it belongs to.
+    pub(crate) fn top_folder(&self) -> &Path {
+        &self.top_folder
+    }
+
     /// Returns which versions it has, when its differences can be staged or unstaged.
     pub(crate) const fn stages(&self) -> Option<ComparedStages> {
         match self.kind {

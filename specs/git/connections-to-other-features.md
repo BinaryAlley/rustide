@@ -176,7 +176,8 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   documentation). Decisions:
   - The tab shows the file as it was when the command ran, with the changes that are not saved. Running it again
     brings the tab up to date, with the caret in its line.
-  - When another commit is checked out, the notes are read again for the same text, and the title follows. When that
+  - When another commit is checked out in the repository of the file, the notes are read again for the same text, and the
+    title follows. While another repository is shown, the notes stay (GITBASE-104). When that
     fails, for example because the new commit does not have the file, the notes go and the tab says why above the text.
   - The command itself is disabled only without a usable repository or a commit. For a new or deleted file the menu rows
     are disabled where the menu knows of it, and otherwise the command says in the message bar why it opens nothing.
@@ -187,6 +188,7 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   - Without a `path` it takes the active document, or the file of the active tab with notes.
   - The menus know that a file is new, also when it is staged already, and that it was deleted; the row is disabled then,
     in the Git Changes window too.
+  - The title and the tooltip show a mark in a name that changes how text is written as GITBASE-090 says.
   - The tab's tooltip names the file's path and, below it, the whole id of the commit, because the title is cut off at the
     usual width of a tab. Agents are told tooltips of tabs nowhere; the state has the id for those who may have it.
   - The text is a version, not an open document, so an agent copies from it by COMPARE-105. Its commands on the text of the
@@ -217,7 +219,8 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
     cannot be compared, this is left out.
   - The tooltip of lines that are not committed says so, with their numbers and the path. In their menu only "View
     History" can be used. Lines that Git has not told of have neither.
-  - "View History" is about the file of the tab under the path that it has there. The other two rows are about the version
+  - "View History" is about the file of the tab under the path that it has there, and is disabled while another repository
+    is shown (GITBASE-104). The other two rows are about the version
     of the block's commit, under the path of that time.
   - "Annotate This Version" runs `git.annotate-version` with `path` and `commit`. It opens the text that Git has stored
     for that version with its notes, in a tab for each version. That stays as it is when another commit is checked out.
@@ -250,7 +253,9 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   version stay disabled for it (decision, 2026-12-27). The path of the file in the state and in the identifier of the tab
   has the separators of the system, so that it compares equal to that of the open document. The path of a line is one in
   the repository, below its top folder, and has slashes as in every state of Git. An agent for which the file of the tab
-  is outside its folders is told nothing of the tab's notes, not even that there are any (decision, 2026-12-27).
+  is outside its folders is told nothing of the tab's notes, not even that there are any (decision, 2026-12-27). In
+  `problem` it reads only that Git could not tell who changed the lines (GITBASE-104). Without `path` the command checks
+  the active document as if it had been named, before anything else is said about it.
 
 ## Edge cases
 

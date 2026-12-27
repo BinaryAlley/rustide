@@ -529,6 +529,25 @@ All of this is a decision of 2026-12-18.
   - **Agents.** `git.refresh` of an agent needs Run Programs while this holds, and is refused with the text of
     MCPOPTIONS-043; when it is not known yet, it waits as Rustide's own reading does. While Run Programs is on for
     agents, nothing waits, and nothing is ended by that: when it is switched off again, what was written still counts.
+- **GITBASE-104** (stage 1) — **A tab that shows something of Git belongs to one repository** (decision, 2026-12-27): an
+  annotated file, two compared commits or branches, the details of a commit, and a comparison with a version that Git
+  keeps.
+  - What the tab is kept as names the repository, so the same commit, branches or version of another repository, also of a
+    copy, open a tab of their own. The repository stands there as a number, because an agent reads what a tab is kept as,
+    and the top folder can be closed to it.
+  - Everything that the tab reads, shows, links to or offers in a menu is asked of that repository, whichever is shown
+    meanwhile. A command that names a commit takes the repository of the active tab when that tab names the commit and
+    the file is in its repository, and otherwise the one that is shown. For an agent that counts only when the file of
+    the tab is open to it.
+  - What cannot be done while another repository is shown is disabled, and not refused afterwards: "View History", "Open"
+    and "Blame (Annotate)" of a commit's file, and staging or unstaging a difference.
+  - A tab that follows the last commit follows that of its own repository. While another one is shown it stays as it is.
+  - An annotated file, and a file compared with the last commit, belong to the repository that the file is in now, which is
+    found anew with each reading. So a repository that was made around the file since is asked once it is shown.
+  - **What Git says of a failure** is for people. It can hold paths and names, so an agent reads in the states of these
+    tabs only that something failed.
+  - Git is always told where the names of commits end, so that a file which is called like a commit, or `HEAD`, hides
+    none.
   - **Later sessions.** An agent's writing is noted for the repository in Rustide's private folder, as MCPOPTIONS-067
     says of build files: before the writing begins, found by every solution in that repository and whatever way leads
     to it, "something was written" when it cannot be read, and ended only by a person who goes on. A note is made only

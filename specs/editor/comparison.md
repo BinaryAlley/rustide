@@ -402,7 +402,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   compared with its first parent, and the line above the texts says so (decision). In detail (decisions):
   - The first parent stands in the name: "Cart.cs (a1b2c3d4, first parent)". `commit` is the id of the commit, also a
     short one, and nothing else that Git could read as one (COMPARE-106). Without `commit` it is the one whose files are
-    shown. A file that the commit does not change is answered with a message.
+    shown: that of the active tab, and otherwise that of the Git Repository window (decision, 2026-12-27). A file that
+    the commit does not change is answered with a message.
   - A file of a stash is compared with the commit that the stash is based on (GITSTASH-026), without the words "first
     parent". One that Git did not know before the stash does not exist at the left.
   - For an agent both the path in the commit and the one before are checked, by name and on the disk, before a text is
@@ -410,7 +411,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - Selecting a file in the commit's details shows its comparison there, and a double click opens it in a tab. While the
     details are shown, the commands and the state of comparisons are about the one in them. Until the next one is read,
     the one before stays.
-  - The details of a commit belong to the repository that they were opened from. When another repository is shown by then,
+  - The details of a commit belong to the repository that they were opened from (GITBASE-104). When another repository is shown by then,
     they go on comparing the files of their commit, also in a tab of its own from the menu of a file, and an agent's paths
     are checked in theirs. "Open", "View History" and "Blame (Annotate)", which are about the repository that is shown,
     are disabled in that menu then (decision, 2026-12-27).
@@ -420,11 +421,13 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   short id as a link to the commit, its message in a box, author and date; then "Changes" with the number of files and
   their tree (GITCHANGES-045, GITCHANGES-081, GITCHANGES-082). "Switch Branches", at the upper right, swaps the two
   (published for the link; inferred for what it does). In detail (decisions):
+  - The names in the title show a mark that changes how text is written as GITBASE-090 says of file names. The links to
+    both commits open them in the repository of the tab (GITBASE-104).
   - Both texts are versions that Git keeps, so neither can be edited. A renamed file has its old path at the left and is
     one row of the tree with the new one. A file that one side does not have is empty there, "(Does not exist)".
   - A version without a text shows as COMPARE-062 to COMPARE-064 say, at either side and at both. What a commit has in
     place of a file, such as a repository inside this one, is told in the same way, without size and date.
-  - The same two compared again bring their tab to the front and read both ends anew. Without a difference the tab says
+  - The same two of the same repository compared again bring their tab to the front and read both ends anew. Without a difference the tab says
     "Both have the same files.".
   - What Git cannot do is said in a line above the comparison, with what Git said and the link "Try Again", which runs
     `git.compare-newest-commits`. When something was compared before, it stays below that line and can be used on. Closing
@@ -723,8 +726,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073, null when the active
   tab is none: its list `files` with `path`, `oldPath` and `letter`; `fileCount` and `firstFile`; `kind` (`branches`,
   `commits`); both ends, `base` and `compare`, with `name` (null for a commit), `commit`, `author`, `date` and
-  `message`; `way` (`sinceParted`, `direct`) and `mergeBase`; `chosenFile`; `isReading`, `problem`; `hasMoved`
-  (COMPARE-077); `stateNumber`, the same for parts that belong together. `comparison.active` tells the comparison of the
+  `message`; `way` (`sinceParted`, `direct`) and `mergeBase`; `chosenFile`; `isReading`, `problem`, in which an agent
+  reads nothing that Git said (GITBASE-104); `hasMoved` (COMPARE-077); `stateNumber`, the same for parts that belong together. `comparison.active` tells the comparison of the
   chosen file as in a tab of its own, with the commit as the version of each side. How the files are shown
   (COMPARE-078) is told by `view` (`tree`, `list`), `sort` with `column` and `isAscending`, null for the tree, and
   `filter` with `text`, `isShown`, `isFiltering` and `shownCount`, null while the box is hidden and empty. `shownCount`
@@ -813,7 +816,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   taken for an option of Git. Reading a version
   starts no program that the repository names, except as GITBASE-097 allows (decision). A branch is one of this
   repository or, when it has none of that name, one of the server; nothing else that Git can read as a commit counts. A
-  commit is named by at least four digits of its id, never by an expression such as `HEAD~1`.
+  commit is named by at least four digits of its id, never by an expression such as `HEAD~1`. That holds also when a
+  branch is called like these digits (decision, 2026-12-27).
 ### Speed
 
 - **COMPARE-110** (CMP-1, CMP-2) — **Budgets** (AGENTS.md rule 46; decision), each for two texts of 100,000 lines with

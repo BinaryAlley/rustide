@@ -30,6 +30,7 @@ use crate::{
     changes_filter::ChangesFilter,
     changes_rows::absolute_os_path,
     commit_file_tree::CommitFileTree,
+    commit_files_state::told_reason,
     compare_commands::{CommittedReading, MISSING_VERSION, may_read},
     compared_commits_access::{Asker, FollowedFiles, FollowedPlaces},
     compared_commits_commands::{CHOOSE_COMPARED_FILE, SORT_COMPARED_FILES, TOGGLE_COMPARED_FOLDER, compared_files_menu},
@@ -157,6 +158,9 @@ struct ReadAhead {
 /// The files of a tab, from which its comparison goes on to the next one (COMPARE-041).
 struct FilesOfTab(WeakEntity<ComparedCommitsTab>);
 
+/// What an agent is told in place of why both ends could not be read.
+const NOT_COMPARED: &str = "Git could not compare these two.";
+
 /// What it takes to read both versions of a file in the background.
 struct WantedVersions {
     /// What reads the repository.
@@ -250,9 +254,15 @@ impl ComparedCommitsTab {
         self.file(self.chosen.as_ref()?)
     }
 
-    /// Returns why no file is compared, if there is a reason.
-    pub(crate) fn told_problem(&self) -> Option<SharedString> {
-        self.problem.clone().or_else(|| if let ShownFile::Sentence(sentence) = &self.shown { Some(sentence.clone()) } else { None })
+    /// Returns the top folder of the repository that the tab belongs to.
+    pub(crate) fn top_folder(&self) -> &Path {
+        &self.top_folder
+    }
+
+    /// Returns why no file is compared, if there is a reason, as whoever reads the state now is told it (GITBASE-104).
+    pub(crate) fn told_problem(&self, app: &App) -> Option<&str> {
+        let of_file = || if let ShownFile::Sentence(sentence) = &self.shown { Some(sentence.as_ref()) } else { None };
+        told_reason(self.problem.as_deref(), NOT_COMPARED, app).or_else(of_file)
     }
 
     /// Returns where the paths of the files lead as far as that is known for whoever asks right now.

@@ -65,6 +65,8 @@ pub(crate) struct OpenComparison {
     view: WeakEntity<ComparisonDocument>,
     /// The file.
     file: PathBuf,
+    /// The top folder of the repository that the file is in, as it was found with the last reading (GITBASE-104).
+    pub(crate) top_folder: PathBuf,
     /// The commit whose version it shows, or is about to show.
     commit: String,
 }
@@ -154,10 +156,7 @@ impl GitService {
     /// Returns why nothing is compared: there is no usable repository or no commit, the path names no file that can be compared, or an agent may not use it.
     fn compare_with_unmodified(&mut self, path: Option<&str>, section: Option<ChangeSection>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let (origin, access) = (CommandDispatcher::origin(context), FileAccess::now(context));
-        if let Some(named) = path.map(Path::new).filter(|named| named.is_absolute()) {
-            // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
-            access.check(named, None)?;
-        }
+        check_file_first(path, &access, context)?;
         let found = self.wanted_comparison(path, context).and_then(|(place, wanted)| Ok((self.index_comparison(section, &place)?, place, wanted)));
         let (in_index, place, wanted) = found.inspect_err(|message| {
             if !matches!(origin, CommandOrigin::Agent(_)) {
@@ -181,10 +180,10 @@ impl GitService {
         let reading = self.read_committed(wanted, access, context);
         context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let (compared, text) = reading.await;
-            let (file, commit) = (compared.file.clone(), compared.commit.clone());
+            let (file, top_folder, commit) = (compared.file.clone(), compared.top_folder.clone(), compared.commit.clone());
             let earlier_text = text?;
             let view = task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| compared.open(earlier_text, origin_app)))?;
-            let opened = OpenComparison { view, file, commit };
+            let opened = OpenComparison { view, file, top_folder, commit };
             if let Err(error) = service.update(task_context, |git, update_context| git.follow_comparison(opened, update_context)) {
                 tracing::debug!(%error, "Git ended before a comparison opened");
             }
@@ -264,15 +263,21 @@ impl GitService {
     }
 
     /// Reads the version of the last commit again for every open comparison that shows that of another one, or a deleted file that is there again
-    /// (COMPARE-051). One whose version cannot be read keeps the version it has, whose name says from which commit it is.
+    /// (COMPARE-051). One whose version cannot be read keeps the version it has, whose name says from which commit it is, and so does one of a file in another
+    /// repository than the one that is shown (GITBASE-104).
     pub(crate) fn follow_last_commit(&mut self, context: &mut Context<'_, Self>) {
-        let Some(commit) = self.state().snapshot().and_then(|snapshot| snapshot.commit.clone()) else { return };
+        let Some((top_folder, commit)) = self.state().snapshot().and_then(|shown| Some((shown.top_folder.clone(), shown.commit.clone()?))) else { return };
         self.follow_annotations(&commit, context);
         self.open_comparisons.retain(|known| known.view.upgrade().is_some());
         let mut outdated = Vec::new();
-        let is_back: Vec<bool> = self.open_comparisons.iter().map(|known| shows_no_file(&known.view, context) && !self.is_deleted_now(&known.file)).collect();
-        for (known, _) in self.open_comparisons.iter_mut().zip(is_back).filter(|(known, is_back)| *is_back || known.commit != commit) {
+        let is_outdated = |known: &OpenComparison| {
+            let is_back = || shows_no_file(&known.view, context) && !self.is_deleted_now(&known.file);
+            self.follows_shown_repository(&known.top_folder, &known.file) && (known.commit != commit || is_back())
+        };
+        let are_outdated: Vec<bool> = self.open_comparisons.iter().map(is_outdated).collect();
+        for (known, _) in self.open_comparisons.iter_mut().zip(are_outdated).filter(|(_, is_outdated)| *is_outdated) {
             known.commit.clone_from(&commit);
+            known.top_folder.clone_from(&top_folder);
             outdated.push((known.view.clone(), known.file.clone()));
         }
         for (view, file) in outdated {
@@ -394,7 +399,7 @@ impl WantedComparison {
 
     /// Returns what follows the last commit once `view` shows this.
     pub(crate) fn opened_in(&self, view: WeakEntity<ComparisonDocument>) -> OpenComparison {
-        OpenComparison { view, file: self.file.clone(), commit: self.commit.clone() }
+        OpenComparison { view, file: self.file.clone(), top_folder: self.top_folder.clone(), commit: self.commit.clone() }
     }
 
     /// Shows the comparison with `earlier_text` in its tab.
@@ -478,6 +483,18 @@ pub(crate) fn remember_as(view: &WeakEntity<ComparisonDocument>, words: TabWords
     if let Err(error) = view.update(app, |comparison, _| comparison.remember_as(words)) {
         tracing::debug!(%error, "a comparison closed as it was opened");
     }
+}
+
+/// Checks by its name whether `access` allows the file at `path`, or that of the active document without one. This comes first, so that nothing else is said
+/// about a file outside (MCPOPTIONS-062).
+///
+/// # Errors
+///
+/// Returns the sentence that an agent gets.
+pub(crate) fn check_file_first(path: Option<&str>, access: &FileAccess, app: &App) -> Result<(), String> {
+    let of_document = || active_document(app).filter(DocumentEntry::is_file_document).map(|entry| entry.path().to_path_buf());
+    let named = path.map(PathBuf::from).or_else(of_document).filter(|file| file.is_absolute());
+    named.map_or(Ok(()), |file| access.check(&file, None))
 }
 
 /// Finds out whether Git may read the repository at `top_folder` now. This reads the disk, so it belongs on a background thread.

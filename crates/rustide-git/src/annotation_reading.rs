@@ -18,6 +18,7 @@ use rustide_workspace::{TextFile, TextFileError};
 
 use crate::{
     AnnotatedCommit, RepositoryPath, RepositoryReader, RunningAnnotationRead, StoredText,
+    annotation_block::AnnotatedRepository,
     annotations::{AnnotationBlock, Annotations, ArrivingAnnotations},
     changes_model::shown_on_one_line,
     changes_window::short_id,
@@ -92,6 +93,11 @@ pub(crate) struct ToldNotes {
 }
 
 impl AnnotationReading {
+    /// Returns the repository that is read, for whoever goes on asking it.
+    pub(crate) fn repository(&self) -> AnnotatedRepository {
+        AnnotatedRepository { reader: Arc::clone(&self.reader), guard: Arc::clone(&self.guard), top_folder: self.top_folder.clone(), detection: self.detection }
+    }
+
     /// Reads both texts and compares them. Blocks, so it is called on a background thread (AGENTS.md rule 24). An agent's file is followed first.
     ///
     /// # Errors

@@ -1,6 +1,6 @@
 //! Staging, unstaging and undoing single differences of the active comparison (COMPARE-080 to COMPARE-086, COMPARE-103).
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use gpui::{App, Context, Entity, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, PermissionNeed};
@@ -13,6 +13,7 @@ use crate::{
     agent_paths::follow_then,
     changes_commands::{STAGE, UNDO_CHANGES, UNSTAGE},
     git_service::{handler, set_check},
+    index_comparison::FollowedComparison,
     operation_command::OperationCommand,
     repository_snapshot::document_path_in,
 };
@@ -174,6 +175,9 @@ impl GitService {
         if !shown.has_differences(app) {
             return Err("The active comparison has no differences.".to_owned());
         }
+        if deed != DifferenceDeed::Undo && !self.repository_of(&view.downgrade()).is_some_and(|top_folder| self.shows_repository(top_folder)) {
+            return Err("The file is in another repository than the one that is shown.".to_owned());
+        }
         Ok(())
     }
 
@@ -238,6 +242,12 @@ impl GitService {
         if let Err(error) = offered {
             tracing::debug!(%error, "a comparison was closed before its differences could be staged");
         }
+    }
+
+    /// Returns the top folder of the repository that the comparison `view` belongs to, when its versions are followed (GITBASE-104).
+    fn repository_of(&self, view: &WeakEntity<ComparisonDocument>) -> Option<&Path> {
+        let of_last_commit = self.open_comparisons.iter().find(|known| known.is_in(view)).map(|known| known.top_folder.as_path());
+        of_last_commit.or_else(|| self.followed_comparisons.iter().find(|known| known.is_in(view)).map(FollowedComparison::top_folder))
     }
 
     /// Returns which versions `view` compares, or `None` when nothing can be staged in it.

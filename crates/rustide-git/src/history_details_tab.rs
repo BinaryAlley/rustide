@@ -20,6 +20,7 @@ use crate::{
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
     commit_files_state::told_problem,
     returning_tabs::words_of_commit_details,
+    tab_repository::{TabRepository, tab_identifier},
 };
 
 /// The details of a commit shown in a tab of their own (GITHISTORY-050).
@@ -54,13 +55,13 @@ struct OpenMenu {
 }
 
 impl CommitDetailsTab {
-    /// Creates the tab of `commit`.
-    fn new(service: &Entity<GitService>, commit: HistoryCommit, path: PathBuf, context: &mut Context<'_, Self>) -> Self {
+    /// Creates the tab of `commit` in `repository`, which is kept as `path`.
+    fn new(service: &Entity<GitService>, repository: TabRepository, commit: HistoryCommit, path: PathBuf, context: &mut Context<'_, Self>) -> Self {
         let title = SharedString::from(format!("Commit {}", commit.short_id()));
 
         let files = context.new(|files_context| {
             let mut files = CommitDetailsFiles::new(service, files_context);
-            files.show(Some(&commit.id), files_context);
+            files.show_in(Ok(repository), Some(&commit.id), files_context);
             files
         });
         let subscriptions = [
@@ -147,13 +148,13 @@ impl CommitDetailsTab {
     }
 }
 
-/// Returns what the tab with the details of the commit `id` is kept as.
-pub(crate) fn commit_details_identifier(id: &str) -> PathBuf {
-    PathBuf::from(format!("commit-details:{id}"))
+/// Returns what the tab with the details of the commit `id` of the repository at `top_folder` is kept as.
+pub(crate) fn commit_details_identifier(top_folder: &Path, id: &str, app: &mut App) -> PathBuf {
+    tab_identifier("commit-details", top_folder, id, app)
 }
 
-/// Opens the details of `commit` in a tab of its own, or brings its tab to the front when it is open (GITHISTORY-050). With a `file` they show that one, on
-/// behalf of whoever runs the command.
+/// Opens the details of `commit` of `repository` in a tab of its own, or brings its tab to the front when it is open (GITHISTORY-050). With a `file` they show
+/// that one, on behalf of whoever runs the command.
 ///
 /// # Errors
 ///
@@ -161,18 +162,19 @@ pub(crate) fn commit_details_identifier(id: &str) -> PathBuf {
 pub(crate) fn open_commit_details_tab(
     service: &Entity<GitService>,
     documents: &Entity<DocumentWell>,
+    repository: TabRepository,
     commit: HistoryCommit,
     file: Option<RepositoryPath>,
     app: &mut App,
 ) -> Result<(), String> {
-    let path = commit_details_identifier(&commit.id);
+    let path = commit_details_identifier(&repository.top_folder, &commit.id, app);
     // One that came back with its solution and was not opened yet has the same identifier, and is replaced.
     let existing = documents.read(app).find(&path).and_then(|entry| entry.view().clone().downcast::<CommitDetailsTab>().ok());
     let tab = if let Some(view) = existing {
         documents.update(app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string())?;
         Some(view)
     } else {
-        let view = app.new(|context| CommitDetailsTab::new(service, commit, path, context));
+        let view = app.new(|context| CommitDetailsTab::new(service, repository, commit, path, context));
         let entry = DocumentEntry::new(&view, app);
         documents.update(app, |well, context| well.open(entry, context));
         Some(view)
@@ -215,6 +217,9 @@ impl DocumentView for CommitDetailsTab {
             "kind": "commit-details",
             "commit": self.commit.id,
             "message": self.commit.message,
+            "author": { "name": self.commit.author.name, "email": self.commit.author.email },
+            "committer": { "name": self.commit.committer.name, "email": self.commit.committer.email },
+            "date": self.commit.author_date,
             "fileCount": files.files().len(),
             "problem": told_problem(files.problem(), app),
             "contextMenu": menu_rows_state(self.menu.as_ref().map_or(&[][..], |menu| &menu.rows), app),

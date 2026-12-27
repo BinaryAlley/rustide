@@ -1,6 +1,9 @@
 //! The commands that compare two commits or two branches and act on their tab (COMPARE-073 to COMPARE-077, COMPARE-100, GITLINK-016).
 
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{App, AppContext as _, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuItem, ParameterKind};
@@ -17,6 +20,7 @@ use crate::{
     git_settings::BRANCHES_FROM_MERGE_BASE,
     history_commands::{COMPARE_BRANCHES, COMPARE_COMMITS},
     history_details_tab::open_commit_details_tab,
+    tab_repository::{TabRepository, tab_identifier},
 };
 
 /// Shows the comparison of one of the files that differ.
@@ -256,17 +260,17 @@ pub(crate) fn open_compared_commits(service: &Entity<GitService>, names: Compare
         tab.update(app, |shown, context| shown.compare(names, context));
         return documents.update(app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string());
     }
-    let path = compared_commits_identifier(&names);
+    let path = compared_commits_identifier(&top_folder, &names, app);
     let view = app.new(|context| ComparedCommitsTab::new(service, top_folder, names, path, context));
     let entry = DocumentEntry::new(&view, app);
     documents.update(app, |well, context| well.open(entry, context));
     Ok(())
 }
 
-/// Returns what a new tab that compares `names` is kept as.
-pub(crate) fn compared_commits_identifier(names: &ComparedNames) -> PathBuf {
+/// Returns what a new tab that compares `names` in the repository at `top_folder` is kept as.
+pub(crate) fn compared_commits_identifier(top_folder: &Path, names: &ComparedNames, app: &mut App) -> PathBuf {
     let (ComparedNames::Branches { base: first, compare: second, .. } | ComparedNames::Commits([first, second])) = names;
-    PathBuf::from(format!("compared-commits:{first}...{second}"))
+    tab_identifier("compared-commits", top_folder, &format!("{first}...{second}"), app)
 }
 
 /// Opens the details of the commit at the side that `arguments` name (COMPARE-073).
@@ -280,7 +284,9 @@ fn show_commit(arguments: &CommandArguments, app: &mut App) -> Result<(), String
         other => return Err(format!("The side is base or compare, not \"{other}\".")),
     };
     let documents = git.read(app).documents_well();
-    open_commit_details_tab(&git, &documents, end.commit.clone(), None, app)
+    // The commit is one of the repository of the tab, whichever is shown by now (GITBASE-104).
+    let repository = TabRepository::at(shown.top_folder(), git.read(app));
+    open_commit_details_tab(&git, &documents, repository, end.commit.clone(), None, app)
 }
 
 /// Returns the branches that `arguments` name, the current one of `service` when only one is named, and the way that they or else the setting say.

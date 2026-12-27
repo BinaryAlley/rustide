@@ -96,6 +96,7 @@ mod stashes_operations;
 mod stashes_window;
 mod status_bar_items;
 mod tabs_beside_other_repositories;
+mod tabs_of_one_repository;
 mod temporary_files;
 mod told_of_changed_files;
 mod told_of_files_of_hooks;

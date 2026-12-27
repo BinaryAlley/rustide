@@ -16,7 +16,9 @@ use crate::{
     annotation_tab::AnnotationTab,
     changes_commands::{ANNOTATE_VERSION, TOGGLE_ANNOTATE},
     changes_rows::absolute_os_path,
-    compare_commands::{ExistingVersions, WantedComparison},
+    compare_commands::{ExistingVersions, WantedComparison, check_file_first},
+    repository_snapshot::named_place_in,
+    tab_repository::TabRepository,
 };
 
 /// The input of the command.
@@ -105,10 +107,9 @@ impl GitService {
     /// Returns why nothing is shown: there is no usable repository or no commit, the path names no file that the last commit has, or an agent may not use it.
     fn annotate(&mut self, path: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let (origin, access) = (CommandDispatcher::origin(context), FileAccess::now(context));
-        if let Some(named) = path.map(Path::new).filter(|named| named.is_absolute()) {
-            // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
-            access.check(named, None)?;
-        }
+        let of_tab = if path.is_none() { active_annotations(context).map(|tab| tab.read(context).file().to_string_lossy().into_owned()) } else { None };
+        let path = path.or(of_tab.as_deref());
+        check_file_first(path, &access, context)?;
         let (place, wanted) = self.wanted_annotation(path, context).inspect_err(|message| {
             if !matches!(origin, CommandOrigin::Agent(_)) {
                 self.show_information(message.clone(), context);
@@ -122,7 +123,7 @@ impl GitService {
     }
 
     /// Shows the file at `path` as `commit` has it, with who changed its lines last, once it is read (GITLINK-043). The same holds for an agent as in
-    /// [`Self::annotate`].
+    /// [`Self::annotate`]. A commit that the active tab names is one of the repository of that tab (GITBASE-104).
     ///
     /// # Errors
     ///
@@ -133,14 +134,17 @@ impl GitService {
             // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
             access.check(Path::new(path), None)?;
         }
-        let snapshot = self.state().usable_snapshot()?;
-        let place = snapshot.named_place(path)?.ok_or_else(|| "This is not a file of the repository.".to_owned())?;
-        let file = absolute_os_path(&snapshot.top_folder, &place).ok_or_else(|| "The file cannot be opened on this computer.".to_owned())?;
+        let top_folder = match self.commit_in_active_tab(path, Some(commit), context) {
+            Some((_, repository)) => repository.top_folder,
+            None => self.state().usable_snapshot()?.top_folder.clone(),
+        };
+        let place = named_place_in(&top_folder, path)?.ok_or_else(|| "This is not a file of the repository.".to_owned())?;
+        let file = absolute_os_path(&top_folder, &place).ok_or_else(|| "The file cannot be opened on this computer.".to_owned())?;
         access.check(&file, None)?;
         let reading = AnnotationReading {
             reader: self.repository_reader(),
             guard: self.reading_guard(),
-            top_folder: snapshot.top_folder.clone(),
+            top_folder,
             commit: commit.to_owned(),
             committed_place: place.clone(),
             file,
@@ -163,7 +167,8 @@ impl GitService {
                 let (known, texts) = read_in_background(reading, task_context).await;
                 let opened = service.update(task_context, |git, update_context| match texts {
                     Ok(read) => {
-                        CommandDispatcher::run_for(update_context, origin, |origin_app| git.open_annotations(place, &known, read, origin_app));
+                        let this = update_context.weak_entity();
+                        CommandDispatcher::run_for(update_context, origin, |origin_app| git.open_annotations(this, place, &known, read, origin_app));
                         // Another commit can have been checked out while the texts were read.
                         git.follow_last_commit(update_context);
                     }
@@ -176,7 +181,7 @@ impl GitService {
             .detach();
     }
 
-    /// Returns the file that `path` or the active tab names, with its version in the last commit.
+    /// Returns the file at `path`, or that of the active document, with its version in the last commit.
     ///
     /// # Errors
     ///
@@ -185,8 +190,7 @@ impl GitService {
         if self.state().usable_snapshot()?.commit.is_none() {
             return Err("The repository has no commit yet, so there is nobody to name beside the lines.".to_owned());
         }
-        let shown_already = if path.is_none() { active_annotations(app).map(|tab| tab.read(app).file().to_string_lossy().into_owned()) } else { None };
-        let (place, wanted) = self.wanted_comparison(path.or(shown_already.as_deref()), app)?;
+        let (place, wanted) = self.wanted_comparison(path, app)?;
         match wanted.existing {
             ExistingVersions::Both => Ok((place, wanted)),
             ExistingVersions::Present => Err(NOT_IN_COMMIT.to_owned()),
@@ -209,15 +213,15 @@ impl GitService {
         }
     }
 
-    /// Shows what `reading` has read of the file at `place` in its tab, and brings that to the front.
-    fn open_annotations(&mut self, place: RepositoryPath, reading: &AnnotationReading, texts: ReadTexts, app: &mut App) {
+    /// Shows what `reading` has read of the file at `place` in its tab, and brings that to the front. `this` is the feature itself.
+    fn open_annotations(&mut self, this: WeakEntity<Self>, place: RepositoryPath, reading: &AnnotationReading, texts: ReadTexts, app: &mut App) {
         let documents = self.documents_well();
         let is_version = matches!(reading.shown, ShownText::Stored);
         let tabs = self.open_annotations.iter().filter_map(WeakEntity::upgrade);
-        let known = tabs.into_iter().find(|tab| tab.read(app).is_of(&reading.file, is_version.then_some(texts.commit.as_str())));
+        let known = tabs.into_iter().find(|tab| tab.read(app).is_of(&reading.file, is_version.then_some((&reading.top_folder, &texts.commit))));
         if let Some(tab) = known {
             if !is_version {
-                tab.update(app, |shown, context| shown.take(reading, texts, context));
+                tab.update(app, |shown, context| shown.take(place, reading, texts, context));
             }
             let identifier = tab.read(app).path().to_owned();
             if let Err(error) = documents.update(app, |well, context| well.activate(&identifier, context)) {
@@ -228,41 +232,52 @@ impl GitService {
         self.open_annotations.retain(|open| open.upgrade().is_some());
         let mut names = (0_usize..).map(|number| AnnotationTab::identifier_of(&reading.file, is_version.then_some(number)));
         let Some(identifier) = names.find(|name| documents.read(app).find(name).is_none()) else { return };
-        let tab = app.new(|context| AnnotationTab::new(identifier, place, reading, texts, context));
+        let tab = app.new(|context| AnnotationTab::new(this, identifier, place, reading, texts, context));
         self.open_annotations.push(tab.downgrade());
         let entry = DocumentEntry::new(&tab, app);
         documents.update(app, |well, context| well.open(entry, context));
     }
 
+    /// Returns the repository of the active tab with notes, when it names `commit` and its file is open to whoever this happens for (GITBASE-104).
+    pub(crate) fn repository_of_noted_commit(&self, commit: &str, app: &App) -> Option<TabRepository> {
+        let tab = active_annotations(app)?;
+        let shown = tab.read(app);
+        let is_told = FileAccess::now(app).check(shown.file(), None).is_ok() && shown.names_commit(commit);
+        is_told.then(|| TabRepository::at(shown.top_folder(), self))
+    }
+
     /// Reads the notes again in every open tab that has those of another commit than `commit`, for the text that it shows (GITLINK-041). The tab of an earlier
-    /// version stays as it is.
+    /// version stays as it is, and so does that of a file of another repository than the one that is shown (GITBASE-104).
     pub(crate) fn follow_annotations(&mut self, commit: &str, context: &mut Context<'_, Self>) {
         self.open_annotations.retain(|open| open.upgrade().is_some());
+        let is_outdated = |tab: &AnnotationTab| tab.is_outdated(commit) && self.follows_shown_repository(tab.top_folder(), tab.file());
         let outdated: Vec<Entity<AnnotationTab>> =
-            self.open_annotations.iter().filter_map(WeakEntity::upgrade).filter(|tab| tab.read(context).is_outdated(commit)).collect();
+            self.open_annotations.iter().filter_map(WeakEntity::upgrade).filter(|tab| is_outdated(tab.read(context))).collect();
         for tab in outdated {
             let file = tab.read(context).file().to_string_lossy().into_owned();
             let shown = tab.read(context).text(context);
             tab.update(context, |known, _| commit.clone_into(&mut known.wanted_commit));
-            let wanted = self.wanted_annotation(Some(&file), context).and_then(|(_, found)| Ok((found, shown.ok_or("The tab has no text.")?)));
+            let wanted = self.wanted_annotation(Some(&file), context).and_then(|(place, found)| Ok((place, found, shown.ok_or("The tab has no text.")?)));
             // This goes on with what is open, whoever has opened it. Agents are told of it by the paths as they are then.
             let access = FileAccess::of(context, CommandOrigin::Rustide);
             match wanted {
-                Ok((found, text)) => Self::read_again(tab.downgrade(), self.annotation_reading(found, ShownText::Open(text), access), context),
+                Ok((place, found, text)) => {
+                    Self::read_again(tab.downgrade(), place, self.annotation_reading(found, ShownText::Open(text), access), context);
+                }
                 Err(reason) => tab.update(context, |known, tab_context| known.fail(reason, tab_context)),
             }
         }
     }
 
-    /// Reads what `reading` says for `tab`, unless yet another commit is checked out by then.
-    fn read_again(tab: WeakEntity<AnnotationTab>, reading: AnnotationReading, context: &Context<'_, Self>) {
+    /// Reads what `reading` says of the file at `place` for `tab`, unless yet another commit is checked out by then.
+    fn read_again(tab: WeakEntity<AnnotationTab>, place: RepositoryPath, reading: AnnotationReading, context: &Context<'_, Self>) {
         context
             .spawn(async move |_, task_context: &mut AsyncApp| {
                 let (known, texts) = read_in_background(reading, task_context).await;
                 let taken = tab.update(task_context, |shown, tab_context| {
                     if shown.wanted_commit == known.commit {
                         match texts {
-                            Ok(read) => shown.take(&known, read, tab_context),
+                            Ok(read) => shown.take(place, &known, read, tab_context),
                             Err(reason) => shown.fail(reason, tab_context),
                         }
                     }

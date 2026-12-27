@@ -12,13 +12,13 @@ use rustide_text::{EncodingDetection, LineIndex};
 use rustide_user_interface::{CommandDispatcher, FileAccess, SystemEncoding};
 
 use crate::{
-    ChangeKind, CommitFile, GitService, HistoryCommit, RepositoryPath, RepositoryReader, RepositorySnapshot,
+    ChangeKind, CommitFile, GitService, HistoryCommit, RepositoryPath, RepositoryReader,
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
     changes_window::short_id,
-    commit_details_files::repository_of_shown_details,
     compared_versions::{AskedComparison, ReadComparison, WantedRight, WantedVersion, WantedVersions},
     repository_snapshot::named_place_in,
+    tab_repository::TabRepository,
 };
 
 /// The input of the command.
@@ -38,19 +38,10 @@ const PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
-/// The repository that a commit is of, which can be another one than the one that is shown by now.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CommitRepository {
-    /// Its top folder.
-    pub(crate) top_folder: PathBuf,
-    /// Whether the commit is one of its stashes.
-    is_stash: bool,
-}
-
 /// Which file of which commit is compared, before Git is asked about them.
 struct CommittedFile {
     /// The repository.
-    repository: CommitRepository,
+    repository: TabRepository,
     /// The id of the commit, as it was given.
     commit: String,
     /// The path of the file in the commit.
@@ -73,10 +64,11 @@ pub(crate) fn register_compare_with_previous(app: &mut App, service: &Entity<Git
     let run = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
         let known = compared.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned())?;
         let path = arguments.get("path").ok_or_else(|| "The path is missing.".to_owned())?;
-        let shown_in = arguments.get("commit").and_then(|commit| repository_of_shown_details(path, commit, run_app));
         known.update(run_app, |git, context| {
-            let named = (path, arguments.get("commit"));
-            GitService::tell_in_bar(git.show_with_previous(named, arguments.get("line"), shown_in, context)?, context);
+            // What is seen counts, and not what another window shows behind it (GITBASE-104).
+            let (commit, repository) = git.commit_in_active_tab(path, arguments.get("commit"), context).unzip();
+            let named = (path, arguments.get("commit").or(commit.as_deref()));
+            GitService::tell_in_bar(git.show_with_previous(named, arguments.get("line"), repository, context)?, context);
             Ok(())
         })
     });
@@ -95,7 +87,7 @@ impl GitService {
         &self,
         (path, commit): (&str, Option<&str>),
         line: Option<&str>,
-        repository: Option<CommitRepository>,
+        repository: Option<TabRepository>,
         context: &Context<'_, Self>,
     ) -> Result<Task<Result<(), String>>, String> {
         let access = FileAccess::now(context);
@@ -108,7 +100,7 @@ impl GitService {
         let named = commit.or_else(|| self.commit_files().commit.as_deref());
         let repository = match repository {
             Some(known) => known,
-            None => CommitRepository::shown(self.state().usable_snapshot()?, named.unwrap_or_default()),
+            None => TabRepository::shown(self.state().usable_snapshot()?),
         };
         let place = named_place_in(&repository.top_folder, path)?.ok_or_else(|| "This is not a file of the repository.".to_owned())?;
         let file = on_this_computer(&repository.top_folder, &place)?;
@@ -123,7 +115,7 @@ impl GitService {
     /// The result is why there is nothing to compare when that is so.
     pub(crate) fn read_with_previous(
         &self,
-        repository: CommitRepository,
+        repository: TabRepository,
         place: &RepositoryPath,
         commit: &str,
         app: &App,
@@ -144,16 +136,9 @@ impl GitService {
     }
 }
 
-impl CommitRepository {
-    /// Returns the repository of `snapshot`, which is shown now, for its commit `commit`.
-    pub(crate) fn shown(snapshot: &RepositorySnapshot, commit: &str) -> Self {
-        Self { top_folder: snapshot.top_folder.clone(), is_stash: snapshot.stashes.iter().any(|stash| stash.id == commit) }
-    }
-}
-
 impl CommittedFile {
     /// Returns the file at `place` of `commit` in `repository`.
-    fn new(repository: CommitRepository, place: RepositoryPath, commit: &str, app: &App) -> Self {
+    fn new(repository: TabRepository, place: RepositoryPath, commit: &str, app: &App) -> Self {
         Self { repository, commit: commit.to_owned(), place, detection: SystemEncoding::detection(app) }
     }
 
@@ -197,13 +182,13 @@ impl CommittedFile {
     fn name_before(&self, commit: &HistoryCommit) -> VersionName {
         let parent = commit.parents.first().map_or_default(|id| short_id(id));
         // The other parents of a stash are how Git keeps it, not something that was merged.
-        let shown = if commit.is_merge() && !self.repository.is_stash { format!("{parent}, first parent") } else { parent.clone() };
+        let shown = if commit.is_merge() && !self.repository.is_stash(&commit.id) { format!("{parent}, first parent") } else { parent.clone() };
         VersionName::new(shown, parent).told_at_left()
     }
 
     /// Returns the commit that has the text of `changed`: `commit`, or the one in which Git keeps the files of a stash that it did not know.
     fn revision_of(&self, commit: &HistoryCommit, changed: &CommitFile, reader: &dyn RepositoryReader) -> String {
-        let untracked = commit.parents.get(2).filter(|_| self.repository.is_stash && changed.kind == ChangeKind::Added);
+        let untracked = commit.parents.get(2).filter(|_| self.repository.is_stash(&commit.id) && changed.kind == ChangeKind::Added);
         let is_there = |id: &str| matches!(reader.read_version_id(&self.repository.top_folder, id, &self.place), Ok(Some(_)));
         untracked.filter(|_| !is_there(&commit.id)).unwrap_or(&commit.id).clone()
     }

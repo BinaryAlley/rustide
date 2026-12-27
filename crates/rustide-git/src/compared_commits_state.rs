@@ -45,7 +45,7 @@ fn to_json(tab: &ComparedCommitsTab, part: StatePart, app: &App) -> Value {
         "mergeBase": compared.and_then(|both| both.merge_base.as_deref()),
         "chosenFile": tab.chosen_file().map(told),
         "isReading": tab.is_reading(),
-        "problem": tab.told_problem().map(String::from),
+        "problem": tab.told_problem(app),
         "hasMoved": !tab.moved.is_empty(),
         "view": if tab.layout.is_list { "list" } else { "tree" },
         "sort": tab.layout.is_list.then(|| json!({ "column": tab.layout.sort.column.name(), "isAscending": tab.layout.sort.is_ascending })),

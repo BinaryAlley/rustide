@@ -56,6 +56,7 @@ use crate::{
     history_tree::{BranchRowKind, BranchTree, BranchTreeRow, BranchTreeView},
     named_places::NamedPlaces,
     repository_state::RepositoryState,
+    tab_repository::TabRepository,
 };
 
 /// The identifier under which the document well keeps the window's tab (DOCWELL-040).
@@ -1964,11 +1965,12 @@ impl GitRepositoryWindow {
         self.finding_commit = None;
         let listed = self.find_commit(&text).and_then(|index| self.commits.get(index)).map(|commit| commit.id.clone());
         let Some(id) = listed else {
-            let finding = self.find_unlisted_commit(self.commit_named(&text).unwrap_or(text), context, |this, commit, found_context| {
+            let shown = TabRepository::shown(self.service.read(context).state().usable_snapshot()?);
+            let finding = self.find_unlisted_commit(&shown, self.commit_named(&text).unwrap_or(text), context, |this, commit, found_context| {
                 let whole_id = commit.id.clone();
                 this.unlisted_commit = Some(commit);
                 this.show_details_of(whole_id, found_context);
-            })?;
+            });
             self.finding_commit = Some(finding);
             return Ok(());
         };
@@ -1980,29 +1982,27 @@ impl GitRepositoryWindow {
         Ok(())
     }
 
-    /// Reads the commit whose id begins with `id`, which the history does not list, in the background, and does `work` with it, unless another repository is
-    /// open by then. When there is none, the message bar says so.
-    ///
-    /// # Errors
-    ///
-    /// Returns that there is no repository that can be used.
+    /// Reads the commit of `repository` whose id begins with `id`, which the history does not list, in the background, and does `work` with it, unless that was
+    /// the repository that is shown and another one is by then. When there is none, the message bar says so.
     fn find_unlisted_commit(
         &self,
+        repository: &TabRepository,
         id: String,
         context: &Context<'_, Self>,
         work: impl FnOnce(&mut Self, HistoryCommit, &mut Context<'_, Self>) + 'static,
-    ) -> Result<Task<()>, String> {
+    ) -> Task<()> {
         let git = self.service.read(context);
-        let top_folder = git.state().usable_snapshot()?.top_folder.clone();
+        let top_folder = repository.top_folder.clone();
+        let was_shown = git.shows_repository(&top_folder);
         let (reader, guard, searched_folder) = (git.repository_reader(), git.reading_guard(), top_folder.clone());
         let finding = context.background_spawn(async move {
             may_read(&guard, &top_folder)?;
             reader.find_commit(&top_folder, &id)
         });
-        Ok(context.spawn(async move |window: WeakEntity<Self>, task_context: &mut AsyncApp| {
+        context.spawn(async move |window: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let found = finding.await;
             let shown = window.update(task_context, |this, update_context| {
-                if this.top_folder(update_context).is_some_and(|open_folder| open_folder != searched_folder) {
+                if was_shown && this.top_folder(update_context).is_some_and(|open_folder| open_folder != searched_folder) {
                     return;
                 }
                 match found {
@@ -2011,7 +2011,7 @@ impl GitRepositoryWindow {
                 }
             });
             tracing::trace!(is_there = shown.is_ok(), "a commit that the history does not list was looked for");
-        }))
+        })
     }
 
     /// Shows the details of the commit with the whole id `id`.
@@ -2027,29 +2027,37 @@ impl GitRepositoryWindow {
     }
 
     /// Opens the details of the commit that `arguments` names, or of the one whose details are shown, in a tab of their own, with the file that they name, if
-    /// any (GITHISTORY-050). What the window shows stays as it is.
+    /// any (GITHISTORY-050). What the window shows stays as it is. A commit beside a line of the active tab is one of the repository of that tab (GITBASE-104).
     fn open_details_in_new_tab(&self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let file = arguments.get("path").map(|_| path_argument(arguments)).transpose()?;
+        let git = self.service.read(context);
+        let noted = arguments.get("commit").and_then(|commit| git.repository_of_noted_commit(commit, context));
+        let is_elsewhere = noted.as_ref().is_some_and(|repository| !git.shows_repository(&repository.top_folder));
+        let repository = noted.map_or_else(|| git.state().usable_snapshot().map(TabRepository::shown), Ok)?;
         if let Some(wanted) = &file {
             // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
-            check_named(&self.service.read(context).state().usable_snapshot()?.top_folder, wanted, &FileAccess::now(context))?;
+            check_named(&repository.top_folder, wanted, &FileAccess::now(context))?;
         }
         let Some(text) = arguments.get("commit") else {
             let shown = self.details_commit_info().cloned().ok_or_else(|| "No commit's details are shown.".to_owned())?;
-            return open_commit_details_tab(&self.service, &self.documents, shown, file, context);
+            return open_commit_details_tab(&self.service, &self.documents, repository, shown, file, context);
         };
-        if let Some(listed) = self.find_commit(text).and_then(|index| self.commits.get(index)).cloned() {
-            return open_commit_details_tab(&self.service, &self.documents, listed, file, context);
+        // The window lists the commits of the repository that is shown.
+        let known = if is_elsewhere { None } else { self.find_commit(text).and_then(|index| self.commits.get(index)).cloned() };
+        if let Some(listed) = known {
+            return open_commit_details_tab(&self.service, &self.documents, repository, listed, file, context);
         }
-        let id = self.commit_named(text).unwrap_or_else(|| text.to_owned());
+        let id = self.commit_named(text).filter(|_| !is_elsewhere).unwrap_or_else(|| text.to_owned());
         let origin = CommandDispatcher::origin(context);
-        let finding = self.find_unlisted_commit(id, context, move |this, commit, found_context| {
+        let searched = repository.clone();
+        let finding = self.find_unlisted_commit(&searched, id, context, move |this, commit, found_context| {
             // On behalf of whoever ran the command, because an agent may not have every file shown.
-            let opened = CommandDispatcher::run_for(found_context, origin, |app| open_commit_details_tab(&this.service, &this.documents, commit, file, app));
+            let opened =
+                CommandDispatcher::run_for(found_context, origin, |app| open_commit_details_tab(&this.service, &this.documents, repository, commit, file, app));
             if let Err(problem) = opened {
                 this.service.update(found_context, |service, git_context| service.show_information(problem, git_context));
             }
-        })?;
+        });
         // Each such command opens a tab of its own, so a later one does not take the place of this one.
         finding.detach();
         Ok(())

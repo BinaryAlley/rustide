@@ -1,6 +1,6 @@
 //! The [`ComparedCommits`] type and what is asked for to get it: two commits or two branches with the files in which they differ (COMPARE-073, COMPARE-074).
 
-use crate::{CommitFile, HistoryCommit, changes_window::short_id};
+use crate::{CommitFile, HistoryCommit, changes_model::shown_on_one_line, changes_window::short_id};
 
 /// Which text two branches are compared with (COMPARE-074).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,13 +51,13 @@ impl ComparedNames {
         }
     }
 
-    /// Returns the title of the tab that compares both, which are called `base` and `compare` in it (COMPARE-073).
+    /// Returns the title of the tab that compares both, which are called `base` and `compare` in it (COMPARE-073), as it is shown (GITBASE-090).
     pub(crate) fn title(&self, [base, compare]: &[String; 2]) -> String {
         let kind = match self {
             Self::Branches { .. } => "Branches",
             Self::Commits(_) => "Commits",
         };
-        format!("Comparing {kind} - {base} with {compare}")
+        shown_on_one_line(&format!("Comparing {kind} - {base} with {compare}"))
     }
 }
 
