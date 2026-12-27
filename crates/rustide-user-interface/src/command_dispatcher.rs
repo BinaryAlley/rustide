@@ -10,11 +10,11 @@ use std::{
 use gpui::{App, AsyncApp, Global, SharedString};
 use rustide_commands::{
     AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOrigin, CommandOutcome, CommandRegistry,
-    Guarded, MenuItem, PermissionNeed,
+    Guarded, MenuItem, ParameterKind, PermissionNeed,
 };
 
 use crate::{
-    AgentPermissions, ExitProgress, QuestionService, StatusMessage, ToolWindowId,
+    AgentPermissions, ExitProgress, FileAccess, QuestionService, StatusMessage, ToolWindowId,
     exiting::{EXITING_MESSAGE, exit_progress},
     origin_in_force::OriginInForce,
 };
@@ -615,7 +615,14 @@ impl CommandDispatcher {
     /// something else to act on.
     fn check_can_run(app: &App, command: &Command, arguments: &CommandArguments) -> Result<(), String> {
         let check = app.try_global::<Self>().and_then(|dispatcher| dispatcher.run_checks.get(&command.id).map(Rc::clone));
-        check.map_or(Ok(()), |check| check(app))?;
+        if let Some(Err(reason)) = check.map(|check| check(app)) {
+            // About a path that an agent may not use nothing else is said, whatever the command could do now (MCPOPTIONS-062).
+            let access = FileAccess::now(app);
+            let paths =
+                command.parameters.iter().filter(|parameter| parameter.kind == ParameterKind::Path).filter_map(|parameter| arguments.get(parameter.name));
+            paths.map(Path::new).try_for_each(|path| access.check(path, None))?;
+            return Err(reason);
+        }
         if !arguments.is_empty() || Self::is_enabled(app, command.id) { Ok(()) } else { Err(not_enabled_message(command.full_label())) }
     }
 }

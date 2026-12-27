@@ -783,6 +783,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     closed place, that of a file outside its folders (MCPOPTIONS-059) or of Git's folder (GITBASE-098), before anything
     else is looked at. Otherwise "disabled right now" would tell whether there are differences. Menus and toolbars show
     these commands to the agent as disabled, always.
+  - An agent that names a path which is closed to it gets the sentence of the closed place also when no comparison is
+    open, or when the command cannot run for another reason (decision).
   - A command of an agent that acts on a comparison, in a tab or between the lines of a document, first looks up in the
     background where both paths lead now, and only then acts, whether or not the agent has read the state since a link was
     put in place. What is wrong with its arguments is said at once. When a path turns out to be closed, or another

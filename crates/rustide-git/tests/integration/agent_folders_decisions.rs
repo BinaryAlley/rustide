@@ -407,6 +407,24 @@ fn open_changed_file_when_an_agent_names_a_file_outside_its_folders_that_a_perso
     assert_eq!((changes.git.shell.open_paths(), active(&changes.git.shell)), (before.0, Some(outside)));
 }
 
+/// Covers COMPARE-105: with no comparison open, an agent that names a file outside its folders is told that, and one that names an open file, or none, that no
+/// comparison is shown.
+#[test]
+fn stage_difference_when_no_comparison_is_open_should_tell_an_agent_of_the_closed_file_first() {
+    // Arrange
+    let changes = window_above_the_solution();
+    let [outside, inside] = ["Other/outside.txt", "Shop/inside.txt"].map(path_in_repository);
+    for (id, permissions) in [("git.stage-difference", &[][..]), ("git.unstage-difference", &[]), ("git.undo-difference", &[DISCARD_UNSAVED_WORK.name])] {
+        // Act
+        let run = |arguments: &[(&str, &str)]| run_as_agent(&changes.git.shell, None, permissions, id, arguments);
+        let answers = [run(&[("path", &outside)]), run(&[("path", &inside)]), run(&[])];
+
+        // Assert
+        let no_comparison = "The active tab shows no comparison.";
+        assert_eq!(answers, [OUTSIDE_REFUSAL, no_comparison, no_comparison].map(|message| CommandOutcome::Failed { message: message.into() }), "{id}");
+    }
+}
+
 /// Covers GITBASE-085, "also for an operation that then waits behind another one", and GITBASE-030: while an operation runs, an agent's Stage of a file
 /// outside its folders is refused when the command runs, so nothing waits for its turn.
 #[test]
