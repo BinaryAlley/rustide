@@ -3,9 +3,12 @@
 
 use std::{fs, io};
 
-use rustide_commands::CommandOutcome;
+use gpui::App;
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::register_text_editor;
 use rustide_git::fixtures::TestRepository;
+use rustide_testkit::link_folder;
+use rustide_user_interface::{CommandDispatcher, OUTSIDE_REFUSAL, StatusMessage, fixtures::switch_agent_permissions_off};
 use serde_json::{Value, json};
 
 use crate::{agent_folders::run_as_agent, repository_window::RepositoryWindow};
@@ -292,4 +295,138 @@ fn unstage_difference_when_the_staged_version_is_another_should_refuse_the_earli
     let expected = CommandOutcome::Failed { message: "Cart.cs has changed since then. Nothing was unstaged.".to_owned() };
     assert_eq!(outcome, expected);
     assert!(is_staged(&window, "one\ntwo\nthree\nfour\n5\n"));
+}
+
+/// Switches the permission on that undoing needs, and runs [`UNDO`] with `arguments` as an agent, without letting anything go on that it leaves for later.
+fn start_undo_as_agent(window: &RepositoryWindow, arguments: &[(&str, &str)]) -> CommandOutcome {
+    let permission = "Discard Unsaved Work";
+    window.git.shell.switch_on(&[permission]);
+    let arguments = arguments.iter().fold(CommandArguments::default(), |given, (name, value)| given.with(*name, *value));
+    let run = |app: &mut App| CommandDispatcher::run(CommandId::new(UNDO), &arguments, app);
+    window.git.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [permission].into(), run))
+}
+
+/// Runs `command` with `arguments` as a person, without letting anything go on that was left for later.
+fn start_as_person(window: &RepositoryWindow, command: &'static str, arguments: &[(&str, &str)]) -> CommandOutcome {
+    let arguments = arguments.iter().fold(CommandArguments::default(), |given, (name, value)| given.with(*name, *value));
+    window.git.shell.context.update(|app| CommandDispatcher::run(CommandId::new(command), &arguments, app))
+}
+
+/// Lets everything go on that was left for later, and returns what the status bar says then.
+fn status_at_the_end(window: &RepositoryWindow) -> String {
+    window.git.shell.context.run_until_parked();
+    window.git.shell.context.read(StatusMessage::text).to_string()
+}
+
+/// Covers COMPARE-086, COMPARE-104 and COMPARE-105: while it is looked up for an agent where the paths lead, a person changes the text, leaves the comparison
+/// or switches the permission off. Then nothing is undone for the agent, and it is told why.
+#[test]
+fn undo_difference_when_something_changes_during_the_look_at_the_disk_should_do_nothing_for_an_agent() {
+    for (case, said, count) in [("text", "has changed since then. Nothing was undone.", 1), ("permission", "Discard Unsaved Work", 2), ("tab", "", 2)] {
+        // Arrange
+        let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+        let first = with_versions(&mut window, &[("index", "0")]);
+        let second = with_versions(&mut window, &[("index", "1")]);
+
+        // Act
+        let outcome = start_undo_as_agent(&window, &borrowed(&first));
+        if case == "text" {
+            start_as_person(&window, UNDO, &borrowed(&second));
+        } else if case == "permission" {
+            window.git.shell.context.update(|app| switch_agent_permissions_off(app, &["Discard Unsaved Work"]));
+        } else {
+            start_as_person(&window, "file.close", &[]);
+        }
+        let status = status_at_the_end(&window);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "{case}");
+        assert!(status.contains(said), "{case}: {status}");
+        if case == "tab" {
+            let path = window.repo.path(FILE).to_string_lossy().into_owned();
+            window.run("git.compare-with-unmodified", &[("path", &path)]);
+        }
+        let after = state(&mut window);
+        assert_eq!(after["differenceCount"], json!(count), "{case}: {after}");
+        assert_eq!(after["differences"][0]["right"]["firstLine"], json!(2), "{case}: the agent's difference is still there: {after}");
+    }
+}
+
+/// Covers COMPARE-086 and COMPARE-103: without arguments an agent undoes the difference that had the caret when it ran the command, wherever a person puts the
+/// caret while it is looked up where the paths lead.
+#[test]
+fn undo_difference_when_the_caret_moves_during_the_look_at_the_disk_should_undo_the_difference_from_before() {
+    // Arrange
+    let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+    window.run("comparison.go-to-difference", &[("index", "0")]);
+
+    // Act
+    let outcome = start_undo_as_agent(&window, &[]);
+    let moved = start_as_person(&window, "comparison.go-to-difference", &[("index", "1")]);
+    let after = state(&mut window);
+
+    // Assert
+    assert_eq!((outcome, moved), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(after["differenceCount"], json!(1), "{after}");
+    assert_eq!(after["differences"][0]["right"]["firstLine"], json!(5), "the second difference stays: {after}");
+}
+
+/// Covers COMPARE-082: a person's undo waits for nothing: the document has changed as soon as the command has run.
+#[test]
+fn undo_difference_when_a_person_runs_it_should_change_the_document_at_once() {
+    // Arrange
+    let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+    let first = with_versions(&mut window, &[("index", "0")]);
+    let is_dirty = |shown: &RepositoryWindow| shown.git.state("shell.documents").to_string().contains("\"isDirty\":true");
+    let was_dirty = is_dirty(&window);
+
+    // Act
+    let outcome = start_as_person(&window, UNDO, &borrowed(&first));
+
+    // Assert
+    assert_eq!((outcome, was_dirty, is_dirty(&window)), (CommandOutcome::Completed, false, true));
+}
+
+/// Covers COMPARE-105 and GITBASE-085: when a link leads the folder outside in which a renamed file was before, an agent stages and undoes nothing of it, also
+/// when Git does not see any more that the file was renamed.
+#[test]
+fn difference_commands_when_a_link_leads_the_earlier_path_outside_should_do_nothing_for_an_agent() {
+    for (command, is_seen_as_renamed) in [(STAGE, true), (STAGE, false), (UNDO, true), (UNDO, false)] {
+        // Arrange
+        let repository = TestRepository::new().expect("a repository can be made");
+        repository.commit_file("Lane/Cart.cs", COMMITTED).expect("the file can be committed");
+        repository.git(["mv", "Lane/Cart.cs", FILE]).expect("git works");
+        repository.write(FILE, CHANGED).expect("the folder is writable");
+        let mut window = RepositoryWindow::open_changes_only(repository).expect("the window opens");
+        window.git.shell.context.update(register_text_editor).expect("the editor can be registered");
+        let path = window.repo.path(FILE).to_string_lossy().into_owned();
+        window.run("git.compare-with-unmodified", &[("path", &path)]);
+        assert_eq!(state(&mut window)["differenceCount"], json!(2));
+        if !is_seen_as_renamed {
+            let longer = format!("{COMMITTED}{}", "another line that the earlier file does not have\n".repeat(40));
+            window.repo.write(FILE, &longer).expect("the folder is writable");
+            window.repo.git(["add", FILE]).expect("git works");
+            window.repo.write(FILE, CHANGED).expect("the folder is writable");
+            window.run("git.refresh", &[]);
+            window.wait_state("git.changed-files", |files| !files.to_string().contains("enamed"));
+        }
+        let arguments = with_versions(&mut window, &[("index", "0")]);
+        let outside = window.repo.root().join("beside");
+        fs::create_dir_all(&outside).expect("the folder can be made");
+        if window.repo.path("Lane").exists() {
+            fs::remove_dir_all(window.repo.path("Lane")).expect("the folder can be removed");
+        }
+        link_folder(&outside, &window.repo.path("Lane")).expect("the link can be made");
+        let index = window.repo.git(["ls-files", "--stage"]).expect("git works");
+
+        // Act
+        let outcome = run_as_agent(&window.git.shell, None, &["Discard Unsaved Work"], command, &borrowed(&arguments));
+        let after = state(&mut window);
+        let status = status_at_the_end(&window);
+
+        // Assert
+        assert!(status.contains(OUTSIDE_REFUSAL), "{command}, renamed: {is_seen_as_renamed}: {outcome:?}, {status}");
+        assert_eq!(after["differenceCount"], json!(2), "{command}, renamed: {is_seen_as_renamed}");
+        assert_eq!(window.repo.git(["ls-files", "--stage"]).ok(), Some(index), "{command}, renamed: {is_seen_as_renamed}");
+    }
 }

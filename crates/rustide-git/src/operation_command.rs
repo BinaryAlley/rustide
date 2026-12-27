@@ -1134,10 +1134,12 @@ fn stage_operation(places: &NamedPlaces<'_>, path: Option<&str>, selected: &Sele
     }
 }
 
-/// Returns `part` when the file that it is of may be named.
+/// Returns `part` when the file that it is of may be named, also as it is called in the last commit. The comparison can still show that name when Git does not
+/// see any more that the file was renamed (COMPARE-105).
 fn named_part(places: &NamedPlaces<'_>, part: Option<Arc<IndexPart>>) -> Result<Arc<IndexPart>, String> {
     let part = part.ok_or_else(|| "The active tab shows no comparison.".to_owned())?;
     places.check(Some(&part.path))?;
+    places.check(Some(&part.committed_path))?;
     Ok(part)
 }
 

@@ -66,13 +66,11 @@ impl ComparisonDocument {
         }
         for (side, argument) in [(ComparedSide::Left, "leftVersion"), (ComparedSide::Right, "rightVersion")] {
             let compared = comparison.text(side).version();
-            let is_shown = self.editor(side).read(app).model().is_some_and(|model| model.version() == compared);
-            let is_meant = number(arguments, argument)?.is_none_or(|version| u64::try_from(version) == Ok(compared.get()));
-            if self.is_left_text_new || !is_shown || !is_meant {
-                let name = file_name(self.document().read(app).file_path());
-                return Err(format!("{name} has changed since then. Nothing was {done}."));
+            if number(arguments, argument)?.is_some_and(|version| u64::try_from(version) != Ok(compared.get())) {
+                return Err(self.changed_since(done, app));
             }
         }
+        self.check_unchanged(&comparison, done, app)?;
         let named = named_lines(arguments)?;
         let (index, lines) = if let Some(index) = number(arguments, "index")? {
             (index, named.unwrap_or_default())
@@ -85,6 +83,23 @@ impl ComparisonDocument {
         }
         let part = comparison.part_of_difference(index, &lines).ok_or_else(|| format!("The lines are not all in the difference with the number {index}."))?;
         Ok(ChosenDifference { comparison, index, part })
+    }
+
+    /// Checks that the texts are still those that were compared in `comparison`, for whoever has waited since [`Self::chosen_difference`]. `done` is what the
+    /// message calls it when nothing was done.
+    ///
+    /// # Errors
+    ///
+    /// Returns in a sentence that the file has changed (COMPARE-086).
+    pub fn check_unchanged(&self, comparison: &TextComparison, done: &str, app: &App) -> Result<(), String> {
+        let is_shown = |side| self.editor(side).read(app).model().is_some_and(|model| model.version() == comparison.text(side).version());
+        let is_unchanged = !self.is_left_text_new && [ComparedSide::Left, ComparedSide::Right].into_iter().all(is_shown);
+        if is_unchanged { Ok(()) } else { Err(self.changed_since(done, app)) }
+    }
+
+    /// Returns the sentence that the file has changed, so that nothing was `done`.
+    fn changed_since(&self, done: &str, app: &App) -> String {
+        format!("{} has changed since then. Nothing was {done}.", file_name(self.document().read(app).file_path()))
     }
 
     /// Returns the lines of the difference number `index` that are selected in the text with the keyboard. It is all of the difference when nothing is selected

@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, PermissionNeed};
-use rustide_editor_view::{ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, active_comparison};
+use rustide_editor_view::{ChosenDifference, ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, active_comparison};
 use rustide_text::ComparedSide;
-use rustide_user_interface::{CommandDispatcher, DISCARD_UNSAVED_WORK, SystemEncoding};
+use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, StatusMessage, SystemEncoding};
 
 use crate::{
     GitService, IndexPart,
+    agent_paths::follow_then,
     git_service::{handler, set_check},
     operation_command::OperationCommand,
     repository_snapshot::document_path_in,
@@ -136,6 +137,12 @@ impl GitService {
     /// Returns the active comparison when `deed` can be done in it and it has a difference.
     fn check_deed(&self, deed: DifferenceDeed, app: &App) -> Result<Entity<ComparisonDocument>, String> {
         let view = active_comparison(app)?;
+        self.check_deed_in(&view, deed, app)?;
+        Ok(view)
+    }
+
+    /// Checks that `deed` can be done in the comparison `view` and that it has a difference.
+    fn check_deed_in(&self, view: &Entity<ComparisonDocument>, deed: DifferenceDeed, app: &App) -> Result<(), String> {
         let shown = view.read(app);
         shown.check_open_to_asker(app)?;
         let stages = self.compared_stages(&view.downgrade());
@@ -145,16 +152,46 @@ impl GitService {
         if !shown.has_differences(app) {
             return Err("The active comparison has no differences.".to_owned());
         }
-        Ok(view)
+        Ok(())
     }
 
-    /// Undoes the difference that `arguments` name in the document at the right of the active comparison (COMPARE-082).
+    /// Undoes the difference that `arguments` name in the document at the right of the active comparison (COMPARE-082). For an agent it is looked up first
+    /// where the paths of both versions lead (COMPARE-104, COMPARE-105); a person waits for nothing.
     fn undo_difference(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let undone = self.check_deed(DifferenceDeed::Undo, context).and_then(|view| {
-            let chosen = view.read(context).chosen_difference(arguments, DifferenceDeed::Undo.done(), context)?;
-            view.update(context, |shown, view_context| shown.take_left_lines(&chosen, UNDO_STEP, view_context))
+            let shown = view.read(context);
+            let chosen = shown.chosen_difference(arguments, DifferenceDeed::Undo.done(), context)?;
+            let access = FileAccess::now(context);
+            if access.is_unrestricted() {
+                return view.update(context, |comparison, view_context| comparison.take_left_lines(&chosen, UNDO_STEP, view_context));
+            }
+            let paths = vec![shown.earlier_path().to_path_buf(), shown.document().read(context).file_path().to_path_buf()];
+            let view = view.downgrade();
+            let undoing = follow_then(paths, access, context, move |this, checked, update_context| {
+                // Why the paths may not be used is told already.
+                if checked.is_ok()
+                    && let Err(problem) = this.undo_after_look(&view, &chosen, update_context)
+                {
+                    StatusMessage::set(update_context, problem);
+                }
+            });
+            // Each such command counts, so a later one does not take the place of this one.
+            undoing.detach();
+            Ok(())
         });
         self.tell_person(undone, context)
+    }
+
+    /// Undoes `chosen` in the comparison `view` for an agent, once it is known that it may use both files. Everything may be different from when it ran the
+    /// command: the permission, the comparison and its texts (COMPARE-086, MCPOPTIONS-041).
+    fn undo_after_look(&self, view: &WeakEntity<ComparisonDocument>, chosen: &ChosenDifference, context: &mut Context<'_, Self>) -> Result<(), String> {
+        AgentPermissions::check_waiting(context, &[&DISCARD_UNSAVED_WORK])?;
+        let view = view.upgrade().ok_or_else(|| "The comparison was closed meanwhile. Nothing was undone.".to_owned())?;
+        let shown = view.read(context);
+        shown.check_open_to_asker(context)?;
+        shown.check_unchanged(&chosen.comparison, DifferenceDeed::Undo.done(), context)?;
+        self.check_deed_in(&view, DifferenceDeed::Undo, context)?;
+        view.update(context, |comparison, view_context| comparison.take_left_lines(chosen, UNDO_STEP, view_context))
     }
 
     /// Returns `outcome`, and says its problem in the message bar when a person has run the command.
