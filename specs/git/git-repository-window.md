@@ -187,6 +187,8 @@ THEMEDARK-175 to THEMEDARK-183.
   name, role and date, the committer only when it differs from the author in person or date (inferred for when); and the
   section "Changes" with the number of files, the tree of GITCHANGES-045 without its repository row, and a "..." button.
   - The files and folders of the tree have the icons that they have in the Git Changes window (decision).
+  - The topmost file is the first one in the tree as it is drawn, in which folders come before files, whatever order Git
+    names the files in (decision, 2026-12-27).
   - The message box is at least 40 px high and at most 112 px high; a message taller than the box scrolls inside it with
     a vertical scroll bar at its right edge, and the box shrinks with a small window but never draws over the lines
     below it (operator, 2026-12-21).

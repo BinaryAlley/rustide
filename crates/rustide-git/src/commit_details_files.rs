@@ -229,9 +229,12 @@ impl CommitDetailsFiles {
             }
         }
         context.emit(CommitDetailsFilesEvent::Arrived);
-        self.chosen = self.files.first().map(|file| file.path.clone());
         self.arrange(context);
-        self.compare_chosen(context);
+        // Git names the files in another order than the tree has them.
+        match self.rows.iter().find_map(|row| row.path.clone()) {
+            Some(topmost) => self.select(&topmost, context),
+            None => self.compare_chosen(context),
+        }
         context.notify();
     }
 

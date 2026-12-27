@@ -36,6 +36,7 @@ mod changes_tree;
 mod changes_undo;
 mod changes_window;
 mod commit_commands;
+mod commit_details_first_file;
 mod committed_version;
 mod compare_commands;
 mod compare_commands_for_agents;
