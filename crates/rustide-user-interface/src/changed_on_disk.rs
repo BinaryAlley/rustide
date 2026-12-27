@@ -9,6 +9,7 @@ use std::{
 
 use gpui::{App, AppContext as _, AsyncApp, Entity, Global, Task};
 use rustide_commands::CommandOrigin;
+use rustide_platform::is_same_path;
 use rustide_text::TextVersion;
 use rustide_workspace::FileFingerprint;
 
@@ -48,7 +49,8 @@ impl Global for ChangedOnDisk {}
 /// asked which version to keep, in one question for all of them, at a quiet moment (OUTSIDE-020, OUTSIDE-021, QUESTION-040, QUESTION-041). Reading happens in
 /// the background.
 ///
-/// What shows a file in another way than in a tab of its own hears of the change by [`DocumentWellEvent::ChangedOnDisk`].
+/// A document that a tab shows beside something else, as a comparison does, follows its file like one with a tab of its own (COMPARE-051). What shows a file
+/// in yet another way hears of the change by [`DocumentWellEvent::ChangedOnDisk`].
 pub fn follow_changed_files(documents: &Entity<DocumentWell>, paths: &[PathBuf], app: &mut App) {
     if !paths.is_empty() {
         documents.update(app, |_, context| context.emit(DocumentWellEvent::ChangedOnDisk(paths.to_vec())));
@@ -56,9 +58,13 @@ pub fn follow_changed_files(documents: &Entity<DocumentWell>, paths: &[PathBuf],
     let mut found: Vec<DocumentEntry> = Vec::new();
     {
         let well = documents.read(app);
+        let shown = well.documents().into_iter().filter_map(|entry| entry.document_shown(app));
+        let beside: Vec<DocumentEntry> = shown.filter(|entry| well.find(entry.path()).is_none()).collect();
         for path in paths {
-            if let Some(entry) = well.find(path).filter(|entry| !found.iter().any(|known| known.path() == entry.path())) {
-                found.push(entry.clone());
+            for entry in well.find(path).into_iter().chain(beside.iter().filter(|entry| is_same_path(entry.path(), path))) {
+                if !found.iter().any(|known| known.view().entity_id() == entry.view().entity_id()) {
+                    found.push(entry.clone());
+                }
             }
         }
     }
@@ -75,7 +81,7 @@ pub fn follow_changed_files(documents: &Entity<DocumentWell>, paths: &[PathBuf],
             let mut differing: Vec<ChangedFile> = Vec::new();
             for document in documents_to_examine {
                 opened(&document, task_app).await;
-                examine(&document, &mut differing, task_app).await;
+                examine(&task_well, &document, &mut differing, task_app).await;
             }
             if !differing.is_empty() {
                 task_app.update(|update_app| remember(&task_well, differing, update_app));
@@ -87,7 +93,7 @@ pub fn follow_changed_files(documents: &Entity<DocumentWell>, paths: &[PathBuf],
 
 /// Examines `document`: applies the text on disk or marks the file missing, or adds the document to `differing` when it has unsaved edits that differ from
 /// what is on disk.
-async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app: &mut AsyncApp) {
+async fn examine(documents: &Entity<DocumentWell>, document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app: &mut AsyncApp) {
     let Some(text) = app.update(|read_app| document.text_to_change(read_app)) else {
         app.update(|update_app| forget_waiting(document, update_app));
         return;
@@ -107,11 +113,22 @@ async fn examine(document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app
         None => {
             app.update(|update_app| forget_waiting(document, update_app));
             mark_missing(document, app);
+            app.update(|read_app| {
+                // A document without a tab has got one by that, whose entry is another one (COMPARE-049).
+                if let Some(tab) = documents.read(read_app).find(document.path()) {
+                    tab.set_disk_state(DiskState::Missing);
+                }
+            });
         }
         Some(Err(problem)) => report_unreadable(document, &problem, app),
         Some(Ok(DiskText { from_disk, contents, fingerprint })) => {
             // Edits that were typed while the file was read count too (OUTSIDE-026).
-            if !from_disk.change.is_empty() && app.update(|read_app| document.is_dirty(read_app)) {
+            let has_other_edits = !from_disk.change.is_empty() && app.update(|read_app| document.is_dirty(read_app));
+            if has_other_edits && app.update(|read_app| document.disk_content(read_app)) == Some(fingerprint) {
+                // The file holds what the edits were made on, so there is nothing to decide (OUTSIDE-004).
+                app.update(|update_app| forget_waiting(document, update_app));
+                document.set_disk_state(DiskState::Same);
+            } else if has_other_edits {
                 let current_version = app.update(|read_app| document.text_to_change(read_app).map(|current| current.snapshot().version()));
                 let differing_version = (current_version == Some(version)).then_some(version);
                 document.set_disk_state(DiskState::Differs);

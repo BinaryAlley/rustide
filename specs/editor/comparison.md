@@ -288,6 +288,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     meantime, when no difference is left, and when another program staged something.
   - Beside the working file, a version from Git without a text does not take the place of a text (GITLINK-027).
   - While another repository is open, a comparison keeps what it shows.
+  - A file that is only compared, without a tab of its own, follows the disk like an open document (OUTSIDE-011 to
+    OUTSIDE-030): it takes the new text as one step that Undo takes back, and is compared again. When the file is gone,
+    its text stays and counts as changed, so it gets a tab of its own (COMPARE-049).
 
 ### Modes
 

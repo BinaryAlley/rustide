@@ -2259,6 +2259,10 @@ impl rustide_user_interface::DocumentView for EditorView {
         *self.disk_content.lock() = Some(fingerprint);
     }
 
+    fn disk_content(&self) -> Option<FileFingerprint> {
+        self.disk_fingerprint()
+    }
+
     fn state(&self, app: &App) -> Value {
         self.document_state(app)
     }

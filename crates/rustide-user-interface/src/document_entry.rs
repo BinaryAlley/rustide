@@ -96,6 +96,8 @@ pub struct DocumentEntry {
     renew: DocumentReader<Self>,
     /// Records the content of the file that saving may replace.
     set_disk_content: DocumentSetter<FileFingerprint>,
+    /// Reads the content of the file that saving may replace.
+    disk_content: DocumentReader<Option<FileFingerprint>>,
     /// Tells the view whether it is on screen.
     set_visibility: DocumentSetter<DocumentVisibility>,
     /// Reads whether the document is still being read.
@@ -191,6 +193,7 @@ impl DocumentEntry {
             save_as: Rc::new(move |target, save_app| written_view.update(save_app, |written, context| written.save_as(target, context))),
             renew: Rc::new(move |renew_app| Self::new(&renewed_view, renew_app)),
             set_disk_content: setter(view, V::set_disk_content),
+            disk_content: reader(view, V::disk_content),
             set_visibility: setter(view, V::set_visibility),
             is_loading: reader(view, V::is_loading),
             destination: Rc::new(move |reader_app| followed_view.read(reader_app).destination().cloned()),
@@ -278,7 +281,12 @@ impl DocumentEntry {
     /// Returns the document that Undo, Redo and Save act on while this one is active: the one whose text it shows ([`DocumentView::shown_document`]), or
     /// itself. Whether an agent may change it is asked of that document ([`Self::check_access`]).
     pub(crate) fn changed_by_commands(&self, app: &App) -> Self {
-        (self.shown_document)(app).unwrap_or_else(|| self.clone())
+        self.document_shown(app).unwrap_or_else(|| self.clone())
+    }
+
+    /// Returns the document that the view shows a text of beside something else ([`DocumentView::shown_document`]).
+    pub(crate) fn document_shown(&self, app: &App) -> Option<Self> {
+        (self.shown_document)(app)
     }
 
     /// Returns the view that commands and states of its kind act on: the one that the tab's view holds ([`DocumentView::held_view`]), or the tab's view itself.
@@ -470,6 +478,11 @@ impl DocumentEntry {
     /// ([`DocumentView::set_disk_content`]).
     pub(crate) fn set_disk_content(&self, fingerprint: FileFingerprint, app: &mut App) {
         (self.set_disk_content)(fingerprint, app);
+    }
+
+    /// Returns the fingerprint of the content that saving may replace, when it is known ([`DocumentView::disk_content`]).
+    pub(crate) fn disk_content(&self, app: &App) -> Option<FileFingerprint> {
+        (self.disk_content)(app)
     }
 
     /// Returns the saves of all documents and of the changed files of features ([`crate::ChangedFilesHook`]), for whoever has to wait until those that are

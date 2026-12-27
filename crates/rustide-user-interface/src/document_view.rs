@@ -129,6 +129,13 @@ pub trait DocumentView: Render + Focusable {
     /// over, or the user has decided to keep the edits over it (OUTSIDE-023). An editor that keeps the default of [`Self::save_over`] keeps this one too.
     fn set_disk_content(&mut self, _fingerprint: FileFingerprint, _context: &mut Context<'_, Self>) {}
 
+    /// Returns the fingerprint of the content that saving may replace: what the file held when the document last read or wrote it, or what was recorded with
+    /// [`Self::set_disk_content`]. A file that still holds it has not changed (OUTSIDE-004). `None` when that is not known, as for an editor that keeps the
+    /// default of [`Self::save_over`].
+    fn disk_content(&self) -> Option<FileFingerprint> {
+        None
+    }
+
     /// Returns what automation shows about the document.
     fn state(&self, app: &App) -> Value;
 
