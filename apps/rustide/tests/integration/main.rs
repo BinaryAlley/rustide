@@ -2,6 +2,9 @@
 
 mod active_tool_window;
 mod agent_changes_and_the_start;
+mod annotated_files_shell;
+mod annotation_refusals_for_agents;
+mod annotations_for_agents;
 mod breakpoint_limits_shell;
 mod breakpoint_settings_and_agents;
 mod breakpoints_and_agents;
