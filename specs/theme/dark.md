@@ -914,6 +914,8 @@ The wavy lines of DIAG-024. The lines under errors and warnings have colors of t
 - **THEMEDARK-590** — Line under an error: #FB3E37 (observed 2026-12-25).
 - **THEMEDARK-591** — Line under a warning: #95DA7C (observed 2026-12-25).
 - **THEMEDARK-592** — Line under a message: #51B4FF.
+- **THEMEDARK-593** — Mark of a message in the vertical scroll bar (DIAG-060): #A5A5A5 (observed 2026-12-28). The marks of errors
+  and warnings have the colors of their lines, from which the observed ones differ by one step.
 
 ## Measurements
 
@@ -962,6 +964,7 @@ The wavy lines of DIAG-024. The lines under errors and warnings have colors of t
 | Invisible characters, THEMEDARK-595 and THEMEDARK-596 | as listed | not measured; decisions |
 | Lines under errors and warnings, THEMEDARK-590 and THEMEDARK-591 | as listed | measured in captures of 2026-12-25 |
 | Line under messages, THEMEDARK-592 | as listed | not measured: decided |
+| Mark of messages in the scroll bar, THEMEDARK-593 | as listed | measured in captures of 2026-12-28 |
 
 ## Edge cases
 

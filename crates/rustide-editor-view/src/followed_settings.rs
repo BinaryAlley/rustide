@@ -129,6 +129,13 @@ pub(crate) const SHOW_ERROR_SQUIGGLES: Setting<bool> = Setting {
     description: "Whether errors, warnings and messages have a wavy line under their text. They are found and told all the same while it is off.",
 };
 
+/// Whether the vertical scroll bar has marks of errors, warnings and messages (DIAG-060, OPTEDITOR-008).
+pub(crate) const SHOW_ERRORS_IN_SCROLL_BAR: Setting<bool> = Setting {
+    name: "editor.show-errors-in-scroll-bar",
+    default: true,
+    description: "Whether the vertical scroll bar has a mark for each line with an error, a warning or a message.",
+};
+
 /// Whether a file's own kind of indentation is used (EDITOR-143).
 pub(crate) const ADAPTIVE_FORMATTING: Setting<bool> = Setting {
     name: "editor.adaptive-formatting",
@@ -194,6 +201,8 @@ pub(crate) enum EditorSwitch {
     AdaptiveFormatting,
     /// [`BOX_SELECTION`].
     BoxSelection,
+    /// [`SHOW_ERRORS_IN_SCROLL_BAR`].
+    ShowErrorsInScrollBar,
 }
 
 impl EditorSwitch {
@@ -223,6 +232,7 @@ impl EditorSwitch {
         Self::ShowErrorSquiggles,
         Self::AdaptiveFormatting,
         Self::BoxSelection,
+        Self::ShowErrorsInScrollBar,
     ];
 
     /// Returns its setting.
@@ -252,6 +262,7 @@ impl EditorSwitch {
             Self::ShowErrorSquiggles => &SHOW_ERROR_SQUIGGLES,
             Self::AdaptiveFormatting => &ADAPTIVE_FORMATTING,
             Self::BoxSelection => &BOX_SELECTION,
+            Self::ShowErrorsInScrollBar => &SHOW_ERRORS_IN_SCROLL_BAR,
         }
     }
 

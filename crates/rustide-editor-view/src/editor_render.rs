@@ -65,6 +65,7 @@ impl EditorView {
             invisible_characters: InvisibleCharacterMarks::in_frame(model, &frame, (&geometry, viewport), theme),
             diagnostic_lines: self.diagnostic_lines(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
             diagnostic_line_thickness: metrics.editor_diagnostic_line_thickness.get() * geometry.scale,
+            diagnostic_marks: self.diagnostic_marks(model, scroll_bar_layout(model, scroll_bar_rows, metrics.editor_scroll_mark_height)),
             scroll_bar_marks: self.scroll_bar_marks(theme, context),
             scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),
             change_marks,
@@ -288,15 +289,14 @@ impl EditorView {
         (visible, track): (usize, f32),
     ) -> (Vec<FrameChangeMark>, Rc<[ScrollBarChangeMark]>, Vec<AnyElement>) {
         let metrics = &theme.metrics;
-        let display = model.outlining().display_map();
         let triangle_height = metrics.editor_change_mark_triangle_height.get() * geometry.scale;
         let mut marks = if geometry.has_selection_margin() {
             self.change_tracking.frame_marks(model, frame, geometry, self.scroll_top, triangle_height)
         } else {
             Vec::new()
         };
-        let layout = ScrollBarLayout { rows: display.row_count().max(1), visible, track, minimum: metrics.editor_change_mark_scroll_min_height.get() };
-        let scroll_bar = self.change_tracking.scroll_bar_marks(display, model.snapshot().line_count(), layout);
+        let layout = scroll_bar_layout(model, (visible, track), metrics.editor_change_mark_scroll_min_height);
+        let scroll_bar = self.change_tracking.scroll_bar_marks(model.outlining().display_map(), model.snapshot().line_count(), layout);
         let pressed = (!self.embedding.is_inside()).then_some(view);
         marks.extend(self.mark_beside_comparison(geometry).filter(|_| geometry.has_selection_margin()));
         let tooltips = change_mark_elements(&marks, geometry, pressed);
@@ -604,6 +604,11 @@ impl EditorView {
         self.zoom_menu = Some((popup, subscription));
         context.notify();
     }
+}
+
+/// Returns how marks that are at least `mark_height` high are laid out in the scroll bar of `model`, which shows `visible` rows and whose track is `track` high.
+fn scroll_bar_layout(model: &EditorModel, (visible, track): (usize, f32), mark_height: LogicalPixels) -> ScrollBarLayout {
+    ScrollBarLayout { rows: model.outlining().display_map().row_count().max(1), visible, track, minimum: mark_height.get() }
 }
 
 impl Render for EditorView {

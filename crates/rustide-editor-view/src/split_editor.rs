@@ -17,6 +17,7 @@ use crate::{
     EditorView,
     change_tracking::ScrollBarMarks,
     completion_commands::PATH_PARAMETER,
+    diagnostic_marks::DiagnosticMarks,
     editor_changes::{TopLine, line_now},
     editor_commands::document_editor,
     editor_geometry::{EditorGeometry, RowSize},
@@ -178,6 +179,8 @@ struct KeptPane {
     counted_selections: CountedSelections,
     /// The change marks in the vertical scroll bar as they were worked out last.
     scroll_bar_change_marks: ScrollBarMarks,
+    /// The marks of errors, warnings and messages there, likewise.
+    diagnostic_marks: DiagnosticMarks,
     /// The zoom box of the pane's bottom bar and the subscription to what it reports.
     zoom_field: (Entity<TextField>, Subscription),
     /// How high a hint is at the zoom of the pane, in heights of a row, as it was drawn last.
@@ -218,6 +221,7 @@ impl EditorView {
         self.horizontal_scroll_bar.exchange_drawn(&mut kept.horizontal_scroll_bar);
         mem::swap(&mut self.drawn_caret, &mut kept.drawn_caret);
         self.change_tracking.exchange_scroll_bar_marks(&mut kept.scroll_bar_change_marks);
+        mem::swap(&mut self.diagnostics.marks, &mut kept.diagnostic_marks);
         mem::swap(&mut self.counted_selections, &mut kept.counted_selections);
         self.marks.exchange_scroll_bars();
         if let Ok(model) = self.model_mut() {
@@ -430,6 +434,7 @@ impl EditorView {
             drawn_caret: DrawnCaret::default(),
             counted_selections: CountedSelections::default(),
             scroll_bar_change_marks: ScrollBarMarks::default(),
+            diagnostic_marks: DiagnosticMarks::default(),
             zoom_field: Self::new_zoom_field(context),
             hint_height: self.hint_height,
             wheel_zoom_notches: 0.0,

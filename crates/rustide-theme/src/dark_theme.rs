@@ -134,6 +134,7 @@ const fn dark_colors() -> ThemeColors {
         error_line: ThemeColor::rgb(0xFB, 0x3E, 0x37),
         warning_line: ThemeColor::rgb(0x95, 0xDA, 0x7C),
         message_line: ThemeColor::rgb(0x51, 0xB4, 0xFF),
+        scroll_bar_message_mark: ThemeColor::rgb(0xA5, 0xA5, 0xA5),
         line_number: ThemeColor::rgb(0x8A, 0x8A, 0x8A),
         line_number_current: ThemeColor::rgb(0xE0, 0xE0, 0xE0),
         notes_margin_fill: ThemeColor::rgb(0x38, 0x38, 0x38),       // GITLINK-040

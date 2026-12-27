@@ -1355,6 +1355,7 @@ fn dark_theme_when_called_should_have_the_colors_of_the_lines_under_diagnostics(
     assert_eq!(colors.error_line, ThemeColor::rgb(0xFB, 0x3E, 0x37), "THEMEDARK-590");
     assert_eq!(colors.warning_line, ThemeColor::rgb(0x95, 0xDA, 0x7C), "THEMEDARK-591");
     assert_eq!(colors.message_line, ThemeColor::rgb(0x51, 0xB4, 0xFF), "THEMEDARK-592");
+    assert_eq!(colors.scroll_bar_message_mark, ThemeColor::rgb(0xA5, 0xA5, 0xA5), "THEMEDARK-593");
 }
 
 /// Covers COMPARE-030: the colors of a comparison, each role its own token.

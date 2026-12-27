@@ -46,11 +46,11 @@ struct Wave {
 }
 
 /// The main window with a C# file, and the language host that the test plays.
-struct DrawnShell {
+pub(crate) struct DrawnShell {
     /// The application and the host.
-    diagnostics: DiagnosticsShell,
+    pub(crate) diagnostics: DiagnosticsShell,
     /// The window.
-    window: VisualTestContext,
+    pub(crate) window: VisualTestContext,
 }
 
 impl DrawnShell {
@@ -59,7 +59,19 @@ impl DrawnShell {
     /// # Errors
     ///
     /// Returns why that did not work.
-    fn new(text: &str, found: &[Diagnostic]) -> Result<Self, String> {
+    pub(crate) fn new(text: &str, found: &[Diagnostic]) -> Result<Self, String> {
+        let mut shell = Self::waiting(text)?;
+        shell.diagnostics.find(text, found)?;
+        shell.draw();
+        Ok(shell)
+    }
+
+    /// Opens a file with the text `text` in a window. The language host has not answered yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns why that did not work.
+    pub(crate) fn waiting(text: &str) -> Result<Self, String> {
         let mut diagnostics = DiagnosticsShell::new(text)?;
         let (solution, documents) = (diagnostics.shell.solution.clone(), diagnostics.shell.documents.clone());
         let context = &mut diagnostics.shell.context;
@@ -71,13 +83,11 @@ impl DrawnShell {
         let mut shell = Self { diagnostics, window };
         shell.diagnostics.show("Use.cs")?;
         shell.draw();
-        shell.diagnostics.find(text, found)?;
-        shell.draw();
         Ok(shell)
     }
 
     /// Lets everything that waits happen, and draws.
-    fn draw(&mut self) {
+    pub(crate) fn draw(&mut self) {
         self.window.run_until_parked();
         self.window.update(|drawn, _| drawn.refresh());
         self.window.run_until_parked();

@@ -16,6 +16,7 @@ use crate::{
     change_tracking::{FrameChangeMark, ScrollBarChangeMark},
     comparison_frame::{ComparisonFrame, ComparisonMetrics},
     diagnostic_lines::{DiagnosticLine, paint_diagnostic_lines},
+    diagnostic_marks::{DiagnosticMark, paint_diagnostic_marks},
     editor_frame::{CollapsedBox, EditorFrame, FrameOutline, FrameRectangle, FrameRow},
     editor_geometry::{EditorGeometry, mark_top, to_float, vertical_thumb},
     invisible_characters::InvisibleCharacterMarks,
@@ -55,6 +56,8 @@ pub(crate) struct EditorPaint {
     pub(crate) diagnostic_lines: Vec<DiagnosticLine>,
     /// The thickness of their stroke, at the zoom.
     pub(crate) diagnostic_line_thickness: f32,
+    /// The marks of the lines with errors, warnings and messages at the right edge of the vertical scroll bar (DIAG-060).
+    pub(crate) diagnostic_marks: Rc<[DiagnosticMark]>,
     /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
     pub(crate) scroll_bar_marks: Vec<ColoredMarks<Range<f32>>>,
     /// The change marks beside added, changed and deleted lines (EDITOR-007, EDITOR-133).
@@ -557,6 +560,7 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
             window.paint_quad(fill(Bounds::new(origin, size(px(mark_width), px(place.end - place.start))), to_color(marks.color)));
         }
     }
+    paint_diagnostic_marks(&paint.diagnostic_marks, change_at(bar_width, 0.0), mark_width, &paint.colors, window);
     let caret_top = mark_top(caret_offset, paint.scrolled_height, visible, track.length, paint.scroll_caret_mark);
     window.paint_quad(fill(
         Bounds::new(point(bar_left, track_top + px(caret_top)), size(px(bar_width), px(paint.scroll_caret_mark))),

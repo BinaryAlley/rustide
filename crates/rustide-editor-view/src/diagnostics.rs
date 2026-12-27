@@ -1,6 +1,6 @@
 //! The errors, warnings and messages in the text (specs/editor/diagnostics.md): the request that finds them and what agents read of them.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 use gpui::{App, BorrowAppContext as _, Context, Global, Subscription};
 use rustide_editor::EditorModel;
@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 
 use crate::{
     EditorView,
+    change_tracking::ScrollBarLayout,
     diagnostic_lines::{DiagnosticLine, lines_in_view},
+    diagnostic_marks::{DiagnosticMark, DiagnosticMarks},
     editor_frame::EditorFrame,
     followed_settings::EditorSwitch,
     hidden_diagnostics::HiddenDiagnostics,
@@ -38,6 +40,8 @@ pub(crate) struct DiagnosticsRequests {
     own_edits: u64,
     /// The file and the number of the diagnostics that the Error List was told last, while it shows them.
     listed: Option<(PathBuf, usize)>,
+    /// The marks in the vertical scroll bar.
+    pub(crate) marks: DiagnosticMarks,
 }
 
 impl DiagnosticsRequests {
@@ -155,6 +159,11 @@ impl EditorView {
     pub(crate) fn diagnostic_lines(&self, model: &EditorModel, frame: &EditorFrame, column_count: usize) -> Vec<DiagnosticLine> {
         let shown = model.diagnostics().filter(|_| self.followed_settings.is_on(EditorSwitch::ShowErrorSquiggles));
         shown.map_or_default(|found| lines_in_view(&found.diagnostics, model, frame, column_count))
+    }
+
+    /// Returns everything that the scroll bar shows of `model`, whose marks are laid out as `layout` says; none while the setting hides them (DIAG-060).
+    pub(crate) fn diagnostic_marks(&self, model: &EditorModel, layout: ScrollBarLayout) -> Rc<[DiagnosticMark]> {
+        if self.followed_settings.is_on(EditorSwitch::ShowErrorsInScrollBar) { self.diagnostics.marks.of(model, layout) } else { Rc::from([]) }
     }
 
     /// Returns `state` with what is wrong in the text, in bytes of it, and whether that is known for the text as it is; `null` before the first answer

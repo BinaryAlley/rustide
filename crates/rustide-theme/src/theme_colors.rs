@@ -212,6 +212,8 @@ pub struct ThemeColors {
     pub warning_line: ThemeColor,
     /// The wavy line under a message (THEMEDARK-592).
     pub message_line: ThemeColor,
+    /// The mark of a message in the vertical scroll bar (THEMEDARK-593). Those of errors and warnings have the colors of their lines.
+    pub scroll_bar_message_mark: ThemeColor,
     /// Line numbers (THEMEDARK-051).
     pub line_number: ThemeColor,
     /// The caret line's number (THEMEDARK-051).
