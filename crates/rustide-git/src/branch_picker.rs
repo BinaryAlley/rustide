@@ -26,6 +26,7 @@ use crate::{
     branch_picker_state::{BranchPickerPlace, BranchTab},
     changes_commands::{MANAGE_BRANCHES, NEW_BRANCH, VIEW_FILE_HISTORY},
     changes_model::{shown_in_lines, shown_on_one_line},
+    compared_commits_read::REMOTE_BRANCHES,
     git_commands::{
         CHECKOUT_BRANCH, CLOSE_BRANCH_PICKER, COMPARE_WITH_CURRENT_BRANCH, DELETE_BRANCH, MERGE_BRANCH, PIN_BRANCH, REBASE_ONTO_BRANCH, RENAME_BRANCH,
         SELECT_BRANCH_TAB, SET_BRANCH_FILTER,
@@ -88,8 +89,8 @@ pub(crate) struct BranchPicker {
     scroll_bar: ListScrollBar,
     /// The popup that is open, if any.
     popup: Option<OpenPopup>,
-    /// The branch whose context menu is open, if it is.
-    context_menu_branch: Option<String>,
+    /// The branch whose context menu is open, if it is, and whether it is one of a server, because one of this repository can have the same name.
+    context_menu_branch: Option<(String, bool)>,
     /// The generation of the branch list that was seen last.
     last_generation: u64,
     /// Whether the picker was open when the service last told of a change.
@@ -131,8 +132,11 @@ pub(crate) fn register_overlay(app: &mut App, picker: &Entity<BranchPicker>) -> 
 /// the like is in progress.
 pub(crate) fn context_menu_items(branch: &Branch, is_current: bool, is_ongoing: bool) -> Vec<MenuItem> {
     let name = branch.name.as_str();
+    // A branch of this repository can be called like one of the server, so that one is named whole (COMPARE-106).
+    let compared = if branch.is_remote { format!("{REMOTE_BRANCHES}{name}") } else { name.to_owned() };
     let on_branch = |command: CommandId, label: Option<&'static str>, is_available: bool| {
-        let mut row = MenuCommandRow::new(command).with_argument("branch", name).available_when(is_available);
+        let named = if command == COMPARE_WITH_CURRENT_BRANCH { compared.as_str() } else { name };
+        let mut row = MenuCommandRow::new(command).with_argument("branch", named).available_when(is_available);
         if let Some(label) = label {
             row = row.with_label(label);
         }
@@ -204,8 +208,8 @@ impl BranchPicker {
         self.service.upgrade().is_some_and(|service| service.read(app).picker.is_open)
     }
 
-    /// Returns the branch whose context menu is open, if one is (GITBRANCH-011).
-    pub(crate) const fn context_menu_branch(&self) -> Option<&String> {
+    /// Returns the branch whose context menu is open, if one is, and whether it is one of a server (GITBRANCH-011).
+    pub(crate) const fn context_menu_branch(&self) -> Option<&(String, bool)> {
         self.context_menu_branch.as_ref()
     }
 
@@ -283,13 +287,13 @@ impl BranchPicker {
     /// Opens the context menu of the branch with `index` in the listing at `origin` (GITBRANCH-011).
     fn open_context_menu(&mut self, branch_index: usize, origin: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(service) = self.service.upgrade() else { return };
-        let (items, branch_name) = {
+        let (items, menu_branch) = {
             let git = service.read(context);
             let snapshot = git.state().snapshot();
             let Some(listing) = git.branches.listing() else { return };
             let Some((branch, is_current)) = branch_at(listing, snapshot, branch_index) else { return };
             let is_ongoing = snapshot.is_some_and(|ready| ready.ongoing_operation.is_some());
-            (context_menu_items(branch, is_current, is_ongoing), branch.name.clone())
+            (context_menu_items(branch, is_current, is_ongoing), (branch.name.clone(), branch.is_remote))
         };
         let popup = context.new(|popup_context| MenuPopup::new(items, origin, window, popup_context));
         let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, context| {
@@ -299,7 +303,7 @@ impl BranchPicker {
                 context.notify();
             }
         });
-        self.context_menu_branch = Some(branch_name);
+        self.context_menu_branch = Some(menu_branch);
         self.popup = Some(OpenPopup { popup, _subscription: subscription });
         context.notify();
     }

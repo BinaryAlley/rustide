@@ -7,6 +7,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuItem, ParameterKind};
+use rustide_editor_view::AGENT_OPERATION_NOTE;
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, SettingsRegistry, active_document};
 
 use crate::{
@@ -14,6 +15,7 @@ use crate::{
     agent_paths::path_argument,
     changes_commands::TOGGLE_CHANGES_LIST_VIEW,
     commit_details_files::active_files,
+    compared_commits_read::SAME_BRANCH,
     compared_commits_tab::ComparedCommitsTab,
     files_section::filter_row_label,
     git_commands::COMPARE_WITH_CURRENT_BRANCH,
@@ -65,9 +67,17 @@ const COMMITS: &[CommandParameter] = &[
     },
 ];
 
+/// What the base branch is for the commands that compare branches.
+const BASE_BRANCH: CommandParameter = CommandParameter {
+    name: "branch",
+    description: "The base branch, at the left. One of the server that is called like one of this repository is named whole, such as refs/remotes/origin/main.",
+    kind: ParameterKind::Text,
+    is_required: true,
+};
+
 /// The input of [`COMPARE_BRANCHES`].
 const BRANCHES: &[CommandParameter] = &[
-    CommandParameter { name: "branch", description: "The base branch, at the left.", kind: ParameterKind::Text, is_required: true },
+    BASE_BRANCH,
     CommandParameter {
         name: "with",
         description: "The branch that is compared with it, at the right; the current branch when left out.",
@@ -78,10 +88,8 @@ const BRANCHES: &[CommandParameter] = &[
 ];
 
 /// The input of [`COMPARE_WITH_CURRENT_BRANCH`].
-const BRANCH: &[CommandParameter] = &[
-    CommandParameter { name: "branch", description: "The base branch, at the left.", kind: ParameterKind::Text, is_required: true },
-    CommandParameter { name: "way", description: WAY_DESCRIPTION, kind: ParameterKind::Text, is_required: false },
-];
+const BRANCH: &[CommandParameter] =
+    &[BASE_BRANCH, CommandParameter { name: "way", description: WAY_DESCRIPTION, kind: ParameterKind::Text, is_required: false }];
 
 /// The input of [`SET_COMPARED_WAY`].
 const WAY: &[CommandParameter] = &[CommandParameter { name: "way", description: WAY_DESCRIPTION, kind: ParameterKind::Text, is_required: true }];
@@ -125,8 +133,8 @@ const SIDE: &[CommandParameter] = &[CommandParameter { name: "side", description
 pub(crate) fn register_compared_commits(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
     register_opening(app, service)?;
     register_layout(app)?;
-    register_in_tab(app, (CHOOSE_COMPARED_FILE, "Compare File"), PATH, |tab, arguments, context| tab.choose(&path_argument(arguments)?, context))?;
-    register_in_tab(app, (TOGGLE_COMPARED_FOLDER, "Expand or Collapse Folder"), FOLDER, |tab, arguments, context| {
+    register_looking_in_tab(app, (CHOOSE_COMPARED_FILE, "Compare File"), PATH, |tab, arguments, context| tab.choose(&path_argument(arguments)?, context))?;
+    register_looking_in_tab(app, (TOGGLE_COMPARED_FOLDER, "Expand or Collapse Folder"), FOLDER, |tab, arguments, context| {
         tab.toggle_folder(needed(arguments, "path")?, context)
     })?;
     register_in_tab(app, (SWITCH_COMPARED_BRANCHES, "Switch Branches"), &[], |tab, _, context| tab.switch_branches(context))?;
@@ -239,6 +247,22 @@ fn register_in_tab(
     CommandDispatcher::register(app, command, Some(handler))
 }
 
+/// Registers the command `id` with `label` and `parameters`, which runs `run` with the active tab. For an agent it first looks where the path leads that it
+/// names, and answers with the operation that `run` returns then (COMPARE-105).
+fn register_looking_in_tab(
+    app: &mut App,
+    (id, label): (CommandId, &'static str),
+    parameters: &'static [CommandParameter],
+    run: impl Fn(&mut ComparedCommitsTab, &CommandArguments, &mut Context<'_, ComparedCommitsTab>) -> Result<Option<u64>, String> + 'static,
+) -> Result<(), CommandError> {
+    let command = Command::new(id, label).with_parameters(parameters).with_agent_access(AgentAccess::Harmless).with_result_note(AGENT_OPERATION_NOTE);
+    let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
+        let tab = active_tab(run_app).ok_or_else(|| "The active tab compares no commits.".to_owned())?;
+        tab.update(run_app, |shown, context| run(shown, arguments, context))
+    });
+    CommandDispatcher::register_maybe_starting(app, command, handler)
+}
+
 /// Lets the command `id` run while `can_run` says so of the active tab.
 fn enable_for(app: &mut App, id: CommandId, can_run: impl Fn(&ComparedCommitsTab) -> bool + 'static) {
     CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| active_tab(enabled_app).is_some_and(|tab| can_run(tab.read(enabled_app)))));
@@ -303,7 +327,7 @@ fn branch_names(arguments: &CommandArguments, service: &Entity<GitService>, app:
         current.ok_or_else(|| "No branch is checked out that could be compared.".to_owned())?
     };
     if base == compare {
-        return Err("Both are the same branch, so there is nothing to compare.".to_owned());
+        return Err(SAME_BRANCH.to_owned());
     }
     let remembered = if SettingsRegistry::get(app, &BRANCHES_FROM_MERGE_BASE) { ComparedWay::SinceParted } else { ComparedWay::Direct };
     Ok(ComparedNames::Branches { base, compare, way: way_argument(arguments)?.unwrap_or(remembered) })

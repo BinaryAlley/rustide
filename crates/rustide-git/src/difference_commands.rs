@@ -4,15 +4,13 @@ use std::{path::Path, rc::Rc, sync::Arc};
 
 use gpui::{App, Context, Entity, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, PermissionNeed};
-use rustide_editor_view::{
-    AGENT_OPERATION_NOTE, AgentOperations, ChosenDifference, ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, FileAction, active_comparison,
-};
+use rustide_editor_view::{AGENT_OPERATION_NOTE, ChosenDifference, ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, FileAction, active_comparison};
 use rustide_text::{ComparedSide, LineIndex};
-use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, StatusMessage, SystemEncoding};
+use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, SystemEncoding};
 
 use crate::{
     GitService, IndexPart,
-    agent_paths::follow_then,
+    agent_paths::follow_as_operation,
     changes_commands::{STAGE, UNDO_CHANGES, UNSTAGE},
     git_service::set_check,
     index_comparison::FollowedComparison,
@@ -195,18 +193,10 @@ impl GitService {
             }
             let paths = vec![shown.earlier_path().to_path_buf(), shown.document().read(context).file_path().to_path_buf()];
             let view = view.downgrade();
-            let operation = AgentOperations::start(context);
-            let undoing = follow_then(paths, access, context, move |this, checked, update_context| {
-                // Why the paths may not be used is told already.
-                let done = checked.and_then(|()| {
-                    let undone = this.undo_after_look(&view, &chosen, update_context);
-                    undone.inspect_err(|problem| StatusMessage::set(update_context, problem.clone()))
-                });
-                AgentOperations::end(update_context, operation, done);
-            });
-            // Each such command counts, so a later one does not take the place of this one.
-            undoing.detach();
-            Ok(Some(operation))
+            Ok(Some(follow_as_operation(paths, access, context, move |this, _, checked, update_context| {
+                checked?;
+                this.undo_after_look(&view, &chosen, update_context)
+            })))
         });
         self.tell_person(undone, context)
     }

@@ -12,6 +12,7 @@ use gpui::{
     MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Styled as _, Subscription, Task, WeakEntity, Window, div,
 };
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuItem, ParameterKind};
+use rustide_editor_view::AGENT_OPERATION_NOTE;
 use rustide_platform::is_same_path;
 use rustide_theme::Theme;
 use rustide_user_interface::{
@@ -21,7 +22,7 @@ use rustide_user_interface::{
 
 use crate::{
     ChangeKind, CommitFile, GitMessage, GitRepositoryWindow, GitService, RepositoryPath,
-    agent_paths::{check_named, follow_then, path_argument},
+    agent_paths::{CHOSEN_OTHERWISE, check_named, follow_as_operation, path_argument},
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
     commit_file_tree::CommitFileTree,
@@ -82,8 +83,8 @@ pub(crate) struct CommitDetailsFiles {
     chosen: Option<RepositoryPath>,
     /// The file that is to be chosen instead of the topmost once the files are there, and who wants that.
     wanted: Option<(RepositoryPath, CommandOrigin)>,
-    /// What looks whether an agent may use the file that it wants to be shown. Until that is known, the one before stays chosen.
-    checking: Option<Task<()>>,
+    /// The operation of an agent that has chosen a file, while it is looked up whether it may use that one. Until that is known, the one before stays chosen.
+    choosing: Option<u64>,
     /// The comparison of the chosen file.
     pub(crate) comparison: DetailsComparison,
     /// Follow the tree and the settings.
@@ -139,7 +140,7 @@ impl CommitDetailsFiles {
             tree_focus,
             chosen: None,
             wanted: None,
-            checking: None,
+            choosing: None,
             comparison: DetailsComparison::new(),
             _subscriptions: subscriptions,
         }
@@ -250,7 +251,7 @@ impl CommitDetailsFiles {
         self.chosen = None;
         self.reading = None;
         self.wanted = None;
-        self.checking = None;
+        self.choosing = None;
         // The tree goes on drawing the rows before until the new ones are there. Nothing can be done with them.
         self.arranged = Arc::default();
         context.notify();
@@ -329,7 +330,7 @@ impl CommitDetailsFiles {
             self.wanted = Some((path, CommandDispatcher::origin(context)));
             return Ok(());
         }
-        if self.problem.is_some() { Ok(()) } else { self.choose(&path, context) }
+        if self.problem.is_some() { Ok(()) } else { self.choose(&path, context).map(drop) }
     }
 
     /// Chooses the file that was wanted before the files of `details` were there, on behalf of the one who wants it.
@@ -346,12 +347,12 @@ impl CommitDetailsFiles {
     }
 
     /// Shows the comparison of the file at `path`, once it is read, on behalf of whoever runs the command (COMPARE-072). An agent is told whether the commit
-    /// changes the file only once it is known that the path leads where it may use files (COMPARE-105).
+    /// changes the file only once it is known that the path leads where it may use files, so the number of an operation is returned (COMPARE-105).
     ///
     /// # Errors
     ///
     /// Returns why not: an agent may not use the file by its name, or the commit does not change it.
-    pub(crate) fn choose(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn choose(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let (access, top_folder) = (FileAccess::now(context), self.repository()?.top_folder.clone());
         let named = |place: &RepositoryPath| check_named(&top_folder, place, &access);
         // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
@@ -364,52 +365,49 @@ impl CommitDetailsFiles {
         }
         let before = known.and_then(|file| file.old_path.as_ref());
         let paths: Vec<PathBuf> = [before, Some(path)].into_iter().flatten().map(named).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
-        self.checking = None;
+        self.choosing = None;
         if access.is_unrestricted() {
             self.select(path, context);
-            return Ok(());
+            return Ok(None);
         }
         // Only the disk knows where the paths lead. What is shown stays until then.
         let wanted = path.clone();
-        self.checking = Some(follow_then(paths, access, context, move |this, checked, update_context| {
-            this.checking = None;
-            if checked.is_err() {
-                return;
+        self.choosing = Some(follow_as_operation(paths, access, context, move |this, operation, checked, update_context| {
+            let is_wanted = this.choosing.take_if(|latest| *latest == operation).is_some();
+            checked?;
+            if !is_wanted {
+                return Err(CHOSEN_OTHERWISE.to_owned());
             }
-            if this.file(&wanted).is_some() {
-                this.select(&wanted, update_context);
-            } else {
-                StatusMessage::set(update_context, not_in_commit(&wanted));
+            if this.file(&wanted).is_none() {
+                return Err(not_in_commit(&wanted));
             }
+            this.select(&wanted, update_context);
+            Ok(())
         }));
-        Ok(())
+        Ok(self.choosing)
     }
 
     /// Collapses or expands the folder at `path`, on behalf of whoever runs the command (GITHISTORY-050). An agent is told whether the commit changes something
-    /// in it only once it is known that the path leads where it may use files (COMPARE-105).
+    /// in it only once it is known that the path leads where it may use files, so the number of an operation is returned (COMPARE-105).
     ///
     /// # Errors
     ///
     /// Returns why not: an agent may not use the folder by its name, or the commit changes nothing in it.
-    pub(crate) fn toggle_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn toggle_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let access = FileAccess::now(context);
         // First, so that nothing else is said about a folder outside (MCPOPTIONS-062).
         let named = check_named(&self.repository()?.top_folder, &RepositoryPath::from_bytes(path.as_bytes().to_vec()), &access)?;
         if access.is_unrestricted() {
-            return self.toggle_shown_folder(path, context);
+            return self.toggle_shown_folder(path, context).map(|()| None);
         }
         let (folder, commit) = (path.to_owned(), self.commit.clone());
-        let checking = follow_then(named.into_iter().collect(), access, context, move |this, checked, update_context| {
-            if checked.is_ok()
-                && this.commit == commit
-                && let Err(problem) = this.toggle_shown_folder(&folder, update_context)
-            {
-                StatusMessage::set(update_context, problem);
+        Ok(Some(follow_as_operation(named.into_iter().collect(), access, context, move |this, _, checked, update_context| {
+            checked?;
+            if this.commit != commit {
+                return Err("Another commit is shown now. Nothing was changed.".to_owned());
             }
-        });
-        // Each such command counts, so a later one does not take the place of this one.
-        checking.detach();
-        Ok(())
+            this.toggle_shown_folder(&folder, update_context)
+        })))
     }
 
     /// Collapses or expands the folder at `path`, which may be used.
@@ -600,19 +598,20 @@ pub(crate) fn register_commit_files(app: &mut App) -> Result<(), CommandError> {
 }
 
 /// Registers the command `id` with `label` and `parameters`, which runs `run` with the files of the details that the active tab shows, and is enabled while it
-/// shows some whose files are not unreadable.
+/// shows some whose files are not unreadable. For an agent it first looks where the path leads that it names, and answers with the operation that `run` returns
+/// then (COMPARE-105).
 fn register_in_details(
     app: &mut App,
     (id, label): (CommandId, &'static str),
     parameters: &'static [CommandParameter],
-    run: impl Fn(&mut CommitDetailsFiles, &CommandArguments, &mut Context<'_, CommitDetailsFiles>) -> Result<(), String> + 'static,
+    run: impl Fn(&mut CommitDetailsFiles, &CommandArguments, &mut Context<'_, CommitDetailsFiles>) -> Result<Option<u64>, String> + 'static,
 ) -> Result<(), CommandError> {
-    let command = Command::new(id, label).with_parameters(parameters).with_agent_access(AgentAccess::Harmless);
+    let command = Command::new(id, label).with_parameters(parameters).with_agent_access(AgentAccess::Harmless).with_result_note(AGENT_OPERATION_NOTE);
     let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
         let files = active_files(run_app).ok_or_else(|| "The active tab shows no details of a commit.".to_owned())?;
         files.update(run_app, |shown, context| run(shown, arguments, context))
     });
-    CommandDispatcher::register(app, command, Some(handler))?;
+    CommandDispatcher::register_maybe_starting(app, command, handler)?;
     let is_enabled = |enabled_app: &App| active_files(enabled_app).is_some_and(|files| files.read(enabled_app).problem.is_none());
     CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
     Ok(())

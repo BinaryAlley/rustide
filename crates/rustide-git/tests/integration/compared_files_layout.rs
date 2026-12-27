@@ -8,7 +8,7 @@ use rustide_user_interface::{Setting, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::{
-    agent_folders::{OUTSIDE_REFUSAL, run_as_agent},
+    agent_folders::{OUTSIDE_REFUSAL, end_of_command, run_as_agent},
     compared_commits_tab::{compare_four_files, compare_with_a_lane, finished_comparison, lead_outside, read_as_connected_agent, state, stop_after},
     git_shell::GitShell,
     git_window::GitWindow,
@@ -200,7 +200,7 @@ fn filter_when_an_agent_tries_names_should_count_only_the_files_open_to_it() {
         assert_eq!(set_by_agent, CommandOutcome::Completed, "{text}");
         assert_eq!((&told["filter"]["shownCount"], &early["filter"]["shownCount"]), (&json!(open_count), &Value::Null), "{text}: {told}");
         assert_eq!(files(&shell)["filter"]["shownCount"], json!(whole_count), "{text}: the person sees them all");
-        assert_eq!(toggled[0], CommandOutcome::Completed, "{text}");
+        assert_eq!(end_of_command(&shell, &toggled[0]), ("finished".to_owned(), None), "{text}: the answer does not say whether the filter leaves the folder");
         assert!(matches!(&toggled[1], CommandOutcome::Failed { message } if message.contains(OUTSIDE_REFUSAL)), "{text}: {toggled:?}");
     }
     set(&shell, &CHANGES_LIST_VIEW, true);

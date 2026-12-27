@@ -91,6 +91,21 @@ pub(crate) fn path_in_repository(name: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// Waits until the command of an agent that answered with `outcome` has ended, and returns its `status` and `message` in `editor.agent-commands`.
+#[expect(clippy::panic, reason = "a command that did not begin must fail the test that waits for it")]
+pub(crate) fn end_of_command(shell: &GitShell, outcome: &CommandOutcome) -> (String, Option<String>) {
+    let CommandOutcome::Started { operation } = outcome else { panic!("the command must answer with an operation: {outcome:?}") };
+    let entry = |waiting: &GitShell| {
+        let told = waiting.context.read(|app| StateRegistry::read(app, "editor.agent-commands")).unwrap_or_default();
+        let entries = told.get("operations").and_then(Value::as_array).cloned().unwrap_or_default();
+        entries.into_iter().find(|entry| entry.get("operation").and_then(Value::as_u64) == Some(*operation)).unwrap_or_default()
+    };
+    let text = |ended: &Value, field: &str| ended.get(field).and_then(Value::as_str).map(str::to_owned);
+    shell.wait_until("the command of the agent has ended", |waiting| text(&entry(waiting), "status").as_deref() != Some("running"));
+    let ended = entry(shell);
+    (text(&ended, "status").unwrap_or_default(), text(&ended, "message"))
+}
+
 /// Runs the command `id` with `arguments` as the agent of `connection` does for whom exactly the permissions called `names_on` are on, and lets what it
 /// started go on as far as it can by itself. The permissions are on in the settings too, for an operation that waits (GITBASE-102).
 pub(crate) fn run_as_agent(

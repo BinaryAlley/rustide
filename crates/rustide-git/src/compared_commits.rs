@@ -1,6 +1,6 @@
 //! The [`ComparedCommits`] type and what is asked for to get it: two commits or two branches with the files in which they differ (COMPARE-073, COMPARE-074).
 
-use crate::{CommitFile, HistoryCommit, changes_model::shown_on_one_line, changes_window::short_id};
+use crate::{CommitFile, HistoryCommit, changes_model::shown_on_one_line, changes_window::short_id, compared_commits_read::REMOTE_BRANCHES};
 
 /// Which text two branches are compared with (COMPARE-074).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,7 @@ impl ComparedNames {
     /// Returns what a title calls both until they were read: the names of the branches, or the short ids of the commits.
     pub(crate) fn shown(&self) -> [String; 2] {
         match self {
-            Self::Branches { base, compare, .. } => [base.clone(), compare.clone()],
+            Self::Branches { base, compare, .. } => [base, compare].map(|name| name.strip_prefix(REMOTE_BRANCHES).unwrap_or(name).to_owned()),
             Self::Commits(ids) => ids.each_ref().map(|id| short_id(id)),
         }
     }

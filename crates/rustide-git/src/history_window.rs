@@ -38,6 +38,7 @@ use crate::{
     commit_details_pane::{CommitDetailsMenu, CommitDetailsMenuRequested, CommitDetailsPane, render_button},
     commit_file_tree::CommitTreeRow,
     compare_commands::may_read,
+    compared_commits_read::REMOTE_BRANCHES,
     git_commands::{CHECKOUT_BRANCH, CLOSE_MESSAGE, REFRESH, SET_BRANCH_FILTER, VIEW_GIT_REPOSITORY as OPEN_GIT_REPOSITORY},
     git_settings::CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
     history_author::{color_index, initials},
@@ -96,7 +97,7 @@ enum PendingOpen {
 /// What a context menu of the window is open on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ContextTarget {
-    /// A branch row in the tree, by name.
+    /// A branch row in the tree, by its whole name, because one of this repository can be called like one of the server.
     Branch(String),
     /// A tag row in the tree, by name.
     Tag(String),
@@ -1141,7 +1142,8 @@ impl GitRepositoryWindow {
         self.selected_row = kind.clone();
         self.context_tree_row = Some(index);
         let target = match &kind {
-            BranchRowKind::LocalBranch(name) | BranchRowKind::RemoteBranch(name) => Some(ContextTarget::Branch(name.clone())),
+            BranchRowKind::LocalBranch(name) => Some(ContextTarget::Branch(format!("refs/heads/{name}"))),
+            BranchRowKind::RemoteBranch(name) => Some(ContextTarget::Branch(format!("{REMOTE_BRANCHES}{name}"))),
             BranchRowKind::Tag(name) => Some(ContextTarget::Tag(name.clone())),
             BranchRowKind::Folder(key) if key.starts_with("remotes/") => Some(ContextTarget::RemoteFolder),
             BranchRowKind::Folder(_) | BranchRowKind::Tags | BranchRowKind::Repository => None,
@@ -2529,7 +2531,7 @@ impl GitRepositoryWindow {
         match target {
             ContextTarget::Branch(name) => {
                 let Some(refs) = self.refs.as_ref() else { return Vec::new() };
-                let Some(branch) = refs.branch(name) else { return Vec::new() };
+                let Some(branch) = refs.branches.iter().find(|branch| branch.ref_name() == *name) else { return Vec::new() };
                 let current = refs.current_branch().map(|current_branch| current_branch.name.as_str());
                 branch_context_menu(&branch.name, branch.is_current, branch.is_remote, branch.upstream.is_some(), current)
             }

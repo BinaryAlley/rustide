@@ -13,7 +13,7 @@ use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, Set
 use serde_json::{Value, json};
 
 use crate::{
-    agent_folders::{OUTSIDE_REFUSAL, path_in_repository, run_as_agent, window_above_the_solution},
+    agent_folders::{OUTSIDE_REFUSAL, end_of_command, path_in_repository, run_as_agent, window_above_the_solution},
     changes_window::{ChangesWindow, snapshot_of},
     compare_staged::{line_above_one_editor, shown},
     compared_commits_tab::state,
@@ -367,13 +367,16 @@ fn choose_commit_file_when_an_agent_runs_it_should_stay_in_its_folders() {
         let refused = [".rustide/kept.txt", ".rustide/not-there.txt", "src/Moved.txt"].map(|path| choose(&window.git.shell, path));
         let still = window.git.state("comparison.active");
         let chosen = choose(&window.git.shell, "src/Zone.cs");
+        let missing = choose(&window.git.shell, "src/not-there.txt");
 
         // Assert
         let [CommandOutcome::Failed { message }, others @ ..] = &refused else { panic!("in a tab: {is_in_a_tab}: {refused:?}") };
         assert_eq!(message, "This did not run. The folder is closed.", "in a tab: {is_in_a_tab}");
         assert!(others.iter().all(|other| *other == refused[0]), "in a tab: {is_in_a_tab}: {refused:?}");
         assert!(is_comparison_of(&still, "kept.txt"), "in a tab: {is_in_a_tab}: {still}");
-        assert_eq!(chosen, CommandOutcome::Completed, "in a tab: {is_in_a_tab}");
+        assert_eq!(end_of_command(&window.git.shell, &chosen), ("finished".to_owned(), None), "in a tab: {is_in_a_tab}");
+        let (status, reason) = end_of_command(&window.git.shell, &missing);
+        assert!(status == "failed" && reason.is_some_and(|told| told.contains("not one of the files")), "in a tab: {is_in_a_tab}");
         let state = window.wait_state("comparison.active", |state| is_comparison_of(state, "Zone.cs"));
         assert!(is_comparison_of(&state, "Zone.cs"), "in a tab: {is_in_a_tab}: {state}");
     }
@@ -558,12 +561,15 @@ fn toggle_commit_folder_when_an_agent_runs_it_should_stay_in_its_folders() {
     let is_still_expanded = window.is_drawn("git-commit-files-row-3");
     let allowed = toggle(&window.git.shell, "src");
     window.git.window.run_until_parked();
+    let missing = toggle(&window.git.shell, "not-there");
 
     // Assert
     let refusal = CommandOutcome::Failed { message: "This did not run. The folder is closed.".to_owned() };
     assert_eq!(refused, [refusal.clone(), refusal]);
     assert!(is_still_expanded, "nothing collapses");
-    assert_eq!(allowed, CommandOutcome::Completed);
+    assert_eq!(end_of_command(&window.git.shell, &allowed), ("finished".to_owned(), None));
+    let no_folder = "There is no such folder among the files of this commit.".to_owned();
+    assert_eq!(end_of_command(&window.git.shell, &missing), ("failed".to_owned(), Some(no_folder)));
     assert!(!window.is_drawn("git-commit-files-row-3"), "the folder that is open to the agent collapses");
 }
 

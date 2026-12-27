@@ -26,7 +26,7 @@ use rustide_workspace::TabWords;
 
 use crate::{
     ChangeKind, CommitFile, ComparedCommits, ComparedNames, ComparedWay, GitService, RepositoryPath, RepositoryReader,
-    agent_paths::{NO_SUCH_NAME, follow_then},
+    agent_paths::{CHOSEN_OTHERWISE, NO_SUCH_NAME, follow_as_operation},
     changes_filter::ChangesFilter,
     changes_rows::absolute_os_path,
     commit_file_tree::CommitFileTree,
@@ -108,13 +108,15 @@ pub(crate) struct ComparedCommitsTab {
     pub(crate) shown: ShownFile,
     /// The read of the chosen file that is under way.
     reading_file: Option<Task<()>>,
-    /// What looks whether an agent may use the file that it wants to be shown. Until that is known, the one before stays chosen.
+    /// What looks which file is the next one for an agent. Until that is known, the one before stays chosen.
     checking_file: Option<Task<()>>,
+    /// The operation of an agent that has chosen a file, while it is looked up whether it may use that one. Until that is known, the one before stays chosen.
+    choosing: Option<u64>,
     /// The next file, read ahead, or being read.
     ahead: Option<ReadAhead>,
     /// The branches that are at another commit by now, by the names people know.
     pub(crate) moved: Vec<String>,
-    /// What looks whether a branch has moved, with the number of the repository's state that it looks at.
+    /// What looks whether a branch has moved, with the number of the read of the repository after which it looks.
     looking: Option<(u64, Task<()>)>,
     /// The comparison that was drawn last, when another one has taken its place since: if it had the keyboard, that one gets it.
     replaced: Option<Entity<ComparisonDocument>>,
@@ -218,6 +220,7 @@ impl ComparedCommitsTab {
             shown: ShownFile::Nothing,
             reading_file: None,
             checking_file: None,
+            choosing: None,
             ahead: None,
             moved: Vec::new(),
             looking: None,
@@ -241,7 +244,7 @@ impl ComparedCommitsTab {
 
     /// Returns whether both ends or the chosen file are being read.
     pub(crate) const fn is_reading(&self) -> bool {
-        self.reading.is_some() || self.reading_file.is_some() || self.checking_file.is_some()
+        self.reading.is_some() || self.reading_file.is_some() || self.checking_file.is_some() || self.choosing.is_some()
     }
 
     /// Returns the number that parts of the state with the same content have.
@@ -436,12 +439,13 @@ impl ComparedCommitsTab {
         Ok(())
     }
 
-    /// Shows the comparison of the file at `path`, once it is read, on behalf of whoever runs the command (COMPARE-075).
+    /// Shows the comparison of the file at `path`, once it is read, on behalf of whoever runs the command (COMPARE-075). For an agent it is looked up first
+    /// where the paths lead, so the number of an operation is returned (COMPARE-105).
     ///
     /// # Errors
     ///
     /// Returns why not: an agent may not use the file, or it does not differ.
-    pub(crate) fn choose(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn choose(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let access = FileAccess::now(context);
         // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
         self.check_named(path, &access, context)?;
@@ -450,18 +454,22 @@ impl ComparedCommitsTab {
         let named = paths.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
         if access.is_unrestricted() {
             self.show(&file, StepDirection::Next, context);
-            return Ok(());
+            return Ok(None);
         }
         // A link can lead elsewhere since somebody looked. What is shown stays until it is known that the agent may use the file.
-        self.checking_file = Some(follow_then(named, access, context, move |this, checked, update_context| {
-            this.checking_file = None;
-            if checked.is_ok() {
-                this.show(&file, StepDirection::Next, update_context);
-            }
+        self.checking_file = None;
+        self.choosing = Some(follow_as_operation(named, access, context, move |this, operation, checked, update_context| {
+            let is_wanted = this.choosing.take_if(|latest| *latest == operation).is_some();
             this.tell(update_context);
+            checked?;
+            if !is_wanted {
+                return Err(CHOSEN_OTHERWISE.to_owned());
+            }
+            this.show(&file, StepDirection::Next, update_context);
+            Ok(())
         }));
         self.tell(context);
-        Ok(())
+        Ok(self.choosing)
     }
 
     /// Returns the nearest file in `direction` from the chosen one, in the order that is shown, that can be compared for whoever asks right now. A file that is
@@ -492,6 +500,7 @@ impl ComparedCommitsTab {
         // A link can lead elsewhere since somebody looked, and then the file is passed over as others are that are closed to the agent.
         let asker = CommandDispatcher::origin(context);
         let looking = self.look(asker, access, self.followed.known_to(asker).cloned(), context);
+        self.choosing = None;
         self.checking_file = Some(context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
             looking.await;
             let gone_on = task_context.update(|app| {
@@ -513,13 +522,13 @@ impl ComparedCommitsTab {
         Ok(())
     }
 
-    /// Collapses or expands the folder at `path`.
+    /// Collapses or expands the folder at `path`. For an agent it is looked up first where the path leads, so the number of an operation is returned.
     ///
     /// # Errors
     ///
     /// Returns why not: an agent may not use the folder, there is no such folder, or a list is shown. Whether the filter leaves the folder is not said, because
     /// that could tell an agent the name of a file that is withheld from it (COMPARE-105).
-    pub(crate) fn toggle_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn toggle_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let access = FileAccess::now(context);
         let named = self.check_named(&RepositoryPath::from_bytes(path.as_bytes().to_vec()), &access, context)?;
         if self.layout.is_list {
@@ -530,17 +539,14 @@ impl ComparedCommitsTab {
         if access.is_unrestricted() {
             self.layout.toggle_folder(folder);
             self.arrange(context);
-            return Ok(());
+            return Ok(None);
         }
-        let checking = follow_then(named.into_iter().collect(), access, context, move |this, checked, update_context| {
-            if checked.is_ok() {
-                this.layout.toggle_folder(folder);
-                this.arrange(update_context);
-            }
-        });
-        // Each such command counts, so a later one does not take the place of this one.
-        checking.detach();
-        Ok(())
+        Ok(Some(follow_as_operation(named.into_iter().collect(), access, context, move |this, _, checked, update_context| {
+            checked?;
+            this.layout.toggle_folder(folder);
+            this.arrange(update_context);
+            Ok(())
+        })))
     }
 
     /// Arranges the files in the background as the layout says now. What is shown stays until then.
@@ -708,6 +714,7 @@ impl ComparedCommitsTab {
         };
         self.reading_file = None;
         self.checking_file = None;
+        self.choosing = None;
         self.arranging = None;
         self.ahead = None;
         self.moved.clear();
@@ -733,6 +740,10 @@ impl ComparedCommitsTab {
         } else {
             self.chosen = None;
             self.shown = ShownFile::Nothing;
+        }
+        // A branch can have moved while both were read, and nothing else would tell that.
+        if let Some(git) = self.service.upgrade() {
+            self.follow_repository(&git, context);
         }
         self.tell(context);
     }
@@ -769,6 +780,7 @@ impl ComparedCommitsTab {
         });
         self.reading_file = None;
         self.checking_file = None;
+        self.choosing = None;
         let access = FileAccess::now(context);
         let ready =
             self.ahead.take_if(|ahead| ahead.path == file.path && ahead.versions.is_some() && access.is_unrestricted()).and_then(|ahead| ahead.versions);
@@ -893,10 +905,11 @@ impl ComparedCommitsTab {
         }
     }
 
-    /// Looks in the background whether a compared branch is at another commit, once for each state of the repository (COMPARE-077).
+    /// Looks in the background whether a compared branch is at another commit, once after each read of the repository, whose state can be the same although a
+    /// branch has moved (COMPARE-077).
     fn follow_repository(&mut self, service: &Entity<GitService>, context: &mut Context<'_, Self>) {
         let git = service.read(context);
-        let number = git.state_number();
+        let number = git.refs_epoch();
         if self.looking.as_ref().is_some_and(|(known, _)| *known == number) || self.reading.is_some() || !self.is_of_branches() {
             return;
         }

@@ -251,11 +251,11 @@ impl GitService {
         let mut value = self.branches.branches_json(snapshot, part);
         let context_menu_branch = self.branch_picker_view.as_ref().and_then(|view| view.read(app).context_menu_branch().cloned());
         let context_menu = context_menu_branch
-            .as_deref()
-            .and_then(|name| {
+            .as_ref()
+            .and_then(|(name, is_remote)| {
                 let listing = self.branches.listing()?;
                 let snapshot = snapshot?;
-                let branch = listing.named(name)?;
+                let branch = if *is_remote { listing.remote_named(name) } else { listing.local_named(name) }?;
                 let is_current = !branch.is_remote && snapshot.branch.as_deref() == Some(branch.name.as_str());
                 let is_ongoing = snapshot.ongoing_operation.is_some();
                 Some(context_menu_items(branch, is_current, is_ongoing))

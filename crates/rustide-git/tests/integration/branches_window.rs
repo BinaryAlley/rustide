@@ -3,6 +3,7 @@
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, VisualTestContext, px, size};
 use rustide_git::{fixtures::TestRepository, register_git_changes_window};
+use rustide_user_interface::StateRegistry;
 use serde_json::{Value, json};
 
 use crate::{
@@ -206,6 +207,39 @@ fn branch_picker_keys_when_pressed_should_change_the_tab_open_the_context_menu_a
     assert_eq!(after_first_escape.get("isContextMenuOpen"), Some(&json!(false)));
     assert_eq!(after_first_escape.get("isPickerOpen"), Some(&json!(true)), "Esc closes the menu first");
     assert_eq!(after_second_escape.get("isPickerOpen"), Some(&json!(false)), "then the picker");
+}
+
+/// Covers COMPARE-106 and GITBRANCH-011: a branch of the server that is called like a local one is the one that its row compares.
+#[test]
+fn branch_picker_when_a_local_branch_is_called_like_one_of_the_server_should_compare_the_chosen_one() {
+    // Arrange
+    let repository = repository_with_remote();
+    repository.git(["update-ref", "refs/heads/origin/topic", "main"]).expect("git works");
+    let topic = repository.git(["rev-parse", "refs/remotes/origin/topic"]).expect("git works");
+    let mut window = window_with_changes(shell_with_repository(&repository));
+    open_picker(&mut window);
+    press(&mut window, "ctrl-tab");
+    let shown = branches(&window.shell);
+    let is_topic = |row: &&Value| row.get("name") == Some(&json!("origin/topic")) && row.get("isRemote") == Some(&json!(true));
+    let is_remote = |row: &&Value| row.get("isRemote") == Some(&json!(true));
+    let remotes = shown.get("branches").and_then(Value::as_array).cloned().unwrap_or_default();
+    let row = remotes.iter().filter(is_remote).position(|entry| is_topic(&entry)).unwrap_or_else(|| panic!("the branch is listed: {shown}"));
+    right_click(&mut window, format!("git-branch-picker-row-{row}").leak());
+    let menu = branches(&window.shell).get("contextMenu").and_then(Value::as_array).cloned().unwrap_or_default();
+    let index = menu.iter().position(|entry| entry.get("command") == Some(&json!("git.compare-with-current-branch"))).expect("the menu has the row");
+    let has_rename = menu.iter().any(|entry| entry.get("label") == Some(&json!("Rename")));
+
+    // Act
+    let is_drawn = window.click(format!("menu-0-row-{index}").leak());
+
+    // Assert
+    let files = |shell: &GitShell| shell.context.read(|app| StateRegistry::read(app, "comparison.files")).unwrap_or_default();
+    window.shell.wait_until("both are read", |waiting| files(waiting).get("isReading") == Some(&json!(false)));
+    let read = files(&window.shell);
+    assert!(is_drawn, "the row is drawn");
+    assert!(!has_rename, "the state has the menu of the branch of the server: {menu:?}");
+    assert_eq!(field(&read, "/base/commit"), Some(json!(topic.trim())), "{read}");
+    assert_eq!(field(&read, "/base/name"), Some(json!("origin/topic")));
 }
 
 /// Covers GITBRANCH-011: a right click on a row that is not the current branch opens its menu with Checkout, Rename and Delete available, and a branch of

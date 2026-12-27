@@ -439,6 +439,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - When no file is chosen, as after an agent opened the tab to which all files are closed, "Choose a file to compare."
     stands in place of the comparison.
   - Two commits have no "Switch Branches", because the older one is always Base (COMPARE-074).
+  - Both branches are looked up at once, and everything else is asked of the two commits found then, so what is shown is
+    of one state also when a branch moves meanwhile. The line of COMPARE-077 tells of such a move once the read is done
+    (decision, 2026-12-27).
 - **COMPARE-074** (CMP-4) — **Which is which.** Base is the left side. For "Compare with Current Branch" the chosen
   branch is Base and the current one Compare (published: "BugFix with main"). For two commits the older one is Base,
   whatever was clicked first: the one from which the other comes, or else the one with the earlier committer date
@@ -794,7 +797,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     not known yet. The state `editor.agent-commands` has the last ten of each agent, each with its `status` (`running`,
     `finished` or `failed`) and, when it failed, the sentence of the status bar as its `message`. An agent reads only its
     own, and a person those of every agent. The same holds for the commands of a text with notes beside its lines
-    (GITLINK-041) and for `git.undo-difference` (COMPARE-082) (decision).
+    (GITLINK-041), for `git.undo-difference` (COMPARE-082) and for the commands that choose a file or collapse a folder
+    among the files of a commit or of two commits (COMPARE-072, COMPARE-073) (decision). A choice before whose look has
+    ended another file is chosen has failed (decision, 2026-12-27). A command that opens a comparison, or something with
+    one in it, answers "completed", as it does for whoever opens something: the state of what it opened says the rest.
   - `git.peek-difference` for a path behind a link that leads outside answers with the sentence of a file outside, also
     when no document has the file open and whether or not a file is there.
   - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there. An
@@ -827,7 +833,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   is not found, begins with "-" or has a line break or another control character, is refused, so that no argument is
   taken for an option of Git. Reading a version
   starts no program that the repository names, except as GITBASE-097 allows (decision). A branch is one of this
-  repository or, when it has none of that name, one of the server; nothing else that Git can read as a commit counts. A
+  repository or, when it has none of that name, one of the server; nothing else that Git can read as a commit counts. One
+  of the server can also be named whole, such as `refs/remotes/origin/main`. The menus of branches do so, and the tab
+  shows it as `origin/main` all the same, so a branch of this repository with that name is not taken for it. Two names of
+  one branch are refused as one branch (decision, 2026-12-27). A
   commit is named by at least four digits of its id, never by an expression such as `HEAD~1`. That holds also when a
   branch is called like these digits (decision, 2026-12-27).
 ### Speed

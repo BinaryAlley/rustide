@@ -1,6 +1,9 @@
 //! Integration tests for reading two commits or two branches with the installed Git (COMPARE-073, COMPARE-074, COMPARE-106).
 
-use std::fs;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use rustide_git::{ChangeKind, ComparedCommits, ComparedNames, ComparedWay, RepositoryPath, RepositoryReader as _, fixtures::TestRepository};
 
@@ -21,6 +24,25 @@ pub(crate) fn repository_with_parted_branches() -> TestRepository {
     repository.git(["checkout", "--quiet", "main"]).expect("git works");
     repository.commit_file("shared.txt", "changed on main\n").expect("git works");
     repository
+}
+
+/// Makes Git write down from now on what it runs in `repository`, and returns the file.
+///
+/// # Errors
+///
+/// Returns why the configuration of its user could not be changed.
+pub(crate) fn trace_git(repository: &TestRepository) -> io::Result<PathBuf> {
+    let trace = repository.root().join("trace.txt");
+    let configuration = fs::read_to_string(repository.user_configuration())?;
+    let target = trace.to_string_lossy().replace('\\', "/");
+    fs::write(repository.user_configuration(), format!("{configuration}[trace2]\n\tnormalTarget = \"{target}\"\n"))?;
+    Ok(trace)
+}
+
+/// Returns the commands that Git has begun according to `trace`, in order.
+pub(crate) fn commands_in(trace: &Path) -> Vec<String> {
+    let written = fs::read_to_string(trace).unwrap_or_default();
+    written.lines().filter_map(|line| line.split_once(" start ").map(|(_, command)| command.trim().to_owned())).collect()
 }
 
 /// Reads what `names` names in `repository`.
@@ -123,6 +145,60 @@ fn start_compared_read_when_a_branch_is_only_on_the_server_should_find_it() {
     // Assert
     assert_eq!(compared.compare.reference.as_deref(), Some("refs/remotes/origin/topic"));
     assert_eq!(compared.compare.title(), "origin/topic");
+}
+
+/// Covers COMPARE-106: a branch of the server can be named whole, so that a branch of this repository with the same name is not taken for it.
+#[test]
+fn start_compared_read_when_a_branch_of_the_server_is_named_whole_should_take_that_one() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    repository.git(["update-ref", "refs/remotes/origin/topic", "feature"]).expect("git works");
+    repository.git(["update-ref", "refs/heads/origin/topic", "main~1"]).expect("git works");
+    let cases = [("origin/topic", "refs/heads/origin/topic", "main~1"), ("refs/remotes/origin/topic", "refs/remotes/origin/topic", "feature")];
+
+    for (name, reference, commit) in cases {
+        // Act
+        let compared = read(&repository, branches("main", name, ComparedWay::Direct)).expect("both branches are there");
+
+        // Assert
+        assert_eq!(compared.compare.reference.as_deref(), Some(reference), "{name}");
+        assert_eq!((compared.compare.commit.id.clone(), compared.compare.title()), (id_of(&repository, commit), "origin/topic".to_owned()), "{name}");
+    }
+    let both = read(&repository, branches("origin/topic", "refs/remotes/origin/topic", ComparedWay::Direct)).expect("they are two branches");
+    assert_ne!(both.base.commit.id, both.compare.commit.id);
+}
+
+/// Covers COMPARE-106: two names of one branch are one branch.
+#[test]
+fn start_compared_read_when_both_names_are_one_branch_should_say_so() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    repository.git(["update-ref", "refs/remotes/origin/topic", "feature"]).expect("git works");
+
+    // Act
+    let compared = read(&repository, branches("origin/topic", "refs/remotes/origin/topic", ComparedWay::Direct));
+
+    // Assert
+    assert_eq!(compared.err().as_deref(), Some("Both are the same branch, so there is nothing to compare."));
+}
+
+/// Covers COMPARE-073: both branches are looked up at once and everything else is asked of the commits found then, so that a branch that moves meanwhile
+/// cannot mix two states.
+#[test]
+fn start_compared_read_when_two_branches_are_compared_should_look_them_up_once() {
+    // Arrange
+    let repository = repository_with_parted_branches();
+    let trace = trace_git(&repository).expect("Git can be told to write down what it runs");
+
+    // Act
+    let compared = read(&repository, branches("main", "feature", ComparedWay::SinceParted));
+
+    // Assert
+    let ran = commands_in(&trace);
+    assert!(compared.is_ok(), "{compared:?}");
+    assert_eq!(ran.iter().filter(|command| command.contains("for-each-ref")).count(), 1, "{ran:?}");
+    let later: Vec<_> = ran.iter().filter(|command| !command.contains("for-each-ref")).collect();
+    assert!(!later.is_empty() && later.iter().all(|command| !command.contains("main") && !command.contains("feature")), "{later:?}");
 }
 
 #[test]

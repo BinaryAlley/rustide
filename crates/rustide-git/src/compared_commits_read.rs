@@ -9,6 +9,12 @@ use crate::{
     running_program::RunningProgram,
 };
 
+/// What the whole names of the branches of the servers begin with.
+pub(crate) const REMOTE_BRANCHES: &str = "refs/remotes/";
+
+/// What is said when both names are those of one branch.
+pub(crate) const SAME_BRANCH: &str = "Both are the same branch, so there is nothing to compare.";
+
 /// How many digits of a commit's id are needed to name it, the fewest that Git takes.
 const SHORTEST_ID: usize = 4;
 
@@ -48,7 +54,10 @@ pub(crate) fn find_commit(program: GitProgram, top_folder: PathBuf, id: &str) ->
 impl ComparedRead {
     /// Compares the branches called `base` and `compare` the way `way`, or directly when they have no commit in common.
     fn branches(&self, base: &str, compare: &str, way: ComparedWay) -> Result<ComparedCommits, String> {
-        let ((base_reference, base_id), (compare_reference, compare_id)) = (self.find_branch(base)?, self.find_branch(compare)?);
+        let [(base_reference, base_id), (compare_reference, compare_id)] = self.find_branches([base, compare])?;
+        if base_reference == compare_reference {
+            return Err(SAME_BRANCH.to_owned());
+        }
         let merge_base = self.merge_base(&base_id, &compare_id)?;
         let taken_way = if merge_base.is_some() { way } else { ComparedWay::Direct };
         let left = merge_base.as_deref().filter(|_| taken_way == ComparedWay::SinceParted).unwrap_or(&base_id);
@@ -87,15 +96,21 @@ impl ComparedRead {
         })
     }
 
-    /// Returns the whole name and the newest commit of the branch called `name`: one of this repository, or else one of the server.
-    fn find_branch(&self, name: &str) -> Result<(String, String), String> {
-        let unknown = || format!("There is no branch \"{name}\".");
-        if name.is_empty() || name.starts_with('-') {
-            return Err(unknown());
+    /// Returns the whole names and the newest commits of the branches called `names`, looked up at once so that both are of one state (COMPARE-073). Each is
+    /// one of this repository, or else one of the server, unless it is named whole as one of the server (COMPARE-106).
+    fn find_branches(&self, names: [&str; 2]) -> Result<[(String, String); 2], String> {
+        let unknown = |name: &str| format!("There is no branch \"{name}\".");
+        if let Some(refused) = names.into_iter().find(|name| name.is_empty() || name.starts_with('-')) {
+            return Err(unknown(refused));
         }
-        let wanted = [format!("refs/heads/{name}"), format!("refs/remotes/{name}")];
-        let [local, remote] = &wanted;
-        let listing = self.text(&["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", local, remote])?;
+        let wanted = names.map(|name| {
+            let whole = name.starts_with(REMOTE_BRANCHES).then(|| name.to_owned());
+            [whole, Some(format!("refs/heads/{name}")), Some(format!("{REMOTE_BRANCHES}{name}"))].map(Option::unwrap_or_default)
+        });
+        let format = "--format=%(refname)%00%(objectname)%00%(symref)";
+        let patterns = wanted.iter().flatten().map(String::as_str).filter(|reference| !reference.is_empty());
+        let arguments: Vec<&str> = ["for-each-ref", format].into_iter().chain(patterns).collect();
+        let listing = self.text(&arguments)?;
         // Git takes the names as patterns, so more than was asked for can be listed. What stands for another branch, such as `origin/HEAD`, is none itself.
         let known: Vec<(&str, &str)> = listing
             .lines()
@@ -105,8 +120,12 @@ impl ComparedRead {
                 target.is_empty().then_some((reference, commit))
             })
             .collect();
-        let found = wanted.iter().find_map(|reference| known.iter().find(|(listed, _)| listed == reference));
-        found.map(|(reference, commit)| ((*reference).to_owned(), (*commit).to_owned())).ok_or_else(unknown)
+        let found = |name: &str, references: &[String; 3]| {
+            let first = references.iter().find_map(|reference| known.iter().find(|(listed, _)| listed == reference));
+            first.map(|(reference, commit)| ((*reference).to_owned(), (*commit).to_owned())).ok_or_else(|| unknown(name))
+        };
+        let ([base, compare], [of_base, of_compare]) = (names, &wanted);
+        Ok([found(base, of_base)?, found(compare, of_compare)?])
     }
 
     /// Returns the whole id of the commit whose id begins with `id`. Expressions that Git understands besides ids are none.
