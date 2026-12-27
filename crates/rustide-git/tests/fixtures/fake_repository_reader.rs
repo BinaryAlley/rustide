@@ -12,8 +12,8 @@ use rustide_text::{EncodingDetection, LineEnding, TextEncoding};
 use rustide_workspace::TextFile;
 
 use crate::{
-    BranchListing, CommitFile, CommittedVersion, GitConfiguration, GitMessage, HistoryCommit, RepositoryPath, RepositoryReader, RepositoryReading,
-    RunningBranchRead, RunningRead,
+    AnnotatedLines, AnnotationRequest, BranchListing, CommitFile, CommittedVersion, GitConfiguration, GitMessage, HistoryCommit, RepositoryPath,
+    RepositoryReader, RepositoryReading, RunningAnnotationRead, RunningBranchRead, RunningRead, StoredText,
 };
 
 /// The text each committed file answers with, by commit and path.
@@ -55,13 +55,20 @@ pub struct FakeRepositoryReader {
     commit_file_answers: Arc<Mutex<CommitFileAnswers>>,
     /// The commits that can be found.
     commits: Arc<Mutex<Vec<HistoryCommit>>>,
+    /// Where started reads of who changed the lines of a file go.
+    annotation_started: Sender<FakeAnnotationRead>,
+    /// Those that the test has not taken yet.
+    annotation_reads: Receiver<FakeAnnotationRead>,
 }
 
 impl Default for FakeRepositoryReader {
     fn default() -> Self {
         let (started, reads) = async_channel::unbounded();
         let (branch_started, branch_reads) = async_channel::unbounded();
+        let (annotation_started, annotation_reads) = async_channel::unbounded();
         Self {
+            annotation_started,
+            annotation_reads,
             started,
             reads,
             branch_started,
@@ -87,6 +94,11 @@ impl FakeRepositoryReader {
     /// Returns the next branch read that was started, or `None` when none was since the last call.
     pub fn next_branch_read(&self) -> Option<FakeBranchRead> {
         self.branch_reads.try_recv().ok()
+    }
+
+    /// Returns the next read of who changed the lines of a file, or `None` when none was started since the last call.
+    pub fn next_annotation_read(&self) -> Option<FakeAnnotationRead> {
+        self.annotation_reads.try_recv().ok()
     }
 
     /// Makes every read of the file `path` in `commit` answer with `text`, or with no version when `None`.
@@ -147,6 +159,24 @@ impl RepositoryReader for FakeRepositoryReader {
         let (sender, result) = async_channel::bounded(1);
         let _is_sent = self.branch_started.try_send(FakeBranchRead { top_folder: top_folder.to_owned(), sender }).is_ok();
         RunningBranchRead { result, guard: None }
+    }
+
+    fn read_stored_text(
+        &self,
+        top_folder: &Path,
+        commit: &str,
+        path: &RepositoryPath,
+        _detection: EncodingDetection,
+        _limit: usize,
+    ) -> Result<StoredText, String> {
+        let text = self.read_committed_file(top_folder, commit, path);
+        text.map(|stored| StoredText { path: path.clone(), text: stored }).ok_or_else(|| "The last commit does not have this file.".to_owned())
+    }
+
+    fn start_annotation_read(&self, _top_folder: &Path, request: AnnotationRequest) -> RunningAnnotationRead {
+        let (sender, found) = async_channel::unbounded();
+        let _is_sent = self.annotation_started.try_send(FakeAnnotationRead { request, found: sender }).is_ok();
+        RunningAnnotationRead { found, guard: None }
     }
 
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
@@ -244,6 +274,27 @@ impl FakeBranchRead {
     /// Returns whether whoever started the read does not want its result any more.
     pub fn is_unwanted(&self) -> bool {
         self.sender.is_closed()
+    }
+}
+
+/// A read of who changed the lines of a file that tells what the test says and ends when it is dropped.
+#[derive(Debug)]
+pub struct FakeAnnotationRead {
+    /// What is asked.
+    pub request: AnnotationRequest,
+    /// Where the lines go.
+    pub found: Sender<Result<AnnotatedLines, String>>,
+}
+
+impl FakeAnnotationRead {
+    /// Tells `lines`, or why Git cannot, and returns whether anybody still wanted it.
+    pub fn tell(&self, lines: Result<AnnotatedLines, String>) -> bool {
+        self.found.try_send(lines).is_ok()
+    }
+
+    /// Returns whether whoever started the read does not want its result any more.
+    pub fn is_unwanted(&self) -> bool {
+        self.found.is_closed()
     }
 }
 

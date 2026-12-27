@@ -527,6 +527,7 @@ pub(crate) fn editor_in_use(entry: &DocumentEntry, app: &App) -> Result<Entity<E
 }
 
 /// Returns the text editor that shows the document `entry`.
+///
 /// # Errors
 ///
 /// Returns why there is none: another editor shows it.

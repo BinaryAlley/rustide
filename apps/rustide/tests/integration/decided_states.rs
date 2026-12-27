@@ -49,6 +49,7 @@ const READABLE: &[&str] = &[
     "find-in-files.results-windows",
     "find-in-files.search",
     "find-in-files.window",
+    "git.annotations",
     "git.branch-dialog",
     "git.branches",
     "git.changed-files",

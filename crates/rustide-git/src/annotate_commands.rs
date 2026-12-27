@@ -1,0 +1,214 @@
+//! Blame (Annotate): the command that shows who changed the lines of a file, the tabs that it opens, and the state `git.annotations` (GITLINK-040 to
+//! GITLINK-045).
+
+use std::{path::Path, rc::Rc};
+
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, FileAccess, StatePart, StateRegistry, active_document, open_document};
+use serde_json::Value;
+
+use crate::{
+    GitService, RepositoryPath,
+    annotation_reading::{AnnotationReading, ReadTexts, ShownText},
+    annotation_tab::AnnotationTab,
+    changes_commands::TOGGLE_ANNOTATE,
+    compare_commands::{ExistingVersions, WantedComparison},
+};
+
+/// The input of the command.
+const PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "path",
+    description: "The absolute path of the file; the file of the active document when left out.",
+    kind: ParameterKind::Path,
+    is_required: false,
+}];
+
+/// The state.
+const ANNOTATIONS: &str = "git.annotations";
+
+/// What agents read about the state.
+const DESCRIPTION: &str = "Who changed each line of the file in the active tab last, when git.toggle-annotate has opened that, or null. It is only { withheld: true } when the file is closed to the agent. Its list is `lines`, from firstLine on (counted from 0) out of lineCount. Each has its number `line` from 1 and isCommitted: false for a line that was added or changed since `commit`, the last commit; null while Git has not told of it; and true with the commit, author, email, date and message (its first line), and with path and originalLine, where the line was in that commit. path is null and isPathWithheld true when that path is closed to the agent. isHistoryCutOff says that the history on this computer begins with that commit, so the line can be older. While isReading is true, more lines get their notes. problem says why some have none. Parts with the same stateNumber belong together.";
+
+/// What is said of a file that the last commit does not have.
+const NOT_IN_COMMIT: &str = "The last commit does not have this file, so there is nobody to name beside its lines.";
+
+/// Registers the command and the state, which work with `service`.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the command is already registered.
+pub(crate) fn register_annotate(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
+    let command = Command::new(TOGGLE_ANNOTATE, "Blame (Annotate)").with_icon("annotate").with_parameters(PARAMETERS).with_agent_access(AgentAccess::Harmless);
+    let annotated = service.downgrade();
+    let run = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
+        let known = annotated.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned())?;
+        known.update(run_app, |git, context| git.annotate(arguments.get("path"), context))
+    });
+    CommandDispatcher::register(app, command, Some(run))?;
+    let enabled = service.downgrade();
+    let has_commit = move |enabled_app: &App| {
+        enabled.upgrade().is_some_and(|git| git.read(enabled_app).state().usable_snapshot().is_ok_and(|snapshot| snapshot.commit.is_some()))
+    };
+    CommandDispatcher::set_enablement(app, TOGGLE_ANNOTATE, Rc::new(has_commit));
+    let reader = |reader_app: &App, part: StatePart| {
+        active_annotations(reader_app).map_or(Value::Null, |tab| tab.read(reader_app).to_json(part.start(), |items| part.read_items(items), reader_app))
+    };
+    if let Err(id) = StateRegistry::register_long(app, ANNOTATIONS, DESCRIPTION, Rc::new(reader)) {
+        tracing::error!(id, "the state of the notes beside lines could not be registered");
+    }
+    let prepare =
+        |prepare_app: &mut App| active_annotations(prepare_app).map_or_else(|| Task::ready(()), |tab| tab.update(prepare_app, AnnotationTab::look_for_reading));
+    StateRegistry::set_preparation(app, ANNOTATIONS, Rc::new(prepare));
+    Ok(())
+}
+
+/// Returns the active tab when it shows who changed the lines of a file.
+fn active_annotations(app: &App) -> Option<Entity<AnnotationTab>> {
+    active_document(app)?.view().clone().downcast::<AnnotationTab>().ok()
+}
+
+impl GitService {
+    /// Shows the file at `path`, or that of the active document, with who changed its lines last, once it is read. What goes wrong then is said in the message
+    /// bar. For an agent the file has to be in its folders: its name decides here, and where it leads is looked up before Git reads anything (GITBASE-098).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing is shown: there is no usable repository or no commit, the path names no file that the last commit has, or an agent may not use it.
+    fn annotate(&mut self, path: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let (origin, access) = (CommandDispatcher::origin(context), FileAccess::now(context));
+        if let Some(named) = path.map(Path::new).filter(|named| named.is_absolute()) {
+            // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
+            access.check(named, None)?;
+        }
+        let (place, wanted) = self.wanted_annotation(path, context).inspect_err(|message| {
+            if !matches!(origin, CommandOrigin::Agent(_)) {
+                self.show_information(message.clone(), context);
+            }
+        })?;
+        access.check(&wanted.file, None)?;
+        let shown = open_document(context, &wanted.file).and_then(|entry| entry.text_snapshot(context)).map_or(ShownText::OnDisk, ShownText::Open);
+        let reading = self.annotation_reading(wanted, shown, access);
+        context
+            .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                let (known, texts) = read_in_background(reading, task_context).await;
+                let opened = service.update(task_context, |git, update_context| match texts {
+                    Ok(read) => {
+                        CommandDispatcher::run_for(update_context, origin, |origin_app| git.open_annotations(place, &known, read, origin_app));
+                        // Another commit can have been checked out while the texts were read.
+                        git.follow_last_commit(update_context);
+                    }
+                    Err(message) => git.show_information(message, update_context),
+                });
+                if let Err(error) = opened {
+                    tracing::debug!(%error, "Git ended before it told who changed the lines of a file");
+                }
+            })
+            .detach();
+        Ok(())
+    }
+
+    /// Returns the file that `path` or the active tab names, with its version in the last commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no such version, in a sentence.
+    fn wanted_annotation(&self, path: Option<&str>, app: &App) -> Result<(RepositoryPath, WantedComparison), String> {
+        if self.state().usable_snapshot()?.commit.is_none() {
+            return Err("The repository has no commit yet, so there is nobody to name beside the lines.".to_owned());
+        }
+        let shown_already = if path.is_none() { active_annotations(app).map(|tab| tab.read(app).file().to_string_lossy().into_owned()) } else { None };
+        let (place, wanted) = self.wanted_comparison(path.or(shown_already.as_deref()), app)?;
+        match wanted.existing {
+            ExistingVersions::Both => Ok((place, wanted)),
+            ExistingVersions::Present => Err(NOT_IN_COMMIT.to_owned()),
+            ExistingVersions::Committed => Err("This file was deleted, so there are no lines to put notes beside.".to_owned()),
+        }
+    }
+
+    /// Returns what it takes to read the texts of `wanted`, of which `shown` gets the notes, for whoever has `access`.
+    fn annotation_reading(&self, wanted: WantedComparison, shown: ShownText, access: FileAccess) -> AnnotationReading {
+        AnnotationReading {
+            reader: self.repository_reader(),
+            guard: self.reading_guard(),
+            top_folder: wanted.top_folder,
+            commit: wanted.commit,
+            committed_place: wanted.committed_place,
+            file: wanted.file,
+            detection: wanted.detection,
+            shown,
+            access,
+        }
+    }
+
+    /// Shows what `reading` has read of the file at `place` in its tab, and brings that to the front.
+    fn open_annotations(&mut self, place: RepositoryPath, reading: &AnnotationReading, texts: ReadTexts, app: &mut App) {
+        let identifier = AnnotationTab::identifier_of(&reading.file);
+        let documents = self.documents_well();
+        let known = documents.read(app).find(&identifier).and_then(|entry| entry.view().clone().downcast::<AnnotationTab>().ok());
+        if let Some(tab) = known {
+            tab.update(app, |shown, context| shown.take(reading, texts, context));
+            if let Err(error) = documents.update(app, |well, context| well.activate(&identifier, context)) {
+                tracing::debug!(%error, "the tab with who changed the lines of a file is gone");
+            }
+            return;
+        }
+        let tab = app.new(|context| AnnotationTab::new(identifier, place, reading, texts, context));
+        self.open_annotations.retain(|open| open.upgrade().is_some());
+        self.open_annotations.push(tab.downgrade());
+        let entry = DocumentEntry::new(&tab, app);
+        documents.update(app, |well, context| well.open(entry, context));
+    }
+
+    /// Reads the notes again in every open tab that has those of another commit than `commit`, for the text that it shows (GITLINK-041).
+    pub(crate) fn follow_annotations(&mut self, commit: &str, context: &mut Context<'_, Self>) {
+        self.open_annotations.retain(|open| open.upgrade().is_some());
+        let outdated: Vec<Entity<AnnotationTab>> =
+            self.open_annotations.iter().filter_map(WeakEntity::upgrade).filter(|tab| tab.read(context).wanted_commit != commit).collect();
+        for tab in outdated {
+            let file = tab.read(context).file().to_string_lossy().into_owned();
+            let shown = tab.read(context).text(context);
+            tab.update(context, |known, _| commit.clone_into(&mut known.wanted_commit));
+            let wanted = self.wanted_annotation(Some(&file), context).and_then(|(_, found)| Ok((found, shown.ok_or("The tab has no text.")?)));
+            // This goes on with what is open, whoever has opened it. Agents are told of it by the paths as they are then.
+            let access = FileAccess::of(context, CommandOrigin::Rustide);
+            match wanted {
+                Ok((found, text)) => Self::read_again(tab.downgrade(), self.annotation_reading(found, ShownText::Open(text), access), context),
+                Err(reason) => tab.update(context, |known, tab_context| known.fail(reason, tab_context)),
+            }
+        }
+    }
+
+    /// Reads what `reading` says for `tab`, unless yet another commit is checked out by then.
+    fn read_again(tab: WeakEntity<AnnotationTab>, reading: AnnotationReading, context: &Context<'_, Self>) {
+        context
+            .spawn(async move |_, task_context: &mut AsyncApp| {
+                let (known, texts) = read_in_background(reading, task_context).await;
+                let taken = tab.update(task_context, |shown, tab_context| {
+                    if shown.wanted_commit == known.commit {
+                        match texts {
+                            Ok(read) => shown.take(&known, read, tab_context),
+                            Err(reason) => shown.fail(reason, tab_context),
+                        }
+                    }
+                });
+                if let Err(error) = taken {
+                    tracing::debug!(%error, "a tab with who changed the lines was closed before it was brought up to date");
+                }
+            })
+            .detach();
+    }
+}
+
+/// Reads what `reading` says away from the user interface thread, and returns both.
+async fn read_in_background(reading: AnnotationReading, context: &AsyncApp) -> (AnnotationReading, Result<ReadTexts, String>) {
+    context
+        .background_spawn(async move {
+            let texts = reading.read();
+            (reading, texts)
+        })
+        .await
+}
+
+/// The tabs that show who changed the lines of a file.
+pub(crate) type OpenAnnotations = Vec<WeakEntity<AnnotationTab>>;

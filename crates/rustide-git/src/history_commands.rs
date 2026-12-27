@@ -422,7 +422,7 @@ pub(crate) fn commit_file_context_menu(path: &str, commit: &str) -> Vec<MenuItem
         MenuItem::CommandRow(MenuCommandRow::new(OPEN_CHANGED_FILE).with_label("Open").with_argument("path", path)),
         MenuItem::CommandRow(MenuCommandRow::new(VIEW_FILE_HISTORY).with_label("View History").with_argument("path", path)),
         MenuItem::CommandRow(compare),
-        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_ANNOTATE).with_label("Blame (Annotate)")),
+        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_ANNOTATE).with_label("Blame (Annotate)").with_argument("path", path)),
     ]
 }
 

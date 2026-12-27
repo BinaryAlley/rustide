@@ -176,11 +176,15 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   documentation). Decisions:
   - The tab shows the file as it was when the command ran, with the changes that are not saved. Running it again
     brings the tab up to date, with the caret in its line.
-  - When another commit is checked out, the notes are read again for the same text, and the title follows.
+  - When another commit is checked out, the notes are read again for the same text, and the title follows. When that
+    fails, for example because the new commit does not have the file, the notes go and the tab says why above the text.
+  - The command itself is disabled only without a usable repository or a commit. For a new or deleted file the menu rows
+    are disabled where the menu knows of it, and otherwise the command says in the message bar why it opens nothing.
+  - Agents are told the title without the commit where titles are listed, unless they may read closed files.
   - Whether a file is text is found out when it is read, so for one that is none the command says so in the message bar
     and opens nothing. The same holds for a file above 16 MiB.
   - A row in a menu annotates the file that it is for, as it is now, also in the files of an older commit.
-  - Without a `path` it takes the active document.
+  - Without a `path` it takes the active document, or the file of the active tab with notes.
 - **GITLINK-042** (L4) — Lines changed since the last commit show "Not committed" (decision; the product "Local",
   observed). Rustide compares the text of that commit with the shown one for it, so line endings and the encoding make
   no line a changed one (decision). The empty line behind the last line break has no note.

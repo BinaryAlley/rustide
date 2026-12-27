@@ -18,7 +18,7 @@ use rustide_user_interface::{
 use rustide_workspace::NodeKind;
 
 use crate::{
-    GitService, RepositoryPath, RepositorySnapshot,
+    ChangeKind, GitService, RepositoryPath, RepositorySnapshot,
     changes_commands::{COMPARE_WITH_UNMODIFIED, IGNORE_AND_UNTRACK, STAGE, TOGGLE_ANNOTATE, UNDO_CHANGES, UNSTAGE, VIEW_FILE_HISTORY},
     changes_rows::absolute_path_text,
     solution_explorer_status::SolutionExplorerStatus,
@@ -155,6 +155,9 @@ fn file_menu(snapshot: &RepositorySnapshot, status: &SolutionExplorerStatus, pat
     let is_only_staged =
         repository_path(snapshot, path).and_then(|relative| relative.to_path()).is_some_and(|relative| status.has_only_staged_changes(&relative));
     let action = if is_only_staged { UNSTAGE } else { STAGE };
+    // The last commit does not have a new file (GITLINK-041).
+    let is_new = repository_path(snapshot, path).is_some_and(|place| snapshot.files.iter().any(|file| file.path == place && file.kind == ChangeKind::Added));
+    let annotate = MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_ANNOTATE).with_argument("path", &text).available_when(!is_new));
     vec![
         MenuItem::Command(COMMIT_OR_STASH),
         path_row(action, &text),
@@ -162,7 +165,7 @@ fn file_menu(snapshot: &RepositorySnapshot, status: &SolutionExplorerStatus, pat
         MenuItem::Separator,
         path_row(VIEW_FILE_HISTORY, &text),
         path_row(COMPARE_WITH_UNMODIFIED, &text),
-        path_row(TOGGLE_ANNOTATE, &text),
+        annotate,
         MenuItem::Separator,
         path_row(IGNORE_AND_UNTRACK, &text),
     ]

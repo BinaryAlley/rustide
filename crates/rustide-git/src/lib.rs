@@ -7,8 +7,12 @@
 mod agent_operations;
 mod agent_paths;
 mod agent_reach;
+mod annotate_commands;
 mod annotated_lines;
 mod annotation_read;
+mod annotation_reading;
+mod annotation_tab;
+mod annotations;
 mod author_image_downloader;
 mod author_picture_url;
 mod author_pictures;

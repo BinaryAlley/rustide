@@ -12,7 +12,7 @@ use rustide_commands::CommandOrigin;
 use rustide_platform::{PathDestination, PathMap, PathSet};
 use rustide_user_interface::FileAccess;
 
-use crate::{CommitFile, agent_paths::NO_SUCH_NAME, changes_filter::ChangesFilter, changes_rows::absolute_os_path};
+use crate::{CommitFile, RepositoryPath, agent_paths::NO_SUCH_NAME, changes_filter::ChangesFilter, changes_rows::absolute_os_path};
 
 /// Where the paths of the files that differ were found to lead.
 ///
@@ -27,8 +27,12 @@ impl FollowedPlaces {
     /// Follows the paths of `files`, both of a renamed one, in the repository at `top_folder`. The disk is asked about none whose name whoever `access` belongs
     /// to may not use (MCPOPTIONS-062). This reads the disk, so it belongs on a background thread.
     pub(crate) fn of(top_folder: &Path, files: &[CommitFile], access: &FileAccess) -> Self {
+        Self::of_paths(top_folder, files.iter().flat_map(|file| [file.old_path.as_ref(), Some(&file.path)]).flatten(), access)
+    }
+
+    /// Follows `paths` as [`Self::of`] does.
+    pub(crate) fn of_paths<'path>(top_folder: &Path, paths: impl Iterator<Item = &'path RepositoryPath>, access: &FileAccess) -> Self {
         let mut folders = PathMap::<Vec<PathBuf>>::default();
-        let paths = files.iter().flat_map(|file| [file.old_path.as_ref(), Some(&file.path)]).flatten();
         for path in paths.filter_map(|path| absolute_os_path(top_folder, path)).filter(|path| access.check(path, None).is_ok()) {
             let Some(folder) = path.parent() else { continue };
             if let Some(known) = folders.get_mut(folder) {

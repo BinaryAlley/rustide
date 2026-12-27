@@ -29,6 +29,7 @@ use crate::{
     OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, RunningRead, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
     SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind,
     agent_operations::{AgentClaim, AgentLookUp},
+    annotate_commands::{OpenAnnotations, register_annotate},
     author_image_downloader::AuthorImageDownloader,
     author_picture_url::{PictureAddress, normalized_email},
     author_pictures::{AuthorPictureCommit, AuthorPictures, picture_from_bytes},
@@ -233,6 +234,8 @@ pub struct GitService {
     conflict_baseline: BTreeMap<RepositoryPath, Option<u64>>,
     /// The comparisons with the last commit that were opened, which follow it (COMPARE-051).
     pub(crate) open_comparisons: Vec<OpenComparison>,
+    /// The tabs that show who changed the lines of a file (GITLINK-041).
+    pub(crate) open_annotations: OpenAnnotations,
     /// The open comparisons in which a version from the index has part, which are looked at after each reading (COMPARE-051).
     pub(crate) followed_comparisons: Vec<FollowedComparison>,
     /// The numbers of stage operations whose conflict markers the user confirmed to stage anyway (GITCONFLICT-021).
@@ -816,6 +819,7 @@ impl GitService {
             bar_message: None,
             conflict_baseline: BTreeMap::new(),
             open_comparisons: Vec::new(),
+            open_annotations: OpenAnnotations::new(),
             followed_comparisons: Vec::new(),
             confirmed_marker_stages: BTreeSet::new(),
             running_push_target: None,
@@ -897,6 +901,7 @@ impl GitService {
         register_git_status_bar(app, service);
         register_git_menu(app, service)?;
         register_compare_with_unmodified(app, service)?;
+        register_annotate(app, service)?;
         register_compare_with_previous(app, service)?;
         register_compare_conflict(app, service)?;
         register_undo_difference(app, service)?;

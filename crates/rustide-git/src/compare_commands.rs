@@ -68,7 +68,7 @@ pub(crate) struct OpenComparison {
 
 /// Which of the two versions of a file exist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExistingVersions {
+pub(crate) enum ExistingVersions {
     /// Both.
     Both,
     /// The file is new.
@@ -81,19 +81,19 @@ enum ExistingVersions {
 #[derive(Clone)]
 pub(crate) struct WantedComparison {
     /// Which versions there are.
-    existing: ExistingVersions,
+    pub(crate) existing: ExistingVersions,
     /// The repository's top folder.
-    top_folder: PathBuf,
+    pub(crate) top_folder: PathBuf,
     /// The last commit.
-    commit: String,
+    pub(crate) commit: String,
     /// The file.
-    file: PathBuf,
+    pub(crate) file: PathBuf,
     /// The path of the file in that commit, which differs when it was renamed since.
-    committed_place: RepositoryPath,
+    pub(crate) committed_place: RepositoryPath,
     /// That path on this computer.
     committed_path: PathBuf,
     /// How the encoding of the file is found.
-    detection: EncodingDetection,
+    pub(crate) detection: EncodingDetection,
 }
 
 /// Reads the version of a file in a commit for a comparison, as often as that wants it.
@@ -228,6 +228,7 @@ impl GitService {
     /// keeps the version it has, whose name says from which commit it is.
     pub(crate) fn follow_last_commit(&mut self, context: &mut Context<'_, Self>) {
         let Some(commit) = self.state().snapshot().and_then(|snapshot| snapshot.commit.clone()) else { return };
+        self.follow_annotations(&commit, context);
         self.open_comparisons.retain(|known| known.view.upgrade().is_some());
         let mut outdated = Vec::new();
         for known in self.open_comparisons.iter_mut().filter(|known| known.commit != commit) {

@@ -192,17 +192,13 @@ const FILTER_TEXT: &[CommandParameter] =
 pub(crate) fn placeholder_commands() -> Vec<Command> {
     let mut commands: Vec<Command> = undecided_commands().into_iter().map(Command::not_implemented).collect();
     commands.extend(
-        [
-            (TOGGLE_OPEN_COMMIT_FILE_AS_DEFAULT_ACTION, "Open File as Default Action", None),
-            (TOGGLE_ANNOTATE, "Blame (Annotate)", Some("annotate")),
-            (VIEW_FILE_HISTORY, "View History", Some("view-history")),
-        ]
-        .into_iter()
-        .map(|(id, label, icon)| match icon {
-            Some(icon) => Command::new(id, label).with_icon(icon),
-            None => Command::new(id, label),
-        })
-        .map(Command::not_implemented),
+        [(TOGGLE_OPEN_COMMIT_FILE_AS_DEFAULT_ACTION, "Open File as Default Action", None), (VIEW_FILE_HISTORY, "View History", Some("view-history"))]
+            .into_iter()
+            .map(|(id, label, icon)| match icon {
+                Some(icon) => Command::new(id, label).with_icon(icon),
+                None => Command::new(id, label),
+            })
+            .map(Command::not_implemented),
     );
     commands
 }

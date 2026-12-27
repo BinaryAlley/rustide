@@ -335,17 +335,25 @@ fn context_menu_when_a_file_is_right_clicked_should_have_the_rows_for_it() {
         changed("new.txt", ChangeSection::Changes, ChangeKind::Added),
     ];
     let now = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
-    let compare = |compared: &'static str| [later(&["-", "View History"]), now(&[compared]), later(&["Blame (Annotate)", "-"])].concat();
-    let of_known = [now(&["Undo Changes"]), compare("Compare with Unmodified..."), now(&["Ignore and Untrack item"])].concat();
+    let compare = |compared: &'static str, annotate: &'static str| [later(&["-", "View History"]), now(&[compared, annotate, "-"])].concat();
+    let of_known = [now(&["Undo Changes"]), compare("Compare with Unmodified...", "Blame (Annotate)"), now(&["Ignore and Untrack item"])].concat();
     let cases = [
-        ("staged", "staged.txt", [now(&["Open", "Unstage"]), compare("Compare with Unmodified..."), now(&["Ignore and Untrack item"])].concat()),
+        (
+            "staged",
+            "staged.txt",
+            [now(&["Open", "Unstage"]), compare("Compare with Unmodified...", "Blame (Annotate)"), now(&["Ignore and Untrack item"])].concat(),
+        ),
         ("changes", "modified.txt", [now(&["Open", "Stage"]), of_known.clone()].concat()),
         ("changes", "deleted.txt", [now(&["Open (disabled)", "Stage"]), of_known].concat()),
         (
             "changes",
             "new.txt",
-            [now(&["Open", "Stage"]), compare("Compare with Unmodified... (disabled)"), now(&["Delete", "Ignore this local item", "Ignore this extension"])]
-                .concat(),
+            [
+                now(&["Open", "Stage"]),
+                compare("Compare with Unmodified... (disabled)", "Blame (Annotate) (disabled)"),
+                now(&["Delete", "Ignore this local item", "Ignore this extension"]),
+            ]
+            .concat(),
         ),
     ];
 

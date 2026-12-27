@@ -16,6 +16,7 @@ mod agent_turns;
 mod agent_turns_after_saving;
 mod agent_waiting_operations;
 mod annotated_lines;
+mod annotations_tab;
 mod branches_operations;
 mod branches_questions;
 mod branches_reading;
