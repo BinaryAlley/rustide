@@ -32,7 +32,7 @@ fn edit_with_lines_of_when_lines_are_replaced_should_change_nothing_else() {
         ("a removed line", "a\nb\nc\n", 1..2, "a\nc\n", 1..1, "a\nc\n"),
         ("Windows line breaks stay", "a\r\nb\r\nc\r\n", 1..2, "a\nX\nY\nc\n", 1..3, "a\r\nX\r\nY\r\nc\r\n"),
         ("Unix line breaks stay", "a\nb\nc", 1..2, "a\r\nX\r\nc", 1..2, "a\nX\nc"),
-        ("mixed line breaks of other lines stay", "a\r\nb\nc\rd\n", 1..2, "a\nX\nc\nd\n", 1..2, "a\r\nX\r\nc\rd\n"),
+        ("mixed line breaks of other lines stay", "a\r\nb\nc\rd\n", 1..2, "a\nX\nc\nd\n", 1..2, "a\r\nX\nc\rd\n"),
         ("a text of one line takes the breaks of the other", "a", 1..1, "a\r\nb\r\nc", 1..3, "a\r\nb\r\nc"),
         ("the last line without a line break", "a\nb", 1..2, "a\nX", 1..2, "a\nX"),
         ("a line break at the end comes", "a\nb", 2..2, "a\nb\n", 2..3, "a\nb\n"),
