@@ -89,8 +89,8 @@ const PATH: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
-/// The input of [`TOGGLE_COMPARED_FOLDER`].
-const FOLDER: &[CommandParameter] = &[CommandParameter {
+/// The input of [`TOGGLE_COMPARED_FOLDER`] and of the command that does the same in the details of a commit.
+pub(crate) const FOLDER: &[CommandParameter] = &[CommandParameter {
     name: "path",
     description: "The path of the folder below the repository's top folder, as the tree shows it.",
     kind: ParameterKind::Text,

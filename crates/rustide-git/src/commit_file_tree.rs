@@ -80,6 +80,12 @@ impl CommitFileTree {
         Self { rows }
     }
 
+    /// Returns whether the tree of `files` has the folder whose key is `folder`, also when a folder around it is collapsed.
+    pub(crate) fn has_folder(files: &[CommitFile], folder: &str) -> bool {
+        let is_around = |file: &CommitFile| file.path.to_shown_text().strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+        !folder.is_empty() && files.iter().any(is_around)
+    }
+
     /// Returns `files` as a list sorted by `sort`, without folders (GITCHANGES-081).
     pub(crate) fn list<'files>(files: impl IntoIterator<Item = &'files CommitFile>, sort: SectionSort) -> Self {
         let mut sorted: Vec<&CommitFile> = files.into_iter().collect();

@@ -24,6 +24,9 @@ const COMPARE: &str = "git.compare-with-previous";
 /// The command that chooses a file in the details of a commit.
 const CHOOSE: &str = "git.choose-commit-file";
 
+/// The command that collapses or expands a folder in the details of a commit.
+const TOGGLE_FOLDER: &str = "git.toggle-commit-folder";
+
 /// The commit whose files are compared.
 const COMMIT: &str = "c1c2c3c4c5c6c7c8c9c0c1c2c3c4c5c6c7c8c9c0";
 
@@ -494,4 +497,69 @@ fn compare_with_previous_when_an_agent_compares_a_file_should_stay_in_its_folder
         }
         assert!(!changes.bar_text().contains("secret"), "case: {case}, message bar: {}", changes.bar_text());
     }
+}
+
+/// Covers GITHISTORY-050 and COMPARE-100: a folder in the details of a commit collapses and expands with the command and with its arrow, in the window and in a
+/// tab, and a folder that the commit does not have is answered with a message. Without details the command cannot run.
+#[test]
+fn toggle_commit_folder_when_run_should_collapse_and_expand_a_folder_that_is_there() {
+    for is_in_a_tab in [false, true] {
+        // Arrange
+        let (mut window, commit) = window_with_two_files().expect("the window opens");
+        let was_enabled = window.git.shell.is_enabled(TOGGLE_FOLDER);
+        drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+        window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+        if is_in_a_tab {
+            drop(window.run("git.open-commit-details-in-new-tab", &[]));
+            window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+        }
+
+        // Act
+        let mut drawn = vec![window.is_drawn("git-commit-files-row-2")];
+        let known = [(); 2].map(|()| {
+            let outcome = window.run(TOGGLE_FOLDER, &[("path", "src")]);
+            window.git.window.run_until_parked();
+            drawn.push(window.is_drawn("git-commit-files-row-2"));
+            outcome
+        });
+        window.click_at("git-commit-files-row-0-chevron");
+        drawn.push(window.is_drawn("git-commit-files-row-2"));
+        let unknown = ["nothing", "src/Order.cs", "sr"].map(|path| window.run(TOGGLE_FOLDER, &[("path", path)]));
+
+        // Assert
+        assert_eq!((was_enabled, known), (false, [CommandOutcome::Completed, CommandOutcome::Completed]), "in a tab: {is_in_a_tab}");
+        assert_eq!(drawn, [true, false, true, false], "in a tab: {is_in_a_tab}");
+        assert!(unknown.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "in a tab: {is_in_a_tab}, {unknown:?}");
+    }
+}
+
+/// Covers COMPARE-104 and COMPARE-105: an agent collapses a folder that is open to it. A closed one it is refused with the same sentence whether or not the
+/// commit has it, and nothing collapses.
+#[test]
+fn toggle_commit_folder_when_an_agent_runs_it_should_stay_in_its_folders() {
+    // Arrange
+    let repository = example_repository();
+    repository.write("private/kept.txt", "kept\n").expect("the file can be written");
+    repository.commit_file("src/Zone.cs", "zone\n").expect("git works");
+    let commit = repository.git(["rev-parse", "HEAD"]).expect("the head").trim().to_owned();
+    let mut window = open(repository).expect("the window opens");
+    let closed = ClosedFolder::new(window.repo.folder().join("private"), "This did not run. The folder is closed.");
+    window.git.shell.context.update(|app| ClosedFolders::close(app, closed));
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    drop(window.wait_state("git.commit-files", |files| files["fileCount"] == json!(2)));
+    let toggle = |shell: &GitShell, path: &str| run_as_agent(shell, None, &[], TOGGLE_FOLDER, &[("path", path)]);
+
+    // Act
+    let refused = ["private", "private/not-there"].map(|path| toggle(&window.git.shell, path));
+    window.git.window.run_until_parked();
+    let is_still_expanded = window.is_drawn("git-commit-files-row-3");
+    let allowed = toggle(&window.git.shell, "src");
+    window.git.window.run_until_parked();
+
+    // Assert
+    let refusal = CommandOutcome::Failed { message: "This did not run. The folder is closed.".to_owned() };
+    assert_eq!(refused, [refusal.clone(), refusal]);
+    assert!(is_still_expanded, "nothing collapses");
+    assert_eq!(allowed, CommandOutcome::Completed);
+    assert!(!window.is_drawn("git-commit-files-row-3"), "the folder that is open to the agent collapses");
 }

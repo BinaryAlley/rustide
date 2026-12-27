@@ -566,6 +566,7 @@ const HARMLESS: &[&str] = &[
     "git.toggle-changes-node",
     "git.toggle-changes-section",
     "git.toggle-commit-details-full-height",
+    "git.toggle-commit-folder",
     "git.toggle-commit-selection",
     "git.toggle-compared-filter",
     "git.toggle-compared-folder",

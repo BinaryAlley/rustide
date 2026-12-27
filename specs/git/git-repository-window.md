@@ -201,6 +201,8 @@ THEMEDARK-175 to THEMEDARK-183.
     file and collapsed folders of its own (decision).
   - Selecting a file, in the details or in such a tab, runs `git.choose-commit-file` (COMPARE-100). `git.commit-files`
     (GITHISTORY-091) goes on telling the files of the details in the window, not those of a tab (decision).
+  - Collapsing and expanding a folder of the files, in the details or in such a tab, runs `git.toggle-commit-folder`
+    (COMPARE-100).
   - "Reset ▾" holds "Reset and Keep Changes (--mixed)" and "Reset and Delete Changes (--hard)" (GITHISTORY-061).
   - "..." beside it holds "New Tag..."; "Cherry-Pick", disabled for a commit of the current branch; "Copy Commit ID" and
     "Copy Commit Details"; and "Go to Parent" (Alt+PgDn).

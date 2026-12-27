@@ -1,12 +1,12 @@
 //! Reading the paths of files that a command names, and following those that an agent names, before anything is done with them (COMPARE-100, COMPARE-105).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use rustide_commands::CommandArguments;
 use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage};
 
-use crate::RepositoryPath;
+use crate::{RepositoryPath, changes_rows::absolute_os_path};
 
 /// What is said of a file whose name this computer cannot have, so that nobody can tell where it would lie.
 pub(crate) const NO_SUCH_NAME: &str = "This computer cannot have a file with this name.";
@@ -19,6 +19,20 @@ pub(crate) const NO_SUCH_NAME: &str = "This computer cannot have a file with thi
 /// Returns that there is none.
 pub(crate) fn path_argument(arguments: &CommandArguments) -> Result<RepositoryPath, String> {
     arguments.get("path").and_then(RepositoryPath::from_text).ok_or_else(|| "The path is missing or is none.".to_owned())
+}
+
+/// Returns where the file or folder at `path` below `top_folder` is on this computer, if it can have that name, after checking by the name alone that whoever has
+/// `access` may use it.
+///
+/// # Errors
+///
+/// Returns why not.
+pub(crate) fn check_named(top_folder: &Path, path: &RepositoryPath, access: &FileAccess) -> Result<Option<PathBuf>, String> {
+    match absolute_os_path(top_folder, path) {
+        Some(on_disk) => access.check(&on_disk, None).map(|()| Some(on_disk)),
+        None if access.is_unrestricted() => Ok(None),
+        None => Err(NO_SUCH_NAME.to_owned()),
+    }
 }
 
 /// Checks in the background that `paths`, whose names were checked, lead where the agent that runs the command may use them, and then does `work` on its

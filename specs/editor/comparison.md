@@ -539,6 +539,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `git.compare-branches` | `branch`: Base; `with`: Compare, the current branch when left out; `way` (COMPARE-074) | | CMP-4 |
   | `git.compare-with-current-branch` | `branch`: Base; `way` | | CMP-4 |
   | `git.choose-commit-file`, enabled while the active tab shows the details of a commit (GITHISTORY-050) | `path`, below the top folder | | CMP-4 |
+  | `git.toggle-commit-folder`, enabled as that is: collapses or expands a folder of the files | `path`, below the top folder | | CMP-4 |
   | `git.choose-compared-file` | `path`, below the top folder | | CMP-4 |
   | `git.toggle-compared-folder`, for the tree only | `path`, below the top folder | | CMP-4 |
   | `git.toggle-changes-list-view`, that of the Git Changes window | | | CMP-4 |
@@ -646,6 +647,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     the list.
   - `git.choose-commit-file` does the same for the files of a commit. Where the paths lead is looked up on the disk
     first; what is shown stays until then, and stays when the file is refused, which the status bar says.
+  - `git.toggle-commit-folder` has the limits of `git.toggle-compared-folder`: a closed folder is refused with the same
+    sentence whether or not the commit has it.
 - **COMPARE-106** (CMP-4) — **Names of commits and branches** as arguments are looked up in the repository first, and what
   is not found, begins with "-" or has a line break or another control character, is refused, so that no argument is
   taken for an option of Git. Reading a version

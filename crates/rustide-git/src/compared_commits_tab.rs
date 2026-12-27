@@ -30,7 +30,7 @@ use crate::{
     changes_filter::ChangesFilter,
     changes_model::{SortColumn, shown_on_one_line},
     changes_rows::{absolute_os_path, list_path},
-    commit_file_tree::CommitTreeRow,
+    commit_file_tree::{CommitFileTree, CommitTreeRow},
     compare_commands::{CommittedReading, MISSING_VERSION, may_read},
     compared_commits_access::{Asker, FollowedFiles, FollowedPlaces},
     compared_commits_commands::{CHOOSE_COMPARED_FILE, SORT_COMPARED_FILES, TOGGLE_COMPARED_FOLDER, compared_files_menu},
@@ -505,8 +505,7 @@ impl ComparedCommitsTab {
         if self.layout.is_list {
             return Err("The files are shown as a list, which has no folders.".to_owned());
         }
-        let is_around = |file: &CommitFile| file.path.to_shown_text().strip_prefix(path).is_some_and(|rest| rest.starts_with('/'));
-        if path.is_empty() || !self.compared.as_ref().is_some_and(|compared| compared.files.iter().any(is_around)) {
+        if !self.compared.as_ref().is_some_and(|compared| CommitFileTree::has_folder(&compared.files, path)) {
             return Err("There is no such folder among the files that differ.".to_owned());
         }
         if access.is_unrestricted() {

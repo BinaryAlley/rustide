@@ -14,10 +14,11 @@ use rustide_user_interface::{ActiveTheme, CommandDispatcher, FileAccess, TreeVie
 
 use crate::{
     CommitFile, GitMessage, GitRepositoryWindow, GitService, RepositoryPath,
-    agent_paths::{NO_SUCH_NAME, follow_then, path_argument},
+    agent_paths::{check_named, follow_then, path_argument},
     changes_commands::COMPARE_WITH_PREVIOUS,
     changes_rows::absolute_os_path,
     commit_file_tree::{CommitFileTree, CommitTreeRow},
+    compared_commits_commands::FOLDER,
     history_comparison::DetailsComparison,
     history_details_tab::CommitDetailsTab,
     history_window::commit_file_tree_row,
@@ -25,6 +26,9 @@ use crate::{
 
 /// Shows the comparison of one of the files of the commit whose details are shown.
 pub(crate) const CHOOSE_COMMIT_FILE: CommandId = CommandId::new("git.choose-commit-file");
+
+/// Collapses or expands a folder of the files of the commit whose details are shown.
+pub(crate) const TOGGLE_COMMIT_FOLDER: CommandId = CommandId::new("git.toggle-commit-folder");
 
 /// The input of [`CHOOSE_COMMIT_FILE`].
 const PATH: &[CommandParameter] = &[CommandParameter {
@@ -176,14 +180,8 @@ impl CommitDetailsFiles {
     ///
     /// Returns why not: an agent may not use the file, or the commit does not change it.
     pub(crate) fn choose(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let access = FileAccess::now(context);
-        let service = self.service.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned())?;
-        let top_folder = service.read(context).state().usable_snapshot()?.top_folder.clone();
-        let named = |place: &RepositoryPath| match absolute_os_path(&top_folder, place) {
-            Some(on_disk) => access.check(&on_disk, None).map(|()| Some(on_disk)),
-            None if access.is_unrestricted() => Ok(None),
-            None => Err(NO_SUCH_NAME.to_owned()),
-        };
+        let (access, top_folder) = (FileAccess::now(context), self.top_folder(context)?);
+        let named = |place: &RepositoryPath| check_named(&top_folder, place, &access);
         // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
         named(path)?;
         let file = self.files.iter().find(|file| file.path == *path);
@@ -204,6 +202,52 @@ impl CommitDetailsFiles {
             }
         }));
         Ok(())
+    }
+
+    /// Collapses or expands the folder at `path`, on behalf of whoever runs the command (GITHISTORY-050).
+    ///
+    /// # Errors
+    ///
+    /// Returns why not: an agent may not use the folder, or the commit changes nothing in it.
+    pub(crate) fn toggle_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let access = FileAccess::now(context);
+        // First, so that nothing else is said about a folder outside (MCPOPTIONS-062).
+        let named = check_named(&self.top_folder(context)?, &RepositoryPath::from_bytes(path.as_bytes().to_vec()), &access)?;
+        if !CommitFileTree::has_folder(&self.files, path) {
+            return Err("There is no such folder among the files of this commit.".to_owned());
+        }
+        if access.is_unrestricted() {
+            self.toggle_shown_folder(path, context);
+            return Ok(());
+        }
+        let (folder, commit) = (path.to_owned(), self.commit.clone());
+        let checking = follow_then(named.into_iter().collect(), access, context, move |this, checked, update_context| {
+            if checked.is_ok() && this.commit == commit {
+                this.toggle_shown_folder(&folder, update_context);
+            }
+        });
+        // Each such command counts, so a later one does not take the place of this one.
+        checking.detach();
+        Ok(())
+    }
+
+    /// Collapses or expands the folder at `path`, which may be used.
+    fn toggle_shown_folder(&mut self, path: &str, context: &mut Context<'_, Self>) {
+        if !self.collapsed.remove(path) {
+            self.collapsed.insert(path.to_owned());
+        }
+        self.arrange(context);
+        context.notify();
+    }
+
+    /// Returns the top folder of the repository.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no repository that can be used.
+    fn top_folder(&self, app: &App) -> Result<PathBuf, String> {
+        let service = self.service.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned())?;
+        Ok(service.read(app).state().usable_snapshot()?.top_folder.clone())
     }
 
     /// Chooses the file at `path` and shows its comparison.
@@ -251,12 +295,7 @@ impl CommitDetailsFiles {
             }
             TreeViewEvent::Toggled(index) => {
                 if let Some(folder) = self.rows.get(*index).filter(|row| row.is_folder) {
-                    let key = folder.tooltip.clone();
-                    if !self.collapsed.remove(&key) {
-                        self.collapsed.insert(key);
-                    }
-                    self.arrange(context);
-                    context.notify();
+                    run_later(TOGGLE_COMMIT_FOLDER, CommandArguments::default().with("path", folder.tooltip.clone()), context);
                 }
             }
             TreeViewEvent::Activated(index) => {
@@ -301,20 +340,33 @@ fn active_files(app: &App) -> Option<Entity<CommitDetailsFiles>> {
     files.read(app).commit.is_some().then_some(files)
 }
 
-/// Registers the command that chooses a file in the details of a commit.
+/// Registers the commands that choose a file and collapse a folder in the details of a commit.
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when it is already registered.
+/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_commit_files(app: &mut App) -> Result<(), CommandError> {
-    let command = Command::new(CHOOSE_COMMIT_FILE, "Compare File of Commit").with_parameters(PATH).with_agent_access(AgentAccess::Harmless);
-    let run = Rc::new(|arguments: &CommandArguments, run_app: &mut App| {
+    register_in_details(app, (CHOOSE_COMMIT_FILE, "Compare File of Commit"), PATH, |shown, arguments, context| shown.choose(&path_argument(arguments)?, context))?;
+    register_in_details(app, (TOGGLE_COMMIT_FOLDER, "Expand or Collapse Folder"), FOLDER, |shown, arguments, context| {
+        shown.toggle_folder(arguments.get("path").unwrap_or_default(), context)
+    })
+}
+
+/// Registers the command `id` with `label` and `parameters`, which runs `run` with the files of the details that the active tab shows, and is enabled while it
+/// shows some.
+fn register_in_details(
+    app: &mut App,
+    (id, label): (CommandId, &'static str),
+    parameters: &'static [CommandParameter],
+    run: impl Fn(&mut CommitDetailsFiles, &CommandArguments, &mut Context<'_, CommitDetailsFiles>) -> Result<(), String> + 'static,
+) -> Result<(), CommandError> {
+    let command = Command::new(id, label).with_parameters(parameters).with_agent_access(AgentAccess::Harmless);
+    let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
         let files = active_files(run_app).ok_or_else(|| "The active tab shows no details of a commit.".to_owned())?;
-        let place = path_argument(arguments)?;
-        files.update(run_app, |shown, context| shown.choose(&place, context))
+        files.update(run_app, |shown, context| run(shown, arguments, context))
     });
-    CommandDispatcher::register(app, command, Some(run))?;
-    CommandDispatcher::set_enablement(app, CHOOSE_COMMIT_FILE, Rc::new(|enabled_app| active_files(enabled_app).is_some()));
+    CommandDispatcher::register(app, command, Some(handler))?;
+    CommandDispatcher::set_enablement(app, id, Rc::new(|enabled_app| active_files(enabled_app).is_some()));
     Ok(())
 }
 
