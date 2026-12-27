@@ -104,6 +104,17 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   where it is, unless nobody has scrolled yet; then the first difference is shown.
 - **COMPARE-016** (CMP-2) — **After a restart** (decision) a kept comparison of files or commits opens again from the
   names of its texts. When one of them is gone, the tab says so (COMPARE-063).
+  - That holds for two files; a file with the last commit, and from the sections Changes and Staged Changes; a file of a
+    commit with the version before; the tab that compares two commits or branches (COMPARE-073); and the tab with the
+    details of a commit (GITHISTORY-050). They come back with their solution as files do, in their places among the tabs
+    (SOLSTATE-035). Comparisons of the versions of a file in conflict do not, because the conflict can be over (decision).
+  - Only names, commit ids and options are kept, and never a text. So a file is compared with what is the last commit or
+    the staged version now, and a branch with the commit that it is at now. A commit that is gone, a repository that is
+    not the one of the solution any more and a file that a version does not have are told in the tab (decision).
+  - One of two files that is gone has its side say so, with "Try Again"; the other side stays readable (decision).
+  - The caret and the place of the text at the right come back as in a file (SOLSTATE-021), in place of the first
+    difference. A tab that compares commits or shows one begins with its first file again (decision).
+  - What a tab that came back shows an agent follows COMPARE-105, as for any other (decision).
 
 ### The upper line
 

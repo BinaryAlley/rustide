@@ -85,7 +85,7 @@ project, 2026-12-19).
   seconds after documents were opened, closed, moved or activated, so that a crash or a power cut loses little
   (decision). Scrolling and moving the caret alone are written with the next of these.
 - **SOLSTATE-025** (stage 1) — **Not remembered**: text that was not saved, the steps of Undo, and documents that have no
-  file (decision).
+  file, but for those of SOLSTATE-035 (decision).
 - **SOLSTATE-026** (stage 1) — **The user goes first.** A document that the user opens while the others come back stays the
   active one. Coming back is no jump of the navigation history, and no step of it (decision).
 - **SOLSTATE-027** (stage 1) — **Documents outside the solution's folder** come back as well. If an agent opened the
@@ -126,6 +126,22 @@ project, 2026-12-19).
   (EDITOR-139), regions that were collapsed, and the split of an editor, of which the pane with the focus gives the
   place. A document that came back is colored by meaning once it is shown for the first time, so that hundreds of them
   do not keep the language service from the one on screen (decision, 2026-12-24).
+- **SOLSTATE-035** (stage 1) — **Tabs that are no files** come back too when their feature can tell them in words and open
+  them again from these, such as a comparison (COMPARE-016) (decision, 2026-12-27).
+  - They keep their order among the files, are pinned or not as before, and take part in the order of use. Previews are
+    left out, as with files (DOCWELL-054), and which of them belong to a solution is as for files (SOLSTATE-029).
+  - Their tabs are there at once, with their titles. Only the one that is active is read; each of the others when it is
+    shown for the first time. Until then it says "Opening...". When it cannot be opened, the tab says why, and tries again
+    when it is shown the next time. Closing the tab gives the opening up, and one that is opened after the user has gone
+    to another tab does not become the active one.
+  - What is kept are names, ids, paths and options, and the place in the text (SOLSTATE-021), but nothing that a file or a
+    repository holds. Paths inside the solution's folder are kept relative to it.
+  - They are opened for the person. When an agent opened the solution, none of them comes back, and they stay remembered
+    (SOLSTATE-031).
+  - One whose feature is not there, or whose words make no sense, is left out without a word but in the log. At most 200
+    come back, the ones in front.
+  - A tab that was not opened yet closes with its solution and stays remembered. One that was opened stays open, as it
+    does without this (RECENTSLN-008).
 
 ### The tree
 
