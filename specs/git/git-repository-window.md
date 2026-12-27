@@ -209,7 +209,14 @@ THEMEDARK-175 to THEMEDARK-183.
     (COMPARE-100).
   - When the files of a commit cannot be read, the details and such a tab say why in the place of the tree, and
     `git.commit-files` and the state of the tab have it as `problem`. "Changes" then has no number, nothing is compared,
-    and the commands for the files are disabled (decision).
+    and the commands for the files are disabled (decision). A person reads Git's reason. An agent reads as `problem`, in
+    both states, only that the files could not be read, because the reason can hold paths that are closed to it
+    (COMPARE-105, decision).
+  - The tree of the files, in the details and in such a tab, takes the keys as those of the Git Changes window do, while
+    it has the focus, which a press in it gives: the arrows, Home, End, Page Up and Page Down move the selection, which
+    shows the comparison of a file as a click does; Right expands a folder and Left collapses it, or goes to the folder
+    around the row; Enter opens the comparison of a file in a tab, as a double click does, and expands or collapses a
+    folder; the menu key and Shift+F10 open the context menu of the selected file below its row (decision).
   - "Reset ▾" holds "Reset and Keep Changes (--mixed)" and "Reset and Delete Changes (--hard)" (GITHISTORY-061).
   - "..." beside it holds "New Tag..."; "Cherry-Pick", disabled for a commit of the current branch; "Copy Commit ID" and
     "Copy Commit Details"; and "Go to Parent" (Alt+PgDn).

@@ -532,8 +532,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - It is the same document, so editing works in it (observed: the light bulb shows there). When the last difference
     under it is gone, it stays open and says "No changes" (decision).
   - Files with the marks of "File changes" (GITLINK-034) have no such view: Alt+F8 says why in the status bar
-    (decision). That holds for a new file, also a staged one, since the last commit does not have it, and while the
-    tracking mode of EDITOR-007 is "File changes". With change tracking off, the view opens as ever (decision).
+    (decision). That holds for a new file, also a staged one, since the last commit does not have it, for a file whose
+    rename is staged, since the last commit does not have it under this path ("Compare with Unmodified" is there for
+    it), and while the tracking mode of EDITOR-007 is "File changes". With change tracking off, the view opens as ever (decision).
 - **COMPARE-088** (CMP-5) — **One click or two** (documented): the setting of COMPARE-094 says whether a click, a double
   click or nothing opens it from the margin. Alt+F8 always does. A press that belongs to the mark neither selects the
   line nor moves the caret of the document. With "Double click" the first press, and with "Off" every press, is one in
@@ -632,7 +633,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   The view of COMPARE-087 is told by the state of its document as `peekDifference`, null without one: the `line` it
   stands below, its height in `rows`, `hasKeyboard`, the `pane` as in PEEK-026, the `title`, `changes` as its upper line
   tells them, and `lineActions`, the texts of the buttons that name lines. While it has the keyboard, `comparison.active`
-  is the comparison in it. For an agent that may not read the comparison (COMPARE-105) it is only `withheld` (decision).
+  is the comparison in it. For an agent that may not read the comparison (COMPARE-105) it is only `withheld`. Before
+  each reading by an agent it is looked up where the files lie now, as for `comparison.active` (decision).
 - **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073, null when the active
   tab is none: its list `files` with `path`, `oldPath` and `letter`; `fileCount` and `firstFile`; `kind` (`branches`,
   `commits`); both ends, `base` and `compare`, with `name` (null for a commit), `commit`, `author`, `date` and
@@ -690,6 +692,13 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     closed place, that of a file outside its folders (MCPOPTIONS-059) or of Git's folder (GITBASE-098), before anything
     else is looked at. Otherwise "disabled right now" would tell whether there are differences. Menus and toolbars show
     these commands to the agent as disabled, always.
+  - A command of an agent that acts on a comparison, in a tab or between the lines of a document, first looks up in the
+    background where both paths lead now, and only then acts, whether or not the agent has read the state since a link was
+    put in place. What is wrong with its arguments is said at once. When a path turns out to be closed, or another
+    comparison is the active one by then, nothing changes and the status bar says why. A person's command looks up
+    nothing and waits for nothing.
+  - `git.peek-difference` for a path behind a link that leads outside answers with the sentence of a file outside, also
+    when no document has the file open and whether or not a file is there.
   - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there.
   - In `comparison.files` a file of which one path is closed to the agent is `{ "withheld": true }` at its place in the
     list, and nothing else; it counts in `fileCount`. As `chosenFile` it is the same.
@@ -708,9 +717,11 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     `git.choose-compared-file` refuses any other with the sentence of the closed place, whether or not the file is in
     the list.
   - `git.choose-commit-file` does the same for the files of a commit. Where the paths lead is looked up on the disk
-    first; what is shown stays until then, and stays when the file is refused, which the status bar says.
+    first; what is shown stays until then, and stays when the file is refused, which the status bar says. That holds for
+    every path: only when it is open to the agent is it told that the commit does not have the file.
   - `git.toggle-commit-folder` has the limits of `git.toggle-compared-folder`: a closed folder is refused with the same
-    sentence whether or not the commit has it.
+    sentence whether or not the commit has it, also when only a link leads it outside. An agent may collapse and expand a
+    folder that is open to it also when closed files are below it: that shows and changes nothing of them.
 - **COMPARE-106** (CMP-4) — **Names of commits and branches** as arguments are looked up in the repository first, and what
   is not found, begins with "-" or has a line break or another control character, is refused, so that no argument is
   taken for an option of Git. Reading a version
