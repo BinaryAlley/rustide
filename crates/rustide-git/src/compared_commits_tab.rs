@@ -537,31 +537,40 @@ impl ComparedCommitsTab {
         Ok(Some(context.background_spawn(async move { end.recv().await.unwrap_or_else(|_| Err(STEP_GIVEN_UP.to_owned())) })))
     }
 
-    /// Collapses or expands the folder at `path`. For an agent it is looked up first where the path leads, so the number of an operation is returned.
+    /// Collapses or expands the folder at `path`. For an agent it is looked up first where the path leads, and only then whether there is such a folder, so the
+    /// number of an operation is returned (COMPARE-105).
     ///
     /// # Errors
     ///
-    /// Returns why not: an agent may not use the folder, there is no such folder, or a list is shown. Whether the filter leaves the folder is not said, because
-    /// that could tell an agent the name of a file that is withheld from it (COMPARE-105).
+    /// Returns why not: an agent may not use the folder by its name, there is no such folder, or a list is shown.
     pub(crate) fn toggle_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let access = FileAccess::now(context);
+        // First, so that nothing else is said about a folder outside (MCPOPTIONS-062).
         let named = self.check_named(&RepositoryPath::from_bytes(path.as_bytes().to_vec()), &access, context)?;
+        if access.is_unrestricted() {
+            return self.toggle_shown_folder(path, context).map(|()| None);
+        }
+        let folder = path.to_owned();
+        Ok(Some(follow_as_operation(named.into_iter().collect(), access, context, move |this, _, checked, update_context| {
+            checked?;
+            this.toggle_shown_folder(&folder, update_context)
+        })))
+    }
+
+    /// Collapses or expands the folder at `path`, which may be used.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such folder, or that a list is shown. Whether the filter leaves the folder is not said, because that could tell an agent the
+    /// name of a file that is withheld from it (COMPARE-105).
+    fn toggle_shown_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         if self.layout.is_list {
             return Err("The files are shown as a list, which has no folders.".to_owned());
         }
         let known = self.compared.as_ref().and_then(|compared| CommitFileTree::key_of_folder(&compared.files, path));
-        let folder = known.ok_or_else(|| "There is no such folder among the files that differ.".to_owned())?;
-        if access.is_unrestricted() {
-            self.layout.toggle_folder(folder);
-            self.arrange(context);
-            return Ok(None);
-        }
-        Ok(Some(follow_as_operation(named.into_iter().collect(), access, context, move |this, _, checked, update_context| {
-            checked?;
-            this.layout.toggle_folder(folder);
-            this.arrange(update_context);
-            Ok(())
-        })))
+        self.layout.toggle_folder(known.ok_or_else(|| "There is no such folder among the files that differ.".to_owned())?);
+        self.arrange(context);
+        Ok(())
     }
 
     /// Arranges the files in the background as the layout says now. What is shown stays until then.
