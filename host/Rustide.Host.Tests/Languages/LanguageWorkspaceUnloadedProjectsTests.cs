@@ -24,7 +24,7 @@ public sealed class LanguageWorkspaceUnloadedProjectsTests : IDisposable
         _solutions.ForEach(solution => solution.Dispose());
     }
 
-    /// <summary>Covers REFHINT-016: uses could lie in the project that is missing, so there is no number, also in the projects that were loaded.</summary>
+    /// <summary>Covers REFHINT-016: uses could lie in the project that is missing, so that nothing was found says nothing.</summary>
     [Theory]
     [InlineData("the file is not there", null)]
     [InlineData("the file is cut off", "<Project Sdk=\"Microsoft.NET.Sdk\"><Prop")]
@@ -43,6 +43,23 @@ public sealed class LanguageWorkspaceUnloadedProjectsTests : IDisposable
         string message = Assert.IsType<CountReferencesOutcome.Failed>(outcome).Message;
         Assert.True(message.Contains("Shop.Web", StringComparison.Ordinal) && !message.Contains("Shop.Core", StringComparison.Ordinal), $"{name}: {message}");
         Assert.DoesNotContain(solution.Folder, message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Covers REFHINT-016: what was found in the projects that were loaded is there, whatever is missing beside them.</summary>
+    [Fact]
+    public async Task CountReferencesAsync_WhenUsesWereFoundWithoutAProject_ShouldGiveTheirNumber()
+    {
+        // Arrange
+        const string UsedText = CoreText + "public class Order { Customer _buyer; }\n";
+        BuildSolution solution = SolutionWith("Shop.Web/Shop.Web.csproj", null);
+        solution.WriteLibrary("Shop.Core", UsedText);
+        await OpenAsync(solution);
+
+        // Act
+        CountReferencesOutcome outcome = await CountAsync(solution, 1, UsedText);
+
+        // Assert
+        Assert.Equal(new CountReferencesOutcome.Completed(1, false), outcome);
     }
 
     /// <summary>Covers REFHINT-016: these projects have no C# code that could use anything, or are only not restored.</summary>
@@ -126,11 +143,11 @@ public sealed class LanguageWorkspaceUnloadedProjectsTests : IDisposable
     private async Task OpenAsync(BuildSolution solution) =>
         Assert.IsType<EvaluationCompletion.Completed>(await _workspace.OpenSolutionAsync(solution.SolutionPath, TestContext.Current.CancellationToken));
 
-    private Task<CountReferencesOutcome> CountAsync(BuildSolution solution, ulong version)
+    private Task<CountReferencesOutcome> CountAsync(BuildSolution solution, ulong version, string text = CoreText)
     {
         string path = solution.PathOf("Shop.Core/Code.cs");
-        _workspace.OpenDocument(path, version, CoreText);
-        uint position = (uint)CoreText.IndexOf("Customer", StringComparison.Ordinal);
+        _workspace.OpenDocument(path, version, text);
+        uint position = (uint)text.IndexOf("Customer", StringComparison.Ordinal);
         return _workspace.CountReferencesAsync(path, version, position, 99, TestContext.Current.CancellationToken);
     }
 }

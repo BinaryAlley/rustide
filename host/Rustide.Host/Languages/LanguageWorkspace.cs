@@ -35,7 +35,7 @@ internal sealed class LanguageWorkspace : IDisposable
     private Workspace? _solutionWorkspace;
     private Solution? _solution;
     private Solution _looseSolution;
-    // Why uses in the solution cannot be counted, although it was opened (REFHINT-016).
+    // Why it is not known that something has no uses, although the solution was opened (REFHINT-016).
     private string? _reasonWithoutCounts;
     private int _loadingSolutionCount;
     private readonly List<(string ProjectPath, string Path)> _addedWhileLoading = [];
@@ -607,12 +607,13 @@ internal sealed class LanguageWorkspace : IDisposable
     /// <returns>
     /// The number, which is <see langword="null"/> when no declared name begins at the position; or cancelled when the
     /// document is not open at that version or the request was cancelled; or failed when the position is outside the text, or
-    /// code of the solution is not known in which the symbol could be used (REFHINT-016).
+    /// nothing was found and code of the solution is not known in which the symbol could be used (REFHINT-016).
     /// </returns>
     public async Task<CountReferencesOutcome> CountReferencesAsync(string path, ulong version, uint position, uint limit, CancellationToken cancellationToken)
     {
         Document? roslynDocument;
         bool isLoose;
+        string? missing;
         lock (_lock)
         {
             if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
@@ -623,11 +624,12 @@ internal sealed class LanguageWorkspace : IDisposable
             {
                 return new CountReferencesOutcome.Failed($"the position {position} is outside the text, which is {document.Text.Length} code units long");
             }
-            if (_reasonWithoutCounts is not null)
-            {
-                return new CountReferencesOutcome.Failed(_reasonWithoutCounts);
-            }
             isLoose = document.IsLoose;
+            missing = _reasonWithoutCounts;
+            if (isLoose && missing is not null)
+            {
+                return new CountReferencesOutcome.Failed(missing);
+            }
             roslynDocument = (isLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
         }
         if (roslynDocument is null)
@@ -638,9 +640,11 @@ internal sealed class LanguageWorkspace : IDisposable
         await Task.Yield();
         try
         {
-            return await _backgroundWork
+            CountReferencesOutcome outcome = await _backgroundWork
                 .RunAsync(stopToken => CountReferencesAsync(roslynDocument, (int)position, limit, isLoose, stopToken), cancellationToken)
                 .ConfigureAwait(false);
+            // What was found is there, whatever is missing. That nothing was found says nothing without all code.
+            return missing is not null && outcome is CountReferencesOutcome.Completed { Count: 0 } ? new CountReferencesOutcome.Failed(missing) : outcome;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1273,7 +1277,7 @@ internal sealed class LanguageWorkspace : IDisposable
         return new EvaluationCompletion.Failed(message);
     }
 
-    /// <summary>Returns why nothing can be counted without <paramref name="projects"/>, or <see langword="null"/> when there are none.</summary>
+    /// <summary>Returns why it is not known that something has no uses without <paramref name="projects"/>, or <see langword="null"/> when there are none.</summary>
     private static string? ReasonWithout(IReadOnlyList<string> projects)
     {
         const int NamedCount = 5;
