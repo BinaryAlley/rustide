@@ -1387,3 +1387,34 @@ fn dark_theme_when_called_should_size_a_comparison_as_specified() {
     assert!(metrics.comparison_smallest_side_width > metrics.comparison_names_height, "COMPARE-044");
     assert!(metrics.comparison_upper_line_height > metrics.editor_line_height && metrics.comparison_names_height > metrics.editor_line_height, "COMPARE-010");
 }
+
+/// Covers COMPARE-035: a color of code that is readable on the plain background, with a contrast of 4.5 to 1, is so on every fill of a comparison.
+#[test]
+fn dark_theme_when_called_should_keep_code_readable_on_each_fill_of_a_comparison() {
+    // Arrange
+    let fills: [(&str, ColorToken); 6] = [
+        ("removed line", |colors| colors.comparison_removed_line),
+        ("removed line with words", |colors| colors.comparison_removed_line_with_words),
+        ("removed word", |colors| colors.comparison_removed_word),
+        ("added line", |colors| colors.comparison_added_line),
+        ("added line with words", |colors| colors.comparison_added_line_with_words),
+        ("added word", |colors| colors.comparison_added_word),
+    ];
+    let kinds = ["keyword", "keyword.control", "operator", "number", "string", "comment", "comment.documentation", "type", "type.struct", "method", "link"];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let colors = &theme.colors;
+    let styled = kinds.iter().filter_map(|kind| Some((*kind, theme.classification_styles.style_for(kind)?.color)));
+    let readable: Vec<_> = styled.chain([("plain", colors.editor_text)]).filter(|(_, color)| contrast(*color, colors.editor_surface) >= 4.5).collect();
+    let too_dim: Vec<String> = fills
+        .iter()
+        .flat_map(|(name, fill)| readable.iter().map(move |(kind, color)| (*name, *kind, contrast(*color, fill(colors)))))
+        .filter(|(_, _, actual)| *actual < 4.5)
+        .map(|(name, kind, actual)| format!("{kind} on {name}: {actual:.2}"))
+        .collect();
+    assert!(readable.len() > 6, "most colors of code are readable on the plain background: {readable:?}");
+    assert!(too_dim.is_empty(), "{too_dim:?}");
+}
