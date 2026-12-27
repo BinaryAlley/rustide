@@ -8,8 +8,8 @@ use std::{
 use gpui::{App, Entity, Focusable as _, Modifiers, VisualTestContext, px, size};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
-use rustide_text::{ComparedSide, LineIndex, TextEncoding};
-use rustide_user_interface::{CommandDispatcher, DocumentEntry, MainWindow, SolutionService, StatusMessage, install_key_bindings};
+use rustide_text::{ComparedSide, LineEnding, LineIndex, TextEncoding};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, MainWindow, SolutionService, StateRegistry, StatusMessage, install_key_bindings};
 use rustide_workspace::TextFile;
 
 use crate::editor_fixture::EditorFixture;
@@ -858,4 +858,60 @@ fn read_again_when_the_text_was_read_should_keep_unsaved_changes() {
     assert_ne!(outcome, CommandOutcome::Completed);
     assert!(before.as_ref().is_ok_and(|text| text.contains("typed ")), "{before:?}");
     assert_eq!(side(&fixture, &comparison, ComparedSide::Right).map(|(text, ..)| text), before);
+}
+
+/// Covers COMPARE-082 and COMPARE-086: with the last difference that is undone the file is written like the version at the left, before that only a character
+/// outside of ASCII brings its encoding along, and Undo takes that back too.
+#[test]
+fn take_left_lines_when_the_versions_are_written_otherwise_should_take_over_how_the_left_one_is_written() {
+    let left_encoding = TextEncoding::of_code_page(1252);
+    let own = (TextEncoding::Utf8, LineEnding::CarriageReturnLineFeed);
+    let cases = [
+        ("the last difference", "one\ntwo\n", "one\r\nTWO\r\n", "one\ntwo\n", (left_encoding, LineEnding::LineFeed)),
+        (
+            "another one is left",
+            "one\ncaf\u{e9}\nx\nend\n",
+            "one\r\nTWO\r\nx\r\nEND\r\n",
+            "one\r\ncaf\u{e9}\r\nx\r\nEND\r\n",
+            (left_encoding, LineEnding::CarriageReturnLineFeed),
+        ),
+        ("the document has such characters", "one\ntwo\nx\nend\n", "one\r\nTWO\r\nx\r\n\u{e9}\r\n", "one\r\ntwo\r\nx\r\n\u{e9}\r\n", own),
+    ];
+    for (case, left, right, expected, written_as) in cases {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let (file, comparison) = compare(&fixture, right, right).expect("the comparison opens");
+        let earlier_text = TextFile { text: left.to_owned(), encoding: left_encoding, line_ending: Some(LineEnding::LineFeed) }.into();
+        let version = ComparisonWithFile { earlier_text, ..comparison_of(file, left) };
+        fixture.context.update(|app| comparison.update(app, |view, context| view.take_earlier_version(version, context)));
+        fixture.wait_for_structure();
+        let told = || {
+            let state = fixture.context.read(|app| StateRegistry::read(app, "comparison.active")).unwrap_or_default();
+            let right = |name: &str| state["right"][name].as_str().unwrap_or_default().to_owned();
+            (right("encoding"), right("lineEnding"))
+        };
+        let names = |(encoding, line_ending): (TextEncoding, LineEnding)| (encoding.name().to_owned(), line_ending.name().to_owned());
+        let before = told();
+        let first = CommandArguments::default();
+        fixture.run("edit.go-to-line", &[("line", "2")]);
+
+        // Act
+        let undone = fixture.context.update(|app| {
+            comparison.update(app, |view, context| {
+                let difference = view.chosen_difference(&first, "undone", context)?;
+                view.take_left_lines(&difference, "Undo Change", context)
+            })
+        });
+
+        // Assert
+        assert_eq!(undone, Ok(()), "case: {case}");
+        assert_eq!(side(&fixture, &comparison, ComparedSide::Right).map(|(shown, _, _)| shown).as_deref(), Ok(expected), "case: {case}");
+        assert_eq!((before.clone(), told()), (names(own), names(written_as)), "case: {case}");
+
+        // Act
+        fixture.run("edit.undo", &[]);
+
+        // Assert
+        assert_eq!(told(), before, "case: {case}");
+    }
 }

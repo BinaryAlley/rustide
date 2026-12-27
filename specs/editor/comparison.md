@@ -481,7 +481,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   with a minus (documented for lines). The working file does not change.
 - **COMPARE-082** (CMP-5) — **Undo one difference** (observed in the view under a mark). It puts the left lines in the
   place of the right ones, as one edit of the open document and one step of its history. It is not saved, so nothing is
-  lost for good and nothing is asked (decision).
+  lost for good and nothing is asked (decision). With the last difference the document is also written like the left
+  version, with its encoding and line endings, and Undo takes that back with the step (COMPARE-086; decision).
 - **COMPARE-083** (CMP-5) — **Lines instead of a difference.** With a selection in a difference the actions take only the
   selected lines and name them: "Stage Line 10", "Stage Lines 12-13", "Undo Line 10", "Unstage Line 10" (observed for the
   first three; documented for unstaging lines). With an added line goes the removed one that stands beside it

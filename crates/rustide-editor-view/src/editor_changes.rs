@@ -8,7 +8,11 @@ use rustide_text::{Bias, ByteOffset, LineIndex, ReversibleEdits, TextVersion};
 use rustide_user_interface::{RecoveredText, TextFromDisk, TextStep, UndoDirection};
 use rustide_workspace::TextFile;
 
-use crate::{EditorView, editor_navigation::NavigationReport, editor_view::LoadedStep};
+use crate::{
+    EditorView,
+    editor_navigation::NavigationReport,
+    editor_view::{LoadedStep, WrittenAs},
+};
 
 /// What the step is called that puts the text of the disk in place (OUTSIDE-013).
 const LOADING_STEP: &str = "Load from Disk";
@@ -93,6 +97,14 @@ impl EditorView {
             self.reveal_caret();
         }
         Ok(())
+    }
+
+    /// Lets the file be written like `after` since the step `made`, the last one. Undo takes that back with the step, and Redo brings it again.
+    pub(crate) fn write_after_step(&mut self, made: StepId, after: WrittenAs) {
+        if let Some(before) = self.written_as().filter(|before| *before != after) {
+            self.set_written_as(after);
+            self.loadings.insert(made, LoadedStep { before, after });
+        }
     }
 
     /// Puts the text of the disk in place as one step called "Load from Disk", after which the document counts as saved (OUTSIDE-013, OUTSIDE-014). The first
