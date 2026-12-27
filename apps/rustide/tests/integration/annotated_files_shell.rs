@@ -10,7 +10,7 @@ use rustide_user_interface::{CommandDispatcher, OUTSIDE_REFUSAL, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::{
-    compared_commits_shell::{ComparedCommitsShell, DifferingFile},
+    compared_commits_shell::{ComparedCommitsShell, DifferingFile, field},
     compared_versions_shell::ComparedVersionsShell,
 };
 
@@ -171,6 +171,30 @@ impl AnnotatedFilesShell {
         self.compared().read_as(connection, ANNOTATIONS)
     }
 
+    /// Puts the caret into `line`, counted from 1, as a person, and returns the block there with its tooltip and its menu, once everything about it is read:
+    /// first as a person reads it, then as a connected agent does.
+    pub(crate) fn caret_notes_at(&self, line: &str) -> [Value; 2] {
+        let shell = self.compared().shell();
+        shell.run("edit.go-to-line", &[("line", line)]);
+        shell.context.update(|app| StateRegistry::prepare(app, ANNOTATIONS)).detach();
+        let is_read = |note: &Value| note.pointer("/tooltip").and_then(Value::as_str).is_some_and(|told| told.contains("Committer:"));
+        self.compared().wait_until(&format!("the note of line {line}"), |_| is_read(&field(&self.notes(), "caretNote")));
+        self.compared().wait_until(&format!("the note of line {line} for an agent"), |_| is_read(&field(&self.notes_for_an_agent(), "caretNote")));
+        [self.notes(), self.notes_for_an_agent()].map(|notes| field(&notes, "caretNote"))
+    }
+
+    /// Returns the block `note` without the lines of its tooltip that name the top folder of the repository, which is closed to an agent of the solution.
+    pub(crate) fn without_the_repository(&self, note: &Value) -> Value {
+        let top_folder = self.compared().repository.folder().to_string_lossy().into_owned();
+        let tooltip = note.get("tooltip").and_then(Value::as_str).unwrap_or_default();
+        let kept: Vec<&str> = tooltip.split('\n').filter(|line| !line.contains(&top_folder)).collect();
+        let mut without = note.clone();
+        if let Some(told) = without.get_mut("tooltip") {
+            *told = json!(kept.join("\n"));
+        }
+        without
+    }
+
     /// Returns what the command could change for the person: the notes and the tabs.
     pub(crate) fn facts(&self) -> [Value; 2] {
         [self.notes(), self.compared().shell().state(DOCUMENTS)]
@@ -230,6 +254,15 @@ impl AnnotatedFilesShell {
 /// Returns the text of the message bar in `repository`, the state `git.repository`, or `None` without a message.
 pub(crate) fn message_in(repository: &Value) -> Option<String> {
     repository.pointer("/message/text").and_then(Value::as_str).map(ToOwned::to_owned)
+}
+
+/// Returns `notes` without the block that has the caret, which moves and which an agent reads in part.
+pub(crate) fn without_the_caret_note(notes: &Value) -> Value {
+    let mut without = notes.clone();
+    if let Some(fields) = without.as_object_mut() {
+        fields.remove("caretNote");
+    }
+    without
 }
 
 /// Returns the field `name` of the note of each line in `notes`.

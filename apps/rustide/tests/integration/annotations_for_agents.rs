@@ -10,7 +10,7 @@ use rustide_user_interface::{AgentConnections, AgentFolders, FolderPlace, OUTSID
 use serde_json::{Value, json};
 
 use crate::{
-    annotated_files_shell::{ANNOTATE, ANNOTATIONS, AnnotatedFilesShell, DOCUMENTS, message_in, noted},
+    annotated_files_shell::{ANNOTATE, ANNOTATIONS, AnnotatedFilesShell, DOCUMENTS, message_in, noted, without_the_caret_note},
     compared_commits_shell::{DifferingFile, HERON, OKAPI, QUOKKA, TAPIR, WOMBAT, withheld},
     compared_versions_shell::telling_lines,
     comparison_ways_for_agents::has_run,
@@ -20,7 +20,7 @@ use crate::{
 const LINE_COUNT: usize = 6;
 
 /// A file in the solution's folder to which the tests move other ones.
-const MOVED: &str = "App/Toucan.cs";
+pub(crate) const MOVED: &str = "App/Toucan.cs";
 
 /// Commands that move, select or change something in the active editor, with their arguments.
 const EDITOR_COMMANDS: [(&str, &[(&str, &str)]); 5] =
@@ -32,7 +32,7 @@ fn every_line(file: DifferingFile) -> Vec<String> {
 }
 
 /// Returns the names of the states in `told`, but those of the Git windows, which name every changed file (GITBASE-085), that hold `word` in any letter case.
-fn naming(told: &[(String, String)], word: &str) -> Vec<String> {
+pub(crate) fn naming(told: &[(String, String)], word: &str) -> Vec<String> {
     let is_naming = |(id, value): &&(String, String)| (id == ANNOTATIONS || !id.starts_with("git.")) && value.to_lowercase().contains(word);
     told.iter().filter(is_naming).map(|(id, _)| id.clone()).collect()
 }
@@ -255,7 +255,8 @@ fn answer_request_when_a_closed_file_has_no_notes_should_not_name_it_in_a_messag
 }
 
 /// Covers GITLINK-040, GITLINK-041, GITLINK-042 and GITLINK-045: whatever a commit says of its author and in its message, Git's telling is read to its end:
-/// every line has its commit, and no name or message passes for a path, a person or a line of another commit. Agents and people read the same.
+/// every line has its commit, and no name or message passes for a path, a person or a line of another commit. Agents and people read the same, but for the
+/// place of the repository in the block with the caret, which is closed to the agent.
 #[test]
 fn answer_request_when_a_commit_has_a_hostile_author_should_still_tell_the_notes() {
     let long = "x".repeat(100_000);
@@ -283,9 +284,11 @@ fn answer_request_when_a_commit_has_a_hostile_author_should_still_tell_the_notes
         // Act
         let answer = annotated.annotate_as_an_agent(&annotated.versions.named(HERON.path));
         annotated.wait_for_the_notes(HERON.path);
-        let notes = annotated.notes_for_an_agent();
+        let (notes, seen) = (annotated.notes_for_an_agent(), annotated.notes());
+        let [by_a_person, read_by_an_agent] = annotated.caret_notes_at("2");
 
         // Assert
+        let is_alike = without_the_caret_note(&notes) == without_the_caret_note(&seen) && read_by_an_agent == annotated.without_the_repository(&by_a_person);
         let commits = noted(&notes, "commit");
         let is_whole = notes["problem"].is_null()
             && noted(&notes, "path") == vec![json!(HERON.path); 3]
@@ -293,8 +296,9 @@ fn answer_request_when_a_commit_has_a_hostile_author_should_still_tell_the_notes
             && commits[1] == json!(commit)
             && commits[0] == commits[2]
             && commits[0] != commits[1];
-        if !has_run(&answer) || !is_whole || notes != annotated.notes() {
-            wrong.push(format!("{case}: {answer:?} {}", notes.to_string().chars().take(900).collect::<String>()));
+        if !has_run(&answer) || !is_whole || !is_alike || !by_a_person.is_object() {
+            let told = [notes, by_a_person, read_by_an_agent].map(|value| value.to_string().chars().take(900).collect::<String>());
+            wrong.push(format!("{case}: {answer:?} {told:?}"));
         }
     }
     assert_eq!(wrong, Vec::<String>::new());

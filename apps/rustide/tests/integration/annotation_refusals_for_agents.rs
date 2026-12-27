@@ -4,19 +4,20 @@
 
 use std::fs;
 
+use rustide_automation::AutomationResponse;
 use rustide_commands::CommandOutcome;
 use rustide_user_interface::{GIT_FOLDER_REFUSAL, OUTSIDE_REFUSAL};
 use serde_json::{Value, json};
 
 use crate::{
-    annotated_files_shell::{ANNOTATE, AnnotatedFilesShell, DOCUMENTS, noted},
+    annotated_files_shell::{ANNOTATE, AnnotatedFilesShell, DOCUMENTS, noted, without_the_caret_note},
     compared_commits_shell::{HERON, IBIS, OKAPI, QUOKKA, TAPIR},
     compared_versions_shell::failure,
     comparison_ways_for_agents::{RUSTIDES_FOLDER_REFUSAL, has_run},
 };
 
 /// Paths in closed places below the top folder, some with a file and some without, each with what an agent is told.
-const CLOSED_PATHS: [(&str, &str); 19] = [
+pub(crate) const CLOSED_PATHS: [(&str, &str); 19] = [
     (OKAPI.path, OUTSIDE_REFUSAL),
     ("Side/Nothing.cs", OUTSIDE_REFUSAL),
     ("Side", OUTSIDE_REFUSAL),
@@ -39,7 +40,7 @@ const CLOSED_PATHS: [(&str, &str); 19] = [
 ];
 
 /// Other spellings that Windows takes for closed places.
-const SPELLED_FOR_WINDOWS: [(&str, &str); 8] = [
+pub(crate) const SPELLED_FOR_WINDOWS: [(&str, &str); 8] = [
     ("SIDE/OKAPI.CS", OUTSIDE_REFUSAL),
     ("Side/Okapi.cs.", OUTSIDE_REFUSAL),
     ("Side/Okapi.cs::$DATA", OUTSIDE_REFUSAL),
@@ -50,13 +51,26 @@ const SPELLED_FOR_WINDOWS: [(&str, &str); 8] = [
     ("App/.git::$INDEX_ALLOCATION/config", GIT_FOLDER_REFUSAL),
 ];
 
-/// Runs the command as an agent for each of `cases`, whole paths with the sentence of their place, and returns those that it answers in other words, or that
-/// change something.
-fn not_refused_alike(annotated: &AnnotatedFilesShell, cases: &[(String, &str)]) -> Vec<String> {
+/// Returns the whole path of each of [`CLOSED_PATHS`], and of the other spellings of this system, with the sentence of its place.
+pub(crate) fn closed_cases(annotated: &AnnotatedFilesShell) -> Vec<(String, &'static str)> {
+    let for_this_system: &[(&str, &str)] = if cfg!(windows) { &SPELLED_FOR_WINDOWS } else { &[] };
+    let folder = annotated.compared().repository.folder();
+    let mut cases: Vec<(String, &str)> =
+        CLOSED_PATHS.iter().chain(for_this_system).map(|(path, refusal)| (folder.join(path).to_string_lossy().into_owned(), *refusal)).collect();
+    if cfg!(windows) {
+        cases.push((format!(r"\\?\{}", annotated.versions.named(OKAPI.path)), OUTSIDE_REFUSAL));
+        cases.push((r"\\rustide-test.invalid\share\Okapi.cs".to_owned(), OUTSIDE_REFUSAL));
+    }
+    cases
+}
+
+/// Runs a command as an agent, as `run` does with a path, for each of `cases`, whole paths with the sentence of their place, and returns those that it answers
+/// in other words, or that change something.
+pub(crate) fn not_refused_alike(annotated: &AnnotatedFilesShell, cases: &[(String, &str)], run: impl Fn(&str) -> AutomationResponse) -> Vec<String> {
     let before = annotated.facts();
     let mut wrong = Vec::new();
     for (path, refusal) in cases {
-        let answer = annotated.annotate_as_an_agent(path);
+        let answer = run(path);
         // The answer may name the path that was given, and nothing else beside the sentence.
         let sentence = failure(&answer).map(|message| message.replace(path, "").trim().to_owned());
         if sentence.as_deref() != Some(refusal) || annotated.facts() != before {
@@ -76,17 +90,10 @@ fn answer_request_when_an_agent_annotates_a_closed_path_should_refuse_it_alike()
         if let Some(file) = opened {
             annotated.annotate_as_a_person(file.path).expect("a person opens the notes");
         }
-        let for_this_system: &[(&str, &str)] = if cfg!(windows) { &SPELLED_FOR_WINDOWS } else { &[] };
-        let folder = annotated.compared().repository.folder();
-        let mut cases: Vec<(String, &str)> =
-            CLOSED_PATHS.iter().chain(for_this_system).map(|(path, refusal)| (folder.join(path).to_string_lossy().into_owned(), *refusal)).collect();
-        if cfg!(windows) {
-            cases.push((format!(r"\\?\{}", annotated.versions.named(OKAPI.path)), OUTSIDE_REFUSAL));
-            cases.push((r"\\rustide-test.invalid\share\Okapi.cs".to_owned(), OUTSIDE_REFUSAL));
-        }
+        let cases = closed_cases(&annotated);
 
         // Act
-        let wrong = not_refused_alike(&annotated, &cases);
+        let wrong = not_refused_alike(&annotated, &cases, |path| annotated.annotate_as_an_agent(path));
 
         // Assert
         assert_eq!(wrong, Vec::<String>::new(), "open: {opened:?}");
@@ -257,7 +264,7 @@ fn answer_request_when_the_repository_names_programs_should_start_none_of_them()
 }
 
 /// Covers GITLINK-041, GITLINK-045 and AGENTS.md rule 61: an agent needs no permission for a file in its folders. It brings the tab up to date without
-/// naming the file, and copies its text.
+/// naming the file, and copies its text. It reads what a person reads at the same moment, and of the block with the caret all but where the repository lies.
 #[test]
 fn answer_request_when_an_agent_annotates_a_file_in_its_folders_should_show_the_notes() {
     // Arrange
@@ -268,13 +275,18 @@ fn answer_request_when_an_agent_annotates_a_file_in_its_folders_should_show_the_
     annotated.wait_for_the_notes(HERON.path);
     let again = annotated.compared().comparison.run_as_an_agent(ANNOTATE, &[]);
     annotated.wait_for_the_notes(HERON.path);
-    let notes = annotated.notes_for_an_agent();
+    let (notes, seen) = (annotated.notes_for_an_agent(), annotated.notes());
+    let caret_notes = ["1", "4"].map(|line| annotated.caret_notes_at(line));
     let (_, by_an_agent) = annotated.copies();
 
     // Assert
     assert!(has_run(&answer) && has_run(&again), "{answer:?}, {again:?}");
     assert_eq!(noted(&notes, "path"), vec![json!(HERON.path); 6], "{notes}");
-    assert_eq!(notes, annotated.notes(), "the agent reads what a person sees");
+    assert_eq!(without_the_caret_note(&notes), without_the_caret_note(&seen), "the agent reads what a person sees");
+    for [by_a_person, read_by_an_agent] in caret_notes {
+        assert_ne!(by_a_person, read_by_an_agent, "the top folder of the repository is closed to the agent");
+        assert_eq!(read_by_an_agent, annotated.without_the_repository(&by_a_person));
+    }
     assert_eq!(by_an_agent, Some(HERON.text()));
 }
 
