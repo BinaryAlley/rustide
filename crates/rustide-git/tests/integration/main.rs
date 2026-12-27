@@ -47,6 +47,7 @@ mod compared_commits_tab;
 mod compared_files_layout;
 mod comparison_sweep;
 mod comparisons_follow_the_index;
+mod dates_of_commits;
 mod dialogs_over_options;
 mod difference_commands;
 mod exiting;

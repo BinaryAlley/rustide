@@ -43,6 +43,7 @@ mod changes_view;
 mod changes_window;
 mod command_words;
 mod commit_cancellation;
+mod commit_date;
 mod commit_details_files;
 mod commit_file;
 mod commit_file_tree;

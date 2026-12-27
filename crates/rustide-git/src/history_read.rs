@@ -2,17 +2,20 @@
 
 use std::{path::Path, process::Stdio};
 
-use crate::{BranchInfo, CommitPerson, CommitSets, GitProgram, HistoryCommit, HistoryReading, HistoryRequest, RefsReading, RepositoryPath, TagInfo};
+use crate::{
+    BranchInfo, CommitPerson, CommitSets, GitProgram, HistoryCommit, HistoryReading, HistoryRequest, RefsReading, RepositoryPath, TagInfo,
+    commit_date::local_minute_text,
+};
 
 /// The fields that `git for-each-ref` prints for each reference, separated by NUL bytes: the whole reference name, the object's id and kind, the
 /// peeled object's id, the upstream branch, the symbolic target, whether it is the current one, the author's date, author's name, commit subject
 /// and the tag message's first line.
-pub(crate) const REFS_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(upstream:short)%00%(symref)%00%(HEAD)%00%(authordate:format-local:%Y-%m-%d %H:%M)%00%(authorname)%00%(subject)%00%(contents:subject)";
+pub(crate) const REFS_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(upstream:short)%00%(symref)%00%(HEAD)%00%(authordate:unix)%00%(authorname)%00%(subject)%00%(contents:subject)";
 
 /// The fields that `git log` prints for each commit, separated by NUL bytes: whole id, parents, author's name and e-mail address and date, committer's
-/// name and e-mail address and date, and the whole message. Commits are separated by NUL bytes as well, since `git log -z` prints them so, and a message
-/// cannot hold one.
-pub(crate) const LOG_FORMAT: &str = "--format=%H%x00%P%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B";
+/// name and e-mail address and date, and the whole message. The dates are the seconds since 1970, which Git writes of every commit (GITBASE-097). Commits are
+/// separated by NUL bytes as well, since `git log -z` prints them so, and a message cannot hold one.
+pub(crate) const LOG_FORMAT: &str = "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B";
 
 /// The field separator of the formats.
 const FIELD_SEPARATOR: char = '\0';
@@ -46,7 +49,7 @@ pub(crate) fn parse_refs(text: &str) -> RefsReading {
                 commit: (*object_name).to_owned(),
                 subject: (*subject).to_owned(),
                 author: (*author).to_owned(),
-                date: (*date).to_owned(),
+                date: local_minute_text(date),
                 upstream: (!upstream.is_empty()).then(|| (*upstream).to_owned()),
                 outgoing: None,
                 incoming: None,
@@ -59,7 +62,7 @@ pub(crate) fn parse_refs(text: &str) -> RefsReading {
                 commit: (*object_name).to_owned(),
                 subject: (*subject).to_owned(),
                 author: (*author).to_owned(),
-                date: (*date).to_owned(),
+                date: local_minute_text(date),
                 upstream: None,
                 outgoing: None,
                 incoming: None,
@@ -87,7 +90,7 @@ pub(crate) fn read_history(program: &GitProgram, top_folder: &Path, request: &Hi
     let maximum = request.count.saturating_add(1);
     let max_count = format!("--max-count={maximum}");
     let pathspec = request.path.as_ref().map(pathspec_for);
-    let mut arguments: Vec<&str> = vec!["log", "-z", "--topo-order", "--date=format-local:%Y-%m-%d %H:%M", LOG_FORMAT, &skip, &max_count];
+    let mut arguments: Vec<&str> = vec!["log", "-z", "--topo-order", LOG_FORMAT, &skip, &max_count];
     if request.first_parent_only {
         arguments.push("--first-parent");
     }
@@ -180,8 +183,8 @@ pub(crate) fn parse_commits(text: &str) -> Vec<HistoryCommit> {
             message: message.trim_end_matches(['\n', '\r']).to_owned(),
             author: CommitPerson { name: author_name.to_owned(), email: author_email.to_owned() },
             committer: CommitPerson { name: committer_name.to_owned(), email: committer_email.to_owned() },
-            author_date: author_date.to_owned(),
-            committer_date: committer_date.to_owned(),
+            author_date: local_minute_text(author_date),
+            committer_date: local_minute_text(committer_date),
             is_outgoing: false,
             is_incoming: false,
         });

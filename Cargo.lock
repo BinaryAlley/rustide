@@ -5113,6 +5113,7 @@ version = "0.0.0"
 dependencies = [
  "async-channel",
  "gpui",
+ "jiff",
  "md-5 0.10.6",
  "parking_lot",
  "proptest",

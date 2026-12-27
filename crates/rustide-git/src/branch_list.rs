@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::{Branch, BranchCommit, UniqueCommits, branch::compare_names};
+use crate::{Branch, BranchCommit, UniqueCommits, branch::compare_names, commit_date::iso_date_text};
 
 /// The field separator of the records that Git prints for `for-each-ref` and `log`.
 const FIELD_SEPARATOR: char = '\u{1f}';
@@ -81,7 +81,7 @@ struct RefRecord<'text> {
 }
 
 /// Returns the fields that `git for-each-ref` prints for [`parse_refs`], with the separator between them.
-pub(crate) const REF_FORMAT: &str = "--format=%(refname)%1F%(objectname)%1F%(authorname)%1F%(authoremail:trim)%1F%(authordate:iso-strict)%1F%(subject)%1F%(upstream)%1F%(upstream:track)%1F%(symref)%00";
+pub(crate) const REF_FORMAT: &str = "--format=%(refname)%1F%(objectname)%1F%(authorname)%1F%(authoremail:trim)%1F%(authordate:raw)%1F%(subject)%1F%(upstream)%1F%(upstream:track)%1F%(symref)%00";
 
 /// Reads the local and remote branches from what `git for-each-ref` printed with [`REF_FORMAT`] (GITBRANCH-003, GITBRANCH-004, GITBRANCH-071).
 pub(crate) fn parse_refs(text: &str) -> Vec<Branch> {
@@ -136,7 +136,7 @@ fn branch_of(record: &RefRecord<'_>) -> Option<Branch> {
         name: name.to_owned(),
         is_remote,
         commit_id: record.commit.to_owned(),
-        date: record.date.to_owned(),
+        date: iso_date_text(record.date),
         author,
         message,
         follows: follows.filter(|_| !is_remote),

@@ -144,7 +144,7 @@ impl ComparedRead {
     fn describe(&self, ids: [&str; 2]) -> Result<[HistoryCommit; 2], String> {
         let [one, other] = ids;
         let commit = |id: &str| {
-            let output = self.text(&["log", "-z", "--max-count=1", "--date=format-local:%Y-%m-%d %H:%M", LOG_FORMAT, id, "--"])?;
+            let output = self.text(&["log", "-z", "--max-count=1", LOG_FORMAT, id, "--"])?;
             parse_commits(&output).into_iter().next().ok_or_else(|| "Git did not describe a commit.".to_owned())
         };
         Ok([commit(one)?, commit(other)?])
