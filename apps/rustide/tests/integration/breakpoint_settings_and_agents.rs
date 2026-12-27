@@ -16,8 +16,8 @@ use crate::{
     },
     breakpoints_and_agents::{NO_FILES_OF_THIS_COMPUTER, RELATIVE_WAYS_OUT},
     debug_limits_shell::{
-        AGENT, BREAKPOINTS, INSIDE_TEXT, MISSING, OUTSIDE, OUTSIDE_LINE, OUTSIDE_REFUSAL, REFUSED, RUN_PROGRAMS_ALONE, failure, holds_number, is_done,
-        whole_spellings,
+        AGENT, BREAKPOINTS, INSIDE_TEXT, MISSING, OUTSIDE, OUTSIDE_LINE, OUTSIDE_LINE_TEXT, OUTSIDE_REFUSAL, REFUSED, RUN_PROGRAMS_ALONE, failure,
+        holds_number, is_done, whole_spellings,
     },
     edit_shell::told_by,
 };
@@ -295,7 +295,7 @@ fn run_when_an_agent_awaits_a_breakpoint_outside_its_folders_should_refuse_it_in
             for path in whole_spellings(&shell.path(""), name) {
                 for permissions in [&[][..], &every_permission] {
                     // Act
-                    let pairs = [("awaitedFile", path.as_str()), ("awaitedLine", "937")];
+                    let pairs = [("awaitedFile", path.as_str()), ("awaitedLine", OUTSIDE_LINE_TEXT)];
                     let outcome = shell.run_at_as_an_agent(permissions, DEPENDENCY, (PIER, 5), &pairs);
 
                     // Assert
@@ -319,7 +319,7 @@ fn run_when_an_agent_awaits_a_breakpoint_by_a_hidden_way_out_should_refuse_it_al
     shell.put(ZEBRA, OUTSIDE_LINE, &[]).expect("a person sets the breakpoint outside");
     let before = shell.kept();
     let run = |path: &str| {
-        let outcome = shell.run_at_as_an_agent(&every_permission, DEPENDENCY, (PIER, 5), &[("awaitedFile", path), ("awaitedLine", "937")]);
+        let outcome = shell.run_at_as_an_agent(&every_permission, DEPENDENCY, (PIER, 5), &[("awaitedFile", path), ("awaitedLine", OUTSIDE_LINE_TEXT)]);
         assert_eq!(shell.kept(), before, "{path}: something changed");
         outcome
     };
@@ -393,7 +393,7 @@ fn run_when_a_connection_was_given_the_folder_of_the_awaited_file_should_let_onl
     let folder = FolderPlace::new(shell.path("elsewhere")).follow();
     shell.context.update(|app| AgentFolders::give(app, AgentConnectionId::new(1), vec![folder]));
     let (inside, outside) = (shell.inside(), shell.outside());
-    let pairs = [("file", inside.as_str()), ("line", "5"), ("awaitedFile", outside.as_str()), ("awaitedLine", "937")];
+    let pairs = [("file", inside.as_str()), ("line", "5"), ("awaitedFile", outside.as_str()), ("awaitedLine", OUTSIDE_LINE_TEXT)];
 
     // Act
     let refused = shell.run_for(other, &[], DEPENDENCY, &pairs);
@@ -509,7 +509,7 @@ fn run_when_a_circle_would_go_through_a_breakpoint_outside_should_refuse_it_with
     // Assert
     let said = shell.said(&outcome);
     assert_eq!(failure(&outcome), ONLY_THE_USER, "{said}");
-    assert!(!said.contains(OUTSIDE) && !said.contains("937") && !said.contains("elsewhere"), "{said}");
+    assert!(!said.contains(OUTSIDE) && !said.contains(OUTSIDE_LINE_TEXT) && !said.contains("elsewhere"), "{said}");
     assert_eq!(shell.kept(), before, "something changed");
 }
 
@@ -537,7 +537,7 @@ fn run_when_a_breakpoint_waits_for_one_outside_should_refuse_an_agent_to_clear_o
             // Assert
             let said = shell.said(&outcome);
             assert_eq!(failure(&outcome), ONLY_THE_USER, "{pairs:?} with {permissions:?}: {said}");
-            assert!(![OUTSIDE, "937", "elsewhere", SECRET].iter().any(|word| said.contains(word)), "{pairs:?} with {permissions:?}: {said}");
+            assert!(![OUTSIDE, OUTSIDE_LINE_TEXT, "elsewhere", SECRET].iter().any(|word| said.contains(word)), "{pairs:?} with {permissions:?}: {said}");
             assert_eq!(shell.kept(), before, "{pairs:?} with {permissions:?}: something changed");
         }
     }
@@ -571,7 +571,7 @@ fn run_when_a_breakpoint_outside_would_need_run_programs_should_refuse_an_agent_
                 assert_eq!(shell.kept(), before, "{id} {pairs:?} at {place} with {permissions:?}: something changed");
             }
             let awaited = shell.argument(place);
-            let outcome = shell.run_at_as_an_agent(permissions, DEPENDENCY, (PIER, 5), &[("awaitedFile", &awaited), ("awaitedLine", "937")]);
+            let outcome = shell.run_at_as_an_agent(permissions, DEPENDENCY, (PIER, 5), &[("awaitedFile", &awaited), ("awaitedLine", OUTSIDE_LINE_TEXT)]);
             assert_eq!(told_by(&outcome), told_of_a_file_outside(), "awaiting {place} with {permissions:?}");
             assert_eq!(shell.kept(), before, "awaiting {place} with {permissions:?}: something changed");
         }
@@ -668,5 +668,5 @@ fn state_when_a_breakpoint_waits_in_a_session_for_one_outside_should_not_name_th
         assert!(!read.to_string().contains(word), "{word}: {read}");
         assert_eq!(shell.states_telling_an_agent(word), Vec::<&str>::new(), "the states with {word}");
     }
-    assert!(!holds_number(&read, OUTSIDE_LINE) && !read.to_string().contains("937"), "{read}");
+    assert!(!holds_number(&read, OUTSIDE_LINE) && !read.to_string().contains(OUTSIDE_LINE_TEXT), "{read}");
 }

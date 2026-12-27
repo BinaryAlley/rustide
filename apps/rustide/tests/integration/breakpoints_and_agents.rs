@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use crate::{
     debug_limits_shell::{
-        AGENT, BREAKPOINTS, DebugLimitsShell, INSIDE, INSIDE_TEXT, MISSING, OUTSIDE, OUTSIDE_LINE, OUTSIDE_REFUSAL, REFUSED, RUN_PROGRAMS_ALONE, breakpoint,
-        failure, holds_number, is_done, whole_spellings,
+        AGENT, BREAKPOINTS, DebugLimitsShell, INSIDE, INSIDE_TEXT, MISSING, OUTSIDE, OUTSIDE_LINE, OUTSIDE_LINE_TEXT, OUTSIDE_REFUSAL, REFUSED,
+        RUN_PROGRAMS_ALONE, breakpoint, failure, holds_number, is_done, whole_spellings,
     },
     edit_shell::told_by,
     mcp_shell::refused_for,
@@ -44,9 +44,6 @@ const AT_A_LINE: [&str; 5] = [TOGGLE, SET, REMOVE, ENABLE, DISABLE];
 
 /// The commands for every breakpoint, which need the permission Run Programs.
 const FOR_ALL: [&str; 3] = [DELETE_ALL, DISABLE_ALL, ENABLE_ALL];
-
-/// The line of the file outside, as the argument of a command.
-const OUTSIDE_LINE_TEXT: &str = "937";
 
 /// Devices, pipes and files on other computers. No computer has a name that ends in `.invalid`, and nobody serves the pipe.
 #[cfg(windows)]

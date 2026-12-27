@@ -127,21 +127,21 @@ fn answer_request_when_an_open_earlier_path_is_no_text_should_tell_it_quoted() {
 #[test]
 fn answer_request_when_a_closed_earlier_path_has_unusual_characters_should_tell_it_nowhere() {
     let mut cases: Vec<(&[u8], bool)> = vec![
-        (b"Side/\xE9dir/cafe.cs", false),
-        (b"\xE9App/cafe.cs", false),
-        (b"App\xE9/cafe.cs", false),
-        (b"App/.rt/caf\xE9.cs", false),
-        (b"App/.rt/\xE9dir/cafe.cs", false),
-        (b"App/Lane/caf\xE9.cs", true),
-        (b"App/Lane/\xE9dir/cafe.cs", true),
-        (b"Side/one\nApp/cafe.cs", false),
-        (b"Side\nfilename App/cafe.cs", false),
-        (b"Side/\"App/cafe\".cs", false),
-        (b"\"App/cafe\xE9.cs\"", false),
+        (b"Side/\xE9dir/kumquat.cs", false),
+        (b"\xE9App/kumquat.cs", false),
+        (b"App\xE9/kumquat.cs", false),
+        (b"App/.rt/kumquat\xE9.cs", false),
+        (b"App/.rt/\xE9dir/kumquat.cs", false),
+        (b"App/Lane/kumquat\xE9.cs", true),
+        (b"App/Lane/\xE9dir/kumquat.cs", true),
+        (b"Side/one\nApp/kumquat.cs", false),
+        (b"Side\nfilename App/kumquat.cs", false),
+        (b"Side/\"App/kumquat\".cs", false),
+        (b"\"App/kumquat\xE9.cs\"", false),
     ];
     if cfg!(windows) {
-        cases.push((b"App/.RT/caf\xE9.cs", false));
-        cases.push((b"SIDE/caf\xE9.cs", false));
+        cases.push((b"App/.RT/kumquat\xE9.cs", false));
+        cases.push((b"SIDE/kumquat\xE9.cs", false));
     }
     let mut wrong = Vec::new();
     for (bytes, is_lane_linked) in cases {
@@ -152,14 +152,14 @@ fn answer_request_when_a_closed_earlier_path_has_unusual_characters_should_tell_
         // Act
         let notes = annotated.notes_for_an_agent();
         let [_, read] = annotated.caret_notes_at("1");
-        let told = naming(&annotated.compared().told_prepared(), "caf");
+        let told = naming(&annotated.compared().told_prepared(), "kumquat");
 
         // Assert
         let seen = noted(&annotated.notes(), "path");
-        assert!(seen.iter().any(|path| path.to_string().contains("caf")), "{case:?}: a person is told the path: {seen:?}");
+        assert!(seen.iter().any(|path| path.to_string().contains("kumquat")), "{case:?}: a person is told the path: {seen:?}");
         let is_withheld = noted(&notes, "path") == [Value::Null] && noted(&notes, "isPathWithheld") == [json!(true)];
         let is_row_closed = VERSION_ROWS.map(|label| is_row_enabled(&read, label)) == [Some(false); 2];
-        if !is_withheld || !is_row_closed || read.to_string().contains("caf") || !told.is_empty() {
+        if !is_withheld || !is_row_closed || read.to_string().contains("kumquat") || !told.is_empty() {
             wrong.push(format!("{case:?}: {notes}, the states {told:?}"));
         }
     }

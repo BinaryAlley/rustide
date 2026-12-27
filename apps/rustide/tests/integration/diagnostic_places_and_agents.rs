@@ -208,8 +208,9 @@ fn search_events_when_the_text_is_in_a_place_outside_should_find_nothing_for_an_
     let reading = [READ_PROGRAM_OUTPUT.name];
     let found = |state: &Value| (events_in(state).len(), state.get("eventCount").and_then(Value::as_u64));
     let mut wrong = Vec::new();
+    let line_outside = format!("line {OUTSIDE_LINE}");
 
-    for (text, of_person, of_agent) in [("zebra", 1, 0), ("line 937", 1, 0), ("pier", 1, 1), ("line 6", 1, 1)] {
+    for (text, of_person, of_agent) in [("zebra", 1, 0), (line_outside.as_str(), 1, 0), ("pier", 1, 1), ("line 6", 1, 1)] {
         for is_agent in [false, true] {
             // Act
             let pairs = [("text", text)];
@@ -303,7 +304,7 @@ fn events_when_a_connection_was_given_a_folder_should_tell_the_place_to_it_alone
 
     // Act
     stepped.step_to(Some(&stepped.shell.outside()), OUTSIDE_LINE, &[]).expect("the program pauses");
-    let is_told = stepped.shell.wait_until(|waiting| waiting.state_for(given, EVENTS).to_string().contains("Zebra.cs line 937"));
+    let is_told = stepped.shell.wait_until(|waiting| waiting.state_for(given, EVENTS).to_string().contains(&format!("Zebra.cs line {OUTSIDE_LINE}")));
     let of_other = read(other);
     stepped.shell.context.update(|app| AgentConnections::end(app, AgentConnectionId::new(1)));
     let afterwards = read(given);
@@ -336,7 +337,7 @@ fn window_when_the_pointer_is_over_a_bar_that_ended_outside_should_not_tell_an_a
         let position = point(track.left() + track.size.width * (f32::from(step) / 20.0), track.center().y);
         window.simulate_event(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::none() });
         window.run_until_parked();
-        is_shown |= stepped.shell.state(WINDOW).get("box").is_some_and(|shown| shown.to_string().contains("Zebra.cs line 937"));
+        is_shown |= stepped.shell.state(WINDOW).get("box").is_some_and(|shown| shown.to_string().contains(&format!("Zebra.cs line {OUTSIDE_LINE}")));
         told.extend(stepped.states_telling(&[]));
     }
 

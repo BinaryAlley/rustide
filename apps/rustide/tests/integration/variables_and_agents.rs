@@ -17,6 +17,9 @@ const SECRETS: [&str; 4] = ["quokka", "axolotl", "pangolin", "wombat"];
 /// How many variables the program has in the tests of their number. No state holds the number for another reason.
 const SECRET_COUNT: usize = 617;
 
+/// How often the program pauses at most until the clock of the session does not show [`SECRET_COUNT`].
+const MOST_PAUSES: usize = 20;
+
 /// The commands that act on rows and need the permission to read (VARIABLES-069).
 const READING_COMMANDS: [&str; 6] =
     ["variables.select-row", "variables.toggle-row", "variables.select-all", "variables.collapse-parent", "variables.copy", "variables.copy-value"];
@@ -138,14 +141,16 @@ fn states_when_the_program_has_other_variables_should_be_the_same_for_an_agent()
         let commands = paused.shell.context.update(|app| answer_request(AutomationRequest::ListCommands, app));
         (without_session_times(paused.states_for_an_agent(&[])), format!("{commands:?}"))
     };
+    let shows_the_count = || u64::try_from(SECRET_COUNT).is_ok_and(|count| paused.shell.has_time_with(count));
     let (few, commands_of_few) = read();
 
     // Act
     paused.shell.fake_adapter.set_variables(FRAME_SET, (0..SECRET_COUNT).map(|index| plain(&format!("quokka{index}"), "axolotl", "Pangolin")).collect());
-    paused.pause().expect("the program pauses");
+    let has_other_times = (0..MOST_PAUSES).any(|_| paused.pause().is_ok() && !shows_the_count());
     let (many, commands_of_many) = read();
 
     // Assert
+    assert!(has_other_times, "no pause at a time without the number: {}", paused.told(LOCALS));
     assert_eq!(paused.shell.state(LOCALS).get("rowCount"), Some(&json!(SECRET_COUNT)), "{}", paused.told(LOCALS));
     let differing = few.iter().zip(&many).filter(|(one, other)| one != other);
     let of_each_pause = ["debug.session", "debug.diagnostic-events", "diagnostic-tools.window", "shell.status-bar"];

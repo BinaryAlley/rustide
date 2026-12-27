@@ -18,7 +18,7 @@ use crate::{
 /// The file in the solution's folder, whose lines 5, 6 and 7 are statements.
 pub(crate) const PIER: &str = "work/Pier.cs";
 
-/// The file outside the folders of an agent, whose line 937 is a statement.
+/// The file outside the folders of an agent, whose line `OUTSIDE_LINE` is a statement.
 pub(crate) const ZEBRA: &str = "elsewhere/Zebra.cs";
 
 /// A file outside the folders of an agent that does not exist.

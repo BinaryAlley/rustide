@@ -15,10 +15,10 @@ use crate::edit_shell::EditShell;
 const NAME: &str = "Private";
 
 /// The lines of the output, each with what the user looks for and with [`SECRET`].
-const LINES: [&str; 3] = ["cart one-7413", "cart two-7413", "cart three-7413"];
+const LINES: [&str; 3] = ["cart one-wallaroo", "cart two-wallaroo", "cart three-wallaroo"];
 
 /// What is in each line of the output and nowhere else.
-const SECRET: &str = "7413";
+const SECRET: &str = "wallaroo";
 
 /// The state of the results of Find All.
 const RESULTS: &str = "find-in-files.results";

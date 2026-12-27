@@ -29,6 +29,12 @@ const FRAME_COUNT: u64 = 617;
 /// The number of the last frame that an agent is told of in these tests. Before it every second one is outside, and behind it all are.
 const LAST_TOLD: u64 = 601;
 
+/// How many of the frames an agent is not told of in these tests. No state holds the number for another reason.
+const LEFT_OUT_COUNT: u64 = FRAME_COUNT - LAST_TOLD.div_ceil(2);
+
+/// How often the program pauses at most until the clock of the session shows none of the numbers above.
+const MOST_PAUSES: usize = 20;
+
 /// Returns the part of the Call Stack with at most `count` frames from `start` on, as an agent reads it, or null when the state is not read in parts.
 fn part_for_an_agent(paused: &CallStackLimitsShell, start: Option<usize>, count: Option<usize>) -> Value {
     let read = |app: &mut App| StateRegistry::read_part(app, FRAMES, StatePart::new(start, count)).unwrap_or_default();
@@ -40,7 +46,8 @@ fn numbers_beside_the_list(state: &Value) -> Vec<u64> {
     state.as_object().into_iter().flat_map(|fields| fields.values()).filter_map(Value::as_u64).collect()
 }
 
-/// Opens the workbench with the program paused in [`FRAME_COUNT`] frames, of which an agent is told those with an odd number up to [`LAST_TOLD`].
+/// Opens the workbench with the program paused in [`FRAME_COUNT`] frames, of which an agent is told those with an odd number up to [`LAST_TOLD`]. No time of
+/// the session is told with that count or with [`LEFT_OUT_COUNT`].
 ///
 /// # Errors
 ///
@@ -51,13 +58,17 @@ fn paused_with_gaps() -> Result<CallStackLimitsShell, String> {
     let frame = |number| {
         if is_told(number) { paused.frame("Harbor.Nail()", "work/Pier.cs", 6) } else { paused.frame("Walrus.Dive()", "elsewhere/Zebra.cs", OUTSIDE_LINE) }
     };
-    paused.pause_in((1..=FRAME_COUNT).map(frame).collect())?;
     let expected: Vec<u64> = (1..=FRAME_COUNT).filter(|number| is_told(*number)).collect();
-    if paused.wait_until(|waiting| numbers(&waiting.shell.state_for(AGENT, FRAMES)) == expected) {
-        Ok(paused)
-    } else {
-        Err(format!("the agent is not told of its frames: {}", beginning(&paused.shell.state_for(AGENT, FRAMES))))
+    for _ in 0..MOST_PAUSES {
+        paused.pause_in((1..=FRAME_COUNT).map(frame).collect())?;
+        if !paused.wait_until(|waiting| numbers(&waiting.shell.state_for(AGENT, FRAMES)) == expected) {
+            return Err(format!("the agent is not told of its frames: {}", beginning(&paused.shell.state_for(AGENT, FRAMES))));
+        }
+        if ![FRAME_COUNT, LEFT_OUT_COUNT].iter().any(|count| paused.shell.has_time_with(*count)) {
+            return Ok(paused);
+        }
     }
+    Err("the clock of the session shows one of the counts at every pause".to_owned())
 }
 
 /// Covers DEBUGRUN-116 with LONGSTATE-002 and LONGSTATE-040: the list of states says that the Call Stack is long.
@@ -136,10 +147,9 @@ fn frames_when_the_last_are_outside_should_not_tell_an_agent_how_many_there_are(
     let paused = paused_with_gaps().expect("the program pauses");
     let _window = paused.shell.open_window().expect("the main window opens");
     paused.shell.run_as_a_person("view.call-stack", &[]);
-    let left_out = FRAME_COUNT - LAST_TOLD.div_ceil(2);
     let tells = |value: &Value| {
         let is_word = |number: u64| value.to_string().split(|character: char| !character.is_alphanumeric()).any(|word| word == number.to_string());
-        [FRAME_COUNT, left_out].into_iter().any(|number| holds_number(value, number) || is_word(number))
+        [FRAME_COUNT, LEFT_OUT_COUNT].into_iter().any(|number| holds_number(value, number) || is_word(number))
     };
 
     // Act

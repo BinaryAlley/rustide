@@ -179,7 +179,7 @@ fn answer_request_when_a_closed_earlier_path_is_no_text_should_withhold_it() {
     // Arrange
     let annotated = AnnotatedFilesShell::new().expect("the workbench opens");
     let repository = &annotated.compared().repository;
-    repository.add_to_index(&[("100644", 0, b"Side/caf\xE9.cs")]).expect("the index takes the name");
+    repository.add_to_index(&[("100644", 0, b"Side/kumquat\xE9.cs")]).expect("the index takes the name");
     annotated.commit(true).expect("it can be committed");
     // The file is not on the disk, so that this commit takes it away. It has the text that the fixture gives such files.
     repository.write(MOVED, "text\n").expect("the file can be written");
@@ -193,9 +193,9 @@ fn answer_request_when_a_closed_earlier_path_is_no_text_should_withhold_it() {
 
     // Assert
     assert!(has_run(&answer), "{answer:?}");
-    assert_eq!(noted(&annotated.notes(), "path"), [json!(r#""Side/caf\351.cs""#)]);
+    assert_eq!(noted(&annotated.notes(), "path"), [json!(r#""Side/kumquat\351.cs""#)]);
     assert_eq!((noted(&notes, "path"), noted(&notes, "isPathWithheld")), (vec![Value::Null], vec![json!(true)]), "{notes}");
-    assert_eq!(naming(&told, "caf"), Vec::<String>::new());
+    assert_eq!(naming(&told, "kumquat"), Vec::<String>::new());
 }
 
 /// Covers GITLINK-045, GITBASE-085 and MCPOPTIONS-059: the agent whose connection was given the folder outside opens and reads the notes of a file there, and

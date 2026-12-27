@@ -12,7 +12,8 @@ use crate::{
     breakpoint_limits_shell::{BreakpointLimitsShell, EXPRESSION, MESSAGE, PIER, RUNS_CODE, RUNS_NOTHING, SECRET, ZEBRA},
     breakpoints_and_agents::{NO_FILES_OF_THIS_COMPUTER, RELATIVE_WAYS_OUT},
     debug_limits_shell::{
-        AGENT, BREAKPOINTS, INSIDE, INSIDE_TEXT, OUTSIDE, OUTSIDE_LINE, OUTSIDE_REFUSAL, REFUSED, breakpoint, failure, holds_number, is_done, whole_spellings,
+        AGENT, BREAKPOINTS, INSIDE, INSIDE_TEXT, OUTSIDE, OUTSIDE_LINE, OUTSIDE_LINE_TEXT, OUTSIDE_REFUSAL, REFUSED, breakpoint, failure, holds_number,
+        is_done, whole_spellings,
     },
     edit_shell::told_by,
 };
@@ -425,7 +426,7 @@ fn run_when_an_agent_exports_should_neither_write_nor_mention_what_is_outside_it
             // Assert
             let (said, text) = (shell.said(&outcome), exported.to_string());
             assert_eq!(exported.get("breakpoints").and_then(Value::as_array).map(Vec::len), Some(1), "{id}, there: {is_there}: {said} {text}");
-            for word in [OUTSIDE, "elsewhere", "Savanna", SECRET, "waitsFor", "937"] {
+            for word in [OUTSIDE, "elsewhere", "Savanna", SECRET, "waitsFor", OUTSIDE_LINE_TEXT] {
                 assert!(!text.contains(word) && !said.contains(word), "{id}, there: {is_there}, {word}: {said} {text}");
             }
             assert!(!holds_number(&exported, OUTSIDE_LINE), "{id}, there: {is_there}: {text}");

@@ -12,7 +12,8 @@ use serde_json::Value;
 
 use crate::{
     debug_limits_shell::{
-        AGENT, DebugLimitsShell, INSIDE, MISSING, OUTSIDE, OUTSIDE_LINE, OUTSIDE_REFUSAL, REFUSED, RUN_PROGRAMS_ALONE, failure, is_done, whole_spellings,
+        AGENT, DebugLimitsShell, INSIDE, MISSING, OUTSIDE, OUTSIDE_LINE, OUTSIDE_LINE_TEXT, OUTSIDE_REFUSAL, REFUSED, RUN_PROGRAMS_ALONE, failure, is_done,
+        whole_spellings,
     },
     edit_shell::told_by,
     mcp_shell::refused_for,
@@ -121,7 +122,7 @@ fn run_when_an_agent_may_not_run_programs_should_refuse_to_move_the_next_stateme
     let (inside, outside) = (shell.inside(), shell.outside());
     let arguments: [Vec<(&str, &str)>; 5] = [
         vec![("file", &inside), ("line", "5")],
-        vec![("file", &outside), ("line", "937")],
+        vec![("file", &outside), ("line", OUTSIDE_LINE_TEXT)],
         vec![("file", &inside), ("line", "-1")],
         vec![("file", ""), ("line", "")],
         vec![],
@@ -170,7 +171,7 @@ fn run_when_an_agent_moves_the_next_statement_out_of_its_folders_should_refuse_i
 
     for path in &paths {
         // Act
-        let outcome = shell.run_as_an_agent(&every_permission, SET, &[("file", path), ("line", "937")]);
+        let outcome = shell.run_as_an_agent(&every_permission, SET, &[("file", path), ("line", OUTSIDE_LINE_TEXT)]);
 
         // Assert
         assert!(failure(&outcome) == OUTSIDE_REFUSAL || is_not_implemented(&outcome), "{path}: {}", told_by(&outcome));

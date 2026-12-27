@@ -66,8 +66,13 @@ pub(crate) const OUTSIDE: &str = "Zebra.cs";
 /// The name of a file outside the folders of an agent that does not exist. It is as long as [`OUTSIDE`].
 pub(crate) const MISSING: &str = "Okapi.cs";
 
-/// The line of the one statement of the file outside, a number that no state holds for another reason.
-pub(crate) const OUTSIDE_LINE: u64 = 937;
+/// The line of the one statement of the file outside, a number that no state holds for another reason. The states also hold the clock of the session in
+/// milliseconds and texts with its thousandths, and names of temporary folders: a session is over long before it has run for so many milliseconds, and five
+/// digits do not come together in such a name by chance. A much longer file makes the tests slow.
+pub(crate) const OUTSIDE_LINE: u64 = 40_937;
+
+/// [`OUTSIDE_LINE`] as the argument of a command.
+pub(crate) const OUTSIDE_LINE_TEXT: &str = "40937";
 
 /// The states with a list that can be long in a debugging session, each with the name of its list.
 const LONG_LISTS: [(&str, &str); 5] =
@@ -294,6 +299,16 @@ impl DebugLimitsShell {
     /// Returns the value of the state `state` as `origin` reads it, as [`read_whole`] does.
     pub(crate) fn state_for(&self, origin: CommandOrigin, state: &str) -> Value {
         self.context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| read_whole(origin_app, state)))
+    }
+
+    /// Returns whether the clock of the session stands at a time that is told with the number `number`, which is below 1,000: the time itself, the start or the
+    /// end of the stretch that is selected, or its length, which one millisecond of rounding can change. From a second on, a text has the thousandths as a
+    /// number of their own. The clock stands still while the program is paused, so that a test that looks for `number` lets it pause again.
+    pub(crate) fn has_time_with(&self, number: u64) -> bool {
+        let collection = self.state(COLLECTION);
+        let [now, start, end] = SESSION_TIMES.map(|field| collection.pointer(field).and_then(Value::as_u64).unwrap_or_default());
+        let length = end.saturating_sub(start);
+        [now, start, end, length.saturating_sub(1), length, length + 1].iter().any(|time| time % 1_000 == number)
     }
 
     /// Returns the registered states in which an agent reads `text` somewhere, whatever its capitals.
