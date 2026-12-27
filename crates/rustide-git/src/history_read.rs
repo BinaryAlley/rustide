@@ -205,7 +205,8 @@ pub(crate) fn read_commit_sets(program: &GitProgram, top_folder: &Path, refs: &[
     }
     let mut outgoing_arguments: Vec<&str> = vec!["rev-list"];
     outgoing_arguments.extend(refs.iter().map(String::as_str));
-    outgoing_arguments.extend(["--not", "--remotes"]);
+    // The dashes end the names of commits: a file can be called like one.
+    outgoing_arguments.extend(["--not", "--remotes", "--"]);
     let outgoing = lines(&run(program, top_folder, &outgoing_arguments)?);
     let incoming = read_incoming(program, top_folder, refs)?;
     Ok(CommitSets { outgoing, incoming })
@@ -227,6 +228,7 @@ fn read_incoming(program: &GitProgram, top_folder: &Path, refs: &[String]) -> Re
     incoming_arguments.extend(upstream_refs.iter().map(String::as_str));
     incoming_arguments.push("--not");
     incoming_arguments.extend(refs.iter().map(String::as_str));
+    incoming_arguments.push("--");
     Ok(lines(&run(program, top_folder, &incoming_arguments)?))
 }
 
@@ -244,13 +246,13 @@ pub(crate) fn count_commits_between(program: &GitProgram, top_folder: &Path, anc
         return Err("A commit cannot start with a dash.".to_owned());
     }
     let range = format!("{}..{}", ancestor.trim(), descendant.trim());
-    let output = run(program, top_folder, &["rev-list", "--count", &range])?;
+    let output = run(program, top_folder, &["rev-list", "--count", &range, "--"])?;
     parse_count(&output)
 }
 
 /// Counts the commits of the commit that is checked out that are on no branch and no branch of the server (GITBRANCH-033).
 pub(crate) fn count_commits_on_no_branch(program: &GitProgram, top_folder: &Path) -> Result<u64, String> {
-    let output = run(program, top_folder, &["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"])?;
+    let output = run(program, top_folder, &["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes", "--"])?;
     parse_count(&output)
 }
 
@@ -260,7 +262,7 @@ pub(crate) fn count_commits_on_no_branch(program: &GitProgram, top_folder: &Path
 pub(crate) fn read_files_changed_since(program: &GitProgram, top_folder: &Path, before: Option<&str>) -> Result<Vec<RepositoryPath>, String> {
     let output = match before {
         Some(commit) if commit.is_empty() || commit.starts_with('-') => return Err(format!("{commit} is not a commit.")),
-        Some(commit) => run(program, top_folder, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=all", commit, "HEAD"])?,
+        Some(commit) => run(program, top_folder, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=all", commit, "HEAD", "--"])?,
         None => run(program, top_folder, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"])?,
     };
     Ok(output.split(|byte| *byte == 0).filter(|path| !path.is_empty()).map(|path| RepositoryPath::from_bytes(path.to_vec())).collect())

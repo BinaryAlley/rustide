@@ -273,7 +273,7 @@ impl RepositoryRead {
         if !has_remotes {
             return Ok(None);
         }
-        let count = self.run_in_folder(&["rev-list", "--count", commit, "--not", "--remotes"], read_text)?.into_output()?;
+        let count = self.run_in_folder(&["rev-list", "--count", commit, "--not", "--remotes", "--"], read_text)?.into_output()?;
         let outgoing = count.parse().map_err(|_| unreadable(&format!("Git did not print a number of commits: {count}")))?;
         Ok(Some(CommitCounts { outgoing, incoming: 0 }))
     }
@@ -386,6 +386,7 @@ impl RepositoryRead {
             if status.commit.is_some() {
                 arguments.extend(["--not", "HEAD"]);
             }
+            arguments.push("--");
             let log = self.run_in_folder(&arguments, read_text)?.into_output()?;
             let fields: Vec<&str> = log.split('\0').collect();
             let commits: Vec<ServerCommit> = fields

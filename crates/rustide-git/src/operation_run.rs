@@ -471,13 +471,13 @@ impl OperationRun {
     /// Checks the commit or tag `commit` out without a branch (GITBRANCH-033).
     fn checkout_commit(&self, commit: &str) -> Result<(), OperationOutcome> {
         let commit = checked_argument(commit, "The commit")?;
-        self.change(&["checkout", "--quiet", "--detach", commit], b"")
+        self.change(&["checkout", "--quiet", "--detach", commit, "--"], b"")
     }
 
     /// Makes a new commit that undoes `commit`, which cannot be a merge (GITHISTORY-060).
     fn revert(&self, commit: &str) -> Result<Option<String>, OperationOutcome> {
         let commit = checked_argument(commit, "The commit")?;
-        let parents = self.ask(&["rev-list", "--parents", "-n", "1", commit], read_text)?;
+        let parents = self.ask(&["rev-list", "--parents", "-n", "1", commit, "--"], read_text)?;
         if parents.split_whitespace().count() > 2 {
             return Err(failed("A merge commit cannot be reverted."));
         }
@@ -488,7 +488,7 @@ impl OperationRun {
     /// Moves the current branch to `commit`, keeping or deleting the changes of files (GITHISTORY-061).
     fn reset_branch(&self, commit: &str, mode: ResetMode) -> Result<Option<String>, OperationOutcome> {
         let commit = checked_argument(commit, "The commit")?;
-        self.change(&["reset", "--quiet", mode.git_flag(), commit], b"")?;
+        self.change(&["reset", "--quiet", mode.git_flag(), commit, "--"], b"")?;
         Ok(self.short_id())
     }
 
@@ -526,22 +526,22 @@ impl OperationRun {
         }
         for pair in resolved.windows(2) {
             let [older, newer] = pair else { continue };
-            let parents = self.ask(&["rev-list", "--parents", "-n", "1", newer], read_text)?;
+            let parents = self.ask(&["rev-list", "--parents", "-n", "1", newer, "--"], read_text)?;
             if parents.split_whitespace().nth(1) != Some(older.as_str()) {
                 return Err(failed("The commits to squash have to follow each other, from the oldest to the newest."));
             }
         }
         let Some(oldest) = resolved.first() else { return Err(failed("At least two commits are needed to squash them.")) };
-        let parents = self.ask(&["rev-list", "--parents", "-n", "1", oldest], read_text)?;
+        let parents = self.ask(&["rev-list", "--parents", "-n", "1", oldest, "--"], read_text)?;
         let Some(base) = parents.split_whitespace().nth(1) else {
             return Err(failed("The oldest commit to squash has no parent, so the commits cannot be squashed into one."));
         };
         let old_head = head;
-        self.change(&["reset", "--quiet", "--soft", base], b"")?;
+        self.change(&["reset", "--quiet", "--soft", base, "--"], b"")?;
         match self.commit_staged(message, Some(&old_head), false, false) {
             Ok(commit) => Ok(commit),
             Err(outcome) => {
-                if let Err(problem) = self.change(&["reset", "--quiet", "--soft", &old_head], b"") {
+                if let Err(problem) = self.change(&["reset", "--quiet", "--soft", &old_head, "--"], b"") {
                     return Err(with_undo_problem(outcome, &problem));
                 }
                 Err(outcome)
@@ -610,7 +610,7 @@ impl OperationRun {
     /// Moves the branch back to `commit` with `git reset --mixed`, so that files stay as they are (GITHISTORY-063).
     fn undo_branch_change(&self, commit: &str) -> Result<Option<String>, OperationOutcome> {
         let commit = checked_argument(commit, "The commit")?;
-        self.change(&["reset", "--quiet", "--mixed", commit], b"")?;
+        self.change(&["reset", "--quiet", "--mixed", commit, "--"], b"")?;
         Ok(self.short_id())
     }
 
@@ -1049,6 +1049,7 @@ impl OperationRun {
     fn count_commits(&self, revisions: &[&str]) -> Result<u64, OperationOutcome> {
         let mut arguments = vec!["rev-list", "--count"];
         arguments.extend_from_slice(revisions);
+        arguments.push("--");
         let text = self.ask(&arguments, read_text)?;
         text.trim().parse().map_err(|_| failed(&format!("Git did not print a number of commits: {text}")))
     }

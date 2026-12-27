@@ -5,9 +5,9 @@
 
 use std::fs;
 
-use rustide_git::{GitOperation, OperationOutcome, ResetMode, fixtures::TestRepository};
+use rustide_git::{GitOperation, HistoryRequest, OperationOutcome, RepositoryReader as _, ResetMode, fixtures::TestRepository};
 
-use crate::git_operations::run;
+use crate::{branches_support::repository_with_remote, git_operations::run, reading::snapshot};
 
 /// Returns whether `outcome` succeeded, with the commit it names.
 #[expect(clippy::option_option, reason = "the outer Option says whether it succeeded, the inner the commit that was made, which some operations do not make")]
@@ -55,6 +55,63 @@ fn checkout_commit_when_called_should_leave_the_repository_without_a_branch() {
     assert_eq!(succeeded(outcome), Some(None), "checking out makes no commit");
     assert_eq!(repository.git(["rev-parse", "HEAD"]).ok().as_deref(), Some(first.as_str()));
     assert_eq!(repository.git(["rev-parse", "--abbrev-ref", "HEAD"]).ok().as_deref(), Some("HEAD"), "the branch before was {branch}");
+}
+
+/// Covers GITBASE-104: files that are called like the commits, the references and `HEAD` hide none of them from what Rustide reads by itself.
+#[test]
+fn readings_when_files_are_called_like_the_commits_should_read_the_commits() {
+    // Arrange
+    let repository = repository_with_remote();
+    let (folder, program) = (repository.folder(), repository.program());
+    repository.git(["update-ref", "refs/remotes/origin/main", "origin/topic"]).expect("the server is ahead");
+    let [newest, on_server] = ["HEAD", "origin/topic"].map(|name| repository.git(["rev-parse", name]).unwrap_or_default().trim().to_owned());
+    let reference = "refs/heads/main".to_owned();
+    let range = format!("{newest}..{on_server}");
+    for file in ["HEAD", &newest, &on_server, &reference, "refs/remotes/origin/main", &range] {
+        repository.write(file, "a file with the name of a commit\n").expect("the file is written");
+    }
+    let request = HistoryRequest { refs: vec![reference.clone()], first_parent_only: false, skip: 0, count: 10, path: None };
+
+    // Act
+    let problems = [
+        ("state", snapshot(&repository).err().map(|problem| format!("{problem:?}"))),
+        ("history", program.read_history(&folder, &request).err()),
+        ("sets", program.read_commit_sets(&folder, &[reference]).err()),
+        ("between", program.count_commits_between(&folder, &newest, &on_server).err()),
+        ("on no branch", program.count_commits_on_no_branch(&folder).err()),
+        ("changed files", program.read_files_changed_since(&folder, Some(&on_server)).err()),
+        ("files of the commit", program.read_commit_files(&folder, &on_server).err().map(|problem| format!("{problem:?}"))),
+    ];
+
+    // Assert
+    let failed: Vec<&(&str, Option<String>)> = problems.iter().filter(|(_, problem)| problem.is_some()).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// Covers GITHISTORY-060 to GITHISTORY-062 and GITBASE-104: files that are called like the commits, and one that is called like the newest, hide none of them.
+#[test]
+fn operations_when_files_are_called_like_the_commits_should_take_the_commits() {
+    let cases: [(&str, fn(Vec<String>) -> GitOperation); 5] = [
+        ("checkout", |mut commits| GitOperation::CheckoutCommit { commit: commits.remove(1) }),
+        ("revert", |mut commits| GitOperation::RevertCommit { commit: commits.remove(2) }),
+        ("keep", |mut commits| GitOperation::ResetBranch { commit: commits.remove(1), mode: ResetMode::KeepChanges }),
+        ("delete", |mut commits| GitOperation::ResetBranch { commit: commits.remove(1), mode: ResetMode::DeleteChanges }),
+        ("squash", |commits| GitOperation::SquashCommits { commits: commits.into_iter().skip(2).collect(), message: "joined".to_owned() }),
+    ];
+    for (name, operation) in cases {
+        // Arrange
+        let repository = history_repository();
+        let commits: Vec<String> = repository.git(["rev-list", "--reverse", "HEAD"]).expect("the commits").lines().map(str::to_owned).collect();
+        for file in commits.iter().map(String::as_str).chain(["HEAD"]) {
+            repository.write(file, "a file with the name of a commit\n").expect("the file is written");
+        }
+
+        // Act
+        let outcome = run(&repository, operation(commits));
+
+        // Assert
+        assert!(matches!(outcome, Some(OperationOutcome::Succeeded { .. })), "{name}: {outcome:?}");
+    }
 }
 
 #[test]

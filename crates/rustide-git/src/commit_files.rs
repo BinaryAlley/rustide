@@ -13,15 +13,16 @@ pub(crate) fn read(program: &GitProgram, top_folder: &Path, commit: &str) -> Res
     if commit.is_empty() || commit.starts_with('-') {
         return Err(GitMessage::from_output(format!("{commit} is not a commit.").as_bytes()));
     }
+    // The dashes end the names of commits: a file can be called like one.
     let output = if is_stashed(program, top_folder, commit) {
         run_reading(program, top_folder, &["stash", "show", "--name-status", "-z", "--include-untracked", commit])?
     } else {
         let parent = format!("{commit}^1");
         let has_parent = run_reading(program, top_folder, &["rev-parse", "--verify", "--quiet", &parent]).is_ok();
         if has_parent {
-            run_reading(program, top_folder, &["diff", "--name-status", "-z", "-M", &parent, commit])?
+            run_reading(program, top_folder, &["diff", "--name-status", "-z", "-M", &parent, commit, "--"])?
         } else {
-            run_reading(program, top_folder, &["diff-tree", "--no-commit-id", "-r", "--root", "--name-status", "-z", "-M", commit])?
+            run_reading(program, top_folder, &["diff-tree", "--no-commit-id", "-r", "--root", "--name-status", "-z", "-M", commit, "--"])?
         }
     };
     parse_name_status_z(&output)
