@@ -69,6 +69,18 @@ fn run_when_another_agent_works_in_a_closed_folder_should_tell_an_agent_nothing_
     assert_eq!(telling(&told, &[OKAPI]), Vec::<String>::new());
 }
 
+/// Covers COMPARE-105 and MCPOPTIONS-062: an agent that chooses a file behind a link is refused with the sentence of a file outside, by the operation and in
+/// the status bar, in the same way whether or not the file is in the list. Where the link leads is not named.
+#[test]
+fn run_when_a_link_closes_the_chosen_file_should_refuse_it_alike_whether_or_not_it_is_there() {
+    // Act
+    let [listed, missing] = [TAPIR.path, "App/Lane/Nothing.cs"].map(|path| said_behind_a_link(CHOOSE, path));
+
+    // Assert
+    assert!(listed.contains(OUTSIDE_REFUSAL), "{listed}");
+    assert_eq!(missing, listed, "the file that is not in the list, and the one that is");
+}
+
 /// Runs `id` as an agent for `path`, which is in `App/Lane`, after that folder has become a link that leads outside. Returns everything that is said of it,
 /// with "the file" in the place of the path.
 ///
