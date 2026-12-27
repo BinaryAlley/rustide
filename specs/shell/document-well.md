@@ -373,7 +373,9 @@ drop-downs".
   - The member box shows the member of the shown type the caret is in, written as the member list writes it
     (DOCWELL-046): its name for a field, property, event or enum member, its name with its parameter list for a method
     or constructor. It has the member's kind glyph, with the accessibility overlay over it (a padlock for a private
-    member, as in the field `_contributors`). A caret in no member shows the nearest member of the shown type by the
+    member, as in the field `_contributors`). An extension method has a glyph of its own, and its parameter list
+    leaves out `this` before the first parameter; a static class has the glyph of any class (observed, operator,
+    27 Dec). A caret in no member shows the nearest member of the shown type by the
     same rule: the first member that begins after the caret, or else the member that ends last before it (the same
     capture: the caret above the type shows `DurationInSeconds`, the first member declared in it, although the list
     orders it after others). The box is empty only when the shown type declares no member. The nearest type and

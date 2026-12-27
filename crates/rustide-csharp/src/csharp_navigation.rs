@@ -107,7 +107,8 @@ impl OutlineFinder<'_> {
             "field_declaration" => self.variable_members(node, CompletionItemKind::Field, default, &declaration),
             "event_field_declaration" => self.variable_members(node, CompletionItemKind::Event, default, &declaration),
             "method_declaration" | "constructor_declaration" => {
-                self.single_member(node, CompletionItemKind::Method, default, declaration, false).into_iter().collect()
+                let kind = if self.extends_a_type(node) { CompletionItemKind::ExtensionMethod } else { CompletionItemKind::Method };
+                self.single_member(node, kind, default, declaration, false).into_iter().collect()
             }
             "destructor_declaration" => self.single_member(node, CompletionItemKind::Method, Accessibility::Protected, declaration, true).into_iter().collect(),
             "property_declaration" => self.single_member(node, CompletionItemKind::Property, default, declaration, false).into_iter().collect(),
@@ -254,7 +255,14 @@ impl OutlineFinder<'_> {
         format!("{open}{}{close}", parts.join(", "))
     }
 
-    /// Returns the text of one parameter `node`: its modifiers, type and name, and its default value when it has one.
+    /// Returns whether the method `node` extends the type of its first parameter, which `this` stands before.
+    fn extends_a_type(&self, node: Node<'_>) -> bool {
+        let first = child_of_kind(node, "parameter_list").and_then(|list| child_of_kind(list, "parameter"));
+        first.is_some_and(|parameter| parameter.children(&mut parameter.walk()).any(|child| child.kind() == "modifier" && self.text_of(child) == "this"))
+    }
+
+    /// Returns the text of one parameter `node`: its modifiers but for the `this` of an extension method (DOCWELL-046), type and name, and its default value
+    /// when it has one.
     fn parameter_text(&self, node: Node<'_>) -> String {
         let mut modifiers: Vec<String> = Vec::new();
         let mut default_value: Option<String> = None;
@@ -266,6 +274,7 @@ impl OutlineFinder<'_> {
                 default_value = Some(self.text_of(child));
             } else if child.kind() == "modifier" {
                 modifiers.push(self.text_of(child));
+                modifiers.retain(|modifier| modifier != "this");
             }
         }
         let mut text = modifiers.join(" ");

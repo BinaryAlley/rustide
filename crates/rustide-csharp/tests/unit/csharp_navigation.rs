@@ -232,6 +232,25 @@ fn navigation_outline_when_enum_has_members_should_list_them_as_enum_members() {
     );
 }
 
+/// Covers DOCWELL-042 and DOCWELL-046: a method that extends a type is of a kind of its own and does not say `this`; what only looks like one is a method.
+#[test]
+fn navigation_outline_when_a_method_extends_a_type_should_tell_its_kind_without_this() {
+    // Arrange
+    let text = "static class Baskets { static int Fill(this Basket basket, int count = 2) => 1; static void Look(this ref Row row) { } static void Drop() { } \
+                static int Count(Basket basket) => 1; }";
+
+    // Act
+    let found: Vec<(String, CompletionItemKind)> = members(text).into_iter().map(|member| (member.signature, member.kind)).collect();
+
+    // Assert
+    let expected = [
+        ("Fill(Basket basket, int count = 2)", CompletionItemKind::ExtensionMethod),
+        ("Look(ref Row row)", CompletionItemKind::ExtensionMethod),
+        ("Drop()", CompletionItemKind::Method),
+        ("Count(Basket basket)", CompletionItemKind::Method),
+    ];
+    assert_eq!(found, expected.map(|(signature, kind)| (signature.to_owned(), kind)));
+}
 /// Covers DOCWELL-046: parameters keep their modifiers in the signature.
 #[test]
 fn navigation_outline_when_parameter_has_modifiers_should_keep_them() {
