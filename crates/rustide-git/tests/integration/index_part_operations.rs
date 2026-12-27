@@ -290,3 +290,48 @@ fn stage_part_when_the_index_has_a_file_where_the_folder_is_should_refuse() {
     assert!(message.contains("has a file with the name Cart.cs"), "{message}");
     assert_eq!(index(), before);
 }
+
+/// Covers COMPARE-080 and COMPARE-086: of two files whose names differ only in letter case, the one that is named is staged and the other stays as it is. When
+/// neither is, nothing is staged where the names mean the same, and nowhere a third one is added.
+#[test]
+fn stage_part_when_two_files_differ_only_in_letter_case_should_change_only_the_named_one() {
+    for (named, is_done) in [("cart.cs", true), ("CART.cs", false)] {
+        // Arrange
+        let repository = repository_with(b"a\nb\n").expect("git works");
+        repository.git(["config", "core.ignoreCase", "false"]).expect("git works");
+        repository.add_to_index(&[("100644", 0, b"cart.cs")]).expect("git works");
+        let entry = |name: &str| repository.git(["ls-files", "--stage", "--", name]).unwrap_or_default();
+        let (other, before, changed) = (entry("Cart.cs"), "text\n", "X\ntext\n");
+        fs::write(repository.path(named), changed).expect("the file can be written");
+        let path = RepositoryPath::from_bytes(named.as_bytes().to_vec());
+        let row = part((before, lines(0, 0)), (changed, lines(0, 1)));
+
+        // Act
+        let outcome = run(&repository, stage(IndexPart { path: path.clone(), committed_path: path, ..row }));
+
+        // Assert
+        let staged = repository.git(["show", ":cart.cs"]).expect("git works");
+        let count = repository.git(["ls-files"]).unwrap_or_default().lines().count();
+        assert_eq!((outcome == DONE, count), (is_done, 2), "{named}: {outcome:?}");
+        assert_eq!(staged.starts_with("X\n"), is_done, "{named}: {staged}");
+        assert_eq!(entry("Cart.cs"), other, "{named}");
+    }
+}
+
+/// Covers COMPARE-081: a staged deletion is taken back under the name that the last commit has, also when the project spells it in other letter cases.
+#[cfg(windows)]
+#[test]
+fn unstage_part_when_a_deleted_file_is_named_in_other_letter_cases_should_bring_it_back() {
+    // Arrange
+    let repository = repository_with(b"a\nb\n").expect("git works");
+    repository.git(["rm", "--quiet", FILE]).expect("git works");
+    let path = RepositoryPath::from_bytes(b"cart.cs".to_vec());
+    let all = part(("", lines(0, 1)), ("a\nb\n", lines(0, 3)));
+
+    // Act
+    let outcome = run(&repository, unstage(IndexPart { path: path.clone(), committed_path: path, ..all }));
+
+    // Assert
+    assert_eq!(outcome, DONE);
+    assert_eq!(repository.git(["ls-files"]).unwrap_or_default().trim(), FILE);
+}

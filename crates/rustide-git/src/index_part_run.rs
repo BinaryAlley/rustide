@@ -7,10 +7,12 @@ use std::{
     slice, str,
 };
 
+use rustide_platform::ignores_letter_case;
 use rustide_text::{TextEncoding, TextSnapshot, TextVersion};
 
 use crate::{
     IndexPart, OperationOutcome, RepositoryPath,
+    committed_file::{resolve_path, spelled_in_index},
     index_part::{PartProblem, has_same_lines},
     operation_run::{OperationRun, failed},
     repository_read::{read_bytes, read_text},
@@ -40,6 +42,7 @@ struct StoredText {
 impl OperationRun {
     /// Puts the lines of `part` from the file on disk into the staged version of it, and nothing else of the file.
     pub(crate) fn stage_part(&self, part: &IndexPart) -> Result<(), OperationOutcome> {
+        let part = &self.part_as_spelled(part)?;
         self.check_temporary_files(slice::from_ref(&part.path))?;
         let staged = self.staged_file(&part.path)?;
         let file = self.file_as_stored(&part.path, staged.as_ref())?;
@@ -48,9 +51,22 @@ impl OperationRun {
 
     /// Puts the lines that the last commit has in the place of those of `part` into the staged version. The file on disk stays as it is.
     pub(crate) fn unstage_part(&self, part: &IndexPart) -> Result<(), OperationOutcome> {
+        let part = &self.part_as_spelled(part)?;
         let staged = self.staged_file(&part.path)?;
         let committed = if self.head()?.is_some() { self.committed_file(&part.committed_path)? } else { None };
         self.put_part(part, staged.as_ref(), committed.as_ref(), "unstaged")
+    }
+
+    /// Returns `part` with its paths as Git spells them: the index, or else the last commit, or else the project, whose letter cases can be others where file
+    /// names ignore them. So the index never gets a second entry for a file (COMPARE-080).
+    fn part_as_spelled(&self, part: &IndexPart) -> Result<IndexPart, OperationOutcome> {
+        let (program, top_folder) = (self.program(), self.top_folder());
+        let name = part.path.to_shown_text();
+        let in_index = spelled_in_index(program, top_folder, &part.path).map_err(|reason| failed(&format!("{name}: {}", reason.as_str())))?;
+        let in_commit = |path: &RepositoryPath| ignores_letter_case().then(|| resolve_path(program, top_folder, "HEAD", path)).flatten();
+        let path = in_index.or_else(|| in_commit(&part.path)).unwrap_or_else(|| part.path.clone());
+        let committed_path = in_commit(&part.committed_path).unwrap_or_else(|| part.committed_path.clone());
+        Ok(IndexPart { path, committed_path, ..part.clone() })
     }
 
     /// Writes the staged version `staged` with the lines of `part`, which are from `source`, into the index. Both texts have to be those that the comparison

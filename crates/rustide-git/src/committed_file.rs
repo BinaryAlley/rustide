@@ -226,11 +226,36 @@ fn find_in_index(program: &GitProgram, top_folder: &Path, stage: IndexStage, pat
     Ok(Some(ListedEntry { name: path.as_bytes().to_vec(), object, is_tree: false, size }))
 }
 
-/// Returns the path of the file `path` in `commit` as the commit spells it, with its entry there, or `None` when there is no such file. The index spells it as
-/// whoever asks does, because that comes from the index too.
+/// Returns the path of the file `path` in the index of the repository at `top_folder` with the spelling that it has there, or `None` when the index has no such
+/// file. Where file names ignore letter case, a project can spell it otherwise than Git (COMPARE-080). Blocks, so it is called on a background thread
+/// (AGENTS.md rule 24).
+///
+/// # Errors
+///
+/// Returns why it cannot be told: Git cannot read the index, or it has several files whose names differ from this one only in letter case.
+pub(crate) fn spelled_in_index(program: &GitProgram, top_folder: &Path, path: &RepositoryPath) -> Result<Option<RepositoryPath>, GitMessage> {
+    let mut wanted = OsString::from(if ignores_letter_case() { ":(top,icase,literal)" } else { ":(top,literal)" });
+    wanted.push(path_on_this_computer(path)?);
+    let mut command = program.reading_command(&["ls-files", "-z", "--"]);
+    let output = finish_reading(command.arg(wanted).current_dir(top_folder).stdin(Stdio::null()))?;
+    let names = output.split(|byte| *byte == 0).map(|name| RepositoryPath::from_bytes(name.to_vec()));
+    let mut found: Vec<RepositoryPath> = names.filter(|name| name.is_same_ignoring_case(path)).collect();
+    // A file in conflict is there more than once.
+    found.dedup();
+    if found.contains(path) {
+        return Ok(Some(path.clone()));
+    }
+    if found.len() > 1 {
+        return Err(message("The repository has several files whose names differ from this one only in upper and lower case."));
+    }
+    Ok(found.pop())
+}
+
+/// Returns the path of the file `path` in `commit` as the commit or the index spells it, with its entry there, or `None` when there is no such file.
 fn find_file(program: &GitProgram, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Result<Option<(RepositoryPath, ListedEntry)>, GitMessage> {
     if let Some(stage) = IndexStage::from_name(commit) {
-        return Ok(find_in_index(program, top_folder, stage, path)?.map(|entry| (path.clone(), entry)));
+        let Some(spelled) = spelled_in_index(program, top_folder, path)? else { return Ok(None) };
+        return Ok(find_in_index(program, top_folder, stage, &spelled)?.map(|entry| (spelled, entry)));
     }
     if let Some(entry) = stored_file(program, top_folder, commit, path)? {
         return Ok(Some((path.clone(), entry)));
