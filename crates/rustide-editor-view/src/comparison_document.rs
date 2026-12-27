@@ -38,6 +38,7 @@ use crate::{
     comparison_modes::{ComparisonMode, DISPLAY_MODE, DifferenceDisplay, OptionsMenu, VIEW_MODE},
     comparison_moving::LeftPlace,
     comparison_options::ComparisonOptions,
+    comparison_overview::ComparisonOverview,
     comparison_state::lines_on,
     comparison_summary::{ShownLines, compared_rows},
     comparison_upper_line::render_failure,
@@ -229,6 +230,8 @@ pub struct ComparisonDocument {
     pub(crate) display: DifferenceDisplay,
     /// What is switched on and off in the menu of the gear.
     pub(crate) options: ComparisonOptions,
+    /// The margin at the right edge.
+    pub(crate) overview: ComparisonOverview,
     /// What can be done with a difference.
     pub(crate) actions: DifferenceActions,
     /// What can be done with the whole file, in the order in which it is shown.
@@ -367,6 +370,7 @@ impl ComparisonDocument {
             display: SettingsRegistry::get(context, &DISPLAY_MODE),
             options: ComparisonOptions::now(context),
             this: context.weak_entity(),
+            overview: ComparisonOverview::default(),
             actions: DifferenceActions::default(),
             file_actions: Vec::new(),
             joined_selection: None,
@@ -585,7 +589,7 @@ impl ComparisonDocument {
 
     /// Returns how wide the tab was drawn last, in pixels.
     pub(crate) fn width(&self) -> Option<f32> {
-        self.area.get().map(|area| f32::from(area.size.width))
+        self.area.get().map(|area| f32::from(area.size.width) + self.overview.width())
     }
 
     /// Returns the document whose text is at the right.
@@ -750,6 +754,7 @@ impl ComparisonDocument {
             }
             self.go_on(comparison, context);
         }
+        self.mark_overview(context);
         context.notify();
     }
 
@@ -1142,7 +1147,10 @@ impl Render for ComparisonDocument {
             }
         });
         let [names, texts] = self.render_texts(&theme, context);
-        let names = (self.place == ComparisonPlace::Tab).then(|| names.flex_none().h(to_pixels(theme.metrics.comparison_names_height)));
+        let overview = self.render_overview(&theme, context);
+        // The names are as wide as the texts, and nothing is above the margin.
+        let beside_names = if overview.is_some() { to_pixels(theme.metrics.comparison_overview_width) } else { px(0.0) };
+        let names = (self.place == ComparisonPlace::Tab).then(|| names.flex_none().h(to_pixels(theme.metrics.comparison_names_height)).pr(beside_names));
         div()
             .key_context(self.place.key_contexts())
             .track_focus(&self.focus_handle)
@@ -1158,17 +1166,26 @@ impl Render for ComparisonDocument {
             .children(names)
             .child(
                 div()
-                    .id("comparison-texts")
-                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .on_mouse_move(point)
-                    .on_hover(leave)
-                    .child(canvas(move |bounds, _, _| area.set(Some(bounds)), |_, (), _, _| {}).absolute().size_full())
-                    .child(texts.h_full())
-                    .children(actions),
+                    .flex()
+                    .child(
+                        div()
+                            .id("comparison-texts")
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .on_mouse_move(point)
+                            .on_hover(leave)
+                            .child(canvas(move |bounds, _, _| area.set(Some(bounds)), |_, (), _, _| {}).absolute().size_full())
+                            .child(texts.h_full())
+                            .children(actions),
+                    )
+                    .children(overview),
             )
             .children(self.render_drag(context))
+            .children(self.render_overview_drag(context))
     }
 }
 

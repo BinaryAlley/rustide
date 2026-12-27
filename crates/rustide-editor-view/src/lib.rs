@@ -27,6 +27,7 @@ mod comparison_modes;
 mod comparison_moving;
 mod comparison_of_versions;
 mod comparison_options;
+mod comparison_overview;
 mod comparison_state;
 mod comparison_summary;
 mod comparison_upper_line;

@@ -628,7 +628,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     - Lines that the summary folds (COMPARE-055) keep their place in the columns; a click on one goes to the row that
       stands for it.
     - The margin is there in every tab that has a comparison, also in one with a list of files, but not in the view between
-      the lines of a document (COMPARE-087), and not while a side has no text to show (COMPARE-062, COMPARE-063).
+      the lines of a document (COMPARE-087), and not while a side has no text to show (COMPARE-062, COMPARE-063). The
+      names above the texts stay as wide as the texts, so nothing stands above the margin in their row.
     - There is no command for it: an agent scrolls and goes to differences with those that exist. `comparison.active` says
       whether the margin is shown (COMPARE-101).
 - **COMPARE-093** (CMP-3) — A changed setting takes effect at once in every open comparison (decision).

@@ -9,6 +9,7 @@ use crate::{
     comparison_access::after_look,
     comparison_document::{enable_in_comparison, shown_comparison},
     comparison_moving::in_comparison,
+    comparison_overview::SHOW_OVERVIEW_MARGIN,
 };
 
 /// Whether white space at the start and the end of lines is ignored.
@@ -53,6 +54,8 @@ pub(crate) struct ComparisonOptions {
     pub(crate) synchronizes_views: bool,
     /// Whether the buttons that act on a difference are shown over the text.
     pub(crate) shows_staging_controls: bool,
+    /// Whether the overview margin is shown at the right edge (COMPARE-092).
+    pub(crate) shows_overview_margin: bool,
 }
 
 impl ComparisonOptions {
@@ -64,6 +67,7 @@ impl ComparisonOptions {
             white_space,
             synchronizes_views: SettingsRegistry::get(app, &SYNCHRONIZE_VIEWS),
             shows_staging_controls: SettingsRegistry::get(app, &SHOW_STAGING_CONTROLS),
+            shows_overview_margin: SettingsRegistry::get(app, &SHOW_OVERVIEW_MARGIN),
         }
     }
 

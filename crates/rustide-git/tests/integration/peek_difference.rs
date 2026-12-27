@@ -267,6 +267,23 @@ fn peek_promote_when_the_view_shows_a_comparison_should_put_it_into_a_tab() {
     assert_eq!(document(&mut window)["peekDifference"], Value::Null, "the view is gone from the document");
 }
 
+/// Covers COMPARE-092: the view between the lines has no overview margin, and the same comparison has one as a tab.
+#[test]
+fn peek_promote_when_the_view_shows_a_comparison_should_give_it_an_overview_margin() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    let told = peek(&mut window, "22").expect("the view opens")["showsOverviewMargin"].clone();
+    let is_drawn = window.is_drawn("comparison-overview");
+
+    // Act
+    window.run("editor.peek-promote", &[]);
+
+    // Assert
+    let in_tab = wait_view(&mut window);
+    assert_eq!((told, is_drawn), (json!(false), false));
+    assert_eq!((in_tab["showsOverviewMargin"].clone(), window.is_drawn("comparison-overview")), (json!(true), true));
+}
+
 /// Covers COMPARE-087: when the comparison is open in a tab already, promoting shows that one at the change of the view.
 #[test]
 fn peek_promote_when_the_comparison_has_a_tab_should_show_that_one() {

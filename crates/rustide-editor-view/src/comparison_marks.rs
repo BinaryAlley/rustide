@@ -3,9 +3,9 @@
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use rustide_editor::{DisplayMap, DisplayRow};
-use rustide_text::{ComparedSide, LineIndex, TextComparison, TextDifference, TextVersion};
+use rustide_text::{ComparedSide, LineIndex, TextComparison, TextVersion};
 
-use crate::{change_tracking::ScrollBarLayout, editor_geometry::mark_top};
+use crate::{change_tracking::ScrollBarLayout, comparison_state::lines_on, editor_geometry::mark_top};
 
 /// Marks with what they were worked out for.
 type PlacedMarks = (MarksPlace, Rc<[Range<f32>]>);
@@ -56,12 +56,8 @@ impl MarksPlace {
     }
 }
 
-/// The differences of a text and the bar that they are marked in.
+/// The rows of a text and the bar that its differences are marked in.
 struct MarkedBar<'text> {
-    /// The differences.
-    comparison: &'text TextComparison,
-    /// Which of the texts it is.
-    side: ComparedSide,
     /// The rows of the text.
     display: &'text DisplayMap,
     /// The height of a hint, in heights of a row.
@@ -71,14 +67,6 @@ struct MarkedBar<'text> {
 }
 
 impl MarkedBar<'_> {
-    /// Returns the lines that the text has of `difference`.
-    fn lines(&self, difference: TextDifference) -> Range<LineIndex> {
-        match self.side {
-            ComparedSide::Left => difference.left_lines,
-            ComparedSide::Right => difference.right_lines,
-        }
-    }
-
     /// Returns where what is `offset` rows down is in the bar.
     fn place_of(&self, offset: f32) -> f32 {
         mark_top(offset, self.layout.rows, self.layout.visible, self.layout.track, self.layout.minimum).round()
@@ -95,39 +83,50 @@ impl MarkedBar<'_> {
         let end = self.place_of(self.display.offset_of_row(self.display.row_of_line(LineIndex::new(last)), self.hint_height) + 1.0);
         end.max(self.top(lines) + self.layout.minimum)
     }
-
-    /// Returns the number of the first difference from the number `start` on whose lines `is_wanted` holds for, as it does for all below it.
-    fn first_from(&self, start: usize, is_wanted: impl Fn(&Range<LineIndex>) -> bool) -> usize {
-        let (mut first, mut end) = (start, self.comparison.difference_count());
-        while first < end {
-            let middle = usize::midpoint(first, end);
-            let is_found = self.comparison.difference(middle).is_some_and(|difference| is_wanted(&self.lines(difference)));
-            if is_found { end = middle } else { first = middle.saturating_add(1) }
-        }
-        first
-    }
 }
 
-/// Returns the marks of the differences of the text that `display` shows, in a bar laid out as `layout`. Those that would overlap are one. The work grows with
-/// the height of the bar and not with the number of differences (COMPARE-111).
+/// Returns the marks of the differences of the text that `display` shows, in a bar laid out as `layout`.
 fn marks_of(display: &DisplayMap, hint_height: f32, layout: ScrollBarLayout) -> Vec<Range<f32>> {
     let Some(compared) = display.compared_rows() else { return Vec::new() };
-    let bar = MarkedBar { comparison: compared.comparison(), side: compared.side(), display, hint_height, layout };
+    let bar = MarkedBar { display, hint_height, layout };
+    gathered_marks(compared.comparison(), compared.side(), |lines| bar.top(lines), |lines| bar.bottom(lines))
+}
+
+/// Returns the marks of the differences of `comparison` that have lines on `side`, where `top` and `bottom` place the mark of lines, both farther down for
+/// lines farther down. Marks that would overlap are one. The work grows with the height that the marks are in and not with the number of differences
+/// (COMPARE-111).
+pub(crate) fn gathered_marks(
+    comparison: &TextComparison,
+    side: ComparedSide,
+    top: impl Fn(&Range<LineIndex>) -> f32,
+    bottom: impl Fn(&Range<LineIndex>) -> f32,
+) -> Vec<Range<f32>> {
     let mut marks: Vec<Range<f32>> = Vec::new();
     let mut index = 0_usize;
-    while let Some(marked) = bar.comparison.first_difference_with_lines(bar.side, index)
-        && let Some(difference) = bar.comparison.difference(marked)
+    while let Some(marked) = comparison.first_difference_with_lines(side, index)
+        && let Some(difference) = comparison.difference(marked)
     {
-        let lines = bar.lines(difference);
-        let (top, bottom) = (bar.top(&lines), bar.bottom(&lines));
+        let lines = lines_on(&difference, side);
+        let (mark_top, mark_bottom) = (top(&lines), bottom(&lines));
         match marks.last_mut() {
-            Some(last) if top < last.end => last.end = last.end.max(bottom),
-            Some(_) | None => marks.push(top..bottom),
+            Some(last) if mark_top < last.end => last.end = last.end.max(mark_bottom),
+            Some(_) | None => marks.push(mark_top..mark_bottom),
         }
         // What ends within this mark would add nothing to it.
-        index = bar.first_from(marked.saturating_add(1), |below| bar.bottom(below) > bottom);
+        index = first_from(comparison, side, marked.saturating_add(1), |below| bottom(below) > mark_bottom);
     }
     marks
+}
+
+/// Returns the number of the first difference from the number `start` on for whose lines on `side` `is_wanted` holds, as it does for all below it.
+fn first_from(comparison: &TextComparison, side: ComparedSide, start: usize, is_wanted: impl Fn(&Range<LineIndex>) -> bool) -> usize {
+    let (mut first, mut end) = (start, comparison.difference_count());
+    while first < end {
+        let middle = usize::midpoint(first, end);
+        let is_found = comparison.difference(middle).is_some_and(|difference| is_wanted(&lines_on(&difference, side)));
+        if is_found { end = middle } else { first = middle.saturating_add(1) }
+    }
+    first
 }
 
 #[cfg(test)]

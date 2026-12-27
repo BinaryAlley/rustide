@@ -14,6 +14,7 @@ use crate::{
     comparison_document::{active_comparison, enable_in_comparison, shown_comparison},
     comparison_moving::{in_comparison, line_beside},
     comparison_options::{ComparisonOptions, option_rows, register_options},
+    comparison_overview::SHOW_OVERVIEW_MARGIN,
 };
 
 /// How every comparison shows its texts (COMPARE-090).
@@ -136,7 +137,9 @@ impl ComparisonDocument {
         }
         let options = ComparisonOptions::now(context);
         let is_joined_again = options.synchronizes_views && !self.options.synchronizes_views;
-        self.options = options;
+        if mem::replace(&mut self.options, options) != options {
+            context.notify();
+        }
         if is_joined_again {
             self.bring_together(self.keyboard_side(), context);
         }
@@ -200,6 +203,7 @@ pub fn comparison_options_menu(app: &App) -> Vec<MenuItem> {
 fn register_settings(app: &mut App) -> Result<(), CommandError> {
     SettingsRegistry::register(app, &VIEW_MODE)
         .and_then(|()| SettingsRegistry::register(app, &DISPLAY_MODE))
+        .and_then(|()| SettingsRegistry::register(app, &SHOW_OVERVIEW_MARGIN))
         .map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })
 }
 
