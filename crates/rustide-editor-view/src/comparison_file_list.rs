@@ -32,7 +32,8 @@ pub enum StepDirection {
 /// They call it once; the comparison that is shown then is another one, which the feature creates with the direction that it was given. When no other one opens
 /// after all, the feature calls [`ComparisonDocument::stay_in_list`], so that whoever is next can go on from there.
 pub trait ComparedFileList {
-    /// Returns whether there is a file in `direction` from the one that is compared.
+    /// Returns whether there is a file in `direction` from the one that is compared. For an agent it is one whose name is open to it, as long as nobody has
+    /// looked for that agent where its path leads; [`Self::open_file`] looks before it opens anything.
     fn has_file(&self, direction: StepDirection, app: &App) -> bool;
 
     /// Shows the comparison of the file in `direction` from the one that is compared, as soon as it is read.

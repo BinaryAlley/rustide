@@ -235,7 +235,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     how to go on. So F8 and Shift+F8 are disabled only when there is neither a difference nor another file that way.
   - The keyboard goes along when it was in the text, and stays where it is otherwise.
   - Files whose names this computer cannot have are passed over, because their place in the tab is only a sentence.
-  - For an agent, files that are closed to it are passed over without a word (COMPARE-105).
+  - For an agent, files that are closed to it are passed over without a word (COMPARE-105). Whether there is another file
+    is decided by the names that are open to it until it was looked up for that agent where the paths lead. The second
+    press looks that up first; when no file is left then, the comparison stays, the status bar says "There is no other
+    file to compare.", and whoever presses next begins anew.
 - **COMPARE-042** (CMP-2) — **Scrolling together.** While "Auto-Synchronize Views" is on, which it is at first
   (observed), both sides show the same rows, whichever is scrolled and however; sideways too (decision). Filler rows
   make both sides equally high.

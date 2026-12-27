@@ -475,13 +475,16 @@ impl ComparedCommitsTab {
     }
 
     /// Returns the nearest file in `direction` from the chosen one, in the order that is shown, that can be compared for whoever asks right now. A file that is
-    /// not shown counts with the place that it would have (COMPARE-041, COMPARE-078).
+    /// not shown counts with the place that it would have (COMPARE-041, COMPARE-078). While nobody has looked for an agent where the paths lead, their names
+    /// decide.
     fn neighbor(&self, direction: StepDirection, app: &App) -> Option<&CommitFile> {
         let access = FileAccess::now(app);
-        let asker = Asker { access: &access, places: self.known_places(app) };
+        let places = self.known_places(app);
         let is_shown_for = |file: &&CommitFile| {
-            let has_place = |path: &RepositoryPath| absolute_os_path(&self.top_folder, path).is_some();
-            has_place(&file.path) && file.old_path.as_ref().is_none_or(has_place) && self.check(file, asker).is_ok()
+            let is_open_by_name = |path: &RepositoryPath| absolute_os_path(&self.top_folder, path).is_some_and(|named| access.check(&named, None).is_ok());
+            is_open_by_name(&file.path)
+                && file.old_path.as_ref().is_none_or(is_open_by_name)
+                && (places.is_none() || self.check(file, Asker { access: &access, places }).is_ok())
         };
         let nearest = self.arranged.nearest(self.chosen.as_ref()?, direction, |path| self.file(path).as_ref().is_some_and(is_shown_for))?;
         self.file(nearest)
