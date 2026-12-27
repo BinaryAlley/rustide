@@ -7,6 +7,7 @@ use gpui::{
     App, BorderStyle, Bounds, ContentMask, DispatchPhase, ElementInputHandler, Entity, FocusHandle, Font, Hsla, MouseMoveEvent, MouseUpEvent, PathBuilder,
     Pixels, SharedString, TextAlign, TextRun, UnderlineStyle, Window, fill, point, px, quad, size,
 };
+use rustide_text::LineIndex;
 use rustide_theme::{ClassificationStyles, ThemeColor, ThemeColors, ThemeMetrics};
 use rustide_user_interface::{ChangeMarkKind, ColoredMarks, TypingReceiver, to_color};
 
@@ -20,6 +21,7 @@ use crate::{
     invisible_characters::InvisibleCharacterMarks,
     scroll_arrows::VerticalArrows,
     text_pieces::runs_within,
+    text_with_notes::NotesMargin,
 };
 
 /// Everything a frame needs to be painted.
@@ -28,6 +30,8 @@ pub(crate) struct EditorPaint {
     pub(crate) frame: EditorFrame,
     /// What the comparison with another text adds to it, with its sizes at the zoom, while there is one (COMPARE-030).
     pub(crate) comparison: Option<(ComparisonFrame, ComparisonMetrics)>,
+    /// The margin with notes, while there is one (GITLINK-040).
+    pub(crate) notes_margin: Option<NotesMargin>,
     /// Where its differences are in the vertical scroll bar, each from its top to its bottom, and the thickness of the border of these
     /// marks (COMPARE-039).
     pub(crate) difference_marks: (Rc<[Range<f32>]>, f32),
@@ -197,6 +201,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         let colors = &paint.colors;
         let area_width = f32::from(area.size.width);
         paint_indicator_margin(paint, f32::from(area.size.height), &at, window);
+        paint.frame.rows.iter().for_each(|row| paint_note(row, &at, paint, window, app));
         if let Some((comparison, metrics)) = &paint.comparison {
             comparison.paint((&geometry, *metrics, colors), (area_width, paint.rows.0 * geometry.line_height), &at, window);
         }
@@ -324,8 +329,15 @@ fn paint_rows(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>
 /// Paints the ground of the indicator margin, `height` high.
 fn paint_indicator_margin(paint: &EditorPaint, height: f32, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
     if paint.place == PaintedPlace::Own {
-        let bounds = Bounds::new(at(0.0, 0.0), size(px(paint.geometry.indicator_right), px(height)));
+        let bounds = Bounds::new(at(paint.geometry.indicator_left, 0.0), size(px(paint.geometry.indicator_width()), px(height)));
         window.paint_quad(fill(bounds, to_color(paint.colors.indicator_margin)));
+    }
+}
+
+/// Paints what the margin with notes says beside `row`, if there is one (GITLINK-040).
+pub(crate) fn paint_note(row: &FrameRow, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+    if let Some(margin) = &paint.notes_margin {
+        margin.paint_row(LineIndex::new(row.number.saturating_sub(1)), at(0.0, row.top), paint, window, app);
     }
 }
 

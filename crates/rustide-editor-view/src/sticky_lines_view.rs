@@ -15,7 +15,7 @@ use crate::{
     EditorView,
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::EditorGeometry,
-    editor_painter::{EditorPaint, paint_classified_text, paint_line_number},
+    editor_painter::{EditorPaint, paint_classified_text, paint_line_number, paint_note},
     editor_view::report,
     invisible_characters::InvisibleCharacterMarks,
     split_editor::SplitPane,
@@ -153,6 +153,7 @@ fn paint_sticky_lines(bounds: Bounds<Pixels>, paint: &EditorPaint, window: &mut 
         let filled = |width: Pixels| Bounds::new(at(0.0, row.top), size(width, px(geometry.line_height)));
         window.paint_quad(fill(filled(bounds.size.width), to_color(colors.editor_surface)));
         window.paint_quad(fill(filled(px(geometry.indicator_right)), to_color(colors.indicator_margin)));
+        paint_note(row, &at, paint, window, app);
         let text_bounds = Bounds::from_corners(at(geometry.text_left, row.top), bounds.bottom_right());
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |text_window| {
             paint_classified_text(row, at(row.text_left, row.top), paint, text_window, app);

@@ -279,7 +279,9 @@ impl Embedding {
             return Ok(());
         }
         let file = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+        let is_beside_notes = inside.compared.as_ref().is_some_and(|role| role.is_beside_notes);
         Err(match side {
+            Some(_) if is_beside_notes => format!("This tab shows {file} read-only, with notes beside its lines. Open the file to edit it."),
             Some(_) => format!("This is an earlier version of {file}, which cannot be changed. Edit the text at the right."),
             None => format!("The peek view shows {file} read-only. Promote it to a document to edit it."),
         })

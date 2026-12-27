@@ -216,6 +216,14 @@ pub struct ThemeColors {
     pub line_number: ThemeColor,
     /// The caret line's number (THEMEDARK-051).
     pub line_number_current: ThemeColor,
+    /// The fill of every other note in the margin left of a text (GITLINK-040).
+    pub notes_margin_fill: ThemeColor,
+    /// The fill of the notes between those (GITLINK-040).
+    pub notes_margin_other_fill: ThemeColor,
+    /// The fill of the note beside the caret (GITLINK-040).
+    pub notes_margin_caret_fill: ThemeColor,
+    /// The text of the note beside the caret, its link too (GITLINK-040).
+    pub notes_margin_caret_text: ThemeColor,
     /// The fill of the editor's indicator margin (THEMEDARK-052).
     pub indicator_margin: ThemeColor,
     /// The outlining expander glyphs (THEMEDARK-053).

@@ -136,6 +136,10 @@ const fn dark_colors() -> ThemeColors {
         message_line: ThemeColor::rgb(0x51, 0xB4, 0xFF),
         line_number: ThemeColor::rgb(0x8A, 0x8A, 0x8A),
         line_number_current: ThemeColor::rgb(0xE0, 0xE0, 0xE0),
+        notes_margin_fill: ThemeColor::rgb(0x38, 0x38, 0x38),       // GITLINK-040
+        notes_margin_other_fill: ThemeColor::rgb(0x25, 0x25, 0x26), // GITLINK-040
+        notes_margin_caret_fill: ThemeColor::rgb(0x00, 0x7A, 0xCC), // GITLINK-040
+        notes_margin_caret_text: ThemeColor::rgb(0xFF, 0xFF, 0xFF),
         indicator_margin: ThemeColor::rgb(0x33, 0x33, 0x33),
         outlining_glyph: ThemeColor::rgb(0xD3, 0xD3, 0xD3),
         outlining_line: ThemeColor::rgb(0x54, 0x54, 0x54),
@@ -543,6 +547,8 @@ const fn dark_metrics() -> ThemeMetrics {
         document_tab_list_trailing_space: LogicalPixels::new(58.0),
         document_tab_list_cross_right: LogicalPixels::new(13.0),
         document_tab_list_shadow: LogicalPixels::new(3.0),
+        editor_notes_margin: LogicalPixels::new(200.0),
+        editor_notes_margin_gap: LogicalPixels::new(6.0),
         editor_indicator_margin: LogicalPixels::new(17.0),
         editor_inheritance_margin: LogicalPixels::new(18.0),
         editor_inheritance_border: LogicalPixels::new(1.0),

@@ -75,6 +75,7 @@ use crate::{
     symbol_information::InformationBox,
     text_drag::TextDrag,
     text_room::TextRoom,
+    text_with_notes::MarginNote,
     unnecessary_code::UnnecessaryCodeRequests,
     written_file::{WrittenFile, write_new_file},
 };
@@ -257,6 +258,8 @@ pub struct EditorView {
     pub(crate) embedding: Embedding,
     /// The definitions peeked at from this document, while its peek view is open (PEEK-010).
     pub(crate) peek: Option<PeekSession>,
+    /// The notes in the margin left of everything else, for a text that has such a margin (GITLINK-040).
+    pub(crate) margin_notes: Option<Arc<[MarginNote]>>,
 }
 
 /// Where a new editor view has its text from.
@@ -532,6 +535,7 @@ impl EditorView {
                 text_drag: None,
                 embedding,
                 peek: None,
+                margin_notes: None,
             };
             match source {
                 TextSource::File => view.load(context),

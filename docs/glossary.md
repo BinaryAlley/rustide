@@ -106,7 +106,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Net edits**: the edits that change a text as several steps after each other do, all at once (`compose_edits`).
 - **Save point**: where in the undo history a save started; the document is unmodified while the history is there.
 - **Margins**: from left to right, the **indicator margin**, the **inheritance margin** (when shown), the **line
-  numbers**, the **selection margin** with the change marks, and the **outlining margin**.
+  numbers**, the **selection margin** with the change marks, and the **outlining margin**. A read-only text can have a
+  **notes margin** before all of them, with a **margin note** beside some of its lines (`TextWithNotes`, `MarginNote`).
+- **Annotations**: who changed each line of a file last, as the margin notes of a tab of its own show it (`Annotations`).
+  Lines of the same commit that follow each other are an **annotation block** (`AnnotationBlock`).
 - **Inheritance margin**: the strip beside the line numbers holding the icons of declarations that implement, override
   or inherit something, and the list of **inheritance targets** that opens from an icon (`InheritanceMargin`). Each
   target has an **inheritance relationship** to the declaration: what it is to it, such as a base type or an

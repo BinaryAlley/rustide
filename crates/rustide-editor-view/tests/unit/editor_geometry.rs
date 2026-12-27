@@ -61,6 +61,36 @@ fn new_when_numbers_or_outlining_are_hidden_or_lines_are_many_should_resize_the_
     assert!(many_lines.line_numbers_right > shown.line_numbers_right, "seven digits need more room than four");
 }
 
+/// Covers GITLINK-040: the margin with notes is left of everything, grows with the zoom and moves the rest.
+#[test]
+fn with_notes_margin_when_called_should_move_everything_else_right() {
+    for (percent, place) in [(100, InheritanceMarginPlace::Separate), (200, InheritanceMarginPlace::Combined)] {
+        // Arrange
+        let without = geometry_with(percent, 48, &EditorSettings::default(), place);
+
+        // Act
+        let layout = without.with_notes_margin(200.0);
+
+        // Assert
+        let width = 200.0 * without.scale;
+        let moved = [
+            (layout.indicator_left, 0.0),
+            (layout.indicator_right, without.indicator_right),
+            (layout.inheritance_left, without.inheritance_left),
+            (layout.line_numbers_right, without.line_numbers_right),
+            (layout.change_mark_left, without.change_mark_left),
+            (layout.outlining_left, without.outlining_left),
+            (layout.outlining_center, without.outlining_center),
+            (layout.text_left, without.text_left),
+            (layout.inheritance_icon_left(16.0), without.inheritance_icon_left(16.0)),
+        ];
+        assert!(moved.iter().all(|(now, before)| (now - before - width).abs() < 0.01), "{percent}: {moved:?}");
+        assert!((layout.indicator_width() - without.indicator_width()).abs() < 0.01 && layout.has_indicator_margin());
+        assert!(!without.without_indicator_margin().with_notes_margin(200.0).has_indicator_margin(), "it stays hidden: {percent}");
+        assert_eq!(layout.area_at(1.0), EditorArea::Numbers);
+    }
+}
+
 #[test]
 fn area_at_when_moving_right_should_pass_every_area_in_order() {
     // Arrange

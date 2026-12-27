@@ -217,6 +217,10 @@ pub struct ThemeMetrics {
     pub document_tab_list_cross_right: LogicalPixels,
     /// The width of the tab list's shadow (DOCWELL-029).
     pub document_tab_list_shadow: LogicalPixels,
+    /// The width of the margin with notes left of a text (GITLINK-040).
+    pub editor_notes_margin: LogicalPixels,
+    /// The distance between the texts of a note there and around them (GITLINK-040).
+    pub editor_notes_margin_gap: LogicalPixels,
     /// The width of the editor's indicator margin.
     pub editor_indicator_margin: LogicalPixels,
     /// The width of the editor's inheritance margin, and the side of the hover box of its icons (INHERIT-001, INHERIT-007).

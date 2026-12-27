@@ -40,6 +40,8 @@ pub(crate) struct ComparedRole {
     is_version: bool,
     /// Whether the comparison is between the lines of a document, and not in a tab.
     pub(crate) is_between_lines: bool,
+    /// Whether there is no other text, but a margin with notes (GITLINK-041).
+    pub(crate) is_beside_notes: bool,
     /// Which side has the keyboard.
     pub(crate) keyboard: KeyboardSide,
     /// Where the last change left the carets. Typing that goes on there goes on with the step of the document's history.
@@ -61,6 +63,7 @@ impl ComparedRole {
             side,
             is_version: false,
             is_between_lines: false,
+            is_beside_notes: false,
             keyboard,
             last_carets: None,
             marks: ComparisonMarks::default(),
@@ -68,6 +71,11 @@ impl ComparedRole {
             mixed: None,
             leaving: None,
         }
+    }
+
+    /// Returns the role of an editor that is alone beside a margin with notes. `keyboard` says that its side has the keyboard, and never changes.
+    pub(crate) fn beside_notes(keyboard: KeyboardSide) -> Self {
+        Self { is_beside_notes: true, ..Self::new(ComparedSide::Left, keyboard) }
     }
 }
 

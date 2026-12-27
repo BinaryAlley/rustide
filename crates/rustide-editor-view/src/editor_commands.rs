@@ -514,11 +514,19 @@ pub(crate) fn document_editor(path: Option<&str>, app: &App) -> Result<Entity<Ed
 /// Returns why there is none: another editor shows the document, or the earlier text of a comparison has the keyboard, which is closed to the agent that wants
 /// this (COMPARE-105). The text at the right is the document, whose own rules hold wherever it is shown.
 pub(crate) fn editor_in_use(entry: &DocumentEntry, app: &App) -> Result<Entity<EditorView>, String> {
-    let Ok(comparison) = entry.main_view(app).downcast::<ComparisonDocument>() else { return editor_of(entry) };
+    let main_view = entry.main_view(app);
+    let Ok(comparison) = main_view.clone().downcast::<ComparisonDocument>() else {
+        // A tab of a feature can hold an editor of its own, whose text is closed to an agent that may not use the file (GITLINK-041).
+        if let Some(editor) = main_view.downcast::<EditorView>().ok().filter(|editor| editor.read(app).margin_notes.is_some()) {
+            editor.read(app).check_text_may_be_taken(app)?;
+            return Ok(editor);
+        }
+        return editor_of(entry);
+    };
     comparison.read(app).side_in_use(app)
 }
 
-/// Returns the text editor that shows the document `entry`.///
+/// Returns the text editor that shows the document `entry`.
 /// # Errors
 ///
 /// Returns why there is none: another editor shows it.

@@ -101,5 +101,6 @@ mod text_from_disk;
 mod text_surface;
 mod text_surface_drawing;
 mod text_surface_shell;
+mod text_with_notes;
 mod track_changes;
 mod undo_redo;

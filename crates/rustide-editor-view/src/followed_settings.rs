@@ -313,7 +313,8 @@ impl EditorView {
         };
         let whole = EditorGeometry::new(metrics, model.settings(), model.zoom(), character_width, model.snapshot().line_count(), inheritance);
         let geometry = if has_indicator_margin { whole } else { whole.without_indicator_margin() };
-        if self.followed_settings.is_on(EditorSwitch::SelectionMargin) { geometry } else { geometry.without_selection_margin() }
+        let geometry = if self.followed_settings.is_on(EditorSwitch::SelectionMargin) { geometry } else { geometry.without_selection_margin() };
+        if self.margin_notes.is_some() { geometry.with_notes_margin(metrics.editor_notes_margin.get()) } else { geometry }
     }
 
     /// Gives the open text what it needs to know of the settings.

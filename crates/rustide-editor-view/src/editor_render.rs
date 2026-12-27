@@ -72,6 +72,7 @@ impl EditorView {
             scroll_bar_change_marks,
             change_mark_metrics: ChangeMarkMetrics::of(metrics),
             difference_marks: self.difference_marks(model, scroll_bar_rows, theme),
+            notes_margin: self.notes_margin(model, metrics, geometry.scale),
             comparison: comparison_in(model, &frame, (&geometry, viewport), theme, context),
             frame,
             sticky_lines: EditorFrame::default(),
@@ -232,7 +233,7 @@ impl EditorView {
             return Vec::new();
         }
         let side = theme.metrics.icon_size.get() * geometry.scale;
-        let left = (geometry.indicator_right - side) / 2.0;
+        let left = geometry.indicator_left + (geometry.indicator_width() - side) / 2.0;
         let in_margin = self.marks.margin_icons(model, &paint.frame);
         in_margin
             .into_iter()

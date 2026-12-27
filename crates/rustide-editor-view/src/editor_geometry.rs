@@ -17,6 +17,8 @@ pub(crate) struct EditorGeometry {
     pub(crate) hint_height: f32,
     /// The width of a character cell.
     pub(crate) character_width: f32,
+    /// The left edge of the indicator margin: 0, or the width of the margin with notes that is left of it (GITLINK-040).
+    pub(crate) indicator_left: f32,
     /// The right edge of the indicator margin (EDITOR-003).
     pub(crate) indicator_right: f32,
     /// The left edge of the inheritance margin (INHERIT-001).
@@ -101,6 +103,7 @@ impl EditorGeometry {
             text_height: heights(metrics, zoom.into()).0,
             hint_height,
             character_width: character_width.max(1.0),
+            indicator_left: 0.0,
             indicator_right,
             inheritance_left,
             inheritance_width,
@@ -134,6 +137,25 @@ impl EditorGeometry {
         Self { change_mark_left: self.line_numbers_right, change_mark_width: 0.0, ..self }.with_outlining_moved_left(width)
     }
 
+    /// Returns this geometry with a margin for notes at the left edge, `width` wide before the zoom: everything else moves right (GITLINK-040).
+    pub(crate) fn with_notes_margin(self, width: f32) -> Self {
+        let width = width * self.scale;
+        let moved = Self {
+            indicator_left: self.indicator_left + width,
+            indicator_right: self.indicator_right + width,
+            inheritance_left: self.inheritance_left + width,
+            line_numbers_right: self.line_numbers_right + width,
+            change_mark_left: self.change_mark_left + width,
+            ..self
+        };
+        moved.with_outlining_moved_left(-width)
+    }
+
+    /// Returns the width of the indicator margin, which is 0 when there is none.
+    pub(crate) fn indicator_width(&self) -> f32 {
+        self.indicator_right - self.indicator_left
+    }
+
     /// Returns this geometry with the outlining margin and the text moved left by `width`.
     fn with_outlining_moved_left(self, width: f32) -> Self {
         Self { outlining_left: self.outlining_left - width, outlining_center: self.outlining_center - width, text_left: self.text_left - width, ..self }
@@ -141,7 +163,7 @@ impl EditorGeometry {
 
     /// Returns whether there is an indicator margin, in which marks have icons.
     pub(crate) fn has_indicator_margin(&self) -> bool {
-        self.indicator_right > 0.0
+        self.indicator_width() > 0.0
     }
 
     /// Returns whether there is a selection margin, in which changed lines have marks.
@@ -170,7 +192,7 @@ impl EditorGeometry {
     pub(crate) fn inheritance_icon_left(&self, side: f32) -> f32 {
         match self.inheritance_place {
             InheritanceMarginPlace::Separate => self.inheritance_left,
-            InheritanceMarginPlace::Combined => (self.indicator_right - side) / 2.0,
+            InheritanceMarginPlace::Combined => self.indicator_left + (self.indicator_width() - side) / 2.0,
             InheritanceMarginPlace::Hidden => -side,
         }
     }

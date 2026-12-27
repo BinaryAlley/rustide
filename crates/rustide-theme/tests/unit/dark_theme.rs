@@ -524,6 +524,26 @@ fn dark_theme_when_called_should_color_the_matches_of_a_search_with_their_measur
     }
 }
 
+/// Covers GITLINK-040.
+#[test]
+fn dark_theme_when_called_should_draw_the_margin_with_notes_with_its_measured_values() {
+    // Arrange
+    let cases: [(&str, ColorToken, ThemeColor); 3] = [
+        ("every other note", |colors| colors.notes_margin_fill, ThemeColor::rgb(0x38, 0x38, 0x38)),
+        ("the notes between", |colors| colors.notes_margin_other_fill, ThemeColor::rgb(0x25, 0x25, 0x26)),
+        ("the note beside the caret", |colors| colors.notes_margin_caret_fill, ThemeColor::rgb(0x00, 0x7A, 0xCC)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, color_token, expected) in cases {
+        assert_eq!(color_token(&theme.colors), expected, "case: {case}");
+    }
+    assert_eq!(theme.metrics.editor_notes_margin, LogicalPixels::new(200.0));
+}
+
 /// Covers PEEK-004, PEEK-005, PEEK-008, PEEK-009 and PEEK-010.
 #[test]
 fn dark_theme_when_called_should_draw_the_peek_view_with_its_measured_values() {
