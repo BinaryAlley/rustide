@@ -41,7 +41,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-002** (CMP-1) — **Pairing of rows** (published, both screenshots of two files). Equal lines are in the same
   row. Within a difference the first removed line is beside the first added line, the second beside the second, and so
   on; the shorter side is filled up at its **end** with filler rows. Lines are not paired by how similar they are
-  (inferred).
+  (inferred). As many lines as possible are equal ones. When that can be had in several ways, the one is taken that has
+  the earliest lines of the left text as equal ones: of two lines in the other order at the right, the upper one at the
+  left stays (observed, operator, 27 Dec; the rule is inferred). Where one of several equal lines is new, it is the
+  last of them (inferred from the same for words).
 - **COMPARE-003** (CMP-1) — **By word** (observed and published for the look; decision for the rules). In a difference
   with lines on both sides, the removed lines as a whole are compared with the added lines as a whole:
   - A word is a run of letters, digits and underscores, a run of white space, or any other single character. A changed
@@ -51,8 +54,19 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     (published).
   - A mark never runs over the end of a line, and does not cover white space at the start of a line unless that alone
     is what changed.
-  - When the two sides have nothing in common but white space, no words are marked and the lines count as wholly removed
-    and wholly added.
+  - Several equal characters of an operator in a row, such as `==`, `??` or `//`, are one word too; brackets, quotation
+    marks and commas are always by themselves (inferred from the marks in a capture of the operator, 27 Dec: only with
+    `==` as one word they are those of the best result).
+  - When the two sides have too little in common, no words are marked and the lines count as wholly removed and wholly
+    added (observed, operator, 27 Dec, for a call written anew and for a comment written anew). Too little is less than
+    55 percent of the words, white space left out, of the side that has fewer of them. The number is inferred: in the
+    captures, 53 percent have no marks, and 60 percent have.
+  - As many words as possible, white space included, are equal ones. When that can be had in several ways, the changes
+    decide: they are looked for from both ends at once, and up to where both ways meet, after as many changes from either
+    side, words are equal as early as possible, and behind it as late as possible. Then each part that only one side has
+    moves down as far as it goes, so of two equal words, one of them new, the second one is new. In `Side]);` against
+    `Side],` and `[]);` that marks `,` and `[]` (observed, operator, 27 Dec; the rule is inferred, and is the only one of
+    many tried that gives every mark in his captures).
   - A difference with more than 1,000 lines or 100,000 characters on a side is not compared by word, and is drawn like
     one that has nothing in common.
 - **COMPARE-004** (CMP-1) — **Ignoring white space.** While "Ignore Trim Whitespace" is on (observed: on), spaces and
@@ -68,7 +82,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   is mapped forward or dropped, never shown for the wrong lines.
 - **COMPARE-007** (CMP-1) — **Never longer than sensible** (decision). The time grows about as the length of the texts,
   whatever they hold. With very many changes the result may mark more lines than needed; it is still correct: taking out
-  the removed lines and putting in the added ones gives the right text.
+  the removed lines and putting in the added ones gives the right text. For the same reason a difference with more than
+  1,024 words on both sides together takes the earliest equal words throughout, not only up to the middle (COMPARE-003).
 - **COMPARE-008** (CMP-1) — **One mechanism** (AGENTS.md rule 58; decision). The margin marks of EDITOR-133, the
   comparison of FILECMD-043 and this spec find their differences with the same code. Each keeps its own rules for white
   space: the margin marks ignore nothing.

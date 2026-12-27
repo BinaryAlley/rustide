@@ -4,7 +4,7 @@ use std::{borrow::Cow, collections::HashMap, ops::Range};
 
 use crate::{
     ComparedRow, LineIndex, TextSnapshot, WhiteSpaceAtEnds,
-    shortest_changes::{equal_pairs, matched_elements},
+    shortest_changes::{equal_pairs, equal_pairs_of_shared, matched_elements},
 };
 
 /// Two texts beside each other, line by line: equal lines are in the same row, and where one side has no line there is a gap.
@@ -45,7 +45,7 @@ impl LineComparison {
     ) -> Self {
         let mut numbers = HashMap::new();
         let (left_lines, right_lines) = (numbered_lines(left, white_space, &mut numbers), numbered_lines(right, white_space, &mut numbers));
-        let rows = rows_of(&left_lines, &right_lines, &matched_elements(&left_lines, &right_lines, find));
+        let rows = rows_of(&left_lines, &right_lines, &pairs_of_lines(&left_lines, &right_lines, find));
         let mut differences: Vec<Range<usize>> = Vec::new();
         for (index, _) in rows.iter().enumerate().filter(|(_, row)| !row.is_equal) {
             match differences.last_mut().filter(|last| last.end == index) {
@@ -71,6 +71,21 @@ fn numbered_lines<'text>(lines: &'text [Cow<'_, str>], white_space: WhiteSpaceAt
         *numbers.entry(line.get(white_space.compared_part(line)).unwrap_or_default()).or_insert(next)
     };
     lines.iter().map(number_of).collect()
+}
+
+/// Returns the pairs of equal lines of `left` and `right`, whose numbers are given, that are to be in one row.
+fn pairs_of_lines(left: &[usize], right: &[usize], find: impl Fn(&[usize], &[usize]) -> Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    let find_shared = |one: &[usize], other: &[usize]| equal_pairs_of_shared(one, other, &find);
+    match (left, right) {
+        // Equal last lines stay beside each other. Otherwise the empty line after a last line break could be paired with a blank one inside the other text
+        // (a line break does not count; EDITOR-133).
+        ([left_part @ .., left_last], [right_part @ .., right_last]) if left_last == right_last => {
+            let mut pairs = matched_elements(left_part, right_part, find_shared);
+            pairs.push((left_part.len(), right_part.len()));
+            pairs
+        }
+        _ => matched_elements(left, right, find_shared),
+    }
 }
 
 /// Returns the rows for `left` and `right` with the lines of each of `pairs` beside each other. What is between two pairs is beside each other from its first

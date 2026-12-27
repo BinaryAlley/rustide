@@ -61,7 +61,7 @@ impl FoundDifferences {
             }
             let removed = left_lines.get(difference.left.clone()).unwrap_or_default();
             let added = right_lines.get(difference.right.clone()).unwrap_or_default();
-            let (left_marks, right_marks) = changed_words(removed, added, white_space, find);
+            let (left_marks, right_marks) = changed_words(removed, added, white_space, is_stopped);
             append_marks(&mut left_words, left, difference.left.start, &left_marks);
             append_marks(&mut right_words, right, difference.right.start, &right_marks);
         }

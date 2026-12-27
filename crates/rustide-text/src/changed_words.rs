@@ -2,13 +2,22 @@
 
 use std::{borrow::Cow, collections::HashMap, ops::Range};
 
-use crate::{WhiteSpaceAtEnds, shortest_changes::matched_elements};
+use crate::{
+    WhiteSpaceAtEnds,
+    shortest_changes::{equal_pairs_from_both_ends, matched_elements},
+};
 
 /// The most lines that a side of a difference may have to be compared by word.
 const MOST_LINES: usize = 1_000;
 
 /// The most characters that a side of a difference may have to be compared by word.
 const MOST_CHARACTERS: usize = 100_000;
+
+/// How many percent of the words of one side, without white space, both must have in common for any to be marked.
+const LEAST_COMMON_PERCENT: usize = 55;
+
+/// The characters of which several equal ones in a row are one word, as in an operator or before a comment.
+const REPEATED_CHARACTERS: [char; 9] = ['=', '&', '|', '?', '+', '-', '*', '/', ':'];
 
 /// Changed words that touch each other, inside one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,12 +29,12 @@ pub(crate) struct WordMark {
 }
 
 /// Returns the marks in `left`, the removed lines of a difference, and in `right`, the added ones, in order. There are none when a side has no line or is very
-/// large, or when both have nothing in common but white space. `find` returns the pairs of equal elements of two sequences.
+/// large, when both have too little in common, or when `is_stopped` says meanwhile that they are no longer needed.
 pub(crate) fn changed_words(
     left: &[Cow<'_, str>],
     right: &[Cow<'_, str>],
     white_space: WhiteSpaceAtEnds,
-    find: impl Fn(&[usize], &[usize]) -> Vec<(usize, usize)>,
+    is_stopped: impl Fn() -> bool,
 ) -> (Vec<WordMark>, Vec<WordMark>) {
     if !can_be_compared(left) || !can_be_compared(right) {
         return (Vec::new(), Vec::new());
@@ -33,8 +42,11 @@ pub(crate) fn changed_words(
     let mut numbers = HashMap::new();
     let (left_words, right_words) = (words_of(left, white_space, &mut numbers), words_of(right, white_space, &mut numbers));
     let numbers_of = |words: &[Word]| words.iter().map(|word| word.number).collect::<Vec<usize>>();
-    let pairs = matched_elements(&numbers_of(&left_words), &numbers_of(&right_words), find);
-    if !pairs.iter().any(|(index, _)| left_words.get(*index).is_some_and(|word| word.class != WordClass::WhiteSpace)) {
+    let pairs = matched_elements(&numbers_of(&left_words), &numbers_of(&right_words), |one, other| equal_pairs_from_both_ends(one, other, &is_stopped));
+    let is_counted = |word: &&Word| word.class != WordClass::WhiteSpace;
+    let common_count = pairs.iter().filter_map(|(index, _)| left_words.get(*index)).filter(is_counted).count();
+    let least_count = left_words.iter().filter(is_counted).count().min(right_words.iter().filter(is_counted).count());
+    if common_count == 0 || common_count * 100 < least_count * LEAST_COMMON_PERCENT {
         return (Vec::new(), Vec::new());
     }
     (marks_of(&left_words, pairs.iter().map(|pair| pair.0)), marks_of(&right_words, pairs.iter().map(|pair| pair.1)))
@@ -47,7 +59,7 @@ enum WordClass {
     Letters,
     /// White space.
     WhiteSpace,
-    /// One character of any other kind.
+    /// One character of any other kind, or several equal ones of [`REPEATED_CHARACTERS`].
     Other,
 }
 
@@ -89,17 +101,24 @@ fn words_of<'text>(lines: &'text [Cow<'_, str>], white_space: WhiteSpaceAtEnds, 
         let part = white_space.compared_part(text);
         let mut characters = text.get(part.clone()).unwrap_or_default().char_indices().map(|(offset, character)| (part.start + offset, character)).peekable();
         while let Some((start, character)) = characters.next() {
-            let class = WordClass::of(character);
             let mut end = start + character.len_utf8();
-            while let Some((_, next)) = characters.next_if(|(_, next)| class != WordClass::Other && WordClass::of(*next) == class) {
+            while let Some((_, next)) = characters.next_if(|(_, next)| is_one_word(character, *next)) {
                 end += next.len_utf8();
             }
             let next_number = numbers.len();
             let number = *numbers.entry(text.get(start..end).unwrap_or_default()).or_insert(next_number);
-            words.push(Word { line, range: start..end, class, number });
+            words.push(Word { line, range: start..end, class: WordClass::of(character), number });
         }
     }
     words
+}
+
+/// Returns whether `next` belongs to the word that `character` begins, when it follows that or others of the word.
+fn is_one_word(character: char, next: char) -> bool {
+    match WordClass::of(character) {
+        WordClass::Other => character == next && REPEATED_CHARACTERS.contains(&character),
+        class @ (WordClass::Letters | WordClass::WhiteSpace) => class == WordClass::of(next),
+    }
 }
 
 /// Returns the marks for those of `words` whose indexes are not in `matched`, which is in order.

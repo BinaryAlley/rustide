@@ -26,13 +26,18 @@ fn differences(comparison: &TextComparison) -> Vec<TextDifference> {
 
 /// Returns the lines of one side with their changed words in brackets, joined by line feeds.
 fn marked(comparison: &TextComparison, side: ComparedSide) -> String {
+    marked_with(comparison, side, ['[', ']'])
+}
+
+/// Returns what [`marked`] does, with `start` and `end` around the words.
+fn marked_with(comparison: &TextComparison, side: ComparedSide, [start, end]: [char; 2]) -> String {
     let text = comparison.text(side);
     let lines = (0..text.line_count()).map(|index| {
         let line = LineIndex::new(index);
         let mut shown = text.line_text(line).expect("the line is in the text").into_owned();
         for word in comparison.changed_words(side, line).into_iter().rev() {
-            shown.insert(word.end.get(), ']');
-            shown.insert(word.start.get(), '[');
+            shown.insert(word.end.get(), end);
+            shown.insert(word.start.get(), start);
         }
         shown
     });
@@ -90,6 +95,101 @@ fn changed_words_when_several_lines_changed_should_compare_them_as_a_whole() {
 
         // Assert
         assert_eq!(both_marked(&comparison), (marked_left.to_owned(), marked_right.to_owned()), "{case}");
+    }
+}
+
+/// Covers COMPARE-003: which of several equally long results is taken, in lines shaped like those of the operator's comparison of 27 December 2026.
+#[test]
+fn changed_words_when_several_results_are_as_long_should_take_the_one_that_is_expected() {
+    let cases = [
+        ("the first of two equal brackets is the old one", "[kind.Round]);", "[kind.Round],\n[]);", "[kind.Round]);", "[kind.Round]{,}\n{[]});"),
+        (
+            "spaces near the start are matched before words behind them",
+            "the season was long and the gate at the north side is closed by hand every evening, slow in rain\npears may never fill a wide basket of green leaves, and then one farmer who waits there longer will lose everything",
+            "the season was long and the gate at the north side is closed by hand every evening, slow in snow\nThe basket of apples is not empty, and then a cart with fresh fruit from many gardens comes home",
+            "the season was long and the gate at the north side is closed by hand every evening, slow in {rain}\n{pears} {may} {never} {fill} {a} {wide} {basket of green leaves}, and then \
+             {one} {farmer} {who} {waits} {there} {longer} {will} {lose} {everything}",
+            "the season was long and the gate at the north side is closed by hand every evening, slow in {snow}\n{The} {basket} {of} {apples} {is} {not} {empty}, and then \
+             {a cart} {with} {fresh} {fruit} {from} {many} {gardens} {comes} {home}",
+        ),
+        (
+            "words near the end are matched as late as possible",
+            "red green blue black white brown Make(Plan plan, string path)",
+            "one two three four five six Make(Plan plan, List<string> shapes, string path, string index)",
+            "{red} {green} {blue} {black} {white} {brown} Make(Plan plan, string path)",
+            "{one} {two} {three} {four} {five} {six} Make(Plan plan, {List<string> shapes, }string path{, string index})",
+        ),
+        ("an added part begins behind what is the same", "// crop is ripe", "// crop of the farm is ripe", "// crop is ripe", "// crop {of the farm }is ripe"),
+        (
+            "an added line before one that begins alike moves down too",
+            "x\n// <a>One",
+            "x\n// <b>Two</b>\n// <a>One, two",
+            "x\n// <a>One",
+            "x\n// <{b>Two</b>}\n{// <}a>One{, two}",
+        ),
+    ];
+    for (case, left, right, marked_left, marked_right) in cases {
+        // Act
+        let comparison = compare(left, right, WhiteSpaceAtEnds::Ignored);
+
+        // Assert
+        let marked = [ComparedSide::Left, ComparedSide::Right].map(|side| marked_with(&comparison, side, ['{', '}']));
+        assert_eq!(marked, [marked_left.to_owned(), marked_right.to_owned()], "{case}");
+    }
+}
+
+/// Covers COMPARE-003: several equal characters of an operator are one word, brackets are not.
+#[test]
+fn changed_words_when_an_operator_repeats_a_character_should_take_it_as_one_word() {
+    let cases = [
+        ("an operator", "if (left == right)", "if (left = right)", "if (left [==] right)", "if (left [=] right)"),
+        ("a comment", "/// a b c", "// a b c", "[///] a b c", "[//] a b c"),
+        ("brackets", "f(g(x));", "f(x);", "f([g(]x)[)];", "f(x);"),
+    ];
+    for (case, left, right, marked_left, marked_right) in cases {
+        // Act
+        let comparison = compare(left, right, WhiteSpaceAtEnds::Ignored);
+
+        // Assert
+        assert_eq!(both_marked(&comparison), (marked_left.to_owned(), marked_right.to_owned()), "{case}");
+    }
+}
+
+/// Covers COMPARE-003: without enough words in common nothing is marked. White space does not count, and the side with fewer words decides.
+#[test]
+fn changed_words_when_too_little_is_common_should_mark_nothing() {
+    let cases = [
+        ("half of the words", "a = b;", "c = d;", false),
+        ("more than half", "int a = b;", "int c = d;", true),
+        ("much white space", "one two three four", "five six seven four", false),
+        ("few words in many", "path);", "path,\nindex, other, further, names, of, places);", true),
+        ("a sentence written anew", "// Pears are picked by hand while they are hard.", "// Pears ripen in boxes, because on a tree they get soft.", false),
+    ];
+    for (case, left, right, has_marks) in cases {
+        // Act
+        let comparison = compare(left, right, WhiteSpaceAtEnds::Ignored);
+
+        // Assert
+        let (marked_left, marked_right) = both_marked(&comparison);
+        assert_eq!(marked_left.contains('[') || marked_right.contains('['), has_marks, "{case}: {marked_left:?}, {marked_right:?}");
+    }
+}
+
+/// Covers COMPARE-002: of several results with as many equal lines, the one with the earliest lines of the left text is taken; and of equal lines that follow
+/// each other the last one is the new one.
+#[test]
+fn row_when_several_results_have_as_many_equal_lines_should_take_the_earliest() {
+    let cases = [
+        ("one of two lines", "{\nkey\nold\nend\n}", "{\nnote\nend\nkey\nnew\n}", vec!["{={", "-|note", "-|end", "key=key", "old|new", "end|-", "}=}"]),
+        ("a block like the one before", "a {\n}\n\nc", "a {\n}\n\nb {\n}\n\nc", vec!["a {=a {", "}=}", "=", "-|b {", "-|}", "-|", "c=c"]),
+        ("a blank line at the end of the text", "a\n", "a\n\nb\n", vec!["a=a", "-|", "-|b", "="]),
+    ];
+    for (case, left, right, expected) in cases {
+        // Act
+        let comparison = compare(left, right, WhiteSpaceAtEnds::Counted);
+
+        // Assert
+        assert_eq!(drawn(&comparison), expected, "{case}");
     }
 }
 
