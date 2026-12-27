@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use crate::{
     ComparisonOfVersions, EditorView, StepDirection, VersionName,
     compared_editor::{ComparedRole, KeyboardSide, join_editors},
-    comparison_access::{FollowedPaths, number_of_name},
+    comparison_access::{FollowedPaths, after_look, number_of_name},
     comparison_file_list::PlaceInFileList,
     comparison_modes::{ComparisonMode, DISPLAY_MODE, DifferenceDisplay, OptionsMenu, VIEW_MODE},
     comparison_moving::LeftPlace,
@@ -969,15 +969,25 @@ impl ComparisonDocument {
 pub(crate) fn register_comparisons(app: &mut App) -> Result<(), CommandError> {
     let command = Command::new(MOVE_COMPARISON_DIVIDER, "Move Comparison Divider").with_parameters(MOVE_PARAMETERS).with_agent_access(AgentAccess::Harmless);
     enable_in_comparison(app, MOVE_COMPARISON_DIVIDER, |_, _| true);
-    let run = Rc::new(|arguments: &CommandArguments, run_app: &mut App| {
+    let check = |arguments: &CommandArguments, _: &App| wanted_share(arguments).map(drop);
+    let run = after_look(shown_comparison, check, |arguments, run_app| {
         let comparison = active_comparison(run_app)?;
-        let text = arguments.get("share").ok_or_else(|| "The argument share is missing.".to_owned())?;
-        let share = text.trim().parse::<f32>().ok().filter(|share| *share > 0.0 && *share < 1.0);
-        let share = share.ok_or_else(|| format!("The share of the left text is a number above 0 and below 1, such as 0.5, not \"{text}\"."))?;
+        let share = wanted_share(arguments)?;
         comparison.update(run_app, |view, context| view.move_divider(share, context));
         Ok(())
     });
     CommandDispatcher::register(app, command, Some(run))
+}
+
+/// Returns the share of the width that `arguments` give the left text.
+///
+/// # Errors
+///
+/// Returns that they give none.
+fn wanted_share(arguments: &CommandArguments) -> Result<f32, String> {
+    let text = arguments.get("share").ok_or_else(|| "The argument share is missing.".to_owned())?;
+    let share = text.trim().parse::<f32>().ok().filter(|share| *share > 0.0 && *share < 1.0);
+    share.ok_or_else(|| format!("The share of the left text is a number above 0 and below 1, such as 0.5, not \"{text}\"."))
 }
 
 /// Lets the command `id` act on the active comparison while `can_run` says so of it. Whoever may not read that comparison is told so before anything else is
@@ -1002,6 +1012,11 @@ pub fn active_comparison(app: &App) -> Result<Entity<ComparisonDocument>, String
         Err(view) => view.downcast::<EditorView>().ok()?.read(app).comparison_with_keyboard(),
     });
     shown.ok_or_else(|| "The active tab shows no comparison.".to_owned())
+}
+
+/// Returns the comparison that [`active_comparison`] finds, for [`after_look`].
+pub(crate) fn shown_comparison(app: &App) -> Option<Entity<ComparisonDocument>> {
+    active_comparison(app).ok()
 }
 
 /// Runs the command that gives the left text `share` of the width, or as much of it as the command takes.

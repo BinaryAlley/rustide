@@ -38,6 +38,7 @@ use crate::{
     last_zoom::LAST_ZOOM,
     navigation_bar::register_navigation_bar,
     peek_definition::register_peek_definition,
+    peek_difference::prepare_documents_state,
     pointed_value::register_show_value,
     reference_hints::register_reference_hints,
     reference_search_command::register_reference_search,
@@ -156,6 +157,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_symbol_results_commands(app)?;
     register_code_formatting(app)?;
     register_peek_definition(app)?;
+    prepare_documents_state(app);
     register_sticky_scroll(app)?;
     register_followed_settings(app)?;
     register_text_drag(app)?;

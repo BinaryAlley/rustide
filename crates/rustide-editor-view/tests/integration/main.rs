@@ -11,6 +11,7 @@ mod closed_texts;
 mod code_formatting;
 mod coming_back;
 mod compared_editor;
+mod comparison_access;
 mod comparison_document;
 mod comparison_files;
 mod comparison_modes;

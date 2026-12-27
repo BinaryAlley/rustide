@@ -22,7 +22,8 @@ use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
 
 use crate::{
-    EditorView, EmbeddedResize,
+    ComparisonDocument, EditorView, EmbeddedResize,
+    comparison_access::after_look,
     completion_commands::PATH_PARAMETERS,
     editor_commands::{KEY_CONTEXT, document_editor, target_editor},
     editor_view::report,
@@ -217,16 +218,20 @@ pub(crate) fn register_peek_definition(app: &mut App) -> Result<(), CommandError
 ///
 /// Returns [`CommandError::DuplicateId`] when the command is already registered.
 fn register_promote(app: &mut App) -> Result<(), CommandError> {
-    let promote = Rc::new(|_: &CommandArguments, run_app: &mut App| {
-        let host = peek_host(run_app)?;
-        if let Some(comparison) = host.read(run_app).peeked_comparison() {
-            return promote_comparison(&host, &comparison, run_app);
-        }
-        let (path, place) = host.read(run_app).promoted_place(run_app)?;
-        let documents = main_document_well(run_app).ok_or_else(|| "No document well is open.".to_owned())?;
-        open_at_place(&documents, &path, Some(place..place), run_app)?;
-        run_app.update_entity(&host, EditorView::close_promoted)
-    });
+    let promote = after_look(
+        comparison_in_view,
+        |_, _| Ok(()),
+        |_, run_app| {
+            let host = peek_host(run_app)?;
+            if let Some(comparison) = host.read(run_app).peeked_comparison() {
+                return promote_comparison(&host, &comparison, run_app);
+            }
+            let (path, place) = host.read(run_app).promoted_place(run_app)?;
+            let documents = main_document_well(run_app).ok_or_else(|| "No document well is open.".to_owned())?;
+            open_at_place(&documents, &path, Some(place..place), run_app)?;
+            run_app.update_entity(&host, EditorView::close_promoted)
+        },
+    );
     enable_with_view(app, PEEK_PROMOTE, EditorView::has_peek_view);
     CommandDispatcher::register(
         app,
@@ -287,15 +292,26 @@ fn peek_tab_menu() -> Vec<MenuItem> {
 ///
 /// Returns [`CommandError::DuplicateId`] when the command is already registered.
 fn register_set_height(app: &mut App) -> Result<(), CommandError> {
-    register_on_view(
+    register_checked_on_view(
         app,
         Command::new(PEEK_SET_HEIGHT, "Set Height of Peek View").with_parameters(HEIGHT_PARAMETERS),
         EditorView::has_peek_view,
+        |arguments| wanted_rows(arguments.get("rows")).map(drop),
         |view, arguments, context| view.set_peek_rows(arguments.get("rows"), context),
     )
 }
 
-/// Registers `command`, which runs `run` on the editor of the active document while that has a peek view for which `is_enabled` holds.
+/// Returns the number that `rows` gives as the height of the peek view.
+///
+/// # Errors
+///
+/// Returns that it is missing or no whole number.
+fn wanted_rows(rows: Option<&str>) -> Result<usize, String> {
+    let text = rows.ok_or_else(|| "The argument rows is missing.".to_owned())?;
+    text.parse().map_err(|_| format!("The height must be a whole number of rows, such as 20, not \"{text}\"."))
+}
+
+/// Registers `command` as [`register_checked_on_view`] does, for a command whose arguments are not looked at before it runs.
 ///
 /// # Errors
 ///
@@ -306,16 +322,36 @@ fn register_on_view(
     is_enabled: fn(&EditorView) -> bool,
     run: fn(&mut EditorView, &CommandArguments, &mut Context<'_, EditorView>) -> Result<(), String>,
 ) -> Result<(), CommandError> {
+    register_checked_on_view(app, command, is_enabled, |_| Ok(()), run)
+}
+
+/// Registers `command`, which runs `run` on the editor of the active document while that has a peek view for which `is_enabled` holds. For an agent that
+/// uses the comparison in it, `check` says at once what is wrong with the arguments ([`after_look`]).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the command is already registered.
+fn register_checked_on_view(
+    app: &mut App,
+    command: Command,
+    is_enabled: fn(&EditorView) -> bool,
+    check: fn(&CommandArguments) -> Result<(), String>,
+    run: fn(&mut EditorView, &CommandArguments, &mut Context<'_, EditorView>) -> Result<(), String>,
+) -> Result<(), CommandError> {
     enable_with_view(app, command.id, is_enabled);
-    let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
-        let host = peek_host(run_app)?;
-        run_app.update_entity(&host, |view, context| {
-            if !view.has_peek_view() {
-                return Err(NO_PEEK_VIEW.to_owned());
-            }
-            run(view, arguments, context)
-        })
-    });
+    let handler = after_look(
+        comparison_in_view,
+        move |arguments, _| check(arguments),
+        move |arguments, run_app| {
+            let host = peek_host(run_app)?;
+            run_app.update_entity(&host, |view, context| {
+                if !view.has_peek_view() {
+                    return Err(NO_PEEK_VIEW.to_owned());
+                }
+                run(view, arguments, context)
+            })
+        },
+    );
     CommandDispatcher::register(app, command, Some(handler))
 }
 
@@ -323,12 +359,17 @@ fn register_on_view(
 /// anything else is looked at (COMPARE-105).
 fn enable_with_view(app: &mut App, id: CommandId, is_enabled: fn(&EditorView) -> bool) {
     let check = |checked_app: &App| {
-        let comparison = peek_host(checked_app).ok().and_then(|host| host.read(checked_app).peeked_comparison());
+        let comparison = comparison_in_view(checked_app);
         comparison.map_or(Ok(()), |shown| shown.read(checked_app).check_open_to_asker(checked_app))
     };
     CommandDispatcher::set_run_check(app, id, Rc::new(check));
     let is_ready = move |enabled_app: &App| check(enabled_app).is_ok() && peek_host(enabled_app).is_ok_and(|host| is_enabled(host.read(enabled_app)));
     CommandDispatcher::set_enablement(app, id, Rc::new(is_ready));
+}
+
+/// Returns the comparison in the peek view that the commands act on, if one is in it.
+fn comparison_in_view(app: &App) -> Option<Entity<ComparisonDocument>> {
+    peek_host(app).ok()?.read(app).peeked_comparison()
 }
 
 /// Returns the editor whose peek view the commands act on, or why there is none: that of the active document, or the side of the comparison between its lines
@@ -510,9 +551,7 @@ impl EditorView {
     ///
     /// Returns why nothing changes: `rows` is missing or no whole number, or the text of this document is not open.
     fn set_peek_rows(&mut self, rows: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let text = rows.ok_or_else(|| "The argument rows is missing.".to_owned())?;
-        let wanted: usize = text.parse().map_err(|_| format!("The height must be a whole number of rows, such as 20, not \"{text}\"."))?;
-        self.set_embedded_rows(wanted, context)?;
+        self.set_embedded_rows(wanted_rows(rows)?, context)?;
         if let Some((session, height)) = self.peek.as_mut().zip(self.embedding.height()) {
             session.height = height;
         }

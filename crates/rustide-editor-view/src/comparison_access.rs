@@ -5,18 +5,33 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
-use gpui::{App, AppContext as _, Context, Global, Task};
-use rustide_commands::CommandOrigin;
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task};
+use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::ComparedSide;
-use rustide_user_interface::{CommandDispatcher, FileAccess};
+use rustide_user_interface::{AgentConnections, CommandDispatcher, CommandHandler, FileAccess, StatusMessage};
 
 use crate::ComparisonDocument;
 
 /// The paths of both versions, the left one first, with where each was found to lead.
 type FoundPaths = [(PathBuf, PathDestination); 2];
+
+/// Finds the comparison that a command acts on now, if there is one.
+pub(crate) type ComparisonFinder = fn(&App) -> Option<Entity<ComparisonDocument>>;
+
+/// What a look at the disk is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LookPurpose {
+    /// The comparison got other paths. Whoever reads the state first may do it by this look.
+    NewPaths,
+    /// An agent reads the state.
+    Reading(CommandOrigin),
+    /// An agent runs a command. No reading goes by this look.
+    Command,
+}
 
 /// Where the paths of both versions lead. The user interface thread does not look at the disk, so this is found out in the background.
 #[derive(Debug, Default)]
@@ -48,6 +63,11 @@ impl FollowedPaths {
     /// and an older one replaces nothing that a newer one found.
     fn keep(&mut self, number: u64, found: FoundPaths, reader: Option<CommandOrigin>) {
         self.unused.get_mut().insert(reader, found.clone());
+        self.keep_newest(number, found);
+    }
+
+    /// Keeps what the look `number` has `found` for commands, unless a newer one has ended before.
+    fn keep_newest(&mut self, number: u64, found: FoundPaths) {
         if self.found.as_ref().is_none_or(|(newest, _)| *newest < number) {
             self.found = Some((number, found));
         }
@@ -74,7 +94,7 @@ impl ComparisonDocument {
 
     /// Finds out in the background where the paths of both versions lead now. Until then what was found before for the same paths counts.
     pub(crate) fn follow_paths(&mut self, context: &mut Context<'_, Self>) {
-        let finding = self.look_up(None, context);
+        let finding = self.look_up(LookPurpose::NewPaths, context);
         self.followed.looking = Some(finding);
     }
 
@@ -83,9 +103,7 @@ impl ComparisonDocument {
     pub(crate) fn look_for_reading(&mut self, context: &Context<'_, Self>) -> Task<()> {
         let reader = CommandDispatcher::origin(context);
         while self.followed.use_up(reader).is_some() {}
-        let access = FileAccess::now(context);
-        let is_closed = self.paths(context).iter().any(|path| access.check(path, None).is_err());
-        if is_closed { Task::ready(()) } else { self.look_up(Some(reader), context) }
+        self.look_unless_closed(LookPurpose::Reading(reader), context)
     }
 
     /// Checks that whoever asks right now may read the comparison and move in it: a person, or an agent that may use the files of both versions.
@@ -118,8 +136,16 @@ impl ComparisonDocument {
         self.paths(app).iter().enumerate().try_for_each(|(index, path)| access.check_told_file(path, look.and_then(|found| destination(found, index, path))))
     }
 
-    /// Looks up where the paths lead now, and keeps that for a reading by `reader`, or by whoever comes first.
-    fn look_up(&mut self, reader: Option<CommandOrigin>, context: &Context<'_, Self>) -> Task<()> {
+    /// Looks up where the paths lead now for the agent behind what runs, unless a name alone says that the comparison is closed to it: then the disk is asked
+    /// nothing (MCPOPTIONS-062).
+    fn look_unless_closed(&mut self, purpose: LookPurpose, context: &Context<'_, Self>) -> Task<()> {
+        let access = FileAccess::now(context);
+        let is_closed = self.paths(context).iter().any(|path| access.check(path, None).is_err());
+        if is_closed { Task::ready(()) } else { self.look_up(purpose, context) }
+    }
+
+    /// Looks up where the paths lead now, and keeps that for `purpose`.
+    fn look_up(&mut self, purpose: LookPurpose, context: &Context<'_, Self>) -> Task<()> {
         let paths = self.paths(context);
         let number = self.followed.begin_look();
         let finding = context.background_spawn(async move {
@@ -131,7 +157,11 @@ impl ComparisonDocument {
         context.spawn(async move |view, task_context| {
             let found = finding.await;
             let kept = view.update(task_context, |this, update_context| {
-                this.followed.keep(number, found, reader);
+                match purpose {
+                    LookPurpose::NewPaths => this.followed.keep(number, found, None),
+                    LookPurpose::Reading(reader) => this.followed.keep(number, found, Some(reader)),
+                    LookPurpose::Command => this.followed.keep_newest(number, found),
+                }
                 if let Some((_, [(_, left), (_, right)])) = this.followed.found.clone() {
                     // Whether an agent may copy from a version is asked there. A document knows by itself where its path leads.
                     for (side, destination) in [(ComparedSide::Left, left), (ComparedSide::Right, right)] {
@@ -142,7 +172,7 @@ impl ComparisonDocument {
                         });
                     }
                 }
-                if reader.is_none() {
+                if purpose == LookPurpose::NewPaths {
                     this.followed.looking = None;
                 }
             });
@@ -151,6 +181,47 @@ impl ComparisonDocument {
             }
         })
     }
+}
+
+/// Returns the handler of a command that does `act` with the comparison that `find` finds. For a person it does so at once. For an agent `check` says first
+/// what is wrong with the arguments, then it is looked up in the background where the paths of both versions lead now, and `act` follows only when they are
+/// open to the agent and the comparison is still the one that the command acts on. Otherwise nothing changes and the status bar says why (COMPARE-105). A
+/// command that finds no comparison acts at once, since `act` knows what to do without one.
+pub(crate) fn after_look(
+    find: ComparisonFinder,
+    check: impl Fn(&CommandArguments, &App) -> Result<(), String> + 'static,
+    act: impl Fn(&CommandArguments, &mut App) -> Result<(), String> + 'static,
+) -> CommandHandler {
+    let act = Rc::new(act);
+    Rc::new(move |arguments, app| {
+        let Some(comparison) = find(app).filter(|_| !FileAccess::now(app).is_unrestricted()) else { return act(arguments, app) };
+        check(arguments, app)?;
+        let origin = CommandDispatcher::origin(app);
+        let looking = comparison.update(app, |view, context| view.look_unless_closed(LookPurpose::Command, context));
+        let (known, wanted, work) = (comparison.downgrade(), arguments.clone(), Rc::clone(&act));
+        let acting = app.spawn(async move |task_app: &mut AsyncApp| {
+            looking.await;
+            task_app.update(|update_app| {
+                // Also when MCP was switched off meanwhile, which ends every connection.
+                if AgentConnections::has_ended(update_app, origin) {
+                    return;
+                }
+                CommandDispatcher::run_for(update_app, origin, |origin_app| {
+                    let still = known.upgrade().filter(|view| find(origin_app).is_some_and(|now| now == *view));
+                    let done = still
+                        .ok_or_else(|| "Another comparison is shown by now, so nothing was done.".to_owned())
+                        .and_then(|view| view.read(origin_app).check_open_to_asker(origin_app))
+                        .and_then(|()| work(&wanted, origin_app));
+                    if let Err(problem) = done {
+                        StatusMessage::set(origin_app, problem);
+                    }
+                });
+            });
+        });
+        // Each such command counts, so a later one does not take the place of this one.
+        acting.detach();
+        Ok(())
+    })
 }
 
 /// Returns where `path`, that of the version number `index`, was `found` to lead.

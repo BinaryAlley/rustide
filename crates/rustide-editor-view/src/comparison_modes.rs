@@ -1,6 +1,6 @@
 //! The modes of a comparison and the menu of its gear (COMPARE-021, COMPARE-052 to COMPARE-056): the [`ComparisonMode`] type and what choosing one does.
 
-use std::{mem, rc::Rc};
+use std::mem;
 
 use gpui::{App, Context, Window, point, px};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
@@ -10,7 +10,8 @@ use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, Toolb
 
 use crate::{
     ComparisonDocument, EditorView,
-    comparison_document::{active_comparison, enable_in_comparison},
+    comparison_access::after_look,
+    comparison_document::{active_comparison, enable_in_comparison, shown_comparison},
     comparison_moving::{in_comparison, line_beside},
     comparison_options::{ComparisonOptions, option_rows, register_options},
 };
@@ -209,31 +210,48 @@ fn register_settings(app: &mut App) -> Result<(), CommandError> {
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_modes(app: &mut App) -> Result<(), CommandError> {
     register_settings(app)?;
-    let set = Rc::new(|arguments: &CommandArguments, run_app: &mut App| {
-        let name = arguments.get("mode").unwrap_or_default();
-        let mode = ComparisonMode::ALL.into_iter().find(|mode| mode.name() == name);
-        let mode = mode.ok_or_else(|| format!("A comparison is shown as sideBySide, inline, leftOnly or rightOnly, not as \"{name}\"."))?;
-        SettingsRegistry::set(run_app, &VIEW_MODE, mode);
+    let check = |arguments: &CommandArguments, _: &App| wanted_mode(arguments).map(drop);
+    let set = after_look(shown_comparison, check, |arguments, run_app| {
+        SettingsRegistry::set(run_app, &VIEW_MODE, wanted_mode(arguments)?);
         Ok(())
     });
     CommandDispatcher::register(app, in_comparison(Command::new(SET_VIEW_MODE, "Set Comparison Mode").with_parameters(MODE_PARAMETERS)), Some(set))?;
     enable_in_comparison(app, SET_VIEW_MODE, |_, _| true);
     for (id, label, shortcut, mode) in MODE_COMMANDS {
-        let choose = Rc::new(move |_: &CommandArguments, run_app: &mut App| {
-            SettingsRegistry::set(run_app, &VIEW_MODE, mode);
-            Ok(())
-        });
+        let choose = after_look(
+            shown_comparison,
+            |_, _| Ok(()),
+            move |_, run_app| {
+                SettingsRegistry::set(run_app, &VIEW_MODE, mode);
+                Ok(())
+            },
+        );
         CommandDispatcher::register(app, in_comparison(Command::new(id, label).with_shortcut(shortcut)), Some(choose))?;
         enable_in_comparison(app, id, |_, _| true);
     }
-    let show = Rc::new(|_: &CommandArguments, run_app: &mut App| {
-        active_comparison(run_app)?.update(run_app, |view, context| {
-            view.options_menu.is_wanted = true;
-            context.notify();
-        });
-        Ok(())
-    });
+    let show = after_look(
+        shown_comparison,
+        |_, _| Ok(()),
+        |_, run_app| {
+            active_comparison(run_app)?.update(run_app, |view, context| {
+                view.options_menu.is_wanted = true;
+                context.notify();
+            });
+            Ok(())
+        },
+    );
     CommandDispatcher::register(app, in_comparison(Command::new(SHOW_OPTIONS, "Comparison Options").with_icon("gear")), Some(show))?;
     enable_in_comparison(app, SHOW_OPTIONS, |_, _| true);
     register_options(app)
+}
+
+/// Returns the mode that `arguments` name.
+///
+/// # Errors
+///
+/// Returns that they name none.
+fn wanted_mode(arguments: &CommandArguments) -> Result<ComparisonMode, String> {
+    let name = arguments.get("mode").unwrap_or_default();
+    let mode = ComparisonMode::ALL.into_iter().find(|mode| mode.name() == name);
+    mode.ok_or_else(|| format!("A comparison is shown as sideBySide, inline, leftOnly or rightOnly, not as \"{name}\"."))
 }

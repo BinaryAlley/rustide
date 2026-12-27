@@ -1,13 +1,15 @@
 //! The options of a comparison that are switched on and off in the menu of its gear (COMPARE-004, COMPARE-043, COMPARE-090): the [`ComparisonOptions`] type.
 
-use std::rc::Rc;
-
 use gpui::App;
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, MenuCommandRow, MenuItem};
+use rustide_commands::{Command, CommandError, CommandId, MenuCommandRow, MenuItem};
 use rustide_text::WhiteSpaceAtEnds;
 use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry};
 
-use crate::{comparison_document::enable_in_comparison, comparison_moving::in_comparison};
+use crate::{
+    comparison_access::after_look,
+    comparison_document::{enable_in_comparison, shown_comparison},
+    comparison_moving::in_comparison,
+};
 
 /// Whether white space at the start and the end of lines is ignored.
 const IGNORE_TRIM_WHITESPACE: Setting<bool> = Setting {
@@ -96,11 +98,15 @@ pub(crate) fn register_options(app: &mut App) -> Result<(), CommandError> {
 fn register_switch(app: &mut App, command: Command, setting: &'static Setting<bool>) -> Result<(), CommandError> {
     SettingsRegistry::register(app, setting).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
     let id = command.id;
-    let switch = Rc::new(move |_: &CommandArguments, run_app: &mut App| {
-        let is_on = SettingsRegistry::get(run_app, setting);
-        SettingsRegistry::set(run_app, setting, !is_on);
-        Ok(())
-    });
+    let switch = after_look(
+        shown_comparison,
+        |_, _| Ok(()),
+        move |_, run_app| {
+            let is_on = SettingsRegistry::get(run_app, setting);
+            SettingsRegistry::set(run_app, setting, !is_on);
+            Ok(())
+        },
+    );
     CommandDispatcher::register(app, in_comparison(command), Some(switch))?;
     enable_in_comparison(app, id, |_, _| true);
     Ok(())

@@ -6,12 +6,12 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, ParentElement as _, WeakEntity, Window};
+use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, ParentElement as _, Task, WeakEntity, Window};
 use rustide_commands::{CommandId, CommandParameter, ParameterKind};
 use rustide_editor::EditorModel;
 use rustide_platform::is_same_path;
 use rustide_text::{Bias, ByteOffset, LineIndex, TextVersion};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView as _, FileAccess, main_document_well, open_document};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView as _, FileAccess, StateRegistry, main_document_well, open_document};
 use serde_json::{Value, json};
 
 use crate::{
@@ -45,6 +45,9 @@ pub const PEEK_DIFFERENCE_ARGUMENTS: &[CommandParameter] = &[
         is_required: false,
     },
 ];
+
+/// The state with the open documents, which tells the comparison between the lines of each.
+const OPEN_DOCUMENTS: &str = "shell.documents";
 
 /// How many rows of the document the view has at first (COMPARE-087).
 const ROWS_AT_FIRST: usize = 28;
@@ -210,7 +213,7 @@ impl EditorView {
     pub(crate) fn peeked_comparison_state(&self, app: &App) -> Option<Value> {
         let shown = self.peeked_comparison()?;
         let comparison = shown.read(app);
-        if comparison.check_open_to_asker(app).is_err() {
+        if !comparison.is_told(app) {
             return Some(json!({ "withheld": true }));
         }
         let (line, rows) = self.embedded_place()?;
@@ -254,6 +257,29 @@ pub(crate) fn promote_comparison(host: &Entity<EditorView>, comparison: &Entity<
         tab.update(app, |view, context| view.put_caret(side, position, PlaceToShow::CaretInMiddle, context));
     }
     well.update(app, |open, context| open.keep_open(&identifier, context).and_then(|()| open.activate(&identifier, context))).map_err(|error| error.to_string())
+}
+
+/// Lets the state with the open documents look up where the files of the comparisons between their lines lie now, before each reading of an agent
+/// (COMPARE-101, COMPARE-105). A document without one costs nothing.
+pub(crate) fn prepare_documents_state(app: &mut App) {
+    let prepare = |prepare_app: &mut App| {
+        let Some(well) = main_document_well(prepare_app) else { return Task::ready(()) };
+        let documents = well.read(prepare_app).documents();
+        let editors: Vec<_> = documents.into_iter().filter_map(|entry| entry.view().clone().downcast::<EditorView>().ok()).collect();
+        let comparisons: Vec<_> = editors.iter().filter_map(|editor| editor.read(prepare_app).peeked_comparison()).collect();
+        let looks: Vec<Task<()>> =
+            comparisons.into_iter().map(|comparison| comparison.update(prepare_app, |view, context| view.look_for_reading(context))).collect();
+        if looks.is_empty() {
+            return Task::ready(());
+        }
+        // Each look is under way already, so they are waited for together.
+        prepare_app.foreground_executor().spawn(async move {
+            for look in looks {
+                look.await;
+            }
+        })
+    };
+    StateRegistry::set_preparation(app, OPEN_DOCUMENTS, Rc::new(prepare));
 }
 
 /// Returns whether the caret of the active document is at a change since the last commit and a feature brings the command, for the row of the context menu.

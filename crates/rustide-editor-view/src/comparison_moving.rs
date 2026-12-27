@@ -1,16 +1,15 @@
 //! Going from difference to difference and from side to side in a comparison (COMPARE-040, COMPARE-041, COMPARE-045).
 
-use std::rc::Rc;
-
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_editor::EditorModel;
 use rustide_text::{ComparedSide, LineIndex, TextComparison, TextDifference, TextPosition};
-use rustide_user_interface::{CommandDispatcher, CommandHandler};
+use rustide_user_interface::CommandDispatcher;
 
 use crate::{
     ComparisonDocument, StepDirection,
-    comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison, enable_in_comparison},
+    comparison_access::after_look,
+    comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison, enable_in_comparison, shown_comparison},
     comparison_modes::ComparisonMode,
     comparison_state::lines_on,
     editor_navigation::NavigationReport,
@@ -111,10 +110,20 @@ impl ComparisonDocument {
     ///
     /// Returns that there is none, or that the differences are not known yet.
     fn go_to_difference(&mut self, index: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let comparison = self.comparison(context).ok_or_else(not_compared)?;
-        let difference = comparison.difference(index).ok_or_else(|| format!("There is no difference with the number {index}; the first one is 0."))?;
+        let (comparison, difference) = self.numbered_difference(index, context)?;
         self.show_difference(&comparison, difference, context);
         Ok(())
+    }
+
+    /// Returns the difference number `index` from the top, after the comparison that it is in.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none, or that the differences are not known yet.
+    fn numbered_difference(&self, index: usize, app: &App) -> Result<(TextComparison, TextDifference), String> {
+        let comparison = self.comparison(app).ok_or_else(not_compared)?;
+        let difference = comparison.difference(index).ok_or_else(|| format!("There is no difference with the number {index}; the first one is 0."))?;
+        Ok((comparison, difference))
     }
 
     /// Puts the caret at the start of `difference`, in the side with the keyboard when it has lines there and otherwise in the other one, or where
@@ -289,11 +298,11 @@ pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
         });
     }
     let go_to = in_comparison(Command::new(GO_TO_DIFFERENCE, "Go To Difference").with_parameters(DIFFERENCE_PARAMETERS));
-    register(app, go_to, |view, arguments, context| {
-        let text = arguments.get("index").unwrap_or_default();
-        let index = text.trim().parse().map_err(|_| format!("The number of a difference is a whole number from 0 on, not \"{text}\"."))?;
-        view.go_to_difference(index, context)
-    })?;
+    let check = |arguments: &CommandArguments, check_app: &App| {
+        let index = wanted_index(arguments)?;
+        active_comparison(check_app)?.read(check_app).numbered_difference(index, check_app).map(drop)
+    };
+    register_checked(app, go_to, check, |view, arguments, context| view.go_to_difference(wanted_index(arguments)?, context))?;
     enable_in_comparison(app, GO_TO_DIFFERENCE, has_differences);
     let switch = in_comparison(Command::new(SWITCH_SIDE, "Switch Between the Compared Texts").with_shortcut("Ctrl+\\, Ctrl+Tab"));
     register(app, switch, |view, _, context| view.switch_side(context))?;
@@ -318,11 +327,35 @@ pub(crate) fn register(
     command: Command,
     run: impl Fn(&mut ComparisonDocument, &CommandArguments, &mut Context<'_, ComparisonDocument>) -> Result<(), String> + 'static,
 ) -> Result<(), CommandError> {
-    let handler: CommandHandler = Rc::new(move |arguments, run_app| {
+    register_checked(app, command, |_, _| Ok(()), run)
+}
+
+/// Does what [`register`] does for a command with arguments, of which `check` says to an agent at once what is wrong with them ([`after_look`]).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when it is already registered.
+fn register_checked(
+    app: &mut App,
+    command: Command,
+    check: impl Fn(&CommandArguments, &App) -> Result<(), String> + 'static,
+    run: impl Fn(&mut ComparisonDocument, &CommandArguments, &mut Context<'_, ComparisonDocument>) -> Result<(), String> + 'static,
+) -> Result<(), CommandError> {
+    let handler = after_look(shown_comparison, check, move |arguments, run_app| {
         let comparison = active_comparison(run_app)?;
         comparison.update(run_app, |view, context| run(view, arguments, context))
     });
     CommandDispatcher::register(app, command, Some(handler))
+}
+
+/// Returns the number of the difference that `arguments` name.
+///
+/// # Errors
+///
+/// Returns that they name none.
+fn wanted_index(arguments: &CommandArguments) -> Result<usize, String> {
+    let text = arguments.get("index").unwrap_or_default();
+    text.trim().parse().map_err(|_| format!("The number of a difference is a whole number from 0 on, not \"{text}\"."))
 }
 
 /// Returns whether `view` shows any difference.
