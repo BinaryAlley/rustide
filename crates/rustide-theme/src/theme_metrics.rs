@@ -227,6 +227,14 @@ pub struct ThemeMetrics {
     pub editor_inheritance_margin: LogicalPixels,
     /// The thickness of the border of the hover box of an inheritance margin icon (INHERIT-007).
     pub editor_inheritance_border: LogicalPixels,
+    /// How far the middle of the glyph of the quick actions is left of the middle of the outlining margin (QUICKACT-002).
+    pub editor_quick_action_distance: LogicalPixels,
+    /// The width of the framed glyph of the quick actions, with its arrow (QUICKACT-004).
+    pub editor_quick_action_box_width: LogicalPixels,
+    /// The height of that frame.
+    pub editor_quick_action_box_height: LogicalPixels,
+    /// The thickness of that frame.
+    pub editor_quick_action_border: LogicalPixels,
     /// The selection margin between the line numbers and the change mark column (EDITOR-002, EDITOR-009).
     pub editor_line_number_gap: LogicalPixels,
     /// The width of the change mark column.

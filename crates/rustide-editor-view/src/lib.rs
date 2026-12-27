@@ -98,6 +98,8 @@ mod peek_difference;
 mod placeholder_marks;
 mod pointed_value;
 mod prepared_left_text;
+mod quick_action_glyph;
+mod quick_actions;
 mod ready_text;
 mod reference_counting;
 mod reference_hints;

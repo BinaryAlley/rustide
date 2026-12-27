@@ -4,7 +4,7 @@ use std::env;
 
 use gpui::TestAppContext;
 use rustide_host_protocol::MessageToHost;
-use rustide_user_interface::{LanguageHost, StatusMessage, fixtures::expect_other_threads};
+use rustide_user_interface::{LanguageHost, LanguageHostStops, StatusMessage, fixtures::expect_other_threads};
 use rustide_workspace::fixtures::{FakeLanguageHost, persons_clearance};
 
 #[test]
@@ -62,4 +62,5 @@ fn set_when_the_host_stops_should_say_so_in_the_status_bar() {
     assert!(answer.is_err(), "the host stopped before answering: {answer:?}");
     let text = context.read(StatusMessage::text);
     assert!(text.contains("language host stopped"), "status: {text}");
+    assert_eq!(context.read(LanguageHostStops::count), 1, "QUICKACT-026: whoever observes the stops is told");
 }

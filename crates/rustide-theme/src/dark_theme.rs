@@ -72,6 +72,7 @@ const fn dark_colors() -> ThemeColors {
         menu_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         menu_border: ThemeColor::rgb(0x42, 0x42, 0x42),
         menu_shadow: ThemeColor::rgb(0x16, 0x16, 0x16),
+        quick_action_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),           // QUICKACT-004
         inheritance_menu_heading_fill: ThemeColor::rgb(0x33, 0x33, 0x33), // THEMEDARK-334
         inheritance_menu_scroll_arrow: ThemeColor::rgb(0x99, 0x99, 0x99), // THEMEDARK-334
         scroll_bar_track: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
@@ -558,6 +559,10 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_indicator_margin: LogicalPixels::new(17.0),
         editor_inheritance_margin: LogicalPixels::new(18.0),
         editor_inheritance_border: LogicalPixels::new(1.0),
+        editor_quick_action_distance: LogicalPixels::new(20.5),
+        editor_quick_action_box_width: LogicalPixels::new(31.0),
+        editor_quick_action_box_height: LogicalPixels::new(20.0),
+        editor_quick_action_border: LogicalPixels::new(1.0),
         editor_line_number_gap: LogicalPixels::new(37.0),
         editor_change_mark_width: LogicalPixels::new(5.0),
         editor_change_mark_border: LogicalPixels::new(1.0),

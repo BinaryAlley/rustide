@@ -136,6 +136,7 @@ mod indicator_margin;
 mod joined_text;
 mod key_bindings;
 mod language_host;
+mod language_host_stops;
 mod language_knowledge;
 mod line_files;
 mod line_selection;
@@ -504,6 +505,7 @@ pub use indicator_margin::{IndicatorMargin, MarginBox, MarginBoxLines, MarginMen
 pub use joined_text::{JoinedText, SelectInJoinedText};
 pub use key_bindings::{RunCommandAction, install_key_bindings};
 pub use language_host::LanguageHost;
+pub use language_host_stops::LanguageHostStops;
 pub use language_knowledge::LanguageKnowledge;
 pub use line_files::LineFiles;
 pub use line_selection::{LinePlace, LineSelection};

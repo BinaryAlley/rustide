@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use gpui::{App, AppContext as _, Global};
 use rustide_workspace::{LanguageHostClient, LanguageHostEvent};
 
-use crate::{LanguageKnowledge, SolutionService, StatusMessage};
+use crate::{LanguageHostStops, LanguageKnowledge, SolutionService, StatusMessage};
 
 /// The application's language host, which language services send their requests to. The shell sets it at start;
 /// [`crate::SolutionService`] opens and closes the host's workspace with the solution, and the status bar shows when the
@@ -17,7 +17,8 @@ impl Global for LanguageHost {}
 
 impl LanguageHost {
     /// Makes `client` the application's language host, and shows in the status bar each time it stops: that it will be
-    /// started again when needed, or that the client gave up starting it. Each time the host says that it knows more, [`LanguageKnowledge`] changes. When the
+    /// started again when needed, or that the client gave up starting it. Each time the host says that it knows more, [`LanguageKnowledge`] changes, and
+    /// [`LanguageHostStops`] each time it stops. When the
     /// host goes without the solution because of what an agent has changed, [`SolutionService`] loads it once a person goes on (MCPOPTIONS-065).
     pub fn set(app: &mut App, client: LanguageHostClient) {
         let events = client.events();
@@ -40,6 +41,7 @@ impl LanguageHost {
                     }
                     LanguageHostEvent::Stopped { reason, is_given_up } => (reason, is_given_up),
                 };
+                task_app.update(LanguageHostStops::mark_stopped);
                 let text = if is_given_up {
                     format!("The language host stopped too often and is no longer started; code coloring by meaning is off. {reason}")
                 } else {

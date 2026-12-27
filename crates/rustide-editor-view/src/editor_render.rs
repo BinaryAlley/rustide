@@ -213,6 +213,7 @@ impl EditorView {
         let mut elements = self.render_indicator_margin(paint, theme, window, context);
         elements.extend(self.render_margin_notes(paint, window, context));
         elements.extend(self.render_inheritance_icons(paint, theme, window, context));
+        elements.extend(self.render_quick_action_glyph(paint, theme, window, context));
         elements.extend(self.render_mark_icons(model, paint, theme, window));
         elements.extend(self.render_line_notes(model, paint, theme));
         elements.extend(self.render_mark_note(model, paint, theme, window));

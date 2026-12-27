@@ -1433,3 +1433,17 @@ fn dark_theme_when_called_should_keep_plain_text_readable_on_each_fill_of_a_comp
         assert!(actual >= 4.5, "fill {index}: {actual:.2}");
     }
 }
+
+/// Covers QUICKACT-002 and QUICKACT-004.
+#[test]
+fn dark_theme_when_called_should_give_the_quick_actions_their_glyph_beside_the_outlining() {
+    // Act
+    let theme = dark_theme();
+    let (metrics, colors) = (theme.metrics, theme.colors);
+
+    // Assert
+    assert!(metrics.editor_quick_action_box_width.get() > metrics.editor_quick_action_box_height.get(), "the frame has room for the arrow");
+    assert!(metrics.editor_quick_action_box_height.get() > metrics.icon_size.get(), "the glyph fits into its frame");
+    assert!(metrics.editor_quick_action_distance.get() > metrics.editor_outlining_margin.get(), "the glyph is left of the outlining");
+    assert!(colors.quick_action_border.brightness() > colors.menu_fill.brightness());
+}

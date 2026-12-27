@@ -65,6 +65,7 @@ use crate::{
     last_zoom::{LAST_ZOOM, remember_zoom},
     navigation_bar::NavigationBarState,
     peek_definition::PeekSession,
+    quick_actions::QuickActions,
     rich_copy::add_colors,
     scroll_arrows::HeldArrow,
     scrolled_rows::TopRow,
@@ -172,7 +173,7 @@ pub struct EditorView {
     /// Follows what the language services know, the edits of other documents, and the settings of the hints, of the marks, of the box about a symbol, of the
     /// inheritance margin and of the navigation bar, and those that the editor follows by itself. The last one ends a command that formats when the
     /// editor closes.
-    _subscriptions: [Subscription; 10],
+    _subscriptions: [Subscription; 11],
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// How the encoding of the file was found when it was opened, which goes on to count for this editor (ENCODING-006); `None` until then.
@@ -232,6 +233,8 @@ pub struct EditorView {
     pub(crate) statement_button: StatementButtonState,
     /// The inheritance margin: its icons, its request and the list open from them.
     pub(crate) inheritance: InheritanceMargin,
+    /// The quick actions at the caret and the request for them.
+    pub(crate) quick_actions: QuickActions,
     /// The popup that shows the list open from an inheritance icon, while it has one.
     pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
     /// The request for the unnecessary code, which is faded, and the settings of that.
@@ -535,6 +538,7 @@ impl EditorView {
                 information: InformationBox::default(),
                 statement_button: StatementButtonState::default(),
                 inheritance: InheritanceMargin::new(context),
+                quick_actions: QuickActions::default(),
                 inheritance_menu: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),
                 diagnostics: DiagnosticsRequests::default(),
@@ -836,6 +840,7 @@ impl EditorView {
         self.peek_definition_task = None;
         self.close_language_document();
         self.forget_inheritance();
+        self.forget_quick_actions(context);
         self.counted_state = None;
         let old_path = mem::replace(&mut self.path, written.path);
         self.new_name = None;
@@ -951,9 +956,10 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 10] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 11] {
         [
             Self::follow_knowledge(context),
+            Self::follow_host_stops(context),
             Self::follow_hint_setting(context),
             Self::follow_highlight_settings(context),
             Self::follow_information_settings(context),
@@ -987,7 +993,8 @@ impl EditorView {
     /// text (SYNTAX-008): when the text changed, or the view shows text that is neither classified nor asked about,
     /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`]. When the language services
     /// know something else than for the last answers, it asks at once (SYNTAX-083). The counting of references, the marks of the symbol and the selected
-    /// text, the box about a symbol, the fading of unnecessary code, and the errors, warnings and messages follow too, and a waiting command that formats.
+    /// text, the box about a symbol, the fading of unnecessary code, the errors, warnings and messages, and the quick actions follow too, and a waiting command
+    /// that formats.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.follow_formatting(context);
         if self.coming_back.waits_to_be_shown {
@@ -1001,6 +1008,7 @@ impl EditorView {
         self.refresh_inheritance(context);
         self.follow_unnecessary_code(context);
         self.follow_diagnostics(context);
+        self.follow_quick_actions(context);
     }
 
     /// Returns whether the document is on screen.
@@ -1026,6 +1034,11 @@ impl EditorView {
     /// Returns whether the document's language has a formatter (FORMAT-012).
     pub(crate) fn has_formatter(&self) -> bool {
         self.semantics.as_ref().is_some_and(|semantics| semantics.document.has_formatter())
+    }
+
+    /// Returns whether the document's language can offer quick actions (QUICKACT-020).
+    pub(crate) fn has_quick_actions(&self) -> bool {
+        self.semantics.as_ref().is_some_and(|semantics| semantics.document.has_quick_actions())
     }
 
     /// Returns whether the document's language formats code by itself after `trigger` (FORMAT-010).
@@ -1897,7 +1910,7 @@ impl EditorView {
                 })
             }
         };
-        let state = self.with_invisible_characters(with_selection_count(state, self.model()));
+        let state = self.with_quick_actions(self.with_invisible_characters(with_selection_count(state, self.model())));
         let state = self.with_change_tracking(self.with_fading(self.with_diagnostics(self.with_inheritance(self.with_context_menu(state, app)), app)));
         self.with_text_drag(self.with_peek_view(self.with_split(state), app), app)
     }
@@ -1907,6 +1920,14 @@ impl EditorView {
         if let Some(fields) = state.as_object_mut() {
             fields.insert("inheritanceMargin".to_owned(), json!(self.inheritance_state()));
             fields.insert("inheritanceMarginMenu".to_owned(), self.inheritance_menu_state());
+        }
+        state
+    }
+
+    /// Returns `state` with the quick actions at the caret added (QUICKACT-018).
+    fn with_quick_actions(&self, mut state: Value) -> Value {
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("quickActions".to_owned(), self.quick_actions_state());
         }
         state
     }
@@ -2331,6 +2352,7 @@ impl rustide_user_interface::DocumentView for EditorView {
             DocumentVisibility::Hidden => {
                 self.pause_inheritance();
                 self.pause_symbol();
+                self.forget_quick_actions(context);
                 self.close_information(context);
                 self.wait_for_owner(false);
                 // A request that waits to be repeated after a failure can wait until the document is shown.
