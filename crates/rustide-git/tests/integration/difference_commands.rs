@@ -1,7 +1,7 @@
 //! Behavior tests for staging, unstaging and undoing single differences of a comparison (COMPARE-080 to COMPARE-086, COMPARE-103, COMPARE-104). They run the
 //! installed Git in repositories of their own.
 
-use std::{fs, io};
+use std::{fs, io, path::Path};
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
@@ -282,6 +282,57 @@ fn file_commands_when_a_comparison_offers_them_should_act_on_the_whole_file() {
         assert!(matches!(outcome, CommandOutcome::Started { .. }), "section: {section:?}, {outcome:?}");
         assert!(is_staged(&window, staged_after), "section: {section:?}, {:?}", window.repo.git(["show", &format!(":{FILE}")]));
         assert_eq!(on_disk(&window), CHANGED, "section: {section:?}");
+    }
+}
+
+/// Covers COMPARE-020 and GITBASE-104: while another repository is shown, also one that has a changed file of the same name, the buttons of the upper line are
+/// disabled and a click changes nothing in either. They work again when the repository of the comparison is shown again.
+#[test]
+fn file_buttons_when_another_repository_is_shown_should_be_disabled() {
+    let cases: [(Option<&str>, &[&'static str]); 2] = [(None, &["git.stage-button", "git.undo-changes-button"]), (Some("staged"), &["git.unstage-button"])];
+    for (section, buttons) in cases {
+        // Arrange
+        let staged = "one\n2\nthree\nfour\nfive\n";
+        let mut window = comparing(staged, section).expect("the comparison opens");
+        let other = TestRepository::new().expect("git works");
+        other.commit_file(FILE, COMMITTED).expect("git works");
+        other.write(FILE, staged).expect("the file can be written");
+        other.git(["add", "--all"]).expect("git works");
+        other.write(FILE, CHANGED).expect("the file can be written");
+        let everything =
+            |of: &TestRepository| [&["status", "--porcelain"][..], &["ls-files", "--stage"]].map(|arguments| of.git(arguments.iter().copied()).ok());
+        let before = [everything(&window.repo), everything(&other)];
+        let can_run = |shown: &RepositoryWindow| shown.git.state("comparison.active")["canRunFileActions"].clone();
+        let show = |shown: &mut RepositoryWindow, folder: &Path| {
+            shown.git.shell.open_solution(folder);
+            shown.git.shell.finish_reading();
+            shown.git.window.run_until_parked();
+        };
+        let at_first = can_run(&window);
+
+        // Act
+        show(&mut window, &other.folder());
+        let elsewhere = can_run(&window);
+        let mut messages = Vec::new();
+        let click = |button: &&'static str| {
+            let is_drawn = window.click(button);
+            messages.push(window.git.shell.repository()["message"].clone());
+            (is_drawn, window.question()["id"].clone())
+        };
+        let clicked: Vec<_> = buttons.iter().map(click).collect();
+        window.git.shell.finish_reading();
+        let after = [everything(&window.repo), everything(&other)];
+        window.git.shell.close_solution();
+        window.git.window.run_until_parked();
+        let without_solution = can_run(&window);
+        let home = window.repo.folder();
+        show(&mut window, &home);
+
+        // Assert
+        assert!(clicked.iter().all(|(is_drawn, question)| *is_drawn && question.is_null()), "section: {section:?}: {clicked:?}");
+        assert_eq!(after, before, "section: {section:?}");
+        assert_eq!(messages, vec![Value::Null; buttons.len()], "section: {section:?}: the buttons run nothing that could be refused");
+        assert_eq!([at_first, elsewhere, without_solution, can_run(&window)], [true, false, false, true].map(|can| json!(can)), "section: {section:?}");
     }
 }
 

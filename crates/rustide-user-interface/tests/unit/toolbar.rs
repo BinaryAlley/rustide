@@ -6,7 +6,7 @@ use gpui::{
     Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
     div, px,
 };
-use rustide_commands::{Command, CommandId, MenuItem};
+use rustide_commands::{Command, CommandError, CommandId, MenuItem};
 use rustide_theme::{LogicalPixels, Theme};
 use serde_json::json;
 
@@ -113,6 +113,32 @@ fn toolbar_state_when_called_should_list_the_entries_in_order_with_whether_each_
             { "kind": "button", "command": "test.disabled", "label": "Disabled", "tooltip": "Forward", "isImplemented": true, "isEnabled": false },
         ])
     );
+}
+
+/// Covers GITBASE-104: a button can be disabled for what it stands at although its command could run, and never the other way round.
+#[test]
+fn available_when_called_should_disable_the_button_beside_what_its_command_says() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (enabled, disabled) = (CommandId::new("test.enabled"), CommandId::new("test.disabled"));
+    context
+        .update(|app| {
+            CommandDispatcher::register(app, Command::new(enabled, "Enabled"), Some(Rc::new(|_, _| Ok(()))))?;
+            CommandDispatcher::register(app, Command::new(disabled, "Disabled"), Some(Rc::new(|_, _| Ok(()))))?;
+            CommandDispatcher::set_enablement(app, disabled, Rc::new(|_| false));
+            Ok::<_, CommandError>(())
+        })
+        .expect("the ids are new");
+    let cases = [(enabled, true, true), (enabled, false, false), (disabled, true, false), (disabled, false, false)];
+
+    for (command, is_available, expected) in cases {
+        // Act
+        let item = ToolbarItem::Button(ToolbarButton::new(command, "refresh", "Refresh").available_when(is_available));
+        let state = context.read(|app| toolbar_state(&[item], app));
+
+        // Assert
+        assert_eq!(state.pointer("/0/isEnabled"), Some(&json!(expected)), "{command}, available: {is_available}");
+    }
 }
 
 #[test]

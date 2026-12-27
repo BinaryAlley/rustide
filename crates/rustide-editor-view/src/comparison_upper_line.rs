@@ -72,7 +72,7 @@ impl ComparisonDocument {
 
     /// Returns whether the buttons have their texts, which are the first to go when it gets narrow (COMPARE-022).
     fn has_button_texts(&self, theme: &Theme) -> bool {
-        let is_staging = !self.offered_actions().is_empty() || !self.file_actions.is_empty();
+        let is_staging = !self.offered_actions().is_empty() || !self.file_actions.offered.is_empty();
         let metrics = &theme.metrics;
         let least = if is_staging { metrics.comparison_least_width_with_staging_texts } else { metrics.comparison_least_width_with_summary_text };
         self.has_room(least)
@@ -88,7 +88,7 @@ impl ComparisonDocument {
         let path = self.document().read(app).file_path().to_string_lossy();
         let has_texts = self.has_button_texts(theme);
         let buttons = self.shown_file_actions().iter().map(|action| {
-            let button = action.button(&path);
+            let button = action.button(&path).available_when(self.file_actions.can_run);
             if has_texts { button.with_text(action.text) } else { button }
         });
         buttons.collect()

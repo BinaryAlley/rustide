@@ -46,7 +46,7 @@ use crate::{
     difference_actions::DifferenceActions,
     earlier_text::{EarlierSide, EarlierText, HiddenDifference, empty_text},
     editor_view::PlaceToShow,
-    file_action::FileAction,
+    file_action::FileActions,
     held_documents::{document_to_compare, give_tab, hold_document},
     joined_selection::JoinedSelection,
     whole_versions::WholeVersions,
@@ -235,8 +235,8 @@ pub struct ComparisonDocument {
     pub(crate) overview: ComparisonOverview,
     /// What can be done with a difference.
     pub(crate) actions: DifferenceActions,
-    /// What can be done with the whole file, in the order in which it is shown.
-    pub(crate) file_actions: Vec<FileAction>,
+    /// What can be done with the whole file.
+    pub(crate) file_actions: FileActions,
     /// The selection of both texts, while they are in one editor.
     pub(crate) joined_selection: Option<JoinedSelection>,
     /// The comparison itself, for what it hands out.
@@ -399,7 +399,7 @@ impl ComparisonDocument {
             this: context.weak_entity(),
             overview: ComparisonOverview::default(),
             actions: DifferenceActions::default(),
-            file_actions: Vec::new(),
+            file_actions: FileActions::default(),
             joined_selection: None,
             options_menu: OptionsMenu::default(),
             place: ComparisonPlace::Tab,

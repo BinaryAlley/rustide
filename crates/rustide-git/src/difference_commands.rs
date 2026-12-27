@@ -12,6 +12,7 @@ use crate::{
     GitService, IndexPart,
     agent_paths::follow_as_operation,
     changes_commands::{STAGE, UNDO_CHANGES, UNSTAGE},
+    compare_commands::OpenComparison,
     git_service::set_check,
     index_comparison::FollowedComparison,
     operation_command::OperationCommand,
@@ -225,15 +226,24 @@ impl GitService {
     /// Lets the comparison `view`, which has just been followed, offer what can be done with its differences and with the whole file.
     pub(crate) fn offer_difference_actions(&self, view: &WeakEntity<ComparisonDocument>, context: &mut Context<'_, Self>) {
         let stages = self.compared_stages(view);
+        let is_shown = self.repository_of(view).is_some_and(|top_folder| self.shows_repository(top_folder));
         let offered = view.update(context, |shown, view_context| {
             let has_document = shown.has_document();
             let deeds = [DifferenceDeed::Stage, DifferenceDeed::Unstage, DifferenceDeed::Undo].into_iter();
             let possible = deeds.filter(|deed| stages.is_some_and(|compared| deed.is_for(compared, has_document)));
             shown.offer_actions(possible.map(DifferenceDeed::action).collect(), view_context);
-            shown.offer_file_actions(stages.map_or_default(ComparedStages::file_actions), view_context);
+            shown.offer_file_actions(stages.map_or_default(ComparedStages::file_actions), is_shown, view_context);
         });
         if let Err(error) = offered {
             tracing::debug!(%error, "a comparison was closed before its differences could be staged");
+        }
+    }
+
+    /// Lets every followed comparison offer anew what can be done, because another repository is shown now, or none (GITBASE-104).
+    pub(crate) fn offer_actions_again(&self, context: &mut Context<'_, Self>) {
+        let of_last_commit = self.open_comparisons.iter().map(OpenComparison::view);
+        for view in of_last_commit.chain(self.followed_comparisons.iter().map(FollowedComparison::view)) {
+            self.offer_difference_actions(view, context);
         }
     }
 

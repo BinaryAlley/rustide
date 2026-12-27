@@ -139,6 +139,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | *(line)* | | | | |
   | Options | gear with a small arrow | COMPARE-021 | "Comparison Options" | CMP-3 |
 
+  The buttons for the whole file are disabled while another repository is shown than that of the comparison, or none,
+  and work again once it is shown (GITBASE-104).
   "Unstage All" with a minus takes the place of "Stage All" and "Undo All" for staged changes (inferred). Comparisons in
   which nothing can be staged have none of the three and no "Show Staging Controls" (observed for a commit).
 - **COMPARE-021** (CMP-3) — **The menu of the gear** (observed): "Inline Mode" (Ctrl+\\, Ctrl+1), "Side-By-Side Mode"
@@ -722,7 +724,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   (decision): a commit by its short id alone, also when it is a first parent, and the sides of a conflict as `current`,
   `incoming` and `common`. One that is not there is "Does not exist".
   `actions` has the commands of COMPARE-080 to COMPARE-082 that are for
-  this comparison, `fileActions` those that the upper line has for the whole file (COMPARE-020), `showsStagingControls` whether their buttons are shown, `showsOverviewMargin` whether the margin of COMPARE-092 is there, and `contextMenuStart` the rows of COMPARE-085
+  this comparison, `fileActions` those that the upper line has for the whole file (COMPARE-020), `canRunFileActions` whether their buttons work now, `showsStagingControls` whether their buttons are shown, `showsOverviewMargin` whether the margin of COMPARE-092 is there, and `contextMenuStart` the rows of COMPARE-085
   (decision).
   The view of COMPARE-087 is told by the state of its document as `peekDifference`, null without one: the `line` it
   stands below, its height in `rows`, `hasKeyboard`, the `pane` as in PEEK-026, the `title`, `changes` as its upper line

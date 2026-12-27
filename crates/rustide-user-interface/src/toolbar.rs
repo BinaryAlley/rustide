@@ -65,6 +65,8 @@ pub struct ToolbarButton {
     is_row_height: bool,
     /// Where the button records its bounds when drawn.
     bounds: Option<ToolbarButtonBounds>,
+    /// Whether what the button stands at lets its command run.
+    is_available: bool,
     /// Whether the button is drawn in its checked state, or `None` when it cannot be checked.
     is_checked: Option<bool>,
     /// What is told of a press on the button.
@@ -94,6 +96,7 @@ impl ToolbarButton {
             is_drop_down_open: false,
             is_row_height: false,
             bounds: None,
+            is_available: true,
             is_checked: None,
             press_reach: PressReach::Surroundings,
             tool_window: None,
@@ -211,6 +214,13 @@ impl ToolbarButton {
         self
     }
 
+    /// Returns the button disabled unless `is_available`, also while its command could run, for what cannot be done with the thing it stands at (GITBASE-104).
+    #[must_use]
+    pub const fn available_when(mut self, is_available: bool) -> Self {
+        self.is_available = is_available;
+        self
+    }
+
     /// Returns the button as one that can be on or off, drawn in its checked state when `is_checked` (THEMEDARK-007). The toolbar's state says which.
     #[must_use]
     pub const fn checked(mut self, is_checked: bool) -> Self {
@@ -233,9 +243,9 @@ impl ToolbarButton {
         self
     }
 
-    /// Returns whether the button's command can run right now, on the tool window that the button belongs to.
+    /// Returns whether the button's command can run right now, with what the button stands at and on the tool window that it belongs to.
     fn is_enabled(&self, app: &App) -> bool {
-        CommandDispatcher::is_enabled_in(app, self.command, self.tool_window)
+        self.is_available && CommandDispatcher::is_enabled_in(app, self.command, self.tool_window)
     }
 
     /// Returns whether the button is drawn as implemented: a button that only opens a menu is implemented exactly when at least one command row of its

@@ -42,7 +42,7 @@ fn offer(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) -> Re
         let action = FileAction { command: TAKE_FILE, text: "Take All", icon: "undo", tooltip: "Take All of It" };
         let of_a_difference = DifferenceAction { command: TAKE_FILE, verb: "Take", icon: "undo", tooltip: "Take It" };
         comparison.update(app, |view, context| {
-            view.offer_file_actions(vec![action], context);
+            view.offer_file_actions(vec![action], true, context);
             view.offer_actions(vec![of_a_difference], context);
         });
         Ok::<_, String>(())
@@ -78,6 +78,30 @@ fn offer_file_actions_when_called_should_show_a_button_that_acts_on_the_file() {
     window.simulate_click(button.center(), Modifiers::none());
     window.run_until_parked();
     assert_eq!(*runs.borrow(), [Some(file)]);
+}
+
+/// Covers COMPARE-020 and COMPARE-101: an action that cannot be run now keeps its button, which does nothing when it is pressed, and the state says so.
+#[test]
+fn offer_file_actions_when_they_are_not_available_should_disable_the_button() {
+    // Arrange
+    let mut fixture = EditorFixture::new().expect("the shell can be set up");
+    let (_, comparison) = compare(&fixture, EARLIER_WITH_THREE, NOW_WITH_THREE).expect("the comparison opens");
+    let mut window = open_main_window(&mut fixture, &comparison).expect("the window opens");
+    let runs = offer(&fixture, &comparison).expect("the action can be offered");
+    let can_run = |of: &EditorFixture| of.context.read(|app| StateRegistry::read(app, "comparison.active")).unwrap_or_default()["canRunFileActions"].clone();
+    let at_first = can_run(&fixture);
+    let action = FileAction { command: TAKE_FILE, text: "Take All", icon: "undo", tooltip: "Take All of It" };
+
+    // Act
+    fixture.context.update(|app| comparison.update(app, |view, context| view.offer_file_actions(vec![action], false, context)));
+    window.run_until_parked();
+    let button = window.debug_bounds(BUTTON).expect("the button stays");
+    window.simulate_click(button.center(), Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!((at_first, can_run(&fixture), told(&fixture)), (json!(true), json!(false), json!(["sample.take-file"])));
+    assert_eq!(*runs.borrow(), Vec::<Option<PathBuf>>::new());
 }
 
 /// Covers COMPARE-022: when it gets narrow, the texts of the buttons go before the number of hidden lines and the counts do, and the buttons stay.

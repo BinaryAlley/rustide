@@ -65,6 +65,11 @@ struct StartedLook {
 }
 
 impl FollowedComparison {
+    /// Returns the comparison.
+    pub(crate) const fn view(&self) -> &WeakEntity<ComparisonDocument> {
+        &self.view
+    }
+
     /// Returns whether `view` shows it.
     pub(crate) fn is_in(&self, view: &WeakEntity<ComparisonDocument>) -> bool {
         self.view == *view

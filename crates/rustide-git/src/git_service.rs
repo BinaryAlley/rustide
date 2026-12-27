@@ -2091,6 +2091,9 @@ impl GitService {
         let replaced = mem::replace(&mut self.state, Arc::new(state));
         let top_folder = self.state.snapshot().map(|snapshot| snapshot.top_folder.clone());
         self.operations.show_repository(top_folder.as_deref());
+        if replaced.snapshot().map(|snapshot| &snapshot.top_folder) != top_folder.as_ref() {
+            self.offer_actions_again(context);
+        }
         self.update_conflict_baseline();
         self.state_number = self.state_number.saturating_add(1);
         drop_in_background(replaced, context);
