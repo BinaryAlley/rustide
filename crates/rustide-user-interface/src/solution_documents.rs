@@ -11,17 +11,18 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task, WeakEntity};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_platform::PathDestination;
-use rustide_workspace::{FilePresence, RememberedDocument, RememberedDocuments, SolutionStateFolder};
+use rustide_workspace::{FilePresence, RememberedDocument, RememberedDocuments, RememberedTab, RememberedTabs, SolutionStateFolder, TabWords};
 
 use crate::{
     CommandDispatcher, DocumentFocus, DocumentWell, ExitWork, FileAccess, ModalDialog, ReadingTurns, Setting, SettingsRegistry, SolutionService, SolutionState,
     StatusMessage, TextField, ToolWindowId,
-    document_memory::DocumentMemory,
+    document_memory::{DocumentMemory, OpenWork},
     document_well::OpenTab,
     found_files::{FoundDocument, find_files},
     lost_documents::LostDocuments,
     register_exit_work,
     returning_document::ReturningDocument,
+    returning_tabs::bring_tab_back,
     text_field_in_use::TextFieldInUse,
     tool_window_in_use::ToolWindowInUse,
 };
@@ -42,7 +43,8 @@ const WRITING_PATIENCE: Duration = Duration::from_secs(2);
 /// Remembers which documents are open with a solution, and opens them again with it (specs/shell/solution-folder-state.md, SOLSTATE-020 to SOLSTATE-034).
 ///
 /// Only a Rustide with a window does that: the application calls [`Self::start`] once. An editor takes part with [`crate::DocumentView::place`],
-/// [`crate::DocumentView::put_place`], [`crate::DocumentView::is_not_showable`] and [`ReadingTurns`].
+/// [crate::DocumentView::put_place], [crate::DocumentView::is_not_showable] and [ReadingTurns]. A feature with tabs that are no files takes part with
+/// [crate::ReturningTab].
 #[derive(Debug)]
 pub struct SolutionDocuments {
     /// The open documents.
@@ -183,23 +185,24 @@ impl SolutionDocuments {
         let settings = SettingsRegistry::loaded(context);
         let returning = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             settings.await;
-            let remembered = read.await.unwrap_or_default().documents;
-            let finding = task_context.update(|app| {
-                let wanted = if SettingsRegistry::get(app, &REOPEN_DOCUMENTS) { remembered } else { Vec::new() };
-                find_files(wanted, &folder, app)
+            let remembered = read.await.unwrap_or_default();
+            let (finding, tabs) = task_context.update(|app| {
+                let wanted = if SettingsRegistry::get(app, &REOPEN_DOCUMENTS) { remembered } else { OpenWork::default() };
+                (find_files(wanted.documents.documents, &folder, app), wanted.tabs.tabs)
             });
             let found = finding.await;
             let next = if matches!(opener, CommandOrigin::Agent(_)) { Phase::LeftAlone } else { Phase::Remembering(folder) };
-            if service.update(task_context, |this, return_context| this.bring_back(found, opener, next, return_context)).is_err() {
+            if service.update(task_context, |this, return_context| this.bring_back((found, tabs), opener, next, return_context)).is_err() {
                 tracing::debug!("documents were to come back after their service was gone");
             }
         });
         self.phase = Phase::Returning { _task: returning };
     }
 
-    /// Opens those of the documents `found` whose file is there on behalf of `opener`, and goes on in the phase `next`.
-    fn bring_back(&mut self, found: Vec<FoundDocument>, opener: CommandOrigin, next: Phase, context: &mut Context<'_, Self>) {
+    /// Opens those of the documents `found` whose file is there on behalf of `opener`, with `tabs` between them, and goes on in the phase `next`.
+    fn bring_back(&mut self, (found, tabs): (Vec<FoundDocument>, Vec<RememberedTab>), opener: CommandOrigin, next: Phase, context: &mut Context<'_, Self>) {
         self.phase = next;
+        let tabs = behind_documents(tabs, &found);
         // An agent whose connection has ended meanwhile has fewer folders now.
         let access = FileAccess::of(context, opener);
         let mut present = Vec::new();
@@ -221,26 +224,27 @@ impl SolutionDocuments {
             }
             before = Some(path);
         }
-        if !present.is_empty() {
-            self.open((present, destinations), opener, context);
+        if !present.is_empty() || !tabs.is_empty() {
+            self.open((present, destinations), tabs, opener, context);
         }
         // What the user opened, closed or moved until now is remembered too.
         self.documents_changed(context);
         self.tell(context);
     }
 
-    /// Opens the documents `present` beside those that are open already. `destinations` says where those lead that no editor shows any more, which decides
-    /// whether an agent is told of them (SOLSTATE-023).
+    /// Opens the documents `present` beside those that are open already, and `tabs`, each behind the document with it. `destinations` says where those lead
+    /// that no editor shows any more, which decides whether an agent is told of them (SOLSTATE-023).
     fn open(
         &mut self,
         (present, mut destinations): (Vec<RememberedDocument>, HashMap<PathBuf, PathDestination>),
+        tabs: Vec<PlacedTab>,
         opener: CommandOrigin,
         context: &mut Context<'_, Self>,
     ) {
         let documents = self.documents.clone();
         // Whoever opened the solution opens them, whoever runs a command at the moment. What Rustide does by itself it does for the person.
         let on_behalf_of = if matches!(opener, CommandOrigin::Agent(_)) { opener } else { CommandOrigin::User };
-        let (returning, without_editor) = CommandDispatcher::run_for(context, on_behalf_of, |app| {
+        let (mut returning, without_editor) = CommandDispatcher::run_for(context, on_behalf_of, |app| {
             ReadingTurns::line_up(app, |open_app| ReturningDocument::open_all(present, &documents, open_app))
         });
         self.brought_back = returning.iter().map(|document| document.path.clone()).collect();
@@ -257,6 +261,12 @@ impl SolutionDocuments {
                 }
             });
             self.report.unread.insert(document.path.clone(), entry.observe(context, read));
+        }
+        // The first tab behind a document goes there last, so that it is the first.
+        for (before, tab) in tabs.into_iter().rev() {
+            let Some(brought) = bring_tab_back(tab, &documents, context) else { continue };
+            let index = before.and_then(|path| returning.iter().position(|document| document.path == path)).map_or(0, |index| index + 1);
+            returning.insert(index, brought);
         }
         // The user goes first: what they opened or went to meanwhile stays (SOLSTATE-026).
         let is_document_chosen = documents.read(context).uses() != self.before.uses;
@@ -335,7 +345,7 @@ impl SolutionDocuments {
         let Phase::Remembering(folder) = mem::replace(&mut self.phase, Phase::Closed) else { return };
         let unreachable = mem::take(&mut self.unreachable);
         let mut open = self.open_with(&folder, app);
-        let paths: HashSet<PathBuf> = open.documents.iter().map(|document| document.path.clone()).collect();
+        let paths: HashSet<PathBuf> = open.documents.documents.iter().map(|document| document.path.clone()).collect();
         if paths == self.brought_back {
             self.unreachable = unreachable;
             open = self.open_with(&folder, app);
@@ -350,29 +360,64 @@ impl SolutionDocuments {
         context.background_spawn(async move { finished.await.map_err(|_| "the open documents are not remembered any more".to_owned()) })
     }
 
-    /// Returns the open documents that belong to the solution whose folder is `folder` (SOLSTATE-029), but not the preview (DOCWELL-054), and those whose file
-    /// cannot be read at the moment.
-    fn open_with(&self, folder: &SolutionStateFolder, app: &App) -> RememberedDocuments {
+    /// Returns the open documents and the tabs with words that belong to the solution whose folder is `folder` (SOLSTATE-029, SOLSTATE-035), but not the
+    /// preview (DOCWELL-054), and the documents whose file cannot be read at the moment.
+    fn open_with(&self, folder: &SolutionStateFolder, app: &App) -> OpenWork {
         let well = self.documents.read(app);
-        let belongs =
-            |tab: &OpenTab<'_>| !tab.is_preview && tab.entry.is_file_document() && (tab.last_use > self.before.uses || folder.is_beside(tab.entry.path()));
-        let belonging: Vec<OpenTab<'_>> = well.tabs().filter(belongs).collect();
-        let paths: HashSet<&Path> = belonging.iter().map(|tab| tab.entry.path()).collect();
+        let belongs = |tab: &OpenTab<'_>| {
+            let is_used = tab.last_use > self.before.uses;
+            !tab.is_preview && (is_used || (tab.entry.is_file_document() && folder.is_beside(tab.entry.path())))
+        };
+        let told = well.tabs().filter(belongs).map(|tab| (tab, tab.entry.words(app)));
+        let belonging: Vec<(OpenTab<'_>, Option<TabWords>)> = told.filter(|(tab, words)| tab.entry.is_file_document() || words.is_some()).collect();
+        let paths: HashSet<&Path> = belonging.iter().map(|(tab, _)| tab.entry.path()).collect();
         let in_order_of_use = well.recent().iter().map(PathBuf::as_path).filter(|path| paths.contains(path));
         let recency: HashMap<&Path, usize> = in_order_of_use.enumerate().map(|(index, path)| (path, index)).collect();
-        let remember = |tab: OpenTab<'_>| RememberedDocument {
-            path: tab.entry.path().to_path_buf(),
-            is_pinned: tab.is_pinned,
-            recency: recency.get(tab.entry.path()).copied().unwrap_or(usize::MAX),
-            place: tab.entry.place(app),
-        };
-        let mut documents: Vec<RememberedDocument> = belonging.into_iter().map(remember).collect();
+        let mut documents = Vec::new();
+        // The index is the number of documents before the tab until all of them are known.
+        let mut tabs = Vec::new();
+        for (tab, words) in belonging {
+            let (path, is_pinned) = (tab.entry.path(), tab.is_pinned);
+            let used = recency.get(path).copied().unwrap_or(usize::MAX);
+            match words {
+                Some(words) => tabs.push(RememberedTab { words, index: documents.len(), is_pinned, recency: used }),
+                None => documents.push(RememberedDocument { path: path.to_path_buf(), is_pinned, recency: used, place: tab.entry.place(app) }),
+            }
+        }
         for (before, document) in &self.unreachable {
             let index = before.as_ref().and_then(|path| documents.iter().position(|open| open.path == *path)).map_or(0, |index| index + 1);
             documents.insert(index, RememberedDocument { recency: usize::MAX, ..document.clone() });
+            for tab in tabs.iter_mut().filter(|tab| tab.index > index) {
+                tab.index += 1;
+            }
         }
-        RememberedDocuments { documents }
+        for (tabs_before, tab) in tabs.iter_mut().enumerate() {
+            tab.index += tabs_before;
+        }
+        OpenWork { documents: RememberedDocuments { documents }, tabs: RememberedTabs { tabs } }
     }
+}
+
+/// A tab that is to come back, behind the path of the document that it stands behind, or in front of all.
+type PlacedTab = (Option<PathBuf>, RememberedTab);
+
+/// Returns `tabs`, which are in the order of their indexes among all tabs, each with the last document before it that comes back. `found` are the documents.
+fn behind_documents(tabs: Vec<RememberedTab>, found: &[FoundDocument]) -> Vec<PlacedTab> {
+    let mut documents = found.iter();
+    let (mut before, mut index) = (None, 0_usize);
+    let place = |tab: RememberedTab| {
+        while index < tab.index
+            && let Some(document) = documents.next()
+        {
+            index += 1;
+            if document.presence == FilePresence::Present {
+                before = Some(document.document.path.clone());
+            }
+        }
+        index += 1;
+        (before.clone(), tab)
+    };
+    tabs.into_iter().map(place).collect()
 }
 
 /// Registers the setting that brings the documents back.

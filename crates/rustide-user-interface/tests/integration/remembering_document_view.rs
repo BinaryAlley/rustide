@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{App, Context, FocusHandle, Focusable, IntoElement, Render, SharedString, Task, Window, div};
 use rustide_user_interface::{DocumentView, ReadingTurn, ReadingTurns};
-use rustide_workspace::DocumentPlace;
+use rustide_workspace::{DocumentPlace, TabWords};
 use serde_json::{Value, json};
 
 /// What the editor of a test has read.
@@ -40,6 +40,8 @@ pub(crate) struct RememberingDocumentView {
     pub(crate) place: Option<DocumentPlace>,
     /// Whether it has unsaved changes.
     pub(crate) is_dirty: bool,
+    /// What it shows, in words, when it is no file and can be opened again.
+    pub(crate) words: Option<TabWords>,
     /// Whether it is a file.
     is_file: bool,
     /// Waits for its turn.
@@ -70,7 +72,17 @@ impl RememberingDocumentView {
             assert!(ended.is_ok(), "a view that is gone waits for nothing");
         });
         let focus_handle = context.focus_handle();
-        Self { path, focus_handle, is_loading: true, readings: Rc::clone(readings), place: None, is_dirty: false, is_file: true, _reading: reading }
+        Self {
+            path,
+            focus_handle,
+            is_loading: true,
+            readings: Rc::clone(readings),
+            place: None,
+            is_dirty: false,
+            words: None,
+            is_file: true,
+            _reading: reading,
+        }
     }
 
     /// Creates the view of a document that is no file, with the identifier `name`.
@@ -82,6 +94,7 @@ impl RememberingDocumentView {
             readings: Rc::default(),
             place: None,
             is_dirty: false,
+            words: None,
             is_file: false,
             _reading: Task::ready(()),
         }
@@ -136,6 +149,10 @@ impl DocumentView for RememberingDocumentView {
     fn put_place(&mut self, place: DocumentPlace, context: &mut Context<'_, Self>) {
         self.place = Some(place);
         context.notify();
+    }
+
+    fn words(&self, _app: &App) -> Option<TabWords> {
+        self.words.clone().map(|words| words.at_place(self.place.clone()))
     }
 
     fn is_not_showable(&self) -> bool {

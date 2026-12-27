@@ -7,7 +7,7 @@ use rustide_commands::Guarded;
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
-use rustide_workspace::{DocumentPlace, FileFingerprint, FileKind};
+use rustide_workspace::{DocumentPlace, FileFingerprint, FileKind, TabWords};
 use serde_json::Value;
 
 use crate::{
@@ -153,6 +153,13 @@ pub trait DocumentView: Render + Focusable {
     /// the document is being read, the editor keeps the place and does this once it has the text. It is no jump: nothing is reported to the navigation history,
     /// and the document does not take the focus.
     fn put_place(&mut self, _place: DocumentPlace, _context: &mut Context<'_, Self>) {}
+
+    /// Returns what a tab that is no file shows, told in words from which its feature opens it again when its solution is opened the next time, with where the
+    /// user is in its text ([`crate::ReturningTab`], SOLSTATE-035). It is asked each time the open tabs are remembered, so it reads nothing. A file is
+    /// remembered by its path, and a tab that keeps the default is not remembered.
+    fn words(&self, _app: &App) -> Option<TabWords> {
+        None
+    }
 
     /// Returns whether the file was read and is none that this editor can show, such as one that is no text. A document that came back with its solution is
     /// closed then (SOLSTATE-023). A file that could not be read is not meant.

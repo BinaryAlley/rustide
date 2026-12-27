@@ -210,6 +210,10 @@ impl DocumentWell {
     pub(crate) fn open_as(&mut self, entry: DocumentEntry, opened_as: OpenedAs, focus: DocumentFocus, context: &mut Context<'_, Self>) {
         let path = entry.path().to_path_buf();
         if let Some(open) = self.position(&path) {
+            if self.documents.get(open).is_some_and(|document| document.entry.waiting_tab().is_some()) {
+                self.take_waiting_place(open, entry, context);
+                return;
+            }
             if opened_as == OpenedAs::Ordinary {
                 self.keep(open, context);
             }
@@ -227,6 +231,27 @@ impl DocumentWell {
         if let Some(closed) = replaced {
             self.forget(&[closed], context);
         }
+    }
+
+    /// Puts `entry` where the tab at `index` waited for it since its solution was opened (SOLSTATE-035). When that is the active one, `entry` is on screen now,
+    /// and has the focus unless the user works elsewhere.
+    fn take_waiting_place(&mut self, index: usize, entry: DocumentEntry, context: &mut Context<'_, Self>) {
+        let is_active = self.active().is_some_and(|active| active.path() == entry.path());
+        let (path, opened) = (entry.path().to_path_buf(), entry.clone());
+        let followed = Self::follow(entry, context);
+        let Some(document) = self.documents.get_mut(index) else { return };
+        let place = document.entry.waiting_tab().and_then(|waiting| waiting.read(context).place_to_return_to());
+        *document = OpenDocument { is_pinned: document.is_pinned, last_use: document.last_use, ..followed };
+        if let Some(returned) = place {
+            context.defer(move |app| opened.put_place(returned, app));
+        }
+        if is_active {
+            if ToolWindowInUse::current(context).is_none() && TextFieldInUse::current(context).is_none() {
+                Self::request_focus(path, context);
+            }
+            self.tell_active(DocumentVisibility::Shown, context);
+        }
+        context.notify();
     }
 
     /// Makes the document at `path` an ordinary one if it is the preview: its tab goes where a new one goes (DOCWELL-051).

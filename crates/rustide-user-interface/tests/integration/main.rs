@@ -125,6 +125,7 @@ mod refused_answers_in_the_dialog;
 mod remembering_document_view;
 mod reopening_shell;
 mod replacing_solution;
+mod returning_tabs;
 mod running_to_a_place;
 mod saving_as;
 mod saving_as_written_by_agents;

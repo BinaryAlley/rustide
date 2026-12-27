@@ -13,13 +13,13 @@ use rustide_commands::{CommandOrigin, Guarded, ReadingNeeds};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
-use rustide_workspace::{AgentChange, AgentWriting, DocumentPlace, FileFingerprint};
+use rustide_workspace::{AgentChange, AgentWriting, DocumentPlace, FileFingerprint, TabWords};
 use serde_json::{Value, json};
 
 use crate::{
     AgentPermissions, CommandDispatcher, DocumentEdits, DocumentSave, DocumentSaveAs, DocumentView, DocumentVisibility, Evaluations, FileAccess, QuestionItem,
     RecoveredText, SaveTarget, SecondView, SystemEncoding, TextFromDisk, TextPart, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText, WorkInProgress,
-    disk_state::DiskState, document_changer::DocumentChanger,
+    disk_state::DiskState, document_changer::DocumentChanger, waiting_tab::WaitingTab,
 };
 
 /// Reads something from a document's view.
@@ -108,6 +108,8 @@ pub struct DocumentEntry {
     place: DocumentReader<Option<DocumentPlace>>,
     /// Puts the document at a place.
     put_place: DocumentSetter<DocumentPlace>,
+    /// Reads what a tab that is no file shows, in words.
+    words: DocumentReader<Option<TabWords>>,
     /// Reads whether the file turned out to be none that the editor can show.
     is_not_showable: DocumentReader<bool>,
     /// Reads where the main caret is.
@@ -197,6 +199,7 @@ impl DocumentEntry {
             is_refused: reader(view, V::is_refused),
             place: reader(view, V::place),
             put_place: setter(view, V::put_place),
+            words: reader_in_app(view, V::words),
             is_not_showable: reader(view, V::is_not_showable),
             caret_position: reader(view, V::caret_position),
             go_to_position: setter(view, V::go_to_position),
@@ -248,10 +251,20 @@ impl DocumentEntry {
         self.is_file
     }
 
-    /// Returns whether the document closes with the solution (RECENTSLN-008): one that shows a file, and a new one that was never saved while it has a text to
-    /// lose. Tabs that show something else never have unsaved changes.
+    /// Returns whether the document closes with the solution (RECENTSLN-008): one that shows a file, a new one that was never saved while it has a text to
+    /// lose, and a tab that came back with the solution and was not opened yet (SOLSTATE-035). Tabs that show something else never have unsaved changes.
     pub(crate) fn closes_with_solution(&self, app: &App) -> bool {
-        self.is_file || self.is_dirty(app)
+        self.is_file || self.is_dirty(app) || self.waiting_tab().is_some()
+    }
+
+    /// Returns the view when it only stands in the place of a tab that its feature has not opened yet.
+    pub(crate) fn waiting_tab(&self) -> Option<Entity<WaitingTab>> {
+        self.view.clone().downcast().ok()
+    }
+
+    /// Returns what the tab shows in words, when it is no file and can be opened again from these ([`DocumentView::words`]).
+    pub(crate) fn words(&self, app: &App) -> Option<TabWords> {
+        if self.is_file { None } else { (self.words)(app) }
     }
 
     /// Returns what the tooltip of the tab says ([`DocumentView::tooltip`]).
