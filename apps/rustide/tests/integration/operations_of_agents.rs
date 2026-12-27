@@ -69,6 +69,31 @@ fn run_when_another_agent_works_in_a_closed_folder_should_tell_an_agent_nothing_
     assert_eq!(telling(&told, &[OKAPI]), Vec::<String>::new());
 }
 
+/// Covers COMPARE-105: what is said of a file that cannot be compared names it only to an agent that may use it. A person, or an agent that was given the
+/// folder, chooses a file there that the list does not have. Another agent reads its name in no state.
+#[test]
+fn run_when_a_closed_file_cannot_be_chosen_should_not_name_it_to_another_agent() {
+    let mut naming = Vec::new();
+    for by_whom in ["a person", "another agent"] {
+        // Arrange
+        let compared = compared().expect("the comparison opens");
+        let pairs = [("path", "Side/Axolotl.cs")];
+
+        // Act
+        drop(if by_whom == "a person" { compared.shell().run(CHOOSE, &pairs) } else { compared.run_as(GIVEN, CHOOSE, &pairs) });
+        compared.ended_operations_of(GIVEN);
+        compared.finish();
+
+        // Assert
+        let told = compared.told_prepared();
+        naming.extend(told.into_iter().filter(|(_, value)| value.contains("Axolotl")).map(|(id, value)| {
+            let text = serde_json::from_str::<Value>(&value).unwrap_or_default()["text"].clone();
+            format!("chosen by {by_whom}: {id}: {text}")
+        }));
+    }
+    assert_eq!(naming, Vec::<String>::new());
+}
+
 /// Covers COMPARE-105 and MCPOPTIONS-062: an agent that chooses a file behind a link is refused with the sentence of a file outside, by the operation and in
 /// the status bar, in the same way whether or not the file is in the list. Where the link leads is not named.
 #[test]
