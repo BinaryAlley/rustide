@@ -22,7 +22,7 @@ The work comes in stages:
 | 1 | the lines in the text, the box, the setting and the state | DIAG-001 to DIAG-044 |
 | 2 | the same diagnostics in the Error List | DIAG-050 to DIAG-056 |
 | 3 | marks in the scroll bar | OPTEDITOR-008, "Show errors" |
-| 4 | the file health indicator | EDITOR-045 |
+| 2 | the marks in the scroll bar and the file health indicator | DIAG-060 to DIAG-062, EDITOR-045 |
 | 5 | what the analyzers of the project's packages find | none yet |
 
 ## Requirements
@@ -64,7 +64,9 @@ The work comes in stages:
   (decision): for one document in one version, when it is shown, and again when its text has changed or the language
   services know something else than before (SYNTAX-083). An answered text is not asked for again without such a reason.
 - **DIAG-011** — An edit in **another open document** can change what is wrong in this one. A document on screen is therefore asked for again
-  when another one was edited, after the quiet time, and a hidden one when it is shown (decision).
+  when another one was edited, after the quiet time. An open one that no tab shows is asked for too, so that the Error List has its new
+  errors without a look at it (observed 2026-12-28: within about 6 s): one after the other, when nothing on screen waits, and once more
+  only when the edits have come to rest (decision).
 - **DIAG-012** — A request whose answer is no longer needed is cancelled: when the text has changed, when the document is closed, and
   when a newer request takes its place (AGENTS.md rule 26). There is at most one at a time for a document, also when a peek view
   shows the document too (PEEK-006): only the editor of the document asks, and the view takes over what that one is told.
@@ -82,7 +84,7 @@ The work comes in stages:
   - Text typed inside a piece belongs to it. Text typed directly before or behind it does not.
   - When a part of a piece is deleted, the rest keeps the line.
   - When all of a piece is deleted or replaced, its diagnostic goes at once.
-  - An empty one stays at its place, and text typed there comes behind it. It goes when text on both sides of it is deleted in one edit.
+  - An empty one moves behind text typed at it, since it says what is missing behind the text (observed 2026-12-28). It goes when text on both sides of it is deleted in one edit.
 - **DIAG-021** — When an answer comes, it replaces all diagnostics of the document in one frame. An answer for an older version is moved
   forward by the rule of DIAG-020 or dropped (AGENTS.md rule 25), and never takes the place of one for a newer version. Undo and Redo
   are edits like any other.
@@ -147,8 +149,13 @@ All of it is a decision of 2026-12-25.
 - **DIAG-022** — **A wavy line** runs under the text of each diagnostic (documented). On a place of several lines it runs under each
   of them, from the first character of the line that is not white space to the last one (decision). It stays directly under the
   text at every line spacing (LINESPACE-002), and does not go down with the bottom of the row (decision, 2026-12-25).
-- **DIAG-023** — **An empty place**, or one that holds only white space or a line break, is shown under the character before it on
-  its line; at the beginning of a line under the one behind it; on an empty line under the width of one character (decision).
+- **DIAG-023** — **An empty place**, or one that holds only white space or a line break, is shown in the character cell that begins at
+  the place, one cell wide, whether a character stands there or not: behind the last character of a line, and in the first cell of an
+  empty line (observed 2026-12-28).
+- **DIAG-027** — **What is missing at the end of the file** is missing behind its last text (observed 2026-12-28). An empty place that has
+  only white space and line breaks before it back to that text, and nothing behind it, is therefore moved to directly behind the text:
+  for the line, the box, the state and the entry of the Error List alike. So a `}` that is missing after `{ {` is shown at that line
+  and not on an empty last one. A file without any text keeps the place.
 - **DIAG-024** — **Colors** are tokens of our own: errors THEMEDARK-590, warnings THEMEDARK-591, messages THEMEDARK-592. Where several
   diagnostics cover the same text, only the line of the worst is drawn: an error over a warning, a warning over a message.
   Two of the same severity give one line (decision).
@@ -258,6 +265,22 @@ They come with version 17 of the protocol (AGENTS.md rule 26).
   move it.
 - A line that holds only a line break has no visible character, so DIAG-023 gives it the width of one.
 
+### Marks and indicator (stage 2)
+
+Observed 2026-12-28; sizes and colors under question 6.
+
+- **DIAG-060** — **The vertical scroll bar** has a mark at its right edge, 5 x 6 px, for each line with a diagnostic, at the place that matches the
+  line as for the other marks (EDITOR-037, EDITOR-038). A line with several has the mark of the worst. The marks move with the text as the
+  lines do (DIAG-020). They are there whether the lines are shown or not (decision). In a long file they are found again only when
+  diagnostics or lines have changed, never for each frame (AGENTS.md rule 24).
+- **DIAG-061** — **The file health indicator** (EDITOR-045), in the lower bar right of the zoom box, shows the green check and "No issues found" when the
+  document has neither errors nor warnings. Otherwise it shows the error glyph with their number, the warning glyph with theirs, a 0 too,
+  and an arrow up and one down. Messages are not counted. Until the first answer (DIAG-036) it shows nothing, since nothing is known yet
+  (decision). A click on the numbers shows the Error List. Its tooltips tell the numbers and the keys in our own words.
+- **DIAG-062** — `edit.next-issue` (Alt+PgDn) and `edit.previous-issue` (Alt+PgUp), also the arrows, put the caret at the start of the next or
+  previous error or warning in the order of the text, and go round at the ends. The severity of the one that was reached has a frame in the
+  indicator until the caret moves on. With nothing to go to, the status bar says so (decision).
+
 ## Out of scope
 
 - Links in the box that fix the problem, the light bulb, and opening the help from the box.
@@ -270,7 +293,8 @@ They come with version 17 of the protocol (AGENTS.md rule 26).
 Questions 1 to 6 were asked and answered by observation on 2026-12-28, in two console projects of our own: one whose `Program.cs` has
 top-level statements, one with a class and `Main`. Dark theme, display scale 100%, editor zoom 100%, a character cell of 7.7 x 17 px. The
 captures are in `plan/inspiration/observer-2026-12-28/`. Other programs were working on the computer, so every time is an upper limit; each
-was taken three times unless it says otherwise. The requirements above were not changed; what differs from them is said here.
+was taken three times unless it says otherwise. What differed from the requirements is said here; DIAG-011,
+DIAG-020 and DIAG-023 follow the observation since, and entries keep moving at once with their text (DIAG-051), which is better.
 
 1. What do a letter, `{` and `{{` give on an empty last line?
    **Observed 2026-12-28:**
