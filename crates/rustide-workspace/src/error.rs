@@ -1,4 +1,4 @@
-//! The [`WorkspaceError`], [`SolutionFileEditError`], [`ProjectAdditionError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`],
+//! The [`WorkspaceError`], [`SolutionFileEditError`], [`ProjectAdditionError`], [`HostMessageError`], [`TextFileError`], [`FileEditsError`], [`ConfigurationFileError`],
 //! [`SettingsFileError`], [`WindowLayoutFileError`], [`RecentSolutionsFileError`], [`ProjectChoicesFileError`], [`BreakpointsFileError`],
 //! [`SharedBreakpointsFileError`],
 //! [`BreakpointSettingsError`], [`SolutionStateError`], [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`], [`DebugSessionError`],
@@ -364,6 +364,49 @@ impl TextFileError {
             Self::Changed { .. } => "its text was changed meanwhile".to_owned(),
         }
     }
+}
+
+/// Why an answer of the language host that changes files cannot be used, which holds for the answer as a whole (RENAME-033).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FileEditsError {
+    /// It changes more files than an answer may.
+    #[error("the answer changes {count} files, which is more than it may")]
+    TooManyFiles {
+        /// How many files it changes.
+        count: usize,
+    },
+    /// It has more edits than an answer may.
+    #[error("the answer has {count} edits, which is more than it may")]
+    TooManyEdits {
+        /// How many edits it has.
+        count: usize,
+    },
+    /// A path does not say by itself where its file is.
+    #[error("{path:?} is not the absolute path of a file")]
+    NotAbsolute {
+        /// The path.
+        path: PathBuf,
+    },
+    /// Two entries are about the same file.
+    #[error("{path:?} comes twice")]
+    Twice {
+        /// The path, as the second entry has it.
+        path: PathBuf,
+    },
+    /// An entry has both a version and a hash, neither, or a hash that is none.
+    #[error("it is not clear which text of {path:?} is changed")]
+    UnclearText {
+        /// The file.
+        path: PathBuf,
+    },
+    /// A place is outside the text, inside a character, out of order or overlapping another.
+    #[error("an edit does not fit into {path:?}: {reason}")]
+    WrongPlace {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with the place.
+        reason: String,
+    },
 }
 
 /// Why reading or writing a file in the folder of the user's configuration failed, whichever file it is.

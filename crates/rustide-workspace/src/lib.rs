@@ -63,6 +63,7 @@ mod file_kind;
 mod file_nesting;
 mod file_place;
 mod file_presence;
+mod file_to_change;
 mod folder_lock;
 mod heap_type;
 mod heap_type_name;
@@ -237,7 +238,7 @@ pub use entry_project::EntryProject;
 pub use entry_sources::EntrySources;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
-    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, MemoryQueryError,
+    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError, MemoryQueryError,
     MemorySessionError, MemorySnapshotError, NewItemNameError, ProjectAdditionError, ProjectChoicesFileError, ProjectReferencesError, RecentSolutionsFileError,
     RecoveryError, RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError,
     WindowLayoutFileError, WorkspaceError,
@@ -257,6 +258,7 @@ pub use file_fingerprint::FileFingerprint;
 pub use file_kind::FileKind;
 pub use file_place::FilePlace;
 pub use file_presence::FilePresence;
+pub use file_to_change::{ExpectedText, FileToChange};
 pub use heap_type::{HeapStaticField, HeapType};
 pub use heap_type_name::HeapTypeName;
 pub use hit_condition::{HitComparison, HitCondition};
