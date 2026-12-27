@@ -2021,8 +2021,9 @@ impl GitRepositoryWindow {
             self.is_editing_message = false;
             self.edit_message_field = None;
             self.message_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-            self.show_details_files(context);
         }
+        // Also for the same commit, which can be one of a copy that is shown by now.
+        self.show_details_files(context);
         context.notify();
     }
 

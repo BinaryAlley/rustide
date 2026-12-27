@@ -1,6 +1,6 @@
 //! The comparison in the details of a commit, in the Git Repository window and in a tab (GITHISTORY-050, COMPARE-072).
 
-use std::mem;
+use std::{mem, path::PathBuf};
 
 use gpui::{
     AnyElement, AsyncApp, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
@@ -16,6 +16,8 @@ use crate::{GitService, RepositoryPath, commit_details_files::CommitDetailsFiles
 pub(crate) struct DetailsComparison {
     /// The commit and the file in it that are shown, or are being read.
     wanted: Option<(String, RepositoryPath)>,
+    /// The top folder of the repository that the commit is of. A copy has the same commits (GITBASE-104).
+    top_folder: Option<PathBuf>,
     /// What is shown.
     shown: ShownComparison,
     /// The comparison that was replaced, until it is known whether it had the keyboard.
@@ -39,7 +41,7 @@ enum ShownComparison {
 impl DetailsComparison {
     /// Creates it for a tab that shows no details and is not open yet.
     pub(crate) const fn new() -> Self {
-        Self { wanted: None, shown: ShownComparison::Nothing, replaced: None, visibility: DocumentVisibility::Hidden, reading: None }
+        Self { wanted: None, top_folder: None, shown: ShownComparison::Nothing, replaced: None, visibility: DocumentVisibility::Hidden, reading: None }
     }
 
     /// Returns the comparison that is shown.
@@ -67,10 +69,12 @@ impl DetailsComparison {
 impl CommitDetailsFiles {
     /// Shows the comparison of `wanted`, a commit and a file in it, once its versions are read. Until then the one before stays. Without a file there is none.
     pub(crate) fn follow_chosen_file(&mut self, wanted: Option<(String, RepositoryPath)>, service: &Entity<GitService>, context: &mut Context<'_, Self>) {
-        if wanted == self.comparison.wanted {
+        let top_folder = self.repository().ok().map(|repository| repository.top_folder.clone()).filter(|_| wanted.is_some());
+        if wanted == self.comparison.wanted && top_folder == self.comparison.top_folder {
             return;
         }
         self.comparison.wanted.clone_from(&wanted);
+        self.comparison.top_folder = top_folder;
         let Some((commit, file)) = wanted else {
             self.comparison.reading = None;
             self.replace_comparison(ShownComparison::Nothing);
