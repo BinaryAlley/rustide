@@ -14,7 +14,7 @@ use gpui::{
 };
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, FileAccess, TreeView, TreeViewEvent, active_document, to_color, to_pixels};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, FileAccess, StatusMessage, TreeView, TreeViewEvent, active_document, to_color, to_pixels};
 
 use crate::{
     CommitFile, GitRepositoryWindow, GitService, RepositoryPath,
@@ -205,20 +205,25 @@ impl CommitDetailsFiles {
         context.notify();
     }
 
-    /// Shows the comparison of the file at `path`, once it is read, on behalf of whoever runs the command (COMPARE-072).
+    /// Shows the comparison of the file at `path`, once it is read, on behalf of whoever runs the command (COMPARE-072). An agent is told whether the commit
+    /// changes the file only once it is known that the path leads where it may use files (COMPARE-105).
     ///
     /// # Errors
     ///
-    /// Returns why not: an agent may not use the file, or the commit does not change it.
+    /// Returns why not: an agent may not use the file by its name, or the commit does not change it.
     pub(crate) fn choose(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<(), String> {
         let (access, top_folder) = (FileAccess::now(context), self.top_folder(context)?);
         let named = |place: &RepositoryPath| check_named(&top_folder, place, &access);
         // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
         named(path)?;
-        let file = self.files.iter().find(|file| file.path == *path);
-        let file = file.ok_or_else(|| format!("{} is not one of the files of this commit.", path.to_shown_text()))?;
-        let paths: Vec<PathBuf> =
-            [file.old_path.as_ref(), Some(&file.path)].into_iter().flatten().map(named).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
+        let known = self.files.iter().find(|file| file.path == *path);
+        // The path that a file had before is told as one by the state with the files, so nothing has to be looked up to say that it is not chosen by it.
+        let is_former_path = || self.files.iter().any(|file| file.old_path.as_ref() == Some(path));
+        if known.is_none() && (access.is_unrestricted() || is_former_path()) {
+            return Err(not_in_commit(path));
+        }
+        let before = known.and_then(|file| file.old_path.as_ref());
+        let paths: Vec<PathBuf> = [before, Some(path)].into_iter().flatten().map(named).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
         self.checking = None;
         if access.is_unrestricted() {
             self.select(path, context);
@@ -228,33 +233,38 @@ impl CommitDetailsFiles {
         let wanted = path.clone();
         self.checking = Some(follow_then(paths, access, context, move |this, checked, update_context| {
             this.checking = None;
-            if checked.is_ok() {
+            if checked.is_err() {
+                return;
+            }
+            if this.files.iter().any(|file| file.path == wanted) {
                 this.select(&wanted, update_context);
+            } else {
+                StatusMessage::set(update_context, not_in_commit(&wanted));
             }
         }));
         Ok(())
     }
 
-    /// Collapses or expands the folder at `path`, on behalf of whoever runs the command (GITHISTORY-050).
+    /// Collapses or expands the folder at `path`, on behalf of whoever runs the command (GITHISTORY-050). An agent is told whether the commit changes something
+    /// in it only once it is known that the path leads where it may use files (COMPARE-105).
     ///
     /// # Errors
     ///
-    /// Returns why not: an agent may not use the folder, or the commit changes nothing in it.
+    /// Returns why not: an agent may not use the folder by its name, or the commit changes nothing in it.
     pub(crate) fn toggle_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let access = FileAccess::now(context);
         // First, so that nothing else is said about a folder outside (MCPOPTIONS-062).
         let named = check_named(&self.top_folder(context)?, &RepositoryPath::from_bytes(path.as_bytes().to_vec()), &access)?;
-        if !CommitFileTree::has_folder(&self.files, path) {
-            return Err("There is no such folder among the files of this commit.".to_owned());
-        }
         if access.is_unrestricted() {
-            self.toggle_shown_folder(path, context);
-            return Ok(());
+            return self.toggle_shown_folder(path, context);
         }
         let (folder, commit) = (path.to_owned(), self.commit.clone());
         let checking = follow_then(named.into_iter().collect(), access, context, move |this, checked, update_context| {
-            if checked.is_ok() && this.commit == commit {
-                this.toggle_shown_folder(&folder, update_context);
+            if checked.is_ok()
+                && this.commit == commit
+                && let Err(problem) = this.toggle_shown_folder(&folder, update_context)
+            {
+                StatusMessage::set(update_context, problem);
             }
         });
         // Each such command counts, so a later one does not take the place of this one.
@@ -263,12 +273,20 @@ impl CommitDetailsFiles {
     }
 
     /// Collapses or expands the folder at `path`, which may be used.
-    fn toggle_shown_folder(&mut self, path: &str, context: &mut Context<'_, Self>) {
+    ///
+    /// # Errors
+    ///
+    /// Returns that the commit changes nothing in it.
+    fn toggle_shown_folder(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if !CommitFileTree::has_folder(&self.files, path) {
+            return Err("There is no such folder among the files of this commit.".to_owned());
+        }
         if !self.collapsed.remove(path) {
             self.collapsed.insert(path.to_owned());
         }
         self.arrange(context);
         context.notify();
+        Ok(())
     }
 
     /// Returns the top folder of the repository.
@@ -360,6 +378,11 @@ impl CommitDetailsFiles {
 }
 
 impl EventEmitter<CommitDetailsFilesEvent> for CommitDetailsFiles {}
+
+/// Returns what is said of the file at `path`, which the commit does not change.
+fn not_in_commit(path: &RepositoryPath) -> String {
+    format!("{} is not one of the files of this commit.", path.to_shown_text())
+}
 
 /// Returns the files of the details that the active tab shows: those of a commit's own tab, or those in the Git Repository window.
 fn active_files(app: &App) -> Option<Entity<CommitDetailsFiles>> {

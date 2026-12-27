@@ -718,7 +718,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     the list.
   - `git.choose-commit-file` does the same for the files of a commit. Where the paths lead is looked up on the disk
     first; what is shown stays until then, and stays when the file is refused, which the status bar says. That holds for
-    every path: only when it is open to the agent is it told that the commit does not have the file.
+    every path: only when it is open to the agent is it told that the commit does not have the file. The path that a file
+    of the commit had before is refused at once, since `git.commit-files` names it as that.
   - `git.toggle-commit-folder` has the limits of `git.toggle-compared-folder`: a closed folder is refused with the same
     sentence whether or not the commit has it, also when only a link leads it outside. An agent may collapse and expand a
     folder that is open to it also when closed files are below it: that shows and changes nothing of them.
