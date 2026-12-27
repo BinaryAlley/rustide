@@ -232,8 +232,8 @@ is `2026-12-28-00-52-36.png`.
    thin diagonal lines on the editor's background, falling to the right in the incoming text and rising in the current
    text; in the result, where a conflict has no text yet, both directions are crossed. They are red (`#822222`) while
    the conflict is open and gray (`#7B7B7B`) once it is decided; where only the side with the missing lines is taken, they
-   are dull green (`#6A794C`) there and in the result (00-54-35, 01-07-56). While undecided, the shorter side has the hatched rows
-   **above** its lines, and the result too.
+   are dull green (`#6A794C`) there and in the result (00-54-35, 01-07-56). While undecided, the shorter side
+   has the hatched rows **above** its lines, and the result too.
 6. Merge editor: which check boxes are there?
    **Observed 2026-12-28:** One for each block, between the line numbers and the text, 12 px in size, border `#E1E1E1`,
    fill `#2C2C2F`, in the middle of the block's height. A block of two rows or more also has a bracket of 1 px over its
@@ -251,7 +251,8 @@ is `2026-12-28-00-52-36.png`.
    - Unticking the last side puts the common text back, but the conflict **stays decided**: the count does not go up
      again, and the result is green (00-54-10). Only undoing brings it back to undecided.
    - **When one side deleted the lines**, the two boxes exclude each other: ticking one unticks the other (00-55-29).
-     The side that deleted shows only hatched rows, and when it is taken, the result has no lines there, but hatched rows too (01-07-56).
+     The side that deleted shows only hatched rows, and when it is taken, the result has no lines there,
+     but hatched rows too (01-07-56).
    - F10 and F11 and the two buttons do the same for the difference that holds the caret; pressing again unticks. The
      buttons look switched on for each side that is taken, both when both are. Without a difference at the caret both
      are disabled; at a difference that was merged by itself only the side with the box is enabled.
