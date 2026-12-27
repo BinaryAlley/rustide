@@ -209,7 +209,7 @@ is `2026-12-28-00-52-36.png`.
 
    A switch that is on has a border `#7160E8` and the fill `#2E2E2E`. The line of counts begins with two more buttons,
    27 px wide each, fill `#3F3F46`: previous and next conflict, Shift+F9 and F9. A comparison opens as a further
-   document tab, read only, and looks like every other comparison of the product.
+   document tab and looks like every other comparison of the product.
 5. Merge editor: how do differences look?
    **Observed 2026-12-28:** A difference is a block of whole lines, over the whole width of the text. Neighboring
    changed lines are one block, also when one side changed the first line and the other side the second (00-53-27).
@@ -231,7 +231,8 @@ is `2026-12-28-00-52-36.png`.
    **Hatched rows** stand for lines that a side does not have, so that the two upper texts stay level. They are
    thin diagonal lines on the editor's background, falling to the right in the incoming text and rising in the current
    text; in the result, where a conflict has no text yet, both directions are crossed. They are red (`#822222`) while
-   the conflict is open and gray (`#7B7B7B`) once it is decided. While undecided, the shorter side has the hatched rows
+   the conflict is open and gray (`#7B7B7B`) once it is decided; where only the side with the missing lines is taken, they
+   are dull green (`#6A794C`) there and in the result (00-54-35, 01-07-56). While undecided, the shorter side has the hatched rows
    **above** its lines, and the result too.
 6. Merge editor: which check boxes are there?
    **Observed 2026-12-28:** One for each block, between the line numbers and the text, 12 px in size, border `#E1E1E1`,
@@ -250,7 +251,7 @@ is `2026-12-28-00-52-36.png`.
    - Unticking the last side puts the common text back, but the conflict **stays decided**: the count does not go up
      again, and the result is green (00-54-10). Only undoing brings it back to undecided.
    - **When one side deleted the lines**, the two boxes exclude each other: ticking one unticks the other (00-55-29).
-     The side that deleted shows only hatched rows, and when it is taken, the result has no lines there.
+     The side that deleted shows only hatched rows, and when it is taken, the result has no lines there, but hatched rows too (01-07-56).
    - F10 and F11 and the two buttons do the same for the difference that holds the caret; pressing again unticks. The
      buttons look switched on for each side that is taken, both when both are. Without a difference at the caret both
      are disabled; at a difference that was merged by itself only the side with the box is enabled.
@@ -272,6 +273,8 @@ is `2026-12-28-00-52-36.png`.
    F8 and Shift+F8 go through all differences, F9 and Shift+F9 through the conflicts only, and these stop at the decided
    ones too. Neither goes on at the other end of the file: at the last one nothing happens, without a message. The caret
    goes to the block's first line in all three texts, and they scroll only when it is not in view.
+   One slip of the product: once the result is colored as C#, F9 also sets a breakpoint in the result, at the line the
+   caret leaves; F9 belongs to breakpoints elsewhere (01-07-56).
    "Show Conflicts Only" hides no text: it takes away the colors and the check boxes of the differences that were merged
    by themselves, and disables the two arrows for differences (00-56-16).
 10. Merge editor: what happens when the result is edited by hand?
