@@ -2,7 +2,7 @@
 
 use proptest::{collection, prelude::*};
 
-use crate::{Bias, ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextError, TextSnapshot, TextVersion, compose_edits};
+use crate::{Bias, ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextError, TextSnapshot, TextVersion, compose_edits, side_mapping::Replacement};
 
 #[test]
 fn apply_when_edits_are_in_order_should_make_the_next_version_with_every_edit() {
@@ -224,6 +224,18 @@ fn edits_since_when_nothing_changed_should_return_no_edits() {
 }
 
 #[test]
+fn places_since_when_the_version_is_newer_than_the_buffer_should_fail() {
+    // Arrange
+    let buffer = TextBuffer::new("text");
+
+    // Act
+    let places = buffer.places_since(TextVersion::new(3));
+
+    // Assert
+    assert_eq!(places, Err(TextError::UnknownVersion { version: TextVersion::new(3), current: TextVersion::default() }));
+}
+
+#[test]
 fn edits_since_when_the_version_is_newer_than_the_buffer_should_fail() {
     // Arrange
     let buffer = TextBuffer::new("text");
@@ -439,6 +451,18 @@ proptest! {
 
         // Assert
         prop_assert_eq!(&edits, &composed, "each place that changed is an edit by itself, as for the edits themselves");
+        let places = buffer.places_since(from).expect("the version is known to the buffer");
+        let mut growth = 0;
+        let expected: Vec<_> = edits
+            .iter()
+            .flatten()
+            .map(|edit| {
+                let (old, new_start) = (edit.range.start.get()..edit.range.end.get(), edit.range.start.get().saturating_add_signed(growth));
+                growth += edit.text.len().cast_signed() - old.len().cast_signed();
+                Replacement { old, new: new_start..new_start + edit.text.len() }
+            })
+            .collect();
+        prop_assert_eq!(places, expected, "the places are those of the edits");
         let made_again = TextBuffer::new(&earlier).apply(&edits.expect("the version is known to the buffer")).map(|snapshot| snapshot.to_text());
         prop_assert_eq!(made_again, Ok(buffer.snapshot().to_text()), "the edits make the earlier text into the current one");
     }

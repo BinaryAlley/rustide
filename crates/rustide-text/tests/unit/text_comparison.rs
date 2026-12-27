@@ -395,6 +395,35 @@ fn mapped_when_both_texts_were_edited_should_follow_both() {
     assert_eq!((mapped.changed_line_count(ComparedSide::Left), mapped.changed_line_count(ComparedSide::Right)), (2, 3));
 }
 
+/// Covers COMPARE-006 and COMPARE-086: line breaks that become others leave every line beside the one it was beside, and where two of them become one a line
+/// goes.
+#[test]
+fn mapped_when_line_breaks_become_others_should_keep_the_lines_beside_each_other() {
+    let edit = |start: usize, end: usize, text: &str| TextEdit::new(ByteOffset::new(start)..ByteOffset::new(end), text);
+    let cases = [
+        ("every line break", "a\r\nb\r\nc", vec![edit(1, 3, "\n"), edit(4, 6, "\r")], "a\nb\rc", 0),
+        ("only half of one", "a\r\nb\r\nc", vec![edit(2, 3, "")], "a\rb\r\nc", 0),
+        ("one that goes", "a\r\nb\r\nc", vec![edit(1, 3, "")], "ab\r\nc", 1),
+        ("one behind a return that stays", "a\r\rb", vec![edit(2, 3, "\n")], "a\r\nb", 1),
+        ("one before a line feed that stays", "a\n\nb", vec![edit(1, 2, "\r")], "a\r\nb", 1),
+    ];
+    for (case, before, edits, after, gone_count) in cases {
+        // Arrange
+        let mut buffer = TextBuffer::new(before);
+        let comparison = compare(before, before, WhiteSpaceAtEnds::Counted);
+        buffer.apply(&edits).expect("the edits fit the text");
+
+        // Act
+        let mapped = comparison.mapped(ComparedSide::Right, &buffer).expect("the buffer knows the version");
+
+        // Assert
+        let right_lines: Vec<usize> = rows(&mapped).iter().filter_map(|row| row.right).map(LineIndex::get).collect();
+        assert_eq!(buffer.snapshot().to_text(), after, "{case}");
+        assert_eq!(right_lines, (0..buffer.snapshot().line_count()).collect::<Vec<_>>(), "{case}");
+        assert_eq!(rows(&mapped).iter().filter(|row| row.right.is_none()).count(), gone_count, "{case}");
+        assert_eq!(mapped.difference_count(), gone_count, "{case}");
+    }
+}
 /// Covers COMPARE-006: a result that cannot be mapped is dropped.
 #[test]
 fn mapped_when_the_buffer_does_not_know_the_version_should_return_none() {

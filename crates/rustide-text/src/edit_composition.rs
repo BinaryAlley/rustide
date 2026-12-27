@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, mem, vec};
 
-use crate::{ByteOffset, TextEdit, TextError, TextSnapshot, edited_text::TextChanges};
+use crate::{ByteOffset, TextEdit, TextError, TextSnapshot, edited_text::TextChanges, side_mapping::Replacement};
 
 /// Returns the one set of edits that turns a text into what applying `changes` one after another makes of it. The ranges of each change refer to the text the
 /// changes before it leave, and are in order, without overlapping; those of the result refer to the text before the first change. What a later change takes
@@ -28,6 +28,36 @@ pub fn compose_edits<'text>(changes: impl IntoIterator<Item = &'text [TextEdit]>
 pub(crate) fn compose_changes<'changes>(changes: impl IntoIterator<Item = &'changes TextChanges>, after: &TextSnapshot) -> Result<Vec<TextEdit>, TextError> {
     let composed = compose_all(changes.into_iter().map(segments_of_changes).collect())?;
     edits_of(composed, |InsertedLength(length), start| after.text_in(start..ByteOffset::new(start.get().saturating_add(length))))
+}
+
+/// Returns the places that [`compose_changes`] returns the edits of, without reading what is there now.
+///
+/// # Errors
+///
+/// Returns a [`TextError`] when a change does not fit what those before it leave.
+pub(crate) fn compose_places<'changes>(changes: impl IntoIterator<Item = &'changes TextChanges>) -> Result<Vec<Replacement>, TextError> {
+    let mut places: Vec<Replacement> = Vec::new();
+    let (mut position, mut position_after) = (0_usize, 0_usize);
+    let mut is_open = false;
+    for segment in compose_all(changes.into_iter().map(segments_of_changes).collect())? {
+        let (old_start, new_start) = (position, position_after);
+        match segment {
+            Segment::Keep(length) => {
+                position = position.saturating_add(length);
+                position_after = position_after.saturating_add(length);
+                is_open = false;
+                continue;
+            }
+            Segment::Delete(length) => position = position.saturating_add(length),
+            Segment::Insert(InsertedLength(length)) => position_after = position_after.saturating_add(length),
+        }
+        match places.last_mut().filter(|_| is_open) {
+            Some(place) => (place.old.end, place.new.end) = (position, position_after),
+            None => places.push(Replacement { old: old_start..position, new: new_start..position_after }),
+        }
+        is_open = true;
+    }
+    Ok(places)
 }
 
 /// What a change puts into a text at one place, as composing changes needs it: the text itself, or only how long it is.

@@ -2,8 +2,9 @@
 
 use crate::{
     Bias, ByteOffset, EditedText, TextChange, TextEdit, TextError, TextSnapshot, TextVersion,
-    edit_composition::compose_changes,
+    edit_composition::{compose_changes, compose_places},
     edited_text::{TextChanges, to_signed},
+    side_mapping::Replacement,
 };
 
 /// A document's changing text: the current snapshot, and how each version changed from the one before, so positions
@@ -117,6 +118,18 @@ impl TextBuffer {
 
         let later = self.history.partition_point(|changes| changes.version <= from);
         compose_changes(self.history.iter().skip(later).map(|version| &version.changes), &self.snapshot)
+    }
+
+    /// Returns the places of the edits that [`Self::edits_since`] returns, without copying the text that is there now.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextError::UnknownVersion`] when `from` is newer than the buffer, or older than its first version.
+    pub(crate) fn places_since(&self, from: TextVersion) -> Result<Vec<Replacement>, TextError> {
+        self.check_known(from)?;
+
+        let later = self.history.partition_point(|changes| changes.version <= from);
+        compose_places(self.history.iter().skip(later).map(|version| &version.changes))
     }
 
     /// Returns where `offset`, a position in the text at version `from`, is now. A position inside text that was
