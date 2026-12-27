@@ -199,6 +199,10 @@ THEMEDARK-175 to THEMEDARK-183.
     is no such commit, the message bar says so. While the window is not open, the command answers that.
   - "Open in New Tab" shows the same comparison and the same tree of files, side by side as in the details, with a chosen
     file and collapsed folders of its own (decision).
+  - `git.open-commit-details-in-new-tab` opens the commit that its argument `commit` names, found as
+    `git.show-commit-details` finds it, and without one the commit whose details are shown. The selected commit and the
+    details in the window stay as they are. A named commit is opened also while the window is not open; when its history
+    was never read, only an id names one (decision).
   - Selecting a file, in the details or in such a tab, runs `git.choose-commit-file` (COMPARE-100). `git.commit-files`
     (GITHISTORY-091) goes on telling the files of the details in the window, not those of a tab (decision).
   - Collapsing and expanding a folder of the files, in the details or in such a tab, runs `git.toggle-commit-folder`

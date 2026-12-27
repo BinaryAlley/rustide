@@ -1706,7 +1706,7 @@ impl GitRepositoryWindow {
                 context.notify();
                 Ok(())
             }
-            OPEN_COMMIT_DETAILS_IN_TAB => self.open_details_in_new_tab(context),
+            OPEN_COMMIT_DETAILS_IN_TAB => self.open_details_in_new_tab(arguments, context),
             EDIT_COMMIT_MESSAGE => self.edit_commit_message(arguments, context),
             COPY_COMMIT_ID => self.copy_commit_id(arguments, context),
             COPY_COMMIT_DETAILS => self.copy_commit_details(arguments, context),
@@ -1961,7 +1961,15 @@ impl GitRepositoryWindow {
         }
         self.finding_commit = None;
         let listed = self.find_commit(&text).and_then(|index| self.commits.get(index)).map(|commit| commit.id.clone());
-        let Some(id) = listed else { return self.find_unlisted_commit(self.commit_named(&text).unwrap_or(text), context) };
+        let Some(id) = listed else {
+            let finding = self.find_unlisted_commit(self.commit_named(&text).unwrap_or(text), context, |this, commit, found_context| {
+                let whole_id = commit.id.clone();
+                this.unlisted_commit = Some(commit);
+                this.show_details_of(whole_id, found_context);
+            })?;
+            self.finding_commit = Some(finding);
+            return Ok(());
+        };
         if self.selected_commit.as_deref() != Some(id.as_str()) {
             self.selected_commit = Some(id.clone());
             self.multi_selected.clear();
@@ -1970,33 +1978,38 @@ impl GitRepositoryWindow {
         Ok(())
     }
 
-    /// Reads the commit whose id begins with `id`, which the history does not list, in the background, and shows its details. When there is none, the message
-    /// bar says so.
+    /// Reads the commit whose id begins with `id`, which the history does not list, in the background, and does `work` with it, unless another repository is open
+    /// by then. When there is none, the message bar says so.
     ///
     /// # Errors
     ///
     /// Returns that there is no repository that can be used.
-    fn find_unlisted_commit(&mut self, id: String, context: &Context<'_, Self>) -> Result<(), String> {
+    fn find_unlisted_commit(
+        &self,
+        id: String,
+        context: &Context<'_, Self>,
+        work: impl FnOnce(&mut Self, HistoryCommit, &mut Context<'_, Self>) + 'static,
+    ) -> Result<Task<()>, String> {
         let git = self.service.read(context);
         let top_folder = git.state().usable_snapshot()?.top_folder.clone();
-        let (reader, guard) = (git.repository_reader(), git.reading_guard());
+        let (reader, guard, searched_folder) = (git.repository_reader(), git.reading_guard(), top_folder.clone());
         let finding = context.background_spawn(async move {
             may_read(&guard, &top_folder)?;
             reader.find_commit(&top_folder, &id)
         });
-        self.finding_commit = Some(context.spawn(async move |window: WeakEntity<Self>, task_context: &mut AsyncApp| {
+        Ok(context.spawn(async move |window: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let found = finding.await;
-            let shown = window.update(task_context, |this, update_context| match found {
-                Ok(commit) => {
-                    let whole_id = commit.id.clone();
-                    this.unlisted_commit = Some(commit);
-                    this.show_details_of(whole_id, update_context);
+            let shown = window.update(task_context, |this, update_context| {
+                if this.top_folder(update_context).is_some_and(|open_folder| open_folder != searched_folder) {
+                    return;
                 }
-                Err(message) => this.service.update(update_context, |service, git_context| service.show_information(message, git_context)),
+                match found {
+                    Ok(commit) => work(this, commit, update_context),
+                    Err(message) => this.service.update(update_context, |service, git_context| service.show_information(message, git_context)),
+                }
             });
             tracing::trace!(is_there = shown.is_ok(), "a commit that the history does not list was looked for");
-        }));
-        Ok(())
+        }))
     }
 
     /// Shows the details of the commit with the whole id `id`.
@@ -2011,10 +2024,25 @@ impl GitRepositoryWindow {
         context.notify();
     }
 
-    /// Opens the details of the commit that is shown in a tab of their own (GITHISTORY-050).
-    fn open_details_in_new_tab(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let Some(commit) = self.details_commit_info().cloned() else { return Err("No commit's details are shown.".to_owned()) };
-        open_commit_details_tab(&self.service, &self.documents, commit, context)
+    /// Opens the details of the commit that `arguments` names, or of the one whose details are shown, in a tab of their own (GITHISTORY-050). What the window
+    /// shows stays as it is.
+    fn open_details_in_new_tab(&self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let Some(text) = arguments.get("commit") else {
+            let shown = self.details_commit_info().cloned().ok_or_else(|| "No commit's details are shown.".to_owned())?;
+            return open_commit_details_tab(&self.service, &self.documents, shown, context);
+        };
+        if let Some(listed) = self.find_commit(text).and_then(|index| self.commits.get(index)).cloned() {
+            return open_commit_details_tab(&self.service, &self.documents, listed, context);
+        }
+        let id = self.commit_named(text).unwrap_or_else(|| text.to_owned());
+        let finding = self.find_unlisted_commit(id, context, |this, commit, found_context| {
+            if let Err(problem) = open_commit_details_tab(&this.service, &this.documents, commit, found_context) {
+                this.service.update(found_context, |service, git_context| service.show_information(problem, git_context));
+            }
+        })?;
+        // Each such command opens a tab of its own, so a later one does not take the place of this one.
+        finding.detach();
+        Ok(())
     }
 
     /// Returns the commit that a command acts on: the argument, the commit whose details are shown, or the selected one.

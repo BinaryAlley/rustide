@@ -1986,3 +1986,82 @@ fn context_menus_when_opened_with_the_keyboard_should_stand_below_the_selected_r
         }
     }
 }
+
+/// Returns the paths of the open documents, with that of the active one first.
+fn documents_with_the_active_first(window: &RepositoryWindow) -> Vec<String> {
+    let documents = window.git.state("shell.documents");
+    let mut listed = documents["documents"].as_array().cloned().unwrap_or_default();
+    listed.sort_by_key(|entry| entry["isActive"] != json!(true));
+    listed.iter().filter_map(|entry| entry["path"].as_str().map(str::to_owned)).collect()
+}
+
+/// Waits until a tab with the details of a commit is open.
+fn wait_for_a_details_tab(window: &RepositoryWindow) {
+    window.git.shell.wait_until("the details of a commit are open in a tab", |shell| {
+        let documents = shell.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
+        documents.to_string().contains("commit-details:")
+    });
+}
+
+/// Covers GITHISTORY-050: Open in New Tab opens the commit that is named, by its whole id, a short one or a branch, whether or not the history lists it. The
+/// selected commit, the details in the window and their files stay as they are.
+#[test]
+fn open_commit_details_in_new_tab_when_a_commit_is_named_should_open_that_one_and_leave_the_window_as_it_is() {
+    for (name, digit_count) in [("HEAD~1", Some(40)), ("HEAD~1", Some(7)), ("feature/cart-total", Some(7)), ("feature/cart-total", None)] {
+        // Arrange
+        let mut window = RepositoryWindow::open(example_repository()).expect("the window opens");
+        let [head, wanted] = ["HEAD", name].map(|known| window.repo.git(["rev-parse", known]).expect("the commit is there").trim().to_owned());
+        let named = digit_count.and_then(|count| wanted.get(..count)).unwrap_or(name);
+        drop(window.run("git.show-commit-details", &[("commit", &head)]));
+        window.wait_state("git.commit-files", |files| files["commit"] == json!(head) && files["isLoading"] == json!(false));
+        let told = |shown: &RepositoryWindow| {
+            let state = shown.state();
+            [state["selectedCommit"].clone(), state["details"]["commit"].clone(), shown.git.state("git.commit-files")]
+        };
+        let before = told(&window);
+
+        // Act
+        let outcome = window.run("git.open-commit-details-in-new-tab", &[("commit", named)]);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "named: {named}");
+        wait_for_a_details_tab(&window);
+        assert_eq!(documents_with_the_active_first(&window), [format!("commit-details:{wanted}"), DOCUMENT.to_owned()], "named: {named}");
+        window.settle();
+        assert_eq!(told(&window), before, "named: {named}");
+    }
+}
+
+/// Covers GITHISTORY-050: Open in New Tab says in the message bar that there is no such commit, and opens nothing.
+#[test]
+fn open_commit_details_in_new_tab_when_there_is_no_such_commit_should_say_so() {
+    // Arrange
+    let mut window = RepositoryWindow::open(example_repository()).expect("the window opens");
+    let head = window.repo.git(["rev-parse", "HEAD"]).expect("the head");
+    drop(window.run("git.show-commit-details", &[("commit", &head)]));
+
+    // Act
+    drop(window.run("git.open-commit-details-in-new-tab", &[("commit", "0123456789")]));
+
+    // Assert
+    let state = window.wait_history(|state| state["message"].is_object());
+    assert!(state["message"].to_string().contains("no commit"), "{}", state["message"]);
+    assert_eq!(documents_with_the_active_first(&window), [DOCUMENT]);
+}
+
+/// Covers GITHISTORY-050: a tab of its own needs no history, so Open in New Tab opens a commit that is named by its id while the window is not open, and does
+/// not open the window.
+#[test]
+fn open_commit_details_in_new_tab_when_the_window_is_not_open_should_open_the_named_commit() {
+    // Arrange
+    let mut window = RepositoryWindow::open_changes_only(example_repository()).expect("the window opens");
+    let head = window.repo.git(["rev-parse", "HEAD"]).expect("the head").trim().to_owned();
+
+    // Act
+    let outcome = window.run("git.open-commit-details-in-new-tab", &[("commit", &head)]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    wait_for_a_details_tab(&window);
+    assert_eq!(documents_with_the_active_first(&window), [format!("commit-details:{head}")]);
+}
