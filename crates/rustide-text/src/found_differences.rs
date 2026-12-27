@@ -21,6 +21,8 @@ pub(crate) struct FoundDifferences {
     pub(crate) left: TextSnapshot,
     /// The right text.
     pub(crate) right: TextSnapshot,
+    /// What white space at the ends of lines meant.
+    pub(crate) white_space: WhiteSpaceAtEnds,
     /// The differences in order, with at least one equal row between two of them.
     pub(crate) differences: Vec<Stretch>,
     /// How many rows there are.
@@ -90,6 +92,7 @@ impl FoundDifferences {
         Some(Self {
             left,
             right,
+            white_space,
             differences,
             row_count,
             with_removed,

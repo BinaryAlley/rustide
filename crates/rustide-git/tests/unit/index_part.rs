@@ -423,3 +423,16 @@ fn text_with_lines_after_when_all_is_there_and_white_space_is_ignored_since_shou
     wrong.sort();
     assert!(wrong.is_empty(), "{} are wrong, such as {:#?}", wrong.len(), &wrong[..wrong.len().min(12)]);
 }
+
+/// Covers COMPARE-004 and COMPARE-086: a line whose white space was staged before is not shown as a difference any more, and the others keep their place.
+#[test]
+fn text_with_lines_when_hidden_white_space_is_staged_should_find_the_place() {
+    // Arrange
+    let walk = Walk::new("a\nb\nend", "  a\nc\nend", ComparedSide::Left, WhiteSpaceAtEnds::Ignored);
+
+    // Act
+    let text = walk.part(1, 1).text_with_lines(&snapshot("  a\nb\nend"));
+
+    // Assert
+    assert_eq!(text.as_deref(), Ok("  a\nc\nend"));
+}

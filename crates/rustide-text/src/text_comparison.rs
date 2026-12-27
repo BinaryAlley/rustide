@@ -63,6 +63,11 @@ impl TextComparison {
         self.mapping(side).snapshot()
     }
 
+    /// Returns what white space at the ends of lines means in this comparison.
+    pub fn white_space(&self) -> WhiteSpaceAtEnds {
+        self.found.white_space
+    }
+
     /// Returns whether `other` is this comparison or a clone of it. It takes the same time however long the texts are, which `==` does not when they differ.
     pub fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.found, &other.found)

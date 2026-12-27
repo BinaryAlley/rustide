@@ -2,14 +2,15 @@
 
 use std::{borrow::Cow, ops::Range, sync::atomic::AtomicBool};
 
-use rustide_text::{ComparedSide, TextComparison, WhiteSpaceAtEnds};
+use rustide_text::{ComparedSide, TextComparison};
 
 use crate::{IndexPart, index_part::count_of};
 
 /// The most places that are followed at a time. Only a difference with very many equal lines has more, and then the right one is not certain.
 const MAXIMUM_PLACES: usize = 256;
 
-/// A row of the comparison: the line that it has before it is taken over, and the one after that. A line that does not differ is both.
+/// A row of the comparison: the line that it has before it is taken over, and the one after that. Both are there when a line does not differ, and they are
+/// not the same when the comparison ignores the white space in which they differ.
 #[derive(Debug, Clone, Copy)]
 struct Row<'text> {
     /// The line of the text that lines are put into.
@@ -32,15 +33,15 @@ impl<'text> StagedRows<'text> {
     /// differences.
     fn new(comparison: &TextComparison, into: ComparedSide, part: &IndexPart, [seen, source]: [&'text [Cow<'text, str>]; 2]) -> Option<Self> {
         let line = |lines: &'text [Cow<'text, str>], number: usize| lines.get(number).map(AsRef::as_ref);
-        let same = |number: usize| Row { seen: line(seen, number), source: line(seen, number) };
-        let (mut rows, mut next, mut wanted) = (Vec::with_capacity(seen.len()), 0, None);
+        let same = |(own, other): (usize, usize)| Row { seen: line(seen, own), source: line(source, other) };
+        let (mut rows, mut next, mut wanted) = (Vec::with_capacity(seen.len()), (0, 0), None);
         for difference in (0..comparison.difference_count()).filter_map(|index| comparison.difference(index)) {
             let (goes, comes) = match into {
                 ComparedSide::Left => (difference.left_lines, difference.right_lines),
                 ComparedSide::Right => (difference.right_lines, difference.left_lines),
             };
             let (gone, come) = (goes.start.get()..goes.end.get(), comes.start.get()..comes.end.get());
-            rows.extend((next..gone.start).map(same));
+            rows.extend((next.0..gone.start).zip(next.1..come.start).map(same));
             if comes == part.around && goes.start <= part.replaced.start && part.replaced.end <= goes.end {
                 let above = if part.taken.is_empty() {
                     part.replaced.start.get().saturating_sub(gone.start)
@@ -54,9 +55,9 @@ impl<'text> StagedRows<'text> {
                 seen: gone.clone().nth(row).and_then(|number| line(seen, number)),
                 source: come.clone().nth(row).and_then(|number| line(source, number)),
             }));
-            next = gone.end;
+            next = (gone.end, come.end);
         }
-        rows.extend((next..seen.len()).map(same));
+        rows.extend((next.0..seen.len()).zip(next.1..source.len()).map(same));
         wanted.map(|wanted_rows| Self { rows, part: wanted_rows })
     }
 
@@ -86,20 +87,15 @@ impl<'text> StagedRows<'text> {
 /// or taken over. Returns `None` when there are too many to look at, and none when the staged text has other lines.
 pub(crate) fn places_of(part: &IndexPart, [seen, source]: [&[Cow<'_, str>]; 2], now: &[Cow<'_, str>]) -> Option<Vec<Range<usize>>> {
     // Which of both texts was at the left is not known any more, and equal lines can be matched otherwise the other way round. So both are looked at.
-    for white_space in [WhiteSpaceAtEnds::Counted, WhiteSpaceAtEnds::Ignored] {
-        let mut found: Option<Vec<Range<usize>>> = None;
-        for into in [ComparedSide::Left, ComparedSide::Right] {
-            let [left, right] = if into == ComparedSide::Left { [&part.seen, &part.source] } else { [&part.source, &part.seen] };
-            let Some(comparison) = TextComparison::try_new(left, right, white_space, &AtomicBool::new(false)) else { continue };
-            if let Some(rows) = StagedRows::new(&comparison, into, part, [seen, source]) {
-                found.get_or_insert_default().extend(rows.places_in(now)?);
-            }
-        }
-        if found.is_some() {
-            return found;
+    let mut found = Vec::new();
+    for into in [ComparedSide::Left, ComparedSide::Right] {
+        let [left, right] = if into == ComparedSide::Left { [&part.seen, &part.source] } else { [&part.source, &part.seen] };
+        let Some(comparison) = TextComparison::try_new(left, right, part.white_space, &AtomicBool::new(false)) else { continue };
+        if let Some(rows) = StagedRows::new(&comparison, into, part, [seen, source]) {
+            found.extend(rows.places_in(now)?);
         }
     }
-    Some(Vec::new())
+    Some(found)
 }
 
 /// Returns where `places` lead over `row`, with either of its lines or without one. `step` returns the place behind a line, if it is there. Returns `None` when

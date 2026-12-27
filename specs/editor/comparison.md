@@ -569,7 +569,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     comparison showed, nothing is done and the message says that the file has changed; where it has the chosen lines
     already, it says that (decision).
   - Lines keep the order of the text they come from, also among equal ones. After lines of the same comparison were taken
-    one by one in Rustide, their places are known. Otherwise each place that fits is tried: when the staged version gets
+    one by one in Rustide, their places are known, as long as white space at the ends of lines means the same
+    (COMPARE-004), because equal lines can be shown at other places when it does not. When the staged version has all
+    lines of the text they come from, the lines are there already, whatever white space means (decision, 2026-12-27).
+    Where the places are not known, each one that fits is tried: when the staged version gets
     the same text at all of them, the lines go there, and when not, nothing is done and the message says that the place
     is not certain and that the whole difference or the whole file can be taken instead. The whole difference can also be
     taken when some of its lines are staged already (decision, 2026-12-27).

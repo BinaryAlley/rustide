@@ -3,7 +3,7 @@
 use std::fs;
 
 use rustide_git::{GitOperation, IndexPart, RepositoryPath, fixtures::TestRepository};
-use rustide_text::{EncodingDetection, LineIndex, TextSnapshot, TextVersion};
+use rustide_text::{EncodingDetection, LineIndex, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
 
 use crate::git_operations::run;
 
@@ -33,6 +33,7 @@ fn unstage_part_when_a_folder_has_the_place_of_the_file_should_keep_what_is_stag
         replaced: LineIndex::new(0)..LineIndex::new(1),
         around: lines.clone(),
         taken: lines,
+        white_space: WhiteSpaceAtEnds::Counted,
         detection: EncodingDetection::default(),
     };
 

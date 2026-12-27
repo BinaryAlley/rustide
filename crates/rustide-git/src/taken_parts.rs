@@ -5,15 +5,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rustide_text::{LineIndex, TextSnapshot};
+use rustide_text::{LineIndex, TextSnapshot, WhiteSpaceAtEnds};
 
 use crate::{
     IndexPart, RepositoryPath,
     index_part::{has_all, have_common},
 };
-
-/// Lines of a comparison that were taken over: those that went, and those that came.
-pub(crate) type MovedLines = (Range<LineIndex>, Range<LineIndex>);
 
 /// The lines of one comparison that were staged or unstaged one after the other, and what the index had after the last of them. While it still has that, the
 /// place of the next lines is certain, also among equal ones (COMPARE-086).
@@ -35,21 +32,39 @@ pub(crate) struct TakenParts {
 
 impl TakenParts {
     /// Creates the note that the lines of `part` came after `before`, and that the index of the repository in `top_folder` has `object` since. Returns `None`
-    /// when some of the lines were among those before, so that it is not known which ones came now.
+    /// when some of the lines were among those before, or white space meant something else then, so that it is not known which ones came now.
     pub(crate) fn new(top_folder: &Path, part: &IndexPart, before: Vec<MovedLines>, object: String) -> Option<Self> {
         let mut moved = before;
-        moved.retain(|(gone, come)| !(has_all(&part.replaced, gone) && has_all(&part.taken, come)));
-        if moved.iter().any(|(gone, come)| have_common(gone, &part.replaced) || have_common(come, &part.taken)) {
+        moved.retain(|lines| !(has_all(&part.replaced, &lines.gone) && has_all(&part.taken, &lines.come)));
+        if moved.iter().any(|lines| lines.white_space != part.white_space || lines.has_some_of(part)) {
             return None;
         }
-        moved.push((part.replaced.clone(), part.taken.clone()));
+        moved.push(MovedLines { gone: part.replaced.clone(), come: part.taken.clone(), white_space: part.white_space });
         Some(Self { top_folder: top_folder.to_owned(), path: part.path.clone(), seen: part.seen.clone(), source: part.source.clone(), object, moved })
     }
 
-    /// Returns the lines that were taken over from the comparison of `part`, when the index of the repository in `top_folder` has `object`, which is what they
+    /// Returns the lines that were taken over from the texts of `part`, when the index of the repository in `top_folder` has `object`, which is what they
     /// left there.
     pub(crate) fn before(&self, top_folder: &Path, part: &IndexPart, object: &str) -> Option<&[MovedLines]> {
         let is_same_file = self.top_folder == top_folder && self.path == part.path && self.object == object;
         (is_same_file && self.seen.is_same_text(&part.seen) && self.source.is_same_text(&part.source)).then_some(&self.moved)
+    }
+}
+
+/// Lines of a comparison that were taken over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MovedLines {
+    /// The lines that went.
+    pub(crate) gone: Range<LineIndex>,
+    /// The lines that came.
+    pub(crate) come: Range<LineIndex>,
+    /// What white space at the ends of lines meant in the comparison.
+    pub(crate) white_space: WhiteSpaceAtEnds,
+}
+
+impl MovedLines {
+    /// Returns whether some of the lines are those of `part`.
+    pub(crate) fn has_some_of(&self, part: &IndexPart) -> bool {
+        have_common(&self.gone, &part.replaced) || have_common(&self.come, &part.taken)
     }
 }

@@ -181,6 +181,7 @@ fn parts_of(left: &TextSnapshot, right: &TextSnapshot, into: ComparedSide, rando
             replaced,
             around: taken.clone(),
             taken,
+            white_space: comparison.white_space(),
             detection: EncodingDetection::default(),
         };
         parts.insert(random.usize_in(0..=parts.len()), part);
@@ -328,7 +329,8 @@ fn stage_part_when_the_encodings_differ_should_write_right_bytes_or_refuse() {
         let path = RepositoryPath::from_bytes(FILE.as_bytes().to_vec());
         let line = LineIndex::new(1)..LineIndex::new(2);
         let (seen, source) = (text(committed), text(on_disk));
-        let part = IndexPart { path: path.clone(), committed_path: path, seen, source, replaced: line.clone(), taken: line.clone(), around: line, detection };
+        let (replaced, taken, white_space) = (line.clone(), line.clone(), WhiteSpaceAtEnds::Counted);
+        let part = IndexPart { path: path.clone(), committed_path: path, seen, source, replaced, taken, around: line, white_space, detection };
         let id_of = |bytes: &[u8]| repository.git_in(&repository.folder(), ["hash-object", "--stdin", "--no-filters"], bytes).ok();
 
         // Act

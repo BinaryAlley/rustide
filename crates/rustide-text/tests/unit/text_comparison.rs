@@ -252,6 +252,18 @@ fn try_new_when_white_space_at_the_ends_is_ignored_should_compare_the_rest() {
     }
 }
 
+/// Covers COMPARE-004 and COMPARE-086: a comparison tells whether white space at the ends was ignored, also when nothing differs.
+#[test]
+fn white_space_when_a_comparison_was_made_should_be_what_it_was_made_with() {
+    for white_space in [WhiteSpaceAtEnds::Counted, WhiteSpaceAtEnds::Ignored] {
+        // Act
+        let comparison = compare("a", "a", white_space);
+
+        // Assert
+        assert_eq!(comparison.white_space(), white_space);
+    }
+}
+
 /// Covers COMPARE-004: words are marked without the white space that is ignored.
 #[test]
 fn changed_words_when_white_space_at_the_ends_is_ignored_should_not_mark_it() {

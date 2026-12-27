@@ -26,6 +26,8 @@ pub struct IndexPart {
     pub taken: Range<LineIndex>,
     /// The lines of `source` that the whole difference has. Those beside the taken ones can have been staged before.
     pub around: Range<LineIndex>,
+    /// What white space at the ends of lines meant in the comparison. With another meaning the same line can be shown at another place.
+    pub white_space: WhiteSpaceAtEnds,
     /// How the encoding of the file is found.
     pub detection: EncodingDetection,
 }
@@ -57,7 +59,8 @@ impl IndexPart {
             ComparedSide::Right => (part.right_lines.clone(), part.left_lines.clone(), whole.left_lines),
         };
         let (seen, source) = (comparison.text(into).clone(), comparison.text(into.other()).clone());
-        Some(Self { path, committed_path, seen, source, replaced, taken, around, detection })
+        let white_space = comparison.white_space();
+        Some(Self { path, committed_path, seen, source, replaced, taken, around, white_space, detection })
     }
 
     /// Returns `now`, the staged text as it is, with the lines in their place. Other lines of the same comparison can have been staged since, and lines can
@@ -70,7 +73,8 @@ impl IndexPart {
         self.text_with(self.place_in(None, now)?, now)
     }
 
-    /// Does what `text_with_lines` says when `before` are all lines of the same comparison that were taken over until `now`.
+    /// Does what `text_with_lines` says when `before` are all lines of the same texts that were taken over until `now`. They only count when the comparison
+    /// that they are from took white space as this one does.
     ///
     /// # Errors
     ///
@@ -87,7 +91,11 @@ impl IndexPart {
 
     /// Returns the lines of `now` that give way to the taken ones.
     fn place_in(&self, before: Option<&[MovedLines]>, now: &TextSnapshot) -> Result<Range<usize>, PartProblem> {
-        let before = before.or_else(|| has_same_lines(&self.seen, now).then_some(&[]));
+        if has_same_lines(&self.source, now) {
+            return Err(PartProblem::Done);
+        }
+        let of_same_rows = before.filter(|moved| moved.iter().all(|lines| lines.white_space == self.white_space));
+        let before = of_same_rows.or_else(|| has_same_lines(&self.seen, now).then_some(&[]));
         if let Some(known) = before.map(|moved| self.place_after(moved, now)).transpose()?.flatten() {
             return Ok(known);
         }
@@ -98,16 +106,16 @@ impl IndexPart {
 
     /// Returns the lines of `now` that give way when `before` are all lines that were taken over until then, or `None` when these are partly the same.
     fn place_after(&self, before: &[MovedLines], now: &TextSnapshot) -> Result<Option<Range<usize>>, PartProblem> {
-        if before.iter().any(|(gone, come)| has_all(gone, &self.replaced) && has_all(come, &self.taken)) {
+        if before.iter().any(|moved| has_all(&moved.gone, &self.replaced) && has_all(&moved.come, &self.taken)) {
             return Err(PartProblem::Done);
         }
-        if before.iter().any(|(gone, come)| have_common(gone, &self.replaced) || have_common(come, &self.taken)) {
+        if before.iter().any(|moved| moved.has_some_of(self)) {
             return Ok(None);
         }
         let own = (self.replaced.start, self.taken.start);
-        let above = before.iter().filter(|(gone, come)| (gone.start, come.start) < own);
+        let above = before.iter().filter(|moved| (moved.gone.start, moved.come.start) < own);
         let (gone, come) =
-            above.fold((0_usize, 0_usize), |(gone, come), moved| (gone.saturating_add(count_of(&moved.0)), come.saturating_add(count_of(&moved.1))));
+            above.fold((0_usize, 0_usize), |(gone, come), moved| (gone.saturating_add(count_of(&moved.gone)), come.saturating_add(count_of(&moved.come))));
         let start = self.replaced.start.get().saturating_add(come).saturating_sub(gone);
         let place = start..start.saturating_add(count_of(&self.replaced));
         let is_there = lines_of(now, &(LineIndex::new(place.start)..LineIndex::new(place.end))) == lines_of(&self.seen, &self.replaced);

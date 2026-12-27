@@ -3,7 +3,7 @@
 use std::{fs, io, ops::Range};
 
 use rustide_git::{GitOperation, IndexPart, OperationOutcome, RepositoryPath, fixtures::TestRepository};
-use rustide_text::{EncodingDetection, LineIndex, TextSnapshot, TextVersion};
+use rustide_text::{EncodingDetection, LineIndex, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
 
 use crate::git_operations::{failure, run, run_with};
 
@@ -36,6 +36,7 @@ fn part((seen, replaced): (&str, Range<LineIndex>), (source, taken): (&str, Rang
         replaced,
         around: taken.clone(),
         taken,
+        white_space: WhiteSpaceAtEnds::Counted,
         detection: EncodingDetection::default(),
     }
 }

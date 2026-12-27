@@ -6,7 +6,7 @@ use std::{fs, io, ops::Range};
 use rustide_commands::CommandOutcome;
 use rustide_editor_view::register_text_editor;
 use rustide_git::{GitOperation, IndexPart, OperationOutcome, RepositoryPath, fixtures::TestRepository};
-use rustide_text::{EncodingDetection, LineIndex, TextEncoding, TextSnapshot, TextVersion};
+use rustide_text::{EncodingDetection, LineIndex, TextEncoding, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
 use serde_json::{Value, json};
 
 use crate::{
@@ -37,6 +37,7 @@ fn part((seen, replaced): (&str, Range<LineIndex>), (source, taken): (&str, Rang
         replaced,
         around: taken.clone(),
         taken,
+        white_space: WhiteSpaceAtEnds::Counted,
         detection: EncodingDetection::default(),
     }
 }

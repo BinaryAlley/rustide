@@ -44,7 +44,8 @@ fn part_of(name: &str, comparison: &TextComparison, (index, chosen): (usize, &Ch
         ComparedSide::Right => (lines.right_lines, lines.left_lines, whole.left_lines),
     };
     let (seen, source) = (comparison.text(into).clone(), comparison.text(into.other()).clone());
-    Ok(IndexPart { path: path.clone(), committed_path: path, seen, source, replaced, taken, around, detection: EncodingDetection::default() })
+    let (white_space, detection) = (comparison.white_space(), EncodingDetection::default());
+    Ok(IndexPart { path: path.clone(), committed_path: path, seen, source, replaced, taken, around, white_space, detection })
 }
 
 /// Returns the operation that puts the first difference between `left` and `right` of the file `name` into `into`: staging into the left text, and unstaging
