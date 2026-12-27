@@ -270,3 +270,21 @@ fn border_pieces_when_called_should_lie_around_the_edge_with_the_whole_thickness
         assert!(thickness < 1.0 || (outside > 0.0 && inside < thickness), "{case}: a part is outside of the word: {in_middle:?}");
     }
 }
+
+/// Covers COMPARE-032 and COMPARE-111: a word that is only partly in view has no border where the view ends, and its box is where it is without scrolling.
+#[test]
+fn build_when_the_view_is_scrolled_to_the_side_should_place_words_as_without() {
+    // Arrange
+    let line = |changed: &str| format!("\tsame é {changed} and as much again as before to the end of it");
+    let scrolled = Viewport { scroll_left: 13.0, ..VIEWPORT };
+
+    // Act
+    let [(left, _), _] = frames(&line("firstword"), &line("other"), VIEWPORT);
+    let [(left_scrolled, _), _] = frames(&line("firstword"), &line("other"), scrolled);
+
+    // Assert
+    let ([word], [cut]) = (left.words.as_slice(), left_scrolled.words.as_slice()) else { panic!("one word differs: {left:?}, {left_scrolled:?}") };
+    assert_eq!(word.width, 9.0 * 8.0);
+    assert!((cut.left + cut.width - (word.left + word.width - 13.0 * 8.0)).abs() < 0.01, "{word:?}, {cut:?}");
+    assert!(cut.left + 8.0 < word.left, "its start is out of view: {word:?}, {cut:?}");
+}

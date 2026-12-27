@@ -913,6 +913,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     screen, what the step changes is worked out in the background, when it is a thousand places or more; undoing puts it in
     place (decision). It is kept only until a text changes or the comparison is hidden. Whoever undoes the difference before
     that is done waits for it.
+  - Of a line with very many changed words only the boxes in view are worked out for a frame, in one pass over the
+    characters in view (decision).
+
 ## Measurements
 
 Captures of the Dark theme at 100% display scaling, read pixel by pixel; "published" is a published screenshot of about

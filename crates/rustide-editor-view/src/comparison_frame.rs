@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, fill, point, px, quad, size};
-use rustide_editor::{ComparedRows, DisplayMap, EditorModel, RowArrangement, visual_column};
+use rustide_editor::{ComparedRows, DisplayMap, EditorModel, RowArrangement, shown_characters_from};
 use rustide_text::{ByteOffset, ComparedSide, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors, ThemeMetrics};
 use rustide_user_interface::to_color;
@@ -106,13 +106,14 @@ impl ComparisonFrame {
             // Room for a hint within a difference belongs to it (COMPARE-031).
             let own_above = line_above.filter(|(above, _)| above.saturating_add(1) == place).map(|(_, bottom_above)| bottom_above);
             let top = own_above.unwrap_or_else(|| row.top - room_below_removed_lines(display, compared, line, geometry));
-            let words = found.add_words(model, line, row.top, (geometry, viewport), &comparison.changed_words(side, line));
+            let words = comparison.changed_words(side, line);
+            found.add_words(model, row, (geometry, viewport), &words);
             let is_changed = |number: Option<usize>| number.is_some_and(|number| comparison.is_changed(side, LineIndex::new(number)));
             found.lines.push(DifferingLine {
                 top,
                 height: bottom - top,
                 row_top: row.top,
-                has_words: words,
+                has_words: !words.is_empty(),
                 text_right: row.text_left + to_float(row.text.chars().count()) * geometry.character_width,
                 joins_above: is_changed(line.get().checked_sub(1)),
                 joins_below: is_changed(line.get().checked_add(1)),
@@ -145,27 +146,42 @@ impl ComparisonFrame {
         }
     }
 
-    /// Adds the boxes of `words`, which are from the start of `line`, whose row is at `top`. Returns whether there are any.
-    fn add_words(
-        &mut self,
-        model: &EditorModel,
-        line: LineIndex,
-        top: f32,
-        (geometry, viewport): (&EditorGeometry, Viewport),
-        words: &[Range<ByteOffset>],
-    ) -> bool {
+    /// Adds the boxes of those of `words` that are in view, in one pass over the visible characters of their line, which `row` shows. The words are in order
+    /// and counted from the start of the line. A box that begins or ends out of view does so here too.
+    fn add_words(&mut self, model: &EditorModel, row: &FrameRow, (geometry, viewport): (&EditorGeometry, Viewport), words: &[Range<ByteOffset>]) {
+        let Some((first_offset, first_column)) = row.first_character.filter(|_| !words.is_empty()) else { return };
         let snapshot = model.snapshot();
-        let start = snapshot.line_start(line).unwrap_or_default();
-        let layout = model.settings().column_layout();
-        let left_of = |offset: ByteOffset| {
-            let column = visual_column(&snapshot, ByteOffset::new(start.get().saturating_add(offset.get())), layout);
-            geometry.x_of_column(to_float(column), viewport.scroll_left)
-        };
-        self.words.extend(words.iter().map(|word| {
-            let left = left_of(word.start);
-            FrameRectangle { left, top, width: left_of(word.end) - left, height: geometry.line_height }
-        }));
-        !words.is_empty()
+        let text = snapshot.line_text(LineIndex::new(row.number.saturating_sub(1))).unwrap_or_default();
+        let characters = text.get(first_offset..).unwrap_or_default().char_indices().map(|(offset, character)| (first_offset + offset, character));
+        let columns = row.first_column..row.first_column.saturating_add(geometry.columns_in(viewport.width)).saturating_add(1);
+        let mut in_view = words.get(words.partition_point(|word| word.end.get() <= first_offset)..).unwrap_or_default().iter().peekable();
+        let left_of = |column: usize| geometry.x_of_column(to_float(column), viewport.scroll_left);
+        let mut open: Option<f32> = None;
+        let mut end_column = row.first_column;
+        let shown = shown_characters_from(characters, first_column, columns, model.settings().column_layout());
+        for character in shown.take_while(|character| left_of(character.column) <= viewport.width) {
+            if let Some(left) = open
+                && in_view.next_if(|word| word.end.get() <= character.offset).is_some()
+            {
+                self.add_word(left, left_of(character.column), row.top, geometry);
+                open = None;
+            }
+            if open.is_none() && in_view.peek().is_some_and(|word| word.start.get() <= character.offset) {
+                // What begins before the visible characters has its left border out of view.
+                let is_cut = character.offset == first_offset && in_view.peek().is_some_and(|word| word.start.get() < first_offset);
+                open = Some(left_of(character.column) - if is_cut { 2.0 * geometry.character_width } else { 0.0 });
+            }
+            end_column = character.column.saturating_add(character.count);
+        }
+        if let (Some(left), Some(word)) = (open, in_view.peek()) {
+            let is_cut = left_of(end_column) >= viewport.width && word.end.get() < text.len();
+            self.add_word(left, left_of(end_column) + if is_cut { 2.0 * geometry.character_width } else { 0.0 }, row.top, geometry);
+        }
+    }
+
+    /// Adds the box of a word from `left` to `right` in the row at `top`.
+    fn add_word(&mut self, left: f32, right: f32, top: f32, geometry: &EditorGeometry) {
+        self.words.push(FrameRectangle { left, top, width: right - left, height: geometry.line_height });
     }
 
     /// Returns the fill of each line that differs, with whether it is the weaker one, in the text that reaches from the first number of `area` to the second
