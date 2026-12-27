@@ -3,14 +3,14 @@
 //! specs/options/mcp-page.md: MCPOPTIONS-054, MCPOPTIONS-059 and MCPOPTIONS-062). The agents may use the solution's folder only.
 
 use rustide_automation::{AutomationResponse, RunOutcome};
-use rustide_commands::CommandOutcome;
+use rustide_commands::{AgentConnectionId, CommandOutcome};
 use rustide_user_interface::{GIT_FOLDER_REFUSAL, OUTSIDE_REFUSAL};
 use serde_json::{Value, json};
 
 use crate::{
     compared_commits_shell::{
-        ALL, BASE, CHOOSE, CLOSED, COMPARE_BRANCHES, COMPARED, ComparedCommitsShell, FILES, HERON, JERBOA, OKAPI, OPEN, QUOKKA, TAPIR, telling, telling_text,
-        withheld,
+        ALL, BASE, CHOOSE, CLOSED, COMPARE_BRANCHES, COMPARED, ComparedCommitsShell, FILES, HERON, JERBOA, OKAPI, OPEN, QUOKKA, TAPIR, field, telling,
+        telling_text, withheld,
     },
     comparison_for_agents::{differences, is_refused},
     comparison_ways_for_agents::{RUSTIDES_FOLDER_REFUSAL, has_run},
@@ -175,24 +175,40 @@ fn answer_request_when_an_agent_names_a_closed_path_should_refuse_it_alike_wheth
 }
 
 /// Covers COMPARE-105 and MCPOPTIONS-062: a file that was renamed from a closed path is refused by its new path, which is open, and its old name is not told.
-/// The name that a file had before it was renamed to a closed one tells nothing of that either.
+/// The name that a file had before it was renamed to a closed one tells nothing of that either: the first answer, the end of the operation and the status bar
+/// are those for a file that never existed.
 #[test]
 fn answer_request_when_one_path_of_a_renamed_file_is_closed_should_refuse_and_not_tell_the_other_one() {
-    // Arrange
-    let compared = ComparedCommitsShell::new().expect("the workbench opens");
-    compared.compare_as_a_person().expect("a person compares the branches");
-    compared.choose_as_a_person(HERON).expect("a person chooses the file");
+    let agent = AgentConnectionId::new(1);
+    // Each path gets a workbench of its own, so that the numbers of the operations are the same.
+    let [renamed, missing] = ["App/Pangolin.cs", "App/Nothing.cs"].map(|path| {
+        // Arrange
+        let compared = ComparedCommitsShell::new().expect("the workbench opens");
+        compared.compare_as_a_person().expect("a person compares the branches");
+        compared.choose_as_a_person(HERON).expect("a person chooses the file");
 
-    // Act
-    let renamed_in = compared.run_as_an_agent(CHOOSE, &[("path", "App/Wombat.cs")]);
-    let renamed_out = compared.run_as_an_agent(CHOOSE, &[("path", "App/Pangolin.cs")]);
+        // Act
+        let renamed_in = compared.run_as_an_agent(CHOOSE, &[("path", "App/Wombat.cs")]);
+        let status_of_renamed_in = compared.shell().state("shell.status-bar");
+        let renamed_out = compared.run_as(agent, CHOOSE, &[("path", path)]);
+        let operations = compared.ended_operations_of(agent);
+        let status = [compared.shell().state("shell.status-bar"), compared.read_prepared("shell.status-bar")];
 
-    // Assert
-    assert!(is_refused(&renamed_in, OUTSIDE_REFUSAL), "{renamed_in:?}");
-    assert!(failure(&renamed_out).is_some(), "{renamed_out:?}");
-    let told = format!("{renamed_in:?} {renamed_out:?} {}", compared.shell().state("shell.status-bar")).to_lowercase();
-    assert!(!told.contains("numbat") && !told.contains("jerboa"), "{told}");
-    assert_eq!(compared.shell().state(FILES)["chosenFile"]["path"], HERON.path);
+        // Assert
+        assert!(is_refused(&renamed_in, OUTSIDE_REFUSAL), "{renamed_in:?}");
+        assert!(matches!(renamed_out, CommandOutcome::Started { .. }), "{path}: {renamed_out:?}");
+        let [operation] = operations.as_slice() else { panic!("{path}: one operation is expected: {operations:?}") };
+        let message = field(operation, "message");
+        assert_eq!(field(operation, "status"), json!("failed"), "{path}: {operation}");
+        assert!(message.as_str().is_some_and(|sentence| sentence.contains("is not one of the files that differ")), "{path}: {operation}");
+        let told = format!("{renamed_in:?} {status_of_renamed_in} {renamed_out:?} {operation} {status:?}").to_lowercase();
+        assert!(!told.contains("numbat") && !told.contains("jerboa"), "{told}");
+        assert_eq!(compared.shell().state(FILES)["chosenFile"]["path"], HERON.path, "{path}");
+        // The rest of the status bar names the folder of the workbench, which is another one each time.
+        let texts = status.map(|state| field(&state, "text"));
+        format!("{renamed_out:?} {operation} {texts:?}").replace(path, "the file")
+    });
+    assert_eq!(renamed, missing, "the former name of a file, and a file that never existed");
 }
 
 /// Covers COMPARE-105 and GITBASE-098: Git's own folder is closed with its own sentence when it lies in the solution's folder, and a file there is refused as
