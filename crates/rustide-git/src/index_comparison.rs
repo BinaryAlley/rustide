@@ -152,7 +152,7 @@ impl GitService {
         let wanted = kind.wanted(place, self.state().usable_snapshot()?, context)?;
         wanted.check(&FileAccess::now(context))?;
         let (top_folder, file) = (wanted.top_folder.clone(), wanted.right.path().to_path_buf());
-        self.show_versions(AskedComparison { top_folder, file, in_index: Some((kind, place.clone())) }, move |_| Ok(wanted), context);
+        self.show_versions(AskedComparison { top_folder, file, in_index: Some((kind, place.clone())), line: None }, move |_| Ok(wanted), context);
         Ok(())
     }
 

@@ -582,3 +582,23 @@ fn context_menu_when_opened_with_the_keyboard_should_stand_below_the_selected_fi
         assert!(menu.left() >= changes.bounds(tree("changes")).left() - px(1.0), "case: {key}: {menu:?} is not in the tree");
     }
 }
+
+/// Covers GITLINK-041 and GITCHANGES-083: the last commit does not have a new file that is staged either, so nobody can be named for its lines.
+#[test]
+fn context_menu_when_the_file_is_new_and_staged_should_disable_the_notes() {
+    // Arrange
+    let files = vec![changed("new.txt", ChangeSection::Staged, ChangeKind::Added), staged("staged.txt")];
+    let mut told = Vec::new();
+
+    for name in ["new.txt", "staged.txt"] {
+        let mut changes = ChangesWindow::with_files(files.clone()).expect("the window opens");
+        let index = changes.index_of("staged", name).expect("the row is there");
+
+        // Act
+        changes.right_click(row_selector("staged", index));
+        told.push(entries(changes.field("/contextMenu").as_ref()).into_iter().find(|row| row.starts_with("Blame")));
+    }
+
+    // Assert
+    assert_eq!(told, [Some("Blame (Annotate) (disabled)".to_owned()), Some("Blame (Annotate)".to_owned())]);
+}

@@ -308,16 +308,14 @@ fn file_menu(section: ChangeSection, file_kind: ChangeKind, on_row: &impl Fn(Com
         }
     }
     rows.push(MenuItem::Separator);
+    // The last commit does not have a new file, staged or not (GITLINK-041).
+    let annotate = if file_kind == ChangeKind::Added { MenuItem::DisabledCommand(TOGGLE_ANNOTATE) } else { on_row(TOGGLE_ANNOTATE) };
     let compare =
         MenuItem::CommandRow(MenuCommandRow::new(COMPARE_WITH_UNMODIFIED).with_argument("path", path).with_argument("section", section_name(section)));
     if is_untracked {
-        rows.extend([
-            MenuItem::DisabledCommand(VIEW_FILE_HISTORY),
-            MenuItem::DisabledCommand(COMPARE_WITH_UNMODIFIED),
-            MenuItem::DisabledCommand(TOGGLE_ANNOTATE),
-        ]);
+        rows.extend([MenuItem::DisabledCommand(VIEW_FILE_HISTORY), MenuItem::DisabledCommand(COMPARE_WITH_UNMODIFIED), annotate]);
     } else {
-        rows.extend([MenuItem::Command(VIEW_FILE_HISTORY), compare, on_row(TOGGLE_ANNOTATE)]);
+        rows.extend([MenuItem::Command(VIEW_FILE_HISTORY), compare, annotate]);
     }
     rows.push(MenuItem::Separator);
     if is_untracked {

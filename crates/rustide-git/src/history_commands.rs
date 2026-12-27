@@ -415,9 +415,14 @@ fn compare_commits_row(selected: &[String]) -> MenuItem {
     })
 }
 
-/// Returns the context menu of a file in the commit details (GITHISTORY-050), with `path` its absolute path in the repository.
-pub(crate) fn commit_file_context_menu(path: &str, commit: &str) -> Vec<MenuItem> {
-    let compare = MenuCommandRow::new(COMPARE_WITH_PREVIOUS).with_label("Compare with Previous...").with_argument("path", path).with_argument("commit", commit);
+/// Returns the context menu of a file in the commit details (GITHISTORY-050), with `path` its absolute path in the repository. A file that `begins` with the
+/// commit has no version before to compare with (COMPARE-089).
+pub(crate) fn commit_file_context_menu(path: &str, commit: &str, begins: bool) -> Vec<MenuItem> {
+    let compare = MenuCommandRow::new(COMPARE_WITH_PREVIOUS)
+        .with_label("Compare with Previous...")
+        .with_argument("path", path)
+        .with_argument("commit", commit)
+        .available_when(!begins);
     vec![
         MenuItem::CommandRow(MenuCommandRow::new(OPEN_CHANGED_FILE).with_label("Open").with_argument("path", path)),
         MenuItem::CommandRow(MenuCommandRow::new(VIEW_FILE_HISTORY).with_label("View History").with_argument("path", path)),

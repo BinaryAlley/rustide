@@ -166,6 +166,22 @@ impl ComparisonDocument {
         }
     }
 
+    /// Puts the caret into `line` of the right text, or into its last line, in the middle of the view, now or as soon as the differences are found
+    /// (COMPARE-089). While the left text is shown alone it is the line beside that one.
+    pub fn go_to_line(&mut self, line: LineIndex, context: &mut Context<'_, Self>) {
+        let Some(comparison) = self.comparison(context).filter(|_| !self.is_comparing()) else {
+            self.line_to_go_to = Some(line);
+            return;
+        };
+        let there = line.min(comparison.text(ComparedSide::Right).last_line());
+        let (side, shown) = match self.mode.only_side() {
+            Some(ComparedSide::Left) => (ComparedSide::Left, line_beside(&comparison, ComparedSide::Right, there)),
+            Some(ComparedSide::Right) | None => (ComparedSide::Right, there),
+        };
+        self.put_caret(side, TextPosition { line: shown, ..TextPosition::default() }, PlaceToShow::CaretInMiddle, context);
+        self.bring_together(side, context);
+    }
+
     /// Moves the keyboard to the other side, to the row of the caret or the nearest one with text there.
     ///
     /// # Errors

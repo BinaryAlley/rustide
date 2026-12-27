@@ -243,6 +243,8 @@ pub struct ComparisonDocument {
     pub(crate) place: ComparisonPlace,
     /// The line of the right text whose difference is to be shown once the differences are found.
     pub(crate) wanted_line: Option<LineIndex>,
+    /// The line of the right text to go to once the differences are found (COMPARE-089).
+    pub(crate) line_to_go_to: Option<LineIndex>,
     /// Whether the document has unsaved changes.
     is_unsaved: bool,
     /// Follow both editors, the document and the open tabs.
@@ -348,6 +350,7 @@ impl ComparisonDocument {
             options_menu: OptionsMenu::default(),
             place: ComparisonPlace::Tab,
             wanted_line: None,
+            line_to_go_to: None,
             identifier,
             title: title_of(right_text, &earlier_path, &file),
             title_for_agents: None,
@@ -683,7 +686,9 @@ impl ComparisonDocument {
         self.place_left_beside_right(context);
         self.scroll_together(ComparedSide::Right, context);
         let shows_first = mem::take(&mut self.shows_first_difference);
-        if let Some(line) = self.wanted_line.take() {
+        if let Some(line) = self.line_to_go_to.take() {
+            self.go_to_line(line, context);
+        } else if let Some(line) = self.wanted_line.take() {
             self.show_change_at(line, context);
         } else if shows_first && is_untouched {
             self.show_difference_at_start(comparison, context);

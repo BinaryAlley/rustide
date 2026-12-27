@@ -7,7 +7,7 @@ use std::{
 
 use gpui::{App, AppContext as _, AsyncApp, Context, SharedString, WeakEntity};
 use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, ComparisonWithFile, EarlierText, VersionName};
-use rustide_text::EncodingDetection;
+use rustide_text::{EncodingDetection, LineIndex};
 use rustide_user_interface::{CommandDispatcher, FileAccess};
 
 use crate::{
@@ -25,6 +25,8 @@ pub(crate) struct AskedComparison {
     pub(crate) file: PathBuf,
     /// What the comparison follows in the index, with the path of the file in the repository, or `None` when its versions never change.
     pub(crate) in_index: Option<(IndexComparison, RepositoryPath)>,
+    /// The line of the right version at which the caret is put, or `None` for the first difference (COMPARE-089).
+    pub(crate) line: Option<LineIndex>,
 }
 
 /// A version that Git keeps, as it is to be read.
@@ -298,7 +300,7 @@ impl GitService {
         find: impl FnOnce(&dyn RepositoryReader) -> Result<WantedVersions, String> + Send + 'static,
         context: &Context<'_, Self>,
     ) {
-        let AskedComparison { top_folder, file, in_index } = asked;
+        let AskedComparison { top_folder, file, in_index, line } = asked;
         let (origin, access, reader) = (CommandDispatcher::origin(context), FileAccess::now(context), self.versions_reader());
         let reading = context.background_spawn(async move { reader.find_and_read((&top_folder, &file), find, &access) });
         context
@@ -306,6 +308,11 @@ impl GitService {
                 let shown = reading.await.and_then(|(wanted, versions)| {
                     let ReadVersions { shown, comparison } = versions;
                     let view = task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| comparison.open(&wanted, origin_app)))?;
+                    if let Some(wanted_line) = line
+                        && let Err(error) = view.update(task_context, |shown_view, view_context| shown_view.go_to_line(wanted_line, view_context))
+                    {
+                        tracing::debug!(%error, "a comparison was closed before its line was shown");
+                    }
                     Ok((view, wanted.top_folder, shown))
                 });
                 let followed = service.update(task_context, |git, update_context| match (shown, in_index) {

@@ -26,10 +26,11 @@ use rustide_user_interface::{
 };
 
 use crate::{
-    CommitCounts, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, DOWNLOAD_AUTHOR_IMAGES, GitService, HistoryCommit, HistoryReading, HistoryRequest,
-    RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
+    ChangeKind, CommitCounts, CommitFile, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, DOWNLOAD_AUTHOR_IMAGES, GitService, HistoryCommit,
+    HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
     author_pictures::AuthorPictureCommit,
     bar_message::BarMessage,
+    changes_rows::absolute_os_path,
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
     commit_file_tree::CommitTreeRow,
     compare_commands::may_read,
@@ -2534,7 +2535,11 @@ impl GitRepositoryWindow {
                 commit_context_menu(&commit.id, is_head, commit.is_merge(), &selected)
             }
             ContextTarget::File(path) => {
-                self.details_commit_info().map_or_else(Vec::new, |commit| commit_file_context_menu(&path.to_string_lossy(), &commit.id))
+                let begins = self.service.read(app).state().snapshot().is_some_and(|snapshot| {
+                    let is_this = |file: &CommitFile| absolute_os_path(&snapshot.top_folder, &file.path).is_some_and(|named| named == *path);
+                    self.details_files.read(app).files().iter().any(|file| file.kind == ChangeKind::Added && is_this(file))
+                });
+                self.details_commit_info().map_or_else(Vec::new, |commit| commit_file_context_menu(&path.to_string_lossy(), &commit.id, begins))
             }
             ContextTarget::DetailsMore => {
                 self.details_commit_info().map_or_else(Vec::new, |commit| details_more_menu(&commit.id, self.is_newest_commit(app, &commit.id)))

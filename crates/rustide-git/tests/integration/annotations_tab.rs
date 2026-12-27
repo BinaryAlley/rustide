@@ -410,3 +410,28 @@ fn editor_git_rows_when_the_file_is_new_should_disable_the_notes() {
         assert_eq!(found, Some((expected, Some(repository.path(name)))), "file: {name}");
     }
 }
+
+/// Covers GITLINK-025 and GITLINK-041: a file that is new and staged, or that was deleted, has no lines to put notes beside, so the row is disabled.
+#[test]
+fn editor_git_rows_when_the_file_is_staged_as_new_or_deleted_should_disable_the_notes() {
+    // Arrange
+    let repository = repository_with_two_commits();
+    repository.commit_file("gone.txt", "gone\n").expect("the file can be committed");
+    fs::remove_file(repository.path("gone.txt")).expect("the file is there");
+    repository.write("staged.txt", "new\n").expect("the file can be written");
+    repository.git(["add", "staged.txt"]).expect("the file can be staged");
+
+    for name in ["gone.txt", "staged.txt"] {
+        let mut shell = shell_with_repository(&repository);
+        shell.open_document(&repository.path(name));
+
+        // Act
+        let rows = shell.context.read(|app| menu_group_rows(EDITOR_GIT_ROWS, app)).unwrap_or_default();
+
+        // Assert
+        let is_available = rows
+            .iter()
+            .find_map(|item| if let MenuItem::CommandRow(row) = item { (row.command.as_str() == ANNOTATE).then_some(row.is_available) } else { None });
+        assert_eq!(is_available, Some(false), "file: {name}");
+    }
+}

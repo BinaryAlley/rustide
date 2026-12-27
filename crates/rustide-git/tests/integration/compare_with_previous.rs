@@ -757,3 +757,64 @@ fn commit_details_tree_when_the_menu_key_is_pressed_should_open_the_menu_of_the_
         }
     }
 }
+
+/// Covers COMPARE-089: with a line the caret goes to that line of the commit's version and not to the first difference; one behind the end is the last one. A
+/// file that was renamed is compared with the version under its path before. The tab that is open goes to another line too.
+#[test]
+fn compare_with_previous_when_a_line_is_given_should_put_the_caret_there() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(Vec::new()).expect("the window opens");
+    changes.git.shell.context.update(register_text_editor).expect("nothing else has registered it");
+    let texts = [(PARENT, "src/Old.cs", "one\ntwo\nthree\nfour"), (COMMIT, "src/Cart.cs", "ONE\ntwo\nthree\nfour")];
+    add_commit(&changes, &[PARENT], vec![file("src/Cart.cs", ChangeKind::Renamed, Some("src/Old.cs"))], &texts);
+    let path = work_path("src/Cart.cs").to_string_lossy().into_owned();
+    let mut told = Vec::new();
+
+    for line in ["3", "99", "2"] {
+        // Act
+        let outcome = changes.run(COMPARE, &[("path", &path), ("commit", COMMIT), ("line", line)]);
+        changes.git.window.run_until_parked();
+        assert_eq!(outcome, CommandOutcome::Completed, "line: {line}");
+        told.push(state(&changes.git.shell, "comparison.active")["right"]["caret"]["line"].clone());
+    }
+
+    // Assert
+    assert_eq!(told, [json!(3), json!(4), json!(2)]);
+    assert_eq!(shown(&changes).map(|(names, _)| names), Some(["Old.cs (a1a2a3a4)".to_owned(), "Cart.cs (c1c2c3c4)".to_owned()]));
+}
+
+/// Covers COMPARE-089: what is no line from 1 on is refused.
+#[test]
+fn compare_with_previous_when_the_line_is_none_should_refuse() {
+    for line in ["0", "-1", "last"] {
+        // Arrange
+        let mut changes = ChangesWindow::with_files(Vec::new()).expect("the window opens");
+        add_commit(&changes, &[PARENT], vec![file("src/Cart.cs", ChangeKind::Modified, None)], &[]);
+
+        // Act
+        let outcome = changes.run(COMPARE, &[("path", &work_path("src/Cart.cs").to_string_lossy()), ("commit", COMMIT), ("line", line)]);
+
+        // Assert
+        assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("counted from 1")), "line: {line}: {outcome:?}");
+    }
+}
+
+/// Covers COMPARE-089 and GITHISTORY-050: the menu of a commit's file has nothing to compare for one that begins with the commit.
+#[test]
+fn commit_details_when_the_file_begins_with_the_commit_should_disable_comparing() {
+    // Arrange
+    let (mut window, commit) = window_with_two_files().expect("the window opens");
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+    let mut told = Vec::new();
+
+    // Act
+    for row in ["git-commit-files-row-1", "git-commit-files-row-2"] {
+        window.right_click(row);
+        told.push(window.context_menu().into_iter().find(|item| item["command"] == json!(COMPARE)).map(|item| item["isEnabled"].clone()));
+        window.press("escape");
+    }
+
+    // Assert
+    assert_eq!(told, [Some(json!(true)), Some(json!(false))], "Order.cs was changed, and Zone.cs is new");
+}

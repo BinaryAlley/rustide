@@ -8,7 +8,7 @@ use std::{
 use gpui::{App, AppContext as _, Context, Entity, Task};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandParameter, ParameterKind};
 use rustide_editor_view::{ComparisonOfVersions, VersionName};
-use rustide_text::EncodingDetection;
+use rustide_text::{EncodingDetection, LineIndex};
 use rustide_user_interface::{CommandDispatcher, FileAccess, SystemEncoding};
 
 use crate::{
@@ -25,6 +25,12 @@ const PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "commit",
         description: "The id of the commit or stash; the one whose files are shown when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "line",
+        description: "The line of the commit's version to go to, counted from 1; the first difference when left out.",
         kind: ParameterKind::Text,
         is_required: false,
     },
@@ -58,7 +64,7 @@ pub(crate) fn register_compare_with_previous(app: &mut App, service: &Entity<Git
     let run = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
         let known = compared.upgrade().ok_or_else(|| "The Git feature has ended.".to_owned())?;
         let path = arguments.get("path").ok_or_else(|| "The path is missing.".to_owned())?;
-        known.update(run_app, |git, context| git.compare_with_previous(path, arguments.get("commit"), context))
+        known.update(run_app, |git, context| git.compare_with_previous(path, arguments.get("commit"), arguments.get("line"), context))
     });
     CommandDispatcher::register(app, command, Some(run))
 }
@@ -69,13 +75,15 @@ impl GitService {
     ///
     /// # Errors
     ///
-    /// Returns why nothing is compared: there is no usable repository, the path is not in it, no commit is known, or an agent may not use the path.
-    fn compare_with_previous(&self, path: &str, commit: Option<&str>, context: &Context<'_, Self>) -> Result<(), String> {
+    /// Returns why nothing is compared: there is no usable repository, the path is not in it, no commit is known, `line` is none, or an agent may not use the
+    /// path.
+    fn compare_with_previous(&self, path: &str, commit: Option<&str>, line: Option<&str>, context: &Context<'_, Self>) -> Result<(), String> {
         let access = FileAccess::now(context);
         if Path::new(path).is_absolute() {
             // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
             access.check(Path::new(path), None)?;
         }
+        let line = line.map(line_named).transpose()?;
         let snapshot = self.state().usable_snapshot()?;
         let place = snapshot.named_place(path)?.ok_or_else(|| "This is not a file of the repository.".to_owned())?;
         let file = on_this_computer(&snapshot.top_folder, &place)?;
@@ -83,7 +91,7 @@ impl GitService {
         let commit =
             commit.or_else(|| self.commit_files().commit.as_deref()).ok_or_else(|| "No commit is named, and the files of none are shown.".to_owned())?;
         let committed = CommittedFile::new(snapshot, place, commit, context);
-        let asked = AskedComparison { top_folder: snapshot.top_folder.clone(), file, in_index: None };
+        let asked = AskedComparison { top_folder: snapshot.top_folder.clone(), file, in_index: None, line };
         self.show_versions(asked, move |reader| committed.find(reader), context);
         Ok(())
     }
@@ -172,6 +180,16 @@ impl CommittedFile {
         let is_there = |id: &str| matches!(reader.read_version_id(&self.top_folder, id, &self.place), Ok(Some(_)));
         untracked.filter(|_| !is_there(&commit.id)).unwrap_or(&commit.id).clone()
     }
+}
+
+/// Returns the line that `text` counts from 1.
+///
+/// # Errors
+///
+/// Returns that this is no line.
+fn line_named(text: &str) -> Result<LineIndex, String> {
+    let counted = text.parse::<usize>().ok().and_then(|number| number.checked_sub(1));
+    counted.map(LineIndex::new).ok_or_else(|| "The line is a number, counted from 1.".to_owned())
 }
 
 /// Returns the path of the file `place` below `top_folder` on this computer.
