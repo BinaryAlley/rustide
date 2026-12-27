@@ -1,8 +1,6 @@
 //! The [`DiagnosticsResponse`] type.
 
-use serde::{Deserialize as _, Deserializer};
-
-use crate::{RequestId, Utf16Offset};
+use crate::{RequestId, Utf16Offset, written_option::deserialize_written_option};
 
 /// Answers a [`crate::DiagnosticsRequest`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -54,7 +52,7 @@ pub struct CodeDiagnostic {
     /// The address of its help, or `None` when it has none.
     ///
     /// A message writes that as `null`; a diagnostic that leaves the field out is refused.
-    #[serde(deserialize_with = "deserialize_written_address")]
+    #[serde(deserialize_with = "deserialize_written_option")]
     pub help_address: Option<String>,
 }
 
@@ -68,13 +66,6 @@ pub enum CodeDiagnosticSeverity {
     Warning,
     /// It is worth knowing.
     Message,
-}
-
-/// Reads the address of a [`CodeDiagnostic`] from `source`.
-///
-/// serde reads a left-out optional field as `None`. Reading the field through this function makes leaving it out an error (DIAG-041).
-fn deserialize_written_address<'input, Source: Deserializer<'input>>(source: Source) -> Result<Option<String>, Source::Error> {
-    Option::deserialize(source)
 }
 
 #[cfg(test)]

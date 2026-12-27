@@ -194,6 +194,8 @@ impl BuildRun {
             | MessageFromHost::FindReferencesResponse(_)
             | MessageFromHost::UnnecessaryCodeResponse(_)
             | MessageFromHost::DiagnosticsResponse(_)
+            | MessageFromHost::QuickActionsResponse(_)
+            | MessageFromHost::QuickActionChangesResponse(_)
             | MessageFromHost::FormatResponse(_)
             | MessageFromHost::TestsDiscoveredNotification(_)
             | MessageFromHost::TestRunStartedNotification(_)

@@ -1,8 +1,6 @@
 //! The [`CompletionDescriptionResponse`] type.
 
-use serde::{Deserialize, Deserializer};
-
-use crate::RequestId;
+use crate::{RequestId, written_option::deserialize_written_option};
 
 /// Answers a [`crate::CompletionDescriptionRequest`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -41,16 +39,8 @@ pub struct DescriptionPart {
     /// The shared classification name it is colored with as code (ADR 0003), or `None` for plain text.
     ///
     /// A message writes plain text as `null`; a part that leaves the field out is refused.
-    #[serde(deserialize_with = "deserialize_written_classification")]
+    #[serde(deserialize_with = "deserialize_written_option")]
     pub classification: Option<String>,
-}
-
-/// Reads the classification of a [`DescriptionPart`] from `source`.
-///
-/// serde reads a left-out optional field as `None`. Reading the field through this function makes leaving it out an error, so that a part always has
-/// exactly its two fields.
-fn deserialize_written_classification<'input, Source: Deserializer<'input>>(source: Source) -> Result<Option<String>, Source::Error> {
-    Option::deserialize(source)
 }
 
 #[cfg(test)]
