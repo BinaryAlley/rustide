@@ -31,9 +31,9 @@ pub const DIFFERENCE_ARGUMENTS: &[CommandParameter] = &[
         ParameterKind::Text,
     ),
     optional("firstLine", "The first line of the right text to act on, counted from 1; the whole difference when left out.", ParameterKind::Text),
-    optional("lastLine", "The last such line; the first one when left out.", ParameterKind::Text),
+    optional("lastLine", "The last such line, needed with firstLine.", ParameterKind::Text),
     optional("firstRemovedLine", "The first line of the left text to act on, counted from 1, in place of firstLine.", ParameterKind::Text),
-    optional("lastRemovedLine", "The last such line; the first one when left out.", ParameterKind::Text),
+    optional("lastRemovedLine", "The last such line, needed with firstRemovedLine.", ParameterKind::Text),
 ];
 
 /// Lines of one difference of a comparison, whose texts are those that the comparison shows now.
@@ -155,10 +155,16 @@ fn selected_lines_of(model: &EditorModel) -> Option<Range<LineIndex>> {
 /// Returns the lines that `arguments` name, if they name some.
 fn named_lines(arguments: &CommandArguments) -> Result<Option<ChosenLines>, String> {
     let lines = |first: &str, last: &str| -> Result<Option<Range<LineIndex>>, String> {
-        let (start, end) = (number(arguments, first)?, number(arguments, last)?);
-        let Some(start) = start else { return if end.is_none() { Ok(None) } else { Err(format!("The argument {first} is missing.")) } };
-        let before = start.checked_sub(1).ok_or_else(|| "Lines are counted from 1.".to_owned())?;
-        Ok(Some(LineIndex::new(before)..LineIndex::new(end.unwrap_or(start))))
+        match (number(arguments, first)?, number(arguments, last)?) {
+            (Some(start), Some(end)) => {
+                let before = start.checked_sub(1).ok_or_else(|| "Lines are counted from 1.".to_owned())?;
+                Ok(Some(LineIndex::new(before)..LineIndex::new(end)))
+            }
+            // Which lines are meant is not guessed from one end (COMPARE-103).
+            (Some(_), None) => Err(format!("The argument {last} is missing.")),
+            (None, Some(_)) => Err(format!("The argument {first} is missing.")),
+            (None, None) => Ok(None),
+        }
     };
     match (lines("firstLine", "lastLine")?, lines("firstRemovedLine", "lastRemovedLine")?) {
         (Some(_), Some(_)) => Err("Name lines of the right text or of the left one, not of both.".to_owned()),
