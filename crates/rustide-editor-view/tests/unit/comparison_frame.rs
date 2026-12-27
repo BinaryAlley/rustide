@@ -7,7 +7,7 @@ use rustide_text::{ByteOffset, ComparedSide, ComparisonSummary, LineEnding, Line
 use rustide_theme::Theme;
 
 use crate::{
-    comparison_frame::{ComparisonFrame, slanted_lines},
+    comparison_frame::{ComparisonFrame, ComparisonMetrics, slanted_lines},
     comparison_modes::DifferenceDisplay,
     editor_frame::{EditorFrame, FrameRectangle, Viewport},
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
@@ -172,6 +172,22 @@ fn line_marks_when_given_a_display_mode_should_fill_or_outline_the_lines() {
     assert_eq!(outline, [FrameRectangle { left: 100.0, top: row, width: 700.0, height: 2.0 * row }], "a run of lines has one outline");
     assert_eq!(mixed_outline, outline);
     assert!(no_box.is_empty() && no_contour_box.is_empty() && no_fill.is_empty() && no_mixed_fill.is_empty());
+}
+
+/// Covers COMPARE-031: the strip with the signs ends before the text begins, at every zoom, so that no sign touches a text in the first column.
+#[test]
+fn sign_strip_when_the_text_begins_at_a_place_should_end_before_it() {
+    for scale in [0.5, 1.0, 2.0] {
+        // Arrange
+        let metrics = ComparisonMetrics::of(&Theme::dark().metrics, scale, DifferenceDisplay::WholeLine);
+
+        // Act
+        let strip = metrics.sign_strip(100.0);
+
+        // Assert
+        assert!(strip.end < 100.0, "scale: {scale}, {strip:?}");
+        assert!((strip.end - strip.start - metrics.sign_strip_width).abs() < 0.01, "scale: {scale}, {strip:?}");
+    }
 }
 
 /// Covers COMPARE-091: an outline whose run goes on above the view has no edge at the top of the view.

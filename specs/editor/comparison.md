@@ -167,7 +167,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-031** (CMP-2) — **A line that differs** is filled over the whole width of the view, not only of its text
   (observed; "Whole line", COMPARE-091). Left of the text, in a strip of its own 8 px wide, stands "−" for a removed and
   "+" for an added line (observed; documented). The strip always has the stronger fill, also beside a line with marked
-  words (observed). Rows of one difference join without a gap (observed).
+  words (observed). Between the strip and the text are 2 px with the line's own fill (observed), so that a sign does not
+  touch a text that begins in the first column. Rows of one difference join without a gap (observed).
 - **COMPARE-032** (CMP-2) — **Marked words** are filled boxes over the row's height with a 2 px border (observed).
 - **COMPARE-033** (CMP-2) — **Filler rows** have the editor's background with thin lines slanted like "/" (published).
   They have no line number, no sign and no caret, and nothing in them can be selected.
@@ -677,6 +678,7 @@ twice the size, whose lengths are halved.
 | Added line with marked words | #15352C | #EBF1DD | capture |
 | Added words, fill and border | #265E4D, #76923C | #D7E3BC, #77974A | capture |
 | Strip with the sign | 8 px wide; #265E4D and #3C0000 | #D7E3BC, #FF9999 | capture; published for the red one |
+| Between the strip and the first column | 2 px, in the line's fill | not measured | capture |
 | Sign | #DCDCDC | the text color | capture |
 | Border of words | 2 px | 2 px | capture |
 | Slanted lines of filler rows | #413F41 on #1E1E1E, 1 px, every 10 px | #AAA4AF on #FFFFFF, every 10 px | published |

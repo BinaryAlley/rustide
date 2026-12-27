@@ -556,6 +556,7 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_change_mark_scroll_width: LogicalPixels::new(6.0),
         editor_change_mark_scroll_min_height: LogicalPixels::new(3.0),
         comparison_sign_strip_width: LogicalPixels::new(8.0),
+        comparison_sign_strip_gap: LogicalPixels::new(2.0),
         comparison_word_border_width: LogicalPixels::new(2.0),
         comparison_filler_line_width: LogicalPixels::new(1.0),
         comparison_filler_line_distance: LogicalPixels::new(10.0),

@@ -56,6 +56,8 @@ pub(crate) struct DifferingLine {
 pub(crate) struct ComparisonMetrics {
     /// The width of the strip with the signs.
     pub(crate) sign_strip_width: f32,
+    /// How far the strip is from the text.
+    sign_strip_gap: f32,
     /// The thickness of the border of a changed word.
     pub(crate) word_border: f32,
     /// The thickness of the slanted lines in the room for lines that only the other text has.
@@ -71,11 +73,18 @@ impl ComparisonMetrics {
     pub(crate) fn of(metrics: &ThemeMetrics, scale: f32, display: DifferenceDisplay) -> Self {
         Self {
             sign_strip_width: metrics.comparison_sign_strip_width.get() * scale,
+            sign_strip_gap: metrics.comparison_sign_strip_gap.get() * scale,
             word_border: metrics.comparison_word_border_width.get(),
             filler_line_width: metrics.comparison_filler_line_width.get(),
             filler_line_distance: metrics.comparison_filler_line_distance.get(),
             display,
         }
+    }
+
+    /// Returns where the strip with the signs is, beside a text that begins at `text_left` (COMPARE-031).
+    pub(crate) fn sign_strip(&self, text_left: f32) -> Range<f32> {
+        let end = text_left - self.sign_strip_gap;
+        end - self.sign_strip_width..end
     }
 }
 
@@ -200,10 +209,10 @@ impl ComparisonFrame {
         window: &mut Window,
     ) {
         let colors = SideColors::of(colors, self.side);
-        let strip_left = geometry.text_left - metrics.sign_strip_width;
+        let Range { start: strip_left, end: strip_right } = metrics.sign_strip(geometry.text_left);
         let fill_at =
             |place: FrameRectangle, color: ThemeColor| fill(Bounds::new(at(place.left, place.top), size(px(place.width), px(place.height))), to_color(color));
-        for (place, has_words) in self.line_fills(metrics.display, (geometry.text_left, width)) {
+        for (place, has_words) in self.line_fills(metrics.display, (strip_right, width)) {
             window.paint_quad(fill_at(place, if has_words { colors.line_with_words } else { colors.line }));
             let strip = FrameRectangle { left: strip_left, width: metrics.sign_strip_width, ..place };
             window.paint_quad(fill_at(strip, colors.line));

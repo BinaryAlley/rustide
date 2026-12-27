@@ -243,6 +243,8 @@ pub struct ThemeMetrics {
     pub editor_change_mark_scroll_min_height: LogicalPixels,
     /// The width of the strip with the signs beside the lines of a comparison that differ (COMPARE-031).
     pub comparison_sign_strip_width: LogicalPixels,
+    /// How far that strip is from the text (COMPARE-031).
+    pub comparison_sign_strip_gap: LogicalPixels,
     /// The thickness of the border of the marked words of a comparison (COMPARE-032).
     pub comparison_word_border_width: LogicalPixels,
     /// The thickness of the slanted lines where one text of a comparison has no line (COMPARE-033).
