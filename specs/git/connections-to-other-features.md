@@ -256,3 +256,24 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
    a comparison take larger ones, and up to which size? *Settled (2026-12-26):* a comparison takes up to 16 MiB; the change
    marks keep their limit.
    a comparison take larger ones, and up to which size?
+7. What does the tab of Blame (Annotate) say when its title is long, what is its tooltip, and which file does a click on
+   a commit's id show first?
+   **Observed 2026-12-27:** The captures are kept in `plan/inspiration/observer-2026-12-27/`.
+   - **Title:** the file's name, a semicolon, the short id of the last commit of the branch, a space and "(Annotated)":
+     "Tree.cs;82d3ed4a (Annotated)". It is the checked out commit, not the last one that changed the file
+     (2026-12-27-09-29-29.png). A long one is cut in the middle, so that its end stays: "OrchardInvent...eb (Annotated)"
+     keeps only two letters of the id (2026-12-27-09-30-32.png). Ordinary documents are cut in the same way. Tabs did
+     not get narrower with seven of them open; whether they do when the row is full was not seen.
+   - **Tooltip:** the whole title, without the folder: "OrchardInventoryReportForTheWholeSeason.cs;5a05b6eb (Annotated)"
+     (2026-12-27-09-30-50.png). An ordinary document's tab shows its full path instead.
+   - **A click on an id** opens the tab "Commit 9de392e7" among the documents. It shows the topmost file of that
+     commit's tree, here `.gitignore`, and not the annotated file, which was the fourth of five; nothing in the tree
+     points to the annotated one (2026-12-27-09-29-52.png). The pointer changes its shape over the id, and its tooltip
+     is "View details".
+   - **A commit opened from the history** by a double click shows the topmost file too: `Alley.cs` of `Alley.cs`,
+     `Tree.cs` and `Zone.cs`. It opened in the lower half of the Git Repository window, headed "Commit 0c0c19f9", not in
+     a tab (2026-12-27-09-28-53.png).
+   - **White space:** the lines that had only more spaces at the start or at the end kept the note of their old commit;
+     the one with more spaces inside and the added one had "Local". "Ignore Trim Whitespace" was on in comparisons;
+     whether that matters was not tried. GITLINK-042 does not say what such lines show.
+   - The column was 144 px wide at 90% editor zoom, with the fills of GITLINK-040, where 200 px are given: differs.
