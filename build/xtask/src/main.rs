@@ -6,13 +6,13 @@ use std::{
 };
 
 use anyhow::Context;
-use xtask::run_task;
+use xtask::run_command_line;
 
-/// Runs the task named by the first command-line argument, with the cargo that started this program.
+/// Runs the task that the command line names, with the cargo that started this program.
 fn main() -> anyhow::Result<()> {
-    let task_name = env::args().nth(1);
+    let arguments: Vec<String> = env::args().skip(1).collect();
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let report = run_task(task_name.as_deref(), &cargo)?;
+    let report = run_command_line(&arguments, &cargo)?;
     writeln!(io::stdout(), "{report}").context("writing the result")?;
     Ok(())
 }

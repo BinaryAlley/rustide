@@ -6,6 +6,21 @@ use anyhow::{Context, bail};
 
 use crate::{WorkspaceMetadata, find_layer_violations, perf};
 
+/// The names of the tasks, as errors list them.
+const TASKS: &str = "layers, perf";
+
+/// Runs the task that `arguments`, those behind the name of this program, begin with, as [`run_task`] does. No task takes arguments of its own.
+///
+/// # Errors
+///
+/// Returns an error when something stands behind the name of the task, before anything of it runs, and when [`run_task`] does.
+pub fn run_command_line(arguments: &[String], cargo: &OsStr) -> anyhow::Result<String> {
+    if let [task_name @ ("layers" | "perf"), unknown, ..] = arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        bail!("unknown argument `{unknown}`; the task {task_name} takes no arguments, and the tasks are: {TASKS}");
+    }
+    run_task(arguments.first().map(String::as_str), cargo)
+}
+
 /// Runs the task named `task_name`, calling the cargo at `cargo` where the task needs it, and returns the line to report when the task passes.
 ///
 /// # Errors
@@ -15,8 +30,8 @@ pub fn run_task(task_name: Option<&str>, cargo: &OsStr) -> anyhow::Result<String
     match task_name {
         Some("layers") => check_layers(cargo),
         Some("perf") => perf::run_perf(cargo, &perf::repository_root()?),
-        Some(unknown_task) => bail!("unknown task `{unknown_task}`; the tasks are: layers, perf"),
-        None => bail!("no task given; the tasks are: layers, perf"),
+        Some(unknown_task) => bail!("unknown task `{unknown_task}`; the tasks are: {TASKS}"),
+        None => bail!("no task given; the tasks are: {TASKS}"),
     }
 }
 
