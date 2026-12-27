@@ -268,10 +268,11 @@ pub(crate) fn absolute_path_text(top_folder: &Path, relative_path: Option<&Repos
     RepositoryPath::from_bytes(bytes).to_text()
 }
 
-/// Returns the path on disk of the file with `relative_path` below `top_folder`, or `None` when no file on this computer can have that name.
+/// Returns the path on disk of the file with `relative_path` below `top_folder`, or `None` when no file on this computer can have that name. It is written as
+/// the system writes paths, because the language services know a file by the text of its path.
 pub(crate) fn absolute_os_path(top_folder: &Path, relative_path: &RepositoryPath) -> Option<PathBuf> {
     let relative = rustide_platform::path_from_bytes(relative_path.as_bytes())?;
-    Some(top_folder.join(relative))
+    Some(top_folder.join(relative).components().collect())
 }
 
 /// Returns the rows of the context menu of the row `row` of `section` (GITCHANGES-083, GITCHANGES-084, GITCONFLICT-020).
@@ -382,3 +383,7 @@ fn conflict_menu(path: &str, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuI
         MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", path)),
     ]
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/changes_rows.rs"]
+mod tests;
