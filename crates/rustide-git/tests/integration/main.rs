@@ -62,6 +62,7 @@ mod git_program;
 mod git_service;
 mod git_shell;
 mod git_window;
+mod history_details_tab;
 mod history_operations;
 mod hostile_input;
 mod identity_dialog;

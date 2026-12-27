@@ -543,9 +543,16 @@ All of this is a decision of 2026-12-18.
   - Everything that the tab reads, shows, links to or offers in a menu is asked of that repository, whichever is shown
     meanwhile. A command that names a commit takes the repository of the active tab when that tab names the commit and
     the file is in its repository, and otherwise the one that is shown. For an agent that counts only when the file of
-    the tab is open to it.
+    the tab is open to it. Opening the details of a commit in a tab from the tab that has them already opens those of
+    the repository that is shown.
   - What cannot be done while another repository is shown is disabled, and not refused afterwards: "View History", "Open"
-    and "Blame (Annotate)" of a commit's file, and staging or unstaging a difference.
+    and "Blame (Annotate)" of a commit's file, staging or unstaging a difference or a compared file, and reverting,
+    resetting to, amending, tagging and cherry-picking a commit in the tab with its details.
+  - Such a change never reaches the repository that is shown instead. A command that changes the shown repository and names
+    the commit of the active tab, by its whole id or by its first digits, is refused for people and agents while that tab
+    belongs to another repository, also when both are copies with the same commit. A question, or the dialog of a new tag
+    or of a squash, that was opened for one repository does nothing when another one is shown by the time it is answered
+    (decision, 2026-12-27).
   - A tab that follows the last commit follows that of its own repository. While another one is shown it stays as it is.
   - An annotated file, and a file compared with the last commit, belong to the repository that the file is in now, which is
     found anew with each reading. So a repository that was made around the file since is asked once it is shown.

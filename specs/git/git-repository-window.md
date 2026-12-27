@@ -202,7 +202,19 @@ THEMEDARK-175 to THEMEDARK-183.
   - A tab with the details of a commit belongs to the repository that it was opened from (GITBASE-104). Its state tells
     `author`, `committer` and `date` as `git.history` does (decision, 2026-12-27).
   - "Open in New Tab" shows the same comparison and the same tree of files, side by side as in the details, with a chosen
-    file and collapsed folders of its own (decision).
+    file and collapsed folders of its own (decision). Its right part is the one of the details, with all lines, links and
+    "..." menus (observed), and a message that is edited in it stays its own (decision).
+  - The commands `git.edit-commit-message`, `git.copy-commit-id`, `git.copy-commit-details` and `git.show-new-tag-dialog`
+    are about the commit of such a tab while it is the active one and they name no commit or this one; what they name
+    otherwise is looked up in the window. "Go to Parent" opens the details of the first parent in a tab there, of the same
+    repository, because the tab stays that of its commit, and "Go to Child" is disabled (decision, 2026-12-27).
+  - The state of such a tab, and `details` of `git.history`, tell `canRevert`, `canReset`, `canAmend`, `tags`,
+    `isEditingMessage` and `editedMessage` (decision, 2026-12-27).
+  - While another repository is shown than that of the tab, "Revert", "Reset ▾", "Edit" and "Amend" are disabled, and so
+    are "New Tag..." and "Cherry-Pick" (GITBASE-104). The tags, and whether "Edit" is there, stay as they were known last.
+    A message that is being edited is kept (decision, 2026-12-27).
+  - When another repository is shown, the details in the window close, because its history does not have the commit; so
+    they do when the other one is a copy (decision, 2026-12-27).
   - `git.open-commit-details-in-new-tab` opens the commit that its argument `commit` names, found as
     `git.show-commit-details` finds it, and without one the commit whose details are shown. The selected commit and the
     details in the window stay as they are. A named commit is opened also while the window is not open; when its history

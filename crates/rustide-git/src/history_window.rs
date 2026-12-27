@@ -12,11 +12,12 @@ use std::{
 use async_channel::Sender;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, AsyncApp, Bounds, ClickEvent, ClipboardItem, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    Image, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle, WeakEntity, Window, canvas, div, img,
+    Image, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle, WeakEntity, Window, canvas, div, img,
     prelude::FluentBuilder as _, px, transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
+use rustide_platform::is_same_path;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, FileAccess, ListScrollBar, MenuPopup,
@@ -34,21 +35,22 @@ use crate::{
     changes_commands::{FETCH, MANAGE_BRANCHES, PULL, PUSH_REMOTE, SYNC, VIEW_FILE_HISTORY},
     changes_model::{shown_in_lines, shown_on_one_line},
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
+    commit_details_pane::{CommitDetailsMenu, CommitDetailsMenuRequested, CommitDetailsPane, render_button},
     commit_file_tree::CommitTreeRow,
     compare_commands::may_read,
     git_commands::{CHECKOUT_BRANCH, CLOSE_MESSAGE, REFRESH, SET_BRANCH_FILTER, VIEW_GIT_REPOSITORY as OPEN_GIT_REPOSITORY},
     git_settings::CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
     history_author::{color_index, initials},
     history_commands::{
-        AMEND_COMMIT_MESSAGE, CANCEL_EDIT_COMMIT_MESSAGE, CANCEL_NEW_TAG, CANCEL_SQUASH, CLEAR_TOGGLED_BRANCHES, CLOSE_COMMIT_DETAILS, CONFIRM_NEW_TAG,
-        CONFIRM_SQUASH, COPY_COMMIT_DETAILS, COPY_COMMIT_ID, EDIT_COMMIT_MESSAGE, GO_TO_CHILD, GO_TO_PARENT, GRAPH_COLOR_NAMES, KEY_CONTEXT, NEW_TAG,
-        OPEN_COMMIT_DETAILS_IN_TAB, REVERT_COMMIT, SELECT_BRANCH, SELECT_COMMIT, SELECT_COMMIT_WITH_CTRL, SET_HISTORY_FILTER, SET_NEW_TAG_MESSAGE,
-        SET_NEW_TAG_NAME, SET_SQUASH_MESSAGE, SHOW_COMMIT_DETAILS, SHOW_NEW_TAG_DIALOG, SHOW_SQUASH_DIALOG, SQUASH_COMMITS, TOGGLE_BRANCH_FOLDER,
-        TOGGLE_BRANCH_IN_HISTORY, TOGGLE_BRANCHES_PANE, TOGGLE_COMMIT_DETAILS_FULL_HEIGHT, TOGGLE_FIRST_PARENT, TOGGLE_HISTORY_BAND,
-        TOGGLE_LOCAL_BRANCH_LABELS, TOGGLE_REMOTE_BRANCH_LABELS, TOGGLE_TAG_LABELS, TOGGLE_UNSYNCED_ONLY, branch_context_menu, commit_context_menu,
-        details_changes_menu, details_more_menu, remote_folder_context_menu, reset_submenu, tag_context_menu, window_commands,
+        CANCEL_EDIT_COMMIT_MESSAGE, CANCEL_NEW_TAG, CANCEL_SQUASH, CLEAR_TOGGLED_BRANCHES, CLOSE_COMMIT_DETAILS, CONFIRM_NEW_TAG, CONFIRM_SQUASH,
+        COPY_COMMIT_DETAILS, COPY_COMMIT_ID, EDIT_COMMIT_MESSAGE, GO_TO_CHILD, GO_TO_PARENT, GRAPH_COLOR_NAMES, KEY_CONTEXT, NEW_TAG,
+        OPEN_COMMIT_DETAILS_IN_TAB, SELECT_BRANCH, SELECT_COMMIT, SELECT_COMMIT_WITH_CTRL, SET_HISTORY_FILTER, SET_NEW_TAG_MESSAGE, SET_NEW_TAG_NAME,
+        SET_SQUASH_MESSAGE, SHOW_COMMIT_DETAILS, SHOW_NEW_TAG_DIALOG, SHOW_SQUASH_DIALOG, SQUASH_COMMITS, TOGGLE_BRANCH_FOLDER, TOGGLE_BRANCH_IN_HISTORY,
+        TOGGLE_BRANCHES_PANE, TOGGLE_COMMIT_DETAILS_FULL_HEIGHT, TOGGLE_FIRST_PARENT, TOGGLE_HISTORY_BAND, TOGGLE_LOCAL_BRANCH_LABELS,
+        TOGGLE_REMOTE_BRANCH_LABELS, TOGGLE_TAG_LABELS, TOGGLE_UNSYNCED_ONLY, branch_context_menu, commit_context_menu, remote_folder_context_menu,
+        tag_context_menu, window_commands,
     },
-    history_details_tab::open_commit_details_tab,
+    history_details_tab::{addressed_tab, open_commit_details_tab},
     history_dialogs::{open_new_tag_dialog, open_squash_dialog},
     history_filter::{EarlierFilters, HistoryFilter, HistoryFilterField},
     history_graph::{GraphCarry, GraphRow, layout_graph, layout_graph_first_parent},
@@ -70,9 +72,6 @@ const PAGE_SIZE: usize = 200;
 
 /// How many of the newest commits the window shares with the Git service for checks before a question (GITHISTORY-061, GITHISTORY-062).
 const KNOWN_HISTORY_LIMIT: usize = 2_000;
-
-/// The label of the Reset link in the commit details (GITHISTORY-050).
-const RESET_LINK_LABEL: &str = "Reset ▾";
 
 /// What the window asks its background task for when a state read goes past the commits that were read so far (GITHISTORY-091).
 #[derive(Debug, Clone, Copy)]
@@ -107,14 +106,10 @@ enum ContextTarget {
     Commit(String),
     /// A file row in the commit details.
     File(PathBuf),
-    /// The "..." button beside Reset in the commit details.
-    DetailsMore,
-    /// The "..." button of the Changes section in the commit details.
-    DetailsChanges,
+    /// A button of the right part of the commit details.
+    Details(CommitDetailsMenu),
     /// The drop-down arrow of Filter History, with the earlier texts.
     EarlierFilters,
-    /// The "Reset" link in the commit details.
-    ResetLink,
 }
 
 /// A popup that is open, with what it belongs to.
@@ -139,6 +134,8 @@ enum HistoryRow {
 /// The form of the New Tag dialog (GITHISTORY-060).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NewTagForm {
+    /// The top folder of the repository that the dialog was opened for, which alone gets the tag (GITBASE-104).
+    top_folder: PathBuf,
     /// The commit the tag points at.
     pub(crate) commit: String,
     /// The name typed.
@@ -150,6 +147,8 @@ pub(crate) struct NewTagForm {
 /// The form of the Squash Commits dialog (GITHISTORY-062).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SquashForm {
+    /// The top folder of the repository that the dialog was opened for, in which alone something is squashed (GITBASE-104).
+    top_folder: PathBuf,
     /// The commits to squash, oldest first.
     pub(crate) commits: Vec<String>,
     /// The message typed.
@@ -185,10 +184,6 @@ pub struct GitRepositoryWindow {
     /// The box that filters the history (GITHISTORY-022).
     history_filter_field: Entity<TextField>,
 
-    /// The box that edits the message of the newest commit (GITHISTORY-051), while it is edited.
-    edit_message_field: Option<Entity<TextField>>,
-    /// The text of the message being edited.
-    edited_message: String,
     /// Whether the window has been opened at least once; reading starts then.
     has_been_opened: bool,
     /// The top folder whose branches and tags were read.
@@ -249,16 +244,12 @@ pub struct GitRepositoryWindow {
     selected_commit: Option<String>,
     /// The commits selected together with the selected one with Ctrl (GITHISTORY-060).
     multi_selected: BTreeSet<String>,
-    /// The commit whose details are shown, if they are (GITHISTORY-050).
-    details_commit: Option<String>,
-    /// The commit whose details are shown when the history does not list it, such as one of another branch (GITHISTORY-050).
-    unlisted_commit: Option<HistoryCommit>,
+    /// The right part of the details, with the commit that they show, if any (GITHISTORY-050).
+    details: Entity<CommitDetailsPane>,
     /// The search for the commit whose details are to be shown, which ends when it is dropped.
     finding_commit: Option<Task<()>>,
     /// Whether the commit details take the whole height (GITHISTORY-050).
     is_details_full_height: bool,
-    /// Whether the message of the newest commit is being edited (GITHISTORY-051).
-    is_editing_message: bool,
     /// The files of that commit, with the comparison of the chosen one (COMPARE-072).
     details_files: Entity<CommitDetailsFiles>,
     /// Whether the branches part at the left is collapsed to its strip (GITHISTORY-003).
@@ -281,10 +272,6 @@ pub struct GitRepositoryWindow {
     scroll: UniformListScrollHandle,
     /// The history's scroll bar.
     scroll_bar: ListScrollBar,
-    /// The scroll position of the commit details' message box.
-    message_scroll: ScrollHandle,
-    /// The scroll bar of the commit details' message box.
-    message_scroll_bar: ListScrollBar,
     /// Whether the bands of the history are collapsed: the incoming and the local one.
     is_incoming_collapsed: bool,
     /// Whether the band of the local history is collapsed.
@@ -315,7 +302,7 @@ pub struct GitRepositoryWindow {
     /// The window of the Squash Commits dialog, while it is open (GITHISTORY-062).
     squash_dialog: Option<ModalDialog>,
     /// The subscriptions to the service, the boxes, the trees and the settings.
-    subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl fmt::Debug for GitRepositoryWindow {
@@ -347,6 +334,7 @@ impl GitRepositoryWindow {
             tree
         });
         let details_files = context.new(|files_context| CommitDetailsFiles::new(service, files_context));
+        let details = context.new(|details_context| CommitDetailsPane::new(service, details_files.clone(), details_context));
         let (request_sender, requests) = async_channel::unbounded();
         let subscriptions = vec![
             context.observe(service, |this, _, context| this.service_changed(context)),
@@ -354,6 +342,12 @@ impl GitRepositoryWindow {
             context.subscribe(&history_filter_field, |this, _, event: &TextFieldEvent, context| this.history_filter_changed(event, context)),
             context.subscribe(&tree, |this, _, event: &TreeViewEvent, context| this.tree_event(event, context)),
             context.observe(&details_files, |_, _, context| context.notify()),
+            context.observe(&details, |_, _, context| context.notify()),
+            context.subscribe(&details, |this, _, CommitDetailsMenuRequested(menu, position), context| {
+                this.pending_context_position = Some(*position);
+                this.pending_context_target = Some(ContextTarget::Details(*menu));
+                context.notify();
+            }),
             context.subscribe(&details_files, |this, _, event, context| this.follow_details_files(event, context)),
             context.observe_global::<SettingsRegistry>(|this, context| {
                 this.request_author_pictures(&this.commits, context);
@@ -381,8 +375,6 @@ impl GitRepositoryWindow {
             tree,
             branch_filter_field,
             history_filter_field,
-            edit_message_field: None,
-            edited_message: String::new(),
             has_been_opened: false,
             refs_top: None,
             refs: None,
@@ -413,11 +405,9 @@ impl GitRepositoryWindow {
             rows: Vec::new(),
             selected_commit: None,
             multi_selected: BTreeSet::new(),
-            details_commit: None,
-            unlisted_commit: None,
+            details,
             finding_commit: None,
             is_details_full_height: false,
-            is_editing_message: false,
             details_files,
 
             is_left_collapsed: false,
@@ -430,8 +420,6 @@ impl GitRepositoryWindow {
             context_tree_row: None,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
-            message_scroll: ScrollHandle::new(),
-            message_scroll_bar: ListScrollBar::default(),
             is_incoming_collapsed: true,
             is_local_collapsed: false,
             incoming_collapsed_chosen: false,
@@ -446,7 +434,7 @@ impl GitRepositoryWindow {
             new_tag_dialog: None,
             squash_dialog: None,
             request_sender,
-            subscriptions,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -1218,7 +1206,7 @@ impl GitRepositoryWindow {
     /// Opens the context menu of the selected commit directly below its row, which is scrolled into view first, unless the details of a commit cover the list
     /// (GITHISTORY-060, CTXMENU-010).
     fn open_menu_of_selected_commit(&mut self, context: &mut Context<'_, Self>) {
-        if self.details_commit.is_some() && self.is_details_full_height {
+        if self.details_commit(context).is_some() && self.is_details_full_height {
             return;
         }
         let (Some(row), Some(commit)) = (self.selected_row_index(), self.selected_commit.clone()) else { return };
@@ -1277,9 +1265,20 @@ impl GitRepositoryWindow {
         &self.details_files
     }
 
-    /// Lets the files be those of the commit whose details are shown (GITHISTORY-050).
-    fn show_details_files(&self, context: &mut Context<'_, Self>) {
-        self.details_files.update(context, |files, files_context| files.show(self.details_commit.as_deref(), files_context));
+    /// Shows the details of `commit`, which belongs to the repository that is shown (GITHISTORY-050).
+    fn show_details_of(&self, commit: HistoryCommit, context: &mut Context<'_, Self>) {
+        let Some(top_folder) = self.top_folder(context) else { return };
+        self.details_files.update(context, |files, files_context| files.show(Some(&commit.id), files_context));
+        self.details.update(context, |details, details_context| details.show(commit, top_folder, details_context));
+        context.notify();
+    }
+
+    /// Closes the details of a commit (GITHISTORY-050).
+    fn close_details(&mut self, context: &mut Context<'_, Self>) {
+        self.finding_commit = None;
+        self.details.update(context, CommitDetailsPane::clear);
+        self.details_files.update(context, |files, files_context| files.show(None, files_context));
+        context.notify();
     }
 
     /// Puts the files of the commit into the state `git.commit-files` (GITHISTORY-091), and opens the context menu of a file.
@@ -1305,15 +1304,9 @@ impl GitRepositoryWindow {
         }
     }
 
-    /// Returns the commit whose details are shown, if it was read.
-    fn details_commit_info(&self) -> Option<&HistoryCommit> {
-        let id = self.details_commit.as_deref()?;
-        self.commits.iter().chain(&self.unlisted_commit).find(|commit| commit.id == id)
-    }
-
-    /// Returns whether the commit `commit` is the newest commit of the current branch, which can be amended (GITHISTORY-051).
-    fn is_newest_commit(&self, app: &App, commit: &str) -> bool {
-        self.service.read(app).state().snapshot().is_some_and(|snapshot| snapshot.commit.as_deref() == Some(commit))
+    /// Returns the commit whose details are shown, if they are.
+    fn details_commit<'app>(&self, app: &'app App) -> Option<&'app HistoryCommit> {
+        self.details.read(app).commit()
     }
 }
 
@@ -1394,7 +1387,7 @@ fn field_style(style: TextFieldStyle) -> TextFieldStyle {
 }
 
 /// Runs `command` with `arguments` once the current update is over, as a click or a key of the window does.
-pub(crate) fn run_command_later(context: &mut Context<'_, GitRepositoryWindow>, command: CommandId, arguments: CommandArguments) {
+pub(crate) fn run_command_later<View: 'static>(context: &mut Context<'_, View>, command: CommandId, arguments: CommandArguments) {
     context.defer(move |app| {
         let outcome = CommandDispatcher::run(command, &arguments, app);
         tracing::debug!(%command, ?outcome, "Git Repository window command");
@@ -1492,6 +1485,11 @@ impl GitRepositoryWindow {
     /// GITHISTORY-038).
     fn service_changed(&mut self, context: &mut Context<'_, Self>) {
         self.update_title(context);
+        // Its history does not have the commit (GITHISTORY-050).
+        let details_folder = self.details.read(context).top_folder();
+        if self.top_folder(context).zip(details_folder).is_some_and(|(shown, of_details)| !is_same_path(&shown, of_details)) {
+            self.close_details(context);
+        }
         let (number, epoch) = {
             let service = self.service.read(context);
             (service.state_number(), service.refs_epoch())
@@ -1601,11 +1599,8 @@ impl GitRepositoryWindow {
             }
             PendingOpen::Commit(text) => {
                 if let Some(index) = self.find_commit(&text) {
-                    let id = self.commits.get(index).map(|commit| commit.id.clone());
                     self.pending_open = None;
-                    if let Some(id) = id {
-                        self.select_commit_id(&id, context);
-                    }
+                    self.select_listed_commit(index, context);
                 } else if self.has_more && !self.is_loading_history {
                     self.load_more(context);
                 } else if !self.is_loading_history && !self.commits.is_empty() {
@@ -1635,17 +1630,14 @@ impl GitRepositoryWindow {
         });
     }
 
-    /// Selects the commit with the whole id `id` and scrolls it into view (GITHISTORY-013, GITHISTORY-090).
-    fn select_commit_id(&mut self, id: &str, context: &mut Context<'_, Self>) {
-        self.selected_commit = Some(id.to_owned());
+    /// Selects the commit at `index` of those that were read and scrolls it into view (GITHISTORY-013, GITHISTORY-090).
+    fn select_listed_commit(&mut self, index: usize, context: &mut Context<'_, Self>) {
+        let Some(commit) = self.commits.get(index).cloned() else { return };
+        self.selected_commit = Some(commit.id.clone());
         self.multi_selected.clear();
         self.finding_commit = None;
-        if self.details_commit.is_some() && self.details_commit.as_deref() != Some(id) {
-            self.details_commit = Some(id.to_owned());
-            self.is_editing_message = false;
-            self.edit_message_field = None;
-            self.message_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-            self.show_details_files(context);
+        if self.details_commit(context).is_some_and(|shown| shown.id != commit.id) {
+            self.show_details_of(commit, context);
         }
         if let Some(row_index) = self.selected_row_index() {
             self.scroll.scroll_to_item(row_index, gpui::ScrollStrategy::Nearest);
@@ -1659,7 +1651,7 @@ impl GitRepositoryWindow {
         match id {
             OPEN_GIT_REPOSITORY | MANAGE_BRANCHES => self.open_window(arguments, context),
             GO_TO_CHILD => self.go_to_child(context),
-            GO_TO_PARENT => self.go_to_parent(context),
+            GO_TO_PARENT => self.go_to_parent(arguments, context),
             SELECT_BRANCH => self.select_branch(arguments, context),
             TOGGLE_BRANCH_IN_HISTORY => self.toggle_branch_in_history(arguments, context),
             CLEAR_TOGGLED_BRANCHES => self.clear_toggled_branches(context),
@@ -1696,12 +1688,7 @@ impl GitRepositoryWindow {
             SELECT_COMMIT_WITH_CTRL => self.select_commit(arguments, NotExtend::Toggle, context),
             SHOW_COMMIT_DETAILS => self.show_commit_details(arguments, context),
             CLOSE_COMMIT_DETAILS => {
-                self.details_commit = None;
-                self.finding_commit = None;
-                self.show_details_files(context);
-                self.is_editing_message = false;
-                self.edit_message_field = None;
-                context.notify();
+                self.close_details(context);
                 Ok(())
             }
             TOGGLE_COMMIT_DETAILS_FULL_HEIGHT => {
@@ -1776,9 +1763,8 @@ impl GitRepositoryWindow {
                 Ok(())
             }
             CANCEL_EDIT_COMMIT_MESSAGE => {
-                self.is_editing_message = false;
-                self.edit_message_field = None;
-                context.notify();
+                let edited = addressed_tab(arguments, context).unwrap_or_else(|| self.details.clone());
+                edited.update(context, CommitDetailsPane::cancel_edit);
                 Ok(())
             }
             _ => Err(format!("The Git Repository window does not know the command {id}.")),
@@ -1794,8 +1780,17 @@ impl GitRepositoryWindow {
         context.notify();
     }
 
-    /// Selects the commit before the selected one (GITHISTORY-020, GITHISTORY-060).
-    fn go_to_parent(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+    /// Selects the commit before the selected one (GITHISTORY-020, GITHISTORY-060). In a tab with the details of a commit it opens those of the parent in a tab
+    /// (GITHISTORY-050).
+    fn go_to_parent(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if let Some(tab) = addressed_tab(arguments, context) {
+            let shown = tab.read(context);
+            let parent = shown.commit().and_then(|commit| commit.parents.first()).cloned();
+            let (parent, top_folder) = parent.zip(shown.top_folder()).ok_or("The commit has no parent.")?;
+            let repository = TabRepository::at(top_folder, self.service.read(context));
+            self.open_found_commit(repository, parent, None, context);
+            return Ok(());
+        }
         let Some(selected) = self.selected_commit.clone() else { return Err("No commit is selected.".to_owned()) };
         let Some(index) = self.commits.iter().position(|commit| commit.id == selected) else {
             return Err("The selected commit is not in the history.".to_owned());
@@ -1803,10 +1798,10 @@ impl GitRepositoryWindow {
         let Some(parent) = self.commits.get(index).and_then(|commit| commit.parents.first()).cloned() else {
             return Err("The selected commit has no parent.".to_owned());
         };
-        let Some(parent) = self.commits.iter().find(|commit| commit.id == parent).map(|commit| commit.id.clone()) else {
+        let Some(parent) = self.commits.iter().position(|commit| commit.id == parent) else {
             return Err("The parent commit is not in the history that was read.".to_owned());
         };
-        self.select_commit_id(&parent, context);
+        self.select_listed_commit(parent, context);
         Ok(())
     }
 
@@ -1814,14 +1809,14 @@ impl GitRepositoryWindow {
     fn go_to_child(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let Some(selected) = self.selected_commit.clone() else { return Err("No commit is selected.".to_owned()) };
         let Some(child) = self.child_of(&selected) else { return Err("The selected commit has no newer commit in the history.".to_owned()) };
-        self.select_commit_id(&child, context);
+        self.select_listed_commit(child, context);
         Ok(())
     }
 
-    /// Returns the id of the nearest newer commit of the line of `commit`, if it is in the history.
-    fn child_of(&self, commit: &str) -> Option<String> {
+    /// Returns the index of the nearest newer commit of the line of `commit`, if it is in the history.
+    fn child_of(&self, commit: &str) -> Option<usize> {
         let index = self.commits.iter().position(|known| known.id == commit)?;
-        self.commits.iter().take(index).rev().find(|candidate| candidate.parents.iter().any(|parent| parent == commit)).map(|candidate| candidate.id.clone())
+        self.commits.get(..index)?.iter().rposition(|candidate| candidate.parents.iter().any(|parent| parent == commit))
     }
 
     /// Returns the index of the parent of the selected commit in the history, if it is there.
@@ -1941,7 +1936,7 @@ impl GitRepositoryWindow {
         match extend {
             NotExtend::No => {
                 self.multi_selected.clear();
-                self.select_commit_id(&id, context);
+                self.select_listed_commit(index, context);
             }
             NotExtend::Toggle => {
                 if was_selected {
@@ -1963,22 +1958,20 @@ impl GitRepositoryWindow {
             return Err("The history is not open. The Git Repository window shows it.".to_owned());
         }
         self.finding_commit = None;
-        let listed = self.find_commit(&text).and_then(|index| self.commits.get(index)).map(|commit| commit.id.clone());
-        let Some(id) = listed else {
+        let listed = self.find_commit(&text).and_then(|index| self.commits.get(index)).cloned();
+        let Some(commit) = listed else {
             let shown = TabRepository::shown(self.service.read(context).state().usable_snapshot()?);
             let finding = self.find_unlisted_commit(&shown, self.commit_named(&text).unwrap_or(text), context, |this, commit, found_context| {
-                let whole_id = commit.id.clone();
-                this.unlisted_commit = Some(commit);
-                this.show_details_of(whole_id, found_context);
+                this.show_details_of(commit, found_context);
             });
             self.finding_commit = Some(finding);
             return Ok(());
         };
-        if self.selected_commit.as_deref() != Some(id.as_str()) {
-            self.selected_commit = Some(id.clone());
+        if self.selected_commit.as_deref() != Some(commit.id.as_str()) {
+            self.selected_commit = Some(commit.id.clone());
             self.multi_selected.clear();
         }
-        self.show_details_of(id, context);
+        self.show_details_of(commit, context);
         Ok(())
     }
 
@@ -2014,25 +2007,13 @@ impl GitRepositoryWindow {
         })
     }
 
-    /// Shows the details of the commit with the whole id `id`.
-    fn show_details_of(&mut self, id: String, context: &mut Context<'_, Self>) {
-        if self.details_commit.as_deref() != Some(id.as_str()) {
-            self.details_commit = Some(id);
-            self.is_editing_message = false;
-            self.edit_message_field = None;
-            self.message_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        }
-        // Also for the same commit, which can be one of a copy that is shown by now.
-        self.show_details_files(context);
-        context.notify();
-    }
-
     /// Opens the details of the commit that `arguments` names, or of the one whose details are shown, in a tab of their own, with the file that they name, if
     /// any (GITHISTORY-050). What the window shows stays as it is. A commit beside a line of the active tab is one of the repository of that tab (GITBASE-104).
     fn open_details_in_new_tab(&self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let file = arguments.get("path").map(|_| path_argument(arguments)).transpose()?;
         let git = self.service.read(context);
-        let noted = arguments.get("commit").and_then(|commit| git.repository_of_noted_commit(commit, context));
+        let named = arguments.get("commit");
+        let noted = named.and_then(|commit| git.repository_of_noted_commit(commit, context));
         let is_elsewhere = noted.as_ref().is_some_and(|repository| !git.shows_repository(&repository.top_folder));
         let repository = noted.map_or_else(|| git.state().usable_snapshot().map(TabRepository::shown), Ok)?;
         if let Some(wanted) = &file {
@@ -2040,7 +2021,7 @@ impl GitRepositoryWindow {
             check_named(&repository.top_folder, wanted, &FileAccess::now(context))?;
         }
         let Some(text) = arguments.get("commit") else {
-            let shown = self.details_commit_info().cloned().ok_or_else(|| "No commit's details are shown.".to_owned())?;
+            let shown = self.details_commit(context).cloned().ok_or_else(|| "No commit's details are shown.".to_owned())?;
             return open_commit_details_tab(&self.service, &self.documents, repository, shown, file, context);
         };
         // The window lists the commits of the repository that is shown.
@@ -2049,6 +2030,12 @@ impl GitRepositoryWindow {
             return open_commit_details_tab(&self.service, &self.documents, repository, listed, file, context);
         }
         let id = self.commit_named(text).filter(|_| !is_elsewhere).unwrap_or_else(|| text.to_owned());
+        self.open_found_commit(repository, id, file, context);
+        Ok(())
+    }
+
+    /// Opens the details of the commit of `repository` whose id begins with `id` in a tab of its own once it was found, with `file` if one is wanted.
+    fn open_found_commit(&self, repository: TabRepository, id: String, file: Option<RepositoryPath>, context: &Context<'_, Self>) {
         let origin = CommandDispatcher::origin(context);
         let searched = repository.clone();
         let finding = self.find_unlisted_commit(&searched, id, context, move |this, commit, found_context| {
@@ -2061,62 +2048,52 @@ impl GitRepositoryWindow {
         });
         // Each such command opens a tab of its own, so a later one does not take the place of this one.
         finding.detach();
-        Ok(())
     }
 
-    /// Returns the commit that a command acts on: the argument, the commit whose details are shown, or the selected one.
-    fn target_commit(&self, arguments: &CommandArguments) -> Result<HistoryCommit, String> {
+    /// Returns the commit that a command acts on: that of the active tab when `arguments` name it or none, and otherwise the named one, the one whose details
+    /// are shown, or the selected one (GITHISTORY-050).
+    fn target_commit(&self, arguments: &CommandArguments, app: &App) -> Result<HistoryCommit, String> {
+        if let Some(commit) = addressed_tab(arguments, app).and_then(|tab| tab.read(app).commit().cloned()) {
+            return Ok(commit);
+        }
+        let shown = self.details_commit(app);
         let text = arguments
             .get("commit")
             .map(str::to_owned)
-            .or_else(|| self.details_commit.clone())
+            .or_else(|| shown.map(|commit| commit.id.clone()))
             .or_else(|| self.selected_commit.clone())
             .ok_or_else(|| "No commit is selected.".to_owned())?;
-        if let Some(shown) = self.details_commit_info().filter(|commit| commit.id == text) {
-            return Ok(shown.clone());
+        if let Some(commit) = shown.filter(|commit| commit.id == text) {
+            return Ok(commit.clone());
         }
         let index = self.find_commit(&text).ok_or_else(|| format!("There is no commit {text} in the history."))?;
         self.commits.get(index).cloned().ok_or_else(|| format!("There is no commit {text} in the history."))
     }
 
-    /// Starts editing the message of the newest commit in its details (GITHISTORY-051).
-    fn edit_commit_message(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let commit = self.target_commit(arguments)?;
-        if !self.is_newest_commit(context, &commit.id) {
+    /// Starts editing the message of the newest commit in its details, in the active tab when that shows it (GITHISTORY-051).
+    fn edit_commit_message(&self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if let Some(tab) = addressed_tab(arguments, context) {
+            return tab.update(context, CommitDetailsPane::edit_message);
+        }
+        let commit = self.target_commit(arguments, context)?;
+        let newest = self.service.read(context).state().snapshot().and_then(|snapshot| snapshot.commit.as_ref());
+        if newest != Some(&commit.id) {
             return Err("Only the message of the newest commit of the branch can be edited here.".to_owned());
         }
-        if self.details_commit.as_deref() != Some(commit.id.as_str()) {
-            self.details_commit = Some(commit.id.clone());
-            self.message_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-            self.show_details_files(context);
-        }
-        self.is_editing_message = true;
-        self.edited_message.clone_from(&commit.message);
-        let style = dialog_text_field_style(context);
-        let field = context.new(|field_context| TextField::with_several_lines(&commit.message, style, field_context));
-        let edited_field = field.clone();
-        let subscription = context.subscribe(&field, move |this: &mut Self, _, event: &TextFieldEvent, update_context: &mut Context<'_, Self>| {
-            if matches!(event, TextFieldEvent::Changed) {
-                edited_field.read(update_context).text().clone_into(&mut this.edited_message);
-                update_context.notify();
-            }
-        });
-        self.subscriptions.push(subscription);
-        self.edit_message_field = Some(field);
-        context.notify();
-        Ok(())
+        self.show_details_of(commit, context);
+        self.details.update(context, CommitDetailsPane::edit_message)
     }
 
     /// Copies the whole id of a commit to the clipboard (GITHISTORY-050).
     fn copy_commit_id(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let commit = self.target_commit(arguments)?;
+        let commit = self.target_commit(arguments, context)?;
         context.write_to_clipboard(ClipboardItem::new_string(commit.id));
         Ok(())
     }
 
     /// Copies the whole details of a commit to the clipboard (GITHISTORY-050).
     fn copy_commit_details(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let commit = self.target_commit(arguments)?;
+        let commit = self.target_commit(arguments, context)?;
         let text =
             format!("Commit: {}\nAuthor: {} <{}>\nDate: {}\n\n{}", commit.id, commit.author.name, commit.author.email, commit.author_date, commit.message);
         context.write_to_clipboard(ClipboardItem::new_string(text));
@@ -2125,13 +2102,31 @@ impl GitRepositoryWindow {
 
     /// Opens the dialog that asks for the name and message of a new tag (GITHISTORY-060).
     fn show_new_tag_dialog(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let commit = self.target_commit(arguments)?.id;
+        let commit = self.target_commit(arguments, context)?.id;
+        let top_folder = self.folder_for_dialog(arguments, context)?;
         // The dialog is asked for first, so that one that may not open now leaves no form behind (OPTIONS-005).
         let dialog = open_new_tag_dialog(&context.entity(), context).map_err(|error| error.to_string())?;
-        self.new_tag_form = Some(NewTagForm { commit, name: String::new(), message: String::new() });
+        self.new_tag_form = Some(NewTagForm { top_folder, commit, name: String::new(), message: String::new() });
         self.new_tag_dialog = dialog;
         context.notify();
         Ok(())
+    }
+
+    /// Returns the top folder of the repository that is shown, for a dialog about commits that `arguments` name.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none, or that the active tab has this commit of another one (GITBASE-104).
+    fn folder_for_dialog(&self, arguments: &CommandArguments, app: &App) -> Result<PathBuf, String> {
+        let git = self.service.read(app);
+        git.check_repository_of_tab(arguments, app)?;
+        git.state().snapshot().map(|snapshot| snapshot.top_folder.clone()).ok_or_else(|| "No repository is open.".to_owned())
+    }
+
+    /// Checks that the repository at `top_folder`, for which a dialog was opened, is still the one that is shown (GITBASE-104).
+    fn check_still_shown(&self, top_folder: &Path, app: &App) -> Result<(), String> {
+        let is_shown = self.service.read(app).shows_repository(top_folder);
+        is_shown.then_some(()).ok_or_else(|| "Nothing was done, because another solution or repository was opened meanwhile.".to_owned())
     }
 
     /// Closes the New Tag dialog without creating a tag (GITHISTORY-060).
@@ -2151,6 +2146,7 @@ impl GitRepositoryWindow {
             return Err("Type a name for the tag first.".to_owned());
         }
         self.close_new_tag_dialog(context);
+        self.check_still_shown(&form.top_folder, context)?;
         let mut arguments = CommandArguments::default().with("tag", tag).with("commit", form.commit);
         if !form.message.is_empty() {
             arguments = arguments.with("message", form.message);
@@ -2203,9 +2199,10 @@ impl GitRepositoryWindow {
             .map(|commit| commit.message.trim().to_owned())
             .collect::<Vec<_>>()
             .join("\n\n");
+        let top_folder = self.folder_for_dialog(arguments, context)?;
         // The dialog is asked for first, so that one that may not open now leaves no form behind (OPTIONS-005).
         let dialog = open_squash_dialog(&context.entity(), context).map_err(|error| error.to_string())?;
-        self.squash_form = Some(SquashForm { commits: ordered, message });
+        self.squash_form = Some(SquashForm { top_folder, commits: ordered, message });
         self.squash_dialog = dialog;
         context.notify();
         Ok(())
@@ -2228,6 +2225,7 @@ impl GitRepositoryWindow {
             return Err("Type a message for the squashed commit first.".to_owned());
         }
         self.close_squash_dialog(context);
+        self.check_still_shown(&form.top_folder, context)?;
         let arguments = CommandArguments::default().with("commits", form.commits.join(",")).with("message", message);
         let outcome = CommandDispatcher::run(SQUASH_COMMITS, &arguments, context);
         match outcome {
@@ -2258,7 +2256,10 @@ impl GitRepositoryWindow {
 
     /// Returns whether the command `id` can run now, for its buttons and rows (GITHISTORY-020).
     fn is_enabled_command(&self, id: CommandId, app: &App) -> bool {
+        let tab = addressed_tab(&CommandArguments::default(), app);
         match id {
+            GO_TO_CHILD if tab.is_some() => false,
+            GO_TO_PARENT if tab.is_some() => tab.is_some_and(|shown| shown.read(app).commit().is_some_and(|commit| !commit.parents.is_empty())),
             GO_TO_CHILD => self.selected_commit.as_ref().is_some_and(|commit| self.child_of(commit).is_some()),
             GO_TO_PARENT => self.parent_index().is_some(),
             TOGGLE_UNSYNCED_ONLY => {
@@ -2404,7 +2405,7 @@ impl GitRepositoryWindow {
                 "isIncoming": commit.is_incoming,
                 "isMerge": commit.is_merge(),
                 "isSelected": self.selected_commit.as_deref() == Some(commit.id.as_str()),
-                "isDetails": self.details_commit.as_deref() == Some(commit.id.as_str()),
+                "isDetails": self.details_commit(app).is_some_and(|of_details| of_details.id == commit.id),
                 "graphColor": GRAPH_COLOR_NAMES.get(color).copied().unwrap_or("first"),
             })
         }));
@@ -2430,15 +2431,9 @@ impl GitRepositoryWindow {
         let toolbar_items = self.toolbar_items();
         let bars = toolbar_state(&toolbar_items, app);
         let message = self.service.read(app).bar_message().map(BarMessage::to_json);
-        let details = self.details_commit.as_ref().map(|commit| {
-            serde_json::json!({
-                "commit": commit,
-                "shortId": short_id(commit),
-                "isFullHeight": self.is_details_full_height,
-                "isEditingMessage": self.is_editing_message,
-                "editedMessage": self.edited_message,
-                "canAmend": self.is_newest_commit(app, commit),
-            })
+        let details = self.details_commit(app).map(|commit| {
+            let state = serde_json::json!({ "commit": commit.id, "shortId": commit.short_id(), "isFullHeight": self.is_details_full_height });
+            self.details.read(app).with_state(state, app)
         });
         let context_menu = match &self.context_target {
             Some(target) => {
@@ -2552,12 +2547,8 @@ impl GitRepositoryWindow {
                 let is_head = self.selected_row_is_current_branch() && self.commits.first().is_some_and(|newest| newest.id == commit.id);
                 commit_context_menu(&commit.id, is_head, commit.is_merge(), &selected)
             }
-            ContextTarget::File(path) => self.details_commit_info().map_or_else(Vec::new, |_| self.details_files.read(app).context_menu(path, app)),
-            ContextTarget::DetailsMore => {
-                self.details_commit_info().map_or_else(Vec::new, |commit| details_more_menu(&commit.id, self.is_newest_commit(app, &commit.id)))
-            }
-            ContextTarget::DetailsChanges => details_changes_menu(),
-            ContextTarget::ResetLink => self.details_commit.as_ref().map_or_else(Vec::new, |commit| vec![reset_submenu(commit)]),
+            ContextTarget::File(path) => self.details_files.read(app).context_menu(path, app),
+            ContextTarget::Details(menu) => self.details.read(app).menu_rows(*menu, app),
             ContextTarget::EarlierFilters => {
                 if self.earlier_filters.is_empty() {
                     Vec::new()
@@ -3418,8 +3409,10 @@ impl GitRepositoryWindow {
                     })
                     .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, click_app| {
                         entity_for_context.update(click_app, |this, update_context| {
-                            if !this.multi_selected.contains(&id_click_2) {
-                                this.select_commit_id(&id_click_2, update_context);
+                            if !this.multi_selected.contains(&id_click_2)
+                                && let Some(index) = this.find_commit(&id_click_2)
+                            {
+                                this.select_listed_commit(index, update_context);
                             }
                             this.pending_context_position = Some(event.position);
                             this.pending_context_target = Some(ContextTarget::Commit(id_click_2.clone()));
@@ -3533,15 +3526,10 @@ impl GitRepositoryWindow {
     }
 
     /// Returns the commit details panel (GITHISTORY-050, GITHISTORY-051).
-    #[expect(clippy::too_many_lines, reason = "the details panel's header, links, message, person lines and changes tree are built top to bottom in one place")]
-    fn render_details(&self, theme: &Theme, window: &mut Window, context: &Context<'_, Self>) -> AnyElement {
+    fn render_details(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
         let metrics = &theme.metrics;
         let colors = &theme.colors;
-        let Some(commit) = self.details_commit_info().cloned() else {
-            return div().into_any_element();
-        };
-        let short = commit.short_id();
-        let is_head = self.is_newest_commit(context, &commit.id);
+        let short = self.details_commit(context).map_or_default(HistoryCommit::short_id);
         let title_row = div()
             .debug_selector(|| "git-commit-details-header".to_owned())
             .flex_none()
@@ -3581,290 +3569,8 @@ impl GitRepositoryWindow {
                         run_command_later(click_context, CLOSE_COMMIT_DETAILS, CommandArguments::default());
                     })),
             );
-        // The right part, 355 px wide.
-        let label = |text: &'static str| div().flex_none().text_color(to_color(colors.text_primary)).child(text);
-        let revert_arguments = CommandArguments::default().with("commit", commit.id.clone());
-        let revert_is_enabled = !commit.is_merge() && CommandDispatcher::is_implemented(context, REVERT_COMMIT);
-        let revert_color = if commit.is_merge() {
-            colors.link_disabled_text
-        } else if !CommandDispatcher::is_implemented(context, REVERT_COMMIT) {
-            colors.not_implemented_text
-        } else {
-            colors.link_text
-        };
-        let mut revert =
-            div().id("git-details-revert").debug_selector(|| "git-details-revert".to_owned()).flex_none().text_color(to_color(revert_color)).child("Revert");
-        if revert_is_enabled {
-            revert = revert.cursor_pointer().hover(gpui::Styled::underline).on_click(context.listener(
-                move |_: &mut Self, _: &ClickEvent, _: &mut Window, click_context: &mut Context<'_, Self>| {
-                    run_command_later(click_context, REVERT_COMMIT, revert_arguments.clone());
-                },
-            ));
-        }
-        let reset_bounds = ToolbarButtonBounds::default();
-        let reset_bounds_click = Rc::clone(&reset_bounds);
-        let reset_window = context.weak_entity();
-        let reset_commit = commit.id.clone();
-        let reset = div()
-            .id("git-details-reset")
-            .debug_selector(|| "git-details-reset".to_owned())
-            .relative()
-            .flex_none()
-            .cursor_pointer()
-            .text_color(to_color(colors.link_text))
-            .hover(gpui::Styled::underline)
-            .child(RESET_LINK_LABEL)
-            .child(
-                canvas(
-                    {
-                        let bounds = Rc::clone(&reset_bounds);
-                        move |drawn, _, _| bounds.set(Some(drawn))
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            )
-            .on_click(move |_: &ClickEvent, reset_window_ref: &mut Window, reset_app: &mut App| {
-                let origin = reset_bounds_click.get().map_or_else(|| gpui::point(px(0.0), px(0.0)), |bounds| gpui::point(bounds.left(), bounds.bottom()));
-                if let Some(open_window) = reset_window.upgrade() {
-                    open_window.update(reset_app, |this, update_context| {
-                        let items = match reset_submenu(&reset_commit) {
-                            MenuItem::Submenu { items, .. } => items,
-                            MenuItem::Command(_) | MenuItem::CommandRow(_) | MenuItem::DisabledCommand(_) | MenuItem::Separator => Vec::new(),
-                        };
-                        this.open_popup(ContextTarget::ResetLink, items, origin, reset_window_ref, update_context);
-                    });
-                }
-            });
-        let more_bounds = ToolbarButtonBounds::default();
-        let more_bounds_click = Rc::clone(&more_bounds);
-        let more_window = context.weak_entity();
-        let more = div()
-            .id("git-details-more")
-            .debug_selector(|| "git-details-more".to_owned())
-            .relative()
-            .flex_none()
-            .child(icon("additional-operations", window))
-            .child(
-                canvas(
-                    {
-                        let bounds = Rc::clone(&more_bounds);
-                        move |drawn, _, _| bounds.set(Some(drawn))
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            )
-            .on_click(move |_: &ClickEvent, more_window_ref: &mut Window, more_app: &mut App| {
-                let origin = more_bounds_click.get().map_or_else(|| gpui::point(px(0.0), px(0.0)), |bounds| gpui::point(bounds.left(), bounds.bottom()));
-                if let Some(open_window) = more_window.upgrade() {
-                    open_window.update(more_app, |this, update_context| {
-                        let items = this
-                            .details_commit_info()
-                            .map_or_else(Vec::new, |shown| details_more_menu(&shown.id, this.is_newest_commit(update_context, &shown.id)));
-                        this.open_popup(ContextTarget::DetailsMore, items, origin, more_window_ref, update_context);
-                    });
-                }
-            });
-        let id_row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(to_pixels(metrics.git_history_gap_large))
-            .child(label("ID:"))
-            .child(div().debug_selector(|| "git-details-id".to_owned()).text_color(to_color(colors.git_history_message_text)).child(short))
-            .child(revert)
-            .child(reset)
-            .child(div().ml_auto().child(more));
-        let tags: Vec<CommitLabel> = self.labels_for(&commit.id).into_iter().filter(|candidate| candidate.kind == CommitLabelKind::Tag).collect();
-        let tag_line = (!tags.is_empty()).then(|| {
-            let mut line = div().flex().flex_row().items_center().gap(to_pixels(metrics.git_history_gap_small)).child(label("Tag:"));
-            for tag in tags {
-                let tag_name = shown_on_one_line(&tag.name);
-                let selector_name = tag.name;
-                line = line.child(
-                    div()
-                        .debug_selector(move || format!("git-details-tag-{selector_name}"))
-                        .px(to_pixels(metrics.git_history_gap_small))
-                        .rounded(px(metrics.git_history_label_radius.get()))
-                        .bg(to_color(colors.git_label_muted_fill))
-                        .text_color(to_color(colors.git_label_text))
-                        .child(tag_name),
-                );
-            }
-            line
-        });
-        let is_message_scrolling = self.message_scroll_bar.is_needed(&self.message_scroll);
-        let message_scroll_bar = is_message_scrolling.then(|| {
-            self.message_scroll_bar.render(
-                &self.message_scroll,
-                "git-details-message-scroll-bar",
-                |view: &mut Self| &mut view.message_scroll_bar,
-                theme,
-                context,
-            )
-        });
-        let message_scroll_right = if is_message_scrolling { ListScrollBar::WIDTH } else { 0.0 };
-        let mut message_box = div()
-            .debug_selector(|| "git-details-message".to_owned())
-            .relative()
-            .w_full()
-            .min_h(to_pixels(metrics.git_history_message_min_height))
-            .max_h(to_pixels(metrics.git_history_message_max_height))
-            .flex()
-            .flex_col()
-            .border_1()
-            .border_color(to_color(colors.git_box_border))
-            .bg(to_color(colors.git_box_fill))
-            .text_color(to_color(colors.git_box_text))
-            .child(
-                div()
-                    .id("git-details-message-text")
-                    .debug_selector(|| "git-details-message-text".to_owned())
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.message_scroll)
-                    .whitespace_normal()
-                    .p(to_pixels(metrics.git_history_gap_small))
-                    .pr(to_pixels(metrics.git_history_gap_small) + px(message_scroll_right))
-                    .child(shown_in_lines(&commit.message)),
-            )
-            .child(self.message_scroll_bar.keep_in_step(&self.message_scroll, is_message_scrolling, context))
-            .children(message_scroll_bar);
-        if self.is_editing_message
-            && let Some(field) = &self.edit_message_field
-        {
-            message_box = div()
-                .debug_selector(|| "git-details-message".to_owned())
-                .w_full()
-                .min_h(to_pixels(metrics.git_history_message_edit_min_height))
-                .border_1()
-                .border_color(to_color(colors.git_box_border))
-                .bg(to_color(colors.git_box_fill))
-                .text_color(to_color(colors.git_box_text))
-                .p(to_pixels(metrics.git_history_gap_small))
-                .child(field.clone());
-        }
-        let mut message_row = div().flex().flex_row().items_center().gap(to_pixels(metrics.git_history_gap_small)).child(label("Message:"));
-        if is_head {
-            message_row = message_row.child(
-                div()
-                    .id("git-details-edit-message")
-                    .debug_selector(|| "git-details-edit-message".to_owned())
-                    .ml_auto()
-                    .cursor_pointer()
-                    .text_color(to_color(colors.link_text))
-                    .hover(gpui::Styled::underline)
-                    .child("Edit")
-                    .on_click(context.listener(|_: &mut Self, _: &ClickEvent, _: &mut Window, click_context: &mut Context<'_, Self>| {
-                        run_command_later(click_context, EDIT_COMMIT_MESSAGE, CommandArguments::default());
-                    })),
-            );
-        }
-        let amend_arguments = CommandArguments::default().with("commit", commit.id.clone()).with("message", self.edited_message.clone());
-        let amend_row = (self.is_editing_message && is_head).then(|| {
-            div()
-                .flex()
-                .flex_row()
-                .justify_end()
-                .gap(to_pixels(metrics.git_history_gap_medium))
-                .child(history_button("git-details-amend", "Amend", theme, context, AMEND_COMMIT_MESSAGE, amend_arguments))
-                .child(history_button("git-details-cancel-edit", "Cancel", theme, context, CANCEL_EDIT_COMMIT_MESSAGE, CommandArguments::default()))
-        });
-        let author_picture = self.author_picture(&commit.author, context);
-        let author_row = div().debug_selector(|| "git-details-author".to_owned()).child(render_person_line(
-            &commit.author,
-            "Author",
-            &commit.author_date,
-            author_picture.as_ref(),
-            theme,
-        ));
-        let committer_picture = self.author_picture(&commit.committer, context);
-        let committer_row =
-            commit.has_other_committer().then(|| render_person_line(&commit.committer, "Committer", &commit.committer_date, committer_picture.as_ref(), theme));
         let details_files = self.details_files.read(context);
-        let changes_menu_bounds = ToolbarButtonBounds::default();
-        let changes_menu_bounds_click = Rc::clone(&changes_menu_bounds);
-        let changes_menu_window = context.weak_entity();
-        let changes_more = div()
-            .id("git-details-changes-more")
-            .debug_selector(|| "git-details-changes-more".to_owned())
-            .relative()
-            .flex_none()
-            .child(icon("additional-operations", window))
-            .child(
-                canvas(
-                    {
-                        let bounds = Rc::clone(&changes_menu_bounds);
-                        move |drawn, _, _| bounds.set(Some(drawn))
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            )
-            .on_click(move |_: &ClickEvent, menu_window: &mut Window, menu_app: &mut App| {
-                let origin =
-                    changes_menu_bounds_click.get().map_or_else(|| gpui::point(px(0.0), px(0.0)), |bounds| gpui::point(bounds.left(), bounds.bottom()));
-                if let Some(open_window) = changes_menu_window.upgrade() {
-                    open_window.update(menu_app, |this, update_context| {
-                        this.open_popup(ContextTarget::DetailsChanges, details_changes_menu(), origin, menu_window, update_context);
-                    });
-                }
-            });
-        let changes_header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .child(
-                div()
-                    .id("git-details-changes-title")
-                    .debug_selector(|| "git-details-changes-title".to_owned())
-                    .flex_1()
-                    .child(details_files.heading())
-                    .font_weight(FontWeight::BOLD),
-            )
-            .child(changes_more);
-        let changes_tree = div()
-            .debug_selector(|| "git-details-changes-tree".to_owned())
-            .relative()
-            .flex_1()
-            .min_h(to_pixels(metrics.git_history_message_edit_min_height))
-            .border_1()
-            .border_color(to_color(colors.git_box_border))
-            .child(details_files.render_problem(theme).unwrap_or_else(|| CommitDetailsFiles::render_tree(&self.details_files, context)));
-        let right = div()
-            .debug_selector(|| "git-details-right".to_owned())
-            .flex_none()
-            .w(to_pixels(metrics.git_history_details_width))
-            .h_full()
-            .border_l_1()
-            .border_color(to_color(colors.git_box_border))
-            .p(to_pixels(metrics.git_history_details_inset))
-            .flex()
-            .flex_col()
-            .gap(to_pixels(metrics.git_history_gap_medium))
-            .text_color(to_color(colors.text_primary))
-            .child(id_row)
-            .children(tag_line)
-            .child(message_row)
-            .child(message_box)
-            .children(amend_row)
-            .child(author_row)
-            .children(committer_row)
-            .child(changes_header)
-            .child(changes_tree);
-        let details_area = div().flex_1().min_h_0().w_full().flex().flex_row().child(details_files.comparison.render(theme)).child(right);
+        let details_area = div().flex_1().min_h_0().w_full().flex().flex_row().child(details_files.comparison.render(theme)).child(self.details.clone());
         div()
             .debug_selector(|| "git-commit-details".to_owned())
             .flex_1()
@@ -3937,9 +3643,9 @@ impl GitRepositoryWindow {
             .child(self.render_toolbar(theme, window, context))
             .child(self.render_names_line(theme, context));
         let is_empty = self.commits.is_empty() && !self.is_loading_history;
-        if self.details_commit.is_some() && self.is_details_full_height {
+        if self.details_commit(context).is_some() && self.is_details_full_height {
             right = right.child(self.render_details(theme, window, context));
-        } else if self.details_commit.is_some() {
+        } else if self.details_commit(context).is_some() {
             right = right.child(div().flex_1().min_h_0().w_full().child(self.render_history_list(theme, context, is_empty)));
             right = right.child(self.render_details(theme, window, context));
         } else {
@@ -4040,17 +3746,7 @@ fn history_button(
     command: CommandId,
     arguments: CommandArguments,
 ) -> AnyElement {
-    div()
-        .id(selector)
-        .debug_selector(move || selector.to_owned())
-        .flex_none()
-        .px(to_pixels(theme.metrics.git_history_gap_medium))
-        .py(to_pixels(theme.metrics.git_history_gap_tight))
-        .border_1()
-        .border_color(to_color(theme.colors.git_button_border))
-        .bg(to_color(theme.colors.git_button_fill))
-        .text_color(to_color(theme.colors.git_button_text))
-        .child(label)
+    render_button(selector, label, true, theme)
         .on_click(context.listener(move |_: &mut GitRepositoryWindow, _: &ClickEvent, _: &mut Window, click_context: &mut Context<'_, GitRepositoryWindow>| {
             run_command_later(click_context, command, arguments.clone());
         }))

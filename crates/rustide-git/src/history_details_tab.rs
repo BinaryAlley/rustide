@@ -3,22 +3,22 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
+    SharedString, Styled as _, Subscription, Task, Window, div,
 };
-use rustide_commands::MenuItem;
-use rustide_theme::Theme;
+use rustide_commands::{CommandArguments, MenuItem};
 use rustide_user_interface::{
-    ActiveTheme, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, MenuPopup, MenuPopupEvent, SecondView, TextPart, menu_rows_state, to_color,
-    to_pixels,
+    ActiveTheme, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, MenuPopup, MenuPopupEvent, SecondView, TextPart, active_document,
+    menu_rows_state, to_color,
 };
 use rustide_workspace::TabWords;
 
 use crate::{
     GitService, HistoryCommit, RepositoryPath,
-    changes_model::{shown_in_lines, shown_on_one_line},
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
+    commit_details_pane::{CommitDetailsMenu, CommitDetailsMenuRequested, CommitDetailsPane},
     commit_files_state::told_problem,
+    history_commands::KEY_CONTEXT,
     returning_tabs::words_of_commit_details,
     tab_repository::{TabRepository, tab_identifier},
 };
@@ -29,6 +29,8 @@ pub(crate) struct CommitDetailsTab {
     commit: HistoryCommit,
     /// The files that the commit changed, with the comparison of the chosen one (COMPARE-072).
     files: Entity<CommitDetailsFiles>,
+    /// The right part, which is that of the details in the Git Repository window.
+    pane: Entity<CommitDetailsPane>,
     /// The identifier under which the document well keeps the tab.
     path: PathBuf,
 
@@ -36,12 +38,21 @@ pub(crate) struct CommitDetailsTab {
     title: SharedString,
     /// The focus handle of the view.
     focus_handle: FocusHandle,
-    /// The file whose context menu was asked for, and where. The menu opens at the next drawing.
-    wanted_menu: Option<(PathBuf, Point<Pixels>)>,
-    /// The context menu of a file, while it is open.
+    /// The menu that was asked for, and where. It opens at the next drawing.
+    wanted_menu: Option<(TabMenu, Point<Pixels>)>,
+    /// The menu that is open, if any.
     menu: Option<OpenMenu>,
-    /// Draws the tab again when something about the files changes, and opens their context menu.
-    _subscriptions: [Subscription; 2],
+    /// Draw the tab again when something about the files changes, and open the menus.
+    _subscriptions: [Subscription; 3],
+}
+
+/// What a menu of the tab is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TabMenu {
+    /// The file at the path.
+    File(PathBuf),
+    /// What a button of the right part has below it.
+    Pane(CommitDetailsMenu),
 }
 
 /// A context menu that is open.
@@ -59,22 +70,32 @@ impl CommitDetailsTab {
     fn new(service: &Entity<GitService>, repository: TabRepository, commit: HistoryCommit, path: PathBuf, context: &mut Context<'_, Self>) -> Self {
         let title = SharedString::from(format!("Commit {}", commit.short_id()));
 
+        let top_folder = repository.top_folder.clone();
         let files = context.new(|files_context| {
             let mut files = CommitDetailsFiles::new(service, files_context);
             files.show_in(Ok(repository), Some(&commit.id), files_context);
             files
         });
+        let pane = context.new(|pane_context| {
+            let mut pane = CommitDetailsPane::new(service, files.clone(), pane_context);
+            pane.show(commit.clone(), top_folder, pane_context);
+            pane
+        });
         let subscriptions = [
+            context.subscribe(&pane, |this, _, CommitDetailsMenuRequested(menu, position), event_context| {
+                this.wanted_menu = Some((TabMenu::Pane(*menu), *position));
+                event_context.notify();
+            }),
             context.observe(&files, |_, _, observe_context| observe_context.notify()),
             context.subscribe(&files, |this, _, event, event_context| match event {
                 CommitDetailsFilesEvent::MenuRequested(file, position) => {
-                    this.wanted_menu = Some((file.clone(), *position));
+                    this.wanted_menu = Some((TabMenu::File(file.clone()), *position));
                     event_context.notify();
                 }
                 CommitDetailsFilesEvent::Began | CommitDetailsFilesEvent::Arrived => {}
             }),
         ];
-        Self { commit, files, path, title, focus_handle: context.focus_handle(), wanted_menu: None, menu: None, _subscriptions: subscriptions }
+        Self { commit, files, pane, path, title, focus_handle: context.focus_handle(), wanted_menu: None, menu: None, _subscriptions: subscriptions }
     }
 
     /// Returns the files of the commit.
@@ -82,10 +103,13 @@ impl CommitDetailsTab {
         &self.files
     }
 
-    /// Opens the context menu that was asked for, which is that of the details in the window (GITHISTORY-050).
+    /// Opens the menu that was asked for, which is that of the details in the window (GITHISTORY-050).
     fn open_wanted_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let Some((file, position)) = self.wanted_menu.take() else { return };
-        let rows = self.files.read(context).context_menu(&file, context);
+        let Some((wanted, position)) = self.wanted_menu.take() else { return };
+        let rows = match wanted {
+            TabMenu::File(file) => self.files.read(context).context_menu(&file, context),
+            TabMenu::Pane(menu) => self.pane.read(context).menu_rows(menu, context),
+        };
         let shown = rows.clone();
         let popup = context.new(|popup_context| MenuPopup::new(shown, position, window, popup_context));
         let closing = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, event_context| match event {
@@ -96,61 +120,18 @@ impl CommitDetailsTab {
         });
         self.menu = Some(OpenMenu { popup, rows, _closing: closing });
     }
-
-    /// Draws the part at the right: what the commit is, and the tree of its files.
-    fn render_right(&self, theme: &Theme, app: &App) -> AnyElement {
-        let (metrics, colors) = (&theme.metrics, &theme.colors);
-        let files = self.files.read(app);
-        let sentence = if files.is_reading() {
-            Some("Reading the files of the commit...")
-        } else if files.files().is_empty() {
-            Some("This commit changes no files.")
-        } else {
-            None
-        };
-        let tree = div().debug_selector(|| "git-details-changes-tree".to_owned()).relative().flex_1().min_h_0();
-        let tree = tree.border_1().border_color(to_color(colors.git_box_border));
-        let tree = match (files.render_problem(theme), sentence) {
-            (Some(problem), _) => tree.child(problem),
-            (None, Some(told)) => tree.p(to_pixels(metrics.git_history_gap_medium)).text_color(to_color(colors.text_secondary)).child(told),
-            (None, None) => tree.child(CommitDetailsFiles::render_tree(&self.files, app)),
-        };
-        let person = shown_on_one_line(&format!("{} <{}>  {}", self.commit.author.name, self.commit.author.email, self.commit.author_date));
-        let message = div()
-            .id("git-commit-details-tab-message")
-            .w_full()
-            .flex_none()
-            .max_h(to_pixels(metrics.git_history_message_max_height))
-            .overflow_y_scroll()
-            .border_1()
-            .border_color(to_color(colors.git_box_border))
-            .bg(to_color(colors.git_box_fill))
-            .p(to_pixels(metrics.git_history_gap_medium))
-            .whitespace_normal()
-            .child(shown_in_lines(&self.commit.message));
-        div()
-            .debug_selector(|| "git-details-right".to_owned())
-            .flex_none()
-            .w(to_pixels(metrics.git_history_details_width))
-            .h_full()
-            .border_l_1()
-            .border_color(to_color(colors.git_box_border))
-            .p(to_pixels(metrics.git_history_details_inset))
-            .flex()
-            .flex_col()
-            .gap(to_pixels(metrics.git_history_gap_medium))
-            .child(div().debug_selector(|| "git-commit-details-tab-title".to_owned()).font_weight(gpui::FontWeight::BOLD).child(self.title.clone()))
-            .child(div().text_color(to_color(colors.git_history_meta_text)).child(person))
-            .child(message)
-            .child(div().font_weight(gpui::FontWeight::BOLD).child(files.heading()))
-            .child(tree)
-            .into_any_element()
-    }
 }
 
 /// Returns what the tab with the details of the commit `id` of the repository at `top_folder` is kept as.
 pub(crate) fn commit_details_identifier(top_folder: &Path, id: &str, app: &mut App) -> PathBuf {
     tab_identifier("commit-details", top_folder, id, app)
+}
+
+/// Returns the right part of the tab with the details of a commit that is active, when `arguments` name that commit or none (GITHISTORY-050, GITBASE-104).
+pub(crate) fn addressed_tab(arguments: &CommandArguments, app: &App) -> Option<Entity<CommitDetailsPane>> {
+    let tab = active_document(app)?.view().clone().downcast::<CommitDetailsTab>().ok()?;
+    let pane = tab.read(app).pane.clone();
+    arguments.get("commit").is_none_or(|named| pane.read(app).names_commit(named)).then_some(pane)
 }
 
 /// Opens the details of `commit` of `repository` in a tab of its own, or brings its tab to the front when it is open (GITHISTORY-050). With a `file` they show
@@ -213,7 +194,7 @@ impl DocumentView for CommitDetailsTab {
 
     fn state(&self, app: &App) -> serde_json::Value {
         let files = self.files.read(app);
-        serde_json::json!({
+        let state = serde_json::json!({
             "kind": "commit-details",
             "commit": self.commit.id,
             "message": self.commit.message,
@@ -223,7 +204,8 @@ impl DocumentView for CommitDetailsTab {
             "fileCount": files.files().len(),
             "problem": told_problem(files.problem(), app),
             "contextMenu": menu_rows_state(self.menu.as_ref().map_or(&[][..], |menu| &menu.rows), app),
-        })
+        });
+        self.pane.read(app).with_state(state, app)
     }
 
     fn words(&self, app: &App) -> Option<TabWords> {
@@ -255,6 +237,7 @@ impl Render for CommitDetailsTab {
         let theme = ActiveTheme::of(context);
         div()
             .debug_selector(|| "git-commit-details-tab".to_owned())
+            .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .relative()
             .size_full()
@@ -263,7 +246,7 @@ impl Render for CommitDetailsTab {
             .bg(to_color(theme.colors.tool_window_background))
             .text_color(to_color(theme.colors.text_primary))
             .child(self.files.read(context).comparison.render(&theme))
-            .child(self.render_right(&theme, context))
+            .child(self.pane.clone())
             .children(self.menu.as_ref().map(|menu| menu.popup.clone()))
     }
 }

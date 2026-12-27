@@ -2243,6 +2243,7 @@ impl GitService {
             message: None,
             from_dialog: false,
         };
+        self.check_repository_of_tab(&wanted.arguments, context)?;
         self.start_or_ask(wanted, None, context)
     }
 

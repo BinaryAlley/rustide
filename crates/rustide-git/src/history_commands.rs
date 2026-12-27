@@ -291,7 +291,7 @@ pub(crate) fn branch_context_menu(branch: &str, is_current: bool, is_remote: boo
                 .with_argument("branch", branch)
                 .available_when(!is_current),
         ),
-        reset_submenu(branch),
+        reset_submenu(branch, true),
         MenuItem::CommandRow(MenuCommandRow::new(CHERRY_PICK_COMMIT).with_label("Cherry-Pick").with_argument("commit", branch).available_when(!is_current)),
     ];
     if !is_remote && follows_upstream {
@@ -336,7 +336,7 @@ pub(crate) fn tag_context_menu(tag: &str, commit: &str) -> Vec<MenuItem> {
         MenuItem::CommandRow(MenuCommandRow::new(CHECKOUT_COMMIT).with_label("Checkout Tip Commit (--detach)").with_argument("commit", commit)),
         MenuItem::CommandRow(MenuCommandRow::new(NEW_BRANCH).with_own_label("New Local Branch From...".to_owned()).with_argument("based-on", tag)),
         MenuItem::CommandRow(MenuCommandRow::new(REBASE_ONTO_BRANCH).with_label("Rebase the current branch onto it").with_argument("branch", tag)),
-        reset_submenu(commit),
+        reset_submenu(commit, true),
         MenuItem::CommandRow(MenuCommandRow::new(CHERRY_PICK_COMMIT).with_label("Cherry-Pick").with_argument("commit", commit)),
         MenuItem::CommandRow(MenuCommandRow::new(DELETE_TAG).with_label("Delete").with_argument("tag", tag)),
         MenuItem::Separator,
@@ -360,7 +360,7 @@ pub(crate) fn commit_context_menu(commit: &str, is_head: bool, is_merge: bool, s
         MenuItem::CommandRow(MenuCommandRow::new(SHOW_NEW_TAG_DIALOG).with_label("New Tag...").with_argument("commit", commit)),
         MenuItem::Separator,
         MenuItem::CommandRow(MenuCommandRow::new(REVERT_COMMIT).with_label("Revert").with_argument("commit", commit).available_when(!is_merge)),
-        reset_submenu(commit),
+        reset_submenu(commit, true),
         MenuItem::CommandRow(MenuCommandRow::new(CHERRY_PICK_COMMIT).with_label("Cherry-Pick").with_argument("commit", commit).available_when(!is_head)),
         MenuItem::CommandRow(
             MenuCommandRow::new(SHOW_SQUASH_DIALOG)
@@ -420,32 +420,27 @@ pub(crate) fn commit_file_context_menu(path: &str, commit: &str, file: FileOfDet
     ]
 }
 
-/// Returns the submenu of Reset with `commit` the commit the branch is reset to (GITHISTORY-050, GITHISTORY-060, GITHISTORY-061).
-pub(crate) fn reset_submenu(commit: &str) -> MenuItem {
+/// Returns the submenu of Reset with `commit` the commit the branch is reset to, whose rows can be chosen when `is_available` (GITHISTORY-050, GITHISTORY-060,
+/// GITHISTORY-061).
+pub(crate) fn reset_submenu(commit: &str, is_available: bool) -> MenuItem {
+    let row = |label: &'static str, mode: &'static str| {
+        let row = MenuCommandRow::new(RESET_BRANCH).with_label(label).with_argument("commit", commit).with_argument("mode", mode);
+        MenuItem::CommandRow(row.available_when(is_available))
+    };
     MenuItem::Submenu {
         label: "Reset",
-        items: vec![
-            MenuItem::CommandRow(
-                MenuCommandRow::new(RESET_BRANCH)
-                    .with_label("Reset and Keep Changes (--mixed)")
-                    .with_argument("commit", commit)
-                    .with_argument("mode", "keep-changes"),
-            ),
-            MenuItem::CommandRow(
-                MenuCommandRow::new(RESET_BRANCH)
-                    .with_label("Reset and Delete Changes (--hard)")
-                    .with_argument("commit", commit)
-                    .with_argument("mode", "delete-changes"),
-            ),
-        ],
+        items: vec![row("Reset and Keep Changes (--mixed)", "keep-changes"), row("Reset and Delete Changes (--hard)", "delete-changes")],
     }
 }
 
-/// Returns the rows that the "..." menu beside Reset in the commit details holds (GITHISTORY-050).
-pub(crate) fn details_more_menu(commit: &str, is_head: bool) -> Vec<MenuItem> {
+/// Returns the rows that the "..." menu beside Reset in the commit details holds (GITHISTORY-050). `is_head` says whether `commit` is the newest one of the
+/// current branch, and `is_shown_here` whether its repository is the one that is shown, which is the only one that commands change (GITBASE-104).
+pub(crate) fn details_more_menu(commit: &str, is_head: bool, is_shown_here: bool) -> Vec<MenuItem> {
+    let new_tag = MenuCommandRow::new(SHOW_NEW_TAG_DIALOG).with_label("New Tag...").with_argument("commit", commit).available_when(is_shown_here);
+    let cherry_pick = MenuCommandRow::new(CHERRY_PICK_COMMIT).with_label("Cherry-Pick").with_argument("commit", commit);
     vec![
-        MenuItem::CommandRow(MenuCommandRow::new(SHOW_NEW_TAG_DIALOG).with_label("New Tag...").with_argument("commit", commit)),
-        MenuItem::CommandRow(MenuCommandRow::new(CHERRY_PICK_COMMIT).with_label("Cherry-Pick").with_argument("commit", commit).available_when(!is_head)),
+        MenuItem::CommandRow(new_tag),
+        MenuItem::CommandRow(cherry_pick.available_when(is_shown_here && !is_head)),
         MenuItem::Separator,
         MenuItem::CommandRow(MenuCommandRow::new(COPY_COMMIT_ID).with_argument("commit", commit)),
         MenuItem::CommandRow(MenuCommandRow::new(COPY_COMMIT_DETAILS).with_argument("commit", commit)),

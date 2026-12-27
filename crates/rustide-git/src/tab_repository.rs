@@ -6,9 +6,14 @@ use std::{
 };
 
 use gpui::{App, Global};
+use rustide_commands::CommandArguments;
 use rustide_platform::is_same_path;
 
-use crate::{GitService, RepositorySnapshot};
+use crate::{
+    GitService, RepositorySnapshot,
+    commit_details_pane::{CommitDetailsPane, OTHER_REPOSITORY_SHOWN},
+    history_details_tab::addressed_tab,
+};
 
 /// The repository that a tab shows something of. It names the tab, and everything that the tab reads, links to or offers is asked of it (GITBASE-104).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +63,24 @@ impl GitService {
     /// Returns whether the repository at `top_folder` is the one that is shown.
     pub(crate) fn shows_repository(&self, top_folder: &Path) -> bool {
         self.state().snapshot().is_some_and(|snapshot| is_same_path(&snapshot.top_folder, top_folder))
+    }
+
+    /// Checks that no commit that `arguments` name is one that the active tab shows of another repository than the one that is shown. Commands change only that
+    /// one, and it can have the same commit when it is a copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns that such a commit is named, in a sentence that says no more than an agent may read.
+    pub(crate) fn check_repository_of_tab(&self, arguments: &CommandArguments, app: &App) -> Result<(), String> {
+        let tab = addressed_tab(&CommandArguments::default(), app);
+        let is_elsewhere = |named: &str| {
+            let of_details = tab.as_ref().map(|pane| pane.read(app)).filter(|pane| pane.names_commit(named)).and_then(CommitDetailsPane::top_folder);
+            let of_notes = self.repository_of_noted_commit(named, app).map(|repository| repository.top_folder);
+            of_details.map(Path::to_path_buf).or(of_notes).is_some_and(|top_folder| !self.shows_repository(&top_folder))
+        };
+        let mut named =
+            ["commit", "commits", "based-on"].into_iter().filter_map(|name| arguments.get(name)).flat_map(|text| text.split([',', ' ', '\n', '\r', '\t']));
+        if named.any(|commit| is_elsewhere(commit.trim())) { Err(OTHER_REPOSITORY_SHOWN.to_owned()) } else { Ok(()) }
     }
 
     /// Returns whether a tab of the file at `file`, which belongs to the repository at `top_folder`, follows the one that is shown: that is the same one, or

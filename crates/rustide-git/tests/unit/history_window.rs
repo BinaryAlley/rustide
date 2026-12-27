@@ -8,20 +8,8 @@ use rustide_workspace::FileKind;
 use crate::{
     ChangeKind, CommitFile, CommitPerson, HistoryCommit, RepositoryPath,
     commit_file_tree::CommitFileTree,
-    history_window::{RESET_LINK_LABEL, commit_file_tree_row, commit_tooltip},
+    history_window::{commit_file_tree_row, commit_tooltip},
 };
-
-#[test]
-fn reset_link_label_should_read_reset_followed_by_the_down_triangle() {
-    // Arrange
-    let expected = "Reset \u{25BE}";
-
-    // Act
-    let label = RESET_LINK_LABEL;
-
-    // Assert
-    assert_eq!(label, expected, "the Reset link label is Reset followed by U+25BE DOWN-POINTING SMALL TRIANGLE");
-}
 
 #[test]
 fn commit_file_tree_row_when_files_have_kinds_should_have_the_icons_of_the_git_changes_window() {

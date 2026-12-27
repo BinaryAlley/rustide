@@ -45,6 +45,7 @@ mod command_words;
 mod commit_cancellation;
 mod commit_date;
 mod commit_details_files;
+mod commit_details_pane;
 mod commit_file;
 mod commit_file_tree;
 mod commit_files;
