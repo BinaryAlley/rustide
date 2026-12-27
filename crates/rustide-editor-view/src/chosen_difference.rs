@@ -6,7 +6,7 @@ use gpui::{App, Context};
 use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
 use rustide_editor::EditorModel;
 use rustide_platform::is_same_path;
-use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, TextSnapshot, edits_with_lines_of};
+use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, TextSnapshot, edit_with_lines_of, edits_with_lines_of};
 use rustide_user_interface::{FileAccess, TextStep};
 
 use crate::{ComparisonDocument, comparison_document::file_name, comparison_state::lines_on, earlier_text::EarlierSide, editor_view::WrittenAs};
@@ -140,7 +140,13 @@ impl ComparisonDocument {
             return Err("The text at the right cannot be edited.".to_owned());
         }
         let (left, right) = (chosen.comparison.text(ComparedSide::Left), chosen.comparison.text(ComparedSide::Right));
-        let edits = edits_with_lines_of(right, chosen.part.right_lines.clone(), left, chosen.part.left_lines.clone());
+        let (lines, left_lines) = (chosen.part.right_lines.clone(), chosen.part.left_lines.clone());
+        let edits = if chosen.comparison.difference_count() > 1 {
+            // Others are left, so nothing has to be looked at but these lines.
+            vec![edit_with_lines_of(right, lines, left, left_lines)]
+        } else {
+            edits_with_lines_of(right, lines, left, left_lines)
+        };
         let step = TextStep { name: name.into(), version: right.version(), edits };
         let made = self.editor(ComparedSide::Right).clone().update(context, |view, editor_context| view.make_step(step, editor_context))?;
         let Some(made) = made else { return Ok(()) };

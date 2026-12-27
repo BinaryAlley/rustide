@@ -114,6 +114,12 @@ impl TextSnapshot {
         self.rope.is_instance(&other.rope) || self.rope == other.rope
     }
 
+    /// Returns whether `range` of this text and `other_range` of `other` are the same to the byte. This is much faster than comparing their lines.
+    pub(crate) fn has_same_bytes(&self, range: Range<ByteOffset>, other: &Self, other_range: Range<ByteOffset>) -> bool {
+        let own = self.rope.get_byte_slice(range.start.get()..range.end.get());
+        own.zip(other.rope.get_byte_slice(other_range.start.get()..other_range.end.get())).is_some_and(|(left, right)| left == right)
+    }
+
     /// Returns whether the text has no character outside of ASCII.
     pub fn is_ascii(&self) -> bool {
         self.rope.chunks().all(str::is_ascii)

@@ -111,6 +111,10 @@ fn edits_to_same_text(text: &TextSnapshot, lines: &Range<LineIndex>, source: &Te
 /// Adds to `edits` what makes the line breaks of `lines` of `text` into those of as many lines of `source` from `source_first` on. Returns `None` when the
 /// lines themselves are not the same.
 fn add_other_breaks(edits: &mut Vec<TextEdit>, text: &TextSnapshot, lines: Range<usize>, source: &TextSnapshot, source_first: usize) -> Option<()> {
+    let source_range = start_of(source, source_first)..start_of(source, source_first.saturating_add(lines.len()));
+    if text.has_same_bytes(start_of(text, lines.start)..start_of(text, lines.end), source, source_range) {
+        return Some(());
+    }
     let mut start = start_of(text, lines.start).get();
     let both = text.lines_from(LineIndex::new(lines.start)).zip(source.lines_from(LineIndex::new(source_first)));
     for ((line, line_break), (source_line, source_break)) in both.take(lines.len()) {
