@@ -204,7 +204,12 @@ THEMEDARK-175 to THEMEDARK-183.
   - `git.open-commit-details-in-new-tab` opens the commit that its argument `commit` names, found as
     `git.show-commit-details` finds it, and without one the commit whose details are shown. The selected commit and the
     details in the window stay as they are. A named commit is opened also while the window is not open; when its history
-    was never read, only an id names one (decision).
+    was never read, only an id names one (decision). The optional argument `path` names one of the commit's files as
+    `git.commit-files` gives it: the tab opens with that file instead of the topmost, and one that is open already goes
+    to it. When the commit does not change the file, the tab is opened all the same, and the status bar or the answer
+    of the command says so. An agent is refused a closed path as by `git.choose-commit-file`, before anything else is
+    said, and no tab opens; a path that leads outside is not shown, and the status bar says why (COMPARE-105, decision,
+    2026-12-27).
   - Selecting a file, in the details or in such a tab, runs `git.choose-commit-file` (COMPARE-100). `git.commit-files`
     (GITHISTORY-091) goes on telling the files of the details in the window, not those of a tab (decision).
   - Collapsing and expanding a folder of the files, in the details or in such a tab, runs `git.toggle-commit-folder`

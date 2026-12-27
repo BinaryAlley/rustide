@@ -205,6 +205,9 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   (observed). Decisions:
   - The id shows a hand pointer and is underlined under the pointer. The click runs
     `git.open-commit-details-in-new-tab`, as "View Commit Details" does. A press beside the id is one in the margin.
+    Both name the file of the note as `path`, as it was called in that commit, so the details open with it. For an agent
+    that cannot name the file, "View Commit Details" has no path and the details open with the topmost file (decision,
+    2026-12-27).
   - The tooltip is that of the whole block, and wraps at the usual width of tooltips. The numbers are those of the lines
     in the tab. The path is the one that the file had in the commit. Of a message above 2,000 characters or 30 lines the
     beginning is shown, with "..." after it. What Git still has to be asked for is read when the pointer rests on the

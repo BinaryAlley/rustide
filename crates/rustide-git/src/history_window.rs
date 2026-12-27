@@ -28,6 +28,7 @@ use rustide_user_interface::{
 use crate::{
     CommitCounts, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, DOWNLOAD_AUTHOR_IMAGES, GitService, HistoryCommit, HistoryReading, HistoryRequest,
     RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
+    agent_paths::{check_named, path_argument},
     author_pictures::AuthorPictureCommit,
     bar_message::BarMessage,
     changes_model::{shown_in_lines, shown_on_one_line},
@@ -2025,19 +2026,27 @@ impl GitRepositoryWindow {
         context.notify();
     }
 
-    /// Opens the details of the commit that `arguments` names, or of the one whose details are shown, in a tab of their own (GITHISTORY-050). What the window
-    /// shows stays as it is.
+    /// Opens the details of the commit that `arguments` names, or of the one whose details are shown, in a tab of their own, with the file that they name, if
+    /// any (GITHISTORY-050). What the window shows stays as it is.
     fn open_details_in_new_tab(&self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let file = arguments.get("path").map(|_| path_argument(arguments)).transpose()?;
+        if let Some(wanted) = &file {
+            // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
+            check_named(&self.service.read(context).state().usable_snapshot()?.top_folder, wanted, &FileAccess::now(context))?;
+        }
         let Some(text) = arguments.get("commit") else {
             let shown = self.details_commit_info().cloned().ok_or_else(|| "No commit's details are shown.".to_owned())?;
-            return open_commit_details_tab(&self.service, &self.documents, shown, context);
+            return open_commit_details_tab(&self.service, &self.documents, shown, file, context);
         };
         if let Some(listed) = self.find_commit(text).and_then(|index| self.commits.get(index)).cloned() {
-            return open_commit_details_tab(&self.service, &self.documents, listed, context);
+            return open_commit_details_tab(&self.service, &self.documents, listed, file, context);
         }
         let id = self.commit_named(text).unwrap_or_else(|| text.to_owned());
-        let finding = self.find_unlisted_commit(id, context, |this, commit, found_context| {
-            if let Err(problem) = open_commit_details_tab(&this.service, &this.documents, commit, found_context) {
+        let origin = CommandDispatcher::origin(context);
+        let finding = self.find_unlisted_commit(id, context, move |this, commit, found_context| {
+            // On behalf of whoever ran the command, because an agent may not have every file shown.
+            let opened = CommandDispatcher::run_for(found_context, origin, |app| open_commit_details_tab(&this.service, &this.documents, commit, file, app));
+            if let Err(problem) = opened {
                 this.service.update(found_context, |service, git_context| service.show_information(problem, git_context));
             }
         })?;

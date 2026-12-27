@@ -154,16 +154,18 @@ impl ShownBlock<'_> {
         told.join("\n")
     }
 
-    /// Returns the rows of the menu for `asker`. A row that would name a path that is closed to them is disabled, without the path.
+    /// Returns the rows of the menu for `asker`. A row that would name a path that is closed to them is disabled, without
+    /// the path. The details of the commit can be opened without one.
     pub(crate) fn menu(&self, asker: Asker<'_>) -> Vec<MenuItem> {
         let history = MenuCommandRow::new(VIEW_FILE_HISTORY).with_argument("path", &absolute_path_text(self.top_folder, Some(self.place)));
         let details = MenuCommandRow::new(OPEN_COMMIT_DETAILS_IN_TAB).with_label("View Commit Details");
         let [mut compare, mut annotate] = [COMPARE_WITH_PREVIOUS, ANNOTATE_VERSION].map(MenuCommandRow::new);
-        let details = match &self.committed {
+        let mut details = match &self.committed {
             Some(block) => details.with_argument("commit", &block.told.commit.id),
             None => details.available_when(false),
         };
         if let Some(block) = self.committed.as_ref().filter(|block| can_name(&block.told.path, self.top_folder, asker)) {
+            details = details.with_argument("path", &block.told.path.to_text());
             let path = absolute_path_text(self.top_folder, Some(&block.told.path));
             let of_version = |row: MenuCommandRow| row.with_argument("path", &path).with_argument("commit", &block.told.commit.id);
             let line = block.original_lines.start.saturating_add(1).to_string();

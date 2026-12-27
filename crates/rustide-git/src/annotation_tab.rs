@@ -210,9 +210,9 @@ impl AnnotationTab {
         let [linked, told, offered] = [tab.clone(), tab.clone(), tab.clone()];
         MarginNoteActions {
             open_link: Rc::new(move |line, app| {
-                let shown = linked.read_with(app, |this, _| this.annotations.block_at(line).and_then(|block| Some(block.commit.as_ref()?.id.clone())));
-                if let Ok(Some(commit)) = shown {
-                    let outcome = CommandDispatcher::run(OPEN_COMMIT_DETAILS_IN_TAB, &CommandArguments::default().with("commit", commit), app);
+                if let Ok(Some(block)) = linked.read_with(app, |this, _| this.committed_block(line)) {
+                    let arguments = CommandArguments::default().with("commit", block.told.commit.id.clone()).with("path", block.told.path.to_text());
+                    let outcome = CommandDispatcher::run(OPEN_COMMIT_DETAILS_IN_TAB, &arguments, app);
                     tracing::debug!(?outcome, "the id beside a line was clicked");
                 }
             }),

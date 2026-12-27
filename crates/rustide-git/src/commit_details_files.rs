@@ -12,9 +12,11 @@ use gpui::{
     AnyElement, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Styled as _, Subscription, Task, WeakEntity, Window, div,
 };
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, FileAccess, StatusMessage, TreeView, TreeViewEvent, active_document, to_color, to_pixels};
+use rustide_user_interface::{
+    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, StatusMessage, TreeView, TreeViewEvent, active_document, to_color, to_pixels,
+};
 
 use crate::{
     ChangeKind, CommitFile, GitRepositoryWindow, GitService, RepositoryPath,
@@ -66,6 +68,8 @@ pub(crate) struct CommitDetailsFiles {
     tree_focus: FocusHandle,
     /// The chosen file.
     chosen: Option<RepositoryPath>,
+    /// The file that is to be chosen instead of the topmost once the files are there, and who wants that.
+    wanted: Option<(RepositoryPath, CommandOrigin)>,
     /// What looks whether an agent may use the file that it wants to be shown. Until that is known, the one before stays chosen.
     checking: Option<Task<()>>,
     /// The comparison of the chosen file.
@@ -112,6 +116,7 @@ impl CommitDetailsFiles {
             tree,
             tree_focus,
             chosen: None,
+            wanted: None,
             checking: None,
             comparison: DetailsComparison::new(),
             _subscription: subscription,
@@ -191,6 +196,7 @@ impl CommitDetailsFiles {
         self.collapsed.clear();
         self.chosen = None;
         self.reading = None;
+        self.wanted = None;
         self.checking = None;
         // The tree goes on drawing the rows before until the new ones are there. Nothing can be done with them.
         self.rows = Arc::default();
@@ -214,6 +220,7 @@ impl CommitDetailsFiles {
             let taken =
                 details.update(task_context, |this, update_context| this.take(files.map_err(|message| unreadable_files(message.reason())), update_context));
             tracing::trace!(is_there = taken.is_ok(), "the files of a commit were read");
+            task_context.update(|app| Self::choose_wanted(&details, app));
         }));
         context.emit(CommitDetailsFilesEvent::Began);
     }
@@ -226,16 +233,49 @@ impl CommitDetailsFiles {
             Err(problem) => {
                 tracing::warn!(problem, "the files of a commit could not be read");
                 self.problem = Some(problem);
+                self.wanted = None;
             }
         }
         context.emit(CommitDetailsFilesEvent::Arrived);
         self.arrange(context);
         // Git names the files in another order than the tree has them.
-        match self.rows.iter().find_map(|row| row.path.clone()) {
-            Some(topmost) => self.select(&topmost, context),
+        let topmost = self.rows.iter().find_map(|row| row.path.clone());
+        // What a person wants is shown at once. For an agent it is first looked up where the file leads.
+        let files = &self.files;
+        let is_ready =
+            |(path, origin): &mut (RepositoryPath, CommandOrigin)| !matches!(origin, CommandOrigin::Agent(_)) && files.iter().any(|file| file.path == *path);
+        match self.wanted.take_if(is_ready).map(|(path, _)| path).or(topmost) {
+            Some(first) => self.select(&first, context),
             None => self.compare_chosen(context),
         }
         context.notify();
+    }
+
+    /// Shows the comparison of the file at `path` as [`Self::choose`] does, once the files are there. When they could not be read, the details say so already
+    /// (GITHISTORY-050).
+    ///
+    /// # Errors
+    ///
+    /// Returns why not, when that is known now. Otherwise the status bar says it later.
+    pub(crate) fn choose_when_read(&mut self, path: RepositoryPath, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.reading.is_some() {
+            self.wanted = Some((path, CommandDispatcher::origin(context)));
+            return Ok(());
+        }
+        if self.problem.is_some() { Ok(()) } else { self.choose(&path, context) }
+    }
+
+    /// Chooses the file that was wanted before the files of `details` were there, on behalf of the one who wants it.
+    fn choose_wanted(details: &WeakEntity<Self>, app: &mut App) {
+        let Ok(Some((path, origin))) = details.update(app, |this, _| this.wanted.take()) else { return };
+        if AgentConnections::has_ended(app, origin) {
+            return;
+        }
+        CommandDispatcher::run_for(app, origin, |origin_app| {
+            if let Ok(Err(problem)) = details.update(origin_app, |this, context| this.choose(&path, context)) {
+                StatusMessage::set(origin_app, problem);
+            }
+        });
     }
 
     /// Shows the comparison of the file at `path`, once it is read, on behalf of whoever runs the command (COMPARE-072). An agent is told whether the commit

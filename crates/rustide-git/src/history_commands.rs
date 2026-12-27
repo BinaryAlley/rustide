@@ -158,13 +158,21 @@ const OPTIONAL_COMMIT_ARGUMENT: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
-/// The optional commit of the command that opens details in a tab of their own.
-const OPTIONAL_SHOWN_COMMIT_ARGUMENT: &[CommandParameter] = &[CommandParameter {
-    name: "commit",
-    description: "The id of the commit, whole or its first digits; the commit whose details the Git Repository window shows when left out.",
-    kind: ParameterKind::Text,
-    is_required: false,
-}];
+/// The optional commit and file of the command that opens details in a tab of their own.
+const OPTIONAL_SHOWN_COMMIT_ARGUMENTS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "commit",
+        description: "The id of the commit, whole or its first digits; the commit whose details the Git Repository window shows when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "path",
+        description: "The file to show, by its path below the repository's top folder, as git.commit-files gives it; the topmost file when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
 
 /// The text and field of the history filter.
 const HISTORY_FILTER_ARGUMENTS: &[CommandParameter] = &[
@@ -277,7 +285,7 @@ pub(crate) fn window_commands() -> Vec<Command> {
         Command::new(SHOW_COMMIT_DETAILS, "View Commit Details").with_parameters(OPTIONAL_COMMIT_ARGUMENT),
         Command::new(CLOSE_COMMIT_DETAILS, "Close Commit Details"),
         Command::new(TOGGLE_COMMIT_DETAILS_FULL_HEIGHT, "Show Commit Details in Full Height"),
-        Command::new(OPEN_COMMIT_DETAILS_IN_TAB, "Open in New Tab").with_parameters(OPTIONAL_SHOWN_COMMIT_ARGUMENT),
+        Command::new(OPEN_COMMIT_DETAILS_IN_TAB, "Open in New Tab").with_parameters(OPTIONAL_SHOWN_COMMIT_ARGUMENTS),
         Command::new(EDIT_COMMIT_MESSAGE, "Edit").with_parameters(OPTIONAL_COMMIT_ARGUMENT),
         Command::new(COPY_COMMIT_ID, "Copy Commit ID").with_parameters(OPTIONAL_COMMIT_ARGUMENT),
         Command::new(COPY_COMMIT_DETAILS, "Copy Commit Details").with_parameters(OPTIONAL_COMMIT_ARGUMENT),

@@ -14,7 +14,7 @@ use rustide_user_interface::{
 };
 
 use crate::{
-    GitService, HistoryCommit,
+    GitService, HistoryCommit, RepositoryPath,
     changes_model::{shown_in_lines, shown_on_one_line},
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
     commit_files_state::told_problem,
@@ -145,27 +145,33 @@ impl CommitDetailsTab {
     }
 }
 
-/// Opens the details of `commit` in a tab of its own, or brings its tab to the front when it is open (GITHISTORY-050).
+/// Opens the details of `commit` in a tab of its own, or brings its tab to the front when it is open (GITHISTORY-050). With a `file` they show that one, on
+/// behalf of whoever runs the command.
 ///
 /// # Errors
 ///
-/// Returns why the tab could not be opened.
+/// Returns why the tab could not be opened, or why it does not show the file.
 pub(crate) fn open_commit_details_tab(
     service: &Entity<GitService>,
     documents: &Entity<DocumentWell>,
     commit: HistoryCommit,
+    file: Option<RepositoryPath>,
     app: &mut App,
 ) -> Result<(), String> {
     let path = PathBuf::from(format!("commit-details:{}", commit.id));
-    if documents.read(app).find(&path).is_some() {
-        return documents.update(app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string());
-    }
-    let entry = {
+    let existing = documents.read(app).find(&path).map(|entry| entry.view().clone());
+    let tab = if let Some(view) = existing {
+        documents.update(app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string())?;
+        view.downcast::<CommitDetailsTab>().ok()
+    } else {
         let view = app.new(|context| CommitDetailsTab::new(service, commit, path, context));
-        DocumentEntry::new(&view, app)
+        let entry = DocumentEntry::new(&view, app);
+        documents.update(app, |well, context| well.open(entry, context));
+        Some(view)
     };
-    documents.update(app, |well, context| well.open(entry, context));
-    Ok(())
+    let Some((shown, wanted)) = tab.zip(file) else { return Ok(()) };
+    let files = shown.read(app).files().clone();
+    files.update(app, |details, context| details.choose_when_read(wanted, context))
 }
 
 impl Focusable for CommitDetailsTab {

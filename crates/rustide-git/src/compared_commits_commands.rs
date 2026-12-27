@@ -255,7 +255,7 @@ fn show_commit(arguments: &CommandArguments, app: &mut App) -> Result<(), String
         other => return Err(format!("The side is base or compare, not \"{other}\".")),
     };
     let documents = git.read(app).documents_well();
-    open_commit_details_tab(&git, &documents, end.commit.clone(), app)
+    open_commit_details_tab(&git, &documents, end.commit.clone(), None, app)
 }
 
 /// Returns the branches that `arguments` name, the current one of `service` when only one is named, and the way that they or else the setting say.
