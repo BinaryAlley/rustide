@@ -51,6 +51,12 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   last number, and says nothing else. From the moment a solution is opened until the language host has loaded it, nothing is
   counted, because each file would be counted alone (2026-12-20). When the host is back, or the solution has finished loading, the numbers in view are
   asked for again (decision).
+- **REFHINT-016** (stage 1) â€” **A number is shown only when it is known** (operator, 2026-12-27; AGENTS.md rule 30). Uses can
+  lie in every C# project of the solution. So the line shows "- references", or the last number, for every document while the
+  solution could not be loaded, or while a C# project that it names could not be: its file is not there or cannot be read,
+  or nothing it refers to was found, not even .NET itself. The language host answers `failed` then, and the message names the
+  projects. A project in another language and one without C# files do not count as missing. Once a later load has brought
+  the projects, the numbers in view are asked for again.
 
 ### What counts
 

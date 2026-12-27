@@ -195,8 +195,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   every fill.
 - **COMPARE-036** (CMP-2) — **Syntax colors on both sides** (published). Each text is colored by the language of its
   file name. The right text, when it is the open document, has what that document has: colors by meaning, squiggles and
-  reference hints (observed). Every other text has the first pass only and no diagnostics, because no project holds it
-  (decision). Without a language it is plain. That holds for a version from Git at the right as well, also while the file
+  reference hints (observed). They are those of the file in its project, in whichever way the path of the file was written
+  by what opened the comparison: Git writes `/` between folders on every system (operator, 2026-12-27). Every other text
+  has the first pass only and no diagnostics, because no project holds it (decision). Without a language it is plain. That holds for a version from Git at the right as well, also while the file
   itself is open in a tab: it keeps its own text, has no reference hints, and its margin takes no marks such as
   breakpoints, because its lines are not those of the file (decision).
 - **COMPARE-037** (CMP-2) — **Rows of different height** (published for hints). When one side has something above a line,
