@@ -444,12 +444,6 @@ impl KnownHistory {
         if let Some(tag) = refs.tag(revision) {
             return Some(tag.commit.clone());
         }
-        if let Some(name) = revision.strip_prefix("refs/heads/") {
-            return refs.branch(name).filter(|branch| !branch.is_remote).map(|branch| branch.commit.clone());
-        }
-        if let Some(name) = revision.strip_prefix("refs/remotes/") {
-            return refs.branch(name).filter(|branch| branch.is_remote).map(|branch| branch.commit.clone());
-        }
         revision.strip_prefix("refs/tags/").and_then(|name| refs.tag(name)).map(|tag| tag.commit.clone())
     }
 

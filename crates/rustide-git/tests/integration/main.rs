@@ -23,6 +23,7 @@ mod branches_questions;
 mod branches_reading;
 mod branches_support;
 mod branches_window;
+mod branches_with_equal_names;
 mod change_marks;
 mod changed_files;
 mod changes_amend;

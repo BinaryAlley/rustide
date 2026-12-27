@@ -27,8 +27,8 @@ use rustide_user_interface::{
 };
 
 use crate::{
-    CommitCounts, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, DOWNLOAD_AUTHOR_IMAGES, GitService, HistoryCommit, HistoryReading, HistoryRequest,
-    RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
+    BranchInfo, CommitCounts, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, DOWNLOAD_AUTHOR_IMAGES, GitService, HistoryCommit, HistoryReading,
+    HistoryRequest, RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
     agent_paths::{check_named, path_argument},
     author_pictures::AuthorPictureCommit,
     bar_message::BarMessage,
@@ -57,6 +57,7 @@ use crate::{
     history_graph::{GraphCarry, GraphRow, layout_graph, layout_graph_first_parent},
     history_questions::KnownHistory,
     history_tree::{BranchRowKind, BranchTree, BranchTreeRow, BranchTreeView},
+    history_types::LOCAL_BRANCHES,
     named_places::NamedPlaces,
     repository_state::RepositoryState,
     tab_repository::TabRepository,
@@ -199,7 +200,7 @@ pub struct GitRepositoryWindow {
     branch_filter: String,
     /// The row of the branch tree that is selected (GITHISTORY-013).
     selected_row: BranchRowKind,
-    /// The local branches whose commits were added to the history (GITHISTORY-015).
+    /// The branches whose commits were added to the history, by their whole names (GITHISTORY-015).
     toggled_branches: BTreeSet<String>,
     /// Whether merges show without their merged line (GITHISTORY-020).
     first_parent_only: bool,
@@ -562,8 +563,8 @@ impl GitRepositoryWindow {
             BranchRowKind::Folder(key) => {
                 key == "remotes" || refs.branches.iter().any(|branch| branch.is_remote) && (key.starts_with("remotes/") || key == "tags")
             }
-            BranchRowKind::LocalBranch(name) => refs.branch(name).is_some_and(|branch| !branch.is_remote),
-            BranchRowKind::RemoteBranch(name) => refs.branch(name).is_some_and(|branch| branch.is_remote),
+            BranchRowKind::LocalBranch(name) => refs.local_branch(name).is_some(),
+            BranchRowKind::RemoteBranch(name) => refs.remote_branch(name).is_some(),
             BranchRowKind::Tag(name) => refs.tag(name).is_some(),
         };
         if !valid {
@@ -588,14 +589,33 @@ impl GitRepositoryWindow {
         if let Some(base) = base {
             refs.push(base);
         }
-        for branch in &self.toggled_branches {
-            let Some(known) = self.refs.as_ref().and_then(|reading| reading.branch(branch)) else { continue };
-            let ref_name = known.ref_name();
+        for (_, known) in self.toggled() {
+            let Some(ref_name) = known.map(BranchInfo::ref_name) else { continue };
             if !refs.contains(&ref_name) {
                 refs.push(ref_name);
             }
         }
         refs
+    }
+
+    /// Returns the branches that were added to the history, in the order of the names they are shown with, each with what was read of it.
+    fn toggled(&self) -> Vec<(&str, Option<&BranchInfo>)> {
+        let named = self.toggled_branches.iter().map(|whole| {
+            let shown = whole.strip_prefix(LOCAL_BRANCHES).or_else(|| whole.strip_prefix(REMOTE_BRANCHES)).unwrap_or(whole);
+            (shown, self.refs.as_deref().and_then(|refs| refs.branch(whole)))
+        });
+        let mut all: Vec<_> = named.collect();
+        all.sort_by_key(|(name, _)| *name);
+        all
+    }
+
+    /// Returns the names under which a command finds the branches that were added to the history.
+    fn toggled_names(&self) -> Vec<String> {
+        let name_of = |(shown, known): (&str, Option<&BranchInfo>)| match (self.refs.as_deref(), known) {
+            (Some(refs), Some(branch)) => refs.name_of(branch),
+            _ => shown.to_owned(),
+        };
+        self.toggled().into_iter().map(name_of).collect()
     }
 
     /// Returns the refs whose commits the history holds: the branches shown and the branch on the server that each follows, whose commits are the incoming
@@ -605,7 +625,7 @@ impl GitRepositoryWindow {
         if let Some(reading) = &self.refs {
             for reference in branch_refs {
                 let Some(name) = reference.strip_prefix("refs/heads/") else { continue };
-                let Some(upstream) = reading.branch(name).filter(|branch| !branch.is_remote).and_then(|branch| branch.upstream.as_deref()) else { continue };
+                let Some(upstream) = reading.local_branch(name).and_then(|branch| branch.upstream.as_deref()) else { continue };
                 let remote_ref = format!("refs/remotes/{upstream}");
                 if !refs.contains(&remote_ref) {
                     refs.push(remote_ref);
@@ -975,11 +995,7 @@ impl GitRepositoryWindow {
     /// Returns the id of the commit that the branch or tag named `text` points at.
     fn commit_named(&self, text: &str) -> Option<String> {
         let refs = self.refs.as_ref()?;
-        refs.branches
-            .iter()
-            .find(|branch| branch.name == text || branch.ref_name() == text)
-            .map(|branch| branch.commit.clone())
-            .or_else(|| refs.tags.iter().find(|tag| tag.name == text).map(|tag| tag.commit.clone()))
+        refs.branch(text).map(|branch| branch.commit.clone()).or_else(|| refs.tag(text).map(|tag| tag.commit.clone()))
     }
 
     /// Makes the selected commit the newest one of the history when none is selected (GITHISTORY-013, GITHISTORY-032).
@@ -1128,7 +1144,7 @@ impl GitRepositoryWindow {
     fn tree_row_button(&mut self, index: usize, command: CommandId, context: &mut Context<'_, Self>) {
         let Some(kind) = self.tree_row_kind(index) else { return };
         if command == TOGGLE_BRANCH_IN_HISTORY
-            && let BranchRowKind::LocalBranch(name) | BranchRowKind::RemoteBranch(name) = kind
+            && let Some(name) = kind.ref_name()
         {
             run_command_later(context, TOGGLE_BRANCH_IN_HISTORY, CommandArguments::default().with("branch", name));
         }
@@ -1142,8 +1158,7 @@ impl GitRepositoryWindow {
         self.selected_row = kind.clone();
         self.context_tree_row = Some(index);
         let target = match &kind {
-            BranchRowKind::LocalBranch(name) => Some(ContextTarget::Branch(format!("refs/heads/{name}"))),
-            BranchRowKind::RemoteBranch(name) => Some(ContextTarget::Branch(format!("{REMOTE_BRANCHES}{name}"))),
+            BranchRowKind::LocalBranch(_) | BranchRowKind::RemoteBranch(_) => kind.ref_name().map(ContextTarget::Branch),
             BranchRowKind::Tag(name) => Some(ContextTarget::Tag(name.clone())),
             BranchRowKind::Folder(key) if key.starts_with("remotes/") => Some(ContextTarget::RemoteFolder),
             BranchRowKind::Folder(_) | BranchRowKind::Tags | BranchRowKind::Repository => None,
@@ -1330,8 +1345,8 @@ fn tree_row(row: &BranchTreeRow, toggled: &BTreeSet<String>) -> TreeRow {
         tree_row = tree_row.with_trailing_icon(icon_name);
     }
     tree_row = tree_row.with_tooltip(shown_in_lines(&row.tooltip));
-    if let BranchRowKind::LocalBranch(name) | BranchRowKind::RemoteBranch(name) = &row.kind {
-        let is_toggled = toggled.contains(name);
+    if let Some(name) = row.kind.ref_name() {
+        let is_toggled = toggled.contains(&name);
         let button = TreeRowButton::new(TOGGLE_BRANCH_IN_HISTORY, "eye", "Toggle Branch in History");
         tree_row = tree_row.with_buttons(vec![button]);
         if is_toggled {
@@ -1573,19 +1588,7 @@ impl GitRepositoryWindow {
         match pending {
             PendingOpen::Branch(name) => {
                 let Some(refs) = self.refs.clone() else { return false };
-                let row = refs
-                    .branch(&name)
-                    .map(
-                        |branch| {
-                            if branch.is_remote { BranchRowKind::RemoteBranch(branch.name.clone()) } else { BranchRowKind::LocalBranch(branch.name.clone()) }
-                        },
-                    )
-                    .or_else(|| {
-                        refs.branch(name.trim_start_matches("refs/heads/"))
-                            .filter(|_| !name.starts_with("refs/remotes/"))
-                            .map(|branch| BranchRowKind::LocalBranch(branch.name.clone()))
-                    });
-                let Some(row) = row else { return false };
+                let Some(row) = refs.branch(&name).map(BranchRowKind::of_branch) else { return false };
                 self.pending_open = None;
                 self.selected_row = row;
                 self.sync_tree(context);
@@ -1858,17 +1861,11 @@ impl GitRepositoryWindow {
             return Some(BranchRowKind::Tag(key.to_owned()));
         }
         let refs = self.refs.as_ref()?;
-        if let Some(name) = name.strip_prefix("refs/heads/") {
-            return refs.branch(name).filter(|branch| !branch.is_remote).map(|branch| BranchRowKind::LocalBranch(branch.name.clone()));
-        }
-        if let Some(name) = name.strip_prefix("refs/remotes/") {
-            return refs.branch(name).filter(|branch| branch.is_remote).map(|branch| BranchRowKind::RemoteBranch(branch.name.clone()));
-        }
         if let Some(name) = name.strip_prefix("refs/tags/") {
             return refs.tag(name).map(|tag| BranchRowKind::Tag(tag.name.clone()));
         }
         if let Some(branch) = refs.branch(name) {
-            return Some(if branch.is_remote { BranchRowKind::RemoteBranch(branch.name.clone()) } else { BranchRowKind::LocalBranch(branch.name.clone()) });
+            return Some(BranchRowKind::of_branch(branch));
         }
         if let Some(tag) = refs.tag(name) {
             return Some(BranchRowKind::Tag(tag.name.clone()));
@@ -1878,13 +1875,11 @@ impl GitRepositoryWindow {
 
     /// Adds the branch that `arguments` names to the history or takes it out again (GITHISTORY-015, GITHISTORY-090).
     fn toggle_branch_in_history(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let branch = arguments.get("branch").ok_or_else(|| "The branch is missing.".to_owned())?.to_owned();
-        let known = self.refs.as_ref().and_then(|refs| refs.branch(&branch));
-        if known.is_none() {
-            return Err(format!("There is no branch named {branch}."));
-        }
-        if !self.toggled_branches.remove(&branch) {
-            self.toggled_branches.insert(branch);
+        let branch = arguments.get("branch").ok_or_else(|| "The branch is missing.".to_owned())?;
+        let known = self.refs.as_ref().and_then(|refs| refs.branch(branch)).map(BranchInfo::ref_name);
+        let whole = known.ok_or_else(|| format!("There is no branch named {branch}."))?;
+        if !self.toggled_branches.remove(&whole) {
+            self.toggled_branches.insert(whole);
         }
         self.sync_tree(context);
         self.reload_history(context);
@@ -2323,9 +2318,11 @@ impl GitRepositoryWindow {
         let mut names = Vec::new();
         let snapshot = self.service.read(app).state().snapshot().cloned();
         let base = match &self.selected_row {
-            BranchRowKind::LocalBranch(name) => Some((name.clone(), self.refs.as_ref().and_then(|refs| refs.branch(name)).map(|branch| branch.commit.clone()))),
+            BranchRowKind::LocalBranch(name) => {
+                Some((name.clone(), self.refs.as_ref().and_then(|refs| refs.local_branch(name)).map(|branch| branch.commit.clone())))
+            }
             BranchRowKind::RemoteBranch(name) => {
-                Some((name.clone(), self.refs.as_ref().and_then(|refs| refs.branch(name)).map(|branch| branch.commit.clone())))
+                Some((name.clone(), self.refs.as_ref().and_then(|refs| refs.remote_branch(name)).map(|branch| branch.commit.clone())))
             }
             BranchRowKind::Tag(name) => Some((name.clone(), self.refs.as_ref().and_then(|refs| refs.tag(name)).map(|tag| tag.commit.clone()))),
             BranchRowKind::Repository | BranchRowKind::Folder(_) | BranchRowKind::Tags => snapshot.as_ref().map(|snapshot| {
@@ -2338,10 +2335,7 @@ impl GitRepositoryWindow {
         {
             names.push((name, commit.unwrap_or_default()));
         }
-        for branch in &self.toggled_branches {
-            let commit = self.refs.as_ref().and_then(|refs| refs.branch(branch)).map_or_default(|known| known.commit.clone());
-            names.push((branch.clone(), commit));
-        }
+        names.extend(self.toggled().into_iter().map(|(name, known)| (name.to_owned(), known.map_or_default(|branch| branch.commit.clone()))));
         names
     }
 
@@ -2458,7 +2452,7 @@ impl GitRepositoryWindow {
             "selectedBranch": self.selected_row.key(),
             "selectedCommit": self.selected_commit,
             "selectedCommits": self.multi_selected.iter().collect::<Vec<_>>(),
-            "toggledBranches": self.toggled_branches.iter().collect::<Vec<_>>(),
+            "toggledBranches": self.toggled_names(),
             "branchFilter": self.branch_filter,
             "expandedFolders": self.tree_view.expanded,
             "isLeftCollapsed": self.is_left_collapsed,
@@ -2520,7 +2514,7 @@ impl GitRepositoryWindow {
                     "isExpanded": row.expansion,
                     "isBold": row.is_bold,
                     "counts": row.counts,
-                    "isToggled": matches!(&row.kind, BranchRowKind::LocalBranch(name) | BranchRowKind::RemoteBranch(name) if self.toggled_branches.contains(name)),
+                    "isToggled": row.kind.ref_name().is_some_and(|name| self.toggled_branches.contains(&name)),
                 })
             })
             .collect()
@@ -2577,7 +2571,7 @@ impl GitRepositoryWindow {
     fn selected_row_is_current_branch(&self) -> bool {
         match &self.selected_row {
             BranchRowKind::Repository => true,
-            BranchRowKind::LocalBranch(name) => self.refs.as_ref().is_some_and(|refs| refs.branch(name).is_some_and(|branch| branch.is_current)),
+            BranchRowKind::LocalBranch(name) => self.refs.as_ref().is_some_and(|refs| refs.local_branch(name).is_some_and(|branch| branch.is_current)),
             BranchRowKind::RemoteBranch(_) | BranchRowKind::Tag(_) | BranchRowKind::Folder(_) | BranchRowKind::Tags => false,
         }
     }

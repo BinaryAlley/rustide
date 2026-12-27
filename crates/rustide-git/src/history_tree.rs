@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{BranchInfo, CommitCounts, RefsReading};
+use crate::{BranchInfo, CommitCounts, RefsReading, compared_commits_read::REMOTE_BRANCHES, history_types::LOCAL_BRANCHES};
 
 /// The section of the branches tree that a row belongs to, which Alt+Up and Alt+Down move between (GITHISTORY-016).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,20 @@ pub(crate) enum BranchRowKind {
 }
 
 impl BranchRowKind {
+    /// Returns the row of `branch`.
+    pub(crate) fn of_branch(branch: &BranchInfo) -> Self {
+        if branch.is_remote { Self::RemoteBranch(branch.name.clone()) } else { Self::LocalBranch(branch.name.clone()) }
+    }
+
+    /// Returns the whole name of the branch that the row stands for, such as `refs/heads/main`, if it stands for one.
+    pub(crate) fn ref_name(&self) -> Option<String> {
+        match self {
+            Self::LocalBranch(name) => Some(format!("{LOCAL_BRANCHES}{name}")),
+            Self::RemoteBranch(name) => Some(format!("{REMOTE_BRANCHES}{name}")),
+            Self::Repository | Self::Folder(_) | Self::Tags | Self::Tag(_) => None,
+        }
+    }
+
     /// Returns the key that names the row in states and selection.
     pub(crate) fn key(&self) -> String {
         match self {

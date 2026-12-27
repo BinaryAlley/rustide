@@ -275,8 +275,8 @@ pub(crate) fn window_commands() -> Vec<Command> {
 /// labels.
 pub(crate) fn branch_context_menu(branch: &str, is_current: bool, is_remote: bool, follows_upstream: bool, current_branch: Option<&str>) -> Vec<MenuItem> {
     let current = current_branch.unwrap_or("HEAD");
-    // A branch of this repository can be called like one of the server, so that one is named whole (COMPARE-106).
-    let compared = if is_remote { format!("{REMOTE_BRANCHES}{branch}") } else { branch.to_owned() };
+    // A branch of this repository can be called like one of the server, so that one is named whole (COMPARE-106, GITHISTORY-013).
+    let whole = if is_remote { format!("{REMOTE_BRANCHES}{branch}") } else { branch.to_owned() };
     let mut rows = vec![
         MenuItem::CommandRow(MenuCommandRow::new(CHECKOUT_BRANCH).with_label("Checkout").with_argument("branch", branch).available_when(!is_current)),
         MenuItem::CommandRow(MenuCommandRow::new(CHECKOUT_COMMIT).with_label("Checkout Tip Commit (--detach)").with_argument("commit", branch)),
@@ -305,14 +305,14 @@ pub(crate) fn branch_context_menu(branch: &str, is_current: bool, is_remote: boo
     }
     rows.push(MenuItem::CommandRow(MenuCommandRow::new(DELETE_BRANCH).with_label("Delete").with_argument("branch", branch).available_when(!is_current)));
     rows.push(MenuItem::Separator);
-    rows.push(MenuItem::CommandRow(MenuCommandRow::new(VIEW_GIT_REPOSITORY).with_label("View History").with_argument("branch", branch)));
+    rows.push(MenuItem::CommandRow(MenuCommandRow::new(VIEW_GIT_REPOSITORY).with_label("View History").with_argument("branch", &whole)));
     rows.push(MenuItem::CommandRow(
         MenuCommandRow::new(COMPARE_BRANCHES)
             .with_own_label(format!("Compare '{branch}' with '{current}'..."))
-            .with_argument("branch", &compared)
+            .with_argument("branch", &whole)
             .available_when(!is_current),
     ));
-    rows.push(MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_BRANCH_IN_HISTORY).with_label("Toggle Branch in History").with_argument("branch", branch)));
+    rows.push(MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_BRANCH_IN_HISTORY).with_label("Toggle Branch in History").with_argument("branch", &whole)));
     rows.push(MenuItem::Separator);
     if is_remote {
         rows.push(MenuItem::Command(FETCH));

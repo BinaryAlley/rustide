@@ -1,5 +1,7 @@
 //! The [`HistoryCommit`] type and the other values that the Git Repository window's history is made of (GITHISTORY-030 to GITHISTORY-050).
 
+use crate::compared_commits_read::REMOTE_BRANCHES;
+
 /// The author or the committer of a commit (GITHISTORY-032, GITHISTORY-050).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitPerson {
@@ -110,6 +112,9 @@ impl HistoryCommit {
     }
 }
 
+/// What the whole names of the branches of this repository begin with.
+pub(crate) const LOCAL_BRANCHES: &str = "refs/heads/";
+
 /// A branch of this repository or of the server, as the branch tree and the state `git.branches` show it (GITHISTORY-011, GITBRANCH-071).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchInfo {
@@ -138,7 +143,7 @@ pub struct BranchInfo {
 impl BranchInfo {
     /// Returns the whole reference name that Git knows it by, such as `refs/heads/main`.
     pub fn ref_name(&self) -> String {
-        if self.is_remote { format!("refs/remotes/{}", self.name) } else { format!("refs/heads/{}", self.name) }
+        format!("{}{}", if self.is_remote { REMOTE_BRANCHES } else { LOCAL_BRANCHES }, self.name)
     }
 
     /// Returns the remote's name and the branch's name below it, for a branch of the server.
@@ -171,9 +176,27 @@ pub struct RefsReading {
 }
 
 impl RefsReading {
-    /// Returns the branch named `name`, local or remote, as the branch tree names it.
+    /// Returns the branch that `name` names: whole, such as `refs/remotes/origin/main`, or as the branch tree shows it. A branch of this repository can have
+    /// the name that one of the server is shown with. The short name stands for the local one then, as in Git, and only its whole name names the other.
     pub fn branch(&self, name: &str) -> Option<&BranchInfo> {
-        self.branches.iter().find(|branch| branch.name == name)
+        let whole = name.strip_prefix(LOCAL_BRANCHES).and_then(|short| self.local_branch(short));
+        let whole = whole.or_else(|| name.strip_prefix(REMOTE_BRANCHES).and_then(|short| self.remote_branch(short)));
+        whole.or_else(|| self.local_branch(name)).or_else(|| self.remote_branch(name))
+    }
+
+    /// Returns the branch of this repository that is shown as `name`.
+    pub fn local_branch(&self, name: &str) -> Option<&BranchInfo> {
+        self.branches.iter().find(|branch| !branch.is_remote && branch.name == name)
+    }
+
+    /// Returns the branch of the server that is shown as `name`, such as `origin/main`.
+    pub fn remote_branch(&self, name: &str) -> Option<&BranchInfo> {
+        self.branches.iter().find(|branch| branch.is_remote && branch.name == name)
+    }
+
+    /// Returns the name by which [`Self::branch`] finds `branch`: the short one, or the whole one when the short one is that of another branch.
+    pub fn name_of(&self, branch: &BranchInfo) -> String {
+        if self.branch(&branch.name).is_some_and(|found| found.is_remote == branch.is_remote) { branch.name.clone() } else { branch.ref_name() }
     }
 
     /// Returns the tag named `name`.
