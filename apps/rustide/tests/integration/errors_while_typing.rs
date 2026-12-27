@@ -346,10 +346,10 @@ fn simulate_input_when_empty_lines_follow_an_open_brace_should_show_the_error_at
     shell.wait_for_the_list("a line break was typed");
 }
 
-/// Covers DIAG-011, DIAG-050, DIAG-051 and DIAG-054: an edit makes something wrong in another file. The one that is open says so when it is shown, and has no
-/// entries any more once it is closed.
+/// Covers DIAG-011, DIAG-050, DIAG-051 and DIAG-054: an edit makes something wrong in another file. The one that is open is in the list without being shown,
+/// and has no entries any more once it is closed.
 #[test]
-fn simulate_input_when_an_edit_breaks_another_open_file_should_list_that_when_it_is_shown_and_until_it_is_closed() {
+fn simulate_input_when_an_edit_breaks_another_open_file_should_list_that_at_once_and_until_it_is_closed() {
     // Arrange
     let other_text = "internal static class Shelf\n{\n    public static int Size => 3;\n}\n";
     let mut shell = TypedProgram::new(&[("Program.cs", "Console.WriteLine(Shelf.Size);\n"), ("Shelf.cs", other_text)]).expect("the project can be opened");
@@ -362,9 +362,12 @@ fn simulate_input_when_an_edit_breaks_another_open_file_should_list_that_when_it
     // Assert
     shell.wait_for_the_answer();
     assert_eq!(shell.found(), [], "the edited file is in order");
+    let expected = [("CS0117".to_owned(), 1, 25)];
+    shell.wait_until("the error of the file that no tab shows is listed", || shell.listed() == expected);
+    assert_eq!(shell.found(), [], "the edited file is still the one in front");
     shell.open("Program.cs");
     shell.wait_until("the other file is wrong", || !shell.found().is_empty() && shell.is_current());
-    assert_eq!(shell.found(), [("CS0117".to_owned(), 1, 25)]);
+    assert_eq!(shell.found(), expected);
     shell.wait_for_the_list("the other file is shown");
     shell.press("ctrl-f4");
     shell.wait_until("the entries of the closed file go", || shell.listed().is_empty());

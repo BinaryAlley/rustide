@@ -14,6 +14,7 @@ use crate::{
     diagnostic_lines::{DiagnosticLine, lines_in_view},
     editor_frame::EditorFrame,
     followed_settings::EditorSwitch,
+    hidden_diagnostics::HiddenDiagnostics,
     whole_text_request::{AskedAbout, PendingAnswer, WholeTextQuestion, WholeTextRequest},
 };
 
@@ -30,7 +31,7 @@ impl Global for DocumentEdits {}
 #[derive(Debug, Default)]
 pub(crate) struct DiagnosticsRequests {
     /// The request.
-    request: WholeTextRequest,
+    pub(crate) request: WholeTextRequest,
     /// The version of the text that is counted in [`DocumentEdits`]; `None` until the text is open.
     counted: Option<TextVersion>,
     /// How many of the edits in [`DocumentEdits`] are this document's own.
@@ -73,8 +74,9 @@ impl WholeTextQuestion for DiagnosticsQuestion {
 
 impl EditorView {
     /// Asks again when another document was edited, while this one is on screen and the returned subscription is kept (DIAG-011). A hidden one asks when it is
-    /// shown.
+    /// shown, or when it has its turn.
     pub(crate) fn follow_other_documents(context: &mut Context<'_, Self>) -> Subscription {
+        HiddenDiagnostics::add(context.weak_entity(), context);
         context.observe_global::<DocumentEdits>(|this, edits_context| {
             if this.visibility() == DocumentVisibility::Shown {
                 this.follow_diagnostics(edits_context);
@@ -104,6 +106,7 @@ impl EditorView {
         if is_edited {
             self.diagnostics.own_edits = self.diagnostics.own_edits.saturating_add(1);
             context.update_default_global::<DocumentEdits, _>(|edits, _| edits.count = edits.count.saturating_add(1));
+            HiddenDiagnostics::follow_edit(context);
         }
     }
 
@@ -139,7 +142,7 @@ impl EditorView {
     }
 
     /// Returns what decides the diagnostics of the document now, or `None` while no text is open.
-    fn diagnostics_asked_about(&self, app: &App) -> Option<AskedAbout> {
+    pub(crate) fn diagnostics_asked_about(&self, app: &App) -> Option<AskedAbout> {
         let edits = app.try_global::<DocumentEdits>().map_or(0, |edits| edits.count);
         Some(AskedAbout {
             version: self.model()?.version(),

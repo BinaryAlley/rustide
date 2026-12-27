@@ -1013,6 +1013,11 @@ impl EditorView {
         self.semantics.as_ref().map_or(0, |semantics| semantics.document.service_run())
     }
 
+    /// Returns whether a part of the text waits for its colors by meaning.
+    pub(crate) fn is_coloring_by_meaning(&self) -> bool {
+        self.semantics.as_ref().is_some_and(|semantics| semantics.requested.is_some())
+    }
+
     /// Returns whether a language service's view of the document exists, which alone can answer questions about its meaning.
     pub(crate) fn has_language_document(&self) -> bool {
         self.semantics.is_some()
@@ -1138,7 +1143,7 @@ impl EditorView {
 
     /// Gives the language document the current text when it changed since it was last given the text, and cancels the requests for the places of a symbol
     /// that were made for the text before (GODEF-005, PEEK-003).
-    fn update_language_document(&mut self) {
+    pub(crate) fn update_language_document(&mut self) {
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let version = snapshot.version();

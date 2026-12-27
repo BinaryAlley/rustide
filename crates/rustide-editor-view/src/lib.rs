@@ -76,6 +76,7 @@ mod go_to_line;
 mod go_to_line_dialog;
 mod grouped_results;
 mod held_documents;
+mod hidden_diagnostics;
 mod horizontal_scroll_bar;
 mod indicator_margin;
 mod inheritance_margin;

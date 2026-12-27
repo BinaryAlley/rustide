@@ -1,7 +1,7 @@
 //! Behavior tests for the errors, warnings and messages of a document (DIAG-010 to DIAG-043 in specs/editor/diagnostics.md), from the command that opens a file
 //! to what the state of the document tells agents, with a language host that the test plays. How they look is in `diagnostics_drawing.rs`.
 
-use std::{ops::Range, slice};
+use std::{fs, ops::Range, slice};
 
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_user_interface::{CommandDispatcher, OptionsEntry, StateRegistry, register_options_entry};
@@ -25,6 +25,13 @@ fn diagnostics_of(text: &str) -> [Diagnostic; 4] {
     let missing = Diagnostic { help_address: Some("https://example.com/CS0103"), ..Diagnostic::new("error", place_of(text, "Missing")) };
     let semicolon = Diagnostic { id: "CS1002", message: "; expected".to_owned(), ..Diagnostic::new("error", end..end) };
     [missing, Diagnostic::new("warning", place_of(text, "late")), semicolon, Diagnostic::new("message", place_of(text, "Old"))]
+}
+
+/// Answers the newest request about the file `name`: nothing is wrong. An answer that is there already is ignored.
+fn answer_the_last(shell: &DiagnosticsShell, name: &str) {
+    if let Some(request) = shell.requests_about(name).last() {
+        shell.answer(request, &outcome_of("", &[])).expect("the application reads");
+    }
 }
 
 /// Returns `place` moved by `distance` bytes.
@@ -247,10 +254,10 @@ fn knowledge_changed_when_diagnostics_are_known_should_ask_again_and_keep_them_u
     shell.wait_for(&state_of(&[], true)).expect("the new answer replaces everything");
 }
 
-/// Covers DIAG-011: an edit in another open document can change what is wrong in this one, which is asked for again when it is shown; without an edit it is
-/// not.
+/// Covers DIAG-011: an edit in another open document can change what is wrong in this one, which no tab shows and which is asked for again once nothing on
+/// screen waits; without an edit it is not.
 #[test]
-fn open_file_when_another_document_was_edited_should_ask_for_the_shown_one_again() {
+fn insert_text_when_another_document_is_hidden_should_ask_for_it_after_the_shown_one() {
     // Arrange
     let shell = DiagnosticsShell::open_with(USE, &diagnostics_of(USE)).expect("the diagnostics are known");
     let first = shell.request(1).expect("the document was asked about");
@@ -260,16 +267,65 @@ fn open_file_when_another_document_was_edited_should_ask_for_the_shown_one_again
     shell.shell.settle();
     assert_eq!(shell.requests().len(), 1, "a document was asked about again although nothing was edited");
     shell.show("Other.cs").expect("the other file is shown");
-    shell.replace(&(0..0), "x");
-    shell.shell.settle();
-    assert_eq!(shell.requests().len(), 1, "a hidden document was asked about");
 
     // Act
-    shell.show("Use.cs").expect("the file is shown");
+    shell.replace(&(0..0), "x");
 
     // Assert
-    let second = shell.request(2).expect("the document is asked about again");
+    shell.shell.settle();
+    assert_eq!(shell.requests().len(), 1, "the hidden document was asked about before the shown one had its answer");
+    answer_the_last(&shell, "Other.cs");
+    let second = shell.request(2).expect("the hidden document is asked about again");
     assert_eq!(second.get("version"), first.get("version"));
+    shell.answer(&second, &outcome_of(USE, &[])).expect("the application reads");
+    shell.shell.settle();
+    shell.show("Use.cs").expect("the file is shown");
+    shell.wait_for(&state_of(&[], true)).expect("the answer is there already");
+    shell.shell.settle();
+    assert_eq!(shell.requests().len(), 2, "an answered document was asked about once more");
+}
+
+/// Covers DIAG-011: many hidden documents are asked for one after the other, once the edits have come to rest, and another edit cancels the one under way.
+#[test]
+fn insert_text_when_several_documents_are_hidden_should_ask_for_one_after_the_other() {
+    // Arrange
+    let shell = DiagnosticsShell::open_with(USE, &[]).expect("nothing is wrong");
+    for name in ["Third.cs", "Fourth.cs", "Other.cs"] {
+        fs::write(shell.shell.path_of(name), "class More;\n").expect("the folder of the test can be written to");
+        shell.show(name).expect("the file opens");
+        shell.request_about(name, 1).expect("the document is asked about");
+        answer_the_last(&shell, name);
+        shell.shell.settle();
+    }
+    let hidden = ["Use.cs", "Third.cs", "Fourth.cs"];
+    let asked_count = |shell: &DiagnosticsShell| hidden.iter().map(|name| shell.requests_about(name).len()).sum::<usize>();
+    let before = asked_count(&shell);
+
+    // Act
+    shell.replace(&(0..0), "x");
+    shell.replace(&(0..0), "y");
+
+    // Assert
+    shell.request_about("Other.cs", 2).expect("the edited document is asked about");
+    answer_the_last(&shell, "Other.cs");
+    shell.shell.settle();
+    assert_eq!(asked_count(&shell), before + 1, "not one alone was asked about");
+    let first = hidden.iter().find_map(|name| shell.requests_about(name).get(1).cloned()).expect("one was asked about again");
+    shell.replace(&(0..0), "z");
+    assert!(shell.shell.wait_until(|_| shell.host.is_cancelled(&first)), "an edit did not cancel the request");
+    shell.request_about("Other.cs", 3).expect("the edited document is asked about");
+    answer_the_last(&shell, "Other.cs");
+    let before = asked_count(&shell);
+    for number in 1..=hidden.len() {
+        assert!(shell.shell.wait_until(|_| asked_count(&shell) == before + number), "number {number} was not asked about");
+        shell.shell.settle();
+        assert_eq!(asked_count(&shell), before + number, "several were asked about at once");
+        for name in hidden {
+            answer_the_last(&shell, name);
+        }
+    }
+    shell.shell.settle();
+    assert_eq!(asked_count(&shell), before + hidden.len(), "one was asked about twice");
 }
 
 /// Covers DIAG-013: a request that fails is repeated, three failures in a row are the last, and what was found before stays.

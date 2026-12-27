@@ -45,11 +45,13 @@ pub(crate) struct WholeTextRequest {
     failed: FailedRequests,
     /// Waits for the text to stay still, or for the answer; dropping it cancels the request.
     task: Option<Task<()>>,
+    /// Whether it may be asked, until its answer, although no tab shows the document (DIAG-011).
+    can_ask_while_hidden: bool,
 }
 
 impl Default for WholeTextRequest {
     fn default() -> Self {
-        Self { about: None, progress: RequestProgress::Due, failed: FailedRequests::default(), task: None }
+        Self { about: None, progress: RequestProgress::Due, failed: FailedRequests::default(), task: None, can_ask_while_hidden: false }
     }
 }
 
@@ -57,6 +59,23 @@ impl WholeTextRequest {
     /// Returns whether the last answer is about `about`.
     pub(crate) fn is_answered(&self, about: AskedAbout) -> bool {
         self.progress == RequestProgress::Answered && self.about == Some(about)
+    }
+
+    /// Returns whether it waits for the text to stay still or for its answer.
+    pub(crate) const fn is_under_way(&self) -> bool {
+        matches!(self.progress, RequestProgress::Settling | RequestProgress::Asked)
+    }
+
+    /// Lets the question be asked once although no tab shows the document.
+    pub(crate) const fn let_ask_while_hidden(&mut self) {
+        self.can_ask_while_hidden = true;
+    }
+
+    /// Cancels the request under way, so that the question begins anew the next time.
+    pub(crate) fn cancel(&mut self) {
+        if self.is_under_way() {
+            *self = Self::default();
+        }
     }
 }
 
@@ -80,21 +99,25 @@ pub(crate) trait WholeTextQuestion: 'static {
 
 impl EditorView {
     /// Asks the language service a question about the current text once for each `about`: when the document is on screen, has its colors, and what was edited
-    /// has stayed still for [`QUIET_TIME`] (SYNTAX-087), or when a peek view that shows the document is so (DIAG-012). Something newer cancels the request
-    /// under way. What was answered before stays until the answer. Does nothing for a file that no language service serves.
+    /// has stayed still for [`QUIET_TIME`] (SYNTAX-087), or when a peek view that shows the document is so (DIAG-012), or when it is the turn of a hidden
+    /// document ([`WholeTextRequest::let_ask_while_hidden`]). Something newer cancels the request under way. What was answered before stays until the answer. Does nothing for a file that no language service serves.
     pub(crate) fn follow_whole_text<Question: WholeTextQuestion>(&mut self, about: AskedAbout, context: &mut Context<'_, Self>) {
         if !self.has_language_document() {
             return;
         }
         self.note_what_is_asked_about::<Question>(about, context);
-        let can_ask = (self.visibility() == DocumentVisibility::Shown && self.has_colors_in_view()) || self.has_waiting_followers();
+        let can_ask = if self.visibility() == DocumentVisibility::Shown { self.has_colors_in_view() } else { self.can_ask_unseen::<Question>() };
+        let can_ask = can_ask || self.has_waiting_followers();
         if Question::request_of(self).progress != RequestProgress::Due || !can_ask {
             return;
         }
         let service_run = self.service_run();
         let executor = context.background_executor().clone();
         let request = Question::request_of(self);
-        let Some(pause) = request.failed.pause(executor.now(), service_run) else { return };
+        let Some(pause) = request.failed.pause(executor.now(), service_run) else {
+            request.can_ask_while_hidden = false;
+            return;
+        };
         request.progress = RequestProgress::Asked;
         request.task = Some(context.spawn(async move |view, task_context| {
             if !pause.is_zero() {
@@ -102,7 +125,7 @@ impl EditorView {
             }
             let asked = view.update(task_context, |this, _| {
                 // What waited to be repeated can wait until the document is shown.
-                if this.visibility() != DocumentVisibility::Shown && !this.has_waiting_followers() {
+                if this.visibility() != DocumentVisibility::Shown && !this.can_ask_unseen::<Question>() {
                     Question::request_of(this).progress = RequestProgress::Due;
                     return None;
                 }
@@ -117,6 +140,11 @@ impl EditorView {
                 tracing::debug!(%error, "an editor closed before the question about its text was answered");
             }
         }));
+    }
+
+    /// Returns whether the question can be asked although the document is not on screen: a peek view shows it, or it has its turn.
+    fn can_ask_unseen<Question: WholeTextQuestion>(&mut self) -> bool {
+        Question::request_of(self).can_ask_while_hidden || self.has_waiting_followers()
     }
 
     /// Begins anew when `about` is not what was asked about last.
@@ -168,6 +196,7 @@ impl EditorView {
         match answer {
             Ok(found) => {
                 request.progress = RequestProgress::Answered;
+                request.can_ask_while_hidden = false;
                 request.failed = FailedRequests::default();
                 Question::take(self, found, about.version, context);
                 self.whole_text_answers = self.whole_text_answers.saturating_add(1);
