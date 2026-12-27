@@ -3,13 +3,21 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
+use rustide_commands::MenuItem;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, SecondView, TextPart, to_color, to_pixels};
+use rustide_user_interface::{
+    ActiveTheme, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, MenuPopup, MenuPopupEvent, SecondView, TextPart, menu_rows_state, to_color,
+    to_pixels,
+};
 
-use crate::{GitService, HistoryCommit, commit_details_files::CommitDetailsFiles};
+use crate::{
+    GitService, HistoryCommit,
+    commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
+    history_commands::commit_file_context_menu,
+};
 
 /// The details of a commit shown in a tab of their own (GITHISTORY-050).
 pub(crate) struct CommitDetailsTab {
@@ -23,8 +31,22 @@ pub(crate) struct CommitDetailsTab {
     title: SharedString,
     /// The focus handle of the view.
     focus_handle: FocusHandle,
-    /// Draws the tab again when something about the files changes.
-    _subscription: Subscription,
+    /// The file whose context menu was asked for, and where. The menu opens at the next drawing.
+    wanted_menu: Option<(PathBuf, Point<Pixels>)>,
+    /// The context menu of a file, while it is open.
+    menu: Option<OpenMenu>,
+    /// Draws the tab again when something about the files changes, and opens their context menu.
+    _subscriptions: [Subscription; 2],
+}
+
+/// A context menu that is open.
+struct OpenMenu {
+    /// The menu.
+    popup: Entity<MenuPopup>,
+    /// Its rows.
+    rows: Vec<MenuItem>,
+    /// Follows the menu until it ends.
+    _closing: Subscription,
 }
 
 impl CommitDetailsTab {
@@ -36,13 +58,37 @@ impl CommitDetailsTab {
             files.show(Some(&commit.id), files_context);
             files
         });
-        let subscription = context.observe(&files, |_, _, observe_context| observe_context.notify());
-        Self { commit, files, path, title, focus_handle: context.focus_handle(), _subscription: subscription }
+        let subscriptions = [
+            context.observe(&files, |_, _, observe_context| observe_context.notify()),
+            context.subscribe(&files, |this, _, event, event_context| match event {
+                CommitDetailsFilesEvent::MenuRequested(file, position) => {
+                    this.wanted_menu = Some((file.clone(), *position));
+                    event_context.notify();
+                }
+                CommitDetailsFilesEvent::Began | CommitDetailsFilesEvent::Arrived => {}
+            }),
+        ];
+        Self { commit, files, path, title, focus_handle: context.focus_handle(), wanted_menu: None, menu: None, _subscriptions: subscriptions }
     }
 
     /// Returns the files of the commit.
     pub(crate) const fn files(&self) -> &Entity<CommitDetailsFiles> {
         &self.files
+    }
+
+    /// Opens the context menu that was asked for, which is that of the details in the window (GITHISTORY-050).
+    fn open_wanted_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some((file, position)) = self.wanted_menu.take() else { return };
+        let rows = commit_file_context_menu(&file.to_string_lossy(), &self.commit.id);
+        let shown = rows.clone();
+        let popup = context.new(|popup_context| MenuPopup::new(shown, position, window, popup_context));
+        let closing = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, event_context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.menu = None;
+                event_context.notify();
+            }
+        });
+        self.menu = Some(OpenMenu { popup, rows, _closing: closing });
     }
 
     /// Draws the part at the right: what the commit is, and the tree of its files.
@@ -154,6 +200,7 @@ impl DocumentView for CommitDetailsTab {
             "message": self.commit.message,
             "fileCount": files.files().len(),
             "problem": files.problem(),
+            "contextMenu": menu_rows_state(self.menu.as_ref().map_or(&[][..], |menu| &menu.rows), app),
         })
     }
 
@@ -176,12 +223,14 @@ impl DocumentView for CommitDetailsTab {
 
 impl Render for CommitDetailsTab {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.open_wanted_menu(window, context);
         let own_focus = self.focus_handle.clone();
         self.files.update(context, |files, files_context| files.keep_keyboard_of_comparison(&own_focus, window, files_context));
         let theme = ActiveTheme::of(context);
         div()
             .debug_selector(|| "git-commit-details-tab".to_owned())
             .track_focus(&self.focus_handle)
+            .relative()
             .size_full()
             .flex()
             .flex_row()
@@ -189,5 +238,6 @@ impl Render for CommitDetailsTab {
             .text_color(to_color(theme.colors.text_primary))
             .child(self.files.read(context).comparison.render(&theme))
             .child(self.render_right(&theme, context))
+            .children(self.menu.as_ref().map(|menu| menu.popup.clone()))
     }
 }

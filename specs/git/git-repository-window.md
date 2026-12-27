@@ -210,7 +210,9 @@ THEMEDARK-175 to THEMEDARK-183.
   - "..." beside it holds "New Tag..."; "Cherry-Pick", disabled for a commit of the current branch; "Copy Commit ID" and
     "Copy Commit Details"; and "Go to Parent" (Alt+PgDn).
   - "..." of Changes holds "Switch to List View" and "Show Filter" (GITCHANGES-081, GITCHANGES-082).
-  - A file's context menu holds "Open"; "View History", "Compare with Previous..." and "Blame (Annotate)".
+  - A file's context menu holds "Open"; "View History", "Compare with Previous..." and "Blame (Annotate)". The files in
+    such a tab have the same menu, for the commit of the tab, and the tab's state tells its rows as `contextMenu`
+    (decision).
 
   Resting the pointer on a row of the history shows the whole id, author and committer with e-mail address and date, the
   repository's path and the whole message (observed).

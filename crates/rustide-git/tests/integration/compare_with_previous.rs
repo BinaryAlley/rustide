@@ -616,3 +616,44 @@ fn commit_details_when_the_files_cannot_be_read_should_say_why_and_offer_nothing
     assert_eq!(enabled, [false; 4]);
     assert_eq!(window.git.state("comparison.active"), Value::Null);
 }
+
+/// Covers GITHISTORY-050: a file in the tab with the details of a commit has the context menu that it has in the window, for the tab's own commit. A folder has
+/// none, and Escape closes it.
+#[test]
+fn commit_details_tab_when_a_file_is_right_clicked_should_show_the_menu_of_the_window() {
+    // Arrange
+    let (mut window, commit) = window_with_two_files().expect("the window opens");
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+    window.right_click("git-commit-files-row-1");
+    let in_the_window = window.context_menu();
+    window.press("escape");
+    drop(window.run("git.open-commit-details-in-new-tab", &[]));
+    window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+    let menu_of_the_tab = |shown: &RepositoryWindow| {
+        let documents = shown.git.state("shell.documents");
+        let listed = documents["documents"].as_array().cloned().unwrap_or_default();
+        listed.into_iter().find(|entry| entry["isActive"] == json!(true)).map(|entry| entry["state"]["contextMenu"].clone()).unwrap_or_default()
+    };
+
+    // Act
+    window.right_click("git-commit-files-row-0");
+    let on_a_folder = (menu_of_the_tab(&window), window.is_drawn("menu-0"));
+    window.right_click("git-commit-files-row-2");
+    let on_a_file = (menu_of_the_tab(&window), window.is_drawn("menu-0"));
+    window.press("escape");
+    let after_escape = (menu_of_the_tab(&window), window.is_drawn("menu-0"));
+    window.right_click("git-commit-files-row-2");
+    let index = in_the_window.iter().position(|row| row["command"] == json!(COMPARE)).expect("the menu has the row");
+    let is_clicked = window.click(format!("menu-0-row-{index}").leak());
+    wait_for_tab(&window);
+    let compared = window.wait_state("comparison.active", |state| is_comparison_of(state, "Zone.cs"));
+
+    // Assert
+    assert!(!in_the_window.is_empty(), "the window shows its menu");
+    assert_eq!(on_a_folder, (json!([]), false));
+    assert_eq!(on_a_file, (Value::Array(in_the_window), true));
+    assert_eq!(after_escape, (json!([]), false));
+    assert!(is_clicked, "the row is drawn");
+    assert_eq!(compared["right"]["version"].as_str(), commit.get(..8), "{compared}");
+}
