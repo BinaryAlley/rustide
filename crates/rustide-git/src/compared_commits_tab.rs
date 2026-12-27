@@ -443,24 +443,28 @@ impl ComparedCommitsTab {
     }
 
     /// Shows the comparison of the file at `path`, once it is read, on behalf of whoever runs the command (COMPARE-075). For an agent it is looked up first
-    /// where the paths lead, so the number of an operation is returned (COMPARE-105).
+    /// where the paths lead, and only then whether the file differs, so the number of an operation is returned (COMPARE-105).
     ///
     /// # Errors
     ///
-    /// Returns why not: an agent may not use the file, or it does not differ.
+    /// Returns why not: an agent may not use the file by its name, or it does not differ.
     pub(crate) fn choose(&mut self, path: &RepositoryPath, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let access = FileAccess::now(context);
         // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
         self.check_named(path, &access, context)?;
-        let Some(file) = self.file(path).cloned() else { return Err(reason_naming_file(not_among_files(path), context)) };
-        let paths = [file.old_path.as_ref(), Some(&file.path)].into_iter().flatten().map(|place| self.check_named(place, &access, context));
-        let named = paths.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
+        let file = self.file(path).cloned();
         if access.is_unrestricted() {
-            self.show(&file, StepDirection::Next, context);
+            let Some(known) = file else { return Err(reason_naming_file(not_among_files(path), context)) };
+            self.show(&known, StepDirection::Next, context);
             return Ok(None);
         }
-        // A link can lead elsewhere since somebody looked. What is shown stays until it is known that the agent may use the file.
+        let before = file.as_ref().and_then(|known| known.old_path.as_ref());
+        let paths = [before, Some(path)].into_iter().flatten().map(|place| self.check_named(place, &access, context));
+        let named = paths.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
+        // A link can lead elsewhere since somebody looked. What is shown stays until it is known that the agent may use the file, and until then it is not told
+        // whether the file differs (MCPOPTIONS-062).
         self.checking_file = None;
+        let wanted = path.clone();
         self.choosing = Some(follow_as_operation(named, access, context, move |this, operation, checked, update_context| {
             let is_wanted = this.choosing.take_if(|latest| *latest == operation).is_some();
             this.tell(update_context);
@@ -468,7 +472,8 @@ impl ComparedCommitsTab {
             if !is_wanted {
                 return Err(CHOSEN_OTHERWISE.to_owned());
             }
-            this.show(&file, StepDirection::Next, update_context);
+            let known = this.file(&wanted).cloned().ok_or_else(|| not_among_files(&wanted))?;
+            this.show(&known, StepDirection::Next, update_context);
             Ok(())
         }));
         self.tell(context);
