@@ -499,6 +499,13 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   text, since no other is measured.
 - **EDITOR-040** — Mouse wheel scrolls the view vertically; Shift with the wheel scrolls it horizontally (inferred).
   Ctrl+Up and Ctrl+Down scroll the view one line without moving the caret (public documentation).
+  How far is the choice of two settings on the options page Text Editor > Advanced (OPTEDITOR-002), which agents may
+  change and every open editor follows at once: `editor.vertical-scrolling-sensitivity`, the lines for one step of the
+  wheel, 3 by default (documentation), and `editor.horizontal-scrolling-sensitivity`, the characters for one step to
+  the side, with Shift or with a wheel that tilts, 10 by default (capture; the documentation gives 1). Both take 1 to
+  100 (decision). The numbers hold as long as the operating system has the wheel at its own standard of three; a wheel
+  that the user has made faster or slower there is so in Rustide too, in proportion (decision). On a touchpad the text
+  goes along with the fingers at the defaults, and farther or less far in proportion to the numbers (decision).
 
 ### Bottom bar
 

@@ -100,6 +100,7 @@ mod reference_hints;
 mod reference_search_command;
 mod scroll_arrows;
 mod scrolled_rows;
+mod scrolling_sensitivity;
 mod selected_text;
 mod selection_count;
 mod shared_language_document;

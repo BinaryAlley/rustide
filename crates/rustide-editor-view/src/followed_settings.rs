@@ -1,4 +1,4 @@
-//! The settings that every open editor follows by itself: [`FollowedSettings`], and the [`EditorSwitch`]es in them (OPTEDITOR-001).
+//! The settings that every open editor follows by itself: [`FollowedSettings`], and the [`EditorSwitch`]es in them (OPTEDITOR-001, OPTEDITOR-002).
 //!
 //! An editor reads them when it opens and again when a setting changes, and keeps them, so that drawing and typing ask a number that is at hand and never the
 //! settings registry. The editors of a peek view and both panes of a split editor follow like every other one.
@@ -24,6 +24,7 @@ use crate::{
     invisible_characters::{VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS, VIEW_WHITE_SPACE, VIEW_ZERO_WIDTH_CHARACTERS, shown_by},
     line_spacing::LINE_SPACING,
     overwrite_mode::SHOW_TYPING_MODE,
+    scrolling_sensitivity::{ScrollingSensitivities, register_scrolling_sensitivities},
     selection_count::SHOW_SELECTION_COUNT,
     sticky_settings::{STICKY_SCROLL, StickySettings, register_sticky_settings},
 };
@@ -247,6 +248,8 @@ pub(crate) struct FollowedSettings {
     pub(crate) sticky_lines: StickySettings,
     /// How much higher the rows are than the text needs (LINESPACE-001).
     pub(crate) line_spacing: LineSpacing,
+    /// How far the wheel and a touchpad scroll (EDITOR-040).
+    pub(crate) scrolling: ScrollingSensitivities,
 }
 
 impl FollowedSettings {
@@ -257,6 +260,7 @@ impl FollowedSettings {
             switches_on: on.fold(0, |bits, switch| bits | switch.bit()),
             sticky_lines: StickySettings::read(app),
             line_spacing: SettingsRegistry::get(app, &LINE_SPACING),
+            scrolling: ScrollingSensitivities::read(app),
         }
     }
 
@@ -282,6 +286,7 @@ pub(crate) fn register_followed_settings(app: &mut App) -> Result<(), CommandErr
         SettingsRegistry::register(app, switch.setting()).map_err(duplicate)?;
     }
     SettingsRegistry::register(app, &LINE_SPACING).map_err(duplicate)?;
+    register_scrolling_sensitivities(app)?;
     register_sticky_settings(app)
 }
 

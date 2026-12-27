@@ -72,8 +72,8 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Use box selection | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-103 | off | off | fixed in the spec | what it does when on was not observed |
 | Editor | Use adaptive formatting | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-067 | on | on | fixed in the spec | the file's own kind of indentation is used |
 | Editor | Copy rich text on copy/cut | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | — | — | on | behavior missing | — |
-| Editor | Vertical scrolling sensitivity (lines per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | not given | 3 | fixed in the spec | the spec gives no number |
-| Editor | Horizontal scrolling sensitivity (characters per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | not given | 10 | fixed in the spec | the spec gives no number |
+| Editor | Vertical scrolling sensitivity (lines per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | 3 | 3 | setting exists | `editor.vertical-scrolling-sensitivity` |
+| Editor | Horizontal scrolling sensitivity (characters per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | 10 | 10 | setting exists | `editor.horizontal-scrolling-sensitivity` |
 | Editor | Editor horizontal scrollbar location | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-039 | Adjust according to available space | Adjust according to available space | fixed in the spec | `editor.horizontal-scroll-bar-location` |
 | Editor | Text rendering method | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | — | — | Automatic | behavior missing | — |
 | Editor | Enable virtual space | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-059 | off | off | fixed in the spec | for each language; column carets are apart from it (EDITOR-116) |

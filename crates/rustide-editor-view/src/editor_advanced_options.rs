@@ -5,8 +5,11 @@ use rustide_commands::{CommandError, CommandId};
 use rustide_user_interface::{GroupPlace, OptionsChoice, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, register_options_page};
 
 use crate::{
-    change_mark_press::OPEN_FROM_MARGIN, comparison_modes::DISPLAY_MODE, comparison_overview::SHOW_OVERVIEW_MARGIN,
+    change_mark_press::OPEN_FROM_MARGIN,
+    comparison_modes::DISPLAY_MODE,
+    comparison_overview::SHOW_OVERVIEW_MARGIN,
     completion_settings::DEFAULT_COMPLETION_MODE,
+    scrolling_sensitivity::{HORIZONTAL_SCROLLING_SENSITIVITY, VERTICAL_SCROLLING_SENSITIVITY},
 };
 
 /// The page of the options window.
@@ -100,7 +103,11 @@ fn rich_text_rows() -> Vec<OptionsItem> {
 /// Returns the rows of the frame "Touchpad and mouse wheel scrolling sensitivity".
 fn scrolling_rows() -> Vec<OptionsItem> {
     vec![
-        OptionsItem::Setting(OptionsSetting::planned_number("Vertical scrolling sensitivity (lines per scroll):")),
-        OptionsItem::Setting(OptionsSetting::planned_number("Horizontal scrolling sensitivity (characters per scroll):")),
+        OptionsItem::Setting(
+            OptionsSetting::number(&VERTICAL_SCROLLING_SENSITIVITY, "Vertical scrolling sensitivity (lines per scroll):").harmless_for_agents(),
+        ),
+        OptionsItem::Setting(
+            OptionsSetting::number(&HORIZONTAL_SCROLLING_SENSITIVITY, "Horizontal scrolling sensitivity (characters per scroll):").harmless_for_agents(),
+        ),
     ]
 }

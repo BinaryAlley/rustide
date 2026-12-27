@@ -76,6 +76,7 @@ mod reference_hints;
 mod saving_as;
 mod saving_as_for_agents;
 mod scroll_arrows;
+mod scrolling_sensitivity;
 mod selected_text;
 mod selection_count;
 mod split_editor;

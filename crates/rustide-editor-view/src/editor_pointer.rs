@@ -136,8 +136,6 @@ impl EditorView {
     /// Handles the wheel: scrolls, or with Ctrl zooms (EDITOR-040, EDITOR-044).
     pub(crate) fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, context: &mut Context<'_, Self>) {
         let Some(geometry) = self.geometry else { return };
-        let delta = event.delta.pixel_delta(px(geometry.line_height));
-        let (delta_x, delta_y) = (f32::from(delta.x), f32::from(delta.y));
         if event.modifiers.control {
             let notches = match event.delta {
                 ScrollDelta::Lines(lines) if lines.y > 0.0 => 1.0,
@@ -148,11 +146,7 @@ impl EditorView {
             self.zoom_by_wheel(notches, context);
             return;
         }
-        let (rows, columns) = if event.modifiers.shift {
-            (0.0, -delta_y / geometry.character_width)
-        } else {
-            (-delta_y / geometry.line_height, -delta_x / geometry.character_width)
-        };
+        let (rows, columns) = self.followed_settings.scrolling.distance(event, geometry.line_height, geometry.character_width);
         self.scroll_to(self.scroll_top + rows, self.scroll_left + columns);
         context.notify();
     }

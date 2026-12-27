@@ -96,8 +96,8 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | frame | Auto cancel long running auxiliary operations on typing | check box as a heading | on | — | — | left out: always so (AGENTS.md rule 24) |
   | frame | Automatically adjust maximum allowed typing latency | radio button (new) | chosen | one of two | — | left out: not needed |
   | frame | Maximum allowed typing latency in milliseconds: | radio button with a number box behind it (new) | not chosen, box empty | the other of the two | — | left out: not needed |
-  | Touchpad and mouse wheel scrolling sensitivity | Vertical scrolling sensitivity (lines per scroll): | number | 3 | — | — | not decided by EDITOR-040 |
-  | Touchpad and mouse wheel scrolling sensitivity | Horizontal scrolling sensitivity (characters per scroll): | number | 10 | — | — | not decided by EDITOR-040 |
+  | Touchpad and mouse wheel scrolling sensitivity | Vertical scrolling sensitivity (lines per scroll): | number | 3 | 1 to 100 (decision) | — | `editor.vertical-scrolling-sensitivity` (EDITOR-040) |
+  | Touchpad and mouse wheel scrolling sensitivity | Horizontal scrolling sensitivity (characters per scroll): | number | 10 | 1 to 100 (decision); the documentation gives 1 as the default | — | `editor.horizontal-scrolling-sensitivity` (EDITOR-040) |
   | none | Editor horizontal scrollbar location: | list | Adjust according to available space | also always in the bottom bar, always above it (documentation) | — | as seen (EDITOR-039) |
   | none | Text formatting method | list | Automatic | Automatic, Ideal, Display (documentation) | — | left out: belongs to the product's way of drawing |
   | none | Text rendering method | list | Automatic | Automatic, ClearType, Greyscale, Aliased (documentation) | how the edges of letters are smoothed | planned |
