@@ -1,7 +1,7 @@
 //! Integration tests for the documents that come back with a solution in the real program (specs/shell/solution-folder-state.md), with the text editor and the
 //! page of the options window.
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
 use gpui::TestAppContext;
 use rustide::{Workbench, main_window_bounds, start_desktop};
@@ -159,4 +159,34 @@ fn options_window_when_reopening_is_switched_should_change_the_setting() {
         assert_eq!(shown().get("value"), Some(&json!(value)));
     }
     assert_eq!((at_first.get("label"), at_first.get("value")), (Some(&json!("Reopen documents on solution load")), Some(&json!(true))));
+}
+
+/// Covers COMPARE-016: a comparison of two files whose tab was kept open when Rustide was exited is there again with the next start.
+#[test]
+fn start_desktop_when_two_files_were_compared_should_bring_the_comparison_back() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let [left, right] = [("Shop/old.txt", "one\ntwo\n"), ("Shop/new.txt", "one\nother\n")].map(|(name, text)| files.write(name, text));
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let first = TestAppContext::single();
+    start(&first, folder.path(), &files).expect("the desktop starts");
+    run(&first, "comparison.compare-files", &[("leftPath", &left.to_string_lossy()), ("rightPath", &right.to_string_lossy())]);
+    let compared = |context: &TestAppContext| {
+        context.executor().advance_clock(Duration::from_secs(1));
+        context.run_until_parked();
+        let state = context.read(|app| StateRegistry::read(app, "comparison.active")).unwrap_or_default();
+        ["/left/path", "/right/path", "/differenceCount"].map(|name| state.pointer(name).cloned().unwrap_or_default())
+    };
+    let before = compared(&first);
+    run(&first, "window.keep-tab-open", &[]);
+    first.update(exit_rustide);
+    first.run_until_parked();
+
+    // Act
+    let second = TestAppContext::single();
+    start(&second, folder.path(), &files).expect("the desktop starts");
+
+    // Assert
+    assert_eq!(before, [json!(left.to_string_lossy()), json!(right.to_string_lossy()), json!(1)]);
+    assert_eq!(compared(&second), before);
 }
