@@ -34,7 +34,7 @@ internal sealed class SolutionLoader(string solutionPath, string? configuration,
     public async Task<Workspace> LoadAsync(CancellationToken cancellationToken)
     {
         // Roslyn gives the services that load projects only through a workspace of its own, which takes no projects that were loaded elsewhere.
-        using MSBuildWorkspace services = MSBuildWorkspace.Create();
+        using MSBuildWorkspace services = MSBuildWorkspace.Create(RoslynServices.ForWorkspaces);
         AdhocWorkspace workspace = new(services.Services.HostServices, WorkspaceKind.MSBuild);
         try
         {

@@ -120,6 +120,12 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case DiagnosticsRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerDiagnosticsAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case QuickActionsRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerQuickActionsAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case QuickActionChangesRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerQuickActionChangesAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case FormatRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerFormatAsync(request, cancellationToken), readsDocuments: true);
                 break;
@@ -337,6 +343,36 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new DiagnosticsOutcome.Failed(exception.Message);
         }
         output.Write(new DiagnosticsResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerQuickActionsAsync(QuickActionsRequest request, CancellationToken cancellationToken)
+    {
+        QuickActionsOutcome outcome;
+        try
+        {
+            outcome = await _workspace.FindQuickActionsAsync(request.Path, request.Version, request.Start, request.End, _diagnostics.WriteLine, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new QuickActionsOutcome.Failed(exception.Message);
+        }
+        output.Write(new QuickActionsResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerQuickActionChangesAsync(QuickActionChangesRequest request, CancellationToken cancellationToken)
+    {
+        QuickActionChangesOutcome outcome;
+        try
+        {
+            outcome = await _workspace
+                .WorkOutQuickActionAsync(request.Path, request.Version, request.List, request.Action, request.FixAll, _diagnostics.WriteLine, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new QuickActionChangesOutcome.Failed(exception.Message);
+        }
+        output.Write(new QuickActionChangesResponse(request.RequestId, outcome));
     }
 
     private async Task AnswerFormatAsync(FormatRequest request, CancellationToken cancellationToken)

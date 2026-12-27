@@ -14,6 +14,7 @@ When Rustide has written, made, replaced or deleted files that are not open, the
 
 Finding all references (`SymbolReferences`) tells what it finds in batches while Roslyn searches, of which only a few are on their way until the frontend says that it took some. Roslyn's public search cannot be made to wait: while the host holds back it describes and sends nothing, but the search itself goes on, and what it finds waits as bare places, never more than the 100,000 that are told at most. The search runs at a lower priority, so that the host's other requests go on beside it.
 
+Quick actions (`specs/editor/quick-actions.md`) come from the code fix and refactoring providers that Roslyn exports. One container (`RoslynServices`) holds them and gives every workspace its services; the providers are looked up when quick actions are first asked for. `QuickActionFinder` finds the actions of a place, `QuickActionList` numbers them and keeps them until the document or the solution changes, and `QuickActionChanges` works out the edits of the chosen one; the host applies nothing and writes no file. Actions that need a dialog, make, move or rename files, or change a project are left out. `QuickActionProviders` names the providers whose actions may do so, and a test notices when a new version of Roslyn names them differently. This work gives way to every other request.
 Roslyn internals used: none
 
 ## Building a solution

@@ -85,14 +85,14 @@ internal static class CodeDiagnostics
                     (uint)span.Length,
                     diagnostic.Id,
                     severity,
-                    Shortened(diagnostic.GetMessage()),
+                    ShortenedText.Of(diagnostic.GetMessage(), MaximumMessageLength),
                     HelpAddressOf(diagnostic));
             }
         }
     }
 
     /// <summary>Returns whether <paramref name="compilation"/> has the library with <c>System.Object</c>, without which nearly every word would be an error.</summary>
-    private static bool KnowsCoreLibrary(Compilation compilation) => compilation.GetSpecialType(SpecialType.System_Object).TypeKind != TypeKind.Error;
+    internal static bool KnowsCoreLibrary(Compilation compilation) => compilation.GetSpecialType(SpecialType.System_Object).TypeKind != TypeKind.Error;
 
     /// <summary>Returns the name of the severity of <paramref name="diagnostic"/> as its project sets it, or <see langword="null"/> when it is hidden.</summary>
     private static string? SeverityOf(Diagnostic diagnostic) => diagnostic.Severity switch
@@ -123,20 +123,5 @@ internal static class CodeDiagnostics
         string address = diagnostic.Descriptor.HelpLinkUri;
         bool isOfTheWeb = address.StartsWith("https://", StringComparison.Ordinal) || address.StartsWith("http://", StringComparison.Ordinal);
         return isOfTheWeb ? address : null;
-    }
-
-    /// <summary>Returns <paramref name="message"/>, cut to <see cref="MaximumMessageLength"/> when it is longer, but not inside a character.</summary>
-    private static string Shortened(string message)
-    {
-        if (message.Length <= MaximumMessageLength)
-        {
-            return message;
-        }
-        int end = MaximumMessageLength - 1;
-        if (char.IsSurrogatePair(message, end - 1))
-        {
-            end--;
-        }
-        return string.Concat(message.AsSpan(0, end), "\u2026");
     }
 }

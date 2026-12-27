@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Xml;
+using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.Completion;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.FindSymbols;
@@ -23,12 +24,17 @@ internal sealed class LanguageWorkspace : IDisposable
 {
     private readonly Lock _lock = new();
     private readonly BackgroundWork _backgroundWork = new();
-    private readonly AdhocWorkspace _looseWorkspace = new();
+    // Quick actions give way to all that the other background work gives way to, and to diagnostics as well (QUICKACT-026).
+    private readonly BackgroundWork _quickActionWork = new();
+    private readonly AdhocWorkspace _looseWorkspace = new(RoslynServices.ForWorkspaces);
     private readonly Dictionary<string, MirroredDocument> _documents = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LatestCompletionList> _completionLists = new(StringComparer.Ordinal);
     // The latest list of an input at a place of each document, which stands beside that of the document itself (IMMEDIATE-032).
     private readonly Dictionary<string, LatestCompletionList> _inputCompletionLists = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _warmUps = new(StringComparer.Ordinal);
+    // The latest list of quick actions of each document, also while it is being made (QUICKACT-024).
+    private readonly Dictionary<string, LatestQuickActions> _quickActions = new(StringComparer.Ordinal);
+    private ulong _lastQuickActionList;
     private uint _nextCompletionEntryId;
     private ulong _nextOpening;
     private bool _isCompletionLoaded;
@@ -965,6 +971,7 @@ internal sealed class LanguageWorkspace : IDisposable
     /// </returns>
     public async Task<DiagnosticsOutcome> FindDiagnosticsAsync(string path, ulong version, CancellationToken cancellationToken)
     {
+        using IDisposable waiting = _quickActionWork.GiveWay();
         Document? roslynDocument;
         bool isLoose;
         lock (_lock)
@@ -991,6 +998,151 @@ internal sealed class LanguageWorkspace : IDisposable
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return new DiagnosticsOutcome.Cancelled();
+        }
+    }
+
+    /// <summary>
+    /// Finds the quick actions at a place of the open document at <paramref name="path"/> (QUICKACT-022 to QUICKACT-024). It reads the texts as they are when
+    /// it is called, holds no lock while it looks for the actions, and gives way to other work (<see cref="BackgroundWork"/>). The list before it of the same
+    /// document is forgotten.
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text that the place is in.</param>
+    /// <param name="start">Where the selection starts, or the place of the caret.</param>
+    /// <param name="end">Where the selection ends, or the place of the caret.</param>
+    /// <param name="log">Takes a line for each thing that is left out or cut.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The list; or cancelled when the document is not open at that version, the request was cancelled, or the document changed or was asked about again
+    /// meanwhile; or failed when the place is not one of the text.
+    /// </returns>
+    public async Task<QuickActionsOutcome> FindQuickActionsAsync(string path, ulong version, uint start, uint end, Action<string> log, CancellationToken cancellationToken)
+    {
+        Document? roslynDocument;
+        bool isLoose;
+        ulong number;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new QuickActionsOutcome.Cancelled();
+            }
+            if (WhatIsWrong(document.Text, start, end) is { } wrong)
+            {
+                return new QuickActionsOutcome.Failed(wrong);
+            }
+            // A list for a solution that has changed cannot be used any more, and would only keep its old state in memory.
+            foreach ((string listed, LatestQuickActions latest) in _quickActions.ToArray())
+            {
+                if (latest.List is { } list && list.Solution != _solution && list.Solution != _looseSolution)
+                {
+                    _quickActions.Remove(listed);
+                }
+            }
+            isLoose = document.IsLoose;
+            roslynDocument = (isLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+            number = ++_lastQuickActionList;
+            _quickActions[path] = new LatestQuickActions(number, null);
+        }
+        if (roslynDocument is null)
+        {
+            return new QuickActionsOutcome.Cancelled();
+        }
+        // The document is read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        TextSpan place = TextSpan.FromBounds((int)start, (int)end);
+        IReadOnlyList<FoundQuickAction> found;
+        try
+        {
+            found = await _quickActionWork
+                .RunAsync(
+                    outerToken => _backgroundWork.RunAsync(
+                        stopToken => new QuickActionFinder(roslynDocument, isLoose, place, RoslynServices.QuickActions, log).FindAsync(stopToken),
+                        outerToken),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new QuickActionsOutcome.Cancelled();
+        }
+        QuickActionList made = new(found, roslynDocument.Project.Solution, log);
+        lock (_lock)
+        {
+            if (_quickActions.GetValueOrDefault(path)?.Number != number)
+            {
+                return new QuickActionsOutcome.Cancelled();
+            }
+            _quickActions[path] = new LatestQuickActions(number, made);
+        }
+        return new QuickActionsOutcome.Listed(number, made.Actions);
+    }
+
+    /// <summary>
+    /// Works out what a quick action of the latest list of the open document at <paramref name="path"/> changes (QUICKACT-025). It gives way to other
+    /// work as <see cref="FindQuickActionsAsync"/> does, and changes nothing.
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of its text that the list is for.</param>
+    /// <param name="list">The number of the list.</param>
+    /// <param name="action">The number of the action.</param>
+    /// <param name="fixAll">Where everything that is the same is fixed, or <see langword="null"/> for the one place.</param>
+    /// <param name="log">Takes a line for each thing that is left out.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>The changes, or why there are none.</returns>
+    public async Task<QuickActionChangesOutcome> WorkOutQuickActionAsync(
+        string path,
+        ulong version,
+        ulong list,
+        uint action,
+        string? fixAll,
+        Action<string> log,
+        CancellationToken cancellationToken)
+    {
+        QuickActionList? known;
+        CodeAction? chosen;
+        Dictionary<DocumentId, OpenDocument> open = [];
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new QuickActionChangesOutcome.Cancelled();
+            }
+            Solution? solution = document.IsLoose ? _looseSolution : _solution;
+            known = _quickActions.GetValueOrDefault(path) is { } latest && latest.Number == list ? latest.List : null;
+            if (known is null || known.Solution != solution || !known.TryGet(action, out chosen))
+            {
+                return new QuickActionChangesOutcome.Expired();
+            }
+            foreach ((string openPath, MirroredDocument each) in _documents)
+            {
+                foreach (DocumentId id in each.IsLoose ? [each.Id] : known.Solution.GetDocumentIdsWithFilePath(openPath))
+                {
+                    open[id] = new OpenDocument(openPath, each.Version);
+                }
+            }
+        }
+        if (chosen is null)
+        {
+            return new QuickActionChangesOutcome.Failed("This action only opens a submenu.");
+        }
+        if (fixAll is not null)
+        {
+            return new QuickActionChangesOutcome.Failed("This action is not offered for more than its one place.");
+        }
+        // The documents are read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return await _quickActionWork
+                .RunAsync(
+                    outerToken => _backgroundWork.RunAsync(stopToken => QuickActionChanges.WorkOutAsync(chosen, known.Solution, open, log, stopToken), outerToken),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new QuickActionChangesOutcome.Cancelled();
         }
     }
 
@@ -1049,6 +1201,22 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>Returns why there is no place from <paramref name="start"/> to <paramref name="end"/> in <paramref name="text"/>, or <see langword="null"/> when there is one.</summary>
+    private static string? WhatIsWrong(SourceText text, uint start, uint end)
+    {
+        if (end < start)
+        {
+            return $"The place ends at {end}, before its start at {start}.";
+        }
+        if (end > text.Length)
+        {
+            return $"The place ends at {end}, behind the end of the text at {text.Length}.";
+        }
+        return IsInsideCharacter(start) || IsInsideCharacter(end) ? "The place starts or ends inside a character." : null;
+
+        bool IsInsideCharacter(uint position) => position > 0 && position < text.Length && char.IsSurrogatePair(text[(int)position - 1], text[(int)position]);
+    }
+
     private static async Task<CountReferencesOutcome> CountReferencesAsync(Document document, int position, uint limit, bool isLoose, CancellationToken cancellationToken)
     {
         if (await DeclaredSymbolAsync(document, position, cancellationToken).ConfigureAwait(false) is not { } symbol)
@@ -1092,6 +1260,7 @@ internal sealed class LanguageWorkspace : IDisposable
     /// <summary>Puts the text of the document at <paramref name="path"/> where it belongs now, moving it from <paramref name="previous"/>'s place.</summary>
     private MirroredDocument Place(string path, ulong version, SourceText text, MirroredDocument? previous)
     {
+        _quickActions.Remove(path);
         ulong opening = previous?.Opening ?? _nextOpening++;
         DocumentId[] inSolution = _solution?.GetDocumentIdsWithFilePath(path).ToArray() ?? [];
         if (inSolution.Length > 0 && _solution is not null)
@@ -1145,6 +1314,7 @@ internal sealed class LanguageWorkspace : IDisposable
         _documents.Remove(path);
         _completionLists.Remove(path);
         _inputCompletionLists.Remove(path);
+        _quickActions.Remove(path);
         StopWarmUpLocked(path);
         if (document.IsLoose)
         {
@@ -1390,7 +1560,7 @@ internal sealed class LanguageWorkspace : IDisposable
     {
         const string Text = "class WarmUp\n{\n    void Method()\n    {\n        \n    }\n}\n";
         int position = Text.IndexOf("        \n", StringComparison.Ordinal) + "        ".Length;
-        using AdhocWorkspace scratch = new();
+        using AdhocWorkspace scratch = new(RoslynServices.ForWorkspaces);
         ProjectInfo project = ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(), "WarmUp", "WarmUp", LanguageNames.CSharp, metadataReferences: references);
         Document document = scratch.AddProject(project).AddDocument("WarmUp.cs", Text);
         if (CompletionService.GetService(document) is not { } service)
@@ -1502,6 +1672,9 @@ internal sealed class LanguageWorkspace : IDisposable
 
     // A document's latest completion list: the version and document it was made for, the span it replaces, and its items by entry id.
     private sealed record LatestCompletionList(ulong Version, Document Document, TextSpan Span, Dictionary<uint, CompletionItem> Items);
+
+    // A list of quick actions by its number; without the list while it is being made.
+    private sealed record LatestQuickActions(ulong Number, QuickActionList? List);
 
     // A comparison of a document with its file that is still to be made: the text that earlier answers went by. Each request for one is an object of its own.
     private sealed class AwaitedComparison(SourceText answeredText)
