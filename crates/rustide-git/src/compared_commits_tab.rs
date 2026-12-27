@@ -23,6 +23,7 @@ use rustide_user_interface::{
     SecondView, SettingsRegistry, StatusMessage, SystemEncoding, TextField, TextFieldEvent, TextPart, ToolbarButtonBounds, TreeView, TreeViewEvent,
     drop_in_background, to_pixels,
 };
+use rustide_workspace::TabWords;
 
 use crate::{
     ChangeKind, CommitFile, ComparedCommits, ComparedNames, ComparedWay, GitService, RepositoryPath, RepositoryReader,
@@ -39,6 +40,7 @@ use crate::{
     git_settings::{CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW},
     history_window::{commit_file_tree_row, short_id},
     reading_guard::ReadingGuard,
+    returning_tabs::words_of_compared_commits,
 };
 
 /// What is said when there is no file to go on to.
@@ -994,11 +996,8 @@ impl fmt::Debug for ComparedCommitsTab {
 
 impl DocumentView for ComparedCommitsTab {
     fn title(&self) -> SharedString {
-        let [base, compare] = match (&self.compared, &self.names) {
-            (Some(compared), _) => [compared.base.title(), compared.compare.title()],
-            (None, ComparedNames::Branches { base, compare, .. }) => [base.clone(), compare.clone()],
-            (None, ComparedNames::Commits(ids)) => ids.each_ref().map(|id| short_id(id)),
-        };
+        let read = self.compared.as_ref().map(|compared| [compared.base.title(), compared.compare.title()]);
+        let [base, compare] = read.unwrap_or_else(|| self.names.shown());
         format!("Comparing {base} with {compare}").into()
     }
 
@@ -1024,6 +1023,10 @@ impl DocumentView for ComparedCommitsTab {
 
     fn state(&self, _: &App) -> serde_json::Value {
         serde_json::json!({ "kind": "compared-commits", "isReading": self.is_reading() })
+    }
+
+    fn words(&self, _: &App) -> Option<TabWords> {
+        Some(words_of_compared_commits(&self.top_folder, &self.names))
     }
 
     fn held_view(&self, _: &App) -> Option<AnyView> {

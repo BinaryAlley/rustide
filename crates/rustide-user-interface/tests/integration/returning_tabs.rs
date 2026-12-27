@@ -30,6 +30,7 @@ struct Notes {
 }
 
 /// Opens the tab `name` of the feature in the well, as it does for a user who asks for it.
+#[expect(clippy::expect_used, reason = "the shell of these tests has a well, or the test fails")]
 fn open_note(name: &str, app: &mut App) {
     let view = app.new(|context| {
         let mut view = RememberingDocumentView::without_file(&format!("note:{name}"), context);
@@ -46,13 +47,13 @@ fn register(shell: &ReopeningShell, notes: &Rc<RefCell<Notes>>) {
     let known = Rc::clone(notes);
     let restore = Rc::new(move |words: &TabWords, _: &mut App| {
         let name = words.name("name")?.to_owned();
-        let noted = Rc::clone(&known);
+        let log = Rc::clone(&known);
         let opened = name.clone();
         let open = Rc::new(move |open_app: &mut App| {
-            noted.borrow_mut().begun.push((opened.clone(), CommandDispatcher::origin(open_app)));
-            let waits = noted.borrow().waits;
+            log.borrow_mut().begun.push((opened.clone(), CommandDispatcher::origin(open_app)));
+            let waits = log.borrow().waits;
             let waiting = waits.then(oneshot::channel).map(|(answer, answered)| {
-                noted.borrow_mut().answers.push(answer);
+                log.borrow_mut().answers.push(answer);
                 answered
             });
             let shown = opened.clone();
@@ -78,6 +79,7 @@ fn started(files: &SolutionOnDisk, notes: &Rc<RefCell<Notes>>) -> ReopeningShell
 }
 
 /// Returns a solution with which the tabs `names` were open, in this order, the last one active. A name with a dot is a file.
+#[expect(clippy::expect_used, reason = "the last tab was opened just before, or the test fails")]
 fn solution_with(names: &[&str]) -> SolutionOnDisk {
     let files = SolutionOnDisk::new();
     let shell = started(&files, &Rc::default());

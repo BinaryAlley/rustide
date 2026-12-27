@@ -183,7 +183,7 @@ fn register_opening(app: &mut App, service: &Entity<GitService>) -> Result<(), C
     let compare_commits = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
         let git = known.upgrade().ok_or_else(ended)?;
         let ids = [commit_argument(arguments, "commit")?, commit_argument(arguments, "other-commit")?];
-        open(&git, ComparedNames::Commits(ids), run_app)
+        open_compared_commits(&git, ComparedNames::Commits(ids), run_app)
     });
     CommandDispatcher::register(app, harmless(COMPARE_COMMITS, "Compare Commits...", COMMITS), Some(compare_commits))?;
     for (id, label, parameters) in
@@ -193,7 +193,7 @@ fn register_opening(app: &mut App, service: &Entity<GitService>) -> Result<(), C
         let compare_branches = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
             let git = compared.upgrade().ok_or_else(ended)?;
             let names = branch_names(arguments, &git, run_app)?;
-            open(&git, names, run_app)
+            open_compared_commits(&git, names, run_app)
         });
         CommandDispatcher::register(app, harmless(id, label, parameters), Some(compare_branches))?;
     }
@@ -225,7 +225,7 @@ fn enable_for(app: &mut App, id: CommandId, can_run: impl Fn(&ComparedCommitsTab
 /// # Errors
 ///
 /// Returns that there is no repository that can be used.
-fn open(service: &Entity<GitService>, names: ComparedNames, app: &mut App) -> Result<(), String> {
+pub(crate) fn open_compared_commits(service: &Entity<GitService>, names: ComparedNames, app: &mut App) -> Result<(), String> {
     let git = service.read(app);
     let (top_folder, documents) = (git.state().usable_snapshot()?.top_folder.clone(), git.documents_well());
     let same = documents.read(app).documents().into_iter().find_map(|entry| {
@@ -236,12 +236,17 @@ fn open(service: &Entity<GitService>, names: ComparedNames, app: &mut App) -> Re
         tab.update(app, |shown, context| shown.compare(names, context));
         return documents.update(app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string());
     }
-    let (ComparedNames::Branches { base: first, compare: second, .. } | ComparedNames::Commits([first, second])) = &names;
-    let path = PathBuf::from(format!("compared-commits:{first}...{second}"));
+    let path = compared_commits_identifier(&names);
     let view = app.new(|context| ComparedCommitsTab::new(service, top_folder, names, path, context));
     let entry = DocumentEntry::new(&view, app);
     documents.update(app, |well, context| well.open(entry, context));
     Ok(())
+}
+
+/// Returns what a new tab that compares `names` is kept as.
+pub(crate) fn compared_commits_identifier(names: &ComparedNames) -> PathBuf {
+    let (ComparedNames::Branches { base: first, compare: second, .. } | ComparedNames::Commits([first, second])) = names;
+    PathBuf::from(format!("compared-commits:{first}...{second}"))
 }
 
 /// Opens the details of the commit at the side that `arguments` name (COMPARE-073).
@@ -302,7 +307,7 @@ fn commit_argument(arguments: &CommandArguments, name: &str) -> Result<String, S
 /// # Errors
 ///
 /// Returns that Git could take it for an option, or that it has characters that no name has, so that it is the name of nothing (COMPARE-106).
-fn checked_name(name: &str) -> Result<String, String> {
+pub(crate) fn checked_name(name: &str) -> Result<String, String> {
     let trimmed = name.trim();
     if trimmed.contains(char::is_control) {
         // It is not repeated: a line break cannot be shown in a message.
@@ -321,6 +326,6 @@ fn needed<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Re
 }
 
 /// Returns why a command of a feature that is gone does nothing.
-fn ended() -> String {
+pub(crate) fn ended() -> String {
     "The Git feature has ended.".to_owned()
 }

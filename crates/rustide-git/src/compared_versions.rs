@@ -5,16 +5,18 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, AppContext as _, AsyncApp, Context, SharedString, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, SharedString, Task, WeakEntity};
 use rustide_editor_view::{ComparedVersion, ComparisonDocument, ComparisonOfVersions, ComparisonWithFile, EarlierText, VersionName};
 use rustide_text::{EncodingDetection, LineIndex};
 use rustide_user_interface::{CommandDispatcher, FileAccess};
+use rustide_workspace::TabWords;
 
 use crate::{
     GitService, RepositoryPath, RepositoryReader,
-    compare_commands::{CommittedReading, MISSING_VERSION, may_read},
+    compare_commands::{CommittedReading, MISSING_VERSION, may_read, remember_as},
     index_comparison::IndexComparison,
     reading_guard::ReadingGuard,
+    returning_tabs::KeptComparison,
 };
 
 /// Which comparison is asked for, as far as that is known before Git is asked.
@@ -27,6 +29,17 @@ pub(crate) struct AskedComparison {
     pub(crate) in_index: Option<(IndexComparison, RepositoryPath)>,
     /// The line of the right version at which the caret is put, or `None` for the first difference (COMPARE-089).
     pub(crate) line: Option<LineIndex>,
+}
+
+impl AskedComparison {
+    /// Returns the words of the tab that shows `wanted` for this, or `None` when it does not come back with its solution (COMPARE-016).
+    fn words(&self, wanted: &WantedVersions) -> Option<TabWords> {
+        let kept = match &self.in_index {
+            Some((kind, _)) => KeptComparison::of_index(*kind)?,
+            None => KeptComparison::Previous(wanted.kept_as.clone()),
+        };
+        Some(kept.to_words(&self.top_folder, &self.file, matches!(wanted.right, WantedRight::DeletedFile(_))))
+    }
 }
 
 /// A version that Git keeps, as it is to be read.
@@ -293,39 +306,37 @@ impl GitService {
     }
 
     /// Reads the versions of `asked` that `find` returns in the background, and shows them on behalf of whoever this happens for. `find` may ask Git, because
-    /// the path of the file was followed before (COMPARE-105). What goes wrong is said in the message bar.
+    /// the path of the file was followed before (COMPARE-105). The task ends with why nothing is shown when that is so. Dropping it gives that up.
     pub(crate) fn show_versions(
         &self,
         asked: AskedComparison,
         find: impl FnOnce(&dyn RepositoryReader) -> Result<WantedVersions, String> + Send + 'static,
         context: &Context<'_, Self>,
-    ) {
-        let AskedComparison { top_folder, file, in_index, line } = asked;
+    ) -> Task<Result<(), String>> {
+        let (top_folder, file) = (asked.top_folder.clone(), asked.file.clone());
         let (origin, access, reader) = (CommandDispatcher::origin(context), FileAccess::now(context), self.versions_reader());
         let reading = context.background_spawn(async move { reader.find_and_read((&top_folder, &file), find, &access) });
-        context
-            .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let shown = reading.await.and_then(|(wanted, versions)| {
-                    let ReadVersions { shown, comparison } = versions;
-                    let view = task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| comparison.open(&wanted, origin_app)))?;
-                    if let Some(wanted_line) = line
-                        && let Err(error) = view.update(task_context, |shown_view, view_context| shown_view.go_to_line(wanted_line, view_context))
-                    {
-                        tracing::debug!(%error, "a comparison was closed before its line was shown");
-                    }
-                    Ok((view, wanted.top_folder, shown))
-                });
-                let followed = service.update(task_context, |git, update_context| match (shown, in_index) {
-                    (Ok((view, folder, versions)), Some(compared)) => {
-                        git.follow_comparison_in_index(view, compared, (folder, versions), update_context);
-                    }
-                    (Ok(_), None) => {}
-                    (Err(message), _) => git.show_information(message, update_context),
-                });
-                if let Err(error) = followed {
-                    tracing::debug!(%error, "Git ended before a comparison opened");
+        context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let (wanted, ReadVersions { shown, comparison }) = reading.await?;
+            let view = task_context.update(|app| {
+                let view = CommandDispatcher::run_for(app, origin, |origin_app| comparison.open(&wanted, origin_app))?;
+                if let Some(words) = asked.words(&wanted) {
+                    remember_as(&view, words, app);
                 }
-            })
-            .detach();
+                if let Some(line) = asked.line
+                    && let Err(error) = view.update(app, |shown_view, view_context| shown_view.go_to_line(line, view_context))
+                {
+                    tracing::debug!(%error, "a comparison was closed before its line was shown");
+                }
+                Ok::<_, String>(view)
+            })?;
+            let Some(compared) = asked.in_index else { return Ok(()) };
+            let versions = (wanted.top_folder, shown);
+            let followed = service.update(task_context, |git, update_context| git.follow_comparison_in_index(view, compared, versions, update_context));
+            if let Err(error) = followed {
+                tracing::debug!(%error, "Git ended before a comparison opened");
+            }
+            Ok(())
+        })
     }
 }

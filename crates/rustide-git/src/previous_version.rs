@@ -78,6 +78,22 @@ impl GitService {
     /// Returns why nothing is compared: there is no usable repository, the path is not in it, no commit is known, `line` is none, or an agent may not use the
     /// path.
     fn compare_with_previous(&self, path: &str, commit: Option<&str>, line: Option<&str>, context: &Context<'_, Self>) -> Result<(), String> {
+        Self::tell_in_bar(self.show_with_previous(path, commit, line, context)?, context);
+        Ok(())
+    }
+
+    /// Shows the versions as [`Self::compare_with_previous`] does. The task ends with why nothing is shown when that is so.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::compare_with_previous`] returns.
+    pub(crate) fn show_with_previous(
+        &self,
+        path: &str,
+        commit: Option<&str>,
+        line: Option<&str>,
+        context: &Context<'_, Self>,
+    ) -> Result<Task<Result<(), String>>, String> {
         let access = FileAccess::now(context);
         if Path::new(path).is_absolute() {
             // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
@@ -92,8 +108,7 @@ impl GitService {
             commit.or_else(|| self.commit_files().commit.as_deref()).ok_or_else(|| "No commit is named, and the files of none are shown.".to_owned())?;
         let committed = CommittedFile::new(snapshot, place, commit, context);
         let asked = AskedComparison { top_folder: snapshot.top_folder.clone(), file, in_index: None, line };
-        self.show_versions(asked, move |reader| committed.find(reader), context);
-        Ok(())
+        Ok(self.show_versions(asked, move |reader| committed.find(reader), context))
     }
 
     /// Reads the file at `place` in the repository as `commit` has it, and the version before, in the background, for whoever shows them in a view of its own.

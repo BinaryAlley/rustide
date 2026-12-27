@@ -173,9 +173,7 @@ impl DocumentEntry {
         let followed_view = view.clone();
         let line_view = view.clone();
         let selection_view = view.clone();
-        let counted_view = view.clone();
-        let named_view = view.clone();
-        let [versioned_view, stepped_view, listed_view, missing_view, observed_view] = [(); 5].map(|()| view.clone());
+        let [counted_view, named_view, versioned_view, stepped_view, listed_view, missing_view, observed_view] = [(); 7].map(|()| view.clone());
         Self {
             path: view.read(app).path().to_path_buf(),
             is_file: view.read(app).is_file_document(),

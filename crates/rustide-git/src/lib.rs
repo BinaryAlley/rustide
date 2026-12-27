@@ -126,6 +126,7 @@ mod repository_reading;
 mod repository_snapshot;
 mod repository_state;
 mod repository_status;
+mod returning_tabs;
 mod running_program;
 mod saving_before_operation;
 mod server_commit;

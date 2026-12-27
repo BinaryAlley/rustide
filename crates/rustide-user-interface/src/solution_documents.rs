@@ -43,8 +43,8 @@ const WRITING_PATIENCE: Duration = Duration::from_secs(2);
 /// Remembers which documents are open with a solution, and opens them again with it (specs/shell/solution-folder-state.md, SOLSTATE-020 to SOLSTATE-034).
 ///
 /// Only a Rustide with a window does that: the application calls [`Self::start`] once. An editor takes part with [`crate::DocumentView::place`],
-/// [crate::DocumentView::put_place], [crate::DocumentView::is_not_showable] and [ReadingTurns]. A feature with tabs that are no files takes part with
-/// [crate::ReturningTab].
+/// [`crate::DocumentView::put_place`], [`crate::DocumentView::is_not_showable`] and [`ReadingTurns`]. A feature with tabs that are no files takes part with
+/// [`crate::ReturningTab`].
 #[derive(Debug)]
 pub struct SolutionDocuments {
     /// The open documents.

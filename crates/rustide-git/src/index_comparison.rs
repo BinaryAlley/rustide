@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, AppContext as _, AsyncApp, Context, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use rustide_commands::CommandOrigin;
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EarlierText, VersionName};
 use rustide_user_interface::{FileAccess, SystemEncoding};
@@ -18,10 +18,10 @@ use crate::{
 };
 
 /// What the tab of a comparison with the staged version is kept as, whichever that is (COMPARE-051).
-const STAGED_VERSION: &str = "the staged version";
+pub(crate) const STAGED_VERSION: &str = "the staged version";
 
 /// What the tab of a comparison from the section Changes is kept as, whichever version is at its left.
-const NOT_STAGED_YET: &str = "what is not staged yet";
+pub(crate) const NOT_STAGED_YET: &str = "what is not staged yet";
 
 /// Which versions of a file that Git's index has part in are compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,11 +149,21 @@ impl GitService {
     ///
     /// Returns why nothing is compared, or that an agent may not use one of the paths.
     pub(crate) fn compare_in_index(&self, kind: IndexComparison, place: &RepositoryPath, context: &Context<'_, Self>) -> Result<(), String> {
+        Self::tell_in_bar(self.show_in_index(kind, place, context)?, context);
+        Ok(())
+    }
+
+    /// Shows the versions as [`Self::compare_in_index`] does. The task ends with why nothing is shown when that is so.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::compare_in_index`] returns.
+    pub(crate) fn show_in_index(&self, kind: IndexComparison, place: &RepositoryPath, context: &Context<'_, Self>) -> Result<Task<Result<(), String>>, String> {
         let wanted = kind.wanted(place, self.state().usable_snapshot()?, context)?;
         wanted.check(&FileAccess::now(context))?;
         let (top_folder, file) = (wanted.top_folder.clone(), wanted.right.path().to_path_buf());
-        self.show_versions(AskedComparison { top_folder, file, in_index: Some((kind, place.clone())), line: None }, move |_| Ok(wanted), context);
-        Ok(())
+        let asked = AskedComparison { top_folder, file, in_index: Some((kind, place.clone())), line: None };
+        Ok(self.show_versions(asked, move |_| Ok(wanted), context))
     }
 
     /// Lets the comparison `view` of the file at `place` in the repository at `top_folder` follow the index from now on, also when a version is another one

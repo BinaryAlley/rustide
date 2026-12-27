@@ -76,7 +76,7 @@ pub fn show_returning_tab(words: TabWords, app: &mut App) -> bool {
 
 /// Returns `remembered` as a document that comes back into `well`, or `None` when its feature is not there or makes nothing of its words.
 pub(crate) fn bring_tab_back(remembered: RememberedTab, well: &Entity<DocumentWell>, app: &mut App) -> Option<ReturningDocument> {
-    let RememberedTab { words, is_pinned, recency, index: _ } = remembered;
+    let RememberedTab { words, is_pinned, recency, .. } = remembered;
     let restore = app.try_global::<TabRestorers>().and_then(|restorers| restorers.0.get(words.kind.as_str()).cloned());
     let Some(tab) = restore.and_then(|restore| restore(&words, app)) else {
         tracing::info!(kind = words.kind, "a tab that was open with the solution does not come back, because nothing makes a tab of its words");

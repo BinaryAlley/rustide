@@ -82,6 +82,7 @@ use crate::{
     remotes_dialog::{RemotesState, register_remotes_commands},
     repository_picker::register_repository_picker,
     repository_state::RepositoryState,
+    returning_tabs::register_tabs_that_return,
     saving_before_operation::{CANCEL, SAVE, WantedOperation, paths_of, register_saving_questions},
     server_questions::{
         ABORT_ANSWER, AbortFacts, DELETE_REMOTE_BRANCH_ANSWER, DeleteRemoteBranchFacts, FORCE_PUSH_ANSWER, ForcePushFacts, PULL_ANSWER, PULL_THEN_PUSH_ANSWER,
@@ -908,6 +909,7 @@ impl GitService {
         register_peek_difference(app, service)?;
         register_compared_commits(app, service)?;
         register_commit_files(app)?;
+        register_tabs_that_return(app, service);
         if let Err(reason) = register_compared_commits_state(app) {
             tracing::error!(reason, "the state of compared commits could not be registered");
         }

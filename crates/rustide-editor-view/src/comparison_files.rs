@@ -131,7 +131,7 @@ fn returning_comparison(words: &TabWords, app: &mut App) -> Option<ReturningTab>
             let reading = open_app.background_executor().spawn(async move { read_comparison(left, right, detection) });
             open_app.spawn(async move |task_context| {
                 let comparison = reading.await;
-                task_context.update(|app| open_read(comparison, app))
+                task_context.update(|shown_app| open_read(comparison, shown_app))
             })
         }),
     })

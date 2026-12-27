@@ -104,7 +104,7 @@ fn start_desktop_when_the_user_was_somewhere_in_a_comparison_should_go_there_aga
 
     // Assert
     assert_eq!(before.0, json!(300));
-    assert!(before.1.as_ref().is_ok_and(|[_, right]| *right > 0.0), "the text was scrolled: {before:?}");
+    assert!(before.1.as_ref().is_ok_and(|[_, top]| *top > 0.0), "the text was scrolled: {before:?}");
     assert_eq!(place(&second), before);
 }
 

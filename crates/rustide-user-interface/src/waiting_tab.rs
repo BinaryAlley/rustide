@@ -1,6 +1,6 @@
 //! The [`WaitingTab`] type.
 
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use gpui::{
     App, AsyncApp, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task,
@@ -44,7 +44,7 @@ impl WaitingTab {
 
     /// Lets the feature open the tab, once whatever happens now is over. It is done for the person, whoever has shown the tab.
     fn begin(&mut self, context: &mut Context<'_, Self>) {
-        let open = self.tab.open.clone();
+        let open = Rc::clone(&self.tab.open);
         self.problem = None;
         self.opening = Some(context.spawn(async move |view: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let opened = task_context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::User, |open_app| open(open_app))).await;

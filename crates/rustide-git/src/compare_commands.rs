@@ -12,6 +12,7 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, Com
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EarlierText, MAXIMUM_COMPARED_BYTES, SameVersionCheck, VersionReading, VersionWithoutText};
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, FileAccess, SettingsRegistry, SystemEncoding, active_document};
+use rustide_workspace::TabWords;
 
 use crate::{
     ChangeKind, ChangeSection, CommittedVersion, GitService, IndexStage, RepositoryPath, RepositoryReader,
@@ -20,8 +21,10 @@ use crate::{
     changes_window::{section_named, short_id},
     compared_versions::working_tree,
     git_settings::OPEN_FILE_AS_DEFAULT_ACTION,
+    index_comparison::IndexComparison,
     reading_guard::{LookedUp, ReadingGuard},
     repository_snapshot::document_path_in,
+    returning_tabs::KeptComparison,
 };
 
 /// The input of the command.
@@ -166,24 +169,60 @@ impl GitService {
             return self.compare_in_index(kind, &place, context);
         }
         access.check(&wanted.committed_path, None)?;
+        let showing = self.show_with_last_commit(wanted, access, context);
+        Self::tell_in_bar(showing, context);
+        Ok(())
+    }
+
+    /// Reads the version of the last commit that `wanted` names, shows it beside the file for whoever this happens for, who has `access`, and follows the last
+    /// commit from then on. The task ends with why nothing is shown when that is so. Dropping it gives that up.
+    fn show_with_last_commit(&self, wanted: WantedComparison, access: FileAccess, context: &Context<'_, Self>) -> Task<Result<(), String>> {
+        let origin = CommandDispatcher::origin(context);
         let reading = self.read_committed(wanted, access, context);
+        context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let (compared, text) = reading.await;
+            let (file, commit) = (compared.file.clone(), compared.commit.clone());
+            let earlier_text = text?;
+            let view = task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| compared.open(earlier_text, origin_app)))?;
+            let opened = OpenComparison { view, file, commit };
+            if let Err(error) = service.update(task_context, |git, update_context| git.follow_comparison(opened, update_context)) {
+                tracing::debug!(%error, "Git ended before a comparison opened");
+            }
+            Ok(())
+        })
+    }
+
+    /// Says in the message bar why `showing` showed nothing, when that is so.
+    pub(crate) fn tell_in_bar(showing: Task<Result<(), String>>, context: &Context<'_, Self>) {
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let (compared, text) = reading.await;
-                let (file, commit) = (compared.file.clone(), compared.commit.clone());
-                let shown = text.and_then(|earlier_text| {
-                    task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| compared.open(earlier_text, origin_app)))
-                });
-                let followed = service.update(task_context, |git, update_context| match shown {
-                    Ok(view) => git.follow_comparison(OpenComparison { view, file, commit }, update_context),
-                    Err(message) => git.show_information(message, update_context),
-                });
-                if let Err(error) = followed {
+                let Err(message) = showing.await else { return };
+                if let Err(error) = service.update(task_context, |git, update_context| git.show_information(message, update_context)) {
                     tracing::debug!(%error, "Git ended before a comparison opened");
                 }
             })
             .detach();
-        Ok(())
+    }
+
+    /// Shows the file at `file` compared as `kept` says once more, when the tab comes back with its solution (COMPARE-016). The task ends with why nothing is
+    /// shown when that is so.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is nothing to compare.
+    pub(crate) fn compare_again(&self, kept: &KeptComparison, file: &Path, context: &Context<'_, Self>) -> Result<Task<Result<(), String>>, String> {
+        let path = file.to_str().ok_or_else(|| "The file cannot be opened on this computer.".to_owned())?;
+        let kind = match kept {
+            KeptComparison::LastCommit => {
+                let (_, wanted) = self.wanted_comparison(Some(path), context)?;
+                return Ok(self.show_with_last_commit(wanted, FileAccess::now(context), context));
+            }
+            KeptComparison::Previous(commit) => return self.show_with_previous(path, Some(commit), None, context),
+            KeptComparison::Staged => IndexComparison::CommitWithStaged,
+            KeptComparison::NotStaged => IndexComparison::NotStagedYet,
+        };
+        let place = self.state().usable_snapshot()?.named_place(path)?.ok_or_else(|| "This is not a file of the repository.".to_owned())?;
+        self.show_in_index(kind, &place, context)
     }
 
     /// Reads the version of the last commit that `wanted` names in the background, or why there is nothing to compare. `access` is that
@@ -340,8 +379,11 @@ impl WantedComparison {
     /// Returns why the editor opened none.
     fn open(self, earlier_text: EarlierText, app: &mut App) -> Result<WeakEntity<ComparisonDocument>, String> {
         let is_deleted = self.existing == ExistingVersions::Committed;
+        let words = KeptComparison::LastCommit.to_words(&self.top_folder, &self.file, is_deleted);
         let comparison = self.into_comparison(earlier_text);
-        if is_deleted { comparison.open_deleted(LAST_COMMIT, app) } else { comparison.open_kept_as(LAST_COMMIT, app) }
+        let view = if is_deleted { comparison.open_deleted(LAST_COMMIT, app) } else { comparison.open_kept_as(LAST_COMMIT, app) }?;
+        remember_as(&view, words, app);
+        Ok(view)
     }
 
     /// Returns the comparison for the editor, with `earlier_text` as what the last commit has.
@@ -403,6 +445,13 @@ impl CommittedReading {
     /// Reads the version as [`Self::read`] does, and tells what that returns as an error in the place of the text.
     pub(crate) fn read_or_tell(&self) -> EarlierText {
         self.read().unwrap_or_else(|message| self.unreadable(message))
+    }
+}
+
+/// Lets the comparison `view` come back from `words` with its solution (COMPARE-016).
+pub(crate) fn remember_as(view: &WeakEntity<ComparisonDocument>, words: TabWords, app: &mut App) {
+    if let Err(error) = view.update(app, |comparison, _| comparison.remember_as(words)) {
+        tracing::debug!(%error, "a comparison closed as it was opened");
     }
 }
 

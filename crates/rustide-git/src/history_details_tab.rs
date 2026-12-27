@@ -12,6 +12,7 @@ use rustide_user_interface::{
     ActiveTheme, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, MenuPopup, MenuPopupEvent, SecondView, TextPart, menu_rows_state, to_color,
     to_pixels,
 };
+use rustide_workspace::TabWords;
 
 use crate::{
     GitService, HistoryCommit, RepositoryPath,
@@ -19,6 +20,7 @@ use crate::{
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
     commit_files_state::told_problem,
     history_commands::commit_file_context_menu,
+    returning_tabs::words_of_commit_details,
 };
 
 /// The details of a commit shown in a tab of their own (GITHISTORY-050).
@@ -29,6 +31,8 @@ pub(crate) struct CommitDetailsTab {
     files: Entity<CommitDetailsFiles>,
     /// The identifier under which the document well keeps the tab.
     path: PathBuf,
+    /// The top folder of the repository that has it, while there was one that could be used.
+    top_folder: Option<PathBuf>,
     /// The title that the tab shows.
     title: SharedString,
     /// The focus handle of the view.
@@ -55,6 +59,7 @@ impl CommitDetailsTab {
     /// Creates the tab of `commit`.
     fn new(service: &Entity<GitService>, commit: HistoryCommit, path: PathBuf, context: &mut Context<'_, Self>) -> Self {
         let title = SharedString::from(format!("Commit {}", commit.short_id()));
+        let top_folder = service.read(context).state().snapshot().map(|snapshot| snapshot.top_folder.clone());
         let files = context.new(|files_context| {
             let mut files = CommitDetailsFiles::new(service, files_context);
             files.show(Some(&commit.id), files_context);
@@ -70,7 +75,7 @@ impl CommitDetailsTab {
                 CommitDetailsFilesEvent::Began | CommitDetailsFilesEvent::Arrived => {}
             }),
         ];
-        Self { commit, files, path, title, focus_handle: context.focus_handle(), wanted_menu: None, menu: None, _subscriptions: subscriptions }
+        Self { commit, files, path, top_folder, title, focus_handle: context.focus_handle(), wanted_menu: None, menu: None, _subscriptions: subscriptions }
     }
 
     /// Returns the files of the commit.
@@ -145,6 +150,11 @@ impl CommitDetailsTab {
     }
 }
 
+/// Returns what the tab with the details of the commit `id` is kept as.
+pub(crate) fn commit_details_identifier(id: &str) -> PathBuf {
+    PathBuf::from(format!("commit-details:{id}"))
+}
+
 /// Opens the details of `commit` in a tab of its own, or brings its tab to the front when it is open (GITHISTORY-050). With a `file` they show that one, on
 /// behalf of whoever runs the command.
 ///
@@ -158,11 +168,12 @@ pub(crate) fn open_commit_details_tab(
     file: Option<RepositoryPath>,
     app: &mut App,
 ) -> Result<(), String> {
-    let path = PathBuf::from(format!("commit-details:{}", commit.id));
-    let existing = documents.read(app).find(&path).map(|entry| entry.view().clone());
+    let path = commit_details_identifier(&commit.id);
+    // One that came back with its solution and was not opened yet has the same identifier, and is replaced.
+    let existing = documents.read(app).find(&path).and_then(|entry| entry.view().clone().downcast::<CommitDetailsTab>().ok());
     let tab = if let Some(view) = existing {
         documents.update(app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string())?;
-        view.downcast::<CommitDetailsTab>().ok()
+        Some(view)
     } else {
         let view = app.new(|context| CommitDetailsTab::new(service, commit, path, context));
         let entry = DocumentEntry::new(&view, app);
@@ -211,6 +222,10 @@ impl DocumentView for CommitDetailsTab {
             "problem": told_problem(files.problem(), app),
             "contextMenu": menu_rows_state(self.menu.as_ref().map_or(&[][..], |menu| &menu.rows), app),
         })
+    }
+
+    fn words(&self, _: &App) -> Option<TabWords> {
+        Some(words_of_commit_details(self.top_folder.as_deref()?, &self.commit.id))
     }
 
     fn held_view(&self, app: &App) -> Option<AnyView> {
