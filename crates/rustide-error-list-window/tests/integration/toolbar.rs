@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 use crate::error_list_shell::{ErrorListShell, bounds_of, click, control_selector, homeless, text_in};
 
 /// The controls of later stages: each is there and drawn in the red.
-const LATER: [&str; 4] = ["error-list.set-scope", "error-list.clear-all-filters", "error-list.select-source", "error-list.search"];
+const LATER: [&str; 3] = ["error-list.set-scope", "error-list.clear-all-filters", "error-list.search"];
+
+/// The box with the sources.
+const SOURCE: &str = "error-list.select-source";
 
 /// The buttons of this stage.
 const TOGGLES: [&str; 3] = ["error-list.toggle-errors", "error-list.toggle-warnings", "error-list.toggle-messages"];
@@ -37,7 +40,7 @@ fn toolbar_when_read_should_list_every_control_of_the_spec() {
         separator.clone(),
         json!(["button", "error-list.clear-all-filters", "", false]),
         separator,
-        json!(["dropDownBox", "error-list.select-source", "Build Only", false]),
+        json!(["dropDownBox", SOURCE, "Build + Live Analysis", true]),
         json!(["searchBox", "error-list.search", "Search Error List", false]),
     ];
     assert_eq!(listed, expected);
@@ -80,7 +83,8 @@ fn toolbar_when_drawn_should_place_the_controls_from_left_to_right() {
     let mut window = shell.open_window();
 
     // Assert
-    let [scope, clear, source, search] = LATER.map(|command| bounds_of(&mut window, control_selector(command)));
+    let [scope, clear, search] = LATER.map(|command| bounds_of(&mut window, control_selector(command)));
+    let source = bounds_of(&mut window, control_selector(SOURCE));
     let [errors, warnings, messages] = TOGGLES.map(|command| bounds_of(&mut window, control_selector(command)));
     let bounds = [scope, errors, warnings, messages, clear, source, search];
     for pair in bounds.windows(2) {
@@ -133,4 +137,36 @@ fn run_when_a_control_is_of_a_later_stage_should_say_that_it_is_not_implemented(
         assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "command: {command}, outcome: {outcome:?}");
         assert_eq!((shell.descriptions(), shell.selected()), (vec!["error".to_owned()], vec!["error".to_owned()]), "command: {command}");
     }
+}
+
+/// Covers DIAG-055 and ERRORLIST-061: the box says whose entries are shown, and a name that is no source changes nothing.
+#[test]
+fn run_when_sources_are_chosen_should_say_so_in_the_box() {
+    // Arrange
+    let shell = ErrorListShell::with_entries([homeless(Severity::Error, "error")]).expect("the shell can be set up");
+
+    for (name, box_text) in [("Build Only", "Build Only"), ("nothing", "Build Only"), ("Live Analysis Only", "Live Analysis Only")] {
+        // Act
+        let outcome = shell.run(SOURCE, &[("name", name)]);
+
+        // Assert
+        assert_eq!(outcome == CommandOutcome::Completed, name == box_text, "name: {name}, outcome: {outcome:?}");
+        assert_eq!(text_in(&shell.control(SOURCE), "text"), box_text, "name: {name}");
+    }
+}
+
+/// Covers DIAG-055: a click on the box opens the list of the sources, and Down and Enter choose the next one.
+#[test]
+fn click_when_the_box_with_the_sources_is_clicked_should_open_the_list_of_them() {
+    // Arrange
+    let mut shell = ErrorListShell::new().expect("the shell can be set up");
+    let mut window = shell.open_window();
+
+    // Act
+    click(&mut window, control_selector(SOURCE));
+
+    // Assert
+    window.simulate_keystrokes("down down enter");
+    window.run_until_parked();
+    assert_ne!(text_in(&shell.control(SOURCE), "text"), "Build + Live Analysis");
 }

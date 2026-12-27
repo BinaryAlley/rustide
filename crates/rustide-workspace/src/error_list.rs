@@ -9,8 +9,12 @@ use std::{
 };
 
 use crate::{
-    EarlierEntries, EntryPlace, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, ListedEntry, Severity, SourcePosition, document_edit::DocumentEdit,
-    edit_log::EditLog, error_list_snapshot::SeverityCounts,
+    EarlierEntries, EntryPlace, EntrySources, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, ListedEntry, LiveReport, Severity, SourcePosition,
+    document_edit::DocumentEdit,
+    edit_log::EditLog,
+    entry_order::{EntryOrder, file_order},
+    error_list_snapshot::SeverityCounts,
+    live_entries::LiveEntries,
 };
 
 /// The most entries a list keeps unless it is told otherwise (ERRORLIST-041).
@@ -49,6 +53,10 @@ pub struct ErrorList {
     left_out: HashMap<LeftOut, usize>,
     /// The edits made since the first of the runs in `runs` began.
     edits: EditLog,
+    /// The entries about open documents, found while typing. They are apart from those of builds, which they can hide.
+    live: LiveEntries,
+    /// Which of both are shown.
+    sources: EntrySources,
 }
 
 /// The last run of a source.
@@ -58,23 +66,6 @@ struct SourceRun {
     ordinal: u64,
     /// The number of the first edit made after it began, which is the first one that places it reports have to follow.
     first_edit: u64,
-}
-
-/// Where an entry is in the order of ERRORLIST-015. What an entry does not have comes first.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct EntryOrder {
-    /// The severity.
-    severity: Severity,
-    /// The name of the project, in lower case.
-    project: Option<Arc<str>>,
-    /// The name of the file and then its path, in lower case.
-    file: Option<Arc<str>>,
-    /// The line.
-    line: Option<u32>,
-    /// The column.
-    column: Option<u32>,
-    /// The id: what is equal so far is in the order it came.
-    id: ErrorListEntryId,
 }
 
 /// What the list knows of an entry beside what is shown.
@@ -185,6 +176,8 @@ impl ErrorList {
             files: HashMap::new(),
             left_out: HashMap::new(),
             edits: EditLog::default(),
+            live: LiveEntries::default(),
+            sources: EntrySources::default(),
         }
     }
 
@@ -249,7 +242,27 @@ impl ErrorList {
 
     /// Removes all entries of all sources, and forgets their runs (ERRORLIST-036).
     pub fn clear(&mut self) {
-        *self = Self { next_id: self.next_id, ..Self::with_limit(self.limit) };
+        *self = Self { next_id: self.next_id, sources: self.sources, ..Self::with_limit(self.limit) };
+    }
+
+    /// Puts what `report` says in the place of all entries found while typing about the document at `path` (DIAG-051).
+    pub fn report_live(&mut self, path: &Path, report: &LiveReport) {
+        let next_id = &mut self.next_id;
+        self.live.replace(path, report, || {
+            let id = ErrorListEntryId::new(*next_id);
+            *next_id = next_id.saturating_add(1);
+            id
+        });
+    }
+
+    /// Removes the entries found while typing about the document at `path`, which was closed (DIAG-051), and returns whether anything was known of it.
+    pub fn close_live(&mut self, path: &Path) -> bool {
+        self.live.remove(path)
+    }
+
+    /// Shows the entries of `sources` from now on (DIAG-055).
+    pub const fn show_sources(&mut self, sources: EntrySources) {
+        self.sources = sources;
     }
 
     /// Makes the places in the document at `path` follow an edit that replaced its text from `replaced.start` to `replaced.end` by text ending at `new_end`
@@ -258,13 +271,40 @@ impl ErrorList {
         self.map_through_edits(path, &[DocumentEdit { replaced, new_end }]);
     }
 
-    /// Returns the entries as they are now. It takes as many steps as there are entries.
+    /// Returns the entries of the sources that are shown, as they are now. It takes as many steps as there are entries.
     pub fn snapshot(&self) -> ErrorListSnapshot {
         let mut left_out = SeverityCounts::default();
-        for (key, count) in &self.left_out {
-            left_out.add(key.severity, *count);
+        let mut entries: Vec<ListedEntry> = Vec::new();
+        let mut live = if self.sources.has_live() { self.live.listed() } else { Vec::new() };
+        if self.sources.has_build() {
+            for (key, count) in &self.left_out {
+                left_out.add(key.severity, *count);
+            }
+            let hidden = if self.sources.has_live() { self.live.hidden(|path| self.entries_of_file(path)) } else { HashSet::new() };
+            let build_count = self.order.len().saturating_sub(hidden.len());
+            // What a build found is left out last (DIAG-056).
+            for (order, _) in live.drain(self.limit.saturating_sub(build_count).min(live.len())..) {
+                left_out.add(order.severity, 1);
+            }
+            entries.reserve(build_count.saturating_add(live.len()));
+            let mut live_left = live.into_iter().peekable();
+            for (order, listed) in self.order.iter().filter(|(order, _)| !hidden.contains(&order.id)) {
+                while let Some((_, before)) = live_left.next_if(|(live_order, _)| *live_order < order) {
+                    entries.push(before);
+                }
+                entries.push(listed.clone());
+            }
+            entries.extend(live_left.map(|(_, listed)| listed));
+        } else {
+            entries.extend(live.into_iter().map(|(_, listed)| listed));
         }
-        ErrorListSnapshot::new(self.order.values().cloned().collect(), left_out, self.run_number, self.has_reports)
+        ErrorListSnapshot::new(entries, left_out, self.run_number, self.has_reports)
+    }
+
+    /// Returns the entries that builds have reported about the file at `path`, as they are shown.
+    fn entries_of_file(&self, path: &Path) -> impl Iterator<Item = (ErrorListEntryId, &ErrorListEntry)> {
+        let ids = self.files.get(path).into_iter().flat_map(|file| &file.ids);
+        ids.filter_map(|id| Some((*id, &*self.entries.get(id)?.shown)))
     }
 
     /// Returns whether `source` began a run.
@@ -277,7 +317,9 @@ impl ErrorList {
         if !self.runs.is_empty() {
             self.edits.record(path, edits);
         }
-        self.move_entries(path, |kept| moved_entry(&kept.shown, |_, position| edits.iter().fold(position, |current, edit| edit.map(current))))
+        let follow = |entry: &ErrorListEntry| moved_entry(entry, |_, position| edits.iter().fold(position, |current, edit| edit.map(current)));
+        let has_moved_live = self.live.move_entries(path, follow);
+        self.move_entries(path, |kept| follow(&kept.shown)) || has_moved_live
     }
 
     /// Puts the places in the document at `path` back to where they were reported, because its edits are gone: it was closed without saving (ERRORLIST-033).
@@ -302,7 +344,7 @@ impl ErrorList {
     fn show(&mut self, id: ErrorListEntryId, entry: Arc<ErrorListEntry>) {
         let Some(kept) = self.entries.get_mut(&id) else { return };
         let Some(mut listed) = self.order.remove(&kept.order) else { return };
-        (kept.order.line, kept.order.column) = line_and_column(&entry);
+        kept.order.follow(&entry);
         listed.entry = Arc::clone(&entry);
         kept.shown = entry;
         self.order.insert(kept.order.clone(), listed);
@@ -315,9 +357,7 @@ impl ErrorList {
             file.ids.insert(id);
             Arc::clone(&file.order)
         });
-        let (line, column) = line_and_column(&shown);
-        let project = shown.project.as_ref().map(|project| project.name.to_lowercase().into());
-        let order = EntryOrder { severity: shown.severity, project, file, line, column, id };
+        let order = EntryOrder::new(&shown, id, file);
         self.projects.entry(report.project()).or_default().insert(id);
         self.reports.insert(report.clone(), id);
         self.order.insert(order.clone(), ListedEntry { id, source: report.source, entry: Arc::clone(&shown) });
@@ -375,18 +415,6 @@ fn moved_entry(entry: &ErrorListEntry, map: impl Fn(&Path, SourcePosition) -> So
         return None;
     }
     Some(Arc::new(ErrorListEntry { place: Some(EntryPlace { path: place.path.clone(), start, end }), ..entry.clone() }))
-}
-
-/// Returns the line and the column that `entry` is ordered by.
-fn line_and_column(entry: &ErrorListEntry) -> (Option<u32>, Option<u32>) {
-    let start = entry.place.as_ref().and_then(|place| place.start);
-    (start.map(|position| position.line), start.and_then(|position| position.column))
-}
-
-/// Returns what the file at `path` is ordered by: its name, as the list shows it, and then the whole path, which tells files with the same name apart.
-fn file_order(path: &Path) -> Arc<str> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    format!("{name}\0{}", path.to_string_lossy()).to_lowercase().into()
 }
 
 #[cfg(test)]

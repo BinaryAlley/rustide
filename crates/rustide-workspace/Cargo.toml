@@ -22,6 +22,7 @@ rustide-debug-adapter.workspace = true
 rustide-editor.workspace = true
 rustide-heap-snapshot.workspace = true
 rustide-host-protocol.workspace = true
+rustide-language.workspace = true
 rustide-platform.workspace = true
 rustide-process-diagnostics.workspace = true
 rustide-text.workspace = true

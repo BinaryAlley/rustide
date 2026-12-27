@@ -1424,6 +1424,11 @@ impl EditorModel {
         self.followers.diagnostics.found()
     }
 
+    /// Returns what [`Self::diagnostics`] does, to be kept without copying it.
+    pub fn shared_diagnostics(&self) -> Option<Arc<DocumentDiagnostics>> {
+        self.followers.diagnostics.shared()
+    }
+
     /// Returns where `offset`, a position in the text at `version`, is now: a position inside text replaced since
     /// moves to the replaced text's start, and one where text was inserted keeps to `bias`'s side (AGENTS.md rule 25).
     ///

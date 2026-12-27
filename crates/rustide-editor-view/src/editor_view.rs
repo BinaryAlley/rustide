@@ -969,6 +969,7 @@ impl EditorView {
     /// Lets go of everything when nobody has the view any more. What grows with the text is freed in the background, because that takes long (COMPARE-111).
     fn let_go(&mut self, app: &mut App) {
         self.stop_formatting(app);
+        self.take_from_error_list(app);
         let classifier = self.classification.take().map(|classification| classification.document);
         drop_in_background((mem::replace(&mut self.state, DocumentState::Loading), classifier), app);
     }

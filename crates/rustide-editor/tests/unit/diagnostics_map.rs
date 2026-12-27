@@ -184,3 +184,18 @@ fn undo_when_a_change_moved_and_removed_diagnostics_should_only_move_them_back()
     // Assert
     assert_eq!(places(&model), [(14, 18)]);
 }
+
+/// Covers DIAG-050: what is handed to the Error List is what the document has, and nothing before the first answer.
+#[test]
+fn shared_diagnostics_when_the_document_has_diagnostics_should_return_the_same() {
+    // Arrange
+    let mut model = EditorModel::new(TEXT, LineEnding::LineFeed, EditorSettings::default());
+    assert_eq!(model.shared_diagnostics(), None);
+    model.set_diagnostics(found_at(&[(2, 4)]), model.version());
+
+    // Act
+    let shared = model.shared_diagnostics();
+
+    // Assert
+    assert_eq!(shared.as_deref(), model.diagnostics());
+}

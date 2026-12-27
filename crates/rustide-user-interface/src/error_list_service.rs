@@ -1,14 +1,16 @@
 //! The [`ErrorListService`] type.
 
-use std::{collections::BTreeSet, rc::Rc, time::Duration};
+use std::{collections::BTreeSet, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
-use rustide_workspace::{EntryPlace, ErrorListEntryId, ListedEntry, Severity, SharedErrorList};
+use rustide_language::DocumentDiagnostics;
+use rustide_text::TextSnapshot;
+use rustide_workspace::{EntryPlace, EntryProject, EntrySources, ErrorListEntryId, ListedEntry, LiveReport, Severity, SharedErrorList};
 use serde_json::{Value, json};
 
 use crate::{
     DocumentEdits, DocumentEditsEvent, ErrorListRows, ErrorListSource, FileAccess, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry,
-    StatePart, StateRegistry, drop_in_background,
+    SolutionService, StatePart, StateRegistry, drop_in_background,
 };
 
 /// How long the edits of documents are collected before the entries follow them.
@@ -36,6 +38,10 @@ impl Global for MainErrorList {}
 ///
 /// - A feature that finds errors asks once for a source with its own name ([`ErrorListService::source`]) and adds its entries with it, on a thread of its own.
 ///   It replaces only its own entries, and others never touch them.
+/// - An editor that learns what is wrong in its document while the user types tells it with [`ErrorListService::report_document`] each time that it learns
+///   something else, on the user interface thread, and ends that with [`ErrorListService::close_document`]. These entries have the source "Live Analysis"
+///   (DIAG-050). They are shown a moment later, at most four times a second, and which entries of a build they hide is decided by the list (DIAG-052,
+///   DIAG-053).
 /// - What a source publishes can be read at once. The window and the state `error-list.entries` show it in the order of ERRORLIST-015.
 /// - Places follow the edits of open documents by themselves. The list does that in the background, a moment after the edit.
 /// - Closing the solution empties the list and ends all runs. A feature stops its work before that; what it adds later is shown.
@@ -55,6 +61,8 @@ pub struct ErrorListService {
     list: SharedErrorList,
     /// The names of the sources.
     sources: BTreeSet<&'static str>,
+    /// Whose entries are shown.
+    shown_sources: EntrySources,
     /// The entries selected.
     selection: ListSelection<ErrorListRows>,
     /// Tells the observers when a severity is shown or hidden.
@@ -90,6 +98,35 @@ impl ErrorListService {
     /// Returns which entries are selected (ERRORLIST-025).
     pub const fn selection(&self) -> &ListSelection<ErrorListRows> {
         &self.selection
+    }
+
+    /// Shows that `found` is wrong in the open document at `path`, whose text is `snapshot` now, in the place of what was wrong before (DIAG-051). This costs
+    /// next to nothing however much was found.
+    pub fn report_document(app: &mut App, path: &Path, snapshot: TextSnapshot, found: Arc<DocumentDiagnostics>) {
+        let report = LiveReport { snapshot, found, project: only_project_of(app, path) };
+        Self::change(app, |this, _| this.list.report_live(path, Some(report)));
+    }
+
+    /// Takes away what is shown as wrong in the document at `path`, which was closed: the entries of the builds count again (DIAG-054).
+    pub fn close_document(app: &mut App, path: &Path) {
+        Self::change(app, |this, _| this.list.report_live(path, None));
+    }
+
+    /// Returns whose entries are shown.
+    pub const fn shown_sources(&self) -> EntrySources {
+        self.shown_sources
+    }
+
+    /// Shows the entries of `sources` from now on (DIAG-055).
+    pub(crate) fn show_sources(app: &mut App, sources: EntrySources) {
+        Self::global(app).update(app, |this, context| {
+            this.shown_sources = sources;
+            this.list.show_sources(sources);
+            // The user waits for it, unlike for places that follow an edit.
+            this.catching_up = None;
+            this.catch_up(Duration::ZERO, context);
+            context.notify();
+        });
     }
 
     /// Empties the list, as closing the solution does (ERRORLIST-036).
@@ -143,7 +180,7 @@ impl ErrorListService {
         StateRegistry::register_long(
             app,
             "error-list.entries",
-            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the number of the build the list is of; and whether there were more entries than it keeps.",
+            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the number of the build the list is of; and whether there were more entries than it keeps.",
             Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
@@ -160,7 +197,15 @@ impl ErrorListService {
             }
         });
         let subscription = context.observe_global::<SettingsRegistry>(|_, observer_context| observer_context.notify());
-        Self { _following: following, catching_up: None, list, sources: BTreeSet::new(), selection: ListSelection::default(), _subscription: subscription }
+        Self {
+            _following: following,
+            catching_up: None,
+            list,
+            sources: BTreeSet::new(),
+            shown_sources: EntrySources::default(),
+            selection: ListSelection::default(),
+            _subscription: subscription,
+        }
     }
 
     /// Tells the list what happened in the user interface, and makes it follow in the background.
@@ -168,22 +213,22 @@ impl ErrorListService {
         let Some(service) = app.try_global::<MainErrorList>().map(|main| main.0.clone()) else { return };
         service.update(app, |this, context| {
             change(this, context);
-            this.catch_up(context);
+            this.catch_up(FOLLOW_DELAY, context);
         });
     }
 
-    /// Makes the entries follow what is pending after [`FOLLOW_DELAY`], unless that is under way.
-    fn catch_up(&mut self, context: &mut Context<'_, Self>) {
+    /// Makes the entries follow what is pending after `delay`, unless that is under way.
+    fn catch_up(&mut self, delay: Duration, context: &mut Context<'_, Self>) {
         if self.catching_up.is_some() || !self.list.has_pending_changes() {
             return;
         }
         let list = self.list.clone();
         self.catching_up = Some(context.spawn(async move |service, task_context| {
-            task_context.background_executor().timer(FOLLOW_DELAY).await;
+            task_context.background_executor().timer(delay).await;
             task_context.background_spawn(async move { list.publish_pending_changes() }).await;
             let caught_up = service.update(task_context, |this, update_context| {
                 this.catching_up = None;
-                this.catch_up(update_context);
+                this.catch_up(FOLLOW_DELAY, update_context);
             });
             if caught_up.is_err() {
                 tracing::debug!("the Error List was gone before its entries followed the edits");
@@ -210,6 +255,7 @@ impl ErrorListService {
             "showsErrors": rows.shows(Severity::Error),
             "showsWarnings": rows.shows(Severity::Warning),
             "showsMessages": rows.shows(Severity::Message),
+            "shownSources": self.shown_sources.name(),
             "buildNumber": snapshot.run_number(),
             "hasLeftOutEntries": snapshot.left_out_count() > 0,
         })
@@ -248,6 +294,15 @@ impl ErrorListService {
         }
         state
     }
+}
+
+/// Returns the project of the file at `path`, or `None` when it is in none or in several (DIAG-052).
+fn only_project_of(app: &App, path: &Path) -> Option<EntryProject> {
+    let tree = SolutionService::main(app)?.read(app).tree()?;
+    let projects = tree.projects_of(path);
+    let [project] = projects.as_slice() else { return None };
+    let project_path = tree.node(*project)?.path()?;
+    Some(EntryProject { path: project_path.clone(), name: project_path.file_stem()?.to_string_lossy().into_owned() })
 }
 
 /// Makes the entries of `list` follow an edit of their document, a moment later, or puts them back to where they were reported when it was closed without

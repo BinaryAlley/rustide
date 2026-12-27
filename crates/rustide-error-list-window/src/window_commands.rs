@@ -10,8 +10,6 @@ const SHOW_ERROR_LIST: CommandId = CommandId::new("view.error-list");
 pub(crate) const SET_SCOPE: CommandId = CommandId::new("error-list.set-scope");
 /// Toolbar: Clear All Filters (ERRORLIST-020).
 pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("error-list.clear-all-filters");
-/// Toolbar: the source of the entries (ERRORLIST-050).
-pub(crate) const SELECT_SOURCE: CommandId = CommandId::new("error-list.select-source");
 /// Toolbar: the search box (ERRORLIST-022).
 pub(crate) const SEARCH: CommandId = CommandId::new("error-list.search");
 /// Context menu: Copy (ERRORLIST-045).
@@ -31,12 +29,11 @@ pub(crate) const fn show_command() -> Command {
 }
 
 /// Returns the commands of the toolbar and the context menu that do nothing yet. Only Show Error Help starts another program (ERRORLIST-063).
-pub(crate) fn placeholder_commands() -> [Command; 9] {
+pub(crate) fn placeholder_commands() -> [Command; 8] {
     let in_the_list = |command: Command| command.with_shortcut_context(ERROR_LIST_KEY_CONTEXT);
     [
         Command::new(SET_SCOPE, "Scope"),
         Command::new(CLEAR_ALL_FILTERS, "Clear All Filters").with_icon("clear-all-filters"),
-        Command::new(SELECT_SOURCE, "Source"),
         Command::new(SEARCH, "Search Error List"),
         in_the_list(Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_icon("copy")),
         in_the_list(Command::new(COPY_ROW, "Copy Row").with_shortcut("Ctrl+Shift+C")),

@@ -51,6 +51,7 @@ mod edit_menu;
 mod edit_shell;
 mod editor_context_menu;
 mod error_list_window;
+mod errors_while_typing;
 mod escape_in_tool_windows;
 mod exception_limits_for_agents;
 mod exception_limits_shell;

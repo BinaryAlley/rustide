@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{App, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_workspace::ErrorListEntryId;
+use rustide_workspace::{EntrySources, ErrorListEntryId};
 
 use crate::{
     CommandDispatcher, CommandHandler, DocumentWell, ErrorListService, SelectionChange, SettingsRegistry,
@@ -24,6 +24,8 @@ pub const TOGGLE_ERRORS: CommandId = CommandId::new("error-list.toggle-errors");
 pub const TOGGLE_WARNINGS: CommandId = CommandId::new("error-list.toggle-warnings");
 /// Shows or hides the messages (ERRORLIST-010).
 pub const TOGGLE_MESSAGES: CommandId = CommandId::new("error-list.toggle-messages");
+/// Chooses whose entries are shown: the Source box (DIAG-055).
+pub const SELECT_ENTRY_SOURCES: CommandId = CommandId::new("error-list.select-source");
 
 /// The key context of the Error List's window, where the shortcuts for its entries work.
 pub const ERROR_LIST_KEY_CONTEXT: &str = "ErrorList";
@@ -52,6 +54,14 @@ const SELECT_PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
+/// The input of the command that chooses whose entries are shown.
+const SOURCES_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "name",
+    description: "Whose entries are shown: Build + Live Analysis, Build Only or Live Analysis Only.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// Registers the commands of the Error List and the settings behind its severity buttons. Entries are opened in `documents`.
 ///
 /// # Errors
@@ -76,6 +86,14 @@ pub(crate) fn register_error_list_commands(app: &mut App, documents: &Entity<Doc
         }
     });
     CommandDispatcher::register(app, Command::new(OPEN_ENTRY, "Open Entry").with_parameters(ENTRY_PARAMETERS), Some(open))?;
+    let select_sources: CommandHandler = Rc::new(|arguments, handler_app| {
+        let name = arguments.get("name").unwrap_or_default();
+        let sources =
+            EntrySources::from_name(name).ok_or_else(|| format!("name must be {}, not \"{name}\"", EntrySources::ALL.map(EntrySources::name).join(", ")))?;
+        ErrorListService::show_sources(handler_app, sources);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SELECT_ENTRY_SOURCES, "Source").with_parameters(SOURCES_PARAMETERS), Some(select_sources))?;
     for (id, label, setting) in
         [(TOGGLE_ERRORS, "Show Errors", SHOW_ERRORS), (TOGGLE_WARNINGS, "Show Warnings", SHOW_WARNINGS), (TOGGLE_MESSAGES, "Show Messages", SHOW_MESSAGES)]
     {

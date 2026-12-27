@@ -3,15 +3,22 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
+    time::Duration,
 };
 
 use rustide_commands::CommandOutcome;
+use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics};
+use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{ErrorListService, ErrorListSource, StatePart, StateRegistry};
 use rustide_workspace::{EarlierEntries, EntryPlace, EntryProject, ErrorListEntry, Severity, SourcePosition};
 use serde_json::{Value, json};
 
 use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
+
+/// Longer than the entries found while typing need to be shown.
+const MOMENT: Duration = Duration::from_secs(1);
 
 /// Returns the entry `description` of `severity` at line `line` of the file at `path`, in the project `Shop.Core`.
 fn entry(severity: Severity, description: &str, path: &Path, line: u32) -> ErrorListEntry {
@@ -111,6 +118,7 @@ fn entries_when_read_should_hold_all_that_is_known_of_each() {
         "showsErrors": true,
         "showsWarnings": true,
         "showsMessages": true,
+        "shownSources": "Build + Live Analysis",
         "buildNumber": null,
         "hasLeftOutEntries": false,
     });
@@ -332,4 +340,60 @@ fn publish_when_called_on_another_thread_should_make_the_entries_readable() {
     // Assert
     assert_eq!(descriptions(&shell).len(), 2, "the entries are not readable before the UI thread did anything");
     assert_eq!(shell.state("error-list.entries")["buildNumber"], json!(7));
+}
+
+/// Tells `shell` that the open document at `path` has the text `text`, whose last character is wrong.
+fn report_document(shell: &FileCommandShell, path: &Path, text: &str) {
+    let wrong = Diagnostic {
+        range: ByteOffset::new(text.len() - 1)..ByteOffset::new(text.len()),
+        severity: DiagnosticSeverity::Error,
+        id: "CS1002".into(),
+        message: "live".into(),
+        help_address: None,
+    };
+    let found = Arc::new(DocumentDiagnostics { diagnostics: vec![wrong], omitted_count: 0, is_syntax_only: false });
+    shell.context.update(|app| ErrorListService::report_document(app, path, TextSnapshot::new(text, TextVersion::default()), found));
+    shell.context.executor().advance_clock(MOMENT);
+    shell.settle();
+}
+
+/// Covers DIAG-050, DIAG-051, DIAG-054 and DIAG-056: what is wrong in an open document is listed a moment later, and gone once it is closed.
+#[test]
+fn report_document_when_a_document_has_an_error_should_list_it_until_the_document_is_closed() {
+    // Arrange
+    let path = Path::new("/shop/Customer.cs");
+    let (shell, _source) = shell_with(vec![entry(Severity::Error, "built", path, 1)]).expect("the shell can be set up");
+
+    // Act
+    report_document(&shell, path, "one\ntwo");
+
+    // Assert
+    let listed = entries(&shell);
+    assert_eq!(descriptions(&shell), ["live"], "it hides the entry of the build");
+    let place = |name: &str| listed.first().and_then(|shown| shown.get(name)).cloned().unwrap_or_default();
+    assert_eq!(["source", "code", "line", "column", "project"].map(place), [json!("Live Analysis"), json!("CS1002"), json!(2), json!(3), Value::Null]);
+    shell.context.update(|app| ErrorListService::close_document(app, path));
+    shell.context.executor().advance_clock(MOMENT);
+    shell.settle();
+    assert_eq!(descriptions(&shell), ["built"]);
+}
+
+/// Covers DIAG-055 and ERRORLIST-060: the command chooses the sources at once, the state names them, and a name that is none is refused.
+#[test]
+fn select_source_when_run_should_show_the_entries_of_the_sources_with_that_name() {
+    // Arrange
+    let path = Path::new("/shop/Customer.cs");
+    let (shell, _source) = shell_with(vec![entry(Severity::Error, "built", path, 1)]).expect("the shell can be set up");
+    report_document(&shell, path, "one\ntwo");
+
+    for (name, is_known, expected) in [("Build Only", true, "built"), ("build only", false, "built"), ("Live Analysis Only", true, "live")] {
+        // Act
+        let outcome = shell.run("error-list.select-source", &[("name", name)]);
+        shell.settle();
+
+        // Assert
+        assert_eq!(outcome == CommandOutcome::Completed, is_known, "name: {name}, outcome: {outcome:?}");
+        assert_eq!(descriptions(&shell), [expected], "name: {name}");
+        assert_eq!(shell.state("error-list.entries").get("shownSources") == Some(&json!(name)), is_known, "name: {name}");
+    }
 }

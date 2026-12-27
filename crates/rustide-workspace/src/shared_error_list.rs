@@ -10,7 +10,10 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 
-use crate::{EarlierEntries, EntryPlace, ErrorList, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, SourcePosition, document_edit::DocumentEdit};
+use crate::{
+    EarlierEntries, EntryPlace, EntrySources, ErrorList, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, LiveReport, SourcePosition,
+    document_edit::DocumentEdit,
+};
 
 /// An [`ErrorList`] that several threads fill while the user interface thread reads it. Clones share the list.
 ///
@@ -72,6 +75,10 @@ enum PendingChange {
     },
     /// The document at this path was closed without saving.
     ForgetEdits(PathBuf),
+    /// This is wrong in the open document at the path, or nothing is known of it any more because it was closed.
+    Live(PathBuf, Option<LiveReport>),
+    /// The entries of these sources are shown from now on.
+    ShowSources(EntrySources),
     /// The list was emptied.
     Clear,
 }
@@ -186,11 +193,24 @@ impl SharedErrorList {
         self.leave(PendingChange::ForgetEdits(path.to_path_buf()));
     }
 
+    /// Takes note of what is wrong in the open document at `path`, for [`ErrorList::report_live`]; `None` says that it was closed. The places in it follow the
+    /// edits that are noted after it. It costs the same however much was found.
+    pub fn report_live(&self, path: &Path, report: Option<LiveReport>) {
+        self.leave(PendingChange::Live(path.to_path_buf(), report));
+    }
+
+    /// Takes note that the entries of `sources` are shown from now on (DIAG-055).
+    pub fn show_sources(&self, sources: EntrySources) {
+        self.leave(PendingChange::ShowSources(sources));
+    }
+
     /// Empties the list, which is readable at once (ERRORLIST-036), and returns what was there. When that may be much, drop it off the user interface thread.
     pub fn clear(&self) -> ErrorListSnapshot {
         let mut front = self.shared.front.lock();
-        front.pending = vec![PendingChange::Clear];
         front.taken_count = 0;
+        // Which sources are shown is no entry, so it outlives them. Choosing the same once more changes nothing.
+        front.pending.retain(|change| matches!(change, PendingChange::ShowSources(_)));
+        front.pending.push(PendingChange::Clear);
         front.is_cleared = true;
         mem::take(&mut front.snapshot)
     }
@@ -232,6 +252,15 @@ impl SharedErrorList {
                         edits.push(next);
                     }
                     back.is_changed |= back.list.map_through_edits(&path, &edits);
+                }
+                PendingChange::Live(path, Some(report)) => {
+                    back.list.report_live(&path, &report);
+                    back.is_changed = true;
+                }
+                PendingChange::Live(path, None) => back.is_changed |= back.list.close_live(&path),
+                PendingChange::ShowSources(sources) => {
+                    back.list.show_sources(sources);
+                    back.is_changed = true;
                 }
                 PendingChange::ForgetEdits(path) => back.is_changed |= back.list.forget_edits(&path),
                 PendingChange::Clear => {

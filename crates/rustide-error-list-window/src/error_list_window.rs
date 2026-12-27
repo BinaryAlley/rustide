@@ -4,16 +4,17 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, SharedString, Styled as _, Subscription, Window, div, px,
+    Render, SharedString, Styled as _, Subscription, Window, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, ERROR_LIST_KEY_CONTEXT, ErrorListRows, ErrorListService,
-    GroupPlace, MenuPopup, MenuPopupEvent, NavigationService, OPEN_ENTRY, RegistrationError, SELECT_ALL_ENTRIES, SELECT_ENTRY, SelectionChange,
-    SettingsRegistry, SolutionService, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, follow_column_setting, menu_rows_state,
-    register_column_commands, register_tool_window, to_color, tool_window, tool_window_toolbar, toolbar_state,
+    GroupPlace, MenuChoice, MenuPopup, MenuPopupEvent, NavigationService, OPEN_ENTRY, RegistrationError, SELECT_ALL_ENTRIES, SELECT_ENTRY,
+    SELECT_ENTRY_SOURCES, SelectionChange, SettingsRegistry, SolutionService, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
+    ToolbarButtonBounds, follow_column_setting, menu_rows_state, register_column_commands, register_tool_window, to_color, tool_window, tool_window_toolbar,
+    toolbar_state,
 };
-use rustide_workspace::ErrorListEntryId;
+use rustide_workspace::{EntrySources, ErrorListEntryId};
 use serde_json::{Value, json};
 
 use crate::{
@@ -93,6 +94,10 @@ struct ErrorListWindow {
     list: Entity<ColumnList<ErrorListRows>>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// The open list of sources and the subscription to its events.
+    source_list: Option<(Entity<MenuPopup>, Subscription)>,
+    /// Where the box with the sources was drawn last.
+    source_box: ToolbarButtonBounds,
     /// Where a context menu was asked for by a right-click. It is opened at the next render, where a window is at hand.
     pending_context_menu: Option<Point<Pixels>>,
     /// The focus handle of the whole window.
@@ -126,6 +131,8 @@ impl ErrorListWindow {
             docking: docking.clone(),
             list,
             context_menu: None,
+            source_list: None,
+            source_box: ToolbarButtonBounds::default(),
             pending_context_menu: None,
             focus_handle,
             _subscriptions: subscriptions,
@@ -198,6 +205,28 @@ impl ErrorListWindow {
         self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
     }
 
+    /// Opens the list of sources below its box (DIAG-055).
+    fn open_source_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let shown = self.service.read(context).shown_sources();
+        let choice = |sources: EntrySources| MenuChoice {
+            label: sources.name().into(),
+            is_checked: sources == shown,
+            command: SELECT_ENTRY_SOURCES,
+            arguments: CommandArguments::default().with("name", sources.name()),
+        };
+        let choices = EntrySources::ALL.map(choice).to_vec();
+        let origin = self.source_box.get().map_or_else(Point::default, |bounds| point(bounds.left() + px(1.0), bounds.bottom() - px(1.0)));
+        let popup = context.new(|popup_context| MenuPopup::with_choices(choices, origin, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.source_list = None;
+                popup_context.notify();
+            }
+        });
+        self.source_list = Some((popup, subscription));
+        context.notify();
+    }
+
     /// Passes a key pressed in the window, but not in a control of its toolbar, on to the list.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if self.focus_handle.is_focused(window) && self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
@@ -209,11 +238,13 @@ impl ErrorListWindow {
     /// entries about files in closed folders (MCPOPTIONS-054).
     fn state(&self, app: &App) -> Value {
         let list = self.list.read(app);
+        let sources = self.service.read(app).shown_sources();
+        let items = toolbar_items(list.rows(), sources, &ActiveTheme::of(app).metrics, ToolbarButtonBounds::default(), |_, _| {});
         let withheld = |rows: &ErrorListRows, position: usize| ErrorListService::withheld_description(rows.entry_at(position)?, app);
         let is_shown = self.docking.read(app).is_shown(ERROR_LIST_WINDOW);
         let rows = if is_shown { list.rows_state_without(DESCRIPTION, withheld, app) } else { json!([]) };
         json!({
-            "toolbar": toolbar_state(&toolbar_items(list.rows(), &ActiveTheme::of(app).metrics), app),
+            "toolbar": toolbar_state(&items, app),
             "columns": list.columns_state(),
             "columnWidths": list.column_widths_state(app),
             "rows": rows,
@@ -238,7 +269,14 @@ impl Render for ErrorListWindow {
         }
         let theme = ActiveTheme::of(context);
         let rows = self.list.read(context).rows();
-        let items = toolbar_items(rows, &theme.metrics);
+        let opening = context.weak_entity();
+        let open_list = move |click_window: &mut Window, click_app: &mut App| {
+            if let Some(opened) = opening.upgrade() {
+                opened.update(click_app, |this, click_context| this.open_source_list(click_window, click_context));
+            }
+        };
+        let sources = self.service.read(context).shown_sources();
+        let items = toolbar_items(rows, sources, &theme.metrics, Rc::clone(&self.source_box), open_list);
         let left_out = notice(rows).map(|text| {
             div()
                 .debug_selector(|| "error-list-notice".to_owned())
@@ -261,6 +299,7 @@ impl Render for ErrorListWindow {
             .children(left_out)
             .child(div().flex_1().min_h_0().child(self.list.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(self.source_list.as_ref().map(|(popup, _)| popup.clone()))
     }
 }
 

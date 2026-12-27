@@ -1,18 +1,27 @@
 //! The toolbar of the Error List (ERRORLIST-002, ERRORLIST-010, ERRORLIST-011, ERRORLIST-062).
 
+use gpui::{App, Window};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{
-    ErrorListRows, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, severity_icon,
+    ErrorListRows, SELECT_ENTRY_SOURCES, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox, ToolbarItem,
+    ToolbarSearchBox, severity_icon,
 };
-use rustide_workspace::Severity;
+use rustide_workspace::{EntrySources, Severity};
 
-use crate::window_commands::{CLEAR_ALL_FILTERS, SEARCH, SELECT_SOURCE, SET_SCOPE};
+use crate::window_commands::{CLEAR_ALL_FILTERS, SEARCH, SET_SCOPE};
 
 /// The smallest number that is written with separators.
 const FIRST_SEPARATED: usize = 10_000;
 
-/// Returns the toolbar's controls, left to right, for a list that shows `rows`.
-pub(crate) fn toolbar_items(rows: &ErrorListRows, metrics: &ThemeMetrics) -> Vec<ToolbarItem> {
+/// Returns the toolbar's controls, left to right, for a list that shows `rows`, those of `sources`. A click on the box with the sources calls `open_list`, and
+/// the box records in `box_bounds` where it is.
+pub(crate) fn toolbar_items(
+    rows: &ErrorListRows,
+    sources: EntrySources,
+    metrics: &ThemeMetrics,
+    box_bounds: ToolbarButtonBounds,
+    open_list: impl Fn(&mut Window, &mut App) + 'static,
+) -> Vec<ToolbarItem> {
     let severity_button = |severity: Severity| {
         let (command, words, tooltip) = match severity {
             Severity::Error => (TOGGLE_ERRORS, ["Error", "Errors"], "Show or hide errors"),
@@ -23,6 +32,7 @@ pub(crate) fn toolbar_items(rows: &ErrorListRows, metrics: &ThemeMetrics) -> Vec
         ToolbarItem::Button(ToolbarButton::new(command, severity_icon(severity), tooltip).with_text(text).checked(rows.shows(severity)))
     };
     let box_width = metrics.error_list_box_width;
+    let source_box = ToolbarDropDownBox::new(SELECT_ENTRY_SOURCES, sources.name(), "Source of the entries", box_width).opening(box_bounds, open_list);
     vec![
         ToolbarItem::DropDownBox(ToolbarDropDownBox::new(SET_SCOPE, "Entire Solution", "Scope of the list", box_width)),
         ToolbarItem::Separator,
@@ -32,7 +42,7 @@ pub(crate) fn toolbar_items(rows: &ErrorListRows, metrics: &ThemeMetrics) -> Vec
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(CLEAR_ALL_FILTERS, "clear-all-filters", "Clear All Filters")),
         ToolbarItem::Separator,
-        ToolbarItem::DropDownBox(ToolbarDropDownBox::new(SELECT_SOURCE, "Build Only", "Source of the entries", box_width)),
+        ToolbarItem::DropDownBox(source_box),
         ToolbarItem::SearchBox(ToolbarSearchBox::new(SEARCH, "Search Error List", metrics.error_list_search_box_width)),
     ]
 }

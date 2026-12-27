@@ -1,8 +1,14 @@
 //! Unit tests for [`SharedErrorList`].
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use crate::{EntryPlace, ErrorListEntry, ErrorListSnapshot, Severity, SharedErrorList, SourcePosition};
+use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics};
+use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
+
+use crate::{EntryPlace, EntrySources, ErrorListEntry, ErrorListSnapshot, LiveReport, Severity, SharedErrorList, SourcePosition};
 
 /// The source of the entries.
 const SOURCE: &str = "Build";
@@ -28,6 +34,19 @@ fn entry(line: u32) -> ErrorListEntry {
 fn insert_lines(list: &SharedErrorList, file: &str, count: u32) {
     let start_of = |line: u32| SourcePosition { line: line + 1, column: Some(1) };
     list.map_through_edit(Path::new(file), start_of(0)..start_of(0), start_of(count));
+}
+
+/// Returns the report of one error in the first line of a document.
+fn live_report() -> LiveReport {
+    let wrong = Diagnostic {
+        range: ByteOffset::new(0)..ByteOffset::new(3),
+        severity: DiagnosticSeverity::Error,
+        id: "CS0103".into(),
+        message: "live".into(),
+        help_address: None,
+    };
+    let found = DocumentDiagnostics { diagnostics: vec![wrong], omitted_count: 0, is_syntax_only: false };
+    LiveReport { snapshot: TextSnapshot::new("one\n", TextVersion::default()), found: Arc::new(found), project: None }
 }
 
 /// Returns the lines of the entries in `snapshot`.
@@ -193,4 +212,40 @@ fn add_when_an_edit_is_pending_should_follow_it_only_if_the_run_began_before() {
         list.publish();
         assert_eq!(lines(&list.snapshot()), [expected], "has run: {has_run}");
     }
+}
+
+/// Covers DIAG-051 and AGENTS.md rule 25: a report waits like every other change, and an edit made after it moves its entries.
+#[test]
+fn report_live_when_an_edit_was_made_after_it_should_move_its_entries() {
+    // Arrange
+    let list = SharedErrorList::new();
+    insert_lines(&list, FILE, 10);
+
+    // Act
+    list.report_live(Path::new(FILE), Some(live_report()));
+
+    // Assert
+    assert!(list.has_pending_changes());
+    insert_lines(&list, FILE, 2);
+    list.publish();
+    assert_eq!(lines(&list.snapshot()), [3]);
+    list.report_live(Path::new(FILE), None);
+    list.publish();
+    assert_eq!(lines(&list.snapshot()), Vec::<u32>::new());
+}
+
+/// Covers DIAG-055 and ERRORLIST-036: the choice of the sources outlives that the list is emptied, also when it was not published yet.
+#[test]
+fn clear_when_a_choice_of_sources_waits_should_keep_it() {
+    // Arrange
+    let list = SharedErrorList::new();
+    list.show_sources(EntrySources::BuildOnly);
+
+    // Act
+    list.clear();
+
+    // Assert
+    list.report_live(Path::new(FILE), Some(live_report()));
+    list.publish();
+    assert_eq!(lines(&list.snapshot()), Vec::<u32>::new());
 }

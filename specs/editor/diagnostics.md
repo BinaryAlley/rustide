@@ -223,7 +223,8 @@ They come with version 17 of the protocol (AGENTS.md rule 26).
   answers as the lines, through the extension point for entries, and nothing is asked for a second time. The setting of DIAG-035 does
   not touch them.
 - **DIAG-051** — An answer replaces the live entries of its document and no others. They move with edits as the lines do (DIAG-020), and go when the
-  document is closed (decision: a file that is not open has only the entries of the build).
+  document is closed (decision: a file that is not open has only the entries of the build). While the list is empty and nothing was
+  built, it says what ERRORLIST-005 says, since only the open documents were looked at (decision, 2026-12-27).
 - **DIAG-052** — **One error, one entry** (decision). A live entry and one of the build are the same when severity, code and file are equal and
   both begin on the same line of the current text (ERRORLIST-033). The project of a live entry is that of its file, or none when the file
   is in several. The text is not compared, since languages and versions of
@@ -231,10 +232,13 @@ They come with version 17 of the protocol (AGENTS.md rule 26).
 - **DIAG-053** — **The build's entries give way** (decision). While a document has an answer for its current text with meaning, the entries of the build
   for it that the C# compiler made (`CS` and digits) are hidden: what the compiler says now is newer. All others stay, such as
   those of analyzers and of MSBuild, and so do all of a file whose diagnostics are only those of syntax (DIAG-007) or were cut off by the limit of
-  DIAG-042.
+  DIAG-042. An edit does not bring them back: an answer that has moved with the text counts until the next one, so that the list does not
+  flicker with every key (decision, 2026-12-27).
 - **DIAG-054** — When the document is closed, the entries of the build are shown again as ERRORLIST-033 has them.
 - **DIAG-055** — The Source box chooses "Build + Live Analysis" (the default from this stage on), "Build Only" or "Live Analysis Only". DIAG-052 and DIAG-053
-  hide something only with the first; "Build Only" shows all entries of the build. The counts are those of what the source shows.
+  hide something only with the first; "Build Only" shows all entries of the build. The counts are those of what the source shows. The
+  choice is made with `error-list.select-source`, whose `name` is one of the three, is `shownSources` in the state of ERRORLIST-060, and
+  holds until Rustide ends (decision, 2026-12-27).
 - **DIAG-056** — Live entries come at most four times a second into the list and keep the selection, as those of a running build do (ERRORLIST-032).
   The limits of ERRORLIST-041 count both sources together, and what a build found is left out last.
 

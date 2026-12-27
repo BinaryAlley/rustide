@@ -25,6 +25,11 @@ impl DiagnosticsMap {
         self.found.as_deref()
     }
 
+    /// Returns what [`Self::found`] does, to be kept without copying it.
+    pub(crate) fn shared(&self) -> Option<Arc<DocumentDiagnostics>> {
+        self.found.clone()
+    }
+
     /// Puts `found`, found in the text of `buffer` at `version`, in the place of all others. When the text has changed since, they are moved to the current one
     /// as [`Self::apply_edits`] moves them. Diagnostics that are older than those that are there change nothing (AGENTS.md rule 25).
     pub(crate) fn replace(&mut self, mut found: DocumentDiagnostics, version: TextVersion, buffer: &TextBuffer) {

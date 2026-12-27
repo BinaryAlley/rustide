@@ -1,10 +1,12 @@
 //! The errors, warnings and messages in the text (specs/editor/diagnostics.md): the request that finds them and what agents read of them.
 
+use std::path::PathBuf;
+
 use gpui::{App, BorrowAppContext as _, Context, Global, Subscription};
 use rustide_editor::EditorModel;
 use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics, LanguageDocument};
 use rustide_text::{TextSnapshot, TextVersion};
-use rustide_user_interface::{DocumentVisibility, LanguageKnowledge};
+use rustide_user_interface::{DocumentVisibility, ErrorListService, LanguageKnowledge};
 use serde_json::{Value, json};
 
 use crate::{
@@ -33,6 +35,8 @@ pub(crate) struct DiagnosticsRequests {
     counted: Option<TextVersion>,
     /// How many of the edits in [`DocumentEdits`] are this document's own.
     own_edits: u64,
+    /// The file and the number of the diagnostics that the Error List was told last, while it shows them.
+    listed: Option<(PathBuf, usize)>,
 }
 
 impl DiagnosticsRequests {
@@ -62,6 +66,7 @@ impl WholeTextQuestion for DiagnosticsQuestion {
         if let Ok(open) = view.model_mut() {
             open.set_diagnostics(answer, version);
         }
+        view.show_in_error_list(context);
         view.follow_diagnostics_in_box(context);
     }
 }
@@ -81,6 +86,7 @@ impl EditorView {
     /// that are there stay until the answer.
     pub(crate) fn follow_diagnostics(&mut self, context: &mut Context<'_, Self>) {
         self.count_edits(context);
+        self.follow_in_error_list(context);
         if self.let_owner_ask(Self::follow_diagnostics, context) {
             return;
         }
@@ -98,6 +104,36 @@ impl EditorView {
         if is_edited {
             self.diagnostics.own_edits = self.diagnostics.own_edits.saturating_add(1);
             context.update_default_global::<DocumentEdits, _>(|edits, _| edits.count = edits.count.saturating_add(1));
+        }
+    }
+
+    /// Lets the Error List show the diagnostics of the text as it is (DIAG-050).
+    fn show_in_error_list(&mut self, context: &mut Context<'_, Self>) {
+        let Some(model) = self.model() else { return };
+        let Some(found) = model.shared_diagnostics() else { return };
+        let snapshot = model.snapshot();
+        let path = self.file_path().to_path_buf();
+        let listed = Some((path.clone(), found.diagnostics.len()));
+        ErrorListService::report_document(context, &path, snapshot, found);
+        self.diagnostics.listed = listed;
+    }
+
+    /// Brings the Error List up to date after something else than an answer (DIAG-051): an edit that has deleted the text of a diagnostic takes its entry away,
+    /// and a document that is another one now, or whose text was read anew, has no entries until its next answer. The list moves the places by itself.
+    fn follow_in_error_list(&mut self, context: &mut Context<'_, Self>) {
+        let Some((path, count)) = &self.diagnostics.listed else { return };
+        let found = self.model().and_then(EditorModel::diagnostics).filter(|_| path == self.file_path() && self.owns_language_document());
+        match found.map(|now| now.diagnostics.len() == *count) {
+            Some(true) => {}
+            Some(false) => self.show_in_error_list(context),
+            None => self.take_from_error_list(context),
+        }
+    }
+
+    /// Takes what the Error List shows of this document away, because it was closed (DIAG-051).
+    pub(crate) fn take_from_error_list(&mut self, app: &mut App) {
+        if let Some((path, _)) = self.diagnostics.listed.take() {
+            ErrorListService::close_document(app, &path);
         }
     }
 

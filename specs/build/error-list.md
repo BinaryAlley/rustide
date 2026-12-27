@@ -15,8 +15,8 @@ https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-diagnostic-format
 ## Summary
 
 The Error List shows the errors, warnings and messages of the solution as a table, one entry for each. A user opens it
-after a failed build to see what is wrong, sorts and narrows it, and goes from each entry to its line. For now the
-entries come from builds; errors found while typing will join them in the same list (stage A). Stages, the meaning of
+after a failed build to see what is wrong, sorts and narrows it, and goes from each entry to its line. The entries
+come from builds and, for open documents, from what is found while typing (stage A). Stages, the meaning of
 the sources and the rules for all build specs are in [shared-behavior.md](shared-behavior.md).
 
 The published screenshots show an older, light theme. They were used for the layout only; colors are derived from the
@@ -40,7 +40,7 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   | — | separator | |
   | 5 | Clear All Filters: a funnel with a red cross | 3 |
   | — | separator | |
-  | 6 | Source: a drop-down box, 150 px wide, showing "Build Only" | A |
+  | 6 | Source: a drop-down box, 150 px wide, showing "Build + Live Analysis" | A |
   | 7 | Search box "Search Error List", 200 px wide, at the right end | 2 |
 
   The product has the same controls in the same order (observed). The button that clears the filters has the checked
@@ -208,18 +208,17 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   web for help" with Ctrl+F1 is left out (ERRORLIST-030). Suppressing an error in the code or in a file is not listed
   until live analysis brings it (decision). Shift+F10 and the menu key open the menu too (CTXMENU-010).
 
-### Live analysis: the place kept free
+### Live analysis
 
-- **ERRORLIST-050** (stage A) — Errors found while typing will be entries of this same list, from a second source next
-  to the build (public documentation: the product has both). What is fixed now, so that they fit in:
-  - every entry names its source, "Build" for all entries of this spec;
+- **ERRORLIST-050** (stage A) — Errors found while typing are entries of this same list, from a second source next
+  to the build (public documentation: the product has both):
+  - every entry names its source, "Build" for all entries of this spec and "Live Analysis" for the others;
   - features add entries through one extension point of the core, each source replacing only its own (AGENTS.md rules 57
     and 58);
-  - the Source box offers "Build + Live Analysis", "Build Only" and "Live Analysis Only"; until stage A only "Build
-    Only" can be chosen, and the other two rows are in the red.
+  - the Source box offers "Build + Live Analysis", "Build Only" and "Live Analysis Only".
 
-  When the same error comes from both, what is shown, and when entries of the build give way to newer ones, is for that
-  spec to say: DIAG-050 to DIAG-056 in [diagnostics.md](../editor/diagnostics.md).
+  When the same error comes from both, what is shown, and when entries of the build give way to newer ones, is in
+  DIAG-050 to DIAG-056 in [diagnostics.md](../editor/diagnostics.md).
 
 ### Automation
 
