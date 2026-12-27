@@ -418,6 +418,8 @@ Also out of scope: three menus seen on node kinds outside the milestone (see `tr
    Without Debugging (hollow green triangle) and Step Into New Instance (blue arrow pointing down onto a dot)
    (2026-12-23-23-42-45.png). **View ▸** of a web project has one entry, View in Browser with the name of the default
    browser in parentheses (no capture kept).
+   **Observed 2026-12-28: File Nesting ▸ of the solution** has one entry, Add Solution Settings, with the same green
+   plus (2026-12-28-01-40-56.png). It was not chosen. **View ▸ of a test project**: answer 6.
 4. What does the menu look like with several nodes selected: two files; a file and a folder; two projects; a project
    and a file? Please capture each. *Answered (observed, 2026-12-19), except for two projects:* SECTX-023 and SECTX-024.
    **Observed 2026-12-23,** two projects: Build Selection (Shift+F6), Rebuild Selection, Clean Selection; Calculate Code
@@ -437,6 +439,19 @@ Also out of scope: three menus seen on node kinds outside the milestone (see `tr
    2026-12-23-23-53-37.png).
 6. Why is **View ▸** present for the test project and the web project but not for the class library? Is it tied to
    the project kind?
+   **Observed 2026-12-28:** it is tied neither to tests nor to the project alone, but to whether the solution **has had
+   a web project in this session**.
+   - A project with xunit had no View ▸, neither as an ordinary project of the .NET SDK nor with a framework reference
+     to ASP.NET Core (2026-12-28-01-40-32.png, 2026-12-28-01-42-09.png). *Differs from SECTX-013.*
+   - After its SDK had been changed to the web SDK and the project reloaded, View ▸ was there, with the other rows of
+     SECTX-014 (2026-12-28-01-42-57.png). With the Razor SDK it was there alone, as SECTX-013 says
+     (2026-12-28-01-43-32.png).
+   - From then on **every** project had it, a plain class library too, also after the test project was an ordinary one
+     again (2026-12-28-01-43-55.png, 2026-12-28-01-44-39.png). Before, that library had none (2026-12-28-01-42-30.png).
+     Whether it is gone after starting again was not tried.
+   - **What is in it** for a project that is not a web project: Task Runner Explorer, with an icon like an arrow head,
+     and Configure External Tools..., without one (2026-12-28-01-45-04.png). These are the two rows that a folder's menu
+     once had later in a session (answer 1), so the reason there is probably the same (assumed).
 7. When does **Unhide Folders** become enabled: after Hide Folder? Where do hidden folders go, and is hiding
    remembered?
    **Observed 2026-12-23:** Hide Folder takes the folder with everything in it out of the tree at once, without a
@@ -476,3 +491,16 @@ Also out of scope: three menus seen on node kinds outside the milestone (see `tr
     has its icon, *which differs from SECTX-010* (2026-12-23-23-41-44.png). The menu of a project of the older format
     has no Pack, Publish..., File Nesting ▸, Edit Project File, Manage User Secrets, Remove Unused References... and Sync
     Namespaces, and has an entry for the interactive window after Debug ▸ (2026-12-23-23-33-16.png).
+    **Observed 2026-12-28: what Resolve Errors does.** It is there only while a project **failed** to load; with a
+    project that the user has unloaded the menu has Load All Projects, but not Resolve Errors (2026-12-28-01-45-16.png).
+    - **It loads the failed project again,** as Reload Project does for one. The project's file was missing at first: a
+      dialog with the red error mark named the file and had only OK, and the text behind the project's name changed from
+      "(not found)" to "(load failed)" (2026-12-28-01-40-22.png, 2026-12-28-01-41-03.png).
+    - With a file that is no valid XML the dialog gave the reason with line and position, and the Output window slid out
+      with the same text, below that of the earlier attempts, in "Solution" (2026-12-28-01-41-28.png).
+    - With a good file the project was loaded without a message and selected, the solution's row counted 3 of 3, and
+      Resolve Errors was gone from the menu (2026-12-28-01-41-54.png, 2026-12-28-01-41-57.png).
+    - It repairs nothing, opens no file and does not ask where a moved project is. With several failed projects it was
+      not tried.
+    - When a solution with such a project is opened, a dialog says that not all projects could be loaded and points to
+      the Output window (2026-12-28-01-39-19.png).
