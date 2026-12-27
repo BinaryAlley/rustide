@@ -50,7 +50,7 @@ fn changed_words_when_lines_changed_should_mark_whole_words() {
     let cases = [
         ("a letter of a word", "int count = 1;", "int counts = 1;", "int [count] = 1;", "int [counts] = 1;"),
         ("upper and lower case", "var Name;", "var name;", "var [Name];", "var [name];"),
-        ("letters, digits and underscores are one word", "a_1 = é2;", "a_2 = é3;", "[a_1] = [é2];", "[a_2] = [é3];"),
+        ("letters, digits and underscores are one word", "use(a_1, é2);", "use(a_2, é3);", "use([a_1], [é2]);", "use([a_2], [é3]);"),
         (
             "words that touch are one mark",
             "(int Id, string Name)",
@@ -58,7 +58,7 @@ fn changed_words_when_lines_changed_should_mark_whole_words() {
             "(int Id, string Name)",
             "(int Id, string Name[, string Color])",
         ),
-        ("equal white space separates marks", "keep one two", "keep three four", "keep [one] [two]", "keep [three] [four]"),
+        ("equal white space separates marks", "keep all of one two", "keep all of three four", "keep all of [one] [two]", "keep all of [three] [four]"),
         ("white space inside a line", "a = b", "a  =  b", "a[ ]=[ ]b", "a[  ]=[  ]b"),
         ("every other character by itself", "x += 1;", "x -= 1;", "x [+]= 1;", "x [-]= 1;"),
         ("a character of four bytes", "x 😀;", "x 😁;", "x [😀];", "x [😁];"),
@@ -110,8 +110,8 @@ fn changed_words_when_only_white_space_is_common_should_mark_nothing() {
 /// Covers COMPARE-003: a difference of more than 1,000 lines or 100,000 characters on a side is not compared by word; one of just so many is.
 #[test]
 fn changed_words_when_a_difference_is_very_large_should_mark_nothing() {
-    let lines = |count: usize| vec!["common x"; count].join("\n");
-    let characters = |count: usize| ["common ", &"é".repeat(count - 7)].concat();
+    let lines = |count: usize| vec!["one common x"; count].join("\n");
+    let characters = |count: usize| ["one common ", &"é".repeat(count - 11)].concat();
     let cases = [
         ("as many lines as allowed", lines(1_000), true),
         ("a line more", lines(1_001), false),
@@ -119,7 +119,7 @@ fn changed_words_when_a_difference_is_very_large_should_mark_nothing() {
         ("a character more", characters(100_001), false),
     ];
     for (case, large, has_words) in cases {
-        for (left, right) in [(large.as_str(), "common y"), ("common y", large.as_str())] {
+        for (left, right) in [(large.as_str(), "one common y"), ("one common y", large.as_str())] {
             // Act
             let comparison = compare(left, right, WhiteSpaceAtEnds::Counted);
 
