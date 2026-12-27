@@ -80,7 +80,8 @@ fn shell_with_comparison(file: &Path, earlier: &str) -> anyhow::Result<(EditorSh
     Ok((shell, comparison))
 }
 
-/// Returns the longest time that opening the comparison took.
+/// Returns the longest time that opening the comparison took. Every one but the first takes the preview tab of the one before, whose texts have all their
+/// colors, regions and differences by then, as when a person goes through the files of a review.
 fn measure_opening(file: &Path, earlier: &str) -> anyhow::Result<f64> {
     let shell = EditorShell::new(None, false)?;
     shell.open_file(file)?;
@@ -103,6 +104,8 @@ fn open_comparison(shell: &EditorShell, file: &Path, earlier: &str, number: usiz
         earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
         version: "Working tree".into(),
     };
+    // The clock starts here: whoever opens a comparison has read the earlier text and made it ready in the background, as COMPARE-110 says. The user interface
+    // thread does all that is measured, because the work that opening starts in the background runs only when the harness lets it.
     let started = Instant::now();
     // The windows are drawn at the end of the update.
     shell.context.update(|app| compared.open(app)).map_err(|error| anyhow!("opening the comparison: {error}"))?;

@@ -399,7 +399,7 @@ status = "measured"
 
 [[budget]]
 id = "comparison_view.open_100k"
-description = "From the command to both texts on the screen, for two texts of 100,000 lines whose file is open."
+description = "From the command to both texts on the screen, for two texts of 100,000 lines whose file is open, when the tab takes the place of the comparison before it. It leaves out what happens in the background: reading the earlier text and making it ready before, and finding colors, regions and differences afterwards."
 source = "COMPARE-110"
 measurement = "comparison_view.open_100k_ms"
 target = 100

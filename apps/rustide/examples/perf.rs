@@ -117,6 +117,12 @@ const BREAKPOINTS_IN_DOCUMENT: u32 = 500;
 /// How long the harness waits for the fake debugger.
 const DEBUGGER_PATIENCE: Duration = Duration::from_secs(600);
 
+/// How long the harness waits for the installed Git. The first reading of a repository that was just generated takes long on a busy computer.
+const GIT_PATIENCE: Duration = Duration::from_secs(600);
+
+/// How long the harness sleeps at a time while Git works.
+const GIT_WAIT_STEP: Duration = Duration::from_millis(5);
+
 fn main() -> anyhow::Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let mode = arguments.first().ok_or_else(|| {
@@ -872,14 +878,11 @@ fn wait_until_read_starts(shell: &GitShell, is_started: &AtomicBool) -> anyhow::
 }
 
 /// Waits until `is_done` says that the Git state is there, letting the test executor run the foreground and background tasks meanwhile.
+///
+/// It looks again and again. Waiting for a notification of the service with the executor blocked does not work: what the service does with the answer of Git is
+/// a foreground task, which an executor that is blocked does not run, so the notification never comes, and after 15 seconds the executor gives up.
 fn wait_for_git(shell: &GitShell, activity: &str, is_done: impl Fn(&TestAppContext) -> bool) -> anyhow::Result<()> {
-    let (sender, changed) = async_channel::unbounded::<()>();
-    let service = shell.git.clone();
-    let _subscription = shell.context.update(|app| {
-        app.observe(&service, move |_, _| {
-            let _is_sent: bool = sender.try_send(()).is_ok();
-        })
-    });
+    let deadline = Instant::now() + GIT_PATIENCE;
     shell.context.executor().allow_parking();
     loop {
         shell.context.run_until_parked();
@@ -890,7 +893,11 @@ fn wait_for_git(shell: &GitShell, activity: &str, is_done: impl Fn(&TestAppConte
         if is_done(&shell.context) {
             return Ok(());
         }
-        let _closed = shell.context.foreground_executor().block_test(changed.recv());
+        if Instant::now() > deadline {
+            bail!("{activity}: Git takes longer than {GIT_PATIENCE:?}");
+        }
+        thread::park_timeout(GIT_WAIT_STEP);
+        shell.context.executor().advance_clock(GIT_WAIT_STEP);
     }
 }
 
