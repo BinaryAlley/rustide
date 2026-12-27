@@ -56,7 +56,15 @@ const HARNESS_MODES: [(&str, &[&str]); 11] = [
     ("comparison", &["comparison.all_differences_100k_ms", "comparison.nothing_equal_100k_ms"]),
     (
         "comparison-view",
-        &["comparison_view.open_100k_ms", "comparison_view.new_differences_100k_ms", "comparison_view.typing_p99_ms", "comparison_view.dropped_frames"],
+        &[
+            "comparison_view.open_100k_ms",
+            "comparison_view.new_differences_100k_ms",
+            "comparison_view.typing_p99_ms",
+            "comparison_view.dropped_frames",
+            "comparison_view.next_difference_100k_ms",
+            "comparison_view.mode_change_100k_ms",
+            "comparison_view.undo_last_100k_ms",
+        ],
     ),
     ("annotations", &["annotations.drawing_p99_ms", "annotations.dropped_frames"]),
 ];

@@ -73,6 +73,8 @@ pub struct EditorModel {
     navigation: Option<NavigationOutline>,
     /// Counts the changes of the regions, of which of them are collapsed, and of how the lines are measured, that no edit made.
     revision: u64,
+    /// Counts what was found out about the text by itself, such as its colors and its errors, which a change that was worked out before does not know.
+    findings: u64,
     /// The version since which the classifications can lack something that is not near an edit, so that the next update has to be about the whole text.
     whole_to_classify_since: Option<TextVersion>,
     /// Decides the indentation a line needs (EDITOR-129); without one, a line needs that of the nearest line above it
@@ -119,6 +121,7 @@ impl EditorModel {
             followers,
             navigation: None,
             revision: 0,
+            findings: 0,
             whole_to_classify_since: None,
             indentation_provider: None,
             bracket_pairs: &[],
@@ -1272,6 +1275,7 @@ impl EditorModel {
     pub fn set_reference_count(&mut self, name: (ByteOffset, TextVersion), count: Option<ReferenceCount>, counted_at: u64) {
         if let Ok(now) = self.buffer.map_offset(name.0, name.1, Bias::Right) {
             self.followers.outlining.set_reference_count(now, count, counted_at);
+            self.note_finding();
         }
     }
 
@@ -1323,6 +1327,7 @@ impl EditorModel {
             self.followers.classifications.apply_moved_update(&update, version, &snapshot);
         }
         self.note_classified(version);
+        self.note_finding();
     }
 
     /// Returns how the text changed since `classified`, the version that was classified last, for an update that is only about that, or `None` when the whole
@@ -1354,6 +1359,7 @@ impl EditorModel {
             return None;
         }
         self.note_classified(updated.classified_version);
+        self.note_finding();
         Some(mem::replace(&mut self.followers.classifications, updated.map))
     }
 
@@ -1374,6 +1380,7 @@ impl EditorModel {
         let snapshot = self.buffer.snapshot();
         if let Some(moved) = moved_by_meaning(update, version, &self.buffer) {
             self.followers.semantic_classifications.apply_moved_update(&moved, version, &snapshot);
+            self.note_finding();
         }
     }
 
@@ -1395,6 +1402,7 @@ impl EditorModel {
     /// the text changed since (SYNTAX-088). Pieces from before the last ones change nothing.
     pub fn set_unnecessary_code(&mut self, pieces: Vec<UnnecessaryCode>, version: TextVersion) {
         self.followers.unnecessary_code.replace(pieces, version, &self.buffer);
+        self.note_finding();
     }
 
     /// Returns the unnecessary code of the current text, in the order of the text; of two pieces that begin at the same place the longer one is first. The
@@ -1407,6 +1415,7 @@ impl EditorModel {
     /// changed since (DIAG-021). Diagnostics from before the last ones change nothing.
     pub fn set_diagnostics(&mut self, found: DocumentDiagnostics, version: TextVersion) {
         self.followers.diagnostics.replace(found, version, &self.buffer);
+        self.note_finding();
     }
 
     /// Returns the diagnostics of the current text, in [`rustide_language::Diagnostic::order`], or `None` before they were first given. They move along with
@@ -1531,22 +1540,41 @@ impl EditorModel {
     /// the text is then unchanged.
     pub fn follow_edits(&mut self, edits: Vec<TextEdit>) -> Result<(), EditorError> {
         let change = self.text_to_change().change(edits)?;
-        if change.edits.is_empty() || !change.changes_text {
-            return Ok(());
+        self.follow_change(change).map(drop)
+    }
+
+    /// Takes `change` over without a step to undo, as [`Self::follow_edits`] does, in a time that does not grow with the number of its edits. Returns what is
+    /// left of it and of the text before, whose freeing takes long when there were many edits, for dropping it on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::ChangeOutdated`] when the document does not take it any more ([`Self::takes`]); nothing changes then.
+    pub fn follow_change(&mut self, change: PreparedChange) -> Result<LeftBehind, EditorError> {
+        if !self.takes(&change) {
+            return Err(EditorError::ChangeOutdated);
         }
-        self.take_over(change, |made, _, offset| place_beside(made, offset))?;
-        Ok(())
+        if change.edits.is_empty() || !change.changes_text {
+            return Ok(LeftBehind(None));
+        }
+        let left = self.take_over(change, |made, _, offset| place_beside(made, offset))?;
+        Ok(LeftBehind(Some(Box::new(left))))
     }
 
     /// Returns the text with everything that follows it, for working out a change of many places on a background thread. This is quick for a text of any
     /// length, and the document can be edited while the change is worked out.
     pub fn text_to_change(&self) -> TextToChange {
-        TextToChange::new(self.buffer.snapshot(), self.followers.clone(), self.revision)
+        TextToChange::new(self.buffer.snapshot(), self.followers.clone(), (self.revision, self.findings))
     }
 
     /// Returns whether `change` still fits: the text was not edited since it was worked out, and no region was collapsed or expanded.
     pub const fn takes(&self, change: &PreparedChange) -> bool {
         change.before().version().get() == self.buffer.version().get() && change.revision == self.revision
+    }
+
+    /// Returns whether `change` fits and knows all that was found out about the text, such as its colors and its errors. One that waited for long may fit
+    /// ([`Self::takes`]) and yet lead back to what was known when it was worked out.
+    pub const fn is_newest(&self, change: &PreparedChange) -> bool {
+        self.takes(change) && change.findings == self.findings
     }
 
     /// Takes `change` over as one undoable step called `name`, as [`Self::change_text`] does, in a time that does not grow with the number of its edits.
@@ -1784,8 +1812,10 @@ impl EditorModel {
         if !was_classified {
             self.whole_to_classify_since = Some(self.buffer.version());
         }
-        // The change was worked out for its text alone, which does not know the text that was compared.
-        self.followers.outlining.take_compared_rows(&left_followers.outlining, &self.buffer);
+        // The change was worked out for its text alone, which does not know the text that was compared unless that is the one before the change.
+        if !self.followers.outlining.has_compared_rows() {
+            self.followers.outlining.take_compared_rows(&left_followers.outlining, &self.buffer);
+        }
         self.move_inserted_pairs(&edits, version);
         let before = self.selections.without_goals();
         let place = |selection: Selection, offset: ByteOffset| match place_of(&edits, selection, offset) {
@@ -1822,6 +1852,11 @@ impl EditorModel {
         if self.whole_to_classify_since.is_some_and(|since| version >= since) {
             self.whole_to_classify_since = None;
         }
+    }
+
+    /// Takes note that something was found out about the text.
+    const fn note_finding(&mut self) {
+        self.findings = self.findings.saturating_add(1);
     }
 
     /// Takes note that other regions or rows show than before.
@@ -2569,6 +2604,10 @@ impl EditorModel {
 /// Steps that cannot be made again, which are only there to be dropped ([`EditorModel::take_discarded_steps`]).
 #[derive(Debug)]
 pub struct DiscardedSteps(#[expect(dead_code, reason = "Dropping it is all that it is for.")] Vec<UndoEntry>);
+
+/// What a change that was followed leaves, which is only there to be dropped ([`EditorModel::follow_change`]).
+#[derive(Debug)]
+pub struct LeftBehind(#[expect(dead_code, reason = "Dropping it is all that it is for.")] Option<Box<(UndoStep, Option<OtherSide>)>>);
 
 /// Returns `caret`, of a column of carets, moved one column by Left or Right through the space past its line's end,
 /// collapsing its selection; `None` for other movements and for carets that leave or never reach that space

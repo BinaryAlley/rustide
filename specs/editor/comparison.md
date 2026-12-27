@@ -873,6 +873,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | typing in the right side, keystroke to painted frame, 99th percentile | 16 ms |
   | scrolling both sides together, dropped frames at 60 Hz | 0 |
   | going to the next difference, or changing the mode, to the painted frame | 50 ms |
+  | undoing the last difference when every line ends otherwise (COMPARE-086), to the painted frame | 50 ms |
   | two texts of 100,000 lines without an equal line | 1,000 ms |
 - **COMPARE-111** (CMP-2) — Only the rows on the screen are drawn and colored; nothing on the UI thread grows with the
   length of the texts or the number of differences (AGENTS.md rule 24; decision). A list of 10,000 changed files in
@@ -883,6 +884,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     comparison in the preview tab (COMPARE-013) does not wait for the one before it to go.
   - A text that is read, from a file or as a version, is made ready for its editor where it is read, in the background
     (decision). When its tab opens, only what does not grow with the text is left to do.
+  - Undoing the last difference can change the line break of every line (COMPARE-086). While that difference is on the
+    screen, what the step changes is worked out in the background, when it is a thousand places or more; undoing puts it in
+    place (decision). It is kept only until a text changes or the comparison is hidden. Whoever undoes the difference before
+    that is done waits for it.
 ## Measurements
 
 Captures of the Dark theme at 100% display scaling, read pixel by pixel; "published" is a published screenshot of about

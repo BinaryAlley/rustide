@@ -204,6 +204,15 @@ open in the editor before, and the earlier text is given, so reading either is n
   budget is 350 ms.
 - **`comparison_view.typing_p99_ms`.** 120 keys in the right text, spread over its lines. The budget is 16 ms.
 - **`comparison_view.dropped_frames`.** 120 wheel steps over the right text; the left one goes along. The budget is 0.
+- **`comparison_view.next_difference_100k_ms`.** 60 times to the next difference, each to its painted frame; the slowest counts.
+  The budget is 50 ms.
+- **`comparison_view.mode_change_100k_ms`.** 60 changes between the four modes, each to its painted frame; the slowest counts.
+  The budget is 50 ms.
+- **`comparison_view.undo_last_100k_ms`.** Undoing the only difference between two texts whose lines end otherwise, so that the
+  line break of every line changes with it (COMPARE-086), five times; the slowest counts. The budget is 50 ms. The step is
+  worked out in the background while the difference is on the screen, and the clock starts once that is done. Whoever undoes
+  the difference sooner, within the first half second or so, waits until it is worked out on the spot, about 340 ms; that is
+  not measured.
 
 ### `annotations` — `annotations.*`
 

@@ -438,6 +438,36 @@ platforms = ["windows", "linux", "macos"]
 status = "measured"
 
 [[budget]]
+id = "comparison_view.next_difference_100k"
+description = "Going to the next difference in a comparison of two texts of 100,000 lines, to the painted frame."
+source = "COMPARE-110"
+measurement = "comparison_view.next_difference_100k_ms"
+target = 50
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "comparison_view.mode_change_100k"
+description = "Changing the mode of a comparison of two texts of 100,000 lines, to the painted frame."
+source = "COMPARE-110"
+measurement = "comparison_view.mode_change_100k_ms"
+target = 50
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "comparison_view.undo_last_100k"
+description = "Undoing the last difference of two texts of 100,000 lines whose lines end otherwise, to the painted frame."
+source = "COMPARE-110"
+measurement = "comparison_view.undo_last_100k_ms"
+target = 50
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
 id = "annotations.drawing"
 description = "Going to a line of a text of 100,000 lines with a note beside each: command to painted frame at the 99th percentile."
 source = "GITLINK-044"

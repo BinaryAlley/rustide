@@ -456,6 +456,9 @@ fn measure_shown_comparison() -> anyhow::Result<MeasurementOutput> {
     output.set("comparison_view.new_differences_100k_ms", figures.new_differences);
     output.set("comparison_view.typing_p99_ms", figures.typing_p99);
     output.set("comparison_view.dropped_frames", count_to_f64(figures.dropped_frames));
+    output.set("comparison_view.next_difference_100k_ms", figures.next_difference);
+    output.set("comparison_view.mode_change_100k_ms", figures.mode_change);
+    output.set("comparison_view.undo_last_100k_ms", figures.undo_last);
     Ok(output)
 }
 

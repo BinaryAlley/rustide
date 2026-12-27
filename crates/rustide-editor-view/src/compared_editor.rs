@@ -12,7 +12,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use gpui::{App, Context, Entity, WeakEntity};
+use gpui::{App, Context, Entity, SharedString, WeakEntity};
 use rustide_editor::{ComparedRows, EditorModel, PaneCarets, PreparedChange, RowArrangement, Selections, StepId, TypingMode, ZoomLevel};
 use rustide_text::{ComparedSide, LineIndex, TextVersion};
 use rustide_theme::Theme;
@@ -213,6 +213,16 @@ impl EditorView {
         context: &mut Context<'_, Self>,
         change: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.change_document_and_follow(context, None, change)
+    }
+
+    /// Does what [`Self::change_document`] says, and follows with `prepared`, which has to be the same change for the text of this editor.
+    fn change_document_and_follow(
+        &mut self,
+        context: &mut Context<'_, Self>,
+        prepared: Option<PreparedChange>,
+        change: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Result<(), String>,
+    ) -> Result<(), String> {
         if self.embedding.compared_role().is_some_and(|role| role.mixed.is_some()) {
             return Err("The selection has removed lines in it, which cannot be changed. Select lines of the current text only.".to_owned());
         }
@@ -229,7 +239,7 @@ impl EditorView {
         model.exchange_carets(&mut carets);
         let mut foreign = ForeignCarets { carets, typing_mode: model.typing_mode(), have_moved };
         let outcome = document.update(context, |view, document_context| view.change_at(&mut foreign, change, document_context));
-        self.follow_source_change(&document, context);
+        self.follow_change_of_source(&document, prepared.filter(|_| outcome.is_ok()), context);
         let changed = self.model_mut()?;
         changed.exchange_carets(&mut foreign.carets.for_same_text(changed.version()));
         changed.set_typing_mode(foreign.typing_mode);
@@ -330,6 +340,21 @@ impl EditorView {
         self.change_document(context, |view, document_context| {
             let version = view.model_mut()?.version();
             made = view.make_step(TextStep { version, ..step }, document_context)?;
+            Ok(())
+        })?;
+        Ok(made)
+    }
+
+    /// Puts `change`, which was worked out for the text of this editor and for the document of which it is a second view, in place as the step called `name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: the document is closed to whoever wants this, it is not open, or its text has changed since.
+    pub(crate) fn put_in_document(&mut self, change: ChangeInBoth, name: SharedString, context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        let ChangeInBoth { in_document, in_view } = change;
+        let mut made = None;
+        self.change_document_and_follow(context, Some(in_view), |view, document_context| {
+            made = view.make_prepared_step(in_document, name, document_context)?;
             Ok(())
         })?;
         Ok(made)
@@ -456,6 +481,15 @@ impl EditorView {
         let line = if is_caret_kept { model.caret_line() } else { display.line_of_row(self.row_at_top()) };
         Some((line, self.offset_of_row(display.row_of_line(line)) - self.scroll_top))
     }
+}
+
+/// One change, worked out for a document and for the second view of it in a comparison, which each have a model of their own.
+#[derive(Debug)]
+pub(crate) struct ChangeInBoth {
+    /// The change of the document.
+    pub(crate) in_document: PreparedChange,
+    /// The change of the view.
+    pub(crate) in_view: PreparedChange,
 }
 
 /// Lets the editors of the two texts of a comparison know each other, so that they can be drawn as one.

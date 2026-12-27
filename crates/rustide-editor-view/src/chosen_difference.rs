@@ -135,20 +135,27 @@ impl ComparisonDocument {
     /// # Errors
     ///
     /// Returns why nothing changed: the text at the right cannot be edited, it was edited meanwhile, or whoever wants this may not edit it.
-    pub fn take_left_lines(&self, chosen: &ChosenDifference, name: &'static str, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub fn take_left_lines(&mut self, chosen: &ChosenDifference, name: &'static str, context: &mut Context<'_, Self>) -> Result<(), String> {
         if !self.has_document() {
             return Err("The text at the right cannot be edited.".to_owned());
         }
         let (left, right) = (chosen.comparison.text(ComparedSide::Left), chosen.comparison.text(ComparedSide::Right));
         let (lines, left_lines) = (chosen.part.right_lines.clone(), chosen.part.left_lines.clone());
-        let edits = if chosen.comparison.difference_count() > 1 {
-            // Others are left, so nothing has to be looked at but these lines.
-            vec![edit_with_lines_of(right, lines, left, left_lines)]
+        let is_all = chosen.comparison.difference_count() == 1 && chosen.comparison.difference(0).as_ref() == Some(&chosen.part);
+        let prepared = if is_all { self.take_prepared_left_text((left.version(), right.version()), context) } else { None };
+        let editor = self.editor(ComparedSide::Right).clone();
+        let made = if let Some(change) = prepared {
+            editor.update(context, |view, editor_context| view.put_in_document(change, name.into(), editor_context))?
         } else {
-            edits_with_lines_of(right, lines, left, left_lines)
+            let edits = if chosen.comparison.difference_count() > 1 {
+                // Others are left, so nothing has to be looked at but these lines.
+                vec![edit_with_lines_of(right, lines, left, left_lines)]
+            } else {
+                edits_with_lines_of(right, lines, left, left_lines)
+            };
+            let step = TextStep { name: name.into(), version: right.version(), edits };
+            editor.update(context, |view, editor_context| view.make_step(step, editor_context))?
         };
-        let step = TextStep { name: name.into(), version: right.version(), edits };
-        let made = self.editor(ComparedSide::Right).clone().update(context, |view, editor_context| view.make_step(step, editor_context))?;
         let Some(made) = made else { return Ok(()) };
         self.document().clone().update(context, |document, _| {
             let Some(before) = document.written_as() else { return };

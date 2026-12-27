@@ -14,12 +14,14 @@ pub struct TextToChange {
     followers: TextFollowers,
     /// Counts what has changed in the document beside the text.
     revision: u64,
+    /// Counts what was found out about the text since, such as its colors.
+    findings: u64,
 }
 
 impl TextToChange {
-    /// Takes `snapshot` with `followers`, the document being at `revision`.
-    pub(crate) const fn new(snapshot: TextSnapshot, followers: TextFollowers, revision: u64) -> Self {
-        Self { snapshot, followers, revision }
+    /// Takes `snapshot` with `followers`, the document being at `revision`, and at `findings` for what was found out about the text.
+    pub(crate) const fn new(snapshot: TextSnapshot, followers: TextFollowers, (revision, findings): (u64, u64)) -> Self {
+        Self { snapshot, followers, revision, findings }
     }
 
     /// Returns the text.
@@ -34,7 +36,7 @@ impl TextToChange {
     ///
     /// Returns [`EditorError::EditRejected`] when a range is inverted, outside the text or inside a character, or when the edits overlap or are out of order.
     pub fn change(self, edits: Vec<TextEdit>) -> Result<PreparedChange, EditorError> {
-        let Self { snapshot, followers: before, revision } = self;
+        let Self { snapshot, followers: before, revision, findings } = self;
         let edited = EditedText::new(&snapshot, &edits)?;
         let mut buffer = TextBuffer::from_snapshot(snapshot.clone());
         buffer.put(&edited)?;
@@ -43,7 +45,7 @@ impl TextToChange {
         followers.follow(&edits, &edited, &buffer, RegionReach::StaysCollapsed);
         followers.classifications.find_brackets(edited.after());
         let (inverse, changes_text) = inverse_of(&edits, &snapshot)?;
-        Ok(PreparedChange { edits, inverse, changes_text, edited, followers, was_classified, revision })
+        Ok(PreparedChange { edits, inverse, changes_text, edited, followers, was_classified, revision, findings })
     }
 }
 
@@ -65,6 +67,8 @@ pub struct PreparedChange {
     pub(crate) was_classified: bool,
     /// Counts what had changed in the document beside the text when the change was begun.
     pub(crate) revision: u64,
+    /// Counts what had been found out about the text by then.
+    pub(crate) findings: u64,
 }
 
 impl PreparedChange {
@@ -76,6 +80,12 @@ impl PreparedChange {
     /// Returns the edits, for another model with the same text, for which nothing else of the change was worked out.
     pub fn into_edits(self) -> Vec<TextEdit> {
         self.edits
+    }
+
+    /// Returns the change without what takes it back, for a model that keeps no steps ([`crate::EditorModel::follow_change`]).
+    #[must_use]
+    pub fn without_way_back(self) -> Self {
+        Self { inverse: Vec::new(), ..self }
     }
 
     /// Returns the text before the change.

@@ -157,6 +157,11 @@ impl Outlining {
         self.rebuild(snapshot);
     }
 
+    /// Returns whether the rows are placed beside those of a compared text.
+    pub(crate) const fn has_compared_rows(&self) -> bool {
+        self.compared.is_some()
+    }
+
     /// Shows the lines that the summary of a comparison folds around `line`. Returns whether it was one of them.
     pub(crate) fn show_folded_lines(&mut self, line: LineIndex, snapshot: &TextSnapshot) -> bool {
         let Some(shown) = self.compared.as_ref().and_then(|compared| compared.with_shown_line(line)) else { return false };

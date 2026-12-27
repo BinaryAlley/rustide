@@ -1,8 +1,10 @@
 //! Unit tests for [`crate::TextToChange`] and [`PreparedChange`], and for the steps that [`EditorModel::put_change`] makes of it. A change of few places and
 //! one of very many go different ways, which nobody may notice.
 
+use proptest::prelude::*;
+use rustide_language::DocumentDiagnostics;
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextEdit};
+use rustide_text::{ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextEdit, edits_with_lines_of};
 
 use crate::{BraceStructureProvider, EditorError, EditorModel, EditorSettings, PreparedChange, Selection, StructureProvider};
 
@@ -468,4 +470,130 @@ fn snapshot_when_the_document_is_edited_should_stay_the_text_that_was_taken() {
 
     // Assert
     assert_eq!(taken.snapshot().to_text(), BLOCK.repeat(3));
+}
+
+/// Covers COMPARE-110: a change that waits is outdated by what is found out about the text, though it still fits.
+#[test]
+fn is_newest_when_something_was_found_out_should_be_false_while_the_change_still_fits() {
+    let cases: [DocumentChange; 5] = [
+        ("colors", |editor| color(editor, false)),
+        ("many colors", |editor| color(editor, true)),
+        ("colors by meaning", |editor| editor.apply_semantic_update(ClassificationUpdate { range: at(0)..at(2), spans: Vec::new() }, editor.version())),
+        ("unnecessary code", |editor| editor.set_unnecessary_code(Vec::new(), editor.version())),
+        ("diagnostics", |editor| editor.set_diagnostics(DocumentDiagnostics::default(), editor.version())),
+    ];
+    for (case, find_out) in cases {
+        // Arrange
+        let mut editor = document(3, &[]);
+        let change = prepared(&editor, replacing_all(&editor, "bag", true));
+        let before = editor.is_newest(&change);
+
+        // Act
+        find_out(&mut editor);
+
+        // Assert
+        assert_eq!((before, editor.takes(&change), editor.is_newest(&change)), (true, true, false), "case: {case}");
+    }
+}
+
+/// Covers COMPARE-110.
+#[test]
+fn is_newest_when_the_text_or_the_regions_changed_should_be_false() {
+    let cases: [DocumentChange; 2] = [
+        ("an edit", |editor| assert_eq!(editor.insert_text("x"), Ok(()))),
+        ("a collapsed region", |editor| assert!(editor.toggle_outlining_at_line(LineIndex::new(0)))),
+    ];
+    for (case, happen) in cases {
+        // Arrange
+        let mut editor = document(3, &[]);
+        let change = prepared(&editor, replacing_all(&editor, "bag", true));
+
+        // Act
+        happen(&mut editor);
+
+        // Assert
+        assert!(!editor.is_newest(&change), "case: {case}");
+    }
+}
+
+/// Covers COMPARE-110: a second view that takes a change over which was worked out before looks like one that follows the edits.
+#[test]
+fn follow_change_when_it_fits_should_look_like_following_the_edits() {
+    for block_count in BLOCK_COUNTS {
+        // Arrange
+        let (mut editor, mut other) = (document(block_count, &[2]), document(block_count, &[2]));
+        let edits = replacing_all(&editor, "a_longer_cart", true);
+        let change = prepared(&editor, edits.clone()).without_way_back();
+
+        // Act
+        let followed = editor.follow_change(change).map(drop);
+
+        // Assert
+        assert_eq!((followed, other.follow_edits(edits)), (Ok(()), Ok(())));
+        assert!(seen(&editor) == seen(&other), "{block_count} blocks");
+        assert_eq!((editor.undo(), other.undo()), (Ok(false), Ok(false)), "it is no step");
+    }
+}
+
+/// Covers COMPARE-110.
+#[test]
+fn follow_change_when_the_text_was_edited_should_change_nothing() {
+    // Arrange
+    let mut editor = document(3, &[]);
+    let change = prepared(&editor, replacing_all(&editor, "bag", true));
+    editor.insert_text("x").expect("the edit applies");
+    let before = seen(&editor);
+
+    // Act
+    let followed = editor.follow_change(change).map(drop);
+
+    // Assert
+    assert_eq!(followed, Err(EditorError::ChangeOutdated));
+    assert_eq!(seen(&editor), before);
+}
+
+/// Returns `line_count` lines, whose line breaks are carriage returns with line feeds where `breaks`, taken again and again, says so. The line `changed` has
+/// the text `word`.
+fn lines_with_breaks(line_count: usize, breaks: &[bool], changed: usize, word: &str) -> String {
+    let lines = (0..line_count).zip(breaks.iter().cycle());
+    lines.flat_map(|(line, is_long)| [if line == changed { word } else { "    cart();" }, if *is_long { "\r\n" } else { "\n" }]).collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// Covers COMPARE-086 and COMPARE-110: whatever line breaks both texts have, in few lines or in very many, the prepared step makes the one text into the
+    /// other to the byte, Undo and Redo go between them to the byte, and the caret stays in its line.
+    #[test]
+    fn put_change_when_line_breaks_differ_should_go_between_both_texts_to_the_byte(
+        line_count in prop_oneof![1_usize..40, 1_500_usize..2_500],
+        breaks in prop::collection::vec(any::<bool>(), 1..12),
+        left_breaks in prop::collection::vec(any::<bool>(), 1..12),
+        changed_thousandths in 0_usize..1000,
+        caret_thousandths in 0_usize..1000,
+    ) {
+        // Arrange
+        let (changed, caret_line) = (line_count * changed_thousandths / 1000, line_count * caret_thousandths / 1000);
+        let right = lines_with_breaks(line_count, &breaks, changed, "new");
+        let left = lines_with_breaks(line_count, &left_breaks, changed, "older");
+        let mut editor = EditorModel::new(&right, LineEnding::LineFeed, EditorSettings::default());
+        let snapshot = editor.snapshot();
+        let caret = snapshot.line_start(LineIndex::new(caret_line)).expect("the line is there");
+        editor.set_selection(Selection::new(caret, caret));
+        let lines = LineIndex::new(changed)..LineIndex::new(changed + 1);
+        let edits = edits_with_lines_of(&snapshot, lines.clone(), &TextBuffer::new(&left).snapshot(), lines);
+        let change = prepared(&editor, edits);
+
+        // Act
+        let made = editor.put_change(change, "Undo Change").map(|step| step.is_some());
+        let after = (editor.snapshot().to_text(), editor.caret_line().get());
+        let undone = editor.undo();
+        let after_undo = (editor.snapshot().to_text(), editor.caret_line().get());
+        let redone = editor.redo();
+
+        // Assert
+        prop_assert_eq!((made, undone, redone), (Ok(true), Ok(true), Ok(true)));
+        prop_assert!(after.0 == left && after_undo.0 == right && editor.snapshot().to_text() == left, "the bytes are not the same");
+        prop_assert_eq!((after.1, after_undo.1, editor.caret_line().get()), (caret_line, caret_line, caret_line));
+    }
 }

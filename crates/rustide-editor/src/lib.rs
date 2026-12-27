@@ -102,7 +102,7 @@ pub use counts::{to_count, to_float};
 pub use declared_name::DeclaredName;
 pub use display_map::DisplayMap;
 pub use display_row::DisplayRow;
-pub use editor_model::{CommentAction, DiscardedSteps, EditorModel, LetterCase};
+pub use editor_model::{CommentAction, DiscardedSteps, EditorModel, LeftBehind, LetterCase};
 pub use editor_settings::{EditorSettings, Indentation};
 pub use error::{EditorError, ZoomLevelError};
 pub use indentation_provider::IndentationProvider;

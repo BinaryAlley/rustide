@@ -8,6 +8,7 @@ use std::{
 
 use anyhow::{Context as _, anyhow, bail, ensure};
 use gpui::{Entity, Keystroke, ScrollDelta, ScrollEvent, point, px};
+use rustide_commands::CommandArguments;
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
 use rustide_text::{ComparedSide, TextEncoding};
 use rustide_workspace::TextFile;
@@ -26,6 +27,15 @@ const EDITS: usize = 5;
 
 /// How many steps are scrolled.
 const SCROLL_STEPS: usize = 120;
+
+/// How often the next difference is gone to, and how often the mode changes. The slowest time counts.
+const MOVES: usize = 60;
+
+/// The modes that a comparison changes between, by their names in the command.
+const MODES: [&str; 4] = ["inline", "leftOnly", "rightOnly", "sideBySide"];
+
+/// How many lines the texts have of which the last difference is undone.
+const UNDONE_LINES: usize = 100_000;
 
 /// How far the virtual clock goes on at a time while the differences are awaited.
 const CLOCK_STEP: Duration = Duration::from_millis(5);
@@ -47,6 +57,12 @@ pub(crate) struct ComparisonViewFigures {
     pub(crate) typing_p99: f64,
     /// How many frames were dropped while both texts scrolled together.
     pub(crate) dropped_frames: usize,
+    /// Going to the next difference, to the painted frame, in milliseconds.
+    pub(crate) next_difference: f64,
+    /// Changing the mode, to the painted frame, in milliseconds.
+    pub(crate) mode_change: f64,
+    /// Undoing the last difference of two texts with other line breaks, to the painted frame, in milliseconds.
+    pub(crate) undo_last: f64,
 }
 
 /// Opens the comparison of two texts of 100,000 lines with 1,000 differences, types in it and scrolls it.
@@ -57,6 +73,11 @@ pub(crate) fn measure_comparison_view() -> anyhow::Result<ComparisonViewFigures>
     fs::write(&file, &now).context("writing the compared file")?;
     let open = measure_opening(&file, &earlier)?;
     let (mut shell, comparison) = shell_with_comparison(&file, &earlier)?;
+    let next_difference = slowest_command(&shell, "comparison.next-difference", |_| Vec::new())?;
+    ensure!(shell.context.read(|app| comparison.read(app).scrolled(app)[1].0 > 0.0), "going to differences did not scroll the text");
+    let mode_change =
+        slowest_command(&shell, "comparison.set-view-mode", |number| MODES.get(number % MODES.len()).map(|mode| ("mode", *mode)).into_iter().collect())?;
+    shell.run_command("comparison.go-to-difference", &[("index", "0")])?;
     let dropped_frames = scroll_both(&mut shell, &comparison)?;
     let typing_p99 = percentile_99(&type_at_the_right(&shell, &comparison, &now)?)?;
     // The work of the background runs on one thread here, so in a file of a language the time would be that of reading the whole file for its colors.
@@ -64,7 +85,45 @@ pub(crate) fn measure_comparison_view() -> anyhow::Result<ComparisonViewFigures>
     fs::write(&plain_file, &now).context("writing the compared file without a language")?;
     let (plain_shell, plain_comparison) = shell_with_comparison(&plain_file, &earlier)?;
     let new_differences = edit_and_wait(&plain_shell, &plain_comparison)?;
-    Ok(ComparisonViewFigures { open, new_differences, typing_p99, dropped_frames })
+    let undo_last = undo_the_last_difference(folder.path())?;
+    Ok(ComparisonViewFigures { open, new_differences, typing_p99, dropped_frames, next_difference, mode_change, undo_last })
+}
+
+/// Runs the command `id` [`MOVES`] times with the arguments that `arguments` gives for each time, and returns the longest time until its frame was drawn.
+fn slowest_command(shell: &EditorShell, id: &'static str, arguments: impl Fn(usize) -> Vec<(&'static str, &'static str)>) -> anyhow::Result<f64> {
+    let mut slowest: f64 = 0.0;
+    for number in 0..MOVES {
+        let given = arguments(number);
+        let started = Instant::now();
+        shell.run_command(id, &given)?;
+        slowest = slowest.max(started.elapsed().as_secs_f64() * 1_000.0);
+        shell.settle();
+    }
+    Ok(slowest)
+}
+
+/// Returns the longest time that undoing the only difference took between two texts whose lines end otherwise, so that every line changes with it.
+fn undo_the_last_difference(folder: &Path) -> anyhow::Result<f64> {
+    let line = |number: usize, end: &str| format!("total {number} of the month{end}");
+    let earlier: String = (0..UNDONE_LINES).map(|number| line(number, "\n")).collect();
+    let now: String = (0..UNDONE_LINES).map(|number| line(number, if number == UNDONE_LINES / 2 { " changed\r\n" } else { "\r\n" })).collect();
+    let mut slowest: f64 = 0.0;
+    for number in 0..OPENINGS {
+        let file = folder.join(format!("Undone{number}.txt"));
+        fs::write(&file, &now).context("writing the file whose difference is undone")?;
+        let (shell, comparison) = shell_with_comparison(&file, &earlier)?;
+        shell.run_command("comparison.go-to-difference", &[("index", "0")])?;
+        // Whoever undoes it has looked at it, and meanwhile the step is worked out in the background.
+        shell.settle();
+        let chosen = shell.context.read(|app| comparison.read(app).chosen_difference(&CommandArguments::default(), "undone", app));
+        let chosen = chosen.map_err(|error| anyhow!("choosing the difference: {error}"))?;
+        let started = Instant::now();
+        let undone = shell.context.update(|app| comparison.update(app, |view, context| view.take_left_lines(&chosen, "Undo Change", context)));
+        slowest = slowest.max(started.elapsed().as_secs_f64() * 1_000.0);
+        undone.map_err(|error| anyhow!("undoing the difference: {error}"))?;
+        ensure!(text_length(&shell, &comparison, ComparedSide::Right)? == earlier.len(), "the text is not that of the earlier version after undoing");
+    }
+    Ok(slowest)
 }
 
 /// Returns a shell that shows the comparison of `earlier` with `file`, with all differences found and the keyboard in it.

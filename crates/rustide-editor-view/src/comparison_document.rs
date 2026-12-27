@@ -49,6 +49,7 @@ use crate::{
     file_action::FileActions,
     held_documents::{document_to_compare, give_tab, hold_document},
     joined_selection::JoinedSelection,
+    prepared_left_text::LeftTextPreparation,
     whole_versions::WholeVersions,
 };
 
@@ -233,6 +234,8 @@ pub struct ComparisonDocument {
     pub(crate) options: ComparisonOptions,
     /// The margin at the right edge.
     pub(crate) overview: ComparisonOverview,
+    /// The step that undoes the last difference, worked out ahead.
+    pub(crate) left_text: LeftTextPreparation,
     /// What can be done with a difference.
     pub(crate) actions: DifferenceActions,
     /// What can be done with the whole file.
@@ -385,8 +388,7 @@ impl ComparisonDocument {
         let ComparisonWithFile { file, earlier_path, earlier_version, earlier_text, version } = comparison;
         let keyboard = Rc::new(Cell::new(ComparedSide::Right));
         let (earlier, earlier_text) = earlier_text.into_side();
-        let left_role = ComparedRole::new(ComparedSide::Left, Rc::clone(&keyboard));
-        let left = open_version(&earlier_path, earlier_text, left_role, context);
+        let left = open_version(&earlier_path, earlier_text, ComparedRole::new(ComparedSide::Left, Rc::clone(&keyboard)), context);
         let (document, right, later) = source.open(&file, &keyboard, context);
         let subscriptions = Self::subscriptions([&left, &right], &document, well, context);
         let mode = SettingsRegistry::get(context, &VIEW_MODE);
@@ -398,6 +400,7 @@ impl ComparisonDocument {
             options: ComparisonOptions::now(context),
             this: context.weak_entity(),
             overview: ComparisonOverview::default(),
+            left_text: LeftTextPreparation::default(),
             actions: DifferenceActions::default(),
             file_actions: FileActions::default(),
             joined_selection: None,
@@ -651,12 +654,14 @@ impl ComparisonDocument {
         self.scroll_together(side, context);
         self.follow_joined_selection(side, context);
         self.follow_caret_after_press(context);
+        self.prepare_left_text(context);
         context.notify();
     }
 
     /// Takes in whether the document has unsaved changes. One that has gets a tab of its own, so that everything that asks about unsaved changes, saves or
     /// recovers them finds it there (COMPARE-049).
     fn follow_document(&mut self, context: &mut Context<'_, Self>) {
+        self.prepare_left_text(context);
         if !self.followed.are_of(&self.paths(context)) {
             // The document has another file since.
             self.follow_paths(context);
@@ -724,6 +729,7 @@ impl ComparisonDocument {
             is_stopped.store(true, Ordering::Relaxed);
         }
         self.compared = Some(versions);
+        self.forget_left_text(context);
         let is_stopped = Arc::new(AtomicBool::new(false));
         let stops = Arc::clone(&is_stopped);
         let found = context.background_spawn(async move { TextComparison::try_new(&left, &right, white_space, &stops) });
@@ -782,6 +788,7 @@ impl ComparisonDocument {
             self.go_on(comparison, context);
         }
         self.mark_overview(context);
+        self.prepare_left_text(context);
         context.notify();
     }
 
@@ -1322,6 +1329,11 @@ impl DocumentView for ComparisonDocument {
     fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
         for editor in &self.editors {
             editor.update(context, |view, editor_context| view.set_visibility(visibility, editor_context));
+        }
+        if visibility == DocumentVisibility::Shown {
+            self.prepare_left_text(context);
+        } else {
+            self.forget_left_text(context);
         }
     }
 }

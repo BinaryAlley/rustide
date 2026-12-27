@@ -94,6 +94,7 @@ mod peek_definition;
 mod peek_difference;
 mod placeholder_marks;
 mod pointed_value;
+mod prepared_left_text;
 mod ready_text;
 mod reference_counting;
 mod reference_hints;

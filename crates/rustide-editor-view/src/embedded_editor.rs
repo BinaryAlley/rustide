@@ -10,11 +10,11 @@ use gpui::{
     AnyElement, App, BorrowAppContext as _, Context, Entity, EntityId, Global, InteractiveElement as _, IntoElement as _, MouseDownEvent, ParentElement as _,
     Styled as _, Subscription, WeakEntity, Window, div, px,
 };
-use rustide_editor::{DisplayRow, EditorModel, EditorSettings, Indentation, RegionIndex, Selection};
+use rustide_editor::{DisplayRow, EditorModel, EditorSettings, Indentation, PreparedChange, RegionIndex, Selection};
 use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::{Bias, ByteOffset, ComparedSide, EncodingDetection, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_theme::{Theme, ThemeMetrics};
-use rustide_user_interface::{ActiveTheme, DocumentVisibility, FileAccess, SettingsRegistry, TextSurfaceFocus, open_document, to_color};
+use rustide_user_interface::{ActiveTheme, DocumentVisibility, FileAccess, SettingsRegistry, TextSurfaceFocus, drop_in_background, open_document, to_color};
 use rustide_workspace::SourcePosition;
 
 use crate::{
@@ -616,14 +616,27 @@ impl EditorView {
     /// at the top of the view stay at their text wherever a change edits the document, in one place or in many (PEEK-006, PEEK-008, PEEK-017). Nothing of
     /// it is kept as a step to undo, since this text is never edited by itself (PEEK-007). When the edits are not known, the whole text is taken over anew.
     pub(crate) fn follow_source_change(&mut self, source: &Entity<Self>, context: &mut Context<'_, Self>) {
+        self.follow_change_of_source(source, None, context);
+    }
+
+    /// Does what [`Self::follow_source_change`] does. When the document has just taken over a change that was worked out for this text too, `prepared` is that,
+    /// and is put in place without looking at its edits again.
+    pub(crate) fn follow_change_of_source(&mut self, source: &Entity<Self>, prepared: Option<PreparedChange>, context: &mut Context<'_, Self>) {
         let Some(known) = self.embedding.inside.as_ref().and_then(|inside| inside.followed.as_ref()).map(|followed| followed.version) else { return };
         // The document says that it changed whenever anything of it did; mostly its text is the same.
-        let newer = source.read(context).model().filter(|model| model.version() != known).map(|model| (model.version(), model.edits_since(known)));
-        let Some((version, edits)) = newer else { return };
-        let Ok(edits) = edits else { return self.follow_anew(source, context) };
+        let newer = source.read(context).model().filter(|model| model.version() != known).map(EditorModel::version);
+        let Some(version) = newer else { return };
+        let prepared = prepared.filter(|change| self.model().is_some_and(|model| model.takes(change)));
+        let edits = if prepared.is_some() { Some(Vec::new()) } else { source.read(context).model().and_then(|model| model.edits_since(known).ok()) };
+        let Some(edits) = edits else { return self.follow_anew(source, context) };
         let top = self.top_line_place();
         let before = self.model().map(EditorModel::version);
-        if !edits.is_empty() {
+        if let Some(change) = prepared {
+            match self.model_mut().and_then(|model| model.follow_change(change).map_err(|error| error.to_string())) {
+                Ok(left) => drop_in_background(left, context),
+                Err(_) => return self.follow_anew(source, context),
+            }
+        } else if !edits.is_empty() {
             let followed = self.model_mut().and_then(|model| model.follow_edits(edits).map_err(|error| error.to_string()));
             if followed.is_err() {
                 return self.follow_anew(source, context);
@@ -653,6 +666,12 @@ impl EditorView {
         }
         self.follow_diagnostics_in_box(context);
         context.notify();
+    }
+
+    /// Returns whether this editor has taken over the text that the document `source` has now.
+    pub(crate) fn has_text_of(&self, source: &Entity<Self>, app: &App) -> bool {
+        let followed = self.embedding.inside.as_ref().and_then(|inside| inside.followed.as_ref());
+        followed.is_some_and(|followed| source.read(app).model().is_some_and(|model| model.version() == followed.version))
     }
 
     /// Lets the editor whose text this one shows ask about the whole text with `follow`, when this one is on screen and has its colors, and returns whether
