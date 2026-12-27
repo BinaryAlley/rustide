@@ -108,7 +108,7 @@ impl CommitDetailsTab {
         let tree = match (files.render_problem(theme), sentence) {
             (Some(problem), _) => tree.child(problem),
             (None, Some(told)) => tree.p(to_pixels(metrics.git_history_gap_medium)).text_color(to_color(colors.text_secondary)).child(told),
-            (None, None) => tree.child(files.tree().clone()),
+            (None, None) => tree.child(CommitDetailsFiles::render_tree(&self.files, app)),
         };
         let person = format!("{} <{}>  {}", self.commit.author.name, self.commit.author.email, self.commit.author_date);
         let message = div()

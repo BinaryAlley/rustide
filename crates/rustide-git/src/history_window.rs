@@ -3825,7 +3825,7 @@ impl GitRepositoryWindow {
             .min_h(to_pixels(metrics.git_history_message_edit_min_height))
             .border_1()
             .border_color(to_color(colors.git_box_border))
-            .child(details_files.render_problem(theme).unwrap_or_else(|| details_files.tree().clone().into_any_element()));
+            .child(details_files.render_problem(theme).unwrap_or_else(|| CommitDetailsFiles::render_tree(&self.details_files, context)));
         let right = div()
             .debug_selector(|| "git-details-right".to_owned())
             .flex_none()

@@ -682,3 +682,78 @@ fn commit_details_when_the_files_cannot_be_read_should_tell_an_agent_no_reason()
     let of_the_tab = listed.into_iter().find(|entry| entry["isActive"] == json!(true)).map_or_default(|entry| entry["state"]["problem"].clone());
     assert_eq!((&files["problem"], &of_the_tab), (&sentence, &sentence), "{files}, {documents}");
 }
+
+/// Opens the details of the commit of [`window_with_two_files`], in a tab when `is_in_a_tab` holds, and clicks its lower file, which gives the tree the keys.
+///
+/// # Errors
+///
+/// Returns why the window could not be set up.
+fn details_with_the_keys(is_in_a_tab: bool) -> Result<RepositoryWindow, String> {
+    let (mut window, commit) = window_with_two_files()?;
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+    if is_in_a_tab {
+        drop(window.run("git.open-commit-details-in-new-tab", &[]));
+        window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+    }
+    window.click_at("git-commit-files-row-2");
+    window.wait_state("comparison.active", |state| is_comparison_of(state, "Zone.cs"));
+    Ok(window)
+}
+
+/// Covers GITHISTORY-050 and COMPARE-100: the tree of the files takes the keys as those of the Git Changes window do, in the window and in a tab. Reaching a
+/// file shows its comparison, Left and Right collapse and expand a folder, and Enter opens the comparison of a file.
+#[test]
+fn commit_details_tree_when_keys_are_pressed_should_move_collapse_and_open() {
+    for is_in_a_tab in [false, true] {
+        // Arrange
+        let mut window = details_with_the_keys(is_in_a_tab).expect("the details are shown");
+        let steps = [
+            ("up", "Order.cs", true),
+            ("end", "Zone.cs", true),
+            ("home down", "Order.cs", true),
+            ("pagedown", "Zone.cs", true),
+            ("pageup down", "Order.cs", true),
+            ("left left", "Order.cs", false),
+            ("right", "Order.cs", true),
+            ("right down", "Zone.cs", true),
+            ("home enter", "Zone.cs", false),
+            ("enter", "Zone.cs", true),
+            ("down", "Order.cs", true),
+        ];
+
+        for (index, (keys, name, is_expanded)) in steps.into_iter().enumerate() {
+            // Act
+            window.press(keys);
+
+            // Assert
+            window.wait_state("comparison.active", |state| is_comparison_of(state, name));
+            assert_eq!(window.is_drawn("git-commit-files-row-2"), is_expanded, "in a tab: {is_in_a_tab}, step {index}: {keys}");
+        }
+        window.press("enter");
+        wait_for_tab(&window);
+        let opened = window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+        assert!(is_comparison_of(&opened, "Order.cs"), "in a tab: {is_in_a_tab}: {opened}");
+    }
+}
+
+/// Covers GITHISTORY-050: the menu key and Shift+F10 open the context menu of the selected file, the one of a right click.
+#[test]
+fn commit_details_tree_when_the_menu_key_is_pressed_should_open_the_menu_of_the_file() {
+    for is_in_a_tab in [false, true] {
+        for key in ["shift-f10", "menu"] {
+            // Arrange
+            let mut window = details_with_the_keys(is_in_a_tab).expect("the details are shown");
+            let was_drawn = window.is_drawn("menu-0");
+
+            // Act
+            window.press(key);
+
+            // Assert
+            let documents = window.git.state("shell.documents");
+            let rows = if is_in_a_tab { documents.to_string() } else { json!(window.context_menu()).to_string() };
+            assert_eq!((was_drawn, window.is_drawn("menu-0")), (false, true), "in a tab: {is_in_a_tab}, {key}");
+            assert!(rows.contains(COMPARE), "in a tab: {is_in_a_tab}, {key}: {rows}");
+        }
+    }
+}

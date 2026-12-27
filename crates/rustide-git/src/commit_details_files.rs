@@ -9,8 +9,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point,
-    Styled as _, Subscription, Task, WeakEntity, div,
+    AnyElement, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Styled as _, Subscription, Task, WeakEntity, Window, div,
 };
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_theme::Theme;
@@ -62,6 +62,8 @@ pub(crate) struct CommitDetailsFiles {
     rows: Arc<[CommitTreeRow]>,
     /// The tree.
     tree: Entity<TreeView>,
+    /// The focus of the tree, with which it takes the keys.
+    tree_focus: FocusHandle,
     /// The chosen file.
     chosen: Option<RepositoryPath>,
     /// What looks whether an agent may use the file that it wants to be shown. Until that is known, the one before stays chosen.
@@ -86,11 +88,14 @@ pub(crate) enum CommitDetailsFilesEvent {
 impl CommitDetailsFiles {
     /// Creates it without a commit, for the repository that `service` shows.
     pub(crate) fn new(service: &Entity<GitService>, context: &mut Context<'_, Self>) -> Self {
+        let tree_focus = context.focus_handle();
+        let focus = tree_focus.clone();
         let tree = context.new(|tree_context| {
             let theme = ActiveTheme::of(tree_context);
             let (metrics, colors) = (&theme.metrics, &theme.colors);
             TreeView::new()
                 .with_name("git-commit-files")
+                .with_focus_handle(focus)
                 .without_status_slot()
                 .with_row_geometry(metrics.git_changes_tree_row_height, metrics.git_changes_tree_indent)
                 .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill)
@@ -105,6 +110,7 @@ impl CommitDetailsFiles {
             collapsed: BTreeSet::new(),
             rows: Arc::default(),
             tree,
+            tree_focus,
             chosen: None,
             checking: None,
             comparison: DetailsComparison::new(),
@@ -144,9 +150,24 @@ impl CommitDetailsFiles {
         self.reading.is_some()
     }
 
-    /// Returns the tree of the files.
-    pub(crate) const fn tree(&self) -> &Entity<TreeView> {
-        &self.tree
+    /// Draws the tree of the files of `details`. A press in it gives it the focus, with which it takes the keys (GITHISTORY-050).
+    pub(crate) fn render_tree(details: &Entity<Self>, app: &App) -> AnyElement {
+        let shown = details.read(app);
+        let focus_on_press = |focus: FocusHandle| move |_: &MouseDownEvent, window: &mut Window, press_app: &mut App| window.focus(&focus, press_app);
+        let tree = shown.tree.clone();
+        let key_down = move |event: &KeyDownEvent, _: &mut Window, key_app: &mut App| {
+            if tree.update(key_app, |view, tree_context| view.key_down(event, tree_context)) {
+                key_app.stop_propagation();
+            }
+        };
+        div()
+            .size_full()
+            .track_focus(&shown.tree_focus)
+            .on_mouse_down(MouseButton::Left, focus_on_press(shown.tree_focus.clone()))
+            .on_mouse_down(MouseButton::Right, focus_on_press(shown.tree_focus.clone()))
+            .on_key_down(key_down)
+            .child(shown.tree.clone())
+            .into_any_element()
     }
 
     /// Reads the files of `commit`, unless it is shown already, and chooses the topmost. Until then the comparison before stays. Without a commit nothing is
@@ -319,13 +340,16 @@ impl CommitDetailsFiles {
         self.rows.iter().position(|row| row.path.as_ref() == Some(chosen))
     }
 
-    /// Gives the tree its rows.
+    /// Gives the tree its rows. A folder that was selected stays so, for the next key, and otherwise it is the chosen file.
     fn arrange(&mut self, context: &mut Context<'_, Self>) {
+        let selected = self.tree.read(context).selected_index().and_then(|index| self.rows.get(index));
+        let folder = selected.filter(|row| row.is_folder).map(|row| row.tooltip.clone());
         self.rows = CommitFileTree::build(&self.files, &self.collapsed).rows.into();
-        let (rows, chosen) = (Arc::clone(&self.rows), self.chosen_row());
+        let folder_row = folder.and_then(|path| self.rows.iter().position(|row| row.is_folder && row.tooltip == path));
+        let (rows, marked) = (Arc::clone(&self.rows), folder_row.or_else(|| self.chosen_row()));
         self.tree.update(context, |tree, tree_context| {
             let source = move |range: Range<usize>, _: &App| range.filter_map(|index| rows.get(index)).map(commit_file_tree_row).collect();
-            tree.set_row_source(self.rows.len(), source, chosen, tree_context);
+            tree.set_row_source(self.rows.len(), source, marked, tree_context);
         });
     }
 
@@ -342,12 +366,9 @@ impl CommitDetailsFiles {
                     self.tree.update(context, |tree, tree_context| tree.set_selected(selected, tree_context));
                 }
             }
-            TreeViewEvent::Toggled(index) => {
-                if let Some(folder) = self.rows.get(*index).filter(|row| row.is_folder) {
-                    run_later(TOGGLE_COMMIT_FOLDER, CommandArguments::default().with("path", folder.tooltip.clone()), context);
-                }
-            }
+            TreeViewEvent::Toggled(index) => self.toggle_row(*index, context),
             TreeViewEvent::Activated(index) => {
+                self.toggle_row(*index, context);
                 if let Some((path, commit)) = self.path_of_row(*index, context).zip(self.commit.clone()) {
                     let arguments = CommandArguments::default().with("path", path.to_string_lossy().into_owned()).with("commit", commit);
                     run_later(COMPARE_WITH_PREVIOUS, arguments, context);
@@ -359,6 +380,13 @@ impl CommitDetailsFiles {
                 }
             }
             TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) => {}
+        }
+    }
+
+    /// Collapses or expands the folder in the row at `index`, if it is one, with the command.
+    fn toggle_row(&self, index: usize, context: &mut Context<'_, Self>) {
+        if let Some(folder) = self.rows.get(index).filter(|row| row.is_folder) {
+            run_later(TOGGLE_COMMIT_FOLDER, CommandArguments::default().with("path", folder.tooltip.clone()), context);
         }
     }
 
