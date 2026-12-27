@@ -42,3 +42,10 @@ impl DocumentClassifier for FakeDocumentClassifier {
         ClassificationUpdate { range: ByteOffset::new(0)..snapshot.length(), spans }
     }
 }
+
+impl Drop for FakeDocumentClassifier {
+    fn drop(&mut self) {
+        let mut shared = self.shared.lock();
+        shared.kept_document_count = shared.kept_document_count.saturating_sub(1);
+    }
+}

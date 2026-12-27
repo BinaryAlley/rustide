@@ -30,6 +30,11 @@ impl FakeClassifier {
         self.shared.lock().started_document_count
     }
 
+    /// Returns how many document classifiers were started and not dropped yet.
+    pub fn kept_document_count(&self) -> usize {
+        self.shared.lock().kept_document_count
+    }
+
     /// Returns every text the document classifiers were given, with the change each came with, oldest first.
     pub fn calls(&self) -> Vec<(TextSnapshot, Option<TextChange>)> {
         self.shared.lock().calls.clone()
@@ -38,7 +43,10 @@ impl FakeClassifier {
 
 impl Classifier for FakeClassifier {
     fn start_document(&self) -> Box<dyn DocumentClassifier> {
-        self.shared.lock().started_document_count += 1;
+        let mut shared = self.shared.lock();
+        shared.started_document_count += 1;
+        shared.kept_document_count += 1;
+        drop(shared);
         Box::new(FakeDocumentClassifier::new(Arc::clone(&self.shared)))
     }
 }
@@ -50,6 +58,8 @@ pub(crate) struct FakeClassifierShared {
     pub(crate) words: Vec<(String, Classification)>,
     /// How many document classifiers were started.
     pub(crate) started_document_count: usize,
+    /// How many of them were not dropped yet.
+    pub(crate) kept_document_count: usize,
     /// Every text the document classifiers were given, with the change each came with, oldest first.
     pub(crate) calls: Vec<(TextSnapshot, Option<TextChange>)>,
 }

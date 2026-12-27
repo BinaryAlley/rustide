@@ -3,11 +3,14 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use gpui::{App, Entity, Focusable as _, Modifiers, VisualTestContext, px, size};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_editor::{BraceIndentationProvider, IndentationProvider};
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
+use rustide_syntax::fixtures::FakeClassifier;
 use rustide_text::{ComparedSide, LineEnding, LineIndex, TextEncoding};
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, MainWindow, SolutionService, StateRegistry, StatusMessage, install_key_bindings};
 use rustide_workspace::TextFile;
@@ -952,4 +955,51 @@ fn side_version(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>
         let model = comparison.read(app).editor(ComparedSide::Right).read(app).model();
         model.map_or_else(String::new, |text| text.version().get().to_string())
     })
+}
+
+/// Covers COMPARE-111: what a comparison knows of its texts grows with them, and freeing it is not waited for when the next one takes its preview tab.
+#[test]
+fn open_when_it_takes_the_tab_of_another_comparison_should_free_that_in_the_background() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let classifier = Arc::new(FakeClassifier::default());
+    fixture.classify_csharp_with(&classifier);
+    // The text of each editor holds the provider, which tells whether the text is still there.
+    let provider: Arc<dyn IndentationProvider> = Arc::new(BraceIndentationProvider::default());
+    fixture.register_editing(|path| path.extension().is_some_and(|extension| extension == "cs"), Some(Arc::clone(&provider)), None);
+    let file = fixture.open("Sample.cs", NOW).expect("the file opens");
+    fixture.context.update(|app| comparison_of(file.clone(), EARLIER).open(app)).expect("the comparison opens");
+    fixture.wait_for_structure();
+    let (classifiers, holders) = (classifier.kept_document_count(), Arc::strong_count(&provider));
+    let next = ComparisonWithFile { earlier_version: "b2c3d4e5".into(), ..comparison_of(file, EARLIER) };
+
+    // Act
+    fixture.context.update(|app| next.open(app)).expect("the next comparison opens");
+
+    // Assert
+    let (classifiers_at_once, holders_at_once) = (classifier.kept_document_count(), Arc::strong_count(&provider));
+    fixture.wait_for_structure();
+    assert_eq!((classifier.kept_document_count(), Arc::strong_count(&provider)), (classifiers, holders), "the first comparison is not freed");
+    assert!(classifiers_at_once > classifiers, "the syntax of the first comparison was freed before the next one was drawn");
+    assert!(holders_at_once > holders, "the texts of the first comparison were freed before the next one was drawn");
+}
+
+/// Covers COMPARE-111 for a document by itself, which is freed as the texts of a comparison are.
+#[test]
+fn open_when_the_document_is_closed_should_free_it_in_the_background() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let classifier = Arc::new(FakeClassifier::default());
+    fixture.classify_csharp_with(&classifier);
+    let path = fixture.open("Sample.cs", NOW).expect("the file opens").to_string_lossy().into_owned();
+    let arguments = CommandArguments::default().with("path", path);
+
+    // Act
+    let outcome = fixture.context.update(|app| CommandDispatcher::run(CommandId::new("window.close-document"), &arguments, app));
+
+    // Assert
+    let at_once = classifier.kept_document_count();
+    fixture.context.run_until_parked();
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!((at_once, classifier.kept_document_count()), (1, 0));
 }

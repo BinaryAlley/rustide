@@ -848,6 +848,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   length of the texts or the number of differences (AGENTS.md rule 24; decision). A list of 10,000 changed files in
   COMPARE-073 opens as Git Changes does: read, sorted and made into a tree in the background, and drawn row by row.
   Filtering, sorting and counting them happen in the background too.
+  - It holds for what is freed as well (decision): when a text gives way to another one or its tab closes, what was
+    worked out for it, such as its colors and regions, is freed in the background, also for a document by itself. The next
+    comparison in the preview tab (COMPARE-013) does not wait for the one before it to go.
 ## Measurements
 
 Captures of the Dark theme at 100% display scaling, read pixel by pixel; "published" is a published screenshot of about

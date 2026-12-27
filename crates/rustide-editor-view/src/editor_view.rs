@@ -768,10 +768,11 @@ impl EditorView {
         self.diagnostics.reset();
         self.last_version = self.model().map(EditorModel::version).max(self.last_version);
         self.failed_reading_count = self.failed_reading_count.saturating_add(u64::from(opened.is_err()));
-        self.state = match opened {
+        let shown = match opened {
             Ok((model, encoding)) => DocumentState::Ready { model: Box::new(model), encoding },
             Err(message) => DocumentState::Failed(message),
         };
+        drop_in_background(mem::replace(&mut self.state, shown), context);
         self.apply_followed_settings(context);
         self.stop_outlining_in_comparison();
         self.marks = EditorMarks::default();
@@ -854,7 +855,7 @@ impl EditorView {
         self.bracket_pairs = opened.bracket_pairs;
         self.opening_brace_style = opened.opening_brace_style;
         self.language_service = opened.language_service;
-        self.classification = opened.classification;
+        self.replace_classification(opened.classification, context);
         self.structure_task = None;
         let (indentation_provider, bracket_pairs, brace_style) = (self.indentation_provider.clone(), self.bracket_pairs, self.opening_brace_style);
         let (has_structure, has_colors) = (self.structure_provider.is_some(), self.classification.is_some());
@@ -883,7 +884,13 @@ impl EditorView {
 
     /// Starts the coloring by syntax anew, for a text that is not the one colored so far.
     pub(crate) fn restart_classification(&mut self, context: &mut Context<'_, Self>) {
-        self.classification = DocumentClassification::start(context, &self.path);
+        self.replace_classification(DocumentClassification::start(context, &self.path), context);
+    }
+
+    /// Goes on with `classification`, and frees the syntax tree of the one before in the background.
+    fn replace_classification(&mut self, classification: Option<DocumentClassification>, app: &mut App) {
+        let replaced = mem::replace(&mut self.classification, classification);
+        drop_in_background(replaced.map(|before| before.document), app);
     }
 
     /// Closes the language service's view of the document, so that another editor can open the file there.
@@ -944,8 +951,15 @@ impl EditorView {
             Self::follow_other_documents(context),
             Self::follow_navigation_setting(context),
             Self::follow_editor_settings(context),
-            context.on_release(Self::stop_formatting),
+            context.on_release(Self::let_go),
         ]
+    }
+
+    /// Lets go of everything when nobody has the view any more. What grows with the text is freed in the background, because that takes long (COMPARE-111).
+    fn let_go(&mut self, app: &mut App) {
+        self.stop_formatting(app);
+        let classifier = self.classification.take().map(|classification| classification.document);
+        drop_in_background((mem::replace(&mut self.state, DocumentState::Loading), classifier), app);
     }
 
     /// Asks again when the language services know something else, while the document is on screen and the returned subscription is kept (SYNTAX-083).
