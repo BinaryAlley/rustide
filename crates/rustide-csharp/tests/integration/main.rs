@@ -17,6 +17,7 @@ mod formatting_settings;
 mod held_load;
 mod hostile_input;
 mod inheritance_margin;
+mod quick_actions;
 mod scripted_host;
 mod told_of_saved_files;
 mod unnecessary_code;
