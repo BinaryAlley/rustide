@@ -336,15 +336,16 @@ fn context_menu_when_a_file_is_right_clicked_should_have_the_rows_for_it() {
     ];
     let now = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
     let compare = |compared: &'static str, annotate: &'static str| [later(&["-", "View History"]), now(&[compared, annotate, "-"])].concat();
-    let of_known = [now(&["Undo Changes"]), compare("Compare with Unmodified...", "Blame (Annotate)"), now(&["Ignore and Untrack item"])].concat();
+    let of_known =
+        |annotate: &'static str| [now(&["Undo Changes"]), compare("Compare with Unmodified...", annotate), now(&["Ignore and Untrack item"])].concat();
     let cases = [
         (
             "staged",
             "staged.txt",
             [now(&["Open", "Unstage"]), compare("Compare with Unmodified...", "Blame (Annotate)"), now(&["Ignore and Untrack item"])].concat(),
         ),
-        ("changes", "modified.txt", [now(&["Open", "Stage"]), of_known.clone()].concat()),
-        ("changes", "deleted.txt", [now(&["Open (disabled)", "Stage"]), of_known].concat()),
+        ("changes", "modified.txt", [now(&["Open", "Stage"]), of_known("Blame (Annotate)")].concat()),
+        ("changes", "deleted.txt", [now(&["Open (disabled)", "Stage"]), of_known("Blame (Annotate) (disabled)")].concat()),
         (
             "changes",
             "new.txt",
