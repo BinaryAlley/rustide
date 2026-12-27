@@ -355,8 +355,8 @@ struct GitShell {
     solution: Entity<SolutionService>,
     /// The docking service of the main window.
     _docking: Entity<DockingService>,
-    /// The Git service.
-    git: Entity<GitService>,
+    /// The Git service, kept alive for the window.
+    _git: Entity<GitService>,
     /// The reader whose reads the harness answers, for the synthetic measurements.
     reader: Option<FakeRepositoryReader>,
     /// Keeps the folder change reporter alive, so that the service's folder watch channel stays open.
@@ -389,7 +389,7 @@ impl GitShell {
         let mut window = opened.clone();
         window.update(|activated, _| activated.activate_window());
         window.run_until_parked();
-        let shell = Self { context, window, solution, _docking: docking, git, reader, _changes: changes };
+        let shell = Self { context, window, solution, _docking: docking, _git: git, reader, _changes: changes };
         shell.run_command("view.git-changes", &[])?;
         shell.context.run_until_parked();
         Ok(shell)
