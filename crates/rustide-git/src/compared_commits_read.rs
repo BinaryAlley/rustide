@@ -1,6 +1,6 @@
 //! Reading what two commits or two branches differ in with the installed Git, away from the user interface thread (COMPARE-073, COMPARE-074, COMPARE-106).
 
-use std::{path::PathBuf, sync::Arc};
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use crate::{
     ComparedCommits, ComparedEnd, ComparedNames, ComparedWay, GitProgram, HistoryCommit, RepositoryReading, commit_files,
@@ -14,6 +14,9 @@ const SHORTEST_ID: usize = 4;
 
 /// How many digits the longest id has, one of a repository with SHA-256.
 const LONGEST_ID: usize = 64;
+
+/// How many digits a shortened id has. A whole one, which a repository with SHA-1 has at 40, is never taken for a branch.
+const SHORT_IDS: Range<usize> = SHORTEST_ID..40;
 
 /// A read of what two commits or branches differ in.
 struct ComparedRead(RepositoryRead);
@@ -113,8 +116,10 @@ impl ComparedRead {
         if !(SHORTEST_ID..=LONGEST_ID).contains(&digits.len()) || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(unknown());
         }
-        let run = self.0.run_in_folder(&["rev-parse", "--verify", "--quiet", &format!("{digits}^{{commit}}")], read_text).map_err(said)?;
-        // A branch can be called like the beginning of an id, and Git would take that first.
+        // A branch can be called like the beginning of an id, and Git would take that first. Behind `-g`, as `git describe` writes it, it is always an id.
+        let name = if SHORT_IDS.contains(&digits.len()) { format!("commit-0-g{digits}") } else { digits.clone() };
+        let run = self.0.run_in_folder(&["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")], read_text).map_err(said)?;
+        // What begins otherwise is the commit of a tag, or that of a branch with such a name.
         run.into_output().ok().filter(|found| found.starts_with(&digits)).ok_or_else(unknown)
     }
 
