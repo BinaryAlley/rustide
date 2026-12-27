@@ -1010,7 +1010,7 @@ impl GitChangesWindow {
         let running: Option<RunningOperationStatus> = service.running_operation();
         let action = bar.action().map(|action| BarActionView { label: action.label, command: action.command, arguments: action.arguments.clone() });
         Some(MessageBarInfo {
-            text: bar.text().to_owned(),
+            text: bar.shown_text(),
             is_warning: bar.is_warning(),
             has_details: bar.details().is_some(),
             can_cancel: running.is_some_and(|status| status.is_named && status.can_cancel),

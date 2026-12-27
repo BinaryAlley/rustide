@@ -83,33 +83,30 @@ impl ComparisonDocument {
             return Err("The next file is being read.".to_owned());
         }
         if place.first_press.replace((direction, caret)) != Some((direction, caret)) {
-            let how_to_go_on = match direction {
-                StepDirection::Next => "Press F8 again for the next file.",
-                StepDirection::Previous => "Press Shift+F8 again for the previous file.",
-            };
-            StatusMessage::set(context, how_to_go_on);
+            StatusMessage::set(context, how_to_go_on(direction));
             return Ok(());
         }
         let list = Rc::clone(&place.list);
         list.open_file(direction, context)?;
+        take_hint_back(direction, context);
         if let Some(left) = &mut self.in_list {
             left.is_left = true;
         }
         Ok(())
     }
 
-    /// Makes the next press a first one again, because something else was done.
-    pub(crate) const fn forget_first_press(&mut self) {
-        if let Some(place) = &mut self.in_list {
-            place.first_press = None;
+    /// Makes the next press a first one again, because something else was done, and takes away what the status bar says of the second one.
+    pub(crate) fn forget_first_press(&mut self, app: &mut App) {
+        if let Some((direction, _)) = self.in_list.as_mut().and_then(|place| place.first_press.take()) {
+            take_hint_back(direction, app);
         }
     }
 
     /// Makes the next press a first one again when the caret has moved since the first.
-    pub(crate) fn follow_caret_after_press(&mut self, app: &App) {
+    pub(crate) fn follow_caret_after_press(&mut self, app: &mut App) {
         let caret = self.caret_place(app);
         if self.in_list.as_ref().and_then(|place| place.first_press).is_some_and(|(_, known)| known != caret) {
-            self.forget_first_press();
+            self.forget_first_press(app);
         }
     }
 
@@ -117,5 +114,20 @@ impl ComparisonDocument {
     fn caret_place(&self, app: &App) -> CaretPlace {
         let side = self.keyboard_side();
         (side, self.editor(side).read(app).model().map(EditorModel::selection))
+    }
+}
+
+/// Returns what the status bar says after the first press in `direction`.
+const fn how_to_go_on(direction: StepDirection) -> &'static str {
+    match direction {
+        StepDirection::Next => "Press F8 again for the next file.",
+        StepDirection::Previous => "Press Shift+F8 again for the previous file.",
+    }
+}
+
+/// Takes back what the status bar says after the first press in `direction`, unless it says something else by now.
+fn take_hint_back(direction: StepDirection, app: &mut App) {
+    if StatusMessage::text(app) == how_to_go_on(direction) {
+        StatusMessage::set(app, StatusMessage::READY);
     }
 }

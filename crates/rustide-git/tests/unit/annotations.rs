@@ -121,3 +121,18 @@ fn take_when_the_lines_are_past_the_end_should_keep_what_is_known() {
     // Assert
     assert_eq!(blocks_of(&notes.to_annotations()), []);
 }
+
+/// Covers GITLINK-042: a line that differs from the one of the commit only in white space at its ends keeps its commit, and one with other white space inside
+/// does not.
+#[test]
+fn to_annotations_when_only_white_space_at_the_ends_differs_should_keep_the_commit() {
+    // Arrange
+    let mut notes = arriving("one\ntwo\nthree four\n", "\tone\ntwo  \nthree  four\n");
+    notes.take(told("1", 0..3));
+
+    // Act
+    let annotations = notes.to_annotations();
+
+    // Assert
+    assert_eq!(blocks_of(&annotations), [(0..2, Some("1")), (2..3, None)]);
+}

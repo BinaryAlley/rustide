@@ -103,3 +103,31 @@ fn force_push_when_a_server_commit_subject_holds_the_field_separator_should_keep
     assert!(detail.contains("Ada Example <ada@example.invalid>"), "the author is whole: {detail:?}");
     assert!(detail.contains("first") && detail.contains("second"), "the summary is whole: {detail:?}");
 }
+
+/// Covers GITBASE-090 and GITREMOTE-044: marks that turn the direction of writing and control characters in a server commit are replaced in the question before
+/// a force push.
+#[test]
+fn force_push_when_a_server_commit_changes_how_text_is_written_should_replace_its_marks_in_the_question() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    repository.commit_file("a.txt", "line\n").expect("git works");
+    let remote = add_bare_remote(&repository, "origin").expect("git works");
+    let base = repository.git(["rev-parse", "HEAD"]).expect("git works");
+    let other = clone_remote(&repository, &remote, "Other").expect("git works");
+    commit_in(&repository, &other, "a.txt", "from elsewhere\n", "first\u{202E}tsal\u{1b}[31m", true).expect("git works");
+    repository.git(["fetch", "origin"]).expect("git works");
+    repository.git(["merge", "--ff-only", "--quiet", "origin/main"]).expect("git works");
+    repository.git(["reset", "--hard", "--quiet", &base]).expect("git works");
+    commit_in(&repository, &repository.folder(), "b.txt", "local work\n", "local", false).expect("git works");
+    let mut shell = shell_with_repository(&repository);
+    shell.context.update(|app| SettingsRegistry::set(app, &ALLOW_FORCE_PUSH, true));
+
+    // Act
+    let asked = shell.run("git.force-push", &[]);
+    let question = shell.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default();
+
+    // Assert
+    assert!(matches!(asked, CommandOutcome::Asked { .. }), "{asked:?}");
+    let detail = question.pointer("/items/0/detail").and_then(Value::as_str).unwrap_or_default();
+    assert!(detail.ends_with("first\u{FFFD}tsal\u{FFFD}[31m"), "{detail:?}");
+}

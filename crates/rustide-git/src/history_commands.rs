@@ -3,17 +3,17 @@
 use rustide_commands::{Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 
 use crate::{
-    git_commands::{NEEDS_COMMIT, REFRESH},
+    changes_commands::{
+        COMPARE_WITH_PREVIOUS, FETCH, MANAGE_BRANCHES, NEW_BRANCH, OPEN_CHANGED_FILE, PULL, PUSH_REMOTE, SYNC, TOGGLE_ANNOTATE, TOGGLE_CHANGES_FILTER,
+        TOGGLE_CHANGES_LIST_VIEW, TOGGLE_OPEN_COMMIT_FILE_AS_DEFAULT_ACTION, VIEW_FILE_HISTORY,
+    },
+    git_commands::{CHECKOUT_BRANCH, DELETE_BRANCH, MERGE_BRANCH, NEEDS_COMMIT, REBASE_ONTO_BRANCH, REFRESH, RENAME_BRANCH, VIEW_GIT_REPOSITORY},
     history_graph::COLOR_COUNT,
 };
 
 /// The key context of the Git Repository window, so that its shortcuts act while its window has the focus (GITHISTORY-020).
 pub(crate) const KEY_CONTEXT: &str = "GitRepository";
 
-/// Opens the Git Repository window (GITHISTORY-001, GITBAR-012). It is registered by the window itself, which replaces the shell's placeholder.
-pub(crate) const VIEW_GIT_REPOSITORY: CommandId = CommandId::new("view.git-repository");
-/// Opens the Git Repository window from the Git menu and the branch picker (GITBRANCH-010, GITMENU-001).
-pub(crate) const MANAGE_BRANCHES: CommandId = CommandId::new("git.manage-branches");
 /// Selects the next newer commit of the line (GITHISTORY-020).
 pub(crate) const GO_TO_CHILD: CommandId = CommandId::new("git.go-to-child");
 /// Selects the commit before the selected one (GITHISTORY-020).
@@ -74,12 +74,8 @@ pub(crate) const CONFIRM_SQUASH: CommandId = CommandId::new("git.confirm-squash-
 pub(crate) const CANCEL_SQUASH: CommandId = CommandId::new("git.cancel-squash-commits");
 /// Collapses the branches part to its strip, or brings it back (GITHISTORY-003).
 pub(crate) const TOGGLE_BRANCHES_PANE: CommandId = CommandId::new("git.toggle-branches-pane");
-/// Puts the text into the branch filter box (GITHISTORY-016).
-pub(crate) const SET_BRANCH_FILTER: CommandId = CommandId::new("git.set-branch-filter");
 /// Expands or collapses a folder of the branch tree (GITHISTORY-011).
 pub(crate) const TOGGLE_BRANCH_FOLDER: CommandId = CommandId::new("git.toggle-branch-folder");
-/// Shows the history of a file or folder (GITCHANGES-083, GITLINK-025).
-pub(crate) const VIEW_FILE_HISTORY: CommandId = CommandId::new("git.view-file-history");
 /// Moves the branch back after a reset, a squash or an amend (GITHISTORY-063).
 pub(crate) const UNDO_BRANCH_CHANGE: CommandId = CommandId::new("git.undo-branch-change");
 /// Collapses or expands a band of the history, given as `band`: incoming or local (GITHISTORY-031).
@@ -106,43 +102,10 @@ pub(crate) const PUSH_TAG: CommandId = CommandId::new("git.push-tag");
 pub(crate) const UNSET_UPSTREAM_BRANCH: CommandId = CommandId::new("git.unset-upstream-branch");
 /// Amends the message of the newest commit; registered with the operations (GITHISTORY-051).
 pub(crate) const AMEND_COMMIT_MESSAGE: CommandId = CommandId::new("git.amend-commit-message");
-/// Commands of other stages that the menus of this window name; they stay red until their stage arrives.
-pub(crate) const CHECKOUT_BRANCH: CommandId = CommandId::new("git.checkout-branch");
-/// Renames a branch (stage 3).
-pub(crate) const RENAME_BRANCH: CommandId = CommandId::new("git.rename-branch");
-/// Deletes a branch (stage 3).
-pub(crate) const DELETE_BRANCH: CommandId = CommandId::new("git.delete-branch");
-/// Creates a branch (stage 3).
-pub(crate) const NEW_BRANCH: CommandId = CommandId::new("git.new-branch");
-/// Merges a branch (stage 5).
-pub(crate) const MERGE_BRANCH: CommandId = CommandId::new("git.merge-branch");
-/// Rebases onto a branch (stage 5).
-pub(crate) const REBASE_ONTO_BRANCH: CommandId = CommandId::new("git.rebase-onto-branch");
-/// Fetches from the server (stage 4).
-pub(crate) const FETCH: CommandId = CommandId::new("git.fetch");
-/// Pulls from the server (stage 4).
-pub(crate) const PULL: CommandId = CommandId::new("git.pull");
-/// Pushes to the server (stage 4).
-pub(crate) const PUSH: CommandId = CommandId::new("git.push");
-/// Syncs with the server (stage 4).
-pub(crate) const SYNC: CommandId = CommandId::new("git.sync");
 /// Compares two branches (L1).
 pub(crate) const COMPARE_BRANCHES: CommandId = CommandId::new("git.compare-branches");
 /// Compares two commits (L1).
 pub(crate) const COMPARE_COMMITS: CommandId = CommandId::new("git.compare-commits");
-/// Compares a file of a commit with its version before (COMPARE-072).
-pub(crate) const COMPARE_WITH_PREVIOUS: CommandId = CommandId::new("git.compare-with-previous");
-/// Annotates a file (L4).
-pub(crate) const TOGGLE_ANNOTATE: CommandId = CommandId::new("git.toggle-annotate");
-/// Switches the default action for the files of a commit between opening and comparing, whose comparison does not exist yet (GITCHANGES-080, COMPARE-072).
-pub(crate) const TOGGLE_OPEN_COMMIT_FILE_AS_DEFAULT_ACTION: CommandId = CommandId::new("git.toggle-open-commit-file-as-default-action");
-/// Shows the files of a commit without folders (GITCHANGES-080).
-pub(crate) const TOGGLE_CHANGES_LIST_VIEW: CommandId = CommandId::new("git.toggle-changes-list-view");
-/// Shows or hides the filter box of the files of a commit (GITCHANGES-080).
-pub(crate) const TOGGLE_CHANGES_FILTER: CommandId = CommandId::new("git.toggle-changes-filter");
-/// Opens a changed file (GITLINK-010).
-pub(crate) const OPEN_CHANGED_FILE: CommandId = CommandId::new("git.open-changed-file");
-
 /// The colors of the labels of the history names, for the states (THEMEDARK-178).
 pub(crate) const GRAPH_COLOR_NAMES: [&str; COLOR_COUNT] = ["first", "violet", "green", "orange"];
 
@@ -351,12 +314,12 @@ pub(crate) fn branch_context_menu(branch: &str, is_current: bool, is_remote: boo
     if is_remote {
         rows.push(MenuItem::Command(FETCH));
         rows.push(MenuItem::DisabledCommand(PULL));
-        rows.push(MenuItem::DisabledCommand(PUSH));
+        rows.push(MenuItem::DisabledCommand(PUSH_REMOTE));
         rows.push(MenuItem::DisabledCommand(SYNC));
     } else {
         rows.push(MenuItem::Command(FETCH));
         rows.push(MenuItem::Command(PULL));
-        rows.push(MenuItem::Command(PUSH));
+        rows.push(MenuItem::Command(PUSH_REMOTE));
         rows.push(MenuItem::Command(SYNC));
     }
     rows

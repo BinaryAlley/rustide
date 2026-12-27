@@ -21,10 +21,22 @@ pub(crate) fn local_minute_text(seconds: &str) -> String {
 /// is empty when that is no date. One that is in that form already, without a time zone behind a space, stays as it is.
 pub(crate) fn iso_date_text(raw: &str) -> String {
     let Some((seconds, zone)) = raw.split_once(' ') else { return raw.to_owned() };
-    let Some(timestamp) = seconds.parse().ok().and_then(|counted| Timestamp::from_second(counted).ok()) else { return String::new() };
     let offset = offset_of(zone).unwrap_or(Offset::UTC);
     let form = if offset == Offset::UTC { "%Y-%m-%dT%H:%M:%SZ" } else { "%Y-%m-%dT%H:%M:%S%:z" };
-    timestamp.to_zoned(TimeZone::fixed(offset)).strftime(form).to_string()
+    written(seconds, offset, form)
+}
+
+/// Returns the date that Git tells as `raw`, as [`iso_date_text`] takes it, as Git itself writes it for people, such as `2026-12-19 10:30:00 +0100`. It is
+/// empty when that is no date.
+pub(crate) fn spaced_date_text(raw: &str) -> String {
+    let Some((seconds, zone)) = raw.split_once(' ') else { return String::new() };
+    written(seconds, offset_of(zone).unwrap_or(Offset::UTC), "%Y-%m-%d %H:%M:%S %z")
+}
+
+/// Returns the moment `seconds`, counted from 1970, in the form `form` at the offset `offset`, or nothing when it is no date.
+fn written(seconds: &str, offset: Offset, form: &str) -> String {
+    let timestamp = seconds.parse().ok().and_then(|counted| Timestamp::from_second(counted).ok());
+    timestamp.map_or_default(|known| known.to_zoned(TimeZone::fixed(offset)).strftime(form).to_string())
 }
 
 /// Returns how far `zone`, such as `+0130`, is from UTC, or `None` when no place on Earth has it.

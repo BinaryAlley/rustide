@@ -12,9 +12,9 @@ use std::{
 
 use crate::{
     ChangeSection, ChangedFile, CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, LastCommit, OngoingOperation, OngoingOperationKind, Remote,
-    RemoteAhead, RepositoryPath, RepositoryReading, RepositorySnapshot, ServerCommit, Stash, TagInfo, commit_files::count_listing, history_read,
-    operation_files::OperationFiles, operation_run::marker_line, repository_status::RepositoryStatus, running_program::RunningProgram,
-    stash::stash_message_and_branch,
+    RemoteAhead, RepositoryPath, RepositoryReading, RepositorySnapshot, ServerCommit, Stash, TagInfo, commit_date::spaced_date_text,
+    commit_files::count_listing, history_read, operation_files::OperationFiles, operation_run::marker_line, repository_status::RepositoryStatus,
+    running_program::RunningProgram, stash::stash_message_and_branch,
 };
 
 /// How many bytes of what Git prints are taken over at once. A repository with 100,000 changed files has a status of about 15 MB.
@@ -210,8 +210,9 @@ impl RepositoryRead {
     /// many files it changes (GITSTASH-002, GITSTASH-030). What cannot be read of one stash leaves it out, since a repository that can be read must stay
     /// readable.
     fn read_stashes(&self) -> Vec<Stash> {
-        let format = "--format=%H%x00%gd%x00%gs%x00%ci%x00%ct%x00%P%x00%B";
-        let listed = self.run_in_folder(&["stash", "list", "-z", format], read_bytes).and_then(GitRun::into_output);
+        // With `--date`, Git names a stash by its date in %gd, so the places are counted here. The list has all of them, newest first.
+        let format = "--format=%H%x00%gs%x00%cd%x00%P%x00%B";
+        let listed = self.run_in_folder(&["stash", "list", "-z", "--date=raw", format], read_bytes).and_then(GitRun::into_output);
         let listed = match listed {
             Ok(listed) => listed,
             Err(reading) => {
@@ -221,23 +222,25 @@ impl RepositoryRead {
         };
         let fields: Vec<&[u8]> = listed.split(|byte| *byte == 0).collect();
         let mut stashes = Vec::new();
-        for record in fields.as_chunks::<7>().0 {
-            if let Some(stash) = self.stash_from_record(record) {
+        for (index, record) in fields.as_chunks::<5>().0.iter().enumerate() {
+            if let Some(stash) = self.stash_from_record(index, record) {
                 stashes.push(stash);
             }
         }
         stashes
     }
 
-    /// Returns the stash that one record of `git stash list` describes, or `None` when it cannot be understood.
-    fn stash_from_record(&self, record: &[&[u8]]) -> Option<Stash> {
-        let [id, place, subject, date, timestamp, parents, raw] = record else { return None };
+    /// Returns the stash that one record of `git stash list` describes, the one at `index`, or `None` when it cannot be understood. Git is asked for the
+    /// numbers of its date, because it would end at one that it cannot write (GITBASE-097).
+    fn stash_from_record(&self, index: usize, record: &[&[u8]]) -> Option<Stash> {
+        let [id, subject, raw_date, parents, raw] = record else { return None };
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
         let id = text(id);
-        let place = text(place);
+        let place = format!("stash@{{{index}}}");
         let subject = text(subject);
-        let date = text(date);
-        let timestamp = text(timestamp).parse().ok()?;
+        let raw_date = text(raw_date);
+        let date = spaced_date_text(&raw_date);
+        let timestamp = raw_date.split_once(' ').and_then(|(seconds, _)| seconds.parse().ok()).unwrap_or_default();
         let parents = text(parents);
         let base_commit = parents.split_whitespace().next().unwrap_or_default().to_owned();
         let (message, branch) = stash_message_and_branch(&text(raw));

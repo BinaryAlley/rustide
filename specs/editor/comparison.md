@@ -227,7 +227,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     says "There are no more differences.", as in any comparison.
   - The files are those that the tree shows, in its order. Those in collapsed folders are left out; from a file in one,
     it goes on from the folder.
-  - A press is the second one only when it goes the same way and the caret has not moved since the first.
+  - A press is the second one only when it goes the same way and the caret has not moved since the first. What the status
+    bar says after the first one goes away with the second one, and when the caret moves (2026-12-27).
   - A file without differences to go to, because its texts are equal or a version has no text, says at the first press
     how to go on. So F8 and Shift+F8 are disabled only when there is neither a difference nor another file that way.
   - The keyboard goes along when it was in the text, and stays where it is otherwise.
@@ -505,7 +506,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   (decision).
 - **COMPARE-085** (CMP-5) — **From the keyboard and the menu** (decision). The text's context menu begins with "Stage
   Change", "Unstage Change" and "Undo Change" for the difference with the caret, those that apply. They have no
-  shortcuts.
+  shortcuts. Of several carets only the main one counts, which is the one whose place the bottom bar shows, as each
+  action acts on one difference (2026-12-27).
 - **COMPARE-086** (CMP-5) — **Only what was seen** (AGENTS.md rule 25; decision). Each action names the versions of both
   texts it was made for. When one has changed and the difference cannot be mapped forward, nothing is done, and a message
   says that the file has changed. Staging saves the document first, as `git.stage` does. Nothing but the chosen lines

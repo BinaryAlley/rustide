@@ -3,7 +3,7 @@
 use rustide_commands::{CommandArguments, CommandId};
 use serde_json::{Value, json};
 
-use crate::{FailureReason, GitMessage, OperationOutcome, OperationReport, operation_kind::OperationKind};
+use crate::{FailureReason, GitMessage, OperationOutcome, OperationReport, changes_model::shown_in_lines, operation_kind::OperationKind};
 
 /// The sentence that the message bar adds when no credential helper or SSH key could answer (GITBASE-041, GITBASE-042).
 const CREDENTIAL_HELP: &str = "Set up a credential helper for this server, or an SSH key that the ssh-agent knows.";
@@ -254,6 +254,11 @@ impl BarMessage {
     /// Returns the text.
     pub(crate) fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Returns the text as the bar draws it, in which no name from the repository changes how it is written (GITBASE-090).
+    pub(crate) fn shown_text(&self) -> String {
+        shown_in_lines(&self.text)
     }
 
     /// Returns everything that Git and the user's hooks wrote, when the message is about a failure (GITBASE-035).

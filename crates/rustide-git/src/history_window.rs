@@ -31,22 +31,22 @@ use crate::{
     agent_paths::{check_named, path_argument},
     author_pictures::AuthorPictureCommit,
     bar_message::BarMessage,
+    changes_commands::{FETCH, MANAGE_BRANCHES, PULL, PUSH_REMOTE, SYNC, VIEW_FILE_HISTORY},
     changes_model::{shown_in_lines, shown_on_one_line},
     commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
     commit_file_tree::CommitTreeRow,
     compare_commands::may_read,
-    git_commands::{CLOSE_MESSAGE, REFRESH},
+    git_commands::{CHECKOUT_BRANCH, CLOSE_MESSAGE, REFRESH, SET_BRANCH_FILTER, VIEW_GIT_REPOSITORY as OPEN_GIT_REPOSITORY},
     git_settings::CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
     history_author::{color_index, initials},
     history_commands::{
-        AMEND_COMMIT_MESSAGE, CANCEL_EDIT_COMMIT_MESSAGE, CANCEL_NEW_TAG, CANCEL_SQUASH, CHECKOUT_BRANCH, CLEAR_TOGGLED_BRANCHES, CLOSE_COMMIT_DETAILS,
-        CONFIRM_NEW_TAG, CONFIRM_SQUASH, COPY_COMMIT_DETAILS, COPY_COMMIT_ID, EDIT_COMMIT_MESSAGE, FETCH, GO_TO_CHILD, GO_TO_PARENT, GRAPH_COLOR_NAMES,
-        KEY_CONTEXT, MANAGE_BRANCHES, NEW_TAG, OPEN_COMMIT_DETAILS_IN_TAB, PULL, PUSH, REVERT_COMMIT, SELECT_BRANCH, SELECT_COMMIT, SELECT_COMMIT_WITH_CTRL,
-        SET_BRANCH_FILTER, SET_HISTORY_FILTER, SET_NEW_TAG_MESSAGE, SET_NEW_TAG_NAME, SET_SQUASH_MESSAGE, SHOW_COMMIT_DETAILS, SHOW_NEW_TAG_DIALOG,
-        SHOW_SQUASH_DIALOG, SQUASH_COMMITS, SYNC, TOGGLE_BRANCH_FOLDER, TOGGLE_BRANCH_IN_HISTORY, TOGGLE_BRANCHES_PANE, TOGGLE_COMMIT_DETAILS_FULL_HEIGHT,
-        TOGGLE_FIRST_PARENT, TOGGLE_HISTORY_BAND, TOGGLE_LOCAL_BRANCH_LABELS, TOGGLE_REMOTE_BRANCH_LABELS, TOGGLE_TAG_LABELS, TOGGLE_UNSYNCED_ONLY,
-        VIEW_FILE_HISTORY, VIEW_GIT_REPOSITORY as OPEN_GIT_REPOSITORY, branch_context_menu, commit_context_menu, details_changes_menu, details_more_menu,
-        remote_folder_context_menu, reset_submenu, tag_context_menu, window_commands,
+        AMEND_COMMIT_MESSAGE, CANCEL_EDIT_COMMIT_MESSAGE, CANCEL_NEW_TAG, CANCEL_SQUASH, CLEAR_TOGGLED_BRANCHES, CLOSE_COMMIT_DETAILS, CONFIRM_NEW_TAG,
+        CONFIRM_SQUASH, COPY_COMMIT_DETAILS, COPY_COMMIT_ID, EDIT_COMMIT_MESSAGE, GO_TO_CHILD, GO_TO_PARENT, GRAPH_COLOR_NAMES, KEY_CONTEXT, NEW_TAG,
+        OPEN_COMMIT_DETAILS_IN_TAB, REVERT_COMMIT, SELECT_BRANCH, SELECT_COMMIT, SELECT_COMMIT_WITH_CTRL, SET_HISTORY_FILTER, SET_NEW_TAG_MESSAGE,
+        SET_NEW_TAG_NAME, SET_SQUASH_MESSAGE, SHOW_COMMIT_DETAILS, SHOW_NEW_TAG_DIALOG, SHOW_SQUASH_DIALOG, SQUASH_COMMITS, TOGGLE_BRANCH_FOLDER,
+        TOGGLE_BRANCH_IN_HISTORY, TOGGLE_BRANCHES_PANE, TOGGLE_COMMIT_DETAILS_FULL_HEIGHT, TOGGLE_FIRST_PARENT, TOGGLE_HISTORY_BAND,
+        TOGGLE_LOCAL_BRANCH_LABELS, TOGGLE_REMOTE_BRANCH_LABELS, TOGGLE_TAG_LABELS, TOGGLE_UNSYNCED_ONLY, branch_context_menu, commit_context_menu,
+        details_changes_menu, details_more_menu, remote_folder_context_menu, reset_submenu, tag_context_menu, window_commands,
     },
     history_details_tab::open_commit_details_tab,
     history_dialogs::{open_new_tag_dialog, open_squash_dialog},
@@ -2344,7 +2344,7 @@ impl GitRepositoryWindow {
         let has_branch = snapshot.is_some_and(|snapshot| snapshot.branch.is_some());
         let links: [(&'static str, CommandId, bool); 2] = match kind {
             BandKind::Incoming => [("Fetch", FETCH, can_use), ("Pull", PULL, can_use && follows_server_branch)],
-            BandKind::Local => [("Push", PUSH, can_use && has_branch), ("Sync", SYNC, can_use && follows_server_branch)],
+            BandKind::Local => [("Push", PUSH_REMOTE, can_use && has_branch), ("Sync", SYNC, can_use && follows_server_branch)],
         };
         links.into_iter().map(|(label, command, is_enabled)| (label, command, is_enabled && CommandDispatcher::is_implemented(app, command))).collect()
     }
@@ -2741,7 +2741,7 @@ impl GitRepositoryWindow {
             .child(div().flex_none().child(icon(glyph, window)));
         if let Some(commit) = bar.commit_link().filter(|_| bar.text().starts_with("Commit ")) {
             let short = short_id(commit);
-            let text = bar.text().to_owned();
+            let text = bar.shown_text();
             let rest = text.strip_prefix("Commit ").unwrap_or_default().to_owned();
             let after = rest.strip_prefix(short.as_str()).unwrap_or_default().to_owned();
             let before = "Commit ".to_owned();
@@ -2772,7 +2772,7 @@ impl GitRepositoryWindow {
                     .child(after),
             );
         } else {
-            element = element.child(div().flex_1().min_w_0().whitespace_normal().child(bar.text().to_owned()));
+            element = element.child(div().flex_1().min_w_0().whitespace_normal().child(bar.shown_text()));
         }
         if let Some(action) = bar.action() {
             let command = action.command;

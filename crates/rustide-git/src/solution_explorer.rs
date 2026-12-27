@@ -19,16 +19,13 @@ use rustide_workspace::NodeKind;
 
 use crate::{
     ChangeKind, GitService, RepositoryPath, RepositorySnapshot,
-    changes_commands::{COMPARE_WITH_UNMODIFIED, IGNORE_AND_UNTRACK, STAGE, TOGGLE_ANNOTATE, UNDO_CHANGES, UNSTAGE, VIEW_FILE_HISTORY},
+    changes_commands::{COMMIT_OR_STASH, COMPARE_WITH_UNMODIFIED, IGNORE_AND_UNTRACK, STAGE, TOGGLE_ANNOTATE, UNDO_CHANGES, UNSTAGE, VIEW_FILE_HISTORY},
     changes_rows::absolute_path_text,
     solution_explorer_status::SolutionExplorerStatus,
 };
 
 /// The identifier of the provider among the Solution Explorer's providers (GITLINK-001).
 const PROVIDER_ID: &str = "git";
-
-/// The command of Git > Commit or Stash... (GITMENU-001).
-const COMMIT_OR_STASH: CommandId = CommandId::new("git.commit-or-stash");
 
 /// Registers Git's provider for the Solution Explorer, whose answers come from `git_service`. It does not keep the service alive: once it is gone, the
 /// provider answers nothing.

@@ -6,7 +6,7 @@ use rustide_user_interface::{CommandDispatcher, SettingsRegistry};
 
 use crate::{
     RepositorySnapshot, Stash,
-    git_commands::VIEW_STASH_CHANGES,
+    git_commands::{VIEW_GIT_CHANGES, VIEW_STASH_CHANGES},
     git_service::TOGGLE_TOOLBAR_ACTION,
     git_settings::{SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC},
 };
@@ -125,6 +125,8 @@ pub(crate) const OPEN_IN_BROWSER: CommandId = CommandId::new("git.open-in-browse
 pub(crate) const OPEN_IN_FILE_MANAGER: CommandId = CommandId::new("git.open-in-file-manager");
 /// Opens a terminal in the repository's folder (GITREMOTE-022).
 pub(crate) const OPEN_IN_TERMINAL: CommandId = CommandId::new("git.open-in-terminal");
+/// Offers to commit or to stash the changes (GITMENU-001).
+pub(crate) const COMMIT_OR_STASH: CommandId = CommandId::new("git.commit-or-stash");
 /// Creates a repository for the solution, shown until stage 7 (GITCHANGES-010).
 pub(crate) const CREATE_REPOSITORY: CommandId = CommandId::new("git.create-repository");
 
@@ -161,12 +163,12 @@ const OPENED_FILE: &[CommandParameter] = &[
 
 /// Returns the command that shows the Git Changes window (GITCHANGES-002).
 pub(crate) fn show_command() -> Command {
-    Command::new(CommandId::new("view.git-changes"), "Git Changes").with_shortcut("Ctrl+0, Ctrl+G")
+    Command::new(VIEW_GIT_CHANGES, "Git Changes").with_shortcut("Ctrl+0, Ctrl+G")
 }
 
 /// Returns the command of Git > Commit or Stash..., which shows the Git Changes window with the focus in its message box (GITMENU-001).
 pub(crate) fn commit_or_stash_command() -> Command {
-    Command::new(CommandId::new("git.commit-or-stash"), "Commit or Stash...")
+    Command::new(COMMIT_OR_STASH, "Commit or Stash...")
 }
 
 /// Returns the commands of the window that act on its rows and sections (GITCHANGES-090).

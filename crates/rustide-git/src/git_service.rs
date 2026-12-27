@@ -42,7 +42,7 @@ use crate::{
     branches_data::BranchesData,
     change_marks,
     changed_file_telling::{ChangedFileTelling, ToldFiles},
-    changes_commands::{MANAGE_REMOTES, OPEN_IN_BROWSER, STAGE_RENAME},
+    changes_commands::{MANAGE_REMOTES, OPEN_IN_BROWSER, STAGE_RENAME, TOGGLE_AMEND},
     changes_questions::{
         AMEND_ANSWER, AmendFacts, CANCEL_ANSWER, STAGE_ANYWAY_ANSWER, StageMarkersFacts, UNDO_ANSWER, UndoFacts, amend_question, register_change_questions,
         stage_markers_question, undo_question,
@@ -105,9 +105,6 @@ pub(crate) const TOGGLE_TOOLBAR_ACTION: CommandId = CommandId::new("git.toggle-t
 /// The argument of [`TOGGLE_TOOLBAR_ACTION`]: `fetch`, `pull`, `push` or `sync`.
 const TOOLBAR_ACTION: &[CommandParameter] =
     &[CommandParameter { name: "action", description: "The button: fetch, pull, push or sync.", kind: ParameterKind::Text, is_required: true }];
-
-/// The command that ticks or unticks the Amend check box (GITCHANGES-070).
-pub(crate) const TOGGLE_AMEND: CommandId = CommandId::new("git.toggle-amend");
 
 /// How long nothing has to change before the repository is read again (GITBASE-013).
 const PAUSE: Duration = Duration::from_millis(500);

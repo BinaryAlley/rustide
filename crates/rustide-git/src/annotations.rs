@@ -162,12 +162,12 @@ impl Annotations {
     }
 }
 
-/// Returns where each line of `shown` comes from. Lines that differ only in how they end are the same.
+/// Returns where each line of `shown` comes from. Lines that differ only in how they end, or in white space at their ends, are the same (GITLINK-042).
 fn line_origins(stored: &StoredText, shown: &TextSnapshot) -> Arc<[LineOrigin]> {
     let committed = TextSnapshot::new(&stored.text, shown.version());
     let counted = counted_lines(stored, &committed);
     // Nobody stops the comparison, so there always is one.
-    let compared = TextComparison::try_new(&committed, shown, WhiteSpaceAtEnds::Counted, &AtomicBool::new(false));
+    let compared = TextComparison::try_new(&committed, shown, WhiteSpaceAtEnds::Ignored, &AtomicBool::new(false));
     let mut origins = vec![LineOrigin::Changed; shown.line_count()];
     let rows = compared.iter().flat_map(|comparison| (0..comparison.row_count()).filter_map(|row| comparison.row(row)));
     for row in rows.filter(|row| row.is_equal) {

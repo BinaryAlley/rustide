@@ -96,7 +96,7 @@ impl ComparisonDocument {
         };
         match found {
             Some(difference) => {
-                self.forget_first_press();
+                self.forget_first_press(context);
                 self.show_difference(&comparison, difference, context);
                 Ok(())
             }

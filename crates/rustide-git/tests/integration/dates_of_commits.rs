@@ -65,3 +65,29 @@ fn read_history_when_a_commit_has_a_date_that_git_cannot_write_should_leave_out_
         assert!(refs.is_ok(), "{case}: {refs:?}");
     }
 }
+
+/// Covers GITBASE-097 and GITSTASH-002: a stash with such a date has none, and the other stashes stay with theirs.
+#[test]
+fn start_read_when_a_stash_has_a_date_that_git_cannot_write_should_leave_out_its_date_alone() {
+    for (case, date) in DATES {
+        // Arrange
+        let repository = TestRepository::new().expect("git works");
+        repository.commit_file("a.txt", "a\n").expect("git works");
+        repository.write("a.txt", "b\n").expect("the file can be written");
+        repository.git(["stash", "push", "--quiet", "--message", "ordinary"]).expect("git works");
+        let [tree, head] = ["HEAD^{tree}", "HEAD"].map(|name| repository.git(["rev-parse", name]).expect("git works").trim().to_owned());
+        let person = format!("Ada <ada@example.invalid>{date}");
+        let commit = format!("tree {tree}\nparent {head}\nparent {head}\nauthor {person}\ncommitter {person}\n\nOn main: strange\n");
+        let id = repository.git_in(&repository.folder(), ["hash-object", "-t", "commit", "-w", "--stdin", "--literally"], commit.as_bytes());
+        repository.git(["stash", "store", "--message", "On main: strange", id.expect("git works").trim()]).expect("git works");
+
+        // Act
+        let read = snapshot(&repository).expect("the repository is read");
+
+        // Assert
+        let stashes: Vec<_> = read.stashes.iter().map(|stash| (stash.message.as_str(), stash.place.as_str(), stash.date.is_empty())).collect();
+        assert_eq!(stashes, [("strange", "stash@{0}", true), ("ordinary", "stash@{1}", false)], "{case}");
+        let ordinary = read.stashes.last().expect("the ordinary stash");
+        assert!(ordinary.timestamp > 0 && ordinary.date.len() == "2026-12-21 09:29:03 +0200".len(), "{case}: {ordinary:?}");
+    }
+}

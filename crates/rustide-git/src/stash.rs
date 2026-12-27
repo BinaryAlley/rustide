@@ -26,7 +26,7 @@ pub struct Stash {
     pub message: String,
     /// The branch it was made on, or empty when Git's description does not name one.
     pub branch: String,
-    /// The date it was made, as Git prints it.
+    /// The date it was made, as Git prints it, or empty when it is none (GITBASE-097).
     pub date: String,
     /// The date it was made, in seconds since 1 January 1970 UTC.
     pub timestamp: i64,
@@ -47,14 +47,18 @@ impl Stash {
     /// Returns the dimmer text that follows the message in the row of the Stashes section (GITSTASH-002), such as
     /// ` · feature/cart-total · 2 hours ago`, where `now` is the present moment in seconds since 1 January 1970 UTC.
     pub(crate) fn row_detail(&self, now: i64) -> String {
-        let age = age_text(self.timestamp, now);
         let branch = self.branch.trim();
+        if self.date.is_empty() {
+            return if branch.is_empty() { String::new() } else { format!(" · {branch}") };
+        }
+        let age = age_text(self.timestamp, now);
         if branch.is_empty() { format!(" · {age}") } else { format!(" · {branch} · {age}") }
     }
 
     /// Returns the tooltip of its row: the message, the date and the number of files (GITSTASH-002).
     pub(crate) fn tooltip(&self) -> String {
-        format!("{}\n{}\n{} {}", self.message, self.date, self.file_count, files_word(self.file_count))
+        let date = if self.date.is_empty() { String::new() } else { format!("{}\n", self.date) };
+        format!("{}\n{date}{} {}", self.message, self.file_count, files_word(self.file_count))
     }
 
     /// Returns the stash as the state `git.stashes` shows it (GITSTASH-030).

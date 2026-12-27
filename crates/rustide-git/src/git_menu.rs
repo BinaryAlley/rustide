@@ -10,6 +10,9 @@ use rustide_user_interface::{
 
 use crate::{
     GitService,
+    changes_commands::{
+        COMMIT_OR_STASH, CREATE_REPOSITORY, FETCH, MANAGE_BRANCHES, MANAGE_REMOTES, NEW_BRANCH, OPEN_IN_FILE_MANAGER, OPEN_IN_TERMINAL, PULL, PUSH_REMOTE, SYNC,
+    },
     git_commands::{LOCAL_REPOSITORIES_LABEL, SWITCH_REPOSITORY, VIEW_GIT_REPOSITORY},
     git_service::handler,
 };
@@ -19,39 +22,6 @@ const GIT_MENU: &[&str] = &["Git"];
 
 /// File > Clone Repository... (MENUBAR-020), which row 1 of the Git menu repeats (GITMENU-001).
 const CLONE_REPOSITORY: CommandId = CommandId::new("file.clone-repository");
-
-/// Row 2: Create Git Repository... (GITMENU-001, GITMENU-004).
-const CREATE_REPOSITORY: CommandId = CommandId::new("git.create-repository");
-
-/// Row 4: Commit or Stash... (GITMENU-001).
-const COMMIT_OR_STASH: CommandId = CommandId::new("git.commit-or-stash");
-
-/// Row 5: Fetch (GITREMOTE-030).
-const FETCH: CommandId = CommandId::new("git.fetch");
-
-/// Row 6: Pull (GITREMOTE-032).
-const PULL: CommandId = CommandId::new("git.pull");
-
-/// Row 7: Push (GITREMOTE-040).
-const PUSH: CommandId = CommandId::new("git.push");
-
-/// Row 8: Sync (GITREMOTE-050).
-const SYNC: CommandId = CommandId::new("git.sync");
-
-/// Row 9: New Branch... (GITBRANCH-040).
-const NEW_BRANCH: CommandId = CommandId::new("git.new-branch");
-
-/// Row 11: Manage Branches (GITMENU-001).
-const MANAGE_BRANCHES: CommandId = CommandId::new("git.manage-branches");
-
-/// Row 12: Open in File Explorer (GITREMOTE-022).
-const OPEN_IN_FILE_MANAGER: CommandId = CommandId::new("git.open-in-file-manager");
-
-/// Row 13: Open in Command Prompt (GITREMOTE-022).
-const OPEN_IN_TERMINAL: CommandId = CommandId::new("git.open-in-terminal");
-
-/// Row 14: Manage Remotes... (GITREMOTE-060).
-const MANAGE_REMOTES: CommandId = CommandId::new("git.manage-remotes");
 
 /// Row 15: Settings (GITMENU-001).
 const SHOW_SETTINGS: CommandId = CommandId::new("git.show-settings");
@@ -183,7 +153,7 @@ fn menu_groups() -> [(&'static str, Vec<MenuItem>); 6] {
             ],
         ),
         ("git.menu.commit", vec![MenuItem::Command(COMMIT_OR_STASH)]),
-        ("git.menu.remote", vec![MenuItem::Command(FETCH), MenuItem::Command(PULL), MenuItem::Command(PUSH), MenuItem::Command(SYNC)]),
+        ("git.menu.remote", vec![MenuItem::Command(FETCH), MenuItem::Command(PULL), MenuItem::Command(PUSH_REMOTE), MenuItem::Command(SYNC)]),
         (
             "git.menu.branches",
             vec![

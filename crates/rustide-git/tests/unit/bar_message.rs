@@ -108,3 +108,16 @@ fn to_json_when_there_are_details_should_hold_all_that_git_wrote() {
     ];
     assert_eq!(states, expected);
 }
+
+/// Covers GITBASE-090: a name with control characters or marks that turn the direction of writing is drawn with replacement characters.
+#[test]
+fn shown_text_when_a_name_changes_how_it_is_written_should_replace_its_marks() {
+    // Arrange
+    let message = BarMessage::warning("The branch \u{202E}niam\u{1b}[31m was not found.\nTry another one.");
+
+    // Act
+    let shown = message.shown_text();
+
+    // Assert
+    assert_eq!(shown, "The branch \u{FFFD}niam\u{FFFD}[31m was not found.\nTry another one.");
+}

@@ -17,7 +17,7 @@ use rustide_editor_view::{
 };
 use rustide_language::{LanguageService, ReferenceCount, fixtures::FakeLanguageService};
 use rustide_text::{ComparedSide, TextEncoding};
-use rustide_user_interface::{CommandDispatcher, DocumentEntry, DocumentView, StateRegistry, active_document, register_indicator_margin};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, DocumentView, StateRegistry, StatusMessage, active_document, register_indicator_margin};
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
@@ -605,4 +605,37 @@ fn take_versions_when_one_does_not_exist_any_more_should_be_empty_there() {
     let state = state(&fixture);
     assert_eq!((&state["left"]["version"], &state["right"]["version"]), (&json!("Does not exist"), &json!("e5f6a7b8")), "{state}");
     assert_eq!((&state["removedLineCount"], &state["addedLineCount"]), (&json!(0), &json!(2)), "{state}");
+}
+
+/// Covers COMPARE-041: what the status bar says after the first press goes away when the caret moves and when the other file is opened, and another message
+/// stays.
+#[test]
+fn step_when_something_else_is_done_should_take_back_what_the_status_bar_says() {
+    let cases: [(&str, &[&'static str], &str); 4] = [
+        ("the first press", &[], "Press F8 again for the next file."),
+        ("the caret moves", &["editor.caret-right"], StatusMessage::READY),
+        ("another difference", &["comparison.previous-difference"], StatusMessage::READY),
+        ("the second press", &["comparison.next-difference"], StatusMessage::READY),
+    ];
+    for (case, commands, expected) in cases {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let (_comparison, _list) =
+            hold_in_list(&fixture, two_differences(), StepDirection::Previous, &[StepDirection::Next]).expect("the comparison is created");
+        fixture.run("comparison.next-difference", &[]);
+
+        // Act
+        for command in commands {
+            fixture.run(command, &[]);
+        }
+
+        // Assert
+        assert_eq!(status(&fixture), expected, "case: {case}");
+    }
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let (_comparison, _list) = hold_in_list(&fixture, two_differences(), StepDirection::Previous, &[StepDirection::Next]).expect("the comparison is created");
+    fixture.run("comparison.next-difference", &[]);
+    fixture.context.update(|app| StatusMessage::set(app, "Something else."));
+    fixture.run("editor.caret-right", &[]);
+    assert_eq!(status(&fixture), "Something else.");
 }

@@ -130,3 +130,16 @@ fn stashed_file_count_when_files_are_staged_and_new_should_count_what_goes_aside
     assert_eq!(all, 3, "a.txt, new.txt and staged.txt");
     assert_eq!(keeps_staged, 2, "a.txt and staged.txt, as new.txt stays where it is");
 }
+
+/// Covers GITBASE-097: a stash whose date is none has no age in its row and no line for the date in its tooltip.
+#[test]
+fn stash_when_it_has_no_date_should_leave_out_age_and_date() {
+    // Arrange
+    let shown = Stash { date: String::new(), ..stash(0) };
+
+    // Act
+    let texts = (shown.row_detail(1_800_000_000), shown.tooltip());
+
+    // Assert
+    assert_eq!(texts, (" · feature/cart-total".to_owned(), "cart rounding\n4 files".to_owned()));
+}

@@ -197,7 +197,8 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
     does not take for one of the repository, is one that is not in the repository.
 - **GITLINK-042** (L4) — Lines changed since the last commit show "Not committed" (decision; the product "Local",
   observed). Rustide compares the text of that commit with the shown one for it, so line endings and the encoding make
-  no line a changed one (decision). The empty line behind the last line break has no note.
+  no line a changed one (decision). Neither does white space at the beginning or the end of a line: such a line keeps
+  the commit that it had (observed 2026-12-27). The empty line behind the last line break has no note.
 - **GITLINK-043** (L4) — A click on the id shows the commit's details in a tab (observed; GITHISTORY-050), from
   stage 6 on. A block's tooltip gives the whole id, author and committer with e-mail addresses and dates, whether the
   lines were added or changed, their numbers, the repository's and the file's path, and the whole message (observed).

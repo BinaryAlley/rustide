@@ -299,9 +299,10 @@ All of this is a decision of 2026-12-18.
   2026-12-19).
   - Names, e-mail addresses and messages of commits, and the names of files, branches, tags and stashes, can hold
     control characters and marks that turn the direction of writing, with which one text can look like another. Wherever
-    Rustide draws them, in the notes beside lines, tooltips, the history and the details of a commit, each such character
-    is one replacement character. A text of several lines keeps its line breaks and tabs. States have the texts as they
-    are, because JSON escapes such characters (decision, 2026-12-27).
+    Rustide draws them, in the notes beside lines, tooltips, the history and the details of a commit, questions and the
+    message bar, each such character is one replacement character. A text of several lines keeps its line breaks and
+    tabs. States have the texts as they are, because JSON escapes such characters; for questions QUESTION-068 holds
+    (decision, 2026-12-27).
 - **GITBASE-091** (stage 1) — **What is taken out of addresses and messages** (GITBASE-036): everything between `://` and
   `@`, and everything from a `?` or `#` on. The user name of the short form `git@server:path` is no secret and stays.
 - **GITBASE-092** (stage 1) — **A copied file**, which Git reports only when it is set up to look for copies, has the
@@ -321,8 +322,8 @@ All of this is a decision of 2026-12-18.
   no signatures of commits, so it has Git leave them alone whatever `log.showSignature` says: no reading starts
   `gpg.program`, also not that of the history, which an agent can open (decision, 2026-12-26). When an agent
   could have changed what such a filter does, reading waits for a person (GITBASE-103). A commit can have a date that Git
-  cannot write, such as one before 1970 or one that is no number. That commit has no date, everywhere, and everything
-  else of the repository is read as usual (decision, 2026-12-27).
+  cannot write, such as one before 1970 or one that is no number. That commit has no date, everywhere, a stash no age,
+  and everything else of the repository is read as usual (decision, 2026-12-27).
 - **GITBASE-096** (stage 1) — **Name and e-mail address for commits** are set with `git.set-identity` (`name`, `email`,
   `scope`): `scope` is `all` for every repository, the default when left out, or `repository` for this repository
   only, and any other value is refused. For an agent it needs the permission Commit, because it decides in whose name
