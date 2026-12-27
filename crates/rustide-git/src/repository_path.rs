@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, str};
 
-use rustide_platform::{is_temporary_file, path_from_bytes};
+use rustide_platform::{is_temporary_file, path_from_bytes, small_letter};
 
 /// The bytes that are written as a backslash and a letter, with that letter.
 const ESCAPE_LETTERS: [(u8, char); 9] =
@@ -54,7 +54,7 @@ impl RepositoryPath {
 
     /// Returns whether `other` is the same path when letters that differ only in their case count as the same.
     pub(crate) fn is_same_ignoring_case(&self, other: &Self) -> bool {
-        self.0.eq_ignore_ascii_case(&other.0)
+        is_same_name_ignoring_case(&self.0, &other.0)
     }
 
     /// Returns the path as this computer writes it, or `None` when no file here can have that name (see [`path_from_bytes`]).
@@ -117,6 +117,12 @@ fn unquoted(quoted: &[u8]) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// Returns whether two names or paths are the same when letters that differ only in their case count as the same, also those outside of ASCII. Of names that
+/// are not text only the ASCII letters do.
+pub(crate) fn is_same_name_ignoring_case(one: &[u8], other: &[u8]) -> bool {
+    let is_same_text = |(one, other): (&str, &str)| one.chars().map(small_letter).eq(other.chars().map(small_letter));
+    one.eq_ignore_ascii_case(other) || (!one.is_ascii() && str::from_utf8(one).ok().zip(str::from_utf8(other).ok()).is_some_and(is_same_text))
+}
 #[cfg(test)]
 #[path = "../tests/unit/repository_path.rs"]
 mod tests;

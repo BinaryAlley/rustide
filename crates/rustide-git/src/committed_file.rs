@@ -17,7 +17,7 @@ use rustide_workspace::TextFile;
 
 use crate::{
     CommittedVersion, GitMessage, GitProgram, IndexStage, RepositoryPath, StoredText, commit_files::finish_reading, history_read,
-    repository_snapshot::document_path_in,
+    repository_path::is_same_name_ignoring_case, repository_snapshot::document_path_in,
 };
 
 /// How many times larger a text can be in the form that Git stores than in the one that a checkout writes. A character takes at most three bytes in UTF-8 for
@@ -234,10 +234,15 @@ fn find_in_index(program: &GitProgram, top_folder: &Path, stage: IndexStage, pat
 ///
 /// Returns why it cannot be told: Git cannot read the index, or it has several files whose names differ from this one only in letter case.
 pub(crate) fn spelled_in_index(program: &GitProgram, top_folder: &Path, path: &RepositoryPath) -> Result<Option<RepositoryPath>, GitMessage> {
-    let mut wanted = OsString::from(if ignores_letter_case() { ":(top,icase,literal)" } else { ":(top,literal)" });
-    wanted.push(path_on_this_computer(path)?);
+    let name = path_on_this_computer(path)?;
     let mut command = program.reading_command(&["ls-files", "-z", "--"]);
-    let output = finish_reading(command.arg(wanted).current_dir(top_folder).stdin(Stdio::null()))?;
+    // Git ignores the case of ASCII letters alone. So a name with others is looked for in the whole list, which takes longer in a large repository.
+    if path.as_bytes().is_ascii() || !ignores_letter_case() {
+        let mut wanted = OsString::from(if ignores_letter_case() { ":(top,icase,literal)" } else { ":(top,literal)" });
+        wanted.push(name);
+        command.arg(wanted);
+    }
+    let output = finish_reading(command.current_dir(top_folder).stdin(Stdio::null()))?;
     let names = output.split(|byte| *byte == 0).map(|name| RepositoryPath::from_bytes(name.to_vec()));
     let mut found: Vec<RepositoryPath> = names.filter(|name| name.is_same_ignoring_case(path)).collect();
     // A file in conflict is there more than once.
@@ -409,7 +414,7 @@ fn find_tree_entry(program: &GitProgram, top_folder: &Path, tree: &str, wanted: 
             }
         }
         let Some(entry) = parse_tree_entry(&raw) else { continue };
-        if entry.is_tree != wants_tree || !entry.name.eq_ignore_ascii_case(wanted) {
+        if entry.is_tree != wants_tree || !is_same_name_ignoring_case(&entry.name, wanted) {
             continue;
         }
         if entry.name == wanted {

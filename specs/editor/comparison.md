@@ -582,8 +582,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - Nothing else goes out of the index for the lines. Where it has a folder with the name of the file, or a file where the
     path needs a folder, nothing is done and the message says what to unstage first (decision, 2026-12-27).
   - The file is the one that the index has, or else the last commit, also when the project spells its name in other letter
-    cases and the system ignores them. A file spelled exactly so comes first; when several others differ from the name
-    only in letter case, nothing is done (decision, 2026-12-27).
+    cases and the system ignores them, those of letters outside of ASCII too. A file spelled exactly so comes first; when
+    several others differ from the name only in letter case, nothing is done (decision, 2026-12-27).
   - The message is "Cart.cs has changed since then. Nothing was staged.", or "unstaged" or "undone" (decision).
   - While the texts are compared again after a change, a difference that is named by its number is refused with a message
     that says so, because the numbers can be others afterwards. The difference with the caret can still be taken

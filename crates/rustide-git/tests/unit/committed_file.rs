@@ -82,6 +82,22 @@ fn resolve_path_when_the_letters_differ_in_case_should_return_the_trees_spelling
     assert_eq!(resolved, Some(RepositoryPath::from_bytes(b"Folder/Note.txt".to_vec())));
 }
 
+/// Covers GITLINK-030 and COMPARE-080: letters outside of ASCII are no other than those in it, in the names of files and of folders.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn resolve_path_when_other_letters_than_ascii_differ_in_case_should_return_the_trees_spelling() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    repository.commit_file("\u{c4}pfel/\u{dc}bung.txt", "a\n").expect("the file is committed");
+    let commit = repository.git(["rev-parse", "HEAD"]).expect("git works");
+    let path = |name: &str| RepositoryPath::from_bytes(name.as_bytes().to_vec());
+
+    // Act
+    let resolved = resolve_path(&repository.program(), &repository.folder(), &commit, &path("\u{e4}pfel/\u{fc}bung.txt"));
+
+    // Assert
+    assert_eq!(resolved, Some(path("\u{c4}pfel/\u{dc}bung.txt")));
+}
 /// Covers GITLINK-032: a committed file with a byte order mark is read as the editor reads it, without the mark and in its encoding.
 #[test]
 fn read_when_the_committed_file_has_a_byte_order_mark_should_return_the_decoded_text_without_it() {

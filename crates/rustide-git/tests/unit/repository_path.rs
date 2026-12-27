@@ -89,3 +89,26 @@ proptest! {
         prop_assert_eq!(parsed, Some(original));
     }
 }
+
+/// Covers COMPARE-080: names are the same in either case of any letter that has just two, and no letter counts as a similar one.
+#[test]
+fn is_same_ignoring_case_when_letters_differ_should_go_by_their_case_alone() {
+    let cases: [(&str, &[u8], &[u8], bool); 7] = [
+        ("ASCII", b"src/Cart.cs", b"SRC/cart.cs", true),
+        ("another letter", "\u{dc}bung.cs".as_bytes(), "\u{fc}bung.CS".as_bytes(), true),
+        ("another alphabet", "\u{416}.cs".as_bytes(), "\u{436}.cs".as_bytes(), true),
+        ("a letter without the dots", "\u{dc}bung.cs".as_bytes(), b"Ubung.cs", false),
+        ("the sign for Kelvin", "\u{212a}.cs".as_bytes(), b"k.cs", false),
+        ("a longer name", "\u{dc}b.cs".as_bytes(), "\u{fc}b.css".as_bytes(), false),
+        ("no text", b"\xFFa.cs", b"\xFFA.cs", true),
+    ];
+    for (case, one, other, expected) in cases {
+        let [one, other] = [one, other].map(|name| RepositoryPath::from_bytes(name.to_vec()));
+
+        // Act
+        let is_same = [one.is_same_ignoring_case(&other), other.is_same_ignoring_case(&one)];
+
+        // Assert
+        assert_eq!(is_same, [expected; 2], "case: {case}");
+    }
+}
