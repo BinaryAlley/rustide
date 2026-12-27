@@ -19,6 +19,7 @@ mod comparison_of_versions;
 mod comparison_options;
 mod comparison_state;
 mod comparison_summary;
+mod comparison_sweep;
 mod completion_list_view;
 mod corner_box;
 mod csharp_options;
