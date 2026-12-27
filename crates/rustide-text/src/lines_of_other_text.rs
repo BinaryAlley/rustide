@@ -131,15 +131,11 @@ fn add_other_breaks(edits: &mut Vec<TextEdit>, text: &TextSnapshot, lines: Range
     Some(())
 }
 
-/// Adds that `text` comes in the place of `range` to `edits`, which all lie before it. Edits that touch become one.
+/// Adds that `text` comes in the place of `range` to `edits`, which all lie before it. Edits that touch stay apart, so that a caret between them, such as one
+/// at the start of the first line that differs, keeps its line.
 fn add_edit(edits: &mut Vec<TextEdit>, range: Range<ByteOffset>, text: &str) {
-    match edits.last_mut().filter(|last| last.range.end == range.start) {
-        Some(last) => {
-            last.range.end = range.end;
-            last.text.push_str(text);
-        }
-        None if range.is_empty() && text.is_empty() => {}
-        None => edits.push(TextEdit { range, text: text.to_owned() }),
+    if !range.is_empty() || !text.is_empty() {
+        edits.push(TextEdit { range, text: text.to_owned() });
     }
 }
 
