@@ -4,6 +4,7 @@ use std::{fs, path::Path};
 
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::MAXIMUM_COMPARED_BYTES;
+use rustide_testkit::link_folder;
 use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, OUTSIDE_REFUSAL, StateRegistry};
 use serde_json::{Value, json};
 
@@ -100,6 +101,31 @@ fn compare_files_when_a_file_cannot_be_compared_should_say_why() {
     assert_eq!(missing, CommandOutcome::Completed, "the disk is looked at in the background");
     assert!(status(&fixture).contains("Gone.cs"), "{}", status(&fixture));
     assert_eq!(read(&fixture, "comparison.active"), Value::Null);
+}
+
+/// Covers COMPARE-066: a file is not compared with itself either when one of the paths comes to it through a link, which is looked up in the background.
+#[test]
+fn compare_files_when_a_link_leads_to_the_same_file_should_say_so() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let seed = fixture.file("Seed.cs", "one").expect("the file can be written");
+    let [folder, link] = ["Folder", "Link"].map(|name| seed.with_file_name(name));
+    fs::create_dir_all(&folder).expect("the folder can be made");
+    fs::write(folder.join("Same.cs"), "one").expect("the file can be written");
+    fs::write(folder.join("Other.cs"), "two").expect("the file can be written");
+    link_folder(&folder, &link).expect("a link can be made");
+
+    // Act
+    let outcome = compare_files(&fixture, &link.join("Same.cs"), &folder.join("Same.cs"));
+    let told = status(&fixture);
+    let shown = read(&fixture, "comparison.active");
+    compare_files(&fixture, &link.join("Same.cs"), &folder.join("Other.cs"));
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed, "the disk is looked at in the background");
+    assert!(told.contains("the same file"), "{told}");
+    assert_eq!(shown, Value::Null);
+    assert_eq!(read(&fixture, "comparison.active").get("differenceCount"), Some(&json!(1)), "another file behind the link is compared");
 }
 
 /// Covers COMPARE-062 and COMPARE-066: a left file without a text, or with more than 16 MiB, is told in place of its text, and both are compared byte by byte.

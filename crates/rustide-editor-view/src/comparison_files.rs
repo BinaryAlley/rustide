@@ -50,6 +50,9 @@ const PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
+/// What is said when a file would be compared with itself.
+const SAME_FILE: &str = "Both are the same file, so there is nothing to compare.";
+
 /// What an agent reads in the place of a message that names a file which it may not use.
 const NOT_COMPARED: &str = "A file cannot be compared.";
 
@@ -66,7 +69,7 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
     access.check(&left, None)?;
     access.check(&right, None)?;
     if is_same_path(&left, &right) {
-        return Err("Both are the same file, so there is nothing to compare.".to_owned());
+        return Err(SAME_FILE.to_owned());
     }
     let reading = app.background_executor().spawn(async move {
         // What refuses an agent names no file.
@@ -75,6 +78,11 @@ fn compare_files(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
             Ok(metadata) if !metadata.is_file() => "it is no file",
             Err(error) if error.kind() == ErrorKind::NotFound => "it is not there",
             Ok(_) | Err(_) => {
+                // Two paths can lead to one file through a link. Both are open to an agent by now, so this tells it nothing new.
+                let [of_left, of_right] = [&left, &right].map(|path| PathDestination::of(path));
+                if of_left.path().zip(of_right.path()).is_some_and(|(left_file, right_file)| is_same_path(left_file, right_file)) {
+                    return Err(TextByReader::new(SAME_FILE.to_owned()));
+                }
                 return Ok(read_comparison(left, right, detection));
             }
         };

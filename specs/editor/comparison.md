@@ -380,7 +380,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   selected; until then its row is nowhere to be seen.
 - **COMPARE-066** (CMP-3) — **Compare With...** asks for the other file with a file picker. The file it was run on is the
   right one and can be edited; the chosen one is the left one and cannot (documented). The same file chosen twice is
-  refused with a message (decision). The left text is read when the comparison opens, and again when the same two files are
+  refused with a message, also when one of the paths leads to it through a link (decision). The left text is read when the comparison opens, and again when the same two files are
   compared once more. Agents read the title without the name of the left file, which can be
   closed to them; `comparison.active` tells it (COMPARE-105). The left file is shown as an earlier version is: when it is
   no text, has more than 16 MiB or cannot be read, COMPARE-062 and COMPARE-063 hold. One that is not there when it is
