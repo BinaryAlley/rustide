@@ -95,8 +95,8 @@ impl IndexPart {
             return Err(PartProblem::Done);
         }
         let of_same_rows = before.filter(|moved| moved.iter().all(|lines| lines.white_space == self.white_space));
-        let before = of_same_rows.or_else(|| has_same_lines(&self.seen, now).then_some(&[]));
-        if let Some(known) = before.map(|moved| self.place_after(moved, now)).transpose()?.flatten() {
+        let taken_before = of_same_rows.or_else(|| has_same_lines(&self.seen, now).then_some(&[]));
+        if let Some(known) = taken_before.map(|moved| self.place_after(moved, now)).transpose()?.flatten() {
             return Ok(known);
         }
         let [seen, source, there] = [&self.seen, &self.source, now].map(all_lines_of);

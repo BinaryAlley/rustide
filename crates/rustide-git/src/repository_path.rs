@@ -120,7 +120,7 @@ fn unquoted(quoted: &[u8]) -> Option<Vec<u8>> {
 /// Returns whether two names or paths are the same when letters that differ only in their case count as the same, also those outside of ASCII. Of names that
 /// are not text only the ASCII letters do.
 pub(crate) fn is_same_name_ignoring_case(one: &[u8], other: &[u8]) -> bool {
-    let is_same_text = |(one, other): (&str, &str)| one.chars().map(small_letter).eq(other.chars().map(small_letter));
+    let is_same_text = |(text, other_text): (&str, &str)| text.chars().map(small_letter).eq(other_text.chars().map(small_letter));
     one.eq_ignore_ascii_case(other) || (!one.is_ascii() && str::from_utf8(one).ok().zip(str::from_utf8(other).ok()).is_some_and(is_same_text))
 }
 #[cfg(test)]

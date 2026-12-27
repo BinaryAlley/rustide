@@ -234,12 +234,12 @@ fn find_in_index(program: &GitProgram, top_folder: &Path, stage: IndexStage, pat
 ///
 /// Returns why it cannot be told: Git cannot read the index, or it has several files whose names differ from this one only in letter case.
 pub(crate) fn spelled_in_index(program: &GitProgram, top_folder: &Path, path: &RepositoryPath) -> Result<Option<RepositoryPath>, GitMessage> {
-    let name = path_on_this_computer(path)?;
+    let own_path = path_on_this_computer(path)?;
     let mut command = program.reading_command(&["ls-files", "-z", "--"]);
     // Git ignores the case of ASCII letters alone. So a name with others is looked for in the whole list, which takes longer in a large repository.
     if path.as_bytes().is_ascii() || !ignores_letter_case() {
         let mut wanted = OsString::from(if ignores_letter_case() { ":(top,icase,literal)" } else { ":(top,literal)" });
-        wanted.push(name);
+        wanted.push(own_path);
         command.arg(wanted);
     }
     let output = finish_reading(command.current_dir(top_folder).stdin(Stdio::null()))?;
