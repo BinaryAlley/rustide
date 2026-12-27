@@ -1,12 +1,14 @@
 //! Behavior tests for the comparison that opens between the lines of a document, below a changed line (COMPARE-087, COMPARE-088, COMPARE-094, GITLINK-033).
 //! They run the installed Git in repositories of their own.
 
-use std::{fs, io};
+use std::{fs, io, sync::Arc};
 
 use gpui::{App, MouseButton, point, px};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_editor_view::register_text_editor;
+use rustide_editor::{NavigationOutline, StructureProvider, StructureRegion};
+use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_git::fixtures::TestRepository;
+use rustide_text::TextSnapshot;
 use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StateRegistry, install_key_bindings};
 use serde_json::{Value, json};
 
@@ -46,12 +48,50 @@ fn changed() -> String {
     lines.collect()
 }
 
+/// Knows no type in any text, which is enough for an editor to have a navigation bar.
+struct NoTypes;
+
+impl StructureProvider for NoTypes {
+    fn regions(&self, _snapshot: &TextSnapshot) -> Vec<StructureRegion> {
+        Vec::new()
+    }
+
+    fn navigation_outline(&self, snapshot: &TextSnapshot) -> Option<NavigationOutline> {
+        Some(NavigationOutline::new(Vec::new(), snapshot))
+    }
+}
+
+/// Registers a language for the files that end in `.cs`, whose editors have a navigation bar.
+fn register_language_with_navigation_bar(app: &mut App) {
+    let language = LanguageSupport {
+        can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
+        structure_provider: Some(Arc::new(NoTypes)),
+        line_comment: None,
+        classifier: None,
+        language_service: None,
+        indentation_provider: None,
+        bracket_pairs: None,
+        opening_brace_style: None,
+        new_file_contents: None,
+    };
+    register_language(app, language);
+}
+
 /// Opens a repository whose last commit has [`committed`] and whose file holds `text`, and opens the file in the text editor.
 ///
 /// # Errors
 ///
 /// Returns why that could not be set up.
 pub(crate) fn editing(text: &str) -> Result<RepositoryWindow, String> {
+    editing_after(text, |_| {})
+}
+
+/// Does what [`editing`] does, after `prepare`.
+///
+/// # Errors
+///
+/// Returns why that could not be set up.
+fn editing_after(text: &str, prepare: fn(&mut App)) -> Result<RepositoryWindow, String> {
     let set_up = || {
         let repository = TestRepository::new()?;
         repository.commit_file(FILE, &committed())?;
@@ -61,6 +101,7 @@ pub(crate) fn editing(text: &str) -> Result<RepositoryWindow, String> {
     let mut window = RepositoryWindow::open_changes_only(set_up().map_err(|error| error.to_string())?)?;
     window.git.shell.context.update(register_text_editor).map_err(|error| error.to_string())?;
     window.git.shell.context.update(install_key_bindings);
+    window.git.shell.context.update(prepare);
     let path = window.repo.path(FILE).to_string_lossy().into_owned();
     let outcome = window.run("file.open-file", &[("path", path.as_str())]);
     let shown = wait_document(&mut window, |state| value_of(state, "changesComparedWith") == json!("lastCommit"));
@@ -378,6 +419,29 @@ fn click_when_it_is_on_a_change_mark_should_open_the_view_below_the_line() {
     // Assert
     assert_eq!(wait_view(&mut window)["currentDifference"], json!(0));
     assert_eq!((line_of_view(&mut window), caret_line(&mut window)), (json!(10), json!(1)));
+}
+
+/// Covers COMPARE-087: the view has no navigation bar of its own, in either mode, so the only one is that of the document, and the comparison has one again as
+/// a tab.
+#[test]
+fn peek_difference_when_the_view_is_open_should_draw_no_navigation_bar_in_it() {
+    // Arrange
+    let mut window = editing_after(&changed(), register_language_with_navigation_bar).expect("the file opens");
+    let of_document = window.bounds("navigation-bar");
+
+    // Act
+    peek(&mut window, "10").expect("the view opens");
+    let in_view = window.bounds("navigation-bar");
+    window.run("comparison.set-view-mode", &[("mode", "sideBySide")]);
+    wait_view(&mut window);
+    let side_by_side = window.bounds("navigation-bar");
+    window.run("editor.peek-promote", &[]);
+    wait_view(&mut window);
+    let in_tab = window.bounds("navigation-bar");
+
+    // Assert
+    assert_eq!((in_view, side_by_side), (of_document, of_document));
+    assert!(in_tab.top() > of_document.top(), "below the upper line of the comparison: {in_tab:?}, {of_document:?}");
 }
 
 /// Covers COMPARE-087: the bar of the mark runs on beside the view, over its whole height, and not below a line without a mark.

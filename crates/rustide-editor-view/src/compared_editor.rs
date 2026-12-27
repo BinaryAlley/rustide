@@ -38,6 +38,8 @@ pub(crate) struct ComparedRole {
     pub(crate) side: ComparedSide,
     /// Whether the text is a version that no document has, such as one from Git, and not that of an open document.
     is_version: bool,
+    /// Whether the comparison is between the lines of a document, and not in a tab.
+    pub(crate) is_between_lines: bool,
     /// Which side has the keyboard.
     pub(crate) keyboard: KeyboardSide,
     /// Where the last change left the carets. Typing that goes on there goes on with the step of the document's history.
@@ -55,7 +57,17 @@ pub(crate) struct ComparedRole {
 impl ComparedRole {
     /// Returns the role of the editor on `side`.
     pub(crate) fn new(side: ComparedSide, keyboard: KeyboardSide) -> Self {
-        Self { side, is_version: false, keyboard, last_carets: None, marks: ComparisonMarks::default(), other: None, mixed: None, leaving: None }
+        Self {
+            side,
+            is_version: false,
+            is_between_lines: false,
+            keyboard,
+            last_carets: None,
+            marks: ComparisonMarks::default(),
+            other: None,
+            mixed: None,
+            leaving: None,
+        }
     }
 }
 

@@ -401,6 +401,21 @@ impl ComparisonDocument {
         ]
     }
 
+    /// Puts the comparison at `place`. Between the lines of a document its editors have no bars and reference hints of their own (COMPARE-087).
+    pub(crate) fn put_at(&mut self, place: ComparisonPlace, context: &mut Context<'_, Self>) {
+        self.place = place;
+        for editor in &self.editors {
+            editor.update(context, |view, editor_context| {
+                if let Some(role) = view.embedding.compared_role_mut() {
+                    role.is_between_lines = place == ComparisonPlace::BetweenLines;
+                }
+                view.show_or_hide_hints(editor_context);
+                editor_context.notify();
+            });
+        }
+        context.notify();
+    }
+
     /// Returns whether the text at the right is that of a document, because the file exists.
     pub const fn has_document(&self) -> bool {
         matches!(self.right_text, RightText::File | RightText::BesideOtherFile)

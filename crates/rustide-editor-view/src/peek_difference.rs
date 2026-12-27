@@ -130,7 +130,7 @@ impl DifferencePlace {
             let source = RightSource::Document(host.clone());
             app.new(|context| {
                 let mut view = ComparisonDocument::new(comparison, (identifier, RightText::File), source, &well, context);
-                view.place = ComparisonPlace::BetweenLines;
+                view.put_at(ComparisonPlace::BetweenLines, context);
                 view
             })
         };
@@ -242,8 +242,7 @@ pub(crate) fn promote_comparison(host: &Entity<EditorView>, comparison: &Entity<
     });
     let Some(tab) = known else {
         comparison.update(app, |view, context| {
-            view.place = ComparisonPlace::Tab;
-            context.notify();
+            view.put_at(ComparisonPlace::Tab, context);
         });
         let entry = DocumentEntry::new(comparison, app);
         well.update(app, |open, context| open.open(entry, context));

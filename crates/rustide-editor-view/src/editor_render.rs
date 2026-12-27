@@ -516,8 +516,8 @@ impl EditorView {
     fn render_bottom_bar(&self, middle: AnyElement, model: &EditorModel, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
-        // An embedded editor zooms with the wheel and the commands, and has no zoom box (PEEK-005).
-        let zoom_box = (!self.embedding.is_peeked()).then(|| {
+        // An editor between the lines of another one zooms with the wheel and the commands, and has no zoom box (PEEK-005, COMPARE-087).
+        let zoom_box = (!self.embedding.is_between_lines()).then(|| {
             div()
                 .id("editor-zoom-box")
                 .debug_selector(|| "editor-zoom-box".to_owned())

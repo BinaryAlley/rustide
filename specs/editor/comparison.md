@@ -505,7 +505,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   Difference" in the context menu of a changed line (documented) opens a view under the line, over the width of the
   text, in the way of the peek view (PEEK-004, PEEK-027): 28 rows high at first, with a blue line at its top (observed).
   - It holds the comparison with the last commit for the whole file, scrolled to this change, without the names of the
-    texts and the navigation bar (observed), in the mode of COMPARE-052.
+    texts, the navigation bar, the zoom box and the reference hints (observed), in the mode of COMPARE-052.
   - It stands below the line that was clicked or has the caret; for lines that were removed, below the line above them,
     or below the first line when they stood at the start. The change it shows is the one that this line belongs to, else
     the lines removed right below or right above it, else the next change, else the last one, so Alt+F8 also works in a
