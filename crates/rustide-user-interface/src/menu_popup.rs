@@ -833,7 +833,8 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
 
 impl Render for MenuPopup {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = ActiveTheme::of(context).over_text_at(self.zoom.factor());
+        let theme = ActiveTheme::of(context);
+        let theme = if self.over_text.is_some() { theme.of_quick_action_menu() } else { theme }.over_text_at(self.zoom.factor());
         let entity = context.entity().downgrade();
         let press_beside = self.press_beside.clone();
         let backdrop = popup_backdrop(window, move |event, mouse_window, app| {

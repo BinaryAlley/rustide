@@ -235,6 +235,14 @@ pub struct ThemeMetrics {
     pub editor_quick_action_box_height: LogicalPixels,
     /// The thickness of that frame.
     pub editor_quick_action_border: LogicalPixels,
+    /// The height of a row in the menu of the quick actions (QUICKACT-007).
+    pub quick_action_menu_row_height: LogicalPixels,
+    /// The height of the slot with the line between two groups of that menu.
+    pub quick_action_menu_separator_height: LogicalPixels,
+    /// The room left of the labels of that menu, which has no icons.
+    pub quick_action_menu_icon_column: LogicalPixels,
+    /// The room behind its longest label, in front of the arrow of a submenu.
+    pub quick_action_menu_label_gap: LogicalPixels,
     /// The selection margin between the line numbers and the change mark column (EDITOR-002, EDITOR-009).
     pub editor_line_number_gap: LogicalPixels,
     /// The width of the change mark column.
@@ -1563,6 +1571,15 @@ pub struct ThemeMetrics {
 }
 
 impl ThemeMetrics {
+    /// Returns the metrics with those of the menu of the quick actions in the place of those of other menus (QUICKACT-007).
+    pub(crate) const fn of_quick_action_menu(mut self) -> Self {
+        self.menu_row_height = self.quick_action_menu_row_height;
+        self.menu_separator_height = self.quick_action_menu_separator_height;
+        self.menu_icon_column = self.quick_action_menu_icon_column;
+        self.menu_shortcut_gap = self.quick_action_menu_label_gap;
+        self
+    }
+
     /// Returns the metrics with everything `factor` times as large that the box over the editor, its lists, its menu and its tooltips are drawn with
     /// (QUICKFIND-039), and the completion list (COMPLETION-109). How wide the box is stays the width at 100%.
     pub(crate) fn over_text_at(mut self, factor: f32) -> Self {

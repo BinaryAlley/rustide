@@ -121,6 +121,28 @@ fn simulate_click_when_a_submenu_is_open_should_run_its_row() {
     assert_eq!((after_parent, happened.borrow().as_slice()), (0, ["inner last".to_owned()].as_slice()));
 }
 
+/// Covers the measurements of QUICKACT-007: a menu over a text has no column for icons, and its rows and its groups are closer together than those of others.
+#[test]
+fn over_text_when_drawn_should_be_smaller_than_another_menu() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(|app| register(&Happened::default(), app));
+    let place = point(px(10.0), px(120.0));
+    let (_, other) = context.add_window_view(move |window, popup_context| MenuPopup::new(rows(), place, window, popup_context));
+    other.run_until_parked();
+    let bounds_of = |window: &mut VisualTestContext| ["menu-0", "menu-0-row-0"].map(|name| window.debug_bounds(name).unwrap_or_default().size);
+    let [other_menu, other_row] = bounds_of(&mut other.clone());
+    let mut over_context = TestAppContext::single();
+
+    // Act
+    let (mut window, _) = open(&mut over_context, rows(), px(100.0));
+
+    // Assert
+    let [menu, row] = bounds_of(&mut window);
+    assert!(menu.width > px(0.0) && menu.width + px(20.0) < other_menu.width, "{menu:?} beside {other_menu:?}");
+    assert!(row.height < other_row.height && other_menu.height - menu.height > (other_row.height - row.height) * 3.0, "{menu:?} beside {other_menu:?}");
+}
+
 /// Covers the edge case of a menu that is taller than the room below it: it opens above the line when all of it fits there, and scrolls when it fits nowhere.
 #[test]
 fn over_text_when_there_is_no_room_below_should_open_above_or_scroll() {

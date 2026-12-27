@@ -23,6 +23,15 @@ impl Theme {
         dark_theme::dark_theme()
     }
 
+    /// Returns the theme for the menu of the quick actions, which is drawn as other menus are but with sizes of its own and no frame around the selected row
+    /// (QUICKACT-007).
+    #[must_use]
+    pub fn of_quick_action_menu(mut self) -> Self {
+        self.metrics = self.metrics.of_quick_action_menu();
+        self.colors.highlight_border = self.colors.highlight_fill;
+        self
+    }
+
     /// Returns the theme for a box that lies over a text whose zoom makes it `factor` times as large, and for the lists of that box: they grow and shrink with
     /// the text (QUICKFIND-039). Borders keep their width, but for those of the completion list (COMPLETION-109).
     #[must_use]
