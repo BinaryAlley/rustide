@@ -194,6 +194,34 @@ fn toggle_annotate_when_the_active_document_is_not_saved_should_annotate_what_it
     );
 }
 
+/// Covers GITLINK-041 and EDITOR-048: the tab says which line endings the text has, also when it is that of an open document.
+#[test]
+fn toggle_annotate_when_the_document_is_open_should_show_its_line_endings() {
+    for (text, expected) in [("one\ntwo\n", "LF"), ("one\r\ntwo\r\n", "CRLF")] {
+        // Arrange
+        let repository = repository_with_two_commits();
+        repository.write("a.txt", text).expect("the file can be written");
+        let mut shell = shell_with_repository(&repository);
+        shell.context.update(register_text_editor).expect("nothing else has registered it");
+        shell.run("file.open-file", &[("path", &path_of(&repository, "a.txt"))]);
+        let shown = |waiting: &GitShell| {
+            waiting.context.read(|app| {
+                let editor = waiting.documents.read(app).active()?.main_view(app).downcast::<EditorView>().ok()?;
+                editor.read(app).model().map(|model| model.line_ending().name())
+            })
+        };
+        shell.wait_until("the text is there", |waiting| shown(waiting).is_some());
+
+        // Act
+        shell.run(ANNOTATE, &[]);
+        shell.wait_until("the tab is there", |waiting| !state(waiting, ANNOTATIONS).is_null());
+        finished(&shell);
+
+        // Assert
+        assert_eq!(shown(&shell), Some(expected));
+    }
+}
+
 /// Covers GITLINK-041 and GITLINK-044: a file that nobody can be named for opens no tab and says why.
 #[test]
 fn toggle_annotate_when_nobody_can_be_named_should_say_why_and_open_nothing() {

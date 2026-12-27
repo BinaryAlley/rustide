@@ -12,7 +12,7 @@ use async_channel::Sender;
 use gpui::{BackgroundExecutor, SharedString};
 use rustide_editor_view::{MAXIMUM_COMPARED_BYTES, MarginNote};
 use rustide_platform::PathDestination;
-use rustide_text::{EncodingDetection, TextEncoding, TextSnapshot, TextVersion};
+use rustide_text::{EncodingDetection, LineEnding, TextEncoding, TextSnapshot, TextVersion};
 use rustide_user_interface::{FileAccess, local_time_text};
 use rustide_workspace::{TextFile, TextFileError};
 
@@ -105,7 +105,11 @@ impl AnnotationReading {
     fn read_shown(&self) -> Result<TextFile, String> {
         let unreadable = |reason: String| format!("The file cannot be shown with notes: {reason}");
         match &self.shown {
-            ShownText::Open(snapshot) => Ok(TextFile { text: snapshot.to_text(), encoding: TextEncoding::Utf8, line_ending: None }),
+            ShownText::Open(snapshot) => {
+                let text = snapshot.to_text();
+                let line_ending = LineEnding::detect(&text);
+                Ok(TextFile { text, encoding: TextEncoding::Utf8, line_ending })
+            }
             ShownText::OnDisk => {
                 let size = fs::metadata(&self.file).map_err(|error| unreadable(error.kind().to_string()))?.len();
                 if usize::try_from(size).is_ok_and(|bytes| bytes <= MAXIMUM_COMPARED_BYTES) {

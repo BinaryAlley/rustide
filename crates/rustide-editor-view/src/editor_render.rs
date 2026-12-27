@@ -49,7 +49,6 @@ impl EditorView {
         let font_size = px(theme.fonts.editor_size.get() * zoom.factor());
         let cell_width = character_width(&font, font_size, window);
         let geometry = self.placed_geometry(model, &theme.metrics, cell_width, context);
-        let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
         let viewport = self.viewport(theme, window);
         let frame = self.frame_of(model, &geometry, viewport);
         let metrics = &theme.metrics;
@@ -86,7 +85,7 @@ impl EditorView {
             caret_width: metrics.editor_caret_width.get(),
             caret_line_border: metrics.editor_caret_line_border.get(),
             guide_pattern: (metrics.editor_guide_dash.get() * geometry.scale, metrics.editor_guide_gap.get() * geometry.scale),
-            scroll_bar: (scroll_bar_width, metrics.editor_scroll_thumb_width.get()),
+            scroll_bar: (metrics.editor_scroll_bar_width.get(), metrics.editor_scroll_thumb_width.get()),
             scroll_arrows,
             scroll_caret_mark: metrics.editor_scroll_caret_mark.get(),
             hint_font: (gpui::font(theme.fonts.user_interface_family), px(theme.fonts.reference_hint_size.get() * zoom.factor())),
