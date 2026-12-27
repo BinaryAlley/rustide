@@ -419,7 +419,7 @@ fn needed_modes_when_the_comparison_view_budgets_are_measured_should_run_the_com
     // Assert
     assert_eq!(modes, ["comparison-view"]);
     let targets: Vec<Option<f64>> = of_view.iter().map(Budget::target).collect();
-    assert_eq!(targets, [Some(100.0), Some(350.0), Some(16.0), Some(0.0)]);
+    assert_eq!(targets, [Some(100.0), Some(350.0), Some(16.0), Some(0.0), Some(50.0), Some(50.0), Some(50.0)]);
 }
 
 /// Covers GITLINK-044: the budgets for a long text with notes are in the repository's file and are measured by one mode of their own.
