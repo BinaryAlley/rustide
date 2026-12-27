@@ -798,6 +798,57 @@ there, #256954, are the merge editor's.
 ## Open questions
 
 1. Answered: "Ignore Trim Whitespace" ignores white space at both ends of a line (COMPARE-004).
+   **Observed 2026-12-27:** confirmed, with a comparison with the unmodified version that had one line of each kind. It
+   was on. On: a line with more spaces only at its start and one with spaces only at its end have no color, no sign and
+   no mark in the scroll bar; a line with more spaces inside is a changed line, with the runs of spaces framed. The bar
+   said "4 changes", -3 and +3 (one removed, one added, two changed lines), and nothing told that other lines differ
+   (2026-12-27-09-25-11.png). Off: the two lines are changed lines too, with the spaces at the start framed on both
+   sides, and those at the end framed at the right, where alone they are; "6 changes", -5 and +5, two more marks in each
+   scroll bar (2026-12-27-09-25-14.png). It takes effect at once and the text does not move. The change marks of the
+   ordinary editor leave the same two lines out (2026-12-27-09-24-12.png, seen with the option on only). The captures
+   are kept in `plan/inspiration/observer-2026-12-27/`. Differs from COMPARE-004 only in that the product does not tell
+   the number of hidden lines, which is a decision there.
 2. What does the difference overview margin look like (COMPARE-092)? Please switch on Tools > Options > Text Editor >
    Advanced > "Show the difference overview margin" and capture the right edge of a side-by-side comparison with a
    removed, an added and a changed line. Until then the setting stays red.
+   **Observed 2026-12-27** (100% scale, Dark theme; the option was off, and OK in the options applied it to the open
+   comparison at once):
+   - Off, there is nothing between the right scroll bar and the edge of the tab (2026-12-27-09-25-11.png). On, a margin
+     68 px wide stands there, right of the right side's scroll bar, over the height of the text with the navigation bar
+     and without the horizontal scroll bar; the right side gets narrower by it. The left side has none
+     (2026-12-27-09-26-12.png).
+   - It holds two columns, 16 px wide with 12 px between them, #252925 on the ground #1E1E1E: the left one stands for
+     the left text, the right one for the right text. Each is the whole file from top to bottom, however long the view
+     is.
+   - Marks fill the width of their column: #FF6666 in the left one for removed lines, #76923C in the right one for added
+     lines. A changed line has both, each at its own line's place, so they need not be level. An added line has a mark
+     at the right only, a removed one at the left only. In a file of 61 lines a line was 12.8 px and its mark 14 px
+     high. Lines hidden by "Ignore Trim Whitespace" have none.
+   - The part in view is a frame around both columns, 2 px, #424042, with rounded corners and no fill. Its upper and
+     lower edges have a step between the columns when the two sides show different lines.
+   - The pointer stays an arrow and no tooltip came within about a second. A click scrolls both sides at once and leaves
+     the caret where it is. The line clicked did not come to the middle but a little more than a quarter down the view
+     (measured at two places) (2026-12-27-09-26-24.png). Dragging scrolls along while the button is held, by the same
+     rule, up to the beginning of the file (2026-12-27-09-26-28.png).
+   - "Inline Mode" has the same margin with both columns (2026-12-27-09-26-35.png). The one-sided modes were not looked
+     at with it.
+   - COMPARE-092: the place and the two colors are as documented. "On by default" could not be checked.
+3. Does a comparison of two branches show what differs between both ends, or what one has changed since they parted?
+   **Observed 2026-12-27:** what differs between both ends. The sample had `feature/harvest` and `main`, parted by one
+   commit each: each added a file of its own, and both changed the same line of a third. "Compare 'feature/harvest' with
+   'main'..." in the context menu of the branch that is not checked out listed all three files: the common one with M,
+   the file that only `feature/harvest` has with D and struck through, the one that only `main` has with A. The common
+   file was compared with the other branch's text, not with the text from before they parted (2026-12-27-09-28-13.png).
+   - Direction and words: the chosen branch is Base, the current one Compare; the title is "Comparing Branches -
+     feature/harvest with main"; at the right "Base:" and "Compare:" with name, short id, message, author and date, then
+     "Changes (3)" and the tree, with the topmost file shown. In the one-sided mode that was on, the title above the
+     text names the Compare commit's id.
+   - "Switch Branches" swaps the two at once: Base and Compare change places, A becomes D and D becomes A, and the
+     comparison is made anew. The title keeps the old order (2026-12-27-09-28-18.png).
+   - No switch between the two ways was seen, neither in the part at the right nor in the bar above the text. The menu
+     "..." beside "Changes" was cut off in the capture and not read.
+   - It opened as a window floating over the main window, 1427 × 831 px, not as a tab among the documents. That may be a
+     place remembered from an earlier use on this computer.
+   - Differs from COMPARE-074: there, branches are compared from where they parted at first, and the way is a choice.
+     The product has only what is called "Direct comparison" there. COMPARE-073 is confirmed, also what "Switch
+     Branches" does, but for the title, which has "Comparing Branches - " before the names.
