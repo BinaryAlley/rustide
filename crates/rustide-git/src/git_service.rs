@@ -178,6 +178,8 @@ pub struct GitService {
     pub(crate) folder: Option<PathBuf>,
     /// What is known about the repository.
     pub(crate) state: Arc<RepositoryState>,
+    /// The top folder of the repository that was shown last, also while a read finds none (GITBASE-104).
+    shown_top_folder: Option<PathBuf>,
     /// The number of the state, which grows when the state changes (GITBASE-094).
     state_number: u64,
     /// Grows when an operation succeeded or a read ended, whose result may have changed the branches or tags (GITHISTORY-011, GITHISTORY-090).
@@ -793,6 +795,7 @@ impl GitService {
             reader,
             folder: None,
             state: Arc::new(RepositoryState::NoSolution),
+            shown_top_folder: None,
             state_number: 0,
             refs_epoch: 0,
             read: None,
@@ -1785,8 +1788,7 @@ impl GitService {
         }));
     }
 
-    /// Clears what belongs to the repository that was shown, so that another one can be shown: the read, the message bar, the identity dialog and the question
-    /// that is open. The dialog is closed, since the names and address it sets are for this repository (GITBASE-043).
+    /// Ends the read of the repository that was shown and clears what belongs to it, so that another one can be read and shown.
     fn leave_repository(&mut self, context: &mut Context<'_, Self>) {
         self.read = None;
         self.is_refresh_wanted = false;
@@ -1795,6 +1797,13 @@ impl GitService {
         self.changes = None;
         self.pause = None;
         self.last_read = None;
+        self.forget_repository(context);
+    }
+
+    /// Clears what belongs to the repository that was shown: the message bar, what was chosen and typed for it, every dialog and the question that is open.
+    /// What these do is for that repository, and they never act in another one (GITBASE-043, GITBASE-104).
+    fn forget_repository(&mut self, context: &mut Context<'_, Self>) {
+        self.shown_top_folder = None;
         self.messages.leave();
         self.bar_message = None;
         self.conflict_baseline.clear();
@@ -2058,12 +2067,12 @@ impl GitService {
         self.progress.read_is_long = false;
         self.read_progress = None;
         self.last_read = Some((now, now.saturating_duration_since(started)));
-        if no_branch.has_reading {
-            self.no_branch_count = no_branch.count;
-        }
         if let Some(state) = state {
             self.show(state, context);
             self.follow_last_commit(context);
+        }
+        if no_branch.has_reading {
+            self.no_branch_count = no_branch.count;
         }
         // The state can be the same although another version is staged.
         self.follow_index(context);
@@ -2086,10 +2095,17 @@ impl GitService {
         context.notify();
     }
 
-    /// Makes `state` the one that is shown, and gives it the next number.
+    /// Makes `state` the one that is shown, and gives it the next number. When it is of another repository than the last one, which a read can find around the
+    /// same folder, what belongs to that one is cleared first (GITBASE-104).
     fn show(&mut self, state: RepositoryState, context: &mut Context<'_, Self>) {
+        let top_folder = state.snapshot().map(|snapshot| snapshot.top_folder.clone());
+        if self.shown_top_folder.is_some() && top_folder.is_some() && self.shown_top_folder != top_folder {
+            self.forget_repository(context);
+        }
         let replaced = mem::replace(&mut self.state, Arc::new(state));
-        let top_folder = self.state.snapshot().map(|snapshot| snapshot.top_folder.clone());
+        if top_folder.is_some() {
+            self.shown_top_folder.clone_from(&top_folder);
+        }
         self.operations.show_repository(top_folder.as_deref());
         if replaced.snapshot().map(|snapshot| &snapshot.top_folder) != top_folder.as_ref() {
             self.offer_actions_again(context);

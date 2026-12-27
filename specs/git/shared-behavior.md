@@ -555,6 +555,10 @@ All of this is a decision of 2026-12-18.
     belongs to another repository, also when both are copies with the same commit. A question, or the dialog of a new tag
     or of a squash, that was opened for one repository does nothing when another one is shown by the time it is answered
     (decision, 2026-12-27).
+  - When a read finds another repository around the solution, the same goes away as when a person chooses another one
+    (GITBAR-013): every dialog and form, an open question, a ticked Amend, the selected rows, the shown stash and the
+    message bar. A read that finds none leaves them, because the same repository can be found again (decision,
+    2026-12-27).
   - A tab that follows the last commit follows that of its own repository. While another one is shown it stays as it is.
   - An annotated file, and a file compared with the last commit, belong to the repository that the file is in now, which is
     found anew with each reading. So a repository that was made around the file since is asked once it is shown.
