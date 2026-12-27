@@ -89,8 +89,8 @@ impl OperationRun {
             }
         };
         self.check_unchanged(part, staged, changed)?;
-        let entry = [format!("{mode} {object}\t").as_bytes(), part.path.as_bytes(), b"\0"].concat();
-        self.change(&["update-index", "-z", "--index-info"], &entry)?;
+        // Unlike with a list of entries, Git takes nothing else out of the index for this one.
+        self.change(&["update-index", "--add", "--cacheinfo", &format!("{mode},{object},{}", path_argument(&part.path)?)], &[])?;
         // Only from the text that the comparison shows, or after lines that were noted, it is known which ones are there.
         let all_before = before.map(<[_]>::to_vec).or_else(|| has_same_lines(&part.seen, &into.text).then(Vec::new));
         if let Some(moved) = all_before {
@@ -104,15 +104,33 @@ impl OperationRun {
         if self.staged_file(&part.path)?.as_ref() == staged { Ok(()) } else { Err(changed()) }
     }
 
-    /// Returns what the index has at `path`, or `None` when it has nothing there. A file in conflict, and what is no ordinary file, is refused.
+    /// Returns what the index has at `path`, or `None` when it has nothing there. A file in conflict, and what is no ordinary file, is refused, and so is a
+    /// path where the index has a folder or that is in what the index has as a file: Git would take those out for it (COMPARE-086).
     fn staged_file(&self, path: &RepositoryPath) -> Result<Option<StoredFile>, OperationOutcome> {
         let output = self.ask(&["--literal-pathspecs", "ls-files", "--stage", "-z", "--", path_argument(path)?], read_bytes)?;
-        let Some((metadata, _)) = records_of(&output).find(|(_, name)| *name == path.as_bytes()) else { return Ok(None) };
+        let Some((metadata, _)) = records_of(&output).find(|(_, name)| *name == path.as_bytes()) else {
+            if records_of(&output).next().is_some() {
+                return Err(failed(&format!("Git's index has a folder with the name {}. Unstage what is in it first.", path.to_shown_text())));
+            }
+            return self.check_no_file_above(path).map(|()| None);
+        };
         let [mode, object, stage] = fields_of(metadata)?;
         if stage != "0" {
             return Err(failed(&format!("{} is in conflict. Solve the conflict there, then stage the whole file.", path.to_shown_text())));
         }
         ordinary_file(path, mode, object).map(Some)
+    }
+
+    /// Checks that the index has no file where `path`, which it does not have, needs a folder.
+    fn check_no_file_above(&self, path: &RepositoryPath) -> Result<(), OperationOutcome> {
+        let name = path_argument(path)?;
+        for (end, _) in name.match_indices('/') {
+            let folder = name.get(..end).unwrap_or_default();
+            if self.run_question(&["rev-parse", "--verify", "--quiet", &format!(":0:{folder}")])? {
+                return Err(failed(&format!("Git's index has a file with the name {folder}, where {name} needs a folder. Unstage that file first.")));
+            }
+        }
+        Ok(())
     }
 
     /// Returns what the last commit has at `path`, or `None` when it has nothing there.

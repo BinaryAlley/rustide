@@ -269,3 +269,24 @@ fn stage_part_when_equal_lines_are_taken_one_by_one_should_keep_their_order() {
         }
     }
 }
+/// Covers COMPARE-086: nothing but the chosen lines differs from before. A line of a new file in a folder is not staged while the index has a file where that
+/// folder is, because Git would take that one out for it.
+#[test]
+fn stage_part_when_the_index_has_a_file_where_the_folder_is_should_refuse() {
+    // Arrange
+    let repository = repository_with(b"a\nb\n").expect("git works");
+    fs::remove_file(repository.path(FILE)).expect("the file is there");
+    repository.write("Cart.cs/Parts/Line.cs", "a\nb\n").expect("the file can be written");
+    let index = || repository.git(["ls-files", "--stage"]).unwrap_or_default();
+    let before = index();
+    let path = RepositoryPath::from_bytes(b"Cart.cs/Parts/Line.cs".to_vec());
+    let line = part(("", lines(0, 0)), ("a\nb\n", lines(0, 1)));
+
+    // Act
+    let outcome = run(&repository, stage(IndexPart { path: path.clone(), committed_path: path, ..line }));
+
+    // Assert
+    let message = failure(outcome).map_or_else(String::new, |(_, message)| message.as_str().to_owned());
+    assert!(message.contains("has a file with the name Cart.cs"), "{message}");
+    assert_eq!(index(), before);
+}

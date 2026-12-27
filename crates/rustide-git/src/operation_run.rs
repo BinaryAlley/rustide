@@ -861,7 +861,7 @@ impl OperationRun {
     }
 
     /// Runs Git with `arguments`, which change nothing, and returns whether it says yes.
-    fn run_question(&self, arguments: &[&str]) -> Result<bool, OperationOutcome> {
+    pub(crate) fn run_question(&self, arguments: &[&str]) -> Result<bool, OperationOutcome> {
         self.questions.run_in_folder(arguments, read_text).map(|run| run.status.success()).map_err(to_failure)
     }
 

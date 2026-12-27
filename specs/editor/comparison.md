@@ -548,6 +548,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     the same text at all of them, the lines go there, and when not, nothing is done and the message says that the place
     is not certain and that the whole difference or the whole file can be taken instead. The whole difference can also be
     taken when some of its lines are staged already (decision, 2026-12-27).
+  - Nothing else goes out of the index for the lines. Where it has a folder with the name of the file, or a file where the
+    path needs a folder, nothing is done and the message says what to unstage first (decision, 2026-12-27).
   - The message is "Cart.cs has changed since then. Nothing was staged.", or "unstaged" or "undone" (decision).
   - While the texts are compared again after a change, a difference that is named by its number is refused with a message
     that says so, because the numbers can be others afterwards. The difference with the caret can still be taken
