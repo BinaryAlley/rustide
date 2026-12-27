@@ -333,13 +333,7 @@ impl ComparisonDocument {
         let left_role = ComparedRole::new(ComparedSide::Left, Rc::clone(&keyboard));
         let left = open_version(&earlier_path, earlier_text, left_role, context);
         let (document, right, later) = source.open(&file, &keyboard, context);
-        let subscriptions = vec![
-            context.observe(&left, |this, _, observe_context| this.follow_editor(ComparedSide::Left, observe_context)),
-            context.observe(&right, |this, _, observe_context| this.follow_editor(ComparedSide::Right, observe_context)),
-            context.observe(&document, |this, _, observe_context| this.follow_document(observe_context)),
-            context.observe_global::<SettingsRegistry>(Self::follow_settings),
-            context.subscribe(well, |this, _, event: &DocumentWellEvent, event_context| this.follow_tabs(event, event_context)),
-        ];
+        let subscriptions = Self::subscriptions([&left, &right], &document, well, context);
         let mode = SettingsRegistry::get(context, &VIEW_MODE);
         keyboard.set(mode.only_side().unwrap_or(ComparedSide::Right));
         join_editors(&left, &right, context);
@@ -389,6 +383,22 @@ impl ComparisonDocument {
         view.look_at_whole_versions(context);
         view.compare(context);
         view
+    }
+
+    /// Follows both `editors`, the left one first, the `document`, the settings and the tabs of `well`.
+    fn subscriptions(
+        [left, right]: [&Entity<EditorView>; 2],
+        document: &Entity<EditorView>,
+        well: &Entity<DocumentWell>,
+        context: &mut Context<'_, Self>,
+    ) -> Vec<Subscription> {
+        vec![
+            context.observe(left, |this, _, observe_context| this.follow_editor(ComparedSide::Left, observe_context)),
+            context.observe(right, |this, _, observe_context| this.follow_editor(ComparedSide::Right, observe_context)),
+            context.observe(document, |this, _, observe_context| this.follow_document(observe_context)),
+            context.observe_global::<SettingsRegistry>(Self::follow_settings),
+            context.subscribe(well, |this, _, event: &DocumentWellEvent, event_context| this.follow_tabs(event, event_context)),
+        ]
     }
 
     /// Returns whether the text at the right is that of a document, because the file exists.
