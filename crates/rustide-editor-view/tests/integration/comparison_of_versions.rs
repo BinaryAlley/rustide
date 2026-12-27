@@ -12,8 +12,8 @@ use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusabl
 use rustide_commands::{CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor::fixtures::FakeStructureProvider;
 use rustide_editor_view::{
-    ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, LanguageSupport, SameVersionCheck, StepDirection, VersionReading,
-    VersionWithoutText, register_language,
+    ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, LanguageSupport, SameVersionCheck, StepDirection, StepUnderWay,
+    VersionReading, VersionWithoutText, register_language,
 };
 use rustide_language::{LanguageService, ReferenceCount, fixtures::FakeLanguageService};
 use rustide_text::{ComparedSide, TextEncoding};
@@ -317,9 +317,9 @@ impl ComparedFileList for ListOfFiles {
         self.there.contains(&direction)
     }
 
-    fn open_file(&self, direction: StepDirection, _: &mut App) -> Result<(), String> {
+    fn open_file(&self, direction: StepDirection, _: &mut App) -> Result<Option<StepUnderWay>, String> {
         self.opened.borrow_mut().push(direction);
-        Ok(())
+        Ok(None)
     }
 }
 

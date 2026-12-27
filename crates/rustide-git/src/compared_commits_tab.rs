@@ -15,12 +15,12 @@ use gpui::{
     point, px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, MenuItem};
-use rustide_editor_view::{ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, StepDirection, VersionName};
+use rustide_editor_view::{ComparedFileList, ComparedVersion, ComparisonDocument, ComparisonOfVersions, EarlierText, StepDirection, StepUnderWay, VersionName};
 use rustide_text::{ComparedSide, EncodingDetection};
 use rustide_user_interface::{
     ActiveTheme, AgentConnections, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, FileAccess, ListScrollBar, MenuPopup, MenuPopupEvent,
-    SecondView, SettingsRegistry, StatusMessage, SystemEncoding, TextField, TextFieldEvent, TextPart, ToolbarButtonBounds, TreeView, TreeViewEvent,
-    drop_in_background, to_pixels,
+    SecondView, SettingsRegistry, SystemEncoding, TextField, TextFieldEvent, TextPart, ToolbarButtonBounds, TreeView, TreeViewEvent, drop_in_background,
+    to_pixels,
 };
 use rustide_workspace::TabWords;
 
@@ -44,6 +44,9 @@ use crate::{
 
 /// What is said when there is no file to go on to.
 const NO_OTHER_FILE: &str = "There is no other file to compare.";
+
+/// What an agent is told that went on to another file when that was given up before it was known which one.
+const STEP_GIVEN_UP: &str = "Another file was chosen meanwhile, or the tab was closed.";
 
 /// Both versions of a file, or the sentence that says why they are not compared.
 type ReadVersions = Result<ComparisonOfVersions, String>;
@@ -457,9 +460,7 @@ impl ComparedCommitsTab {
             return Ok(None);
         }
         // A link can lead elsewhere since somebody looked. What is shown stays until it is known that the agent may use the file.
-        if self.checking_file.take().is_some() {
-            self.stay_with_file(context);
-        }
+        self.checking_file = None;
         self.choosing = Some(follow_as_operation(named, access, context, move |this, operation, checked, update_context| {
             let is_wanted = this.choosing.take_if(|latest| *latest == operation).is_some();
             this.tell(update_context);
@@ -490,49 +491,45 @@ impl ComparedCommitsTab {
         self.file(nearest)
     }
 
-    /// Shows the comparison of the nearest file in `direction`, once it is read, on behalf of whoever runs the command (COMPARE-041).
+    /// Shows the comparison of the nearest file in `direction`, once it is read, on behalf of whoever runs the command (COMPARE-041). For an agent it is looked
+    /// up first where the paths lead; what ends when that is done is returned (COMPARE-105).
     ///
     /// # Errors
     ///
     /// Returns that there is none.
-    fn go_on(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
+    fn go_on(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<Option<StepUnderWay>, String> {
         let access = FileAccess::now(context);
         let file = self.neighbor(direction, context).cloned().ok_or_else(|| NO_OTHER_FILE.to_owned())?;
         if access.is_unrestricted() {
             self.show(&file, direction, context);
-            return Ok(());
+            return Ok(None);
         }
         // A link can lead elsewhere since somebody looked, and then the file is passed over as others are that are closed to the agent.
         let asker = CommandDispatcher::origin(context);
         let looking = self.look(asker, access, self.followed.known_to(asker).cloned(), context);
         self.choosing = None;
+        // The end of the look is told through a channel, so that whoever waits for it learns also that the look was given up.
+        let (ended, end) = async_channel::bounded(1);
         self.checking_file = Some(context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
             looking.await;
             let gone_on = task_context.update(|app| {
                 CommandDispatcher::run_for(app, asker, |origin_app| {
                     tab.update(origin_app, |this, update_context| {
                         this.checking_file = None;
-                        if let Some(next) = this.neighbor(direction, update_context).cloned() {
-                            this.show(&next, direction, update_context);
-                        } else {
-                            this.stay_with_file(update_context);
-                            StatusMessage::set(update_context, NO_OTHER_FILE);
+                        let next = this.neighbor(direction, update_context).cloned();
+                        if let Some(next) = &next {
+                            this.show(next, direction, update_context);
                         }
                         this.tell(update_context);
+                        let is_awaited = ended.try_send(next.map(drop).ok_or_else(|| NO_OTHER_FILE.to_owned())).is_ok();
+                        tracing::trace!(is_awaited, "it is known which file comes next");
                     })
                 })
             });
             tracing::trace!(is_there = gone_on.is_ok(), "an agent went on to another file of two commits");
         }));
         self.tell(context);
-        Ok(())
-    }
-
-    /// Lets the comparison that is shown know that no other file is opened in its place, so that the next one can go on from it (COMPARE-041).
-    fn stay_with_file(&self, context: &mut Context<'_, Self>) {
-        if let ShownFile::Comparison(comparison) = &self.shown {
-            comparison.update(context, |shown, _| shown.stay_in_list());
-        }
+        Ok(Some(context.background_spawn(async move { end.recv().await.unwrap_or_else(|_| Err(STEP_GIVEN_UP.to_owned())) })))
     }
 
     /// Collapses or expands the folder at `path`. For an agent it is looked up first where the path leads, so the number of an operation is returned.
@@ -1078,7 +1075,7 @@ impl ComparedFileList for FilesOfTab {
         self.0.upgrade().is_some_and(|tab| tab.read(app).neighbor(direction, app).is_some())
     }
 
-    fn open_file(&self, direction: StepDirection, app: &mut App) -> Result<(), String> {
+    fn open_file(&self, direction: StepDirection, app: &mut App) -> Result<Option<StepUnderWay>, String> {
         let tab = self.0.upgrade().ok_or_else(|| "The tab is closed.".to_owned())?;
         tab.update(app, |shown, context| shown.go_on(direction, context))
     }

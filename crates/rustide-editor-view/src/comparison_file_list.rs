@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Context};
+use gpui::{App, Context, Task};
 use rustide_editor::{EditorModel, Selection};
 use rustide_text::ComparedSide;
 use rustide_user_interface::StatusMessage;
@@ -11,6 +11,10 @@ use crate::ComparisonDocument;
 
 /// What the status bar says when there is no difference in the direction, and no other file (COMPARE-040, COMPARE-041).
 const NO_MORE_DIFFERENCES: &str = "There are no more differences.";
+
+/// What is still to be found out about a step to another file: it ends with why there was none after all.
+pub type StepUnderWay = Task<Result<(), String>>;
+
 /// Which way a step goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepDirection {
@@ -29,19 +33,20 @@ pub enum StepDirection {
 /// whoever runs the command, so for an agent they pass over the files that are closed to it.
 ///
 /// It gets in return: the commands of comparisons say how to go on after the last difference, and call [`Self::open_file`] when the same command is run again.
-/// They call it once; the comparison that is shown then is another one, which the feature creates with the direction that it was given. When no other one opens
-/// after all, the feature calls [`ComparisonDocument::stay_in_list`], so that whoever is next can go on from there.
+/// They call it once, and again only when what it returned has ended with an error; the comparison that is shown then is another one, which the feature creates
+/// with the direction that it was given.
 pub trait ComparedFileList {
     /// Returns whether there is a file in `direction` from the one that is compared. For an agent it is one whose name is open to it, as long as nobody has
     /// looked for that agent where its path leads; [`Self::open_file`] looks before it opens anything.
     fn has_file(&self, direction: StepDirection, app: &App) -> bool;
 
-    /// Shows the comparison of the file in `direction` from the one that is compared, as soon as it is read.
+    /// Shows the comparison of the file in `direction` from the one that is compared, as soon as it is read. When it has to be looked up first which file that
+    /// is, as for an agent, it returns what ends once that is known: an agent is told that its command has ended only then (COMPARE-105).
     ///
     /// # Errors
     ///
     /// Returns why not, such as that there is none.
-    fn open_file(&self, direction: StepDirection, app: &mut App) -> Result<(), String>;
+    fn open_file(&self, direction: StepDirection, app: &mut App) -> Result<Option<StepUnderWay>, String>;
 }
 
 /// The place of a comparison in a list of files.
@@ -70,38 +75,48 @@ impl ComparisonDocument {
         self.in_list.as_ref().is_some_and(|place| place.list.has_file(direction, app))
     }
 
-    /// Goes on to the file in `direction` when this is the second press, and otherwise says how to go on, or that there is nothing more.
+    /// Goes on to the file in `direction` when this is the second press, and otherwise says how to go on, or that there is nothing more. Returns what is still
+    /// under way, if something is.
     ///
     /// # Errors
     ///
     /// Returns that the other file is being read already, or why it cannot be opened.
-    pub(crate) fn step_to_file(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn step_to_file(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<Option<StepUnderWay>, String> {
         let caret = self.caret_place(context);
         let Some(place) = self.in_list.as_mut().filter(|place| place.list.has_file(direction, context)) else {
             StatusMessage::set(context, NO_MORE_DIFFERENCES);
-            return Ok(());
+            return Ok(None);
         };
         if place.is_left {
             return Err("The next file is being read.".to_owned());
         }
         if place.first_press.replace((direction, caret)) != Some((direction, caret)) {
             StatusMessage::set(context, how_to_go_on(direction));
-            return Ok(());
+            return Ok(None);
         }
         let list = Rc::clone(&place.list);
-        list.open_file(direction, context)?;
+        let under_way = list.open_file(direction, context)?;
         take_hint_back(direction, context);
-        if let Some(left) = &mut self.in_list {
-            left.is_left = true;
-            left.first_press = None;
-        }
-        Ok(())
+        self.set_left(true);
+        Ok(under_way.map(|step| {
+            context.spawn(async move |view, task_context| {
+                let ended = step.await;
+                if ended.is_err() {
+                    // This comparison stays, so it can be left another time.
+                    let stayed = view.update(task_context, |this, _| this.set_left(false));
+                    tracing::trace!(is_open = stayed.is_ok(), "there was no other file to go on to");
+                }
+                ended
+            })
+        }))
     }
 
-    /// Notes that no other file is opened in place of this one, although [`ComparedFileList::open_file`] had begun to.
-    pub fn stay_in_list(&mut self) {
+    /// Notes whether another file was opened, so that this comparison only stays until that is read.
+    fn set_left(&mut self, is_left: bool) {
         if let Some(place) = &mut self.in_list {
-            place.is_left = false;
+            place.is_left = is_left;
+            // Whoever presses next in a comparison that stays begins anew.
+            place.first_press = None;
         }
     }
 

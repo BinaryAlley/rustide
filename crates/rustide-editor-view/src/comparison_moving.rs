@@ -7,8 +7,8 @@ use rustide_text::{ComparedSide, LineIndex, TextComparison, TextDifference, Text
 use rustide_user_interface::CommandDispatcher;
 
 use crate::{
-    AGENT_OPERATION_NOTE, ComparisonDocument, StepDirection,
-    comparison_access::after_look,
+    AGENT_OPERATION_NOTE, ComparisonDocument, StepDirection, StepUnderWay,
+    comparison_access::{after_look, after_look_until_done},
     comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison, enable_in_comparison, shown_comparison},
     comparison_modes::ComparisonMode,
     comparison_state::lines_on,
@@ -80,12 +80,13 @@ impl ComparisonDocument {
         Some((side, model.snapshot().position_of(model.selection().head)))
     }
 
-    /// Goes to the neighboring difference in `direction` from the caret's row, or on to the next file (COMPARE-041), or says that there is none.
+    /// Goes to the neighboring difference in `direction` from the caret's row, or on to the next file (COMPARE-041), or says that there is none. Returns what
+    /// is still under way, if something is.
     ///
     /// # Errors
     ///
     /// Returns that the differences are not known yet, or why the next file cannot be opened.
-    fn step(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
+    fn step(&mut self, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<Option<StepUnderWay>, String> {
         let Some(comparison) = self.comparison(context) else {
             // Versions without a text have no differences to go to.
             return if self.is_comparing() || self.in_list.is_none() { Err(not_compared()) } else { self.step_to_file(direction, context) };
@@ -98,7 +99,7 @@ impl ComparisonDocument {
             Some(difference) => {
                 self.forget_first_press(context);
                 self.show_difference(&comparison, difference, context);
-                Ok(())
+                Ok(None)
             }
             None => self.step_to_file(direction, context),
         }
@@ -307,7 +308,12 @@ pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
     ];
     for (id, label, shortcut, icon, direction) in steps {
         let command = in_comparison(Command::new(id, label).with_shortcut(shortcut).with_icon(icon));
-        register(app, command, move |view, _, context| view.step(direction, context))?;
+        let step = after_look_until_done(
+            shown_comparison,
+            |_, _| Ok(()),
+            move |_, run_app| active_comparison(run_app)?.update(run_app, |view, context| view.step(direction, context)),
+        );
+        CommandDispatcher::register_maybe_starting(app, command, step)?;
         enable_in_comparison(app, id, move |view, enabled_app| {
             let shown = view.read(enabled_app);
             has_differences(view, enabled_app) || (!shown.is_comparing() && shown.has_file(direction, enabled_app))

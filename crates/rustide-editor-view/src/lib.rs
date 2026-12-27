@@ -151,7 +151,7 @@ mod written_file;
 pub use agent_operations::{AGENT_OPERATION_NOTE, AgentOperations};
 pub use chosen_difference::{ChosenDifference, DIFFERENCE_ARGUMENTS};
 pub use comparison_document::{ComparisonDocument, ComparisonWithFile, active_comparison};
-pub use comparison_file_list::{ComparedFileList, StepDirection};
+pub use comparison_file_list::{ComparedFileList, StepDirection, StepUnderWay};
 pub use comparison_modes::comparison_options_menu;
 pub use comparison_of_versions::{ComparedVersion, ComparisonOfVersions};
 pub use completion_commands::CompletionAction;

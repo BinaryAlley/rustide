@@ -14,7 +14,7 @@ use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::ComparedSide;
 use rustide_user_interface::{AgentConnections, CommandDispatcher, FileAccess, MaybeStartingCommandHandler, StatusMessage};
 
-use crate::{AgentOperations, ComparisonDocument};
+use crate::{AgentOperations, ComparisonDocument, StepUnderWay};
 
 /// The paths of both versions, the left one first, with where each was found to lead.
 type FoundPaths = [(PathBuf, PathDestination); 2];
@@ -225,9 +225,24 @@ pub(crate) fn after_look<View: LookedAt>(
     check: impl Fn(&CommandArguments, &App) -> Result<(), String> + 'static,
     act: impl Fn(&CommandArguments, &mut App) -> Result<(), String> + 'static,
 ) -> MaybeStartingCommandHandler {
+    after_look_until_done(find, check, move |arguments, app| act(arguments, app).map(|()| None))
+}
+
+/// Does what [`after_look`] does for an `act` that can return something that is still under way. The operation of an agent goes on until that has ended, and
+/// ends as it did.
+pub(crate) fn after_look_until_done<View: LookedAt>(
+    find: ViewFinder<View>,
+    check: impl Fn(&CommandArguments, &App) -> Result<(), String> + 'static,
+    act: impl Fn(&CommandArguments, &mut App) -> Result<Option<StepUnderWay>, String> + 'static,
+) -> MaybeStartingCommandHandler {
     let act = Rc::new(act);
     Rc::new(move |arguments, app| {
-        let Some(shown) = find(app).filter(|_| !FileAccess::now(app).is_unrestricted()) else { return act(arguments, app).map(|()| None) };
+        let Some(shown) = find(app).filter(|_| !FileAccess::now(app).is_unrestricted()) else {
+            if let Some(under_way) = act(arguments, app)? {
+                under_way.detach();
+            }
+            return Ok(None);
+        };
         check(arguments, app)?;
         let origin = CommandDispatcher::origin(app);
         let operation = AgentOperations::start(app);
@@ -235,17 +250,29 @@ pub(crate) fn after_look<View: LookedAt>(
         let (known, wanted, work) = (shown.downgrade(), arguments.clone(), Rc::clone(&act));
         let acting = app.spawn(async move |task_app: &mut AsyncApp| {
             looking.await;
-            task_app.update(|update_app| {
+            let acted = task_app.update(|update_app| {
                 // Also when MCP was switched off meanwhile, which ends every connection.
+                if AgentConnections::has_ended(update_app, origin) {
+                    return None;
+                }
+                Some(CommandDispatcher::run_for(update_app, origin, |origin_app| {
+                    let still = known.upgrade().filter(|view| find(origin_app).is_some_and(|now| now == *view));
+                    still
+                        .ok_or_else(|| View::REPLACED.to_owned())
+                        .and_then(|view| view.read(origin_app).check_open(origin_app))
+                        .and_then(|()| work(&wanted, origin_app))
+                }))
+            });
+            let done = match acted {
+                None => return,
+                Some(Ok(Some(under_way))) => under_way.await,
+                Some(acted) => acted.map(|_| ()),
+            };
+            task_app.update(|update_app| {
                 if AgentConnections::has_ended(update_app, origin) {
                     return;
                 }
                 CommandDispatcher::run_for(update_app, origin, |origin_app| {
-                    let still = known.upgrade().filter(|view| find(origin_app).is_some_and(|now| now == *view));
-                    let done = still
-                        .ok_or_else(|| View::REPLACED.to_owned())
-                        .and_then(|view| view.read(origin_app).check_open(origin_app))
-                        .and_then(|()| work(&wanted, origin_app));
                     if let Err(problem) = &done {
                         StatusMessage::set(origin_app, problem.clone());
                     }

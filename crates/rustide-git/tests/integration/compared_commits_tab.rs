@@ -567,7 +567,8 @@ fn prepare_when_a_link_was_made_meanwhile_should_withhold_what_is_behind_it() {
 }
 
 /// Covers COMPARE-041 and COMPARE-105: going on to the next or the previous file, an agent passes over one that is behind a link that leads outside, without a
-/// word, also when the link was made since anybody looked.
+/// word, also when the link was made since anybody looked. When no other is left, its operation has failed with the sentence of the status bar, which does not
+/// say that there is one it may not use; the comparison that is shown can be used as before.
 #[test]
 fn next_difference_when_the_nearest_file_is_behind_a_link_should_pass_over_it_for_an_agent() {
     // Arrange
@@ -578,13 +579,39 @@ fn next_difference_when_the_nearest_file_is_behind_a_link_should_pass_over_it_fo
 
     // Act
     let outcomes = [(); 2].map(|()| run_as_agent(&shell, None, &[], "comparison.previous-difference", &[]));
+    let status = shell.context.read(StatusMessage::text).to_string();
+    let again = run_as_agent(&shell, None, &[], "comparison.previous-difference", &[]);
+
+    // Assert
+    let files = finish(&shell);
+    let no_other = "There is no other file to compare.";
+    assert_eq!(
+        outcomes.each_ref().map(|outcome| end_of_command(&shell, outcome)),
+        [("finished".to_owned(), None), ("failed".to_owned(), Some(no_other.to_owned()))]
+    );
+    assert_eq!(files["chosenFile"]["path"], "folder/a.txt", "{files}");
+    assert_eq!((&files["problem"], status.as_str()), (&Value::Null, no_other));
+    assert_eq!(end_of_command(&shell, &again), ("finished".to_owned(), None), "the other file is not said to be read");
+}
+
+/// Covers COMPARE-041 and COMPARE-105: an agent that goes on to a file that is open to it reads that its operation has finished, and the file is the chosen
+/// one.
+#[test]
+fn next_difference_when_another_file_is_open_to_the_agent_should_finish_once_it_is_chosen() {
+    // Arrange
+    let (_repository, mut shell) = compare_with_a_lane();
+    shell.run("git.choose-compared-file", &[("path", "folder/a.txt")]);
+    finished_comparison(&shell);
+
+    // Act
+    let outcomes = [(); 2].map(|()| run_as_agent(&shell, None, &[], "comparison.previous-difference", &[]));
 
     // Assert
     let files = finish(&shell);
     assert_eq!(outcomes.each_ref().map(|outcome| end_of_command(&shell, outcome)), [("finished".to_owned(), None), ("finished".to_owned(), None)]);
-    assert_eq!(files["chosenFile"]["path"], "folder/a.txt", "{files}");
-    assert_eq!((&files["problem"], shell.context.read(StatusMessage::text).as_ref()), (&Value::Null, "There is no other file to compare."));
+    assert_eq!(files["chosenFile"]["path"], "folder/lane/b.txt", "{files}");
 }
+
 /// Covers COMPARE-077: a branch that moves changes nothing until the newest is asked for.
 #[test]
 fn compare_newest_commits_when_a_branch_has_moved_should_compare_its_newest_commit() {
