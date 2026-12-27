@@ -145,7 +145,7 @@ fn comparison_when_something_is_staged_or_nothing_any_more_should_show_what_is_n
         let arguments: Vec<(&str, &str)> = [("path", path.as_str())].into_iter().chain(section.map(|name| ("section", name))).collect();
         changes.run(COMPARE, &arguments);
         changes.git.window.run_until_parked();
-        let left = |known: &ChangesWindow| shown(known).map(|([name, _], [text, _])| (name, text)).unwrap_or_default();
+        let left = |known: &ChangesWindow| shown(known).map_or_default(|([name, _], [text, _])| (name, text));
         let at_first = left(&changes);
 
         // Act

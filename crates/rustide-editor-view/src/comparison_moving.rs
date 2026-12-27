@@ -58,13 +58,13 @@ impl ComparisonDocument {
     /// Notes that the difference that begins at `line` of the right text is about to go away, because another left text comes that has it already. The caret
     /// then goes to the next difference that is left, unless it was moved by then (COMPARE-051).
     pub fn leave_difference(&mut self, line: LineIndex, app: &App) {
-        self.leaves = self.caret_position(app).map(|caret| LeftPlace { caret, line });
+        self.leaves = self.place_of_caret(app).map(|caret| LeftPlace { caret, line });
     }
 
     /// Goes on from the difference that [`Self::leave_difference`] has named to the next one of `comparison`, or to the last one when none comes after. The
     /// view moves only when that is not in view.
     pub(crate) fn go_on(&mut self, comparison: &TextComparison, context: &mut Context<'_, Self>) {
-        let Some(place) = self.leaves.take().filter(|left| self.caret_position(context) == Some(left.caret)) else { return };
+        let Some(place) = self.leaves.take().filter(|left| self.place_of_caret(context) == Some(left.caret)) else { return };
         let row = comparison.row_of(ComparedSide::Right, place.line).unwrap_or_else(|| comparison.row_count());
         let Some(last) = comparison.difference_count().checked_sub(1) else { return };
         if let Some(difference) = comparison.difference(comparison.first_difference_after(row).min(last)) {
@@ -73,7 +73,7 @@ impl ComparisonDocument {
     }
 
     /// Returns the side with the keyboard and the caret there, or `None` without a text.
-    fn caret_position(&self, app: &App) -> Option<(ComparedSide, TextPosition)> {
+    fn place_of_caret(&self, app: &App) -> Option<(ComparedSide, TextPosition)> {
         let side = self.keyboard_side();
         let model = self.editor(side).read(app).model()?;
         Some((side, model.snapshot().position_of(model.selection().head)))

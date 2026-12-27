@@ -144,9 +144,9 @@ fn stage_difference_when_others_were_staged_before_should_add_to_them() {
 
 /// Returns the texts of the added lines of each difference in `shown`, and the 1-based line of the caret at the right.
 fn left_to_stage(shown: &Value) -> (Vec<String>, Value) {
-    let differences = shown["differences"].as_array().cloned().unwrap_or_default();
-    let first_line = |difference: &Value| difference["right"]["lines"][0]["text"].as_str().unwrap_or_default().trim_end().to_owned();
-    (differences.iter().map(first_line).collect(), shown["right"]["caret"]["line"].clone())
+    let differences = shown.get("differences").and_then(Value::as_array).cloned().unwrap_or_default();
+    let first_line = |difference: &Value| difference.pointer("/right/lines/0/text").and_then(Value::as_str).unwrap_or_default().trim_end().to_owned();
+    (differences.iter().map(first_line).collect(), shown.pointer("/right/caret/line").cloned().unwrap_or_default())
 }
 
 /// Covers COMPARE-051 and COMPARE-080: in a comparison from the section Changes, a change that was staged goes away, and the caret goes to the next one that is
