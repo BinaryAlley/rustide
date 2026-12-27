@@ -10,6 +10,7 @@ use std::{
 };
 
 use rustide_commands::{CommandId, MenuCommandRow, MenuItem};
+use rustide_platform::with_own_separators;
 use rustide_user_interface::{RowExpansion, TreeRow, TreeRowButton, file_icon};
 use rustide_workspace::FileKind;
 use serde_json::{Value, json};
@@ -272,7 +273,7 @@ pub(crate) fn absolute_path_text(top_folder: &Path, relative_path: Option<&Repos
 /// the system writes paths, because the language services know a file by the text of its path.
 pub(crate) fn absolute_os_path(top_folder: &Path, relative_path: &RepositoryPath) -> Option<PathBuf> {
     let relative = rustide_platform::path_from_bytes(relative_path.as_bytes())?;
-    Some(top_folder.join(relative).components().collect())
+    Some(with_own_separators(&top_folder.join(relative)))
 }
 
 /// Returns the rows of the context menu of the row `row` of `section` (GITCHANGES-083, GITCHANGES-084, GITCONFLICT-020).
