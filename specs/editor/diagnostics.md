@@ -1,7 +1,8 @@
 # Errors, warnings and messages in the text
 
-Observed in: nothing yet; only the option was seen, in the operator's capture of Tools > Options > Text Editor > General
-Observer: none
+Observed in: Visual Studio 2022 (version not recorded), Windows 10, dark theme, 100% scale, for the open questions; the option in the
+operator's capture of Tools > Options > Text Editor > General
+Observer: agent session, 2026-12-28 (open questions only)
 Sources: public documentation of the option "Show error squiggles" and of the Error List; the C# compiler's messages as
 Roslyn's public interface gives them; decisions of 2026-12-24
 
@@ -263,3 +264,111 @@ They come with version 17 of the protocol (AGENTS.md rule 26).
 - Diagnostics of files that are not open, and those of other languages.
 - Analyzers and their settings "Run background code analysis for" and "Show compiler errors and warnings for" (OPTCSHARP-004): stage 5.
 - Moving from one diagnostic to the next in the text.
+
+## Open questions
+
+Questions 1 to 6 were asked and answered by observation on 2026-12-28, in two console projects of our own: one whose `Program.cs` has
+top-level statements, one with a class and `Main`. Dark theme, display scale 100%, editor zoom 100%, a character cell of 7.7 x 17 px. The
+captures are in `plan/inspiration/observer-2026-12-28/`. Other programs were working on the computer, so every time is an upper limit; each
+was taken three times unless it says otherwise. The requirements above were not changed; what differs from them is said here.
+
+1. What do a letter, `{` and `{{` give on an empty last line?
+   **Observed 2026-12-28:**
+   - *A letter alone* (`x` on the last line): three rows, CS0246 (the type or namespace is not found), CS1001 (identifier expected) and CS1002
+     (`;` expected), all on that line. One continuous line under `x` and under the empty cell behind it, 16 px in all
+     (2026-12-28-00-18-45.png).
+   - *`{` typed*: a `}` comes by itself and the caret stands between them, with spaces: `{ }`. *The second `{`* gets its own `}` too: `{ { } }`.
+     Nothing is wrong then, so **no line and no row** (2026-12-28-00-18-51.png). On an empty line between statements the pairs came in the
+     same way, and the second one was put on a line of its own and indented (2026-12-28-00-19-25.png, closing braces deleted there).
+   - *The closing braces deleted*: `{ {` gives **one** row, CS1513 (`}` expected), although two are missing, and one line, one cell wide,
+     **directly behind the last `{`** (2026-12-28-00-19-07.png). With `{ { }` it is the same, behind the space that ended the line. With one or
+     two empty lines after `{ {` line and row stay at the line of the last `{`: line 6, not the last line of the file
+     (2026-12-28-00-19-13.png). A `{` alone in an otherwise empty file has it too, in line 1.
+   - *`{` `{` in the middle of the file*, unclosed: line and row are at the last text of the file, however far away: behind the last
+     statement with top-level statements (2026-12-28-00-19-25.png), behind the last `}` in the file with a class. Nothing is marked at the
+     braces that were typed. In the class file a method behind them became a local function and got the warning CS8321, line 13
+     (2026-12-28-00-25-01.png).
+
+2. How does an error at an empty place look?
+   **Observed 2026-12-28:** as a line **one character cell wide, in the cell that begins at the place**, whether something stands there or not.
+   - *At the end of a line with text*: in the empty cell behind the last character, 8 px wide with its soft edges, from x 289 to 297 where
+     `=` ends at 288 (2026-12-28-00-33-06.png). It is never drawn under the character before.
+   - *Before another character*: under that character, such as the `;` of `Console.WriteLine(count;`.
+   - *On an empty line*, which is the end of the file: under the first cell of that line, from the text's left edge (`#region a` without its
+     end and one line break behind it: 2026-12-28-00-20-49.png). At the end of the file behind text: behind the text (2026-12-28-00-20-46.png).
+   - *Shape*: 3 px high, a wave of 6 px length, soft edges, 2 px free below the baseline's lowest pixel row; strongest pixel of an error
+     `#cf3731`, of a warning `#7db56a`. The same height and distance as under words.
+   - **Differs from DIAG-023**, which puts it under the character before it. For an empty line the two agree.
+
+3. Where are the usual slips marked, and with which rows?
+   **Observed 2026-12-28:** each row has the glyph, the code, the message, the project, the file's name and the line.
+
+   | Slip | Rows | Line under | Capture |
+   |---|---|---|---|
+   | last `}` of the file missing | CS1513, on the line of the last text (18), not on the empty last line (19) | the cell behind the last `}` that is there | 2026-12-28-00-21-33.png |
+   | `)` missing: `Console.WriteLine(count;` | CS1026 | the `;` | 2026-12-28-00-21-46.png |
+   | `]` missing: `new int[3;` | CS1003 for `,`, CS0443, CS1003 for `]` | the `;`, one line for all three | 2026-12-28-00-21-59.png |
+   | `;` missing at the end of a line, code on a later line | CS1002, on the line where it is missing | the cell behind the `)` | 2026-12-28-00-22-11.png |
+   | closing quotation mark missing: `("Hello);` | seven: CS1010 and CS1003 on that line; CS1525, CS1003, CS0103 and CS1026 on the next line with code; one more below the visible part, not read | the quotation mark alone; the cell behind the end of the line; `int`, `count` and `;` two lines below; the use of `count` | 2026-12-28-00-25-19.png |
+   | one `}` too many inside a class | CS1519 | that `}` | 2026-12-28-00-22-23.png |
+   | one `}` too many after top-level statements | CS1022 | that `}` | 2026-12-28-00-25-33.png |
+   | unknown name `countx` | CS0103 | the name | 2026-12-28-00-22-51.png |
+   | unknown type `Boat b = null;` | CS0246 | the type | 2026-12-28-00-23-07.png |
+   | unknown member `Shells.Size(3)` | CS0117 | the member's name | 2026-12-28-00-23-23.png |
+   | wrong argument `Shells.Count("a")` | CS1503 | the argument | 2026-12-28-00-23-39.png |
+   | one argument too many | CS1501 | the method's name | 2026-12-28-00-23-55.png |
+   | `return` missing | CS0161, on the line of the declaration | the method's name | 2026-12-28-00-24-12.png |
+   | `int a = "b";` | CS0029 (and the message IDE0059) | the string | 2026-12-28-00-24-29.png |
+   | `int total =` at the end of the file | CS1733, CS1002 | the cell behind `=` | 2026-12-28-00-25-47.png |
+   | the same before a `}` on the next line | CS1525, CS1002 | the cell behind `=` | 2026-12-28-00-33-04.png |
+   | `Console.` at the end of the file | CS1001, CS1002 | the cell behind the point | 2026-12-28-00-26-02.png |
+   | `Console.WriteLine(` at the end of the file | CS1026, CS1002 | the cell behind `(` | 2026-12-28-00-26-17.png |
+
+   Every error of the compiler had its row, also several at one place. The list was sorted by severity, then file and line. While an error
+   stood in the file, messages of analyzers sometimes were missing from the list; why was not looked into.
+
+4. When do line and row come and go?
+   **Observed 2026-12-28**, counted from the last key:
+
+   | What | Line in the text | Rows | Number on the button |
+   |---|---|---|---|
+   | an error appears (`x`) | 0.85 to 1.0 s | 1.7 to 1.9 s | about 0.5 s after the rows |
+   | an error appears (`}` deleted) | 0.5 to 0.6 s | 1.5 s | 2.0 to 2.1 s |
+   | it is repaired | under deleted text at once, the rest after 0.5 to 0.7 s | 1.55 to 1.65 s | up to 2.2 s |
+
+   - **While typing goes on nothing new comes** (keys 0.15 s apart for 2.8 s; tried once): the first line came 0.7 s after the last key, the
+     rows 1.7 s after it.
+   - **Old lines stay and move with their text at once**: three line breaks typed at the top moved line and text together. **The Line column
+     does not follow at once**: it kept the old number for at least 1 s and was right within 3 s, with the next answer
+     (2026-12-28-00-29-35.png, 2026-12-28-00-29-36.png, 2026-12-28-00-29-38.png). Differs from DIAG-051, where entries move as the lines do.
+   - Letters typed at the end of a marked word get no line until the next answer; deleted ones take their part of the line away. As DIAG-020
+     has it.
+   - **An empty place moves behind what is typed at it**: with `{ ` and the line behind it, typing `}` moved the line one cell to the right in the
+     same moment, until the answer took it away; behind `q` it went along with every letter typed. **Differs from DIAG-020**, where an empty
+     one stays and the typed text comes behind it.
+
+5. What does an edit here do to the errors of another file? (Boxes "Entire Solution" and "Build + IntelliSense".)
+   **Observed 2026-12-28:** a method was renamed by hand in one file; two others of the project used it.
+   - *The other file open*, in a tab that was not in front: its error came into the list by itself, 6.1 to 6.2 s after the key, and went 7.7 s
+     after the repair (three times each), without the tab being shown. Not there after 3.5 s (2026-12-28-00-30-14.png, 2026-12-28-00-30-23.png).
+     Differs from DIAG-011, where a hidden document is asked for again only when it is shown.
+   - *The other file closed*: nothing, also after 11 s, although the scope is the whole solution.
+   - *Opened*: line and row were there within 4 s, beside those of the other open file (2026-12-28-00-30-28.png). *Closed again*: its row was
+     gone within 3 s, and did not come back (2026-12-28-00-30-31.png). As DIAG-051 has it. No build was made in this round.
+
+6. Several at one place, the marks in the scroll bar, the indicator.
+   **Observed 2026-12-28:**
+   - *An error and a warning on the same word*: only the error's line is drawn, as DIAG-024 has it; both have a row. The box at the pointer has
+     the symbol, then CS0101 (the error), then CS8981 (the warning), each a paragraph with the code as a link, then "Show potential fixes"
+     (2026-12-28-00-33-23.png).
+   - *Two errors at one empty place*: one line; the box, opened with the pointer on that empty cell, has both in the order of the list and no
+     symbol (2026-12-28-00-33-27.png).
+   - *Scroll bar*: a mark of 5 x 6 px at the bar's right edge for each marked line, at the line's height in the file: error `#fc3e36`, warning
+     `#95db7d`, message `#a5a5a5`. The line with an error and a warning had the red one only. No tooltip came on a mark within 1.5 s.
+   - *Indicator*, in the editor's lower bar right of the zoom box: with nothing wrong the green check and "No issues found"; otherwise the
+     error glyph with the number of errors, the warning glyph with that of warnings (a 0 is shown too), an arrow up and an arrow down. The
+     numbers are those of this file; messages are not counted. The tooltip on the numbers says how many errors and warnings there are and
+     that a click goes to the Error List (2026-12-28-00-33-06.png); the arrows' tooltips name Alt+PgUp and Alt+PgDn.
+     An arrow puts the caret at the start of the previous or next error or warning, in the order of the text, and goes round at the ends:
+     up from line 1 went to the last one. The severity of the one reached gets a frame in the bar (2026-12-28-00-32-28.png,
+     2026-12-28-00-32-30.png, 2026-12-28-00-32-31.png). **There is no menu**: neither a left nor a right click opened one.
