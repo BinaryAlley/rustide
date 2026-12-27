@@ -1,0 +1,162 @@
+//! The [`ChosenDifference`] type: which lines of which difference a command acts on (COMPARE-080 to COMPARE-086, COMPARE-103).
+
+use std::{ops::Range, path::Path};
+
+use gpui::{App, Context};
+use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
+use rustide_editor::EditorModel;
+use rustide_platform::is_same_path;
+use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, edit_with_lines_of};
+use rustide_user_interface::TextStep;
+
+use crate::{ComparisonDocument, comparison_document::file_name, comparison_state::lines_on};
+
+/// The input of a command that acts on a difference of the active comparison (COMPARE-103). Without any, it acts on the difference with the caret, and on the
+/// selected lines when some are selected there.
+pub const DIFFERENCE_ARGUMENTS: &[CommandParameter] = &[
+    optional("path", "The absolute path of the file, to make sure that the active comparison is of it.", ParameterKind::Path),
+    optional(
+        "index",
+        "The number of the difference, counted from 0 at the top. Needed with any other argument; without all of them it is the one with the caret.",
+        ParameterKind::Text,
+    ),
+    optional(
+        "leftVersion",
+        "The snapshotVersion of the left text that the numbers are for, needed with any other argument. Nothing is done when it is another one now.",
+        ParameterKind::Text,
+    ),
+    optional(
+        "rightVersion",
+        "The snapshotVersion of the right text that the numbers are for, needed with any other argument. Nothing is done when it is another one now.",
+        ParameterKind::Text,
+    ),
+    optional("firstLine", "The first line of the right text to act on, counted from 1; the whole difference when left out.", ParameterKind::Text),
+    optional("lastLine", "The last such line; the first one when left out.", ParameterKind::Text),
+    optional("firstRemovedLine", "The first line of the left text to act on, counted from 1, in place of firstLine.", ParameterKind::Text),
+    optional("lastRemovedLine", "The last such line; the first one when left out.", ParameterKind::Text),
+];
+
+/// Lines of one difference of a comparison, whose texts are those that the comparison shows now.
+#[derive(Debug, Clone)]
+pub struct ChosenDifference {
+    /// The comparison.
+    pub comparison: TextComparison,
+    /// The number of the difference.
+    pub index: usize,
+    /// The lines, which are all of the difference or some.
+    pub part: TextDifference,
+}
+
+impl ComparisonDocument {
+    /// Returns what a command with [`DIFFERENCE_ARGUMENTS`] acts on. `done` is what the message calls it when nothing was done, such as "staged".
+    ///
+    /// # Errors
+    ///
+    /// Returns in a sentence why there is nothing to act on: the texts are not compared yet, the arguments name nothing, or a text has changed since they were
+    /// worked out (COMPARE-086).
+    pub fn chosen_difference(&self, arguments: &CommandArguments, done: &str, app: &App) -> Result<ChosenDifference, String> {
+        let comparison = self.comparison(app).ok_or_else(|| "The texts are not compared yet.".to_owned())?;
+        if arguments.get("path").is_some_and(|path| !is_same_path(Path::new(path), self.document().read(app).file_path())) {
+            return Err("The active comparison is of another file.".to_owned());
+        }
+        // Whoever names something names all that it was seen in, so that nothing is guessed.
+        let is_named = DIFFERENCE_ARGUMENTS.iter().any(|parameter| arguments.get(parameter.name).is_some());
+        if let Some(missing) = ["index", "leftVersion", "rightVersion"].into_iter().find(|name| is_named && arguments.get(name).is_none()) {
+            return Err(format!("The argument {missing} is missing."));
+        }
+        for (side, name) in [(ComparedSide::Left, "leftVersion"), (ComparedSide::Right, "rightVersion")] {
+            let compared = comparison.text(side).version();
+            let is_shown = self.editor(side).read(app).model().is_some_and(|model| model.version() == compared);
+            let is_meant = number(arguments, name)?.is_none_or(|version| u64::try_from(version) == Ok(compared.get()));
+            if self.is_left_text_new || !is_shown || !is_meant {
+                let name = file_name(self.document().read(app).file_path());
+                return Err(format!("{name} has changed since then. Nothing was {done}."));
+            }
+        }
+        let named = named_lines(arguments)?;
+        let (index, lines) = match number(arguments, "index")? {
+            Some(index) => (index, named.unwrap_or_default()),
+            None => {
+                let index = self.current_difference(&comparison, app).ok_or_else(|| "The caret is in no difference.".to_owned())?;
+                (index, named.unwrap_or_else(|| self.selected_lines(&comparison, index, app)))
+            }
+        };
+        if comparison.difference(index).is_none() {
+            return Err(format!("There is no difference with the number {index}; the first one is 0."));
+        }
+        let part = comparison.part_of_difference(index, &lines).ok_or_else(|| format!("The lines are not all in the difference with the number {index}."))?;
+        Ok(ChosenDifference { comparison, index, part })
+    }
+
+    /// Returns the lines of the difference number `index` that are selected in the text with the keyboard. It is all of the difference when nothing is selected
+    /// there, and when removed and added lines are selected together in one editor.
+    pub(crate) fn selected_lines(&self, comparison: &TextComparison, index: usize, app: &App) -> ChosenLines {
+        let Some(difference) = comparison.difference(index) else { return ChosenLines::All };
+        let [left, right] = [ComparedSide::Left, ComparedSide::Right].map(|side| {
+            // While the texts are beside each other, each has a selection of its own, and only that with the keyboard counts.
+            let is_seen = side == self.keyboard_side() || self.joined_selection.is_some();
+            let model = self.editor(side).read(app).model().filter(|_| is_seen)?;
+            let (selected, lines) = (selected_lines_of(model)?, lines_on(&difference, side));
+            Some(selected.start.max(lines.start)..selected.end.min(lines.end)).filter(|chosen| chosen.start < chosen.end)
+        });
+        match (left, right) {
+            (Some(removed), None) => ChosenLines::Removed(removed),
+            (None, Some(added)) => ChosenLines::Added(added),
+            (Some(_), Some(_)) | (None, None) => ChosenLines::All,
+        }
+    }
+
+    /// Puts the left lines of `chosen` in the place of its right ones in the document, as one step of its history that is called `name` (COMPARE-082).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: the text at the right cannot be edited, it was edited meanwhile, or whoever wants this may not edit it.
+    pub fn take_left_lines(&self, chosen: &ChosenDifference, name: &'static str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if !self.has_document() {
+            return Err("The text at the right cannot be edited.".to_owned());
+        }
+        let (left, right) = (chosen.comparison.text(ComparedSide::Left), chosen.comparison.text(ComparedSide::Right));
+        let edit = edit_with_lines_of(right, chosen.part.right_lines.clone(), left, chosen.part.left_lines.clone());
+        let step = TextStep { name: name.into(), version: right.version(), edits: vec![edit] };
+        self.editor(ComparedSide::Right).clone().update(context, |view, editor_context| view.make_step(step, editor_context)).map(drop)
+    }
+}
+
+/// Returns the lines of `model` that have some of its selection, or `None` when nothing is selected. A line that the selection only comes to the start of has
+/// nothing of it.
+fn selected_lines_of(model: &EditorModel) -> Option<Range<LineIndex>> {
+    let (range, text) = (model.selection().range(), model.snapshot());
+    if range.is_empty() || !model.selections().is_single() {
+        return None;
+    }
+    let (first, last) = (text.line_of(range.start), text.line_of(range.end));
+    let is_last_selected = first == last || text.line_start(last).is_some_and(|start| start < range.end);
+    Some(first..LineIndex::new(last.get().saturating_add(usize::from(is_last_selected))))
+}
+
+/// Returns the lines that `arguments` name, if they name some.
+fn named_lines(arguments: &CommandArguments) -> Result<Option<ChosenLines>, String> {
+    let lines = |first: &str, last: &str| -> Result<Option<Range<LineIndex>>, String> {
+        let (start, end) = (number(arguments, first)?, number(arguments, last)?);
+        let Some(start) = start else { return if end.is_none() { Ok(None) } else { Err(format!("The argument {first} is missing.")) } };
+        let before = start.checked_sub(1).ok_or_else(|| "Lines are counted from 1.".to_owned())?;
+        Ok(Some(LineIndex::new(before)..LineIndex::new(end.unwrap_or(start))))
+    };
+    match (lines("firstLine", "lastLine")?, lines("firstRemovedLine", "lastRemovedLine")?) {
+        (Some(_), Some(_)) => Err("Name lines of the right text or of the left one, not of both.".to_owned()),
+        (Some(added), None) => Ok(Some(ChosenLines::Added(added))),
+        (None, Some(removed)) => Ok(Some(ChosenLines::Removed(removed))),
+        (None, None) => Ok(None),
+    }
+}
+
+/// Returns the whole number that the argument `name` has, or `None` without that argument.
+fn number(arguments: &CommandArguments, name: &str) -> Result<Option<usize>, String> {
+    let parse = |text: &str| text.trim().parse().map_err(|_| format!("The argument {name} is a whole number from 0 on, not \"{text}\"."));
+    arguments.get(name).map(parse).transpose()
+}
+
+/// Returns an argument that can be left out.
+const fn optional(name: &'static str, description: &'static str, kind: ParameterKind) -> CommandParameter {
+    CommandParameter { name, description, kind, is_required: false }
+}

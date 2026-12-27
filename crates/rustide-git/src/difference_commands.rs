@@ -1,0 +1,181 @@
+//! Staging, unstaging and undoing single differences of the active comparison (COMPARE-080 to COMPARE-086, COMPARE-103).
+
+use std::sync::Arc;
+
+use gpui::{App, Context, Entity, WeakEntity};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, PermissionNeed};
+use rustide_editor_view::{ComparisonDocument, DIFFERENCE_ARGUMENTS, active_comparison};
+use rustide_text::ComparedSide;
+use rustide_user_interface::{CommandDispatcher, DISCARD_UNSAVED_WORK, SystemEncoding};
+
+use crate::{
+    GitService, IndexPart,
+    git_service::{handler, set_check},
+    operation_command::OperationCommand,
+    repository_snapshot::document_path_in,
+};
+
+/// Puts the left lines of a difference in the place of the right ones.
+const UNDO_DIFFERENCE: CommandId = CommandId::new("git.undo-difference");
+
+/// What the step in the history of the document is called.
+const UNDO_STEP: &str = "Undo Change";
+
+/// Which versions a comparison has whose differences can be staged, unstaged or undone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ComparedStages {
+    /// The last commit or the staged version, with the file.
+    WithFile,
+    /// The last commit with the staged version.
+    CommitWithStaged,
+}
+
+/// Something that is done with a difference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DifferenceDeed {
+    /// It is staged.
+    Stage,
+    /// It is unstaged.
+    Unstage,
+    /// It is undone in the document.
+    Undo,
+}
+
+impl DifferenceDeed {
+    /// Returns what `command` does, or `None` when that acts on something else.
+    const fn of(command: OperationCommand) -> Option<Self> {
+        if matches!(command, OperationCommand::StageDifference) {
+            Some(Self::Stage)
+        } else if matches!(command, OperationCommand::UnstageDifference) {
+            Some(Self::Unstage)
+        } else {
+            None
+        }
+    }
+
+    /// Returns whether it can be done in a comparison of `stages`, which has a document at its right when `has_document` is set.
+    const fn is_for(self, stages: ComparedStages, has_document: bool) -> bool {
+        match self {
+            Self::Stage => matches!(stages, ComparedStages::WithFile),
+            Self::Unstage => matches!(stages, ComparedStages::CommitWithStaged),
+            Self::Undo => matches!(stages, ComparedStages::WithFile) && has_document,
+        }
+    }
+
+    /// Returns what a message calls it.
+    const fn done(self) -> &'static str {
+        match self {
+            Self::Stage => "staged",
+            Self::Unstage => "unstaged",
+            Self::Undo => "undone",
+        }
+    }
+
+    /// Returns why it cannot be done in a comparison of something else.
+    const fn refusal(self) -> &'static str {
+        match self {
+            Self::Stage => "Nothing of the active comparison can be staged.",
+            Self::Unstage => "The active comparison is not one of staged changes.",
+            Self::Undo => "Nothing of the active comparison can be undone.",
+        }
+    }
+}
+
+impl GitService {
+    /// Checks that `command` can act on the active comparison, when it is one that acts on a difference. An agent that may not read the comparison is told so
+    /// before anything else (COMPARE-105).
+    ///
+    /// # Errors
+    ///
+    /// Returns why not.
+    pub(crate) fn check_difference_command(&self, command: OperationCommand, app: &App) -> Result<(), String> {
+        DifferenceDeed::of(command).map_or(Ok(()), |deed| self.check_deed(deed, app).map(drop))
+    }
+
+    /// Returns the lines that `command` stages or unstages with `arguments`, as the active comparison shows them now, or `None` for a command that acts on
+    /// something else. Why there are none is said to a person in the message bar.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is nothing to act on.
+    pub(crate) fn chosen_part(
+        &mut self,
+        command: OperationCommand,
+        arguments: &CommandArguments,
+        context: &mut Context<'_, Self>,
+    ) -> Result<Option<Arc<IndexPart>>, String> {
+        let Some(deed) = DifferenceDeed::of(command) else { return Ok(None) };
+        let part = self.part_for(deed, arguments, context);
+        self.tell_person(part, context).map(|found| Some(Arc::new(found)))
+    }
+
+    /// Returns the lines that `deed` moves in or out of the index with `arguments`.
+    fn part_for(&self, deed: DifferenceDeed, arguments: &CommandArguments, app: &App) -> Result<IndexPart, String> {
+        let view = self.check_deed(deed, app)?;
+        let shown = view.read(app);
+        let chosen = shown.chosen_difference(arguments, deed.done(), app)?;
+        let snapshot = self.state().usable_snapshot()?;
+        let no_file = || "This is not a file of the repository.".to_owned();
+        let path = document_path_in(&snapshot.top_folder, shown.document().read(app).file_path()).ok_or_else(no_file)?;
+        let committed_path = document_path_in(&snapshot.top_folder, shown.earlier_path()).ok_or_else(no_file)?;
+        let into = if deed == DifferenceDeed::Stage { ComparedSide::Left } else { ComparedSide::Right };
+        let part = IndexPart::new((path, committed_path), &chosen.comparison, (chosen.index, &chosen.part), into, SystemEncoding::detection(app));
+        part.ok_or_else(|| "The texts are not compared yet.".to_owned())
+    }
+
+    /// Returns the active comparison when `deed` can be done in it and it has a difference.
+    fn check_deed(&self, deed: DifferenceDeed, app: &App) -> Result<Entity<ComparisonDocument>, String> {
+        let view = active_comparison(app)?;
+        let shown = view.read(app);
+        shown.check_open_to_asker(app)?;
+        let stages = self.compared_stages(&view.downgrade());
+        if !stages.is_some_and(|compared| deed.is_for(compared, shown.has_document())) {
+            return Err(deed.refusal().to_owned());
+        }
+        if !shown.has_differences(app) {
+            return Err("The active comparison has no differences.".to_owned());
+        }
+        Ok(view)
+    }
+
+    /// Undoes the difference that `arguments` name in the document at the right of the active comparison (COMPARE-082).
+    fn undo_difference(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let undone = self.check_deed(DifferenceDeed::Undo, context).and_then(|view| {
+            let chosen = view.read(context).chosen_difference(arguments, DifferenceDeed::Undo.done(), context)?;
+            view.update(context, |shown, view_context| shown.take_left_lines(&chosen, UNDO_STEP, view_context))
+        });
+        self.tell_person(undone, context)
+    }
+
+    /// Returns `outcome`, and says its problem in the message bar when a person has run the command.
+    fn tell_person<Found>(&mut self, outcome: Result<Found, String>, context: &mut Context<'_, Self>) -> Result<Found, String> {
+        outcome.inspect_err(|problem| {
+            if !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
+                self.show_information(problem.clone(), context);
+            }
+        })
+    }
+
+    /// Returns which versions `view` compares, or `None` when nothing can be staged in it.
+    fn compared_stages(&self, view: &WeakEntity<ComparisonDocument>) -> Option<ComparedStages> {
+        if self.open_comparisons.iter().any(|known| known.is_in(view)) {
+            return Some(ComparedStages::WithFile);
+        }
+        self.followed_comparisons.iter().find(|known| known.is_in(view))?.stages()
+    }
+}
+
+/// Registers the command that undoes a difference in the document. Those that stage and unstage one are operations of Git.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when it is already registered.
+pub(crate) fn register_undo_difference(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
+    let command = Command::new(UNDO_DIFFERENCE, UNDO_STEP)
+        .with_icon("undo")
+        .with_parameters(DIFFERENCE_ARGUMENTS)
+        .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]));
+    CommandDispatcher::register(app, command, Some(handler(service, GitService::undo_difference)))?;
+    set_check(app, UNDO_DIFFERENCE, service, |git, check_app| git.check_deed(DifferenceDeed::Undo, check_app).map(drop));
+    Ok(())
+}

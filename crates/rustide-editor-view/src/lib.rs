@@ -8,6 +8,7 @@ mod bracket_colors;
 mod bracket_marks;
 mod caret_position;
 mod change_tracking;
+mod chosen_difference;
 mod classified_ranges;
 mod code_around;
 mod code_around_box;
@@ -135,7 +136,8 @@ mod whole_text_request;
 mod whole_versions;
 mod written_file;
 
-pub use comparison_document::{ComparisonDocument, ComparisonWithFile};
+pub use chosen_difference::{ChosenDifference, DIFFERENCE_ARGUMENTS};
+pub use comparison_document::{ComparisonDocument, ComparisonWithFile, active_comparison};
 pub use comparison_file_list::{ComparedFileList, StepDirection};
 pub use comparison_modes::comparison_options_menu;
 pub use comparison_of_versions::{ComparedVersion, ComparisonOfVersions};

@@ -336,6 +336,13 @@ impl WantedComparison {
     }
 }
 
+impl OpenComparison {
+    /// Returns whether `view` shows it.
+    pub(crate) fn is_in(&self, view: &WeakEntity<ComparisonDocument>) -> bool {
+        self.view == *view
+    }
+}
+
 impl CommittedReading {
     /// Reads the version. Blocks, so it is called on a background thread (AGENTS.md rule 24).
     ///

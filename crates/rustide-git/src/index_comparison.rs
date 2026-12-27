@@ -14,6 +14,7 @@ use crate::{
     compare_commands::NO_STAGED_TEXT,
     compare_conflict::ConflictSides,
     compared_versions::{AskedComparison, ReadComparison, ReadVersions, ShownVersions, WantedRight, WantedVersion, WantedVersions},
+    difference_commands::ComparedStages,
 };
 
 /// What the tab of a comparison with the staged version is kept as, whichever that is (COMPARE-051).
@@ -57,6 +58,22 @@ struct StartedLook {
     wanted: WantedVersions,
     /// The versions that it shows.
     shown: ShownVersions,
+}
+
+impl FollowedComparison {
+    /// Returns whether `view` shows it.
+    pub(crate) fn is_in(&self, view: &WeakEntity<ComparisonDocument>) -> bool {
+        self.view == *view
+    }
+
+    /// Returns which versions it has, when its differences can be staged or unstaged.
+    pub(crate) const fn stages(&self) -> Option<ComparedStages> {
+        match self.kind {
+            IndexComparison::CommitWithStaged => Some(ComparedStages::CommitWithStaged),
+            IndexComparison::StagedWithFile => Some(ComparedStages::WithFile),
+            IndexComparison::Conflict(_) => None,
+        }
+    }
 }
 
 impl IndexComparison {

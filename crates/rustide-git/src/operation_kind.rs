@@ -107,8 +107,8 @@ impl OperationKind {
     /// Returns the kind of `operation`.
     pub(crate) const fn of(operation: &GitOperation) -> Self {
         match operation {
-            GitOperation::Stage { .. } => Self::Stage,
-            GitOperation::Unstage { .. } => Self::Unstage,
+            GitOperation::Stage { .. } | GitOperation::StagePart { .. } => Self::Stage,
+            GitOperation::Unstage { .. } | GitOperation::UnstagePart { .. } => Self::Unstage,
             GitOperation::Commit { .. } | GitOperation::Amend { .. } => Self::Commit,
             GitOperation::SetIdentity { .. } => Self::SetIdentity,
             GitOperation::UndoChanges { .. } => Self::UndoChanges,

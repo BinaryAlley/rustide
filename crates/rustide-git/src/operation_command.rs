@@ -1,11 +1,14 @@
 //! The [`OperationCommand`] type.
 
+use std::sync::Arc;
+
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, ParameterKind, PermissionNeed};
+use rustide_editor_view::DIFFERENCE_ARGUMENTS;
 use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH as PUSH_PERMISSION};
 
 use crate::{
-    BranchList, BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope, OngoingOperationKind,
-    RepositoryPath, RepositorySnapshot, ResetMode, Stash, StashApplyMode, StashKind,
+    BranchList, BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope, IndexPart,
+    OngoingOperationKind, RepositoryPath, RepositorySnapshot, ResetMode, Stash, StashApplyMode, StashKind,
     branch_name::name_rules_problem,
     changes_filter::ChangesFilter,
     changes_selection::{SelectedPath, SelectedRows},
@@ -323,6 +326,8 @@ pub(crate) struct OperationContext<'a> {
     pub(crate) commits_after_merge: bool,
     /// Decides which places the one may name on whose behalf the command runs. The commands that name a file or a folder get it from here (GITBASE-085).
     pub(crate) places: &'a NamedPlaces<'a>,
+    /// The lines that a command acts on that stages or unstages a difference.
+    pub(crate) part: Option<Arc<IndexPart>>,
 }
 
 /// A command that starts an operation (GITCHANGES-090, GITBASE-096, GITREMOTE-070, GITCONFLICT-050).
@@ -336,6 +341,10 @@ pub(crate) enum OperationCommand {
     Unstage,
     /// Unstages everything.
     UnstageAll,
+    /// Stages a difference of the active comparison, or lines of it (COMPARE-080).
+    StageDifference,
+    /// Unstages a difference of the active comparison, or lines of it (COMPARE-081).
+    UnstageDifference,
     /// Commits all changes, while nothing is staged.
     CommitAll,
     /// Commits what is staged.
@@ -444,11 +453,13 @@ pub(crate) enum OperationCommand {
 
 impl OperationCommand {
     /// Every command.
-    pub(crate) const ALL: [Self; 49] = [
+    pub(crate) const ALL: [Self; 51] = [
         Self::Stage,
         Self::StageAll,
         Self::Unstage,
         Self::UnstageAll,
+        Self::StageDifference,
+        Self::UnstageDifference,
         Self::CommitAll,
         Self::CommitStaged,
         Self::SetIdentity,
@@ -514,6 +525,8 @@ impl OperationCommand {
             Self::Pull => command.with_icon("pull"),
             Self::Push | Self::PushTag => command.with_icon("push"),
             Self::Sync => command.with_icon("sync"),
+            Self::StageDifference => command.with_icon("stage"),
+            Self::UnstageDifference => command.with_icon("unstage"),
             Self::Stage
             | Self::StageAll
             | Self::Unstage
@@ -562,6 +575,8 @@ impl OperationCommand {
             Self::StageAll => ("git.stage-all", "Stage All", NOTHING, AgentAccess::Harmless),
             Self::Unstage => ("git.unstage", "Unstage", PATH, AgentAccess::Harmless),
             Self::UnstageAll => ("git.unstage-all", "Unstage All", NOTHING, AgentAccess::Harmless),
+            Self::StageDifference => ("git.stage-difference", "Stage Change", DIFFERENCE_ARGUMENTS, AgentAccess::Harmless),
+            Self::UnstageDifference => ("git.unstage-difference", "Unstage Change", DIFFERENCE_ARGUMENTS, AgentAccess::Harmless),
             Self::CommitAll => ("git.commit-all", "Commit All", NOTHING, NEEDS_COMMIT),
             Self::CommitStaged => ("git.commit-staged", "Commit Staged", NOTHING, NEEDS_COMMIT),
             Self::SetIdentity => ("git.set-identity", "Set Name and E-mail Address", IDENTITY, NEEDS_COMMIT),
@@ -634,8 +649,8 @@ impl OperationCommand {
     /// Returns the kind of operation it starts.
     pub(crate) const fn kind(self) -> OperationKind {
         match self {
-            Self::Stage | Self::StageAll | Self::StageRename => OperationKind::Stage,
-            Self::Unstage | Self::UnstageAll => OperationKind::Unstage,
+            Self::Stage | Self::StageAll | Self::StageRename | Self::StageDifference => OperationKind::Stage,
+            Self::Unstage | Self::UnstageAll | Self::UnstageDifference => OperationKind::Unstage,
             Self::CommitAll | Self::CommitStaged => OperationKind::Commit,
             Self::SetIdentity => OperationKind::SetIdentity,
             Self::UndoChanges => OperationKind::UndoChanges,
@@ -728,6 +743,8 @@ impl OperationCommand {
             | Self::StageAll
             | Self::Unstage
             | Self::UnstageAll
+            | Self::StageDifference
+            | Self::UnstageDifference
             | Self::SetIdentity
             | Self::UndoChanges
             | Self::IgnoreAndUntrack
@@ -860,6 +877,8 @@ impl OperationCommand {
             | Self::StageAll
             | Self::Unstage
             | Self::UnstageAll
+            | Self::StageDifference
+            | Self::UnstageDifference
             | Self::CommitAll
             | Self::CommitStaged
             | Self::SetIdentity
@@ -997,6 +1016,7 @@ impl OperationCommand {
             dropped_stash,
             commits_after_merge,
             places,
+            part,
         } = context;
         let path = arguments.get("path");
         let filter = (!filter.is_empty()).then(|| ChangesFilter::new(filter));
@@ -1005,6 +1025,8 @@ impl OperationCommand {
             Self::StageAll => stage_all_operation(snapshot, filter.as_ref()),
             Self::Unstage => unstage_operation(places, path, selected),
             Self::UnstageAll => unstage_all_operation(snapshot, filter.as_ref()),
+            Self::StageDifference => named_part(places, part).map(|part| GitOperation::StagePart { part }),
+            Self::UnstageDifference => named_part(places, part).map(|part| GitOperation::UnstagePart { part }),
             Self::CommitAll => Ok(commit_all_operation(snapshot, message, includes_new_files, is_amend_ticked)),
             Self::CommitStaged => Ok(commit_staged_operation(snapshot, message, is_amend_ticked)),
             Self::SetIdentity => set_identity_operation(arguments),
@@ -1110,6 +1132,13 @@ fn stage_operation(places: &NamedPlaces<'_>, path: Option<&str>, selected: &Sele
         Some(path) => stage_named(places, path),
         None => stage_selected(places, selected.changes.as_ref()).map(|paths| GitOperation::Stage { paths }),
     }
+}
+
+/// Returns `part` when the file that it is of may be named.
+fn named_part(places: &NamedPlaces<'_>, part: Option<Arc<IndexPart>>) -> Result<Arc<IndexPart>, String> {
+    let part = part.ok_or_else(|| "The active tab shows no comparison.".to_owned())?;
+    places.check(Some(&part.path))?;
+    Ok(part)
 }
 
 /// Returns the operation that stages everything in Changes that `filter` matches.

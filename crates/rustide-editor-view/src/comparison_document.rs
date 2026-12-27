@@ -353,8 +353,13 @@ impl ComparisonDocument {
     }
 
     /// Returns whether the text at the right is that of a document, because the file exists.
-    pub(crate) const fn has_document(&self) -> bool {
+    pub const fn has_document(&self) -> bool {
         matches!(self.right_text, RightText::File | RightText::BesideOtherFile)
+    }
+
+    /// Returns what the file was called in the version at the left.
+    pub fn earlier_path(&self) -> &Path {
+        &self.earlier_path
     }
 
     /// Returns whether the texts are those of two files and not versions of one.
@@ -893,7 +898,7 @@ pub(crate) fn enable_in_comparison(app: &mut App, id: CommandId, can_run: impl F
 /// # Errors
 ///
 /// Returns that the active tab shows none.
-pub(crate) fn active_comparison(app: &App) -> Result<Entity<ComparisonDocument>, String> {
+pub fn active_comparison(app: &App) -> Result<Entity<ComparisonDocument>, String> {
     let shown = active_document(app).and_then(|entry| entry.main_view(app).downcast::<ComparisonDocument>().ok());
     shown.ok_or_else(|| "The active tab shows no comparison.".to_owned())
 }

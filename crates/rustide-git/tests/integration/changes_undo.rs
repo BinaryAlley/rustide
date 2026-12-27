@@ -58,6 +58,8 @@ fn started_undo(changes: &ChangesWindow) -> Option<(Vec<String>, Vec<String>)> {
         GitOperation::UndoChanges { restore, delete } => Some((names(restore), names(delete))),
         GitOperation::Stage { .. }
         | GitOperation::Unstage { .. }
+        | GitOperation::StagePart { .. }
+        | GitOperation::UnstagePart { .. }
         | GitOperation::Commit { .. }
         | GitOperation::SetIdentity { .. }
         | GitOperation::Ignore { .. }

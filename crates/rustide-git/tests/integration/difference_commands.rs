@@ -1,0 +1,293 @@
+//! Behavior tests for staging, unstaging and undoing single differences of a comparison (COMPARE-080 to COMPARE-086, COMPARE-103, COMPARE-104). They run the
+//! installed Git in repositories of their own.
+
+use std::fs;
+
+use rustide_commands::CommandOutcome;
+use rustide_editor_view::register_text_editor;
+use rustide_git::fixtures::TestRepository;
+use serde_json::{Value, json};
+
+use crate::{agent_folders::run_as_agent, repository_window::RepositoryWindow};
+
+/// Stages a difference.
+const STAGE: &str = "git.stage-difference";
+
+/// Unstages a difference.
+const UNSTAGE: &str = "git.unstage-difference";
+
+/// Undoes a difference.
+const UNDO: &str = "git.undo-difference";
+
+/// The committed text of the file.
+const COMMITTED: &str = "one\ntwo\nthree\nfour\nfive\n";
+
+/// The text of the file on disk, which has two differences.
+const CHANGED: &str = "one\n2\n2b\nthree\nfour\n5\n";
+
+/// The file.
+const FILE: &str = "Cart.cs";
+
+/// Returns the state of the comparison in the active tab.
+fn state(window: &mut RepositoryWindow) -> Value {
+    window.wait_state("comparison.active", |state| state["differences"].is_array() && state["isComputing"] == json!(false))
+}
+
+/// Opens a repository with [`COMMITTED`] in the last commit, `staged` in the index and [`CHANGED`] on disk, and compares the versions of `section`, or the last
+/// commit with the file without one.
+///
+/// # Errors
+///
+/// Returns why that could not be set up.
+fn comparing(staged: &str, section: Option<&str>) -> Result<RepositoryWindow, String> {
+    let set_up = || {
+        let repository = TestRepository::new()?;
+        repository.commit_file(FILE, COMMITTED)?;
+        repository.write(FILE, staged)?;
+        repository.git(["add", "--all"])?;
+        repository.write(FILE, CHANGED)?;
+        Ok::<_, std::io::Error>(repository)
+    };
+    let mut window = RepositoryWindow::open_changes_only(set_up().map_err(|error| error.to_string())?)?;
+    window.git.shell.context.update(register_text_editor).map_err(|error| error.to_string())?;
+    let path = window.repo.path(FILE).to_string_lossy().into_owned();
+    let arguments: Vec<(&str, &str)> = [("path", path.as_str())].into_iter().chain(section.map(|name| ("section", name))).collect();
+    let outcome = window.run("git.compare-with-unmodified", &arguments);
+    let shown = state(&mut window);
+    if shown["differences"].is_array() { Ok(window) } else { Err(format!("{outcome:?}, {shown}")) }
+}
+
+/// Returns `arguments` with the versions of both texts as the comparison shows them now.
+fn with_versions(window: &mut RepositoryWindow, arguments: &[(&str, &str)]) -> Vec<(String, String)> {
+    let shown = state(window);
+    let versions = [("leftVersion", version(&shown, "left")), ("rightVersion", version(&shown, "right"))];
+    let given = arguments.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
+    given.chain(versions.map(|(name, value)| (name.to_owned(), value))).collect()
+}
+
+/// Returns `arguments` as a command takes them.
+fn borrowed(arguments: &[(String, String)]) -> Vec<(&str, &str)> {
+    arguments.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect()
+}
+
+/// Runs `command` with `arguments` and the versions of now, lets the file be saved when that is asked, and waits until the repository is read again.
+fn run(window: &mut RepositoryWindow, command: &'static str, arguments: &[(&str, &str)]) -> CommandOutcome {
+    let arguments = with_versions(window, arguments);
+    let outcome = window.run(command, &borrowed(&arguments));
+    let answers = window.question()["answers"].as_array().cloned().unwrap_or_default();
+    if let Some(answer) = answers.iter().find(|answer| answer["isWayOut"] == json!(false)).and_then(|answer| answer["id"].as_str()) {
+        window.answer(answer);
+    }
+    state(window);
+    outcome
+}
+
+/// Returns whether exactly `text` is staged.
+fn is_staged(window: &RepositoryWindow, text: &str) -> bool {
+    let id = window.repo.git_in(&window.repo.folder(), ["hash-object", "--stdin"], text.as_bytes()).ok();
+    id.is_some() && window.repo.git(["rev-parse", &format!(":{FILE}")]).ok() == id
+}
+
+/// Returns the text of the file on disk.
+fn on_disk(window: &RepositoryWindow) -> String {
+    fs::read_to_string(window.repo.path(FILE)).unwrap_or_default()
+}
+
+/// Returns the version of the text on `side`, as an agent hands it over.
+fn version(shown: &Value, side: &str) -> String {
+    shown[side]["snapshotVersion"].to_string()
+}
+
+/// Covers COMPARE-080, COMPARE-083 and COMPARE-103: a difference or lines of it are staged, and the file stays as it is.
+#[test]
+fn stage_difference_when_run_should_stage_that_difference_or_those_lines_only() {
+    let cases: [(&[(&str, &str)], &str); 4] = [
+        (&[("index", "0")], "one\n2\n2b\nthree\nfour\nfive\n"),
+        (&[("index", "1")], "one\ntwo\nthree\nfour\n5\n"),
+        (&[("index", "0"), ("firstLine", "3")], "one\ntwo\n2b\nthree\nfour\nfive\n"),
+        (&[("index", "0"), ("firstRemovedLine", "2"), ("lastRemovedLine", "2")], "one\n2\nthree\nfour\nfive\n"),
+    ];
+    for (arguments, expected) in cases {
+        // Arrange
+        let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+
+        // Act
+        let outcome = run(&mut window, STAGE, arguments);
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Started { .. }), "{arguments:?}, {outcome:?}");
+        assert!(is_staged(&window, expected), "{arguments:?}: {:?}", window.repo.git(["show", &format!(":{FILE}")]));
+        assert_eq!(on_disk(&window), CHANGED, "{arguments:?}");
+    }
+}
+
+/// Covers COMPARE-080 and COMPARE-086: the differences of a comparison with the last commit can be staged one after the other, and one that is staged already
+/// is told so.
+#[test]
+fn stage_difference_when_others_were_staged_before_should_add_to_them() {
+    // Arrange
+    let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+
+    // Act
+    run(&mut window, STAGE, &[("index", "0"), ("firstLine", "3")]);
+    run(&mut window, STAGE, &[("index", "1")]);
+    run(&mut window, STAGE, &[("index", "1")]);
+
+    // Assert
+    assert!(is_staged(&window, "one\ntwo\n2b\nthree\nfour\n5\n"), "{:?}", window.repo.git(["show", &format!(":{FILE}")]));
+    let said = window.repository_message().to_string();
+    assert!(said.contains("already"), "{said}");
+}
+
+/// Covers COMPARE-081: in the comparison of staged changes a difference is unstaged, and the file stays as it is.
+#[test]
+fn unstage_difference_when_run_should_take_it_out_of_the_index_only() {
+    // Arrange
+    let mut window = comparing("one\n2\nthree\nfour\n5\n", Some("staged")).expect("the comparison opens");
+
+    // Act
+    let outcome = run(&mut window, UNSTAGE, &[("index", "0")]);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+    assert!(is_staged(&window, "one\ntwo\nthree\nfour\n5\n"), "{:?}", window.repo.git(["show", &format!(":{FILE}")]));
+    assert_eq!(on_disk(&window), CHANGED);
+}
+
+/// Covers COMPARE-080, COMPARE-081, COMPARE-082 and COMPARE-100: each command can run only in a comparison of the versions that it is for.
+#[test]
+fn difference_commands_when_the_comparison_is_of_other_versions_should_be_disabled() {
+    for (section, expected) in [(None, [true, false, true]), (Some("changes"), [true, false, true]), (Some("staged"), [false, true, false])] {
+        // Arrange
+        let mut window = comparing("one\n2\nthree\nfour\nfive\n", section).expect("the comparison opens");
+
+        // Act
+        let enabled = [STAGE, UNSTAGE, UNDO].map(|command| window.git.shell.is_enabled(command));
+        window.run("file.close", &[]);
+        window.git.window.run_until_parked();
+        let without_comparison = [STAGE, UNSTAGE, UNDO].map(|command| window.git.shell.is_enabled(command));
+
+        // Assert
+        assert_eq!(enabled, expected, "section: {section:?}");
+        assert_eq!(without_comparison, [false; 3], "section: {section:?}");
+    }
+}
+
+/// Covers COMPARE-082: undoing puts the left lines into the document as one step of its history, asks nothing and saves nothing.
+#[test]
+fn undo_difference_when_run_should_edit_the_document_in_one_step_and_not_save() {
+    // Arrange
+    let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+
+    // Act
+    let arguments = with_versions(&mut window, &[("index", "0")]);
+    let outcome = window.run(UNDO, &borrowed(&arguments));
+    let undone = state(&mut window);
+    let asked = window.question()["question"].clone();
+    window.run("edit.undo", &[]);
+    let back = state(&mut window);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(asked, Value::Null);
+    assert_eq!(undone["differenceCount"], json!(1), "{undone}");
+    assert_eq!(undone["differences"][0]["right"]["firstLine"], json!(5), "the other difference stays: {undone}");
+    assert_eq!(back["differenceCount"], json!(2), "one step brings it back: {back}");
+    assert_eq!(on_disk(&window), CHANGED);
+    assert!(is_staged(&window, COMMITTED));
+}
+
+/// Covers COMPARE-086: a document with unsaved changes is saved before a difference of it is staged, and what is staged is what the comparison shows.
+#[test]
+fn stage_difference_when_the_document_is_not_saved_should_save_it_first() {
+    // Arrange
+    let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+    run(&mut window, UNDO, &[("index", "0")]);
+
+    // Act
+    run(&mut window, STAGE, &[("index", "0")]);
+
+    // Assert
+    let expected = "one\ntwo\nthree\nfour\n5\n";
+    assert_eq!(on_disk(&window), expected);
+    assert!(is_staged(&window, expected), "{:?}", window.repo.git(["show", &format!(":{FILE}")]));
+}
+
+/// Covers COMPARE-086 and COMPARE-103: numbers for an earlier version of a text, another file, and lines that are not in the difference do nothing.
+#[test]
+fn difference_commands_when_the_arguments_do_not_fit_should_do_nothing_and_say_why() {
+    // Arrange
+    let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+    let earlier = with_versions(&mut window, &[("index", "0")]);
+    window.run(UNDO, &borrowed(&earlier));
+    let after = state(&mut window);
+    let other = window.repo.path("Other.cs").to_string_lossy().into_owned();
+    let now = |window: &mut RepositoryWindow, arguments: &[(&str, &str)]| with_versions(window, arguments);
+    let cases = [
+        (earlier, "Cart.cs has changed since then. Nothing was"),
+        (now(&mut window, &[("index", "0"), ("path", &other)]), "another file"),
+        (now(&mut window, &[("index", "7")]), "7"),
+        (now(&mut window, &[("index", "first")]), "first"),
+        (now(&mut window, &[("index", "0"), ("firstLine", "1"), ("lastLine", "6")]), "not all in the difference"),
+        (now(&mut window, &[("index", "0"), ("lastLine", "5")]), "firstLine"),
+        (now(&mut window, &[]), "index is missing"),
+        (vec![("index".to_owned(), "0".to_owned())], "leftVersion is missing"),
+    ];
+    for command in [STAGE, UNDO] {
+        for (arguments, said) in &cases {
+            // Act
+            let outcome = window.run(command, &borrowed(arguments));
+
+            // Assert
+            assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains(*said)), "{command}, {arguments:?}: {outcome:?}");
+        }
+    }
+    assert_eq!(after["differenceCount"], json!(1), "the first undo had the right versions: {after}");
+    assert_eq!(state(&mut window)["differenceCount"], json!(1));
+    assert!(is_staged(&window, COMMITTED));
+}
+
+/// Covers COMPARE-104: an agent stages a difference without a permission and undoes one only with that for unsaved work.
+#[test]
+fn difference_commands_when_an_agent_runs_them_should_need_a_permission_only_to_undo() {
+    // Arrange
+    let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+
+    // Act
+    let second = with_versions(&mut window, &[("index", "1")]);
+    let staged = run_as_agent(&window.git.shell, None, &[], STAGE, &borrowed(&second));
+    state(&mut window);
+    let first = with_versions(&mut window, &[("index", "0")]);
+    let refused = run_as_agent(&window.git.shell, None, &[], UNDO, &borrowed(&first));
+    let count_after_refusal = state(&mut window)["differenceCount"].clone();
+    let undone = run_as_agent(&window.git.shell, None, &["Discard Unsaved Work"], UNDO, &borrowed(&first));
+
+    // Assert
+    assert!(matches!(staged, CommandOutcome::Started { .. }), "{staged:?}");
+    assert!(is_staged(&window, "one\ntwo\nthree\nfour\n5\n"));
+    assert!(matches!(&refused, CommandOutcome::Failed { message } if message.contains("Discard Unsaved Work")), "{refused:?}");
+    assert_eq!(count_after_refusal, json!(2));
+    assert_eq!(undone, CommandOutcome::Completed);
+}
+
+/// Covers COMPARE-086 and COMPARE-101: a version from Git has another number as soon as another text is loaded there, so that arguments for the earlier one
+/// do not reach another difference, also when the comparison was opened again.
+#[test]
+fn unstage_difference_when_the_staged_version_is_another_should_refuse_the_earlier_numbers() {
+    // Arrange
+    let staged = "one\n2\nthree\nfour\n5\n";
+    let mut window = comparing(staged, Some("staged")).expect("the comparison opens");
+    let earlier = with_versions(&mut window, &[("index", "0")]);
+
+    // Act
+    run(&mut window, UNSTAGE, &[("index", "0")]);
+    let after = window.wait_state("comparison.active", |state| state["differenceCount"] == json!(1) && state["isComputing"] == json!(false));
+    let outcome = window.run(UNSTAGE, &borrowed(&earlier));
+
+    // Assert
+    assert_eq!(after["differenceCount"], json!(1), "{after}");
+    assert_ne!(version(&after, "right"), earlier.last().map(|(_, value)| value.clone()).unwrap_or_default());
+    let expected = CommandOutcome::Failed { message: "Cart.cs has changed since then. Nothing was unstaged.".to_owned() };
+    assert_eq!(outcome, expected);
+    assert!(is_staged(&window, "one\ntwo\nthree\nfour\n5\n"));
+}

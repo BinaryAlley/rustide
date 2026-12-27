@@ -59,7 +59,7 @@ impl ComparisonDocument {
     }
 
     /// Returns the number of the difference that has the caret, if it is in one.
-    fn current_difference(&self, comparison: &TextComparison, app: &App) -> Option<usize> {
+    pub(crate) fn current_difference(&self, comparison: &TextComparison, app: &App) -> Option<usize> {
         let side = self.keyboard_side();
         let line = self.editor(side).read(app).model()?.caret_line();
         let index = comparison.first_difference_after(comparison.row_of(side, line)?);

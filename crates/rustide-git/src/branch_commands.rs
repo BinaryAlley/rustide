@@ -784,6 +784,7 @@ impl GitService {
     ) -> Result<WantedOperation, String> {
         let top_folder = self.state().usable_snapshot()?.top_folder.clone();
         Ok(WantedOperation {
+            part: None,
             command,
             arguments,
             folder: self.folder.clone(),

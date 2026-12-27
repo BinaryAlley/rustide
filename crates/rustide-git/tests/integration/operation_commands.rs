@@ -63,6 +63,8 @@ fn described(operation: &FakeOperation) -> (&'static str, Vec<String>) {
     match operation.operation() {
         GitOperation::Stage { paths } => ("stage", names(paths)),
         GitOperation::Unstage { paths } => ("unstage", names(paths)),
+        GitOperation::StagePart { .. } => ("stage-part", Vec::new()),
+        GitOperation::UnstagePart { .. } => ("unstage-part", Vec::new()),
         GitOperation::Commit { .. } => ("commit", Vec::new()),
         GitOperation::Amend { .. } => ("amend", Vec::new()),
         GitOperation::SetIdentity { name, email, .. } => ("set-identity", vec![name.clone(), email.clone()]),

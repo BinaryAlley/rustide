@@ -136,6 +136,11 @@ impl ComparisonDocument {
         Some(model.outlining().display_map().compared_rows()?.comparison().clone())
     }
 
+    /// Returns whether it shows any difference.
+    pub fn has_differences(&self, app: &App) -> bool {
+        self.comparison(app).is_some_and(|comparison| comparison.difference_count() > 0)
+    }
+
     /// Returns the line of the caret in the side with the keyboard.
     fn caret_line(&self, app: &App) -> LineIndex {
         self.editor(self.keyboard_side()).read(app).model().map_or_default(EditorModel::caret_line)
@@ -257,5 +262,5 @@ pub(crate) fn register(
 
 /// Returns whether `view` shows any difference.
 fn has_differences(view: &Entity<ComparisonDocument>, app: &App) -> bool {
-    view.read(app).comparison(app).is_some_and(|comparison| comparison.difference_count() > 0)
+    view.read(app).has_differences(app)
 }

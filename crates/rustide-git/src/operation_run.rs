@@ -95,11 +95,11 @@ struct PushTarget<'a> {
 
 /// What came out of one run of Git that was to change something.
 #[derive(Debug)]
-struct ChangingRun {
+pub(crate) struct ChangingRun {
     /// How it ended.
-    status: ExitStatus,
+    pub(crate) status: ExitStatus,
     /// Everything that Git and the hooks wrote.
-    message: GitMessage,
+    pub(crate) message: GitMessage,
 }
 
 impl ChangingRun {
@@ -155,6 +155,8 @@ impl OperationRun {
         let outcome = match operation {
             GitOperation::Stage { paths } => self.stage(paths).map(|()| None),
             GitOperation::Unstage { paths } => self.unstage(paths).map(|()| None),
+            GitOperation::StagePart { part } => self.stage_part(part).map(|()| None),
+            GitOperation::UnstagePart { part } => self.unstage_part(part).map(|()| None),
             GitOperation::Commit { message, scope } => self.commit(message, *scope, false),
             GitOperation::SetIdentity { name, email, scope } => self.set_identity(name, email, *scope).map(|()| None),
             GitOperation::UndoChanges { restore, delete } => self.undo_changes(restore, delete).map(|()| None),
@@ -674,7 +676,7 @@ impl OperationRun {
     }
 
     /// Checks that none of `paths` is a temporary file of a save, unless Git tracks it already (GITBASE-099).
-    fn check_temporary_files(&self, paths: &[RepositoryPath]) -> Result<(), OperationOutcome> {
+    pub(crate) fn check_temporary_files(&self, paths: &[RepositoryPath]) -> Result<(), OperationOutcome> {
         let temporary_files: Vec<&RepositoryPath> = paths.iter().filter(|path| path.is_temporary_file()).collect();
         if temporary_files.is_empty() {
             return Ok(());
@@ -833,7 +835,7 @@ impl OperationRun {
     }
 
     /// Returns the commit that is checked out, or `None` while there is none yet.
-    fn head(&self) -> Result<Option<String>, OperationOutcome> {
+    pub(crate) fn head(&self) -> Result<Option<String>, OperationOutcome> {
         let run = self.questions.run_in_folder(&["rev-parse", "--verify", "--quiet", "HEAD"], read_text).map_err(to_failure)?;
         if run.status.success() { run.into_output().map(Some).map_err(to_failure) } else { Ok(None) }
     }
@@ -854,12 +856,12 @@ impl OperationRun {
     }
 
     /// Runs Git with `arguments`, which change nothing, and makes of its output what `read` does.
-    fn ask<Output>(&self, arguments: &[&str], read: impl FnOnce(&mut dyn BufRead) -> io::Result<Output>) -> Result<Output, OperationOutcome> {
+    pub(crate) fn ask<Output>(&self, arguments: &[&str], read: impl FnOnce(&mut dyn BufRead) -> io::Result<Output>) -> Result<Output, OperationOutcome> {
         self.questions.run_in_folder(arguments, read).and_then(GitRun::into_output).map_err(to_failure)
     }
 
     /// Runs Git with `arguments`, which change something, and hands it `input`. While another program has the lock, it is tried again (GITBASE-037).
-    fn change(&self, arguments: &[&str], input: &[u8]) -> Result<(), OperationOutcome> {
+    pub(crate) fn change(&self, arguments: &[&str], input: &[u8]) -> Result<(), OperationOutcome> {
         let ChangingRun { status, message } = self.change_run(arguments, input)?;
         if status.success() {
             return Ok(());
@@ -869,7 +871,7 @@ impl OperationRun {
     }
 
     /// Runs Git with `arguments`, which change something, as [`Self::change`] does, and returns how it ended, whatever its status says.
-    fn change_run(&self, arguments: &[&str], input: &[u8]) -> Result<ChangingRun, OperationOutcome> {
+    pub(crate) fn change_run(&self, arguments: &[&str], input: &[u8]) -> Result<ChangingRun, OperationOutcome> {
         Self::run_until_unlocked(|| self.run(&RunningProgram::default(), arguments, input), ChangingRun::met_lock, self.lock_patience)
     }
 
@@ -1454,7 +1456,7 @@ impl OperationRun {
     }
 
     /// Returns where `path` is on disk, or `None` when no file on this computer can have that name.
-    fn path_on_disk(&self, path: &RepositoryPath) -> Option<PathBuf> {
+    pub(crate) fn path_on_disk(&self, path: &RepositoryPath) -> Option<PathBuf> {
         path_from_bytes(path.as_bytes()).map(|relative| self.top_folder.join(relative))
     }
 }
@@ -1624,7 +1626,7 @@ fn is_rebase_refusal(message: &str) -> bool {
 }
 
 /// Returns the outcome of an operation that failed because of `problem`.
-fn failed(problem: &str) -> OperationOutcome {
+pub(crate) fn failed(problem: &str) -> OperationOutcome {
     OperationOutcome::Failed { reason: FailureReason::Other, message: GitMessage::from_output(problem.as_bytes()) }
 }
 

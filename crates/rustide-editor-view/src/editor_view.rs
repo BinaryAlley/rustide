@@ -42,6 +42,7 @@ use crate::{
     classified_ranges::ClassifiedRanges,
     code_formatting::EditorFormatting,
     coming_back::{ComingBack, put_selections},
+    compared_editor::next_version_text,
     comparison_summary::show_folded_caret,
     completion_list_view::{EditorCompletion, completion_mode_name},
     diagnostics::DiagnosticsRequests,
@@ -702,10 +703,12 @@ impl EditorView {
         // An embedded editor zooms by itself (EDITOR-140).
         let zoom = if self.embedding.is_peeked() { ZoomLevel::NORMAL } else { SettingsRegistry::get(context, &LAST_ZOOM) };
         let mut marked_block = None;
+        // A version in a comparison can be another text later, which must not have the number of this one.
+        let version = if self.shows_version() { next_version_text() } else { TextVersion::default() };
         let opened = result.map(|file| {
             let indentation = Indentation::detect(&file.text).unwrap_or(Indentation::Spaces);
             let settings = EditorSettings { indentation, ..EditorSettings::default() };
-            let mut model = EditorModel::new(&file.text, file.line_ending.unwrap_or_else(LineEnding::of_system), settings);
+            let mut model = EditorModel::of_snapshot(TextSnapshot::new(&file.text, version), file.line_ending.unwrap_or_else(LineEnding::of_system), settings);
             model.set_indentation_provider(self.indentation_provider.clone());
             model.set_bracket_pairs(self.bracket_pairs);
             model.set_opening_brace_style(self.opening_brace_style);

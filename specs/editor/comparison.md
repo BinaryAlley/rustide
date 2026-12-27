@@ -472,6 +472,24 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   texts it was made for. When one has changed and the difference cannot be mapped forward, nothing is done, and a message
   says that the file has changed. Staging saves the document first, as `git.stage` does. The staged text keeps its line
   endings, encoding and last line as Git would store them, and nothing but the chosen lines differs from before.
+  - The lines go into the staged version as it is at that moment, also in a comparison with the last commit. So several
+    differences can be staged one after the other. Where the staged version has other lines at that place than the
+    comparison showed, nothing is done and the message says that the file has changed; where it has the chosen lines
+    already, it says that (decision).
+  - The message is "Cart.cs has changed since then. Nothing was staged.", or "unstaged" or "undone" (decision).
+  - The number of a version from Git is a new one whenever another text is loaded there: another staged version, another
+    commit, or the comparison opened again. No two such texts have the same number while Rustide runs (decision).
+  - A selection that goes beyond the difference is cut to it. Lines given as arguments have to lie in it completely,
+    or the command is refused (decision).
+  - `index`, `leftVersion` and `rightVersion` are all needed as soon as any argument is given; without `path` it is the
+    active comparison (decision).
+  - Saving first asks the same question as `git.stage` (GITBASE-050).
+  - The first lines of a new file make it a staged file. When nothing is left of a file that the last commit does not
+    have, or a deleted file is staged, it goes out of the index. Unstaging a deletion brings it back (decision).
+  - Links, repositories in the repository, files in conflict, and files whose encoding would not keep every character
+    are not staged in parts. A message says so (decision).
+  - Without arguments a command acts on the selected lines, or on the difference with the caret. When removed and added
+    lines are selected together in one editor, it is the whole difference (decision).
 - **COMPARE-087** (CMP-5) — **The view under a mark** (GITLINK-033). A click on a change mark, Alt+F8 or "Peek
   Difference" in the context menu of a changed line (documented) opens a view under the line, over the width of the
   text, in the way of the peek view (PEEK-004, PEEK-027): 28 rows high at first, with a blue line at its top (observed).

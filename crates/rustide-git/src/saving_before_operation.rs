@@ -3,13 +3,14 @@
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use gpui::App;
 use rustide_commands::{AgentPermission, CommandArguments, CommandError, CommandId, CommandOrigin};
 use rustide_user_interface::{DISCARD_UNSAVED_WORK, DocumentEntry, PUSH, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
-use crate::{COMMIT, operation_command::OperationCommand};
+use crate::{COMMIT, IndexPart, operation_command::OperationCommand};
 
 /// The answer that saves the listed documents and goes on.
 pub(crate) const SAVE: QuestionAnswer = QuestionAnswer { id: "save", permissions: &[], is_default: true, is_way_out: false };
@@ -180,6 +181,8 @@ pub(crate) struct WantedOperation {
     pub(crate) command: OperationCommand,
     /// What it was run with.
     pub(crate) arguments: CommandArguments,
+    /// The lines of the active comparison that it was run for, which stay the same when another tab is active by now (COMPARE-086).
+    pub(crate) part: Option<Arc<IndexPart>>,
     /// The folder of the solution that was open.
     pub(crate) folder: Option<PathBuf>,
     /// The top folder of the repository that was shown.
@@ -293,6 +296,8 @@ fn question_words(command: OperationCommand) -> QuestionWords {
         | OperationCommand::StageAll
         | OperationCommand::Unstage
         | OperationCommand::UnstageAll
+        | OperationCommand::StageDifference
+        | OperationCommand::UnstageDifference
         | OperationCommand::SetIdentity
         | OperationCommand::DeleteChangedFile
         | OperationCommand::StageRename

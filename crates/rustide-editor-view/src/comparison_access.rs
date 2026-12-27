@@ -93,7 +93,7 @@ impl ComparisonDocument {
     /// # Errors
     ///
     /// Returns the sentence that the agent gets. While it is not known where a path leads, the file counts as outside.
-    pub(crate) fn check_open_to_asker(&self, app: &App) -> Result<(), String> {
+    pub fn check_open_to_asker(&self, app: &App) -> Result<(), String> {
         self.check_look(self.followed.found.as_ref().map(|(_, found)| found), app)
     }
 

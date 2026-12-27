@@ -1,0 +1,185 @@
+//! Writing lines of a comparison into Git's index (COMPARE-080, COMPARE-081, COMPARE-086).
+
+use std::{fs::Metadata, io::ErrorKind, slice, str};
+
+use rustide_text::{TextEncoding, TextSnapshot, TextVersion};
+
+use crate::{
+    IndexPart, OperationOutcome, RepositoryPath,
+    index_part::{PartProblem, has_same_lines},
+    operation_run::{OperationRun, failed},
+    repository_read::{read_bytes, read_text},
+};
+
+/// How Git marks an ordinary file, and one that can be run.
+const FILE_MODES: [&str; 2] = ["100644", "100755"];
+
+/// A file as Git stores it: in the index, in a commit, or as it would be stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StoredFile {
+    /// Whether it can be run, as Git writes that.
+    mode: String,
+    /// The id of its content.
+    object: String,
+}
+
+/// The content of a stored file as a text.
+struct StoredText {
+    /// The text with its line breaks.
+    text: TextSnapshot,
+    /// Its encoding, or `None` for a file without content, which has none.
+    encoding: Option<TextEncoding>,
+}
+
+impl OperationRun {
+    /// Puts the lines of `part` from the file on disk into the staged version of it, and nothing else of the file.
+    pub(crate) fn stage_part(&self, part: &IndexPart) -> Result<(), OperationOutcome> {
+        self.check_temporary_files(slice::from_ref(&part.path))?;
+        let staged = self.staged_file(&part.path)?;
+        let file = self.file_as_stored(&part.path)?;
+        self.put_part(part, staged.as_ref(), file.as_ref(), "staged")
+    }
+
+    /// Puts the lines that the last commit has in the place of those of `part` into the staged version. The file on disk stays as it is.
+    pub(crate) fn unstage_part(&self, part: &IndexPart) -> Result<(), OperationOutcome> {
+        let staged = self.staged_file(&part.path)?;
+        let committed = if self.head()?.is_some() { self.committed_file(&part.committed_path)? } else { None };
+        self.put_part(part, staged.as_ref(), committed.as_ref(), "unstaged")
+    }
+
+    /// Writes the staged version `staged` with the lines of `part`, which are from `source`, into the index. Both texts have to be those that the comparison
+    /// showed, as far as the lines need it. `done` is what a message calls it.
+    fn put_part(&self, part: &IndexPart, staged: Option<&StoredFile>, source: Option<&StoredFile>, done: &str) -> Result<(), OperationOutcome> {
+        let name = part.path.to_shown_text();
+        let changed = || failed(&format!("{name} has changed since then. Nothing was {done}."));
+        if staged.is_none() && part.seen.length().get() > 0 {
+            return Err(failed(&format!("Nothing was {done}, because {name} is not in Git's index. Stage the whole file instead.")));
+        }
+        let from = self.stored_text(part, source)?;
+        if !has_same_lines(&from.text, &part.source) {
+            return Err(failed(&format!("{name} has changed since then, or Git stores it in another form. Nothing was {done}.")));
+        }
+        let into = self.stored_text(part, staged)?;
+        let text = part.text_with_lines(&into.text).map_err(|problem| match problem {
+            PartProblem::Changed => changed(),
+            PartProblem::Done => failed(&format!("These lines of {name} are {done} already.")),
+        })?;
+        // A file that the other side does not have goes when nothing is left of it.
+        let Some(mode) = staged.or(source).map(|file| file.mode.as_str()).filter(|_| source.is_some() || !text.is_empty()) else {
+            self.check_unchanged(part, staged, changed)?;
+            return self.change(&["update-index", "--force-remove", "-z", "--stdin"], &[part.path.as_bytes(), b"\0"].concat());
+        };
+        let encoding = into.encoding.or(from.encoding).unwrap_or(TextEncoding::Utf8);
+        let bytes = encoding.try_encode(&text).map_err(|error| failed(&format!("Nothing was {done} of {name}: {error}")))?;
+        let object = self.write_object(&bytes)?;
+        self.check_unchanged(part, staged, changed)?;
+        let entry = [format!("{mode} {object}\t").as_bytes(), part.path.as_bytes(), b"\0"].concat();
+        self.change(&["update-index", "-z", "--index-info"], &entry)
+    }
+
+    /// Checks right before the index is written that it still has `staged`, or returns `changed`.
+    fn check_unchanged(&self, part: &IndexPart, staged: Option<&StoredFile>, changed: impl Fn() -> OperationOutcome) -> Result<(), OperationOutcome> {
+        if self.staged_file(&part.path)?.as_ref() == staged { Ok(()) } else { Err(changed()) }
+    }
+
+    /// Returns what the index has at `path`, or `None` when it has nothing there. A file in conflict, and what is no ordinary file, is refused.
+    fn staged_file(&self, path: &RepositoryPath) -> Result<Option<StoredFile>, OperationOutcome> {
+        let output = self.ask(&["--literal-pathspecs", "ls-files", "--stage", "-z", "--", path_argument(path)?], read_bytes)?;
+        let Some((metadata, _)) = records_of(&output).find(|(_, name)| *name == path.as_bytes()) else { return Ok(None) };
+        let [mode, object, stage] = fields_of(metadata)?;
+        if stage != "0" {
+            return Err(failed(&format!("{} is in conflict. Solve the conflict there, then stage the whole file.", path.to_shown_text())));
+        }
+        ordinary_file(path, mode, object).map(Some)
+    }
+
+    /// Returns what the last commit has at `path`, or `None` when it has nothing there.
+    fn committed_file(&self, path: &RepositoryPath) -> Result<Option<StoredFile>, OperationOutcome> {
+        let output = self.ask(&["--literal-pathspecs", "ls-tree", "-z", "--full-tree", "HEAD", "--", path_argument(path)?], read_bytes)?;
+        let Some((metadata, _)) = records_of(&output).find(|(_, name)| *name == path.as_bytes()) else { return Ok(None) };
+        let [mode, _, object] = fields_of(metadata)?;
+        ordinary_file(path, mode, object).map(Some)
+    }
+
+    /// Returns the file at `path` on disk as Git would store it, or `None` when there is none.
+    fn file_as_stored(&self, path: &RepositoryPath) -> Result<Option<StoredFile>, OperationOutcome> {
+        let name = path.to_shown_text();
+        let place = self.path_on_disk(path).ok_or_else(|| failed(&format!("This computer has no name for the path {name}.")))?;
+        let metadata = match place.symlink_metadata() {
+            Ok(metadata) if metadata.is_file() => metadata,
+            Ok(_) => return Err(no_ordinary_file(path)),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failed(&format!("{name} could not be read: {error}"))),
+        };
+        // Git converts line breaks and more on the way, as it does when it stages a file.
+        let object = self.ask(&["hash-object", "-w", "--", path_argument(path)?], read_text)?;
+        Ok(Some(StoredFile { mode: mode_of(&metadata).to_owned(), object }))
+    }
+
+    /// Returns the text of `file`, or an empty one when there is no file. A text that would not be written back as it is, is refused.
+    fn stored_text(&self, part: &IndexPart, file: Option<&StoredFile>) -> Result<StoredText, OperationOutcome> {
+        let bytes = file.map_or_else(|| Ok(Vec::new()), |stored| self.ask(&["cat-file", "blob", &stored.object], read_bytes))?;
+        let name = part.path.to_shown_text();
+        let path = self.path_on_disk(&part.path).unwrap_or_default();
+        let decoded = part.detection.decode_file(&path, &bytes).map_err(|error| failed(&format!("{name} cannot be changed in parts: {error}")))?;
+        if decoded.encoding.try_encode(&decoded.text).is_ok_and(|written| written == bytes) {
+            let encoding = (!bytes.is_empty()).then_some(decoded.encoding);
+            return Ok(StoredText { text: TextSnapshot::new(&decoded.text, TextVersion::default()), encoding });
+        }
+        Err(failed(&format!("{name} cannot be changed in parts, because its encoding does not keep all of its characters.")))
+    }
+
+    /// Writes `bytes` into the repository as they are and returns the id under which they are there. Nothing refers to them yet.
+    fn write_object(&self, bytes: &[u8]) -> Result<String, OperationOutcome> {
+        let written = self.change_run(&["hash-object", "-w", "--stdin"], bytes)?;
+        let id = written.message.as_str().trim();
+        if written.status.success() && !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Ok(id.to_owned());
+        }
+        Err(failed(&format!("Git could not store the changed file: {id}")))
+    }
+}
+
+/// Returns `path` as an argument for Git.
+fn path_argument(path: &RepositoryPath) -> Result<&str, OperationOutcome> {
+    str::from_utf8(path.as_bytes()).map_err(|_| failed(&format!("The name of {} is no text. Stage the whole file instead.", path.to_shown_text())))
+}
+
+/// Returns the entries of a list that Git printed: what stands before the tab, and the path behind it.
+fn records_of(output: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    output.split(|byte| *byte == 0).filter_map(|record| {
+        let (metadata, name) = record.split_at_checked(record.iter().position(|byte| *byte == b'\t')?)?;
+        Some((metadata, name.get(1..)?))
+    })
+}
+
+/// Returns the three fields of `metadata`.
+fn fields_of(metadata: &[u8]) -> Result<[&str; 3], OperationOutcome> {
+    let fields = str::from_utf8(metadata).ok().and_then(|text| text.split(' ').collect::<Vec<_>>().try_into().ok());
+    fields.ok_or_else(|| failed("Git printed a list of files that cannot be understood."))
+}
+
+/// Returns the file at `path` with `mode` and the content `object`, unless it is a link or a repository.
+fn ordinary_file(path: &RepositoryPath, mode: &str, object: &str) -> Result<StoredFile, OperationOutcome> {
+    if FILE_MODES.contains(&mode) { Ok(StoredFile { mode: mode.to_owned(), object: object.to_owned() }) } else { Err(no_ordinary_file(path)) }
+}
+
+/// Returns that what is at `path` has no lines to stage.
+fn no_ordinary_file(path: &RepositoryPath) -> OperationOutcome {
+    failed(&format!("{} is no ordinary file, so it can only be staged whole.", path.to_shown_text()))
+}
+
+/// Returns how Git marks the file with `metadata`.
+#[cfg(unix)]
+fn mode_of(metadata: &Metadata) -> &'static str {
+    use std::os::unix::fs::PermissionsExt as _;
+    let [ordinary, can_run] = FILE_MODES;
+    if metadata.permissions().mode() & 0o100 == 0 { ordinary } else { can_run }
+}
+
+/// Returns how Git marks the file with `_metadata`: as every new file on a system that does not tell which can be run.
+#[cfg(not(unix))]
+const fn mode_of(_metadata: &Metadata) -> &'static str {
+    let [ordinary, _] = FILE_MODES;
+    ordinary
+}

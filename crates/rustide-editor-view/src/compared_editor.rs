@@ -4,7 +4,13 @@
 //! The right one follows the text of the document as an embedded editor does. What changes the text at its carets is done in the document, with these carets in
 //! the place of the document's own, so that there is one text with one history. The new text comes back the way it always does.
 
-use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
+use std::{
+    cell::Cell,
+    ops::Range,
+    path::PathBuf,
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use gpui::{App, Context, Entity, WeakEntity};
 use rustide_editor::{ComparedRows, EditorModel, PaneCarets, PreparedChange, RowArrangement, Selections, StepId, TypingMode, ZoomLevel};
@@ -51,6 +57,15 @@ impl ComparedRole {
     pub(crate) fn new(side: ComparedSide, keyboard: KeyboardSide) -> Self {
         Self { side, is_version: false, keyboard, last_carets: None, marks: ComparisonMarks::default(), other: None, mixed: None, leaving: None }
     }
+}
+
+/// The number of the text that was last loaded as a version in a comparison.
+static LAST_VERSION_TEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Returns the version of a text that is loaded now and that no document has. No other such text has it while Rustide runs, so that what was worked out for one
+/// is never taken for another that came to the same place (COMPARE-086, COMPARE-101).
+pub(crate) fn next_version_text() -> TextVersion {
+    TextVersion::new(LAST_VERSION_TEXT.fetch_add(1, Ordering::Relaxed).saturating_add(1))
 }
 
 /// What a change in a document takes over from the editor in which the user made it.

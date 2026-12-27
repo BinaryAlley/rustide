@@ -198,6 +198,7 @@ impl GitService {
         let origin = CommandDispatcher::origin(context);
         let arguments = CommandArguments::default().with("name", name).with("email", email).with("scope", scope.name());
         let setting = WantedOperation {
+            part: None,
             command: OperationCommand::SetIdentity,
             arguments,
             folder: self.folder.clone(),
@@ -211,6 +212,7 @@ impl GitService {
         let closed_form = self.identity.form.take().ok_or_else(|| NO_DIALOG.to_owned())?;
         closed_form.close(context);
         let wanted = WantedOperation {
+            part: None,
             command,
             arguments: CommandArguments::default(),
             folder: self.folder.clone(),

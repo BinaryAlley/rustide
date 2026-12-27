@@ -1,11 +1,14 @@
 //! The [`GitOperation`] type and what can come out of one.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use rustide_platform::path_from_bytes;
 use rustide_workspace::AgentChange;
 
-use crate::{GitMessage, OngoingOperationKind, RepositoryPath};
+use crate::{GitMessage, IndexPart, OngoingOperationKind, RepositoryPath};
 
 /// Something that changes the repository or the user's Git configuration, or exchanges commits with a server (GITBASE-030).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +23,16 @@ pub enum GitOperation {
     Unstage {
         /// The files, none of them a folder or a pattern. For a renamed file both names are here.
         paths: Vec<RepositoryPath>,
+    },
+    /// Puts lines of a file into the next commit, and nothing else of the file (COMPARE-080, COMPARE-083).
+    StagePart {
+        /// The lines.
+        part: Arc<IndexPart>,
+    },
+    /// Takes lines of a file out of the next commit and leaves the file on disk as it is (COMPARE-081).
+    UnstagePart {
+        /// The lines.
+        part: Arc<IndexPart>,
     },
     /// Makes a commit, which also finishes a merge (GITCHANGES-037, GITCONFLICT-025).
     Commit {
@@ -460,6 +473,8 @@ impl GitOperation {
             Self::DeleteFile { path } | Self::ResolveConflict { path, .. } => vec![path_of(path)],
             Self::Stage { .. }
             | Self::Unstage { .. }
+            | Self::StagePart { .. }
+            | Self::UnstagePart { .. }
             | Self::Commit { .. }
             | Self::SetIdentity { .. }
             | Self::Amend { .. }
@@ -518,6 +533,8 @@ impl GitOperation {
             }
             Self::Stage { .. }
             | Self::Unstage { .. }
+            | Self::StagePart { .. }
+            | Self::UnstagePart { .. }
             | Self::Commit { .. }
             | Self::SetIdentity { .. }
             | Self::Amend { .. }

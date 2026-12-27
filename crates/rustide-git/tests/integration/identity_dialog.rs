@@ -293,6 +293,8 @@ fn confirm_identity_when_the_message_changed_meanwhile_should_commit_the_attempt
         GitOperation::Commit { message, .. } => message.clone(),
         other @ (GitOperation::Stage { .. }
         | GitOperation::Unstage { .. }
+        | GitOperation::StagePart { .. }
+        | GitOperation::UnstagePart { .. }
         | GitOperation::SetIdentity { .. }
         | GitOperation::UndoChanges { .. }
         | GitOperation::Ignore { .. }

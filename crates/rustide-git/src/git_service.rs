@@ -54,6 +54,7 @@ use crate::{
     compare_conflict::register_compare_conflict,
     compared_commits_commands::register_compared_commits,
     compared_commits_state::register_compared_commits_state,
+    difference_commands::register_undo_difference,
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, COMMIT_FILES, NEEDS_COMMIT, REFRESH, RESTORE_DELETED_BRANCH, SET_COMMIT_MESSAGE},
     git_menu::register_git_menu,
     git_settings::{COMMIT_CHANGES_AFTER_MERGE, register_git_settings},
@@ -897,6 +898,7 @@ impl GitService {
         register_compare_with_unmodified(app, service)?;
         register_compare_with_previous(app, service)?;
         register_compare_conflict(app, service)?;
+        register_undo_difference(app, service)?;
         register_compared_commits(app, service)?;
         register_commit_files(app)?;
         if let Err(reason) = register_compared_commits_state(app) {
@@ -1397,7 +1399,10 @@ impl GitService {
             started.update(handler_app, |this, context| this.run_command(command, arguments, context)).unwrap_or_else(|error| Err(error.to_string()))
         });
         CommandDispatcher::register_maybe_starting(app, command.command(), start)?;
-        set_check(app, command.command().id, service, move |this, check_app| this.check_can_run(command, check_app));
+        set_check(app, command.command().id, service, move |this, check_app| {
+            this.check_difference_command(command, check_app)?;
+            this.check_can_run(command, check_app)
+        });
         Self::set_operation_agent_needs(service, app, command);
         Ok(())
     }
@@ -1436,6 +1441,8 @@ impl GitService {
             | OperationCommand::StageAll
             | OperationCommand::Unstage
             | OperationCommand::UnstageAll
+            | OperationCommand::StageDifference
+            | OperationCommand::UnstageDifference
             | OperationCommand::CommitAll
             | OperationCommand::CommitStaged
             | OperationCommand::SetIdentity
@@ -2219,9 +2226,11 @@ impl GitService {
         {
             arguments = arguments.with("oldPath", pending.old.to_string_lossy().into_owned()).with("path", pending.new.to_string_lossy().into_owned());
         }
+        let part = self.chosen_part(command, &arguments, context)?;
         let wanted = WantedOperation {
             command,
             arguments,
+            part,
             folder: self.folder.clone(),
             top_folder: self.state.usable_snapshot()?.top_folder.clone(),
             origin: CommandDispatcher::origin(context),
@@ -2608,6 +2617,8 @@ impl GitService {
             GitOperation::Stage { paths } => StageMarkersFacts::of(snapshot, paths).map(ConfirmationFacts::StageMarkers),
             GitOperation::ResolveConflict { .. }
             | GitOperation::Unstage { .. }
+            | GitOperation::StagePart { .. }
+            | GitOperation::UnstagePart { .. }
             | GitOperation::Commit { .. }
             | GitOperation::SetIdentity { .. }
             | GitOperation::Ignore { .. }
@@ -2888,6 +2899,7 @@ impl GitService {
                     .map(|dropped| (dropped.stash.id.clone(), dropped.stash.subject.clone())),
                 commits_after_merge: SettingsRegistry::get(context, &COMMIT_CHANGES_AFTER_MERGE),
                 places: &places,
+                part: wanted.part.clone(),
             },
         )?;
         self.check_branch_argument(wanted.command, snapshot, &wanted.arguments)?;
@@ -2983,6 +2995,8 @@ impl GitService {
             | OperationCommand::StageAll
             | OperationCommand::Unstage
             | OperationCommand::UnstageAll
+            | OperationCommand::StageDifference
+            | OperationCommand::UnstageDifference
             | OperationCommand::CommitAll
             | OperationCommand::CommitStaged
             | OperationCommand::SetIdentity
@@ -3236,6 +3250,7 @@ impl GitService {
             let Some(path) = snapshot.document_path(entry.path()) else { return false };
             match operation {
                 GitOperation::Stage { paths } => paths.iter().any(|staged| staged.is_same_ignoring_case(&path)),
+                GitOperation::StagePart { part } => part.path.is_same_ignoring_case(&path),
                 GitOperation::Commit { scope: CommitScope::AllChanges | CommitScope::ChangesToKnownFiles, .. }
                 | GitOperation::Amend { scope: CommitScope::AllChanges | CommitScope::ChangesToKnownFiles, .. }
                 | GitOperation::Stash { .. }
@@ -3263,6 +3278,7 @@ impl GitService {
                 | GitOperation::Amend { scope: CommitScope::Staged, .. }
                 | GitOperation::CommitAndPush { scope: CommitScope::Staged, .. }
                 | GitOperation::Unstage { .. }
+                | GitOperation::UnstagePart { .. }
                 | GitOperation::SetIdentity { .. }
                 | GitOperation::DeleteFile { .. }
                 | GitOperation::DropStash { .. }
@@ -3704,6 +3720,7 @@ impl GitService {
             _ => return,
         };
         let wanted = WantedOperation {
+            part: None,
             command,
             arguments,
             folder: info.folder.clone(),
@@ -4335,6 +4352,8 @@ fn success_message_of(operation: &GitOperation, snapshot: &RepositorySnapshot) -
         GitOperation::RestoreStash { .. } => Some("The stash was restored.".to_owned()),
         GitOperation::Stage { .. }
         | GitOperation::Unstage { .. }
+        | GitOperation::StagePart { .. }
+        | GitOperation::UnstagePart { .. }
         | GitOperation::Commit { .. }
         | GitOperation::SetIdentity { .. }
         | GitOperation::UndoChanges { .. }
@@ -4469,6 +4488,8 @@ fn pending_commit_of(operation: &GitOperation) -> Option<PendingCommit> {
         GitOperation::CommitAndSync { message, .. } => Some(PendingCommit { command: OperationCommand::CommitAndSync, message: message.clone() }),
         GitOperation::Stage { .. }
         | GitOperation::Unstage { .. }
+        | GitOperation::StagePart { .. }
+        | GitOperation::UnstagePart { .. }
         | GitOperation::SetIdentity { .. }
         | GitOperation::UndoChanges { .. }
         | GitOperation::Ignore { .. }
@@ -4528,6 +4549,8 @@ fn push_target_of(operation: &GitOperation) -> Option<PushTarget> {
         }
         GitOperation::Stage { .. }
         | GitOperation::Unstage { .. }
+        | GitOperation::StagePart { .. }
+        | GitOperation::UnstagePart { .. }
         | GitOperation::Commit { .. }
         | GitOperation::Amend { .. }
         | GitOperation::SetIdentity { .. }
