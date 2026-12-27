@@ -9,7 +9,7 @@ use gpui::SharedString;
 pub struct VersionName {
     /// What stands above the text, such as "Index".
     shown: SharedString,
-    /// What the state calls the version, such as "index".
+    /// What the state calls the version, such as "staged".
     in_state: SharedString,
 }
 

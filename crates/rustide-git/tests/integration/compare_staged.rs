@@ -126,8 +126,8 @@ fn compare_with_unmodified_when_the_file_was_changed_after_staging_should_compar
 #[test]
 fn compare_with_unmodified_when_shown_in_one_editor_should_name_both_versions() {
     let cases = [
-        (Some("changes"), "Cart.cs (Index) \u{2192} Cart.cs (Working tree)", Some("index"), "workingTree"),
-        (Some("staged"), "Cart.cs (COMMIT) \u{2192} Cart.cs (Index)", None, "index"),
+        (Some("changes"), "Cart.cs (Index) \u{2192} Cart.cs (Working tree)", Some("staged"), "workingTree"),
+        (Some("staged"), "Cart.cs (COMMIT) \u{2192} Cart.cs (Index)", None, "staged"),
         (None, "Cart.cs (COMMIT) \u{2192} Cart.cs (Working tree)", None, "workingTree"),
     ];
     for (section, expected, left, right) in cases {
@@ -153,6 +153,26 @@ fn compare_with_unmodified_when_shown_in_one_editor_should_name_both_versions() 
     }
 }
 
+/// Covers COMPARE-012 and COMPARE-101: when nothing of the file is staged, "(Index)" stands above the text of the last commit, and the state names that commit.
+#[test]
+fn compare_with_unmodified_when_nothing_is_staged_should_name_the_commit_in_the_state() {
+    // Arrange
+    let repository = example_repository();
+    repository.write("src/Cart.cs", "cart\nchanged\n").expect("the file can be written");
+    let commit = repository.git(["rev-parse", "HEAD"]).expect("the head");
+    let mut window = RepositoryWindow::open(repository).expect("the window opens");
+    window.git.shell.context.update(register_text_editor).expect("the editor registers once");
+    let path = window.repo.path("src/Cart.cs").to_string_lossy().into_owned();
+
+    // Act
+    window.run(COMPARE, &[("path", &path), ("section", "changes")]);
+
+    // Assert
+    window.wait_state("comparison.active", |state| state["differenceCount"].is_number());
+    let (line, versions) = line_above_one_editor(&mut window.git.shell).expect("a comparison is shown");
+    assert_eq!(line, "Cart.cs (Index) \u{2192} Cart.cs (Working tree)");
+    assert_eq!(versions, [json!(commit.get(..8)), json!("workingTree")]);
+}
 /// Covers COMPARE-071 and GITLINK-011: a file in Changes of which nothing is staged is compared with the last commit.
 #[test]
 fn compare_with_unmodified_when_nothing_of_the_file_is_staged_should_compare_with_the_last_commit() {

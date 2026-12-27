@@ -14,8 +14,8 @@ fn from_when_given_a_plain_text_should_use_it_for_both_names() {
 #[test]
 fn new_when_given_two_names_should_keep_both() {
     // Act
-    let name = VersionName::new("Index", "index");
+    let name = VersionName::new("Index", "staged");
 
     // Assert
-    assert_eq!((name.shown().as_ref(), name.in_state().as_ref()), ("Index", "index"));
+    assert_eq!((name.shown().as_ref(), name.in_state().as_ref()), ("Index", "staged"));
 }

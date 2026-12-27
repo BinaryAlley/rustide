@@ -745,7 +745,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-101** (CMP-2) — **State `comparison.active`**, a long state (LONGSTATE-001), null without a comparison. Its
   list is `differences`: for each its `index`, `kind` (`added`, `removed`, `changed`), the first line and the number of
   lines on each side, the texts of those lines, and the marked words as ranges in bytes of their line. Next to it:
-  `differenceCount` and `firstDifference`; for each side its name, path, version (commit, `index` or `workingTree`),
+  `differenceCount` and `firstDifference`; for each side its name, path, version (commit, `staged` or `workingTree`; the commit too where "(Index)" stands above it because nothing is staged),
   the version of its snapshot, whether it can be edited, its line endings and encoding; the numbers of added and removed
   lines and of those hidden by COMPARE-004; the mode and options (`ignoresTrimWhitespace`,
   `synchronizesViews`, and `isSummary` with COMPARE-055); `isComputing`; the message of COMPARE-061 to

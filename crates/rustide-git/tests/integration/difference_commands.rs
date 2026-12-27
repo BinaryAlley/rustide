@@ -168,7 +168,7 @@ fn stage_difference_when_the_comparison_is_of_changes_should_leave_what_is_not_s
         let after_both = window.wait_state("comparison.active", |state| state["differenceCount"] == json!(0) && state["isComputing"] == json!(false));
 
         // Assert
-        assert_eq!(after_first["left"]["version"], json!("index"), "{after_first}");
+        assert_eq!(after_first["left"]["version"], json!("staged"), "{after_first}");
         assert_eq!(left_to_stage(&after_first), (vec![remaining.to_owned()], json!(caret)), "staged first: {first}");
         assert_eq!(left_to_stage(&after_both), (Vec::new(), json!(second_caret)), "staged first: {first}");
         assert!(is_staged(&window, CHANGED), "{:?}", window.repo.git(["show", &format!(":{FILE}")]));

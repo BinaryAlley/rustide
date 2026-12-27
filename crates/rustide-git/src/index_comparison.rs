@@ -106,8 +106,7 @@ impl IndexComparison {
         let path = on_this_computer(place)?;
         let in_stage =
             |stage: IndexStage, name: VersionName| WantedVersion { revision: Some(stage.name().to_owned()), place: place.clone(), path: path.clone(), name };
-        let index = || VersionName::new("Index", "index");
-        let staged = in_stage(IndexStage::Staged, index());
+        let staged = in_stage(IndexStage::Staged, VersionName::new("Index", "staged"));
         // The file can have had another name in the last commit, which the change in `section` tells.
         let in_last_commit = |section: ChangeSection| {
             let commit = snapshot.commit.clone().ok_or_else(|| "The repository has no commit to compare with yet.".to_owned())?;
@@ -119,8 +118,13 @@ impl IndexComparison {
             Self::CommitWithStaged => (in_last_commit(ChangeSection::Staged)?, WantedRight::Version(staged), STAGED_VERSION),
             Self::NotStagedYet => {
                 let is_staged = change_in(snapshot, ChangeSection::Staged, place).is_some();
-                // Without a staged change the index has what the last commit has (COMPARE-012).
-                let left = if is_staged { staged } else { WantedVersion { name: index(), ..in_last_commit(ChangeSection::Changes)? } };
+                let left = if is_staged {
+                    staged
+                } else {
+                    // Without a staged change the index has what the last commit has, which the state names (COMPARE-012, COMPARE-101).
+                    let committed = in_last_commit(ChangeSection::Changes)?;
+                    WantedVersion { name: VersionName::new("Index", committed.name.shown().clone()), ..committed }
+                };
                 let is_deleted = is_deleted_in(snapshot, place);
                 (left, if is_deleted { WantedRight::DeletedFile(path) } else { WantedRight::File(path) }, NOT_STAGED_YET)
             }
