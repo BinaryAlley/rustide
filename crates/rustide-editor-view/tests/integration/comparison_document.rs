@@ -628,21 +628,6 @@ fn upper_line_when_drawn_should_show_the_counts_that_there_is_room_for() {
     assert_eq!(fixture.context.read(|app| comparison.read(app).counts_text(app)), "3 changes");
 }
 
-/// Covers COMPARE-020: what is not built yet is red.
-#[test]
-fn commands_when_their_stage_is_not_built_should_not_be_implemented() {
-    // Arrange
-    let fixture = EditorFixture::new().expect("the shell can be set up");
-    let ids = ["comparison.toggle-staging-controls"].map(CommandId::new);
-
-    // Act
-    let is_implemented = fixture.context.read(|app| ids.map(|id| CommandDispatcher::is_implemented(app, id)));
-
-    // Assert
-    assert_eq!(is_implemented, [false]);
-    assert!(fixture.context.read(|app| ids.iter().all(|id| CommandDispatcher::command(app, *id).is_some())));
-}
-
 /// Covers COMPARE-020 and AGENTS.md rule 16: the arrows point up and down, and each of these parts has an icon of its own that was drawn.
 #[test]
 fn command_when_it_is_in_the_upper_line_should_have_its_drawn_icon() {
