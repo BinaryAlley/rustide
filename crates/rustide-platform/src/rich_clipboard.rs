@@ -1,7 +1,7 @@
 //! Putting formatted text on the clipboard beside the plain text that is there (EDITOR-145).
 
 #[cfg(windows)]
-use std::{ffi::c_void, io, ptr, slice, thread, time::Duration};
+use std::{io, ptr, slice};
 
 #[cfg(windows)]
 use windows_sys::{
@@ -18,14 +18,6 @@ use windows_sys::{
 /// The number that Windows documents for plain text in UTF-16 (`CF_UNICODETEXT`).
 #[cfg(windows)]
 const UNICODE_TEXT: u32 = 13;
-
-/// How often the clipboard is tried while another program has it open.
-#[cfg(windows)]
-const ATTEMPTS: usize = 10;
-
-/// How long to wait between two attempts.
-#[cfg(windows)]
-const PAUSE: Duration = Duration::from_millis(10);
 
 /// Returns whether [`add_html_to_clipboard`] can do anything on this system. On Linux the program that offers the text has to offer its other forms with it,
 /// which gpui, whose offer it is, cannot; for macOS nobody has built it.
@@ -52,11 +44,11 @@ pub fn clipboard_html(fragment: &str) -> String {
 }
 
 /// Puts `fragment`, a piece of HTML, on the clipboard beside `text`, the plain text that this program has put there. When the clipboard holds another text by
-/// now, or HTML already, it stays as it is. Waits a moment while another program has the clipboard open, so it does not belong on the thread of the windows.
+/// now, or HTML already, it stays as it is.
 ///
 /// # Errors
 ///
-/// Returns why the clipboard could not be opened or did not take the HTML.
+/// Returns why the clipboard could not be opened, which is so for moments while another program has it open, or why it did not take the HTML.
 #[cfg(windows)]
 pub fn add_html_to_clipboard(text: &str, fragment: &str) -> io::Result<()> {
     #[expect(unsafe_code, reason = "naming a clipboard format is a call into user32, which Rust can only make as unsafe code")]
@@ -93,24 +85,16 @@ struct OpenedClipboard;
 
 #[cfg(windows)]
 impl OpenedClipboard {
-    /// Opens the clipboard, trying again for a moment while another program has it.
+    /// Opens the clipboard.
     ///
     /// # Errors
     ///
-    /// Returns why the last attempt failed.
+    /// Returns why it could not be opened, such as that another program has it open.
     fn open() -> io::Result<Self> {
-        let mut failure = io::Error::from(io::ErrorKind::TimedOut);
-        for _ in 0..ATTEMPTS {
-            #[expect(unsafe_code, reason = "opening the clipboard is a call into user32, which Rust can only make as unsafe code")]
-            // SAFETY: no window has to be given; the clipboard belongs to this thread until it is closed.
-            let is_open = unsafe { OpenClipboard(ptr::null_mut()) } != 0;
-            if is_open {
-                return Ok(Self);
-            }
-            failure = io::Error::last_os_error();
-            thread::sleep(PAUSE);
-        }
-        Err(failure)
+        #[expect(unsafe_code, reason = "opening the clipboard is a call into user32, which Rust can only make as unsafe code")]
+        // SAFETY: no window has to be given; the clipboard belongs to this thread until it is closed.
+        let is_open = unsafe { OpenClipboard(ptr::null_mut()) } != 0;
+        if is_open { Ok(Self) } else { Err(io::Error::last_os_error()) }
     }
 }
 
@@ -119,29 +103,30 @@ impl Drop for OpenedClipboard {
     fn drop(&mut self) {
         #[expect(unsafe_code, reason = "closing the clipboard is a call into user32, which Rust can only make as unsafe code")]
         // SAFETY: this thread opened the clipboard and closes it once.
-        let _ = unsafe { CloseClipboard() };
+        let _: i32 = unsafe { CloseClipboard() };
     }
 }
 
 /// Returns whether the plain text on the open clipboard is `text`, whichever line breaks either has.
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "reading the clipboard gives a pointer to memory that belongs to it")]
 fn holds_text(text: &str) -> bool {
-    #[expect(unsafe_code, reason = "reading the clipboard gives a pointer to memory that belongs to it")]
-    // SAFETY: the clipboard is open, so the memory stays there. It is read only as far as `GlobalSize` says that it goes, in whole UTF-16 units, for which
-    // memory of `GlobalAlloc` is aligned, and is unlocked after the copy.
-    let units = unsafe {
-        let memory = GetClipboardData(UNICODE_TEXT);
-        if memory.is_null() {
-            return false;
-        }
-        let start = GlobalLock(memory).cast::<u16>();
-        if start.is_null() {
-            return false;
-        }
-        let units = slice::from_raw_parts(start, GlobalSize(memory) / size_of::<u16>()).to_vec();
-        GlobalUnlock(memory);
-        units
-    };
+    // SAFETY: the clipboard is open, and the call takes only a number.
+    let memory = unsafe { GetClipboardData(UNICODE_TEXT) };
+    if memory.is_null() {
+        return false;
+    }
+    // SAFETY: the memory belongs to the clipboard, which stays open until this function has returned.
+    let start = unsafe { GlobalLock(memory) }.cast::<u16>();
+    if start.is_null() {
+        return false;
+    }
+    // SAFETY: the memory is still there, as above.
+    let size = unsafe { GlobalSize(memory) };
+    // SAFETY: the memory is locked, is as long as its size says, and is aligned for UTF-16 units, as all memory of `GlobalAlloc` is. It is copied at once.
+    let units = unsafe { slice::from_raw_parts(start, size / size_of::<u16>()) }.to_vec();
+    // SAFETY: it was locked above, and nothing points into it any more.
+    let _: i32 = unsafe { GlobalUnlock(memory) };
     let held = String::from_utf16_lossy(units.split(|unit| *unit == 0).next().unwrap_or_default());
     held.replace("\r\n", "\n") == text.replace('\0', " ").replace("\r\n", "\n")
 }
@@ -152,28 +137,32 @@ fn holds_text(text: &str) -> bool {
 ///
 /// Returns why there was no memory for them, or why the clipboard did not take them.
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "the clipboard takes memory of the system, which is written through a pointer")]
 fn put_bytes(format: u32, bytes: &[u8]) -> io::Result<()> {
-    #[expect(unsafe_code, reason = "the clipboard takes memory of the system, which is written through a pointer")]
-    // SAFETY: the memory is as long as `bytes` and is written only while it is locked. The clipboard owns it once it has taken it; otherwise it is given back
-    // here, once.
-    unsafe {
-        let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
-        if memory.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let start: *mut c_void = GlobalLock(memory);
-        if start.is_null() {
-            let failure = io::Error::last_os_error();
-            GlobalFree(memory);
-            return Err(failure);
-        }
-        ptr::copy_nonoverlapping(bytes.as_ptr(), start.cast::<u8>(), bytes.len());
-        GlobalUnlock(memory);
-        if SetClipboardData(format, memory).is_null() {
-            let failure = io::Error::last_os_error();
-            GlobalFree(memory);
-            return Err(failure);
-        }
+    // SAFETY: the call takes only numbers.
+    let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) };
+    if memory.is_null() {
+        return Err(io::Error::last_os_error());
     }
-    Ok(())
+    // SAFETY: the memory was allocated above and belongs to this function.
+    let start = unsafe { GlobalLock(memory) }.cast::<u8>();
+    let is_taken = !start.is_null() && {
+        // SAFETY: the memory is locked and at least as long as `bytes`, and nothing else knows it.
+        unsafe {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), start, bytes.len());
+        }
+        // SAFETY: it was locked above, and nothing is written to it any more.
+        let _: i32 = unsafe { GlobalUnlock(memory) };
+        // SAFETY: the clipboard is open, and the memory is unlocked and moveable, as it has to be. The clipboard owns it once it has taken it.
+        !unsafe { SetClipboardData(format, memory) }.is_null()
+    };
+    if is_taken {
+        return Ok(());
+    }
+    let failure = io::Error::last_os_error();
+    // SAFETY: the clipboard has not taken the memory, so it still belongs to this function, which gives it back once.
+    unsafe {
+        GlobalFree(memory);
+    }
+    Err(failure)
 }

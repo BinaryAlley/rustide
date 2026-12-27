@@ -1,12 +1,18 @@
 //! Copying text with its colors for other programs (EDITOR-145): the [`RichClipboard`] trait and the settings.
 
-use std::{fmt, io, sync::Arc};
+use std::{fmt, io, sync::Arc, time::Duration};
 
 use gpui::{App, Global};
 use rustide_commands::{CommandError, CommandId};
 use rustide_editor::{ColoredCopy, CopiedText};
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, Setting, SettingsRegistry};
+
+/// How often the clipboard is asked to take the colors, since another program may have it open for a moment.
+const ATTEMPTS: usize = 10;
+
+/// How long to wait between two attempts.
+const PAUSE: Duration = Duration::from_millis(20);
 
 /// Whether copied text keeps its colors for other programs.
 pub(crate) const COPY_RICH_TEXT: Setting<bool> = Setting {
@@ -44,7 +50,8 @@ impl TryFrom<u32> for RichTextLength {
 /// Takes the colored form of a text that is on the clipboard. [`SystemRichClipboard`] is the one of the desktop. It has to be asked for with
 /// [`use_rich_clipboard`]: without one, text is copied without its colors, so that no test changes what the user has copied.
 pub trait RichClipboard: fmt::Debug + Send + Sync {
-    /// Puts `html`, a piece of HTML, beside `text`, the plain text that was put on the clipboard just before. Called on a background thread.
+    /// Puts `html`, a piece of HTML, beside `text`, the plain text that was put on the clipboard just before. Called on a background thread, and again after a
+    /// moment when it fails.
     ///
     /// # Errors
     ///
@@ -91,14 +98,19 @@ pub(crate) fn add_colors(copied: &CopiedText, colored: ColoredCopy, app: &App) {
     if !SettingsRegistry::get(app, &COPY_RICH_TEXT) || copied.text.chars().nth(maximum).is_some() {
         return;
     }
-    let (text, theme) = (copied.text.clone(), ActiveTheme::of(app).clone());
-    app.background_executor()
-        .spawn(async move {
-            if let Err(error) = clipboard.add_html(&text, &html_of(&colored, &theme)) {
-                tracing::warn!(%error, "the copied text has no colors");
+    let (text, theme) = (copied.text.clone(), ActiveTheme::of(app));
+    let executor = app.background_executor().clone();
+    let work = async move {
+        let html = html_of(&colored, &theme);
+        for attempt in 1..=ATTEMPTS {
+            match clipboard.add_html(&text, &html) {
+                Ok(()) => return,
+                Err(error) if attempt == ATTEMPTS => tracing::warn!(%error, "the copied text has no colors"),
+                Err(_) => executor.timer(PAUSE).await,
             }
-        })
-        .detach();
+        }
+    };
+    app.background_executor().spawn(work).detach();
 }
 
 /// Returns `colored` as HTML in the font and the colors that `theme` has for the editor.

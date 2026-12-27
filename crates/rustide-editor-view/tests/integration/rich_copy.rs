@@ -1,6 +1,6 @@
 //! Integration tests for copying text with its colors (EDITOR-145, OPTEDITOR-002). They hand in a clipboard of their own and never touch that of the desktop.
 
-use std::{io, sync::Arc};
+use std::{io, sync::Arc, time::Duration};
 
 use parking_lot::Mutex;
 use rustide_editor_view::{RichClipboard, use_rich_clipboard};
@@ -127,7 +127,7 @@ fn copy_when_there_are_several_selections_should_put_each_on_a_line() {
     fixture.settle();
 
     // Assert
-    let html = clipboard.given.lock().first().map(|(_, html)| html.clone()).unwrap_or_default();
+    let html = clipboard.given.lock().first().map_or_default(|(_, html)| html.clone());
     assert!(html.contains(&format!("{0} A<br>{0} B", keyword("class"))), "{html}");
 }
 
@@ -156,6 +156,26 @@ fn copy_when_the_settings_do_not_allow_colors_should_give_only_the_plain_text() 
     }
 }
 
+/// Covers EDITOR-145: while another program has the clipboard, the colors are offered again after a moment, but not for ever.
+#[test]
+fn copy_when_the_clipboard_is_in_use_should_offer_the_colors_again() {
+    // Arrange
+    let (fixture, clipboard) = editor_on("class A", true).expect("the editor can be set up");
+    run_on(&fixture, 0, 5, "edit.copy");
+    let mut offers = vec![clipboard.given.lock().len()];
+
+    // Act
+    for _ in 0..30 {
+        fixture.context.executor().advance_clock(Duration::from_secs(1));
+        fixture.context.run_until_parked();
+        offers.push(clipboard.given.lock().len());
+    }
+
+    // Assert
+    assert!(offers.first() < offers.last(), "{offers:?}");
+    assert_eq!(offers.get(20), offers.last(), "{offers:?}");
+}
+
 /// Covers EDITOR-145: a clipboard that does not take the colors leaves the plain text, which is what Rustide pastes.
 #[test]
 fn paste_when_the_colors_could_not_be_given_should_paste_the_plain_text() {
@@ -167,5 +187,6 @@ fn paste_when_the_colors_could_not_be_given_should_paste_the_plain_text() {
     run_on(&fixture, 7, 7, "edit.paste");
 
     // Assert
-    assert_eq!((clipboard.given.lock().len(), fixture.text().as_str()), (1, "class Aclass"));
+    assert!(!clipboard.given.lock().is_empty());
+    assert_eq!(fixture.text(), "class Aclass");
 }
