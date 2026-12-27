@@ -202,3 +202,18 @@ fn run_when_an_agent_opens_a_commit_with_a_file_should_answer_that_it_is_complet
     // Assert
     assert_eq!(answer, CommandOutcome::Completed);
 }
+
+/// Covers COMPARE-105: the operations are those whose number an agent was told. Opening the details of a commit with a file tells none, because the state of
+/// what it opened says the rest, so it adds no operation either.
+#[test]
+fn run_when_an_agent_opens_a_commit_with_a_file_should_add_no_operation_that_it_was_not_told_of() {
+    // Arrange
+    let (versions, commit) = workbench("App").expect("the workbench opens");
+
+    // Act
+    versions.compared.run_as(AGENT, OPEN_IN_TAB, &[("commit", &commit), ("path", HERON.path)]);
+    versions.wait_for(HERON, ["before", "after"]);
+
+    // Assert
+    assert_eq!(versions.compared.ended_operations_of(AGENT), Vec::<Value>::new());
+}
