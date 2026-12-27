@@ -38,6 +38,7 @@ const READABLE: &[&str] = &[
     "debug.starts",
     "debug.startup-items",
     "diagnostic-tools.window",
+    "editor.agent-commands",
     "editor.formatting",
     "error-list.entries",
     "error-list.window",

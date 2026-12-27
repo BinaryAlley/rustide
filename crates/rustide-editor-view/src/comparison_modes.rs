@@ -219,7 +219,7 @@ pub(crate) fn register_modes(app: &mut App) -> Result<(), CommandError> {
         SettingsRegistry::set(run_app, &VIEW_MODE, wanted_mode(arguments)?);
         Ok(())
     });
-    CommandDispatcher::register(app, in_comparison(Command::new(SET_VIEW_MODE, "Set Comparison Mode").with_parameters(MODE_PARAMETERS)), Some(set))?;
+    CommandDispatcher::register_maybe_starting(app, in_comparison(Command::new(SET_VIEW_MODE, "Set Comparison Mode").with_parameters(MODE_PARAMETERS)), set)?;
     enable_in_comparison(app, SET_VIEW_MODE, |_, _| true);
     for (id, label, shortcut, mode) in MODE_COMMANDS {
         let choose = after_look(
@@ -230,7 +230,7 @@ pub(crate) fn register_modes(app: &mut App) -> Result<(), CommandError> {
                 Ok(())
             },
         );
-        CommandDispatcher::register(app, in_comparison(Command::new(id, label).with_shortcut(shortcut)), Some(choose))?;
+        CommandDispatcher::register_maybe_starting(app, in_comparison(Command::new(id, label).with_shortcut(shortcut)), choose)?;
         enable_in_comparison(app, id, |_, _| true);
     }
     let show = after_look(
@@ -244,7 +244,7 @@ pub(crate) fn register_modes(app: &mut App) -> Result<(), CommandError> {
             Ok(())
         },
     );
-    CommandDispatcher::register(app, in_comparison(Command::new(SHOW_OPTIONS, "Comparison Options").with_icon("gear")), Some(show))?;
+    CommandDispatcher::register_maybe_starting(app, in_comparison(Command::new(SHOW_OPTIONS, "Comparison Options").with_icon("gear")), show)?;
     enable_in_comparison(app, SHOW_OPTIONS, |_, _| true);
     register_options(app)
 }

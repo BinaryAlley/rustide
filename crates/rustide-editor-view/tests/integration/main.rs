@@ -1,5 +1,6 @@
 //! Integration tests for `rustide-editor-view`.
 
+mod agent_operations;
 mod awaited_commits;
 mod boxes_and_menus;
 mod bracket_marks;

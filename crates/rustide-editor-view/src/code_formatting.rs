@@ -15,6 +15,7 @@ use rustide_user_interface::{AgentConnections, CommandDispatcher, StatusMessage,
 
 use crate::{
     EditorView,
+    agent_operations::AgentOperations,
     completion_commands::PATH_PARAMETERS,
     editor_commands::{EditAction, EditorAction, KEY_CONTEXT, target_editor},
     formatting_operations::{FormattingOperations, FormattingStatus},
@@ -145,7 +146,8 @@ pub(crate) fn register_code_formatting(app: &mut App) -> Result<(), CommandError
         });
         CommandDispatcher::register_starting(app, registered, start)?;
     }
-    FormattingOperations::register(app).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })
+    let registered = FormattingOperations::register(app).and_then(|()| AgentOperations::register(app));
+    registered.map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })
 }
 
 impl EditorView {

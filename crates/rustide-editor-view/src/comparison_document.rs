@@ -32,7 +32,7 @@ use rustide_workspace::{DocumentPlace, TabWords, TextFile};
 use serde_json::{Value, json};
 
 use crate::{
-    ComparisonOfVersions, EditorView, StepDirection, VersionName,
+    AGENT_OPERATION_NOTE, ComparisonOfVersions, EditorView, StepDirection, VersionName,
     compared_editor::{ComparedRole, KeyboardSide, join_editors},
     comparison_access::{FollowedPaths, after_look, number_of_name},
     comparison_file_list::PlaceInFileList,
@@ -1052,7 +1052,10 @@ impl ComparisonDocument {
 ///
 /// Returns [`CommandError::DuplicateId`] when it is already registered.
 pub(crate) fn register_comparisons(app: &mut App) -> Result<(), CommandError> {
-    let command = Command::new(MOVE_COMPARISON_DIVIDER, "Move Comparison Divider").with_parameters(MOVE_PARAMETERS).with_agent_access(AgentAccess::Harmless);
+    let command = Command::new(MOVE_COMPARISON_DIVIDER, "Move Comparison Divider")
+        .with_parameters(MOVE_PARAMETERS)
+        .with_agent_access(AgentAccess::Harmless)
+        .with_result_note(AGENT_OPERATION_NOTE);
     enable_in_comparison(app, MOVE_COMPARISON_DIVIDER, |_, _| true);
     let check = |arguments: &CommandArguments, _: &App| wanted_share(arguments).map(drop);
     let run = after_look(shown_comparison, check, |arguments, run_app| {
@@ -1061,7 +1064,7 @@ pub(crate) fn register_comparisons(app: &mut App) -> Result<(), CommandError> {
         comparison.update(run_app, |view, context| view.move_divider(share, context));
         Ok(())
     });
-    CommandDispatcher::register(app, command, Some(run))
+    CommandDispatcher::register_maybe_starting(app, command, run)
 }
 
 /// Returns the share of the width that `arguments` give the left text.

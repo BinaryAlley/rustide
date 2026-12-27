@@ -788,6 +788,11 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     put in place. What is wrong with its arguments is said at once. When a path turns out to be closed, or another
     comparison is the active one by then, nothing changes and the status bar says why. A person's command looks up
     nothing and waits for nothing.
+  - Such a command answers the agent with the number of an operation, not with "completed", because what comes of it is
+    not known yet. The state `editor.agent-commands` has the last ten of each agent, each with its `status` (`running`,
+    `finished` or `failed`) and, when it failed, the sentence of the status bar as its `message`. An agent reads only its
+    own, and a person those of every agent. The same holds for the commands of a text with notes beside its lines
+    (GITLINK-041) and for `git.undo-difference` (COMPARE-082) (decision).
   - `git.peek-difference` for a path behind a link that leads outside answers with the sentence of a file outside, also
     when no document has the file open and whether or not a file is there.
   - Searching in a comparison stays closed to agents for now, and so do the words that a person searched for there. An

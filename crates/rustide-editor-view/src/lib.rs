@@ -3,6 +3,7 @@
 //! A feature shows an editor between the lines of another one through the editor decoration [`EmbeddedEditor`], and controls of its own through the
 //! decoration [`EmbeddedBox`]. Their documentation is the contract of these extension points.
 
+mod agent_operations;
 mod awaited_commits;
 mod bracket_colors;
 mod bracket_marks;
@@ -142,6 +143,7 @@ mod whole_text_request;
 mod whole_versions;
 mod written_file;
 
+pub use agent_operations::{AGENT_OPERATION_NOTE, AgentOperations};
 pub use chosen_difference::{ChosenDifference, DIFFERENCE_ARGUMENTS};
 pub use comparison_document::{ComparisonDocument, ComparisonWithFile, active_comparison};
 pub use comparison_file_list::{ComparedFileList, StepDirection};

@@ -22,7 +22,7 @@ use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
 
 use crate::{
-    ComparisonDocument, EditorView, EmbeddedResize,
+    AGENT_OPERATION_NOTE, ComparisonDocument, EditorView, EmbeddedResize,
     comparison_access::after_look,
     completion_commands::PATH_PARAMETERS,
     editor_commands::{KEY_CONTEXT, document_editor, target_editor},
@@ -233,13 +233,14 @@ fn register_promote(app: &mut App) -> Result<(), CommandError> {
         },
     );
     enable_with_view(app, PEEK_PROMOTE, EditorView::has_peek_view);
-    CommandDispatcher::register(
+    CommandDispatcher::register_maybe_starting(
         app,
         Command::new(PEEK_PROMOTE, "Promote Peek View to Document")
             .with_shortcut("Ctrl+Alt+Home")
             .with_shortcut_context(PROMOTE_KEY_CONTEXT)
-            .with_icon("keep-tab-open"),
-        Some(promote),
+            .with_icon("keep-tab-open")
+            .with_result_note(AGENT_OPERATION_NOTE),
+        promote,
     )
 }
 
@@ -352,7 +353,7 @@ fn register_checked_on_view(
             })
         },
     );
-    CommandDispatcher::register(app, command, Some(handler))
+    CommandDispatcher::register_maybe_starting(app, command.with_result_note(AGENT_OPERATION_NOTE), handler)
 }
 
 /// Makes the command `id` enabled while the active document has a peek view and `is_enabled` holds. Whoever may not read the comparison in it is told so before

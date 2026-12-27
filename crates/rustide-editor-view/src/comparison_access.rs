@@ -12,9 +12,9 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task};
 use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::ComparedSide;
-use rustide_user_interface::{AgentConnections, CommandDispatcher, CommandHandler, FileAccess, StatusMessage};
+use rustide_user_interface::{AgentConnections, CommandDispatcher, FileAccess, MaybeStartingCommandHandler, StatusMessage};
 
-use crate::ComparisonDocument;
+use crate::{AgentOperations, ComparisonDocument};
 
 /// The paths of both versions, the left one first, with where each was found to lead.
 type FoundPaths = [(PathBuf, PathDestination); 2];
@@ -217,16 +217,20 @@ impl LookedAt for ComparisonDocument {
 /// `check` says first what is wrong with the arguments, then it is looked up in the background where the paths of the view lead now, and `act` follows only
 /// when they are open to the agent and the view is still the one that the command acts on. Otherwise nothing changes and the status bar says why
 /// (COMPARE-105). A command that finds no view acts at once, since `act` knows what to do without one.
+///
+/// What acts only later answers with the number of an operation, under which the agent reads how it ended ([`AgentOperations`]). So the commands are registered
+/// with [`CommandDispatcher::register_maybe_starting`] and [`AGENT_OPERATION_NOTE`](crate::AGENT_OPERATION_NOTE).
 pub(crate) fn after_look<View: LookedAt>(
     find: ViewFinder<View>,
     check: impl Fn(&CommandArguments, &App) -> Result<(), String> + 'static,
     act: impl Fn(&CommandArguments, &mut App) -> Result<(), String> + 'static,
-) -> CommandHandler {
+) -> MaybeStartingCommandHandler {
     let act = Rc::new(act);
     Rc::new(move |arguments, app| {
-        let Some(shown) = find(app).filter(|_| !FileAccess::now(app).is_unrestricted()) else { return act(arguments, app) };
+        let Some(shown) = find(app).filter(|_| !FileAccess::now(app).is_unrestricted()) else { return act(arguments, app).map(|()| None) };
         check(arguments, app)?;
         let origin = CommandDispatcher::origin(app);
+        let operation = AgentOperations::start(app);
         let looking = shown.update(app, |view, context| view.look_for_command(context));
         let (known, wanted, work) = (shown.downgrade(), arguments.clone(), Rc::clone(&act));
         let acting = app.spawn(async move |task_app: &mut AsyncApp| {
@@ -242,15 +246,16 @@ pub(crate) fn after_look<View: LookedAt>(
                         .ok_or_else(|| View::REPLACED.to_owned())
                         .and_then(|view| view.read(origin_app).check_open(origin_app))
                         .and_then(|()| work(&wanted, origin_app));
-                    if let Err(problem) = done {
-                        StatusMessage::set(origin_app, problem);
+                    if let Err(problem) = &done {
+                        StatusMessage::set(origin_app, problem.clone());
                     }
+                    AgentOperations::end(origin_app, operation, done);
                 });
             });
         });
         // Each such command counts, so a later one does not take the place of this one.
         acting.detach();
-        Ok(())
+        Ok(Some(operation))
     })
 }
 

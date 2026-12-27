@@ -1,10 +1,12 @@
 //! Staging, unstaging and undoing single differences of the active comparison (COMPARE-080 to COMPARE-086, COMPARE-103).
 
-use std::{path::Path, sync::Arc};
+use std::{path::Path, rc::Rc, sync::Arc};
 
 use gpui::{App, Context, Entity, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, PermissionNeed};
-use rustide_editor_view::{ChosenDifference, ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, FileAction, active_comparison};
+use rustide_editor_view::{
+    AGENT_OPERATION_NOTE, AgentOperations, ChosenDifference, ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, FileAction, active_comparison,
+};
 use rustide_text::{ComparedSide, LineIndex};
 use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, StatusMessage, SystemEncoding};
 
@@ -12,7 +14,7 @@ use crate::{
     GitService, IndexPart,
     agent_paths::follow_then,
     changes_commands::{STAGE, UNDO_CHANGES, UNSTAGE},
-    git_service::{handler, set_check},
+    git_service::set_check,
     index_comparison::FollowedComparison,
     operation_command::OperationCommand,
     repository_snapshot::document_path_in,
@@ -182,28 +184,29 @@ impl GitService {
     }
 
     /// Undoes the difference that `arguments` name in the document at the right of the active comparison (COMPARE-082). For an agent it is looked up first
-    /// where the paths of both versions lead (COMPARE-104, COMPARE-105); a person waits for nothing.
-    fn undo_difference(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+    /// where the paths of both versions lead (COMPARE-104, COMPARE-105), so it gets the number of an operation; a person waits for nothing.
+    fn undo_difference(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let undone = self.check_deed(DifferenceDeed::Undo, context).and_then(|view| {
             let shown = view.read(context);
             let chosen = shown.chosen_difference(arguments, DifferenceDeed::Undo.done(), context)?;
             let access = FileAccess::now(context);
             if access.is_unrestricted() {
-                return view.update(context, |comparison, view_context| comparison.take_left_lines(&chosen, UNDO_STEP, view_context));
+                return view.update(context, |comparison, view_context| comparison.take_left_lines(&chosen, UNDO_STEP, view_context)).map(|()| None);
             }
             let paths = vec![shown.earlier_path().to_path_buf(), shown.document().read(context).file_path().to_path_buf()];
             let view = view.downgrade();
+            let operation = AgentOperations::start(context);
             let undoing = follow_then(paths, access, context, move |this, checked, update_context| {
                 // Why the paths may not be used is told already.
-                if checked.is_ok()
-                    && let Err(problem) = this.undo_after_look(&view, &chosen, update_context)
-                {
-                    StatusMessage::set(update_context, problem);
-                }
+                let done = checked.and_then(|()| {
+                    let undone = this.undo_after_look(&view, &chosen, update_context);
+                    undone.inspect_err(|problem| StatusMessage::set(update_context, problem.clone()))
+                });
+                AgentOperations::end(update_context, operation, done);
             });
             // Each such command counts, so a later one does not take the place of this one.
             undoing.detach();
-            Ok(())
+            Ok(Some(operation))
         });
         self.tell_person(undone, context)
     }
@@ -268,8 +271,14 @@ pub(crate) fn register_undo_difference(app: &mut App, service: &Entity<GitServic
     let command = Command::new(UNDO_DIFFERENCE, UNDO_STEP)
         .with_icon("undo")
         .with_parameters(DIFFERENCE_ARGUMENTS)
-        .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]));
-    CommandDispatcher::register(app, command, Some(handler(service, GitService::undo_difference)))?;
+        .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]))
+        .with_result_note(AGENT_OPERATION_NOTE);
+    let git = service.downgrade();
+    let undo = move |arguments: &CommandArguments, run_app: &mut App| {
+        let running = git.upgrade().ok_or("The Git service has ended.")?;
+        running.update(run_app, |this, context| this.undo_difference(arguments, context))
+    };
+    CommandDispatcher::register_maybe_starting(app, command, Rc::new(undo))?;
     set_check(app, UNDO_DIFFERENCE, service, |git, check_app| git.check_deed(DifferenceDeed::Undo, check_app).map(drop));
     Ok(())
 }

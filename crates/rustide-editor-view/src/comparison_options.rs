@@ -111,7 +111,7 @@ fn register_switch(app: &mut App, command: Command, setting: &'static Setting<bo
             Ok(())
         },
     );
-    CommandDispatcher::register(app, in_comparison(command), Some(switch))?;
+    CommandDispatcher::register_maybe_starting(app, in_comparison(command), switch)?;
     enable_in_comparison(app, id, |_, _| true);
     Ok(())
 }

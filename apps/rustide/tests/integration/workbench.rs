@@ -76,6 +76,7 @@ const STATES: &[&str] = &[
     "debug.startup-items",
     "debug.value-at-pointer",
     "diagnostic-tools.window",
+    "editor.agent-commands",
     "editor.formatting",
     "error-list.entries",
     "error-list.window",

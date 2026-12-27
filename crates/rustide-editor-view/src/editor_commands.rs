@@ -6,10 +6,12 @@ use std::{path::Path, rc::Rc};
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_editor::EditorModel;
-use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, READ_THE_CLIPBOARD, active_document, open_document};
+use rustide_user_interface::{
+    CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, MaybeStartingCommandHandler, READ_THE_CLIPBOARD, active_document, open_document,
+};
 
 use crate::{
-    ComparisonDocument, EditorView,
+    AGENT_OPERATION_NOTE, ComparisonDocument, EditorView,
     comparison_access::{ViewFinder, after_look},
     embedded_editor::editor_with_keyboard,
     focused_commands::FocusedAction,
@@ -461,7 +463,10 @@ pub(crate) fn register_editor_commands(app: &mut App) -> Result<(), CommandError
             };
             CommandDispatcher::set_enablement(app, id, enablement);
         }
-        CommandDispatcher::register(app, command, action.map(|handled| handler_for(id, handled)))?;
+        match action {
+            Some(handled) => CommandDispatcher::register_maybe_starting(app, command.with_result_note(AGENT_OPERATION_NOTE), handler_for(id, handled))?,
+            None => CommandDispatcher::register(app, command, None)?,
+        }
     }
     for (id, condition) in ENABLED_WHEN {
         CommandDispatcher::set_enablement(app, CommandId::new(id), Rc::new(move |enabled_app| holds_for_active_text(condition, enabled_app)));
@@ -480,7 +485,7 @@ fn holds_for_active_text(condition: TextCondition, app: &App) -> bool {
 
 /// Returns the handler of the command `id`, which runs `action` on the target editor. When no document is named, a focused action goes to the text field or the
 /// tool window in use instead.
-fn handler_for(id: CommandId, action: EditorAction) -> CommandHandler {
+fn handler_for(id: CommandId, action: EditorAction) -> MaybeStartingCommandHandler {
     let find: ViewFinder<EditorView> = if FocusedAction::of(action).is_some() { FocusedAction::text_with_notes } else { active_text_with_notes };
     let check = move |editor: &EditorView, app: &App| if action.changes_text() { editor.check_access(app) } else { Ok(()) };
     after_look_at_notes(find, check, move |arguments, app| {
@@ -502,7 +507,7 @@ pub(crate) fn after_look_at_notes(
     find: ViewFinder<EditorView>,
     check: impl Fn(&EditorView, &App) -> Result<(), String> + 'static,
     act: impl Fn(&CommandArguments, &mut App) -> Result<(), String> + 'static,
-) -> CommandHandler {
+) -> MaybeStartingCommandHandler {
     let act: CommandHandler = Rc::new(act);
     let named = Rc::clone(&act);
     let check_now = move |_: &CommandArguments, app: &App| {
@@ -513,7 +518,7 @@ pub(crate) fn after_look_at_notes(
         })
     };
     let looking = after_look(find, check_now, move |arguments, app| act(arguments, app));
-    Rc::new(move |arguments, app| if arguments.get("path").is_some() { named(arguments, app) } else { looking(arguments, app) })
+    Rc::new(move |arguments, app| if arguments.get("path").is_some() { named(arguments, app).map(|()| None) } else { looking(arguments, app) })
 }
 
 /// Returns the editor of the active tab when it has notes beside its lines.

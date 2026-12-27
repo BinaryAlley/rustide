@@ -7,7 +7,7 @@ use rustide_text::{ComparedSide, LineIndex, TextComparison, TextDifference, Text
 use rustide_user_interface::CommandDispatcher;
 
 use crate::{
-    ComparisonDocument, StepDirection,
+    AGENT_OPERATION_NOTE, ComparisonDocument, StepDirection,
     comparison_access::after_look,
     comparison_document::{COMPARISON_KEY_CONTEXT, active_comparison, enable_in_comparison, shown_comparison},
     comparison_modes::ComparisonMode,
@@ -328,9 +328,9 @@ pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// Returns `command` with keys that hold only in a comparison, and harmless for agents (COMPARE-104).
+/// Returns `command` with keys that hold only in a comparison, harmless for agents (COMPARE-104), which are told where they read how it ended.
 pub(crate) const fn in_comparison(command: Command) -> Command {
-    command.with_shortcut_context(COMPARISON_KEY_CONTEXT).with_agent_access(AgentAccess::Harmless)
+    command.with_shortcut_context(COMPARISON_KEY_CONTEXT).with_agent_access(AgentAccess::Harmless).with_result_note(AGENT_OPERATION_NOTE)
 }
 
 /// Registers `command`, which does `run` with the active comparison. [`enable_in_comparison`] says who may.
@@ -361,7 +361,7 @@ fn register_checked(
         let comparison = active_comparison(run_app)?;
         comparison.update(run_app, |view, context| run(view, arguments, context))
     });
-    CommandDispatcher::register(app, command, Some(handler))
+    CommandDispatcher::register_maybe_starting(app, command, handler)
 }
 
 /// Returns the number of the difference that `arguments` name.

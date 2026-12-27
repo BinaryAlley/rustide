@@ -1,0 +1,108 @@
+//! What became of the last commands of agents that act only after a look at the disk, as the state `editor.agent-commands` tells it (COMPARE-105, GITLINK-041).
+
+use std::{collections::VecDeque, mem, rc::Rc};
+
+use gpui::{App, Global};
+use rustide_commands::CommandOrigin;
+use rustide_user_interface::{AgentConnections, CommandDispatcher, StateRegistry};
+use serde_json::{Value, json};
+
+/// The state that has the last operations.
+const AGENT_COMMANDS_STATE: &str = "editor.agent-commands";
+
+/// How many operations of each agent the state keeps.
+const KEPT_OPERATIONS: usize = 10;
+
+/// What tells an agent where it reads how a command ended that answered with an operation.
+pub const AGENT_OPERATION_NOTE: &str = "When it answers with an operation, the state editor.agent-commands says under that number how it ended.";
+
+/// How far an operation has come.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AgentOperationStatus {
+    /// It is looked up where the files lie.
+    Running,
+    /// The command did what it does.
+    Finished,
+    /// It changed nothing, for the reason in the message.
+    Failed(String),
+}
+
+/// One command of an agent.
+#[derive(Debug)]
+struct AgentOperation {
+    /// Its number, which the command returned.
+    number: u64,
+    /// The agent that ran it, the only one that reads of it.
+    origin: CommandOrigin,
+    /// How far it is.
+    status: AgentOperationStatus,
+}
+
+/// The last commands of agents that began with a look at the disk, oldest first. Whoever runs such a command calls [`Self::start`] and answers with the number,
+/// and calls [`Self::end`] once it is over. The reason of a failure is told to that agent alone, so it is the one that the agent would get as an answer.
+#[derive(Debug, Default)]
+pub struct AgentOperations {
+    /// The number of the last one.
+    last_number: u64,
+    /// The last ones.
+    kept: VecDeque<AgentOperation>,
+}
+
+impl Global for AgentOperations {}
+
+impl AgentOperations {
+    /// Registers the state.
+    ///
+    /// # Errors
+    ///
+    /// Returns the identifier of the state when it is already registered.
+    pub(crate) fn register(app: &mut App) -> Result<(), &'static str> {
+        StateRegistry::register(
+            app,
+            AGENT_COMMANDS_STATE,
+            "The last commands of the agent that reads this which looked at the disk before they acted on a comparison or on a text with notes beside its lines, oldest first: the number that the command returned as its operation, its status (running, finished or failed), and why nothing changed when it failed. A person reads those of every agent.",
+            Rc::new(Self::state),
+        )
+    }
+
+    /// Adds an operation of whoever is behind what runs now, and returns its number.
+    pub fn start(app: &mut App) -> u64 {
+        let origin = CommandDispatcher::origin(app);
+        let mut kept = mem::take(&mut app.default_global::<Self>().kept);
+        kept.retain(|operation| !AgentConnections::has_ended(app, operation.origin));
+        let operations = app.default_global::<Self>();
+        operations.kept = kept;
+        operations.last_number = operations.last_number.saturating_add(1);
+        // One agent does not push out what another has not read yet.
+        if operations.kept.iter().filter(|operation| operation.origin == origin).count() >= KEPT_OPERATIONS
+            && let Some(oldest) = operations.kept.iter().position(|operation| operation.origin == origin)
+        {
+            operations.kept.remove(oldest);
+        }
+        operations.kept.push_back(AgentOperation { number: operations.last_number, origin, status: AgentOperationStatus::Running });
+        operations.last_number
+    }
+
+    /// Records how the operation `number` ended: `outcome` is the reason when it changed nothing.
+    pub fn end(app: &mut App, number: u64, outcome: Result<(), String>) {
+        if let Some(found) = app.default_global::<Self>().kept.iter_mut().find(|operation| operation.number == number) {
+            found.status = outcome.map_or_else(AgentOperationStatus::Failed, |()| AgentOperationStatus::Finished);
+        }
+    }
+
+    /// Returns the state as whoever asks right now may read it.
+    fn state(app: &App) -> Value {
+        let reader = CommandDispatcher::origin(app);
+        let is_told = |operation: &&AgentOperation| !matches!(reader, CommandOrigin::Agent(_)) || operation.origin == reader;
+        let entry = |operation: &AgentOperation| {
+            let (status, message) = match &operation.status {
+                AgentOperationStatus::Running => ("running", None),
+                AgentOperationStatus::Finished => ("finished", None),
+                AgentOperationStatus::Failed(message) => ("failed", Some(message.as_str())),
+            };
+            json!({ "operation": operation.number, "status": status, "message": message })
+        };
+        let entries: Vec<Value> = app.try_global::<Self>().map_or_default(|operations| operations.kept.iter().filter(is_told).map(entry).collect());
+        json!({ "operations": entries })
+    }
+}
