@@ -14,12 +14,13 @@ use rustide_language::{
     CompletionItemKind, GlobalImports, InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, LanguageServiceError, Utf16Column,
     fixtures::FakeLanguageService,
 };
-use rustide_text::{ByteOffset, LineIndex, TextVersion};
+use rustide_text::{ByteOffset, ComparedSide, LineIndex, TextVersion};
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
-use rustide_user_interface::{GroupPlace, LanguageKnowledge, OptionsEntry, StateRegistry, register_options_entry};
+use rustide_user_interface::{DocumentView as _, GroupPlace, LanguageKnowledge, OptionsEntry, StateRegistry, register_options_entry};
 use serde_json::{Value, json};
 
 use crate::{
+    comparison_document::compare,
     editor_fixture::EditorFixture,
     text_surface_shell::{SurfaceShell, surface_of},
 };
@@ -950,4 +951,45 @@ fn command_without_pointer_should_open_below_the_icon_and_reopening_should_repla
     let replaced = bounds(&mut shell, "inheritance-menu");
     assert!((f32::from(replaced.size.width) - f32::from(panel.size.width)).abs() < 0.01);
     assert!(shell.window.debug_bounds("inheritance-menu-row-0").is_some());
+}
+
+/// Covers INHERIT-009: beside the file in a comparison there are its icons, in every mode that shows it, and a click opens the list there, also while the file
+/// has a tab of its own. The earlier text has none.
+#[test]
+fn comparison_with_the_file_when_its_icon_is_clicked_should_open_the_list_beside_the_right_text() {
+    for (mode, has_tab) in [("sideBySide", false), ("inline", false), ("rightOnly", false), ("sideBySide", true)] {
+        // Arrange
+        let mut fixture = EditorFixture::new().expect("the shell can be set up");
+        let service = Arc::new(FakeLanguageService::default());
+        service.inherit(vec![item(
+            2,
+            "Artist",
+            CompletionItemKind::Class,
+            None,
+            vec![target(InheritanceRelationship::BaseType, "BaseArtist", CompletionItemKind::Class, None)],
+        )]);
+        fixture.classify_csharp_semantically_with(&service);
+        if has_tab {
+            fixture.open("Sample.cs", SAMPLE).expect("the file opens");
+            fixture.settle();
+        }
+        let mut window = fixture.open_window();
+        let (_, comparison) = compare(&fixture, &SAMPLE.replace("override ", ""), SAMPLE).expect("the comparison opens");
+        fixture.run("comparison.set-view-mode", &[("mode", mode)]);
+        fixture.settle();
+        window.run_until_parked();
+
+        // Act
+        let icon = window.debug_bounds("editor-inheritance-icon-3").expect("the icon is drawn");
+        window.simulate_click(icon.center(), Modifiers::default());
+        window.run_until_parked();
+
+        // Assert
+        let states = fixture.context.read(|app| [ComparedSide::Left, ComparedSide::Right].map(|side| comparison.read(app).editor(side).read(app).state(app)));
+        let [left, right] = states.each_ref().map(|state| (state["inheritanceMargin"].clone(), state["inheritanceMarginMenu"].is_null()));
+        assert_eq!(left, (json!([]), true), "mode: {mode}, has a tab: {has_tab}");
+        assert!(!right.1, "the list is open beside the right text, mode: {mode}, has a tab: {has_tab}");
+        let text = window.debug_bounds("comparison-text-right").expect("the right text is drawn");
+        assert!(text.contains(&icon.center()), "mode: {mode}, has a tab: {has_tab}");
+    }
 }

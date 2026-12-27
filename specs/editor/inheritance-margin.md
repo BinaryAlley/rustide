@@ -84,6 +84,10 @@ documentation), **roslyn** (the behavior of Roslyn's inheritance margin), **oper
   the language host is asked nothing. While the indicator margin is not shown (EDITOR-003), icons that are combined with
   it have a strip of their own, as without the option (decision).
 
+- **INHERIT-009** (observed, operator, 27 Dec) — In a comparison the text of the file, at the right, has the margin and its
+  icons, also in inline mode, beside the lines of that text. An earlier version has none, since the language services know
+  the file as it is now (inferred; COMPARE-036). A click opens the list there, not in another tab of the file (inferred).
+
 ### The list that opens from an icon
 
 - **INHERIT-010** (captured) — Clicking an icon opens a list: its top left corner is at the pointer, moved left or up as

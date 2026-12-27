@@ -558,16 +558,15 @@ impl EditorView {
     fn click_inheritance_icon(&mut self, line: LineIndex, event: &MouseDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         context.stop_propagation();
         window.focus(&self.focus_handle, context);
-        let path = self.file_path().to_string_lossy().into_owned();
+        // A path names the editor of a document. An editor inside of something else, such as a comparison, has the keyboard since this press, which is where
+        // the command looks without a path.
+        let named = CommandArguments::default();
+        let named = if self.embedding.is_inside() { named } else { named.with("path", self.file_path().to_string_lossy().into_owned()) };
         let line = line.get().saturating_add(1);
         let (x, y) = (event.position.x, event.position.y);
         // The command updates this editor, which is already being updated while its mouse listener runs, so it runs right after.
         context.defer(move |app| {
-            let arguments = CommandArguments::default()
-                .with("path", path)
-                .with("line", line.to_string())
-                .with("x", f32::from(x).to_string())
-                .with("y", f32::from(y).to_string());
+            let arguments = named.with("line", line.to_string()).with("x", f32::from(x).to_string()).with("y", f32::from(y).to_string());
             let outcome = CommandDispatcher::run(OPEN_INHERITANCE_MENU, &arguments, app);
             tracing::debug!(?outcome, "an inheritance icon was clicked");
         });
