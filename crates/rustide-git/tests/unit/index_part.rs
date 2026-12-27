@@ -436,3 +436,17 @@ fn text_with_lines_when_hidden_white_space_is_staged_should_find_the_place() {
     // Assert
     assert_eq!(text.as_deref(), Ok("  a\nc\nend"));
 }
+
+/// Covers COMPARE-083 and COMPARE-086: all added lines above "{" are staged, and another program has changed the line below it. One of the equal "}" can be the
+/// line that was there before, so "{" is not put above lines that come before it in the file.
+#[test]
+fn text_with_lines_when_a_line_below_an_added_one_has_changed_should_not_put_it_above_its_neighbors() {
+    // Arrange
+    let walk = Walk::new("}", "y\n}\n}\n{\n}", ComparedSide::Left, WhiteSpaceAtEnds::Counted);
+
+    // Act
+    let text = walk.part(3, 3).text_with_lines(&snapshot("y\n}\n}\nother"));
+
+    // Assert
+    assert!(text.is_err() || text.as_deref() == Ok("y\n}\n}\n{\nother"), "{text:?}");
+}

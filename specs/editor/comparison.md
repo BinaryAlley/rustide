@@ -576,6 +576,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     the same text at all of them, the lines go there, and when not, nothing is done and the message says that the place
     is not certain and that the whole difference or the whole file can be taken instead. The whole difference can also be
     taken when some of its lines are staged already (decision, 2026-12-27).
+  - When another program has put other lines into the staged version, the place is worked out from the first line down and
+    from the last line up. When the two would give different texts, as they can among equal lines, the place is not
+    certain either (decision, 2026-12-27).
   - Nothing else goes out of the index for the lines. Where it has a folder with the name of the file, or a file where the
     path needs a folder, nothing is done and the message says what to unstage first (decision, 2026-12-27).
   - The file is the one that the index has, or else the last commit, also when the project spells its name in other letter
