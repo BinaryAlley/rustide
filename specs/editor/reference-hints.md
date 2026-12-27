@@ -51,7 +51,7 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   last number, and says nothing else. From the moment a solution is opened until the language host has loaded it, nothing is
   counted, because each file would be counted alone (2026-12-20). When the host is back, or the solution has finished loading, the numbers in view are
   asked for again (decision).
-- **REFHINT-016** (stage 1) â€” **A number is shown only when it is known** (operator, 2026-12-27; AGENTS.md rule 30).
+- **REFHINT-016** (stage 1) — **A number is shown only when it is known** (operator, 2026-12-27; AGENTS.md rule 30).
   Uses can lie in every C# project of the solution. So while a C# project that the solution names could not be loaded, a
   number says what was found in the others, and "0 references" is never shown: the line has "- references", or the last
   number, instead. The same holds for every document while the solution itself, or the project of the document, could not
