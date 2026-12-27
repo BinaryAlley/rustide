@@ -307,6 +307,33 @@ fn annotations_when_a_line_comes_from_a_closed_path_should_withhold_only_that_pa
     assert!(!annotations.to_string().contains("first.txt"), "{annotations}");
 }
 
+/// Covers GITLINK-045 and GITBASE-090: an earlier path in the folders of the agent that is not valid text is told to it in the quoted form. It cannot name such
+/// a file, so the rows of the menu for that version stay disabled.
+#[test]
+fn annotations_when_an_open_earlier_path_is_no_text_should_tell_it_quoted() {
+    // Arrange
+    let (repository, mut shell) = moved_into_the_solution();
+    repository.add_to_index(&[("100644", 0, b"Shop/caf\xE9/one.txt")]).expect("the index takes the name");
+    repository.git(["commit", "--message", "a name"]).expect("it can be committed");
+    repository.write("Shop/plain.txt", "text\n").expect("the file can be written");
+    repository.git(["add", "--all"]).and_then(|_| repository.git(["commit", "--message", "another name"])).expect("it can be committed");
+    shell.refresh();
+    shell.finish_reading();
+
+    // Act
+    run_as_agent(&shell, None, &[], ANNOTATE, &[("path", &path_of(&repository, "Shop/plain.txt"))]);
+    shell.wait_until("the tab is there", |waiting| !state(waiting, ANNOTATIONS).is_null());
+    finished(&shell);
+    let annotations = read_as_agent(&shell);
+
+    // Assert
+    let quoted = r#""Shop/caf\351/one.txt""#;
+    let line = &annotations["lines"][0];
+    assert_eq!((&line["path"], &line["isPathWithheld"]), (&json!(quoted), &json!(false)), "{annotations}");
+    let compare = menu_of(&annotations["caretNote"]).into_iter().find(|(label, _)| label == "Compare with Previous...");
+    assert_eq!(compare, Some(("Compare with Previous...".to_owned(), false)));
+}
+
 /// Covers GITLINK-045, GITBASE-085 and MCPOPTIONS-062: a file that is closed to the agent is not read for it, nor told when a person has opened it.
 #[test]
 fn toggle_annotate_when_the_file_is_closed_to_the_agent_should_refuse_and_tell_nothing() {

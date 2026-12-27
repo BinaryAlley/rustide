@@ -30,10 +30,20 @@ impl FollowedPlaces {
         Self::of_paths(top_folder, files.iter().flat_map(|file| [file.old_path.as_ref(), Some(&file.path)]).flatten(), access)
     }
 
-    /// Follows `paths` as [`Self::of`] does.
+    /// Follows `paths` as [`Self::of`] does. Of a path that this computer cannot have, the deepest folder that it can have is followed.
     pub(crate) fn of_paths<'path>(top_folder: &Path, paths: impl Iterator<Item = &'path RepositoryPath>, access: &FileAccess) -> Self {
         let mut folders = PathMap::<Vec<PathBuf>>::default();
-        for path in paths.filter_map(|path| absolute_os_path(top_folder, path)).filter(|path| access.check(path, None).is_ok()) {
+        for relative in paths {
+            let Some(path) = absolute_os_path(top_folder, relative) else {
+                let (named, folder) = unnameable_place(top_folder, relative);
+                if access.check(&named, None).is_ok() && folders.get(&folder).is_none() {
+                    folders.insert(&folder, Vec::new());
+                }
+                continue;
+            };
+            if access.check(&path, None).is_err() {
+                continue;
+            }
             let Some(folder) = path.parent() else { continue };
             if let Some(known) = folders.get_mut(folder) {
                 known.push(path);
@@ -163,6 +173,17 @@ impl Asker<'_> {
         self.access.check_told_file(path, self.places.and_then(|places| places.of_file(path)))
     }
 
+    /// Checks whether they may be told of `path` in the repository at `top_folder`, which this computer cannot have. No link can lie there, so where the
+    /// deepest folder leads that it can have decides (GITLINK-045).
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence that the agent gets.
+    pub(crate) fn check_told_unnameable(&self, top_folder: &Path, path: &RepositoryPath) -> Result<(), String> {
+        let (named, folder) = unnameable_place(top_folder, path);
+        self.access.check_told_file(&named, self.places.and_then(|places| places.destinations.get(&folder)))
+    }
+
     /// Checks whether they may name `path`, as far as that is known without asking the disk. Whoever goes on follows the path first.
     ///
     /// # Errors
@@ -171,6 +192,15 @@ impl Asker<'_> {
     pub(crate) fn check_named(&self, path: &Path) -> Result<(), String> {
         self.access.check(path, self.places.and_then(|places| places.nearest(path)))
     }
+}
+
+/// Returns where `path` would lie below `top_folder`, with replacement characters for what is no text, and the deepest folder of it whose name is one.
+fn unnameable_place(top_folder: &Path, path: &RepositoryPath) -> (PathBuf, PathBuf) {
+    let parts: Vec<&[u8]> = path.as_bytes().split(|byte| *byte == b'/').collect();
+    let folders = parts.split_last().map_or(&[][..], |(_, above)| above);
+    let folder = folders.iter().map_while(|part| str::from_utf8(part).ok()).fold(top_folder.to_path_buf(), |above, part| above.join(part));
+    let named = parts.iter().fold(top_folder.to_path_buf(), |above, part| above.join(&*String::from_utf8_lossy(part)));
+    (named, folder)
 }
 
 /// Returns the links in the folder at `real`, by their paths in `folder`, which leads there. A folder that is not there has none.

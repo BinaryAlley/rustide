@@ -238,7 +238,9 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   is what the tooltip says, and `contextMenu`, the rows of its menu. For an agent the tooltip leaves out a path that is
   closed to it, the repository's path when that is outside its folders, and whether the lines were added or changed when
   the path of the version before is closed to it. The rows that name a closed path are disabled for it, without the path
-  (decision).
+  (decision). An earlier path that is not valid text is told to an agent in the quoted form of GITBASE-090 when the
+  deepest folder above it that has a readable name is open to it. The agent cannot name such a file, so the rows for that
+  version stay disabled for it (decision, 2026-12-27).
 
 ## Edge cases
 

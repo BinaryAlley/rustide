@@ -163,7 +163,7 @@ impl ShownBlock<'_> {
             Some(block) => details.with_argument("commit", &block.told.commit.id),
             None => details.available_when(false),
         };
-        if let Some(block) = self.committed.as_ref().filter(|block| is_told(&block.told.path, self.top_folder, asker)) {
+        if let Some(block) = self.committed.as_ref().filter(|block| can_name(&block.told.path, self.top_folder, asker)) {
             let path = absolute_path_text(self.top_folder, Some(&block.told.path));
             let of_version = |row: MenuCommandRow| row.with_argument("path", &path).with_argument("commit", &block.told.commit.id);
             let line = block.original_lines.start.saturating_add(1).to_string();
@@ -214,9 +214,19 @@ impl ShownBlock<'_> {
     }
 }
 
-/// Returns whether `asker` may be told of `path` in the repository at `top_folder` (GITLINK-045).
+/// Returns whether `asker` may be told of `path` in the repository at `top_folder` (GITLINK-045). One that is not valid text is told when its folder is open.
 pub(crate) fn is_told(path: &RepositoryPath, top_folder: &Path, asker: Asker<'_>) -> bool {
-    asker.access.is_unrestricted() || absolute_os_path(top_folder, path).is_some_and(|named| asker.check_told(&named).is_ok())
+    asker.access.is_unrestricted()
+        || match absolute_os_path(top_folder, path) {
+            Some(named) => asker.check_told(&named).is_ok(),
+            None => asker.check_told_unnameable(top_folder, path).is_ok(),
+        }
+}
+
+/// Returns whether `asker` may be told of `path` in the repository at `top_folder` and name it in a command, which an agent can only do with a path that this
+/// computer can have (GITBASE-090).
+fn can_name(path: &RepositoryPath, top_folder: &Path, asker: Asker<'_>) -> bool {
+    asker.access.is_unrestricted() || (absolute_os_path(top_folder, path).is_some() && is_told(path, top_folder, asker))
 }
 
 /// Returns `lines`, from 0, as they are numbered beside the text.
