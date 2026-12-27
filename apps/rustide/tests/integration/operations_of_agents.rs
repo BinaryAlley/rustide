@@ -1,0 +1,156 @@
+//! Hostile-input tests for the operations of AI agents, the answer that one has started and the state `editor.agent-commands` (specs/editor/comparison.md:
+//! COMPARE-041, COMPARE-104 and COMPARE-105; specs/git/git-repository-window.md: GITHISTORY-050; specs/options/mcp-page.md: MCPOPTIONS-059 and
+//! MCPOPTIONS-062). The agents may use the solution's folder only, unless a test says otherwise.
+
+use std::error::Error;
+
+use rustide_commands::{AgentConnectionId, CommandOutcome};
+use rustide_user_interface::{AgentFolders, FolderPlace, OUTSIDE_REFUSAL};
+use serde_json::{Value, json};
+
+use crate::{
+    commit_details_tab_for_agents::{OPEN_IN_TAB, workbench},
+    compared_commits_shell::{CHOOSE, ComparedCommitsShell, HERON, IBIS, OKAPI, OPERATIONS, TAPIR, field, telling},
+};
+
+/// The agent that may use the solution's folder. [`ComparedCommitsShell::read_prepared`] reads as this one.
+const AGENT: AgentConnectionId = AgentConnectionId::new(1);
+
+/// The agent that a test gives the folder `Side` as well.
+const GIVEN: AgentConnectionId = AgentConnectionId::new(2);
+
+/// The command that goes to the next difference.
+const NEXT: &str = "comparison.next-difference";
+
+/// The command that goes to the previous difference.
+const PREVIOUS: &str = "comparison.previous-difference";
+
+/// The command that collapses or expands a folder of the files.
+const TOGGLE_FOLDER: &str = "git.toggle-compared-folder";
+
+/// Compares both branches as a person, and gives [`GIVEN`] the folder `Side`.
+fn compared() -> Result<ComparedCommitsShell, Box<dyn Error>> {
+    let compared = ComparedCommitsShell::new()?;
+    let side = FolderPlace::new(compared.repository.path("Side")).follow();
+    compared.shell().context.update(|app| {
+        AgentFolders::give(app, AGENT, Vec::new());
+        AgentFolders::give(app, GIVEN, vec![side]);
+    });
+    compared.compare_as_a_person()?;
+    Ok(compared)
+}
+
+/// Returns the message of the last of `operations`, in lowercase, or an empty text without one.
+fn last_message(operations: &[Value]) -> String {
+    operations.last().and_then(|operation| operation["message"].as_str()).unwrap_or_default().to_lowercase()
+}
+
+/// Covers COMPARE-105 and MCPOPTIONS-062: an agent chooses a file in a folder that only it was given and goes on from there.
+/// Another agent reads none of these operations, and no state names to it a file that it may not use. A person reads the operations.
+#[test]
+fn run_when_another_agent_works_in_a_closed_folder_should_tell_an_agent_nothing_of_it() {
+    // Arrange
+    let compared = compared().expect("the comparison opens");
+
+    // Act
+    let mut answers = Vec::new();
+    for (id, pairs) in [(CHOOSE, vec![("path", OKAPI.path)]), (NEXT, Vec::new()), (NEXT, Vec::new())] {
+        answers.push(compared.run_as(GIVEN, id, &pairs));
+        compared.ended_operations_of(GIVEN);
+        compared.finish();
+    }
+
+    // Assert
+    let told: Vec<(String, String)> = compared.told_prepared().into_iter().filter(|(id, _)| !id.starts_with("git.")).collect();
+    assert!(matches!(answers[0], CommandOutcome::Started { .. }), "{answers:?}");
+    assert!(!compared.operations_of(GIVEN).is_empty(), "the agent itself reads them");
+    assert!(compared.shell().state(OPERATIONS)["operations"].as_array().is_some_and(|all| !all.is_empty()), "a person reads them");
+    assert_eq!(compared.operations_of(AGENT), Vec::<Value>::new());
+    assert_eq!(telling(&told, &[OKAPI]), Vec::<String>::new());
+}
+
+/// Runs `id` as an agent for `path`, which is in `App/Lane`, after that folder has become a link that leads outside. Returns everything that is said of it,
+/// with "the file" in the place of the path.
+///
+/// # Panics
+///
+/// Panics when that names where the link leads, or when the comparison does not open.
+#[expect(clippy::expect_used, reason = "a test helper: without what it sets up the test cannot go on")]
+fn said_behind_a_link(id: &'static str, path: &str) -> String {
+    let compared = compared().expect("the comparison opens");
+    compared.run_as(AGENT, CHOOSE, &[("path", HERON.path)]);
+    compared.ended_operations_of(AGENT);
+    compared.lead_lane_outside().expect("the folder can be replaced");
+    let target = compared.outside().file_name().map_or_default(|name| name.to_string_lossy().into_owned());
+    let answer = compared.run_as(AGENT, id, &[("path", path)]);
+    let operations = compared.ended_operations_of(AGENT);
+    let answered = if let CommandOutcome::Failed { message } = &answer { message.clone() } else { format!("{answer:?}") };
+    let status = field(&compared.read_prepared("shell.status-bar"), "text").to_string();
+    let said = format!("the answer: {answered}, the operations: {operations:?}, the status bar: {status}").replace(path, "the file");
+    assert!(!target.is_empty() && !said.contains(&target), "{path}: {said}");
+    said
+}
+/// Covers COMPARE-105: a choice before whose look has ended another file is chosen has failed. Its message does not name the closed file that a person has
+/// chosen in its place, and neither does any other state.
+#[test]
+fn run_when_a_person_chooses_a_closed_file_meanwhile_should_fail_without_naming_it() {
+    // Arrange
+    let compared = compared().expect("the comparison opens");
+
+    // Act
+    let answer = compared.run_as(AGENT, CHOOSE, &[("path", IBIS.path)]);
+    let running = compared.operations_of(AGENT);
+    compared.choose_as_a_person(OKAPI).expect("a person chooses it");
+    let operations = compared.ended_operations_of(AGENT);
+
+    // Assert
+    let told: Vec<(String, String)> = compared.told_prepared().into_iter().filter(|(id, _)| !id.starts_with("git.")).collect();
+    assert!(matches!(answer, CommandOutcome::Started { .. }), "{answer:?}");
+    assert_eq!(running.last().map(|operation| (&operation["status"], &operation["message"])), Some((&json!("running"), &Value::Null)), "{running:?}");
+    assert_eq!(operations.last().map(|operation| &operation["status"]), Some(&json!("failed")), "{operations:?}");
+    assert!(!last_message(&operations).is_empty() && !last_message(&operations).contains("okapi"), "{operations:?}");
+    assert_eq!(telling(&told, &[OKAPI]), Vec::<String>::new());
+}
+
+/// Covers COMPARE-041 and COMPARE-105: going on past a file that a link has closed, no operation and no message names it, its folder or where the link leads,
+/// while the operations run and after their end.
+#[test]
+fn run_when_an_agent_goes_on_past_a_file_behind_a_link_should_name_it_in_no_operation() {
+    // Arrange
+    let compared = compared().expect("the comparison opens");
+    compared.run_as(AGENT, CHOOSE, &[("path", HERON.path)]);
+    compared.ended_operations_of(AGENT);
+    compared.finish();
+    compared.lead_lane_outside().expect("the folder can be replaced");
+    let target = compared.outside().file_name().map_or_default(|name| name.to_string_lossy().to_lowercase());
+
+    // Act
+    let mut told = String::new();
+    for id in [PREVIOUS, PREVIOUS, PREVIOUS, NEXT] {
+        let answer = compared.run_as(AGENT, id, &[]);
+        let early = [compared.read_as(AGENT, OPERATIONS), compared.read_as(AGENT, "shell.status-bar")];
+        compared.ended_operations_of(AGENT);
+        compared.finish();
+        let late = [compared.read_prepared(OPERATIONS), compared.read_prepared("shell.status-bar"), compared.read_prepared("comparison.active")];
+        told.push_str(&format!("{answer:?} {early:?} {late:?}\n").to_lowercase());
+    }
+
+    // Assert
+    assert_eq!(compared.shell().state("comparison.files")["chosenFile"]["path"], json!(HERON.path), "the comparison stays");
+    assert_eq!(["tapir", "lane", target.as_str()].map(|word| told.contains(word)), [false; 3], "{told}");
+}
+
+/// Covers GITHISTORY-050 and COMPARE-105: opening the details of a commit answers "completed", also with a file, because the state of what it opened says the
+/// rest.
+#[test]
+fn run_when_an_agent_opens_a_commit_with_a_file_should_answer_that_it_is_completed() {
+    // Arrange
+    let (versions, commit) = workbench("App").expect("the workbench opens");
+
+    // Act
+    let answer = versions.compared.run_as(AGENT, OPEN_IN_TAB, &[("commit", &commit), ("path", HERON.path)]);
+    versions.wait_for(HERON, ["before", "after"]);
+
+    // Assert
+    assert_eq!(answer, CommandOutcome::Completed);
+}

@@ -20,7 +20,7 @@ use crate::{
 const COMPARE_WITH_CURRENT: &str = "git.compare-with-current-branch";
 
 /// The command that compares two commits.
-const COMPARE_COMMITS: &str = "git.compare-commits";
+pub(crate) const COMPARE_COMMITS: &str = "git.compare-commits";
 
 /// The command that collapses or expands a folder of the files.
 const TOGGLE_FOLDER: &str = "git.toggle-compared-folder";

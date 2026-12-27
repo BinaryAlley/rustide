@@ -10,8 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gpui::App;
 use rustide_automation::AutomationResponse;
-use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_git::{GitProgram, GitServiceOptions, fixtures::TestRepository};
 use rustide_platform::FolderWatch;
 use rustide_user_interface::{CommandDispatcher, StateRegistry};
@@ -31,6 +32,9 @@ pub(crate) const CHOOSE: &str = "git.choose-compared-file";
 
 /// The command that compares two branches.
 pub(crate) const COMPARE_BRANCHES: &str = "git.compare-branches";
+
+/// The state with the operations of agents.
+pub(crate) const OPERATIONS: &str = "editor.agent-commands";
 
 /// The branch at the left.
 pub(crate) const BASE: &str = "main";
@@ -106,6 +110,11 @@ impl DifferingFile {
         let is_renamed = self.old_path != self.path;
         json!({ "path": self.path, "oldPath": is_renamed.then_some(self.old_path), "letter": if is_renamed { "R" } else { "M" } })
     }
+}
+
+/// Returns the field `name` of `state`, or null when it has none.
+pub(crate) fn field(state: &Value, name: &str) -> Value {
+    state.get(name).cloned().unwrap_or_default()
 }
 
 /// Returns how an agent reads something that is closed to it.
@@ -247,6 +256,25 @@ impl ComparedCommitsShell {
             self.finish();
         }
         answer
+    }
+
+    /// Runs the command `id` as the agent of `connection`, without waiting for what it leaves for later.
+    pub(crate) fn run_as(&self, connection: AgentConnectionId, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &arguments, app);
+        self.shell().context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(connection)), run))
+    }
+
+    /// Returns the operations as the agent of `connection` reads them.
+    pub(crate) fn operations_of(&self, connection: AgentConnectionId) -> Vec<Value> {
+        self.read_as(connection, OPERATIONS).get("operations").and_then(Value::as_array).cloned().unwrap_or_default()
+    }
+
+    /// Waits until none of the operations of the agent of `connection` runs any more, and what they started has come to its end. Returns them.
+    pub(crate) fn ended_operations_of(&self, connection: AgentConnectionId) -> Vec<Value> {
+        self.wait_until("the operations are over", |waiting| waiting.operations_of(connection).iter().all(|operation| field(operation, "status") != "running"));
+        self.shell().settle();
+        self.operations_of(connection)
     }
 
     /// Returns [`FILES`] as an agent reads it that may use the solution's folder.

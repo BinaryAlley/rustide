@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// The command that shows the details of a commit in a tab of their own.
-const OPEN_IN_TAB: &str = "git.open-commit-details-in-new-tab";
+pub(crate) const OPEN_IN_TAB: &str = "git.open-commit-details-in-new-tab";
 
 /// The command that shows the details of a commit in the window with the history.
 const SHOW_DETAILS: &str = "git.show-commit-details";
@@ -61,7 +61,7 @@ const MOVING: [(&str, &[(&str, &str)]); 5] = [
 ];
 
 /// Returns the workbench with `solution_folder` as the folder of the solution, and the id of the newest commit, which changes every file of [`ALL`].
-fn workbench(solution_folder: &str) -> Result<(ComparedVersionsShell, String), String> {
+pub(crate) fn workbench(solution_folder: &str) -> Result<(ComparedVersionsShell, String), String> {
     let compared = ComparedCommitsShell::with_solution_in(solution_folder).map_err(|error| error.to_string())?;
     let [_, newest] = compared.commits();
     Ok((ComparedVersionsShell { compared }, newest.trim().to_owned()))
@@ -93,12 +93,12 @@ fn shows(versions: &ComparedVersionsShell, file: DifferingFile) -> bool {
 }
 
 /// Returns everything that was said of `answer`: itself, and what the status bar says.
-fn said(versions: &ComparedVersionsShell, answer: &AutomationResponse) -> String {
+pub(crate) fn said(versions: &ComparedVersionsShell, answer: &AutomationResponse) -> String {
     format!("{answer:?} {}", versions.compared.shell().state("shell.status-bar"))
 }
 
 /// Returns the lines that are closed to the agent in the versions of every file.
-fn closed_lines() -> Vec<String> {
+pub(crate) fn closed_lines() -> Vec<String> {
     [QUOKKA, JERBOA, OKAPI].into_iter().flat_map(lines_of).chain([line_of(WOMBAT, "before")]).collect()
 }
 
