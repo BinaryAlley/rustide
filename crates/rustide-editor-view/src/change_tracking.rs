@@ -376,6 +376,20 @@ impl ChangeTracking {
         self.saved = Some(snapshot);
     }
 
+    /// Returns why the marks are not those of the changes since the last commit, in a sentence, or `None` when they are, are still being worked out, or are
+    /// not shown at all (COMPARE-087).
+    pub(crate) const fn reason_against_last_commit(&self) -> Option<&'static str> {
+        match (self.is_idle, self.mode, &self.provider_state) {
+            (true, _, _) | (false, ChangeTrackingMode::Git, ProviderState::Unavailable | ProviderState::Pending | ProviderState::Marks { .. }) => None,
+            (false, ChangeTrackingMode::File, _) => {
+                Some("The marks show what changed since the file was opened, not since the last commit. The tracking mode in the options decides that.")
+            }
+            (false, ChangeTrackingMode::Git, ProviderState::NoCommittedVersion) => {
+                Some("The last commit does not have this file, so there is nothing to compare it with.")
+            }
+        }
+    }
+
     /// Returns whether the local comparison has to work out the changed lines against the opened text too.
     fn needs_file_changes(&self, app: &App) -> bool {
         match self.mode {

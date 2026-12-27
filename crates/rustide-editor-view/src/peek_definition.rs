@@ -22,12 +22,13 @@ use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
 
 use crate::{
-    EditorView,
+    EditorView, EmbeddedResize,
     completion_commands::PATH_PARAMETERS,
     editor_commands::{KEY_CONTEXT, document_editor, target_editor},
     editor_view::report,
     embedded_editor::{EmbeddedEditor, EmbeddedStrip},
     embedded_tab::{EmbeddedTabButton, embedded_strip_row, embedded_tab},
+    peek_difference::promote_comparison,
     selection_count::with_selection_count,
     split_editor::{EditorSplit, SplitPane},
 };
@@ -59,6 +60,12 @@ const PEEK_OPEN_CONTAINING_FOLDER: CommandId = CommandId::new("editor.peek-open-
 /// Where Esc closes the peek view, and Ctrl+S saves the file that it shows: in the text of the editor inside it, whose key context has the editor's word and
 /// that of embedded editors (PEEK-012).
 const CLOSE_KEY_CONTEXT: &str = "Editor && EmbeddedEditor";
+
+/// Where Esc closes a peek view of any kind: that, and a comparison whose text cannot be shown.
+const VIEW_KEY_CONTEXT: &str = "(Editor && EmbeddedEditor) || PeekedComparison";
+
+/// Where the key of [`PEEK_PROMOTE`] is bound: in every text, and in such a comparison.
+const PROMOTE_KEY_CONTEXT: &str = "Editor || PeekedComparison";
 
 /// What the command that saves the file of the peek view is called while there is no such file.
 const SAVE_LABEL: &str = "Save Peeked File";
@@ -163,19 +170,19 @@ pub(crate) fn register_peek_definition(app: &mut App) -> Result<(), CommandError
     register_on_view(
         app,
         Command::new(PEEK_PREVIOUS, "Previous Peeked Definition").with_shortcut("Ctrl+Alt+-").with_shortcut_context(KEY_CONTEXT),
-        |session| session.current > 0,
+        |view| view.peek.as_ref().is_some_and(|session| session.current > 0),
         |view, _, context| view.show_peek_entry_beside(false, context),
     )?;
     register_on_view(
         app,
         Command::new(PEEK_NEXT, "Next Peeked Definition").with_shortcut("Ctrl+Alt+=").with_shortcut_context(KEY_CONTEXT),
-        |session| session.current.saturating_add(1) < session.entries.len(),
+        |view| view.peek.as_ref().is_some_and(|session| session.current.saturating_add(1) < session.entries.len()),
         |view, _, context| view.show_peek_entry_beside(true, context),
     )?;
     register_on_view(
         app,
         Command::new(PEEK_SHOW, "Show Peeked Definition").with_parameters(SHOW_PARAMETERS),
-        |_| true,
+        |view| view.peek.is_some(),
         |view, arguments, context| {
             let text = arguments.get("index").ok_or_else(|| "The argument index is missing.".to_owned())?;
             let number: usize = text.parse().map_err(|_| format!("The index must be a whole number from 1 on, not {text}."))?;
@@ -187,15 +194,15 @@ pub(crate) fn register_peek_definition(app: &mut App) -> Result<(), CommandError
     register_set_height(app)?;
     register_on_view(
         app,
-        Command::new(PEEK_CLOSE, "Close Peek View").with_shortcut("Esc").with_shortcut_context(CLOSE_KEY_CONTEXT),
-        |_| true,
+        Command::new(PEEK_CLOSE, "Close Peek View").with_shortcut("Esc").with_shortcut_context(VIEW_KEY_CONTEXT),
+        EditorView::has_peek_view,
         |view, _, context| view.close_peek(context),
     )?;
     // Shift+Esc closes a tool window elsewhere; in the editor it belongs to the peek view while there is one.
     register_on_view(
         app,
         Command::new(PEEK_SWITCH_FOCUS, "Switch Between Peek View and Document").with_shortcut("Shift+Esc").with_preferred_context(KEY_CONTEXT),
-        |_| true,
+        EditorView::has_peek_view,
         |view, _, context| {
             view.set_keyboard_inside(!view.has_keyboard_inside(), context);
             Ok(())
@@ -212,17 +219,20 @@ pub(crate) fn register_peek_definition(app: &mut App) -> Result<(), CommandError
 fn register_promote(app: &mut App) -> Result<(), CommandError> {
     let promote = Rc::new(|_: &CommandArguments, run_app: &mut App| {
         let host = peek_host(run_app)?;
+        if let Some(comparison) = host.read(run_app).peeked_comparison() {
+            return promote_comparison(&host, &comparison, run_app);
+        }
         let (path, place) = host.read(run_app).promoted_place(run_app)?;
         let documents = main_document_well(run_app).ok_or_else(|| "No document well is open.".to_owned())?;
         open_at_place(&documents, &path, Some(place..place), run_app)?;
         run_app.update_entity(&host, EditorView::close_promoted)
     });
-    enable_with_view(app, PEEK_PROMOTE, |_| true);
+    enable_with_view(app, PEEK_PROMOTE, EditorView::has_peek_view);
     CommandDispatcher::register(
         app,
         Command::new(PEEK_PROMOTE, "Promote Peek View to Document")
             .with_shortcut("Ctrl+Alt+Home")
-            .with_shortcut_context(KEY_CONTEXT)
+            .with_shortcut_context(PROMOTE_KEY_CONTEXT)
             .with_icon("keep-tab-open"),
         Some(promote),
     )
@@ -254,7 +264,7 @@ fn register_tab_menu(app: &mut App) -> Result<(), CommandError> {
         .with_icon("save")
         .with_result_note(SAVE_RESULT_NOTE);
     CommandDispatcher::register_maybe_starting(app, save_command, save)?;
-    enable_with_view(app, PEEK_COPY_FULL_PATH, |_| true);
+    enable_with_view(app, PEEK_COPY_FULL_PATH, |view| view.peek.is_some());
     let copy = Rc::new(|_: &CommandArguments, run_app: &mut App| {
         let text = peeked_file(run_app)?.path.display().to_string();
         run_app.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -280,7 +290,7 @@ fn register_set_height(app: &mut App) -> Result<(), CommandError> {
     register_on_view(
         app,
         Command::new(PEEK_SET_HEIGHT, "Set Height of Peek View").with_parameters(HEIGHT_PARAMETERS),
-        |_| true,
+        EditorView::has_peek_view,
         |view, arguments, context| view.set_peek_rows(arguments.get("rows"), context),
     )
 }
@@ -293,14 +303,14 @@ fn register_set_height(app: &mut App) -> Result<(), CommandError> {
 fn register_on_view(
     app: &mut App,
     command: Command,
-    is_enabled: fn(&PeekSession) -> bool,
+    is_enabled: fn(&EditorView) -> bool,
     run: fn(&mut EditorView, &CommandArguments, &mut Context<'_, EditorView>) -> Result<(), String>,
 ) -> Result<(), CommandError> {
     enable_with_view(app, command.id, is_enabled);
     let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
         let host = peek_host(run_app)?;
         run_app.update_entity(&host, |view, context| {
-            if view.peek.is_none() {
+            if !view.has_peek_view() {
                 return Err(NO_PEEK_VIEW.to_owned());
             }
             run(view, arguments, context)
@@ -309,18 +319,27 @@ fn register_on_view(
     CommandDispatcher::register(app, command, Some(handler))
 }
 
-/// Makes the command `id` enabled while the active document has a peek view for which `is_enabled` holds.
-fn enable_with_view(app: &mut App, id: CommandId, is_enabled: fn(&PeekSession) -> bool) {
-    CommandDispatcher::set_enablement(
-        app,
-        id,
-        Rc::new(move |enabled_app| peek_host(enabled_app).is_ok_and(|host| host.read(enabled_app).peek.as_ref().is_some_and(is_enabled))),
-    );
+/// Makes the command `id` enabled while the active document has a peek view and `is_enabled` holds. Whoever may not read the comparison in it is told so before
+/// anything else is looked at (COMPARE-105).
+fn enable_with_view(app: &mut App, id: CommandId, is_enabled: fn(&EditorView) -> bool) {
+    let check = |checked_app: &App| {
+        let comparison = peek_host(checked_app).ok().and_then(|host| host.read(checked_app).peeked_comparison());
+        comparison.map_or(Ok(()), |shown| shown.read(checked_app).check_open_to_asker(checked_app))
+    };
+    CommandDispatcher::set_run_check(app, id, Rc::new(check));
+    let is_ready = move |enabled_app: &App| check(enabled_app).is_ok() && peek_host(enabled_app).is_ok_and(|host| is_enabled(host.read(enabled_app)));
+    CommandDispatcher::set_enablement(app, id, Rc::new(is_ready));
 }
 
-/// Returns the editor of the active document, whose peek view the commands act on, or why there is none.
+/// Returns the editor whose peek view the commands act on, or why there is none: that of the active document, or the side of the comparison between its lines
+/// that has the keyboard and a peek view of its own.
 fn peek_host(app: &App) -> Result<Entity<EditorView>, String> {
-    document_editor(None, app)
+    let document = document_editor(None, app)?;
+    let side = document.read(app).comparison_with_keyboard().map(|comparison| {
+        let shown = comparison.read(app);
+        shown.editor(shown.keyboard_side()).clone()
+    });
+    Ok(side.filter(|editor| editor.read(app).has_peek_view()).unwrap_or(document))
 }
 
 /// Returns the place of the definition that the peek view of the active document shows.
@@ -341,6 +360,11 @@ fn open_tab_menu(event: &MouseDownEvent, window: &mut Window, app: &mut App) {
 }
 
 impl EditorView {
+    /// Returns whether a definition or a comparison is shown between the lines.
+    pub(crate) fn has_peek_view(&self) -> bool {
+        self.peek.is_some() || self.peeked_comparison().is_some()
+    }
+
     /// Asks the language service for the definition of the symbol at the caret, to peek at it. The file of the definition is read with `access`.
     ///
     /// # Errors
@@ -476,7 +500,7 @@ impl EditorView {
         };
         let embedded = EmbeddedEditor { editor: entry.editor.clone(), line, height: session.height, strip: Some(strip) };
         self.embed(embedded, context)?;
-        self.set_embedded_resize(Rc::new(|rows, app| run_in_strip(PEEK_SET_HEIGHT, &CommandArguments::default().with("rows", rows.to_string()), app)));
+        self.set_embedded_resize(resize_by_command());
         Ok(())
     }
 
@@ -551,8 +575,13 @@ impl EditorView {
     ///
     /// Returns that no peek view is open.
     fn close_peek(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.peek.take().ok_or_else(|| NO_PEEK_VIEW.to_owned())?;
-        self.remove_embedded(context);
+        if self.peek.take().is_some() {
+            self.remove_embedded(context);
+        } else if self.peeked_comparison().is_some() {
+            self.close_peeked_comparison(context);
+        } else {
+            return Err(NO_PEEK_VIEW.to_owned());
+        }
         Ok(())
     }
 
@@ -576,9 +605,10 @@ impl EditorView {
         SettingsRegistry::get(app, &OPEN_DEFINITION_IN_PEEK_VIEW)
     }
 
-    /// Returns `state` with the peek view of the document added (PEEK-016).
+    /// Returns `state` with the peek view of the document added: the definitions (PEEK-016), and the comparison (COMPARE-101).
     pub(crate) fn with_peek_view(&self, mut state: Value, app: &App) -> Value {
         if let Some(fields) = state.as_object_mut() {
+            fields.insert("peekDifference".to_owned(), self.peeked_comparison_state(app).unwrap_or(Value::Null));
             fields.insert("peekDefinition".to_owned(), self.peek_state(app).unwrap_or(Value::Null));
         }
         state
@@ -659,6 +689,19 @@ fn file_name(location: &SymbolLocation) -> String {
     location.path.file_name().map_or_else(|| location.path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
+/// Returns what a drag of an edge of a peek view calls: it runs the command that sets the height.
+pub(crate) fn resize_by_command() -> EmbeddedResize {
+    Rc::new(|rows, app| run_in_strip(PEEK_SET_HEIGHT, &CommandArguments::default().with("rows", rows.to_string()), app))
+}
+
+/// Returns the buttons on the tab of every peek view, which promote and close it (PEEK-009).
+pub(crate) fn peek_tab_buttons() -> [EmbeddedTabButton; 2] {
+    let button = |name, icon, tooltip, command| {
+        EmbeddedTabButton::new(name, icon, tooltip, move |click_app| run_in_strip(command, &CommandArguments::default(), click_app))
+    };
+    [button("peek-promote", "promote-to-document", "Promote to Document", PEEK_PROMOTE), button("peek-close", "close", "Close", PEEK_CLOSE)]
+}
+
 /// Runs the command `command` of a control in the strip, or of an edge.
 fn run_in_strip(command: CommandId, arguments: &CommandArguments, app: &mut App) {
     let outcome = CommandDispatcher::run(command, arguments, app);
@@ -679,11 +722,7 @@ fn render_strip(shown: &PeekStrip, window: &mut Window, app: &mut App) -> AnyEle
 
 /// Draws the tab of the file in the strip: its name, the button that promotes and the button that closes (PEEK-009).
 fn render_file_tab(shown: &PeekStrip, window: &Window, app: &App) -> AnyElement {
-    let button = |name, icon, tooltip, command| {
-        EmbeddedTabButton::new(name, icon, tooltip, move |click_app| run_in_strip(command, &CommandArguments::default(), click_app))
-    };
-    let buttons = [button("peek-promote", "promote-to-document", "Promote to Document", PEEK_PROMOTE), button("peek-close", "close", "Close", PEEK_CLOSE)];
-    embedded_tab("peek-file-tab", shown.file.clone(), buttons, window, app)
+    embedded_tab("peek-file-tab", shown.file.clone(), peek_tab_buttons(), window, app)
         .tooltip(TooltipView::builder(shown.path.clone()))
         .on_mouse_down(MouseButton::Right, open_tab_menu)
         .into_any_element()

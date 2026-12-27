@@ -143,6 +143,17 @@ impl ComparisonDocument {
         self.bring_together(side, context);
     }
 
+    /// Goes to the difference at `line` of the right text, or to the nearest one, now or as soon as the differences are found (COMPARE-087).
+    pub(crate) fn show_change_at(&mut self, line: LineIndex, context: &mut Context<'_, Self>) {
+        let Some(comparison) = self.comparison(context).filter(|_| !self.is_comparing()) else {
+            self.wanted_line = Some(line);
+            return;
+        };
+        if let Some(difference) = difference_at(&comparison, line) {
+            self.show_difference(&comparison, difference, context);
+        }
+    }
+
     /// Moves the keyboard to the other side, to the row of the caret or the nearest one with text there.
     ///
     /// # Errors
@@ -201,6 +212,18 @@ fn neighbor(comparison: &TextComparison, row: usize, direction: StepDirection) -
             at_nearest.filter(|found| found.rows.start < row).or_else(|| nearest.checked_sub(1).and_then(|before| comparison.difference(before)))
         }
     }
+}
+
+/// Returns the difference that `line` of the right text is in, or the removed lines right below or above it, or the next difference, or the last one.
+fn difference_at(comparison: &TextComparison, line: LineIndex) -> Option<TextDifference> {
+    let row = comparison.row_of(ComparedSide::Right, line).unwrap_or_else(|| comparison.row_count());
+    let next = comparison.first_difference_after(row);
+    let before = next.checked_sub(1).and_then(|index| comparison.difference(index));
+    let is_beside = |found: &TextDifference| found.right_lines.contains(&line) || found.right_lines.start.get() == line.get().saturating_add(1);
+    let is_removed_above = |found: &TextDifference| found.right_lines.is_empty() && found.right_lines.start == line;
+    let below = comparison.difference(next);
+    let beside = below.clone().filter(is_beside).or_else(|| before.clone().filter(is_removed_above));
+    beside.or(below).or(before)
 }
 
 /// Returns the difference in `direction` from `line` of the text on `side`, which is shown alone, if there is one. Each is at the line that [`stop_line`] says.

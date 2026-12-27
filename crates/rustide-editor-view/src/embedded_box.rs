@@ -144,22 +144,27 @@ impl EditorView {
         let pressed = context.listener(move |view, _: &MouseDownEvent, _, press_context| view.set_keyboard_inside(true, press_context));
         let frame_line = || div().flex_none().h(px(theme.metrics.embedded_editor_frame.get())).bg(to_color(theme.colors.embedded_editor_frame));
         let strip = embedded.strip.as_ref().map(|strip| div().flex_none().h(px(strip.height)).child((strip.render)(window, context)));
-        let shown = div()
+        let shape = if self.peeked_comparison().is_some() {
+            // Its texts scroll by themselves, and its buttons keep a press from what is around them.
+            div().occlude().capture_any_mouse_down(pressed)
+        } else {
+            div().block_mouse_except_scroll().on_any_mouse_down(pressed)
+        };
+        let shown = shape
             .debug_selector(|| "editor-embedded-box".to_owned())
             .absolute()
             .top(px(place.top - covered))
             .left(px(geometry.text_left))
             .right_0()
             .h(px(place.height))
-            .block_mouse_except_scroll()
-            .on_any_mouse_down(pressed)
             .flex()
             .flex_col()
             .bg(to_color(theme.colors.editor_surface))
             .children(strip)
             .child(frame_line())
             .child(div().flex_1().min_h_0().overflow_hidden().child(embedded.view.clone()))
-            .child(frame_line());
+            .child(frame_line())
+            .children(self.render_embedded_edges(&theme.metrics, context));
         let margins = div().absolute().top(px(place.top - covered)).left_0().w(px(geometry.text_left)).h(px(place.height)).block_mouse_except_scroll();
         let beside = margins.on_any_mouse_down(Self::focusing(pane, context));
         let area = div().absolute().top(px(covered)).left_0().bottom_0().right(px(scroll_bar_width)).overflow_hidden();

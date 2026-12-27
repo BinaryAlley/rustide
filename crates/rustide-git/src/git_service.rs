@@ -74,6 +74,7 @@ use crate::{
     operation_command::{OperationCommand, OperationContext, OperationProblem, delete_branch_agent_needs, find_stash, is_newest_commit},
     operation_kind::OperationKind,
     operation_list::{BranchOutcome, OperationList, RequestedOperation, StartedOperation},
+    peek_difference::register_peek_difference,
     previous_version::register_compare_with_previous,
     program_starter::ProgramStarter,
     reading_guard::{LookedUp, ReadingGuard},
@@ -899,6 +900,7 @@ impl GitService {
         register_compare_with_previous(app, service)?;
         register_compare_conflict(app, service)?;
         register_undo_difference(app, service)?;
+        register_peek_difference(app, service)?;
         register_compared_commits(app, service)?;
         register_commit_files(app)?;
         if let Err(reason) = register_compared_commits_state(app) {

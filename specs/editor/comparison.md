@@ -506,6 +506,22 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   text, in the way of the peek view (PEEK-004, PEEK-027): 28 rows high at first, with a blue line at its top (observed).
   - It holds the comparison with the last commit for the whole file, scrolled to this change, without the names of the
     texts and the navigation bar (observed), in the mode of COMPARE-052.
+  - It stands below the line that was clicked or has the caret; for lines that were removed, below the line above them,
+    or below the first line when they stood at the start. The change it shows is the one that this line belongs to, else
+    the lines removed right below or right above it, else the next change, else the last one, so Alt+F8 also works in a
+    line without a change (decision).
+  - It is a peek view as that of a definition: Esc, Shift+Esc, dragging its edges and the commands
+    `editor.peek-close`, `editor.peek-promote`, `editor.peek-switch-focus` and `editor.peek-set-height` do there what
+    they do in PEEK-011, PEEK-012, PEEK-013 and PEEK-027. Its least height leaves room for three rows of the texts. An
+    editor has one of the two at a time: opening one closes the other. A peek at a definition that is opened in the right
+    text stands in that text, and those commands act on it first while it is there (decision).
+  - Opened again elsewhere in the document, the same view moves to the new line, shows the change there, takes the
+    keyboard and keeps its height (decision).
+  - Promote to Document puts this same comparison, with its carets, into a tab. When the comparison with the last commit
+    has a tab already, that one is shown, with the caret where it was in the view (decision).
+  - It closes when the tab of the document closes and when the document is saved or moved to another path, whose changes
+    are others (decision). When the document was closed or renamed before the version was read, nothing opens and the
+    status bar says so (decision).
   - Its upper line names the lines: "Stage Line 10" and "Undo Line 10" in place of "Stage All" and "Undo All"
     (observed). They follow the difference that F8 goes to (inferred).
   - A tab at its upper right corner has the title, the button "Promote to Document" (Ctrl+Alt+Home, documented) and a
@@ -513,7 +529,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - It is the same document, so editing works in it (observed: the light bulb shows there). When the last difference
     under it is gone, it stays open and says "No changes" (decision).
   - Files with the marks of "File changes" (GITLINK-034) have no such view: Alt+F8 says why in the status bar
-    (decision).
+    (decision). That holds for a new file, also a staged one, since the last commit does not have it, and while the
+    tracking mode of EDITOR-007 is "File changes". With change tracking off, the view opens as ever (decision).
 - **COMPARE-088** (CMP-5) — **One click or two** (documented): the setting of COMPARE-094 says whether a click, a double
   click or nothing opens it from the margin. Alt+F8 always does.
 
@@ -582,7 +599,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `git.compare-conflict` | `path`, `sides` (`currentAndIncoming`, `current`, `incoming`) | | CMP-4 |
   | `comparison.toggle-staging-controls` | | | CMP-5 |
   | `git.stage-difference`, `git.unstage-difference`, `git.undo-difference` | COMPARE-103 | | CMP-5 |
-  | `git.peek-difference` | `path`, `line` | Alt+F8 | CMP-5 |
+  | `git.peek-difference` | `path`, an open document; `line`, from 1 (COMPARE-087) | Alt+F8, in a text | CMP-5 |
 
   `git.choose-commit-file` and `git.choose-compared-file` take the path of a file as the states give it: in the quoted
   form of GITBASE-090 when it is not valid text. The commands for folders take the path that the tree shows (decision).
@@ -604,6 +621,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   `actions` has the commands of COMPARE-080 to COMPARE-082 that are for
   this comparison, `fileActions` those that the upper line has for the whole file (COMPARE-020), `showsStagingControls` whether their buttons are shown, and `contextMenuStart` the rows of COMPARE-085
   (decision).
+  The view of COMPARE-087 is told by the state of its document as `peekDifference`, null without one: the `line` it
+  stands below, its height in `rows`, `hasKeyboard`, the `pane` as in PEEK-026, the `title`, `changes` as its upper line
+  tells them, and `lineActions`, the texts of the buttons that name lines. While it has the keyboard, `comparison.active`
+  is the comparison in it. For an agent that may not read the comparison (COMPARE-105) it is only `withheld` (decision).
 - **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073, null when the active
   tab is none: its list `files` with `path`, `oldPath` and `letter`; `fileCount` and `firstFile`; `kind` (`branches`,
   `commits`); both ends, `base` and `compare`, with `name` (null for a commit), `commit`, `author`, `date` and

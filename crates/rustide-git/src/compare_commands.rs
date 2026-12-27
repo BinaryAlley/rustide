@@ -53,7 +53,7 @@ pub(crate) const NO_STAGED_TEXT: &str = "The staged version has no text that can
 const NO_FILE: &str = "Git has no text of this file, as for a repository inside this one.";
 
 /// What the tab of a comparison with the last commit is kept as, whichever commit that is (COMPARE-051).
-const LAST_COMMIT: &str = "the last commit";
+pub(crate) const LAST_COMMIT: &str = "the last commit";
 
 /// A comparison with the last commit that was opened.
 #[derive(Debug)]
@@ -78,7 +78,8 @@ enum ExistingVersions {
 }
 
 /// What is compared, worked out on the UI thread and read in the background.
-struct WantedComparison {
+#[derive(Clone)]
+pub(crate) struct WantedComparison {
     /// Which versions there are.
     existing: ExistingVersions,
     /// The repository's top folder.
@@ -187,7 +188,7 @@ impl GitService {
 
     /// Reads the version of the last commit that `wanted` names in the background, or why there is nothing to compare. `access` is that
     /// of whoever wants it, for whom both paths are followed first.
-    fn read_committed(
+    pub(crate) fn read_committed(
         &self,
         wanted: WantedComparison,
         access: FileAccess,
@@ -215,7 +216,7 @@ impl GitService {
     }
 
     /// Lets `opened` follow the last commit from now on, also when that is another one already.
-    fn follow_comparison(&mut self, opened: OpenComparison, context: &mut Context<'_, Self>) {
+    pub(crate) fn follow_comparison(&mut self, opened: OpenComparison, context: &mut Context<'_, Self>) {
         self.open_comparisons.retain(|known| known.view != opened.view && known.view.upgrade().is_some());
         let view = opened.view.clone();
         self.open_comparisons.push(opened);
@@ -280,7 +281,7 @@ impl GitService {
     /// # Errors
     ///
     /// Returns why nothing can be compared, in a sentence.
-    fn wanted_comparison(&self, path: Option<&str>, app: &App) -> Result<(RepositoryPath, WantedComparison), String> {
+    pub(crate) fn wanted_comparison(&self, path: Option<&str>, app: &App) -> Result<(RepositoryPath, WantedComparison), String> {
         let snapshot = self.state().usable_snapshot()?;
         let place = if let Some(text) = path {
             snapshot.named_place(text)?
@@ -316,6 +317,21 @@ impl GitService {
 }
 
 impl WantedComparison {
+    /// Returns whether the last commit has the file and the file is there.
+    pub(crate) fn has_both_versions(&self) -> bool {
+        self.existing == ExistingVersions::Both
+    }
+
+    /// Returns the file and the path that it has in the last commit, on this computer.
+    pub(crate) fn paths(&self) -> [&Path; 2] {
+        [&self.file, &self.committed_path]
+    }
+
+    /// Returns what follows the last commit once `view` shows this.
+    pub(crate) fn opened_in(&self, view: WeakEntity<ComparisonDocument>) -> OpenComparison {
+        OpenComparison { view, file: self.file.clone(), commit: self.commit.clone() }
+    }
+
     /// Shows the comparison with `earlier_text` in its tab.
     ///
     /// # Errors
@@ -328,7 +344,7 @@ impl WantedComparison {
     }
 
     /// Returns the comparison for the editor, with `earlier_text` as what the last commit has.
-    fn into_comparison(self, earlier_text: EarlierText) -> ComparisonWithFile {
+    pub(crate) fn into_comparison(self, earlier_text: EarlierText) -> ComparisonWithFile {
         let (earlier, present) = match self.existing {
             ExistingVersions::Both => (short_id(&self.commit).into(), working_tree()),
             ExistingVersions::Present => (MISSING_VERSION.into(), working_tree()),

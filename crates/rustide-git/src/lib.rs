@@ -100,6 +100,7 @@ mod operation_list;
 mod operation_progress;
 mod operation_run;
 mod operation_runner;
+mod peek_difference;
 #[cfg(feature = "perf")]
 mod perf;
 mod previous_version;

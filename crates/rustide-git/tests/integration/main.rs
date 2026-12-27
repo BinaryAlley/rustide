@@ -66,6 +66,7 @@ mod merge_rebase;
 mod ongoing_operations;
 mod open_programs;
 mod operation_commands;
+mod peek_difference;
 mod questions_about_unsaved_files;
 mod reading;
 mod reading_after_an_agent;

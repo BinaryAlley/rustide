@@ -3,7 +3,7 @@
 use gpui::{App, Context, FocusHandle};
 use rustide_user_interface::{DocumentView as _, DocumentVisibility};
 
-use crate::{EditorView, EmbeddedBox, EmbeddedEditor, EmbeddedStrip};
+use crate::{ComparisonDocument, EditorView, EmbeddedBox, EmbeddedEditor, EmbeddedStrip};
 
 /// What stands between the lines of an editor: one of the two decorations of PEEK-018.
 #[derive(Debug)]
@@ -20,6 +20,14 @@ impl EmbeddedPart {
         match self {
             Self::Editor(embedded) => embedded.height,
             Self::Box(embedded) => embedded.height,
+        }
+    }
+
+    /// Makes it `height` pixels high with its strip.
+    pub(crate) const fn set_height(&mut self, height: f32) {
+        match self {
+            Self::Editor(embedded) => embedded.height = height,
+            Self::Box(embedded) => embedded.height = height,
         }
     }
 
@@ -55,10 +63,15 @@ impl EmbeddedPart {
         }
     }
 
-    /// Tells an editor whether it is on screen; a box is drawn or not and has nothing to be told.
+    /// Tells an editor, or the editors of a comparison, whether they are on screen; any other box is drawn or not and has nothing to be told.
     pub(crate) fn set_visibility(&self, visibility: DocumentVisibility, context: &mut Context<'_, EditorView>) {
-        if let Self::Editor(embedded) = self {
-            embedded.editor.update(context, |view, view_context| view.set_visibility(visibility, view_context));
+        match self {
+            Self::Editor(embedded) => embedded.editor.update(context, |view, view_context| view.set_visibility(visibility, view_context)),
+            Self::Box(embedded) => {
+                if let Ok(comparison) = embedded.view.clone().downcast::<ComparisonDocument>() {
+                    comparison.update(context, |view, view_context| view.set_visibility(visibility, view_context));
+                }
+            }
         }
     }
 }

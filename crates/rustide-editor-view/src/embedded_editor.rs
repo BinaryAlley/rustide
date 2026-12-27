@@ -428,14 +428,6 @@ impl EditorView {
         self.embedding.slot.as_mut().map(|slot| &mut slot.embedded)
     }
 
-    /// Returns the editor embedded in this one, to change what its feature said about it.
-    pub(crate) fn embedded_mut(&mut self) -> Option<&mut EmbeddedEditor> {
-        match self.embedded_part_mut()? {
-            EmbeddedPart::Editor(embedded) => Some(embedded),
-            EmbeddedPart::Box(_) => None,
-        }
-    }
-
     /// Returns the line that the embedded editor or box stands below now, and how many rows of this editor it takes.
     pub fn embedded_place(&self) -> Option<(LineIndex, usize)> {
         self.embedding.slot.as_ref()?;
@@ -785,7 +777,7 @@ impl EditorView {
     }
 
     /// Scrolls no further than it takes to show the line of the embedded editor and the editor, or as much of it as fits (PEEK-004).
-    fn reveal_embedded(&mut self) {
+    pub(crate) fn reveal_embedded(&mut self) {
         self.follow_rows();
         let Some((row, rows)) = self.model().and_then(|model| model.outlining().display_map().gap()).map(|gap| (gap.row, gap.rows)) else { return };
         let top = self.offset_of_row(row);
@@ -918,11 +910,19 @@ impl EditorView {
     }
 }
 
-/// Returns the editor that has the keyboard where `editor` is: the editor embedded in it while that has it, or `editor` itself (PEEK-013).
-pub(crate) fn editor_with_keyboard(editor: Entity<EditorView>, app: &App) -> Entity<EditorView> {
+/// Returns the editor that has the keyboard where `editor` is: the editor embedded in it while that has it, the side with the keyboard of the comparison there,
+/// or `editor` itself (PEEK-013, COMPARE-087).
+///
+/// # Errors
+///
+/// Returns that the earlier text of the comparison is closed to the agent that wants it.
+pub(crate) fn editor_with_keyboard(editor: Entity<EditorView>, app: &App) -> Result<Entity<EditorView>, String> {
     let view = editor.read(app);
+    if let Some(comparison) = view.comparison_with_keyboard() {
+        return comparison.read(app).side_in_use(app);
+    }
     let inside = view.embedded().filter(|_| view.has_keyboard_inside()).map(|embedded| embedded.editor.clone());
-    inside.unwrap_or(editor)
+    Ok(inside.unwrap_or(editor))
 }
 
 /// Returns the editor that has the file at `path` open for the language service, other than the editor `asking`: that of the document, or else an embedded

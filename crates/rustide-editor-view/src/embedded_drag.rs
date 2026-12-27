@@ -7,6 +7,7 @@ use gpui::{
     AnyElement, App, Bounds, Context, Div, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Styled as _, div, px,
 };
 use rustide_editor::ZoomLevel;
+use rustide_text::ComparedSide;
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{ActiveTheme, pointer_capture, to_pixels};
 
@@ -14,6 +15,7 @@ use crate::{
     EditorView,
     editor_geometry::{RowSize, height_of_rows, rows_to_hold, to_count, to_float},
     editor_view::DEFAULT_PAGE_ROWS,
+    embedded_part::EmbeddedPart,
 };
 
 /// How many rows of its text an embedded editor shows at the least height that it can be given (PEEK-027).
@@ -82,8 +84,8 @@ impl EditorView {
         let size = self.row_size_of_embedded_pane().ok_or_else(|| format!("{} is not open.", self.file_path().display()))?;
         let (least, greatest) = self.embedded_row_limits(&metrics, size, context).ok_or_else(|| "No editor is embedded here.".to_owned())?;
         let height = height_of_rows(rows.clamp(least, greatest), &metrics, size);
-        if let Some(embedded) = self.embedded_mut() {
-            embedded.height = height;
+        if let Some(embedded) = self.embedded_part_mut() {
+            embedded.set_height(height);
         }
         self.fit_embedded(&metrics);
         // Rows below the view may be gone that this editor was scrolled to.
@@ -94,13 +96,17 @@ impl EditorView {
         Ok(())
     }
 
-    /// Returns the least and the greatest height of the embedded editor, in rows of this editor at `size`: what holds everything around its text and
-    /// [`LEAST_TEXT_ROWS`] rows of that, and the whole rows that the text area shows, or a page before it was drawn. The greatest is never below the least.
+    /// Returns the least and the greatest height of the embedded editor or comparison, in rows of this editor at `size`: what holds everything around its
+    /// text and [`LEAST_TEXT_ROWS`] rows of that, and the whole rows that the text area shows, or a page before it was drawn. The greatest is never below the
+    /// least. Another box has none: its height is that of its content.
     fn embedded_row_limits(&self, metrics: &ThemeMetrics, size: RowSize, app: &App) -> Option<(usize, usize)> {
-        let embedded = self.embedded()?;
-        let inside = embedded.editor.read(app);
+        let (editor, above) = match self.embedded() {
+            Some(embedded) => (embedded.editor.clone(), 0.0),
+            None => (self.peeked_comparison()?.read(app).editor(ComparedSide::Right).clone(), metrics.comparison_upper_line_height.get()),
+        };
+        let inside = editor.read(app);
         let text = height_of_rows(LEAST_TEXT_ROWS, metrics, inside.model().map_or_else(|| ZoomLevel::NORMAL.into(), RowSize::of));
-        let strip = embedded.strip.as_ref().map_or(0.0, |strip| strip.height);
+        let strip = self.embedded_strip_height() + above;
         let bars = inside.scroll_bar_row_height() + metrics.editor_bottom_bar_height.get();
         let least = rows_to_hold(strip + 2.0 * metrics.embedded_editor_frame.get() + text + bars, metrics, size);
         let shown = |bounds: Bounds<Pixels>| to_count((f32::from(bounds.size.height) / height_of_rows(1, metrics, size)).floor());
@@ -122,7 +128,7 @@ impl EditorView {
 
     /// Returns how high the strip above the embedded editor is, in pixels.
     fn embedded_strip_height(&self) -> f32 {
-        self.embedded().and_then(|embedded| embedded.strip.as_ref()).map_or(0.0, |strip| strip.height)
+        self.embedded_part().and_then(EmbeddedPart::strip).map_or(0.0, |strip| strip.height)
     }
 
     /// Starts a drag of `edge`, pressed at `event`. The pane of the embedded editor gets the focus, as with a press on its strip (PEEK-022).

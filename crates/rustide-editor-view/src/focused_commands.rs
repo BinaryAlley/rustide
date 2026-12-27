@@ -103,7 +103,7 @@ impl FocusedAction {
     pub(crate) fn run_or_editor(self, id: CommandId, app: &mut App) -> Result<Option<Entity<EditorView>>, String> {
         match EditTarget::current(app) {
             Some(EditTarget::TextField(field)) => self.run_on_field(&field, app).map(|()| None),
-            Some(EditTarget::Document(entry)) => editor_in_use(&entry, app).map(|editor| Some(editor_with_keyboard(editor, app))),
+            Some(EditTarget::Document(entry)) => editor_in_use(&entry, app).and_then(|editor| editor_with_keyboard(editor, app)).map(Some),
             Some(EditTarget::ToolWindow(commands)) => commands.run(id, app).map(|()| None),
             Some(EditTarget::ToolWindowHistory(_)) | None => Err("No document and no text field has the keyboard focus.".to_owned()),
         }

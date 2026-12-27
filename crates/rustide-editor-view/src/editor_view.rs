@@ -1326,7 +1326,7 @@ impl EditorView {
             EditorAction::Outlining(outlining) => apply_outlining(model, outlining, arguments)?,
             EditorAction::View(view) => {
                 self.apply_view(view, arguments, context)?;
-                if self.embedded().is_some() {
+                if self.embedded_part().is_some() {
                     self.fit_embedded(&ActiveTheme::of(context).metrics);
                 }
                 // What follows the caret would take that of the pane without the focus for the document's while the wheel zooms that one (SPLIT-022). The

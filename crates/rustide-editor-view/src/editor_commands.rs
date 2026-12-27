@@ -6,7 +6,6 @@ use std::{path::Path, rc::Rc};
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_editor::EditorModel;
-use rustide_text::ComparedSide;
 use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, READ_THE_CLIPBOARD, active_document, open_document};
 
 use crate::{ComparisonDocument, EditorView, embedded_editor::editor_with_keyboard, focused_commands::FocusedAction};
@@ -495,7 +494,7 @@ fn handler_for(id: CommandId, action: EditorAction) -> CommandHandler {
 pub(crate) fn target_editor(path: Option<&str>, app: &App) -> Result<Entity<EditorView>, String> {
     let editor = document_editor(path, app)?;
     // A command that names no document acts on the part of the active one that has the keyboard (PEEK-013).
-    Ok(if path.is_none() { editor_with_keyboard(editor, app) } else { editor })
+    if path.is_none() { editor_with_keyboard(editor, app) } else { Ok(editor) }
 }
 
 /// Returns the editor of the open document at `path`, or of the active document when `path` is `None`, or why there is none. It is never an editor
@@ -516,11 +515,7 @@ pub(crate) fn document_editor(path: Option<&str>, app: &App) -> Result<Entity<Ed
 /// this (COMPARE-105). The text at the right is the document, whose own rules hold wherever it is shown.
 pub(crate) fn editor_in_use(entry: &DocumentEntry, app: &App) -> Result<Entity<EditorView>, String> {
     let Ok(comparison) = entry.main_view(app).downcast::<ComparisonDocument>() else { return editor_of(entry) };
-    let shown = comparison.read(app);
-    if shown.keyboard_side() == ComparedSide::Left {
-        shown.check_open_to_asker(app)?;
-    }
-    Ok(shown.editor(shown.keyboard_side()).clone())
+    comparison.read(app).side_in_use(app)
 }
 
 /// Returns the text editor that shows the document `entry`.///

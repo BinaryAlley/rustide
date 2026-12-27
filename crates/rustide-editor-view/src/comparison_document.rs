@@ -21,7 +21,7 @@ use rustide_commands::{
 };
 use rustide_editor::{ComparedRows, DisplayRow, EditorModel, RowGap, Selection, ZoomLevel};
 use rustide_platform::is_same_path;
-use rustide_text::{ComparedSide, ComparisonSummary, TextComparison, TextPosition, TextVersion, WhiteSpaceAtEnds};
+use rustide_text::{ComparedSide, ComparisonSummary, LineIndex, TextComparison, TextPosition, TextVersion, WhiteSpaceAtEnds};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, DocumentWellEvent, FileAccess, SecondView, SettingsRegistry,
@@ -144,6 +144,26 @@ pub(crate) type PlacedRows = (TextVersion, Arc<[DisplayRow]>, Option<RowGap>, Op
 /// Two texts that are compared, the left one first, and how.
 pub(crate) type ComparedVersions = (TextVersion, TextVersion, WhiteSpaceAtEnds);
 
+/// Where a comparison is shown (COMPARE-087).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ComparisonPlace {
+    /// In a tab of its own.
+    Tab,
+    /// Between the lines of its document.
+    BetweenLines,
+}
+
+impl ComparisonPlace {
+    /// Returns the key contexts there: that of every comparison, and between lines one for the keys of a peek view, which hold also while a text that cannot be
+    /// shown has the keyboard.
+    const fn key_contexts(self) -> &'static str {
+        match self {
+            Self::Tab => COMPARISON_KEY_CONTEXT,
+            Self::BetweenLines => "Comparison PeekedComparison",
+        }
+    }
+}
+
 /// The two editors of a comparison with what is above them.
 pub struct ComparisonDocument {
     /// What the file was called in the version at the left.
@@ -219,6 +239,10 @@ pub struct ComparisonDocument {
     pub(crate) this: WeakEntity<Self>,
     /// The menu of the gear.
     pub(crate) options_menu: OptionsMenu,
+    /// Where it is shown.
+    pub(crate) place: ComparisonPlace,
+    /// The line of the right text whose difference is to be shown once the differences are found.
+    pub(crate) wanted_line: Option<LineIndex>,
     /// Whether the document has unsaved changes.
     is_unsaved: bool,
     /// Follow both editors, the document and the open tabs.
@@ -328,6 +352,8 @@ impl ComparisonDocument {
             file_actions: Vec::new(),
             joined_selection: None,
             options_menu: OptionsMenu::default(),
+            place: ComparisonPlace::Tab,
+            wanted_line: None,
             identifier,
             title: title_of(right_text, &earlier_path, &file),
             title_for_agents: None,
@@ -480,6 +506,19 @@ impl ComparisonDocument {
         self.keyboard.get()
     }
 
+    /// Returns the editor of the side that has the keyboard, for a command that names no document (COMPARE-046).
+    ///
+    /// # Errors
+    ///
+    /// Returns that the earlier text is closed to the agent that wants this (COMPARE-105). The text at the right is the document, whose own rules hold wherever
+    /// it is shown.
+    pub(crate) fn side_in_use(&self, app: &App) -> Result<Entity<EditorView>, String> {
+        if self.keyboard_side() == ComparedSide::Left {
+            self.check_open_to_asker(app)?;
+        }
+        Ok(self.editor(self.keyboard_side()).clone())
+    }
+
     /// Gives the keyboard to `side`. The focus follows when the tab is drawn.
     pub(crate) fn give_keyboard(&self, side: ComparedSide) {
         self.keyboard.set(side);
@@ -545,8 +584,17 @@ impl ComparisonDocument {
         }
     }
 
-    /// Reads the file again when the document's tab closed and its changes were given up, because the comparison goes on showing the document.
+    /// Reads the file again when the document's tab closed and its changes were given up, because the comparison goes on showing the document. Between the
+    /// lines of the document it goes with it, and when the document has another file (COMPARE-087).
     fn follow_tabs(&mut self, event: &DocumentWellEvent, context: &mut Context<'_, Self>) {
+        if self.place == ComparisonPlace::BetweenLines {
+            let (DocumentWellEvent::Closed(path) | DocumentWellEvent::PathChanged { to: path, .. }) = event else { return };
+            if is_same_path(path, self.document.read(context).file_path()) {
+                let host = self.document.clone();
+                context.defer(move |app| host.update(app, EditorView::close_peeked_comparison));
+            }
+            return;
+        }
         match event {
             DocumentWellEvent::ChangesDiscarded(path) if is_same_path(path, self.document.read(context).file_path()) => {
                 self.comparing = None;
@@ -609,7 +657,10 @@ impl ComparisonDocument {
         self.placed_beside = None;
         self.place_left_beside_right(context);
         self.scroll_together(ComparedSide::Right, context);
-        if mem::take(&mut self.shows_first_difference) && is_untouched {
+        let shows_first = mem::take(&mut self.shows_first_difference);
+        if let Some(line) = self.wanted_line.take() {
+            self.show_change_at(line, context);
+        } else if shows_first && is_untouched {
             self.show_difference_at_start(comparison, context);
             self.bring_together(self.keyboard_side(), context);
         }
@@ -914,13 +965,17 @@ pub(crate) fn enable_in_comparison(app: &mut App, id: CommandId, can_run: impl F
     CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
 }
 
-/// Returns the comparison in the active tab, also when the tab holds it beside something else ([`DocumentView::held_view`]).
+/// Returns the comparison in the active tab, also when the tab holds it beside something else ([`DocumentView::held_view`]), or the one between the lines of
+/// the active document while that has the keyboard (COMPARE-100).
 ///
 /// # Errors
 ///
-/// Returns that the active tab shows none.
+/// Returns that there is none.
 pub fn active_comparison(app: &App) -> Result<Entity<ComparisonDocument>, String> {
-    let shown = active_document(app).and_then(|entry| entry.main_view(app).downcast::<ComparisonDocument>().ok());
+    let shown = active_document(app).and_then(|entry| match entry.main_view(app).downcast::<ComparisonDocument>() {
+        Ok(comparison) => Some(comparison),
+        Err(view) => view.downcast::<EditorView>().ok()?.read(app).comparison_with_keyboard(),
+    });
     shown.ok_or_else(|| "The active tab shows no comparison.".to_owned())
 }
 
@@ -994,8 +1049,9 @@ impl Render for ComparisonDocument {
             }
         });
         let [names, texts] = self.render_texts(&theme, context);
+        let names = (self.place == ComparisonPlace::Tab).then(|| names.flex_none().h(to_pixels(theme.metrics.comparison_names_height)));
         div()
-            .key_context(COMPARISON_KEY_CONTEXT)
+            .key_context(self.place.key_contexts())
             .track_focus(&self.focus_handle)
             .size_full()
             .flex()
@@ -1006,7 +1062,7 @@ impl Render for ComparisonDocument {
             .text_size(to_pixels(theme.fonts.user_interface_size))
             .child(self.render_upper_line(&theme, context))
             .children(self.render_message(&theme, context))
-            .child(names.flex_none().h(to_pixels(theme.metrics.comparison_names_height)))
+            .children(names)
             .child(
                 div()
                     .id("comparison-texts")
