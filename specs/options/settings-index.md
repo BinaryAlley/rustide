@@ -112,7 +112,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Completion list | Auto list members | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | COMPLETION-001 | on | on | fixed in the spec | for each language |
 | Completion list | Hide advanced members | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | off for C# | behavior missing | for each language |
 | Completion list | Parameter information | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | on | behavior missing | a feature of its own, out of scope in completion-list.md |
-| Completion list | Default completion mode | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | COMPLETION-080 | Automatic | Automatic | fixed in the spec | `completion-list.default-mode` |
+| Completion list | Default completion mode | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | COMPLETION-080 | Automatic | Automatic | setting exists | `completion-list.default-mode` |
 | Completion list | Show completion list after a character is typed | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-001 | on | on | fixed in the spec | — |
 | Completion list | Show completion list after a character is deleted | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-012 | off | off | setting exists | `completion-list.show-after-deleting` |
 | Completion list | Automatically show completion list in argument lists | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-005 | on | on | fixed in the spec | — |
@@ -340,9 +340,9 @@ They are changed where they are used, and are settings like all others (ADR 0004
 | Solution Explorer search | Search within file contents | SESEARCH-017, SESEARCH-072 |
 | Completion list | `completion-list.last-mode`, the mode in use when Rustide was last closed | COMPLETION-080 |
 | Editor | `editor.last-zoom`, the zoom that the user set last, at which documents open | EDITOR-139 to EDITOR-141 |
-| Comparison | Difference display mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-002 | COMPARE-091 | Whole line | Whole line | setting exists | `comparison.display-mode` |
-| Comparison | Click to peek in margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-002 | COMPARE-094 | Single click | Single click | setting exists | `comparison.open-from-margin` |
-| Comparison | Show the difference overview margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-002 | COMPARE-092 | on | off | setting exists | `comparison.show-overview-margin` |
+| Comparison | Difference display mode | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | COMPARE-091 | Whole line | Whole line | setting exists | `comparison.display-mode` |
+| Comparison | Click to peek in margin | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | COMPARE-094 | Single click | Single click | setting exists | `comparison.open-from-margin` |
+| Comparison | Show the difference overview margin | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | COMPARE-092 | on | off | setting exists | `comparison.show-overview-margin` |
 | Comparison | View mode | none; the gear menu of a comparison | COMPARE-090 | side by side | — | setting exists | `comparison.view-mode` |
 | Comparison | Ignore Trim Whitespace | none; the gear menu of a comparison | COMPARE-004, COMPARE-090 | on | — | setting exists | `comparison.ignore-trim-whitespace` |
 | Comparison | Synchronize views | none; the gear menu of a comparison | COMPARE-043, COMPARE-090 | on | — | setting exists | `comparison.synchronize-views` |

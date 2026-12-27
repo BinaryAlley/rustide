@@ -79,28 +79,31 @@ that. Each page is built in a round of its own. How to read the tables is explai
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
-  | none | Difference display mode: | list | Whole line | Whole line, Code contour, Block outline, Mixed outline (documentation) | how changed lines are marked in a comparison | setting exists: `comparison.display-mode` (COMPARE-091) |
-  | none | Show the difference overview margin | check box | off | — | — | setting exists: `comparison.show-overview-margin`, on by default (COMPARE-092) |
-  | none | Responsive code completion | check box | on | — | — | always so (AGENTS.md rule 24) |
-  | none | Click to peek in margin: | list | Single click | Single click, Double click, off (documentation) | shows the old text of a change marked in the margin | setting exists: `comparison.open-from-margin` (COMPARE-094) |
-  | none | Word Based Suggestions in files handled by TextMate grammars | check box | on | — | suggests words of the file where there is no language support | not decided |
-  | none | TextMate parser line limit (requires restart): | number | 10000 | — | — | leave out: Rustide colors with another parser and has no such limit (SYNTAX-005) |
-  | none | Default completion mode: | list | Automatic | Automatic, Tab-only, Last used (documentation) | whether a list opens ready to complete or only suggests | as "Automatic" (COMPLETION-080) |
-  | none | Allow reference hints to displace the caret line | check box | on | — | — | not decided |
-  | none | Show file level reference hints | check box | off | — | hints about the whole file, at the editor's lower edge | not decided |
+  | none | Difference display mode: | list | Whole line | Whole line, Code contour, Block outline, Mixed outline (documentation) | how changed lines are marked in a comparison | `comparison.display-mode` (COMPARE-091) |
+  | none | Show the difference overview margin | check box | off | — | — | `comparison.show-overview-margin`, on by default (COMPARE-092) |
+  | none | Responsive code completion | check box | on | — | — | left out: always so (AGENTS.md rule 24) |
+  | none | Click to peek in margin: | list | Single click | Single click, Double click, off (documentation) | shows the old text of a change marked in the margin | `comparison.open-from-margin` (COMPARE-094) |
+  | none | Word Based Suggestions in files handled by TextMate grammars | check box | on | — | suggests words of the file where there is no language support | planned; the row is called "Word based suggestions in files without language support" (decision) |
+  | none | TextMate parser line limit (requires restart): | number | 10000 | — | — | left out: Rustide colors with another parser and has no such limit (SYNTAX-005) |
+  | none | Default completion mode: | list | Automatic | Automatic, Tab-only, Last used (documentation) | whether a list opens ready to complete or only suggests | `completion-list.default-mode` (COMPLETION-080) |
+  | none | Allow reference hints to displace the caret line | check box | on | — | — | planned |
+  | none | Show file level reference hints | check box | off | — | hints about the whole file, at the editor's lower edge | planned |
   | none | Use box selection | check box | off | — | Shift+Alt with the arrows selects a rectangle instead of adding carets | as off (EDITOR-103) |
   | none | Use adaptive formatting | check box | on | — | takes tabs or spaces from what the file uses already | not decided |
-  | none | Use indexing with Find in Files | check box | on | — | — | not decided |
+  | none | Use indexing with Find in Files | check box | on | — | — | planned |
   | frame | Copy rich text on copy/cut | check box as a heading | on | — | the copied text keeps its colors for other programs | not decided |
   | frame | Max length: | number | 10240 | — | longer texts are copied without colors | not decided |
-  | frame | Auto cancel long running auxiliary operations on typing | check box as a heading | on | — | — | always so (AGENTS.md rule 24) |
-  | frame | Automatically adjust maximum allowed typing latency | radio button (new) | chosen | one of two | — | not needed |
-  | frame | Maximum allowed typing latency in milliseconds: | radio button with a number box behind it (new) | not chosen, box empty | the other of the two | — | not needed |
+  | frame | Auto cancel long running auxiliary operations on typing | check box as a heading | on | — | — | left out: always so (AGENTS.md rule 24) |
+  | frame | Automatically adjust maximum allowed typing latency | radio button (new) | chosen | one of two | — | left out: not needed |
+  | frame | Maximum allowed typing latency in milliseconds: | radio button with a number box behind it (new) | not chosen, box empty | the other of the two | — | left out: not needed |
   | Touchpad and mouse wheel scrolling sensitivity | Vertical scrolling sensitivity (lines per scroll): | number | 3 | — | — | not decided by EDITOR-040 |
   | Touchpad and mouse wheel scrolling sensitivity | Horizontal scrolling sensitivity (characters per scroll): | number | 10 | — | — | not decided by EDITOR-040 |
   | none | Editor horizontal scrollbar location: | list | Adjust according to available space | also always in the bottom bar, always above it (documentation) | — | as seen (EDITOR-039) |
-  | none | Text formatting method | list | Automatic | Automatic, Ideal, Display (documentation) | — | leave out: belongs to the product's way of drawing |
-  | none | Text rendering method | list | Automatic | Automatic, ClearType, Greyscale, Aliased (documentation) | how the edges of letters are smoothed | not decided |
+  | none | Text formatting method | list | Automatic | Automatic, Ideal, Display (documentation) | — | left out: belongs to the product's way of drawing |
+  | none | Text rendering method | list | Automatic | Automatic, ClearType, Greyscale, Aliased (documentation) | how the edges of letters are smoothed | planned |
+
+  The page has all these rows but those that are left out, in this order (decision). A row whose setting Rustide does not
+  have yet is shown as not implemented (OPTIONS-033).
 
 ### Text Editor > Code Cleanup
 

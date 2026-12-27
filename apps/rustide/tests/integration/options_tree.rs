@@ -447,6 +447,7 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
         "Projects and Solutions > General",
         "Text Editor",
         "Text Editor > General",
+        "Text Editor > Advanced",
         "Text Editor > Reference Hints",
         "Text Editor > All Languages",
         "Text Editor > All Languages > General",
@@ -719,6 +720,10 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
     let expected: Vec<&str> = [
+        "comparison.display-mode",
+        "comparison.open-from-margin",
+        "comparison.show-overview-margin",
+        "completion-list.default-mode",
         "completion-list.show-after-deleting",
         "completion-list.show-item-filters",
         "completion-list.show-unimported-items",

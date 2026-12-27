@@ -12,9 +12,18 @@ use crate::editor_fixture::EditorFixture;
 ///
 /// Returns why the page could not be opened.
 fn groups_of_the_page(fixture: &EditorFixture) -> Result<Vec<Value>, String> {
+    contents_of_page(fixture, "text-editor.general")
+}
+
+/// Opens the page called `page` of the section Text Editor and returns what is on it as agents read it.
+///
+/// # Errors
+///
+/// Returns why the page could not be opened.
+pub(crate) fn contents_of_page(fixture: &EditorFixture, page: &str) -> Result<Vec<Value>, String> {
     let entry = OptionsEntry { id: "text-editor", name: "Text Editor", parent: None, place: None, search_words: &[] };
     fixture.context.update(|app| register_options_entry(app, entry)).map_err(|error| error.to_string())?;
-    let outcome = fixture.run("tools.options", &[("page", "text-editor.general")]);
+    let outcome = fixture.run("tools.options", &[("page", page)]);
     if outcome != CommandOutcome::Completed {
         return Err(format!("{outcome:?}"));
     }
@@ -29,7 +38,7 @@ fn heading_of(group: &Value) -> String {
 }
 
 /// Returns the labels in `items` from top to bottom, those inside a frame behind its heading and a ">". A text without a control is left out.
-fn labels_of(items: &[Value]) -> Vec<String> {
+pub(crate) fn labels_of(items: &[Value]) -> Vec<String> {
     let mut labels = Vec::new();
     for item in items {
         if let Some(inside) = item.get("items").and_then(Value::as_array) {
@@ -44,7 +53,7 @@ fn labels_of(items: &[Value]) -> Vec<String> {
 }
 
 /// Returns every control in `items`, those that are headings and those inside frames too.
-fn controls_of(items: &[Value]) -> Vec<Value> {
+pub(crate) fn controls_of(items: &[Value]) -> Vec<Value> {
     let mut controls = Vec::new();
     for item in items {
         if let Some(inside) = item.get("items").and_then(Value::as_array) {

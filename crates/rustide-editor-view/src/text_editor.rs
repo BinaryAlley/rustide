@@ -25,6 +25,7 @@ use crate::{
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
     csharp_options::register_csharp_options,
+    editor_advanced_options::register_editor_advanced_options,
     editor_commands::register_editor_commands,
     editor_context_menu::register_editor_context_menu,
     editor_options::register_editor_options,
@@ -118,7 +119,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// Registers the settings of the view that are on no page of the options window: where the horizontal scroll bar is, and the zoom that the user set last.
+/// Registers the settings of the view: where the horizontal scroll bar is, and the zoom that the user set last, which is on no page of the options window.
 ///
 /// # Errors
 ///
@@ -162,6 +163,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_followed_settings(app)?;
     register_text_drag(app)?;
     register_editor_options(app)?;
+    register_editor_advanced_options(app)?;
     register_csharp_options(app)
 }
 

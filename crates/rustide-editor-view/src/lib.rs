@@ -46,6 +46,7 @@ mod diagnostics;
 mod diagnostics_in_box;
 mod difference_actions;
 mod earlier_text;
+mod editor_advanced_options;
 mod editor_changes;
 mod editor_commands;
 mod editor_context_menu;
