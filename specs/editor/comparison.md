@@ -90,7 +90,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   version of the right text for two versions of one file (observed). A renamed file has its old name at the left
   (decision). With one editor for both, the line of a file that got another name names both versions,
   "Ledger.cs (6f29268) → Accounts.cs (fe18f17b)", also when the texts are equal, because nothing else would say what
-  differs then (decision).
+  differs then (decision). It names both as well whenever the left side is another version than the last commit, because
+  the reader takes that for granted otherwise; the name of the file stands there once when it is the same: "Circle.cs
+  (Staged) → (Working tree)", "Circle.cs (Current, master) → (Incoming, feature/x)" (decision).
 - **COMPARE-013** (CMP-2) — **Preview and reuse.** A comparison opened from a list or a menu is a preview tab (observed;
   DOCWELL-023), so clicking through the files of a review leaves one tab. Editing it or "Keep Tab Open" makes it an
   ordinary one. Opening the same two versions again goes to the tab that is there (inferred). A comparison and an
@@ -561,7 +563,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   beside the full number of lines (decision). A side whose text cannot be shown (COMPARE-062) has `withoutText` with the
   `reason`, `size` in bytes and `date` in seconds since 1970, null when not known; it is null for a side with a text.
   `message` is then what the upper line says. What is not known is null: the encoding of a version without a text, and
-  `differenceCount` before the texts were compared.
+  `differenceCount` before the texts were compared. The version is named for programs and not as above the texts
+  (decision): a commit by its short id alone, also when it is a first parent, and the sides of a conflict as `current`,
+  `incoming` and `common`. One that is not there is "Does not exist".
 - **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073, null when the active
   tab is none: its list `files` with `path`, `oldPath` and `letter`; `fileCount` and `firstFile`; `kind` (`branches`,
   `commits`); both ends, `base` and `compare`, with `name` (null for a commit), `commit`, `author`, `date` and
@@ -590,6 +594,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   Showing a comparison never looks at the disk, because the window would wait for it (AGENTS.md rule 24), so whatever
   opens one for an agent, such as `git.compare-with-unmodified`, first follows the paths of both sides in the background
   and refuses when a link leads one of them out of the agent's folders (decision).
+
+  An agent may open the details of a commit whose first file is closed to it. The window shows the person the comparison
+  of that file, as it does whoever opens the details, and the agent reads it as withheld (COMPARE-105). Nothing else is
+  chosen in its place (decision).
 - **COMPARE-105** (CMP-2) — **What an agent may read** (AGENTS.md rule 63; decision). Both files of a comparison must lie
   in the folders of its connection (MCPOPTIONS-059), and not in Git's own folder (GITBASE-098). A version from Git may be
   read when the path it had then lies there, also after a rename. When the user has opened a comparison with a side
@@ -625,6 +633,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     withheld. When an agent chooses a file and it turns out only then that it is closed, what the tab shows stays, and
     the refusal is told as a message.
   - The details of a commit name its changed files as the Git windows do (GITBASE-085), but give no text of a closed one.
+  - The common version of a file in conflict counts by the path that Git keeps it under. When one side has moved the file
+    there from a closed place, the agent may still read it: the file with the marks of the conflict, which is open to it,
+    holds the same text.
   - A comparison of branches that an agent opens chooses the topmost file that it may read, or none.
     `git.choose-compared-file` refuses any other with the sentence of the closed place, whether or not the file is in
     the list.
