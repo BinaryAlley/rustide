@@ -44,7 +44,7 @@ const PARAMETERS: &[CommandParameter] = &[
 pub(crate) const MISSING_VERSION: &str = "Does not exist";
 
 /// What the message bar says when the last commit has no text to compare. Agents can read it, so it says no more than that (GITLINK-027, COMPARE-105).
-const NO_COMMITTED_TEXT: &str = "The last commit has no text of this file that can be compared.";
+pub(crate) const NO_COMMITTED_TEXT: &str = "The last commit has no text of this file that can be compared.";
 
 /// What is said when the staged version has no text to compare, with the same limits.
 pub(crate) const NO_STAGED_TEXT: &str = "The staged version has no text that can be compared.";

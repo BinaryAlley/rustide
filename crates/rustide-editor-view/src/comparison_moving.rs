@@ -45,7 +45,40 @@ const DIFFERENCE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
+/// Where the caret was when something was begun that takes a difference away, such as staging it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LeftPlace {
+    /// The side with the keyboard, and the caret there.
+    caret: (ComparedSide, TextPosition),
+    /// The line of the right text at which the difference begins.
+    line: LineIndex,
+}
+
 impl ComparisonDocument {
+    /// Notes that the difference that begins at `line` of the right text is about to go away, because another left text comes that has it already. The caret
+    /// then goes to the next difference that is left, unless it was moved by then (COMPARE-051).
+    pub fn leave_difference(&mut self, line: LineIndex, app: &App) {
+        self.leaves = self.caret_position(app).map(|caret| LeftPlace { caret, line });
+    }
+
+    /// Goes on from the difference that [`Self::leave_difference`] has named to the next one of `comparison`, or to the last one when none comes after. The
+    /// view moves only when that is not in view.
+    pub(crate) fn go_on(&mut self, comparison: &TextComparison, context: &mut Context<'_, Self>) {
+        let Some(place) = self.leaves.take().filter(|left| self.caret_position(context) == Some(left.caret)) else { return };
+        let row = comparison.row_of(ComparedSide::Right, place.line).unwrap_or_else(|| comparison.row_count());
+        let Some(last) = comparison.difference_count().checked_sub(1) else { return };
+        if let Some(difference) = comparison.difference(comparison.first_difference_after(row).min(last)) {
+            self.show_difference_at(comparison, difference, PlaceToShow::CaretInMiddle, context);
+        }
+    }
+
+    /// Returns the side with the keyboard and the caret there, or `None` without a text.
+    fn caret_position(&self, app: &App) -> Option<(ComparedSide, TextPosition)> {
+        let side = self.keyboard_side();
+        let model = self.editor(side).read(app).model()?;
+        Some((side, model.snapshot().position_of(model.selection().head)))
+    }
+
     /// Goes to the neighboring difference in `direction` from the caret's row, or on to the next file (COMPARE-041), or says that there is none.
     ///
     /// # Errors
@@ -85,8 +118,13 @@ impl ComparisonDocument {
     /// Puts the caret at the start of `difference`, in the side with the keyboard when it has lines there and otherwise in the other one, or where
     /// it is in the text that is shown alone. The other side comes along, also while each scrolls by itself (COMPARE-043).
     fn show_difference(&mut self, comparison: &TextComparison, difference: TextDifference, context: &mut Context<'_, Self>) {
+        let place = PlaceToShow::CaretAboveRows(difference.rows.len());
+        self.show_difference_at(comparison, difference, place, context);
+    }
+
+    /// Puts the caret into `difference` as [`Self::show_difference`] does, and scrolls to `place`.
+    fn show_difference_at(&mut self, comparison: &TextComparison, difference: TextDifference, place: PlaceToShow, context: &mut Context<'_, Self>) {
         if let Some(side) = self.mode.only_side() {
-            let place = PlaceToShow::CaretAboveRows(difference.rows.len());
             self.put_caret(side, TextPosition { line: stop_line(comparison, &difference, side), ..TextPosition::default() }, place, context);
             return;
         }
@@ -99,7 +137,6 @@ impl ComparisonDocument {
             ComparedSide::Left => difference.left_lines,
             ComparedSide::Right => difference.right_lines,
         };
-        let place = PlaceToShow::CaretAboveRows(difference.rows.len());
         self.put_caret(side, TextPosition { line: lines.start, ..TextPosition::default() }, place, context);
         self.bring_together(side, context);
     }

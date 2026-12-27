@@ -8,7 +8,7 @@ use std::{
 use gpui::{App, Entity, Focusable as _, Modifiers, VisualTestContext, px, size};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
-use rustide_text::{ComparedSide, TextEncoding};
+use rustide_text::{ComparedSide, LineIndex, TextEncoding};
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, MainWindow, SolutionService, StatusMessage, install_key_bindings};
 use rustide_workspace::TextFile;
 
@@ -764,6 +764,35 @@ fn open_kept_as_when_the_tab_is_there_should_take_the_new_earlier_version() {
     assert_eq!(fixture.context.read(|app| fixture.documents.read(app).documents().len()), 1);
 }
 
+/// Covers COMPARE-051: when a new left text has the difference that was left, the caret goes on to the next one, also from a removed line, and to the last one
+/// when none comes after. A caret that was moved in the meantime stays.
+#[test]
+fn leave_difference_when_a_new_left_text_comes_should_go_on_to_the_next_difference() {
+    let without = |from: &str, to: &str| EARLIER_WITH_THREE.replace(from, to);
+    let cases = [
+        ("a removed line", "1", 3, without("gone\n", ""), false, (ComparedSide::Left, 5)),
+        ("the last one", "2", 4, without("five old", "five new"), false, (ComparedSide::Left, 4)),
+        ("the caret was moved", "0", 1, without("two old", "two new"), true, (ComparedSide::Right, 5)),
+    ];
+    for (case, index, line, earlier, is_moved, expected) in cases {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let (file, comparison) = compare(&fixture, EARLIER_WITH_THREE, NOW_WITH_THREE).expect("the comparison opens");
+        fixture.run("comparison.go-to-difference", &[("index", index)]);
+
+        // Act
+        fixture.context.update(|app| comparison.update(app, |view, context| view.leave_difference(LineIndex::new(line), context)));
+        if is_moved {
+            fixture.run("comparison.go-to-difference", &[("index", "2")]);
+        }
+        fixture.context.update(|app| comparison.update(app, |view, context| view.take_earlier_version(comparison_of(file, &earlier), context)));
+        fixture.wait_for_structure();
+
+        // Assert
+        assert_eq!(difference_count(&fixture, &comparison, ComparedSide::Right), Some(2), "{case}");
+        assert_eq!(place(&fixture, &comparison), expected, "{case}");
+    }
+}
 /// Covers COMPARE-063: a text that cannot be read says why, the other one stays readable, and reading it again shows it once it can be read.
 #[test]
 fn read_again_when_the_right_text_can_be_read_now_should_compare_it() {

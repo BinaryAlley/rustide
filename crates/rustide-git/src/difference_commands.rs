@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui::{App, Context, Entity, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, PermissionNeed};
 use rustide_editor_view::{ChosenDifference, ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, FileAction, active_comparison};
-use rustide_text::ComparedSide;
+use rustide_text::{ComparedSide, LineIndex};
 use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, StatusMessage, SystemEncoding};
 
 use crate::{
@@ -132,12 +132,17 @@ impl GitService {
         context: &mut Context<'_, Self>,
     ) -> Result<Option<Arc<IndexPart>>, String> {
         let Some(deed) = DifferenceDeed::of(command) else { return Ok(None) };
-        let part = self.part_for(deed, arguments, context);
-        self.tell_person(part, context).map(|found| Some(Arc::new(found)))
+        let found = self.part_for(deed, arguments, context);
+        let (view, line, part) = self.tell_person(found, context)?;
+        if self.followed_comparisons.iter().any(|known| known.is_in(&view.downgrade()) && known.loses_what_is_staged()) {
+            view.update(context, |shown, view_context| shown.leave_difference(line, view_context));
+        }
+        Ok(Some(Arc::new(part)))
     }
 
-    /// Returns the lines that `deed` moves in or out of the index with `arguments`.
-    fn part_for(&self, deed: DifferenceDeed, arguments: &CommandArguments, app: &App) -> Result<IndexPart, String> {
+    /// Returns the lines that `deed` moves in or out of the index with `arguments`, after the comparison that they are in and the line of its right text at
+    /// which they begin.
+    fn part_for(&self, deed: DifferenceDeed, arguments: &CommandArguments, app: &App) -> Result<(Entity<ComparisonDocument>, LineIndex, IndexPart), String> {
         let view = self.check_deed(deed, app)?;
         let shown = view.read(app);
         let chosen = shown.chosen_difference(arguments, deed.done(), app)?;
@@ -147,7 +152,8 @@ impl GitService {
         let committed_path = document_path_in(&snapshot.top_folder, shown.earlier_path()).ok_or_else(no_file)?;
         let into = if deed == DifferenceDeed::Stage { ComparedSide::Left } else { ComparedSide::Right };
         let part = IndexPart::new((path, committed_path), &chosen.comparison, (chosen.index, &chosen.part), into, SystemEncoding::detection(app));
-        part.ok_or_else(|| "The texts are not compared yet.".to_owned())
+        let part = part.ok_or_else(|| "The texts are not compared yet.".to_owned())?;
+        Ok((view, chosen.part.right_lines.start, part))
     }
 
     /// Returns the active comparison when `deed` can be done in it and it has a difference.

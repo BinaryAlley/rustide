@@ -142,6 +142,53 @@ fn stage_difference_when_others_were_staged_before_should_add_to_them() {
     assert!(said.contains("already"), "{said}");
 }
 
+/// Returns the texts of the added lines of each difference in `shown`, and the 1-based line of the caret at the right.
+fn left_to_stage(shown: &Value) -> (Vec<String>, Value) {
+    let differences = shown["differences"].as_array().cloned().unwrap_or_default();
+    let first_line = |difference: &Value| difference["right"]["lines"][0]["text"].as_str().unwrap_or_default().trim_end().to_owned();
+    (differences.iter().map(first_line).collect(), shown["right"]["caret"]["line"].clone())
+}
+
+/// Covers COMPARE-051 and COMPARE-080: in a comparison from the section Changes, a change that was staged goes away, and the caret goes to the next one that is
+/// left, or to the last one. It stays when none is left.
+#[test]
+fn stage_difference_when_the_comparison_is_of_changes_should_leave_what_is_not_staged_yet() {
+    for (first, remaining, caret, second_caret) in [("0", "5", 6, 6), ("1", "2", 2, 2)] {
+        // Arrange
+        let mut window = comparing(COMMITTED, Some("changes")).expect("the comparison opens");
+        window.run("comparison.go-to-difference", &[("index", first)]);
+
+        // Act
+        run(&mut window, STAGE, &[("index", first)]);
+        let after_first = window.wait_state("comparison.active", |state| state["differenceCount"] == json!(1) && state["isComputing"] == json!(false));
+        run(&mut window, STAGE, &[("index", "0")]);
+        let after_both = window.wait_state("comparison.active", |state| state["differenceCount"] == json!(0) && state["isComputing"] == json!(false));
+
+        // Assert
+        assert_eq!(after_first["left"]["version"], json!("staged"), "{after_first}");
+        assert_eq!(left_to_stage(&after_first), (vec![remaining.to_owned()], json!(caret)), "staged first: {first}");
+        assert_eq!(left_to_stage(&after_both), (Vec::new(), json!(second_caret)), "staged first: {first}");
+        assert!(is_staged(&window, CHANGED), "{:?}", window.repo.git(["show", &format!(":{FILE}")]));
+    }
+}
+
+/// Covers COMPARE-051: what another program stages goes away too, and the caret stays where it is.
+#[test]
+fn comparison_of_changes_when_another_program_stages_should_keep_the_caret() {
+    // Arrange
+    let mut window = comparing(COMMITTED, Some("changes")).expect("the comparison opens");
+    window.run("comparison.go-to-difference", &[("index", "0")]);
+
+    // Act
+    window.repo.write(FILE, "one\n2\n2b\nthree\nfour\nfive\n").and_then(|()| window.repo.git(["add", "--all"])).expect("git works");
+    window.repo.write(FILE, CHANGED).expect("the file can be written");
+    window.run("git.refresh", &[]);
+    let after = window.wait_state("comparison.active", |state| state["differenceCount"] == json!(1) && state["isComputing"] == json!(false));
+
+    // Assert
+    assert_eq!(left_to_stage(&after), (vec!["5".to_owned()], json!(2)), "{after}");
+}
+
 /// Covers COMPARE-081: in the comparison of staged changes a difference is unstaged, and the file stays as it is.
 #[test]
 fn unstage_difference_when_run_should_take_it_out_of_the_index_only() {

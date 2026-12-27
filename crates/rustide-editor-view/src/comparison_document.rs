@@ -36,6 +36,7 @@ use crate::{
     comparison_access::{FollowedPaths, number_of_name},
     comparison_file_list::PlaceInFileList,
     comparison_modes::{ComparisonMode, DISPLAY_MODE, DifferenceDisplay, OptionsMenu, VIEW_MODE},
+    comparison_moving::LeftPlace,
     comparison_options::ComparisonOptions,
     comparison_state::lines_on,
     comparison_summary::{ShownLines, compared_rows},
@@ -190,6 +191,8 @@ pub struct ComparisonDocument {
     pub(crate) comparing: Option<(Task<()>, Arc<AtomicBool>)>,
     /// Whether the first difference is still to be shown, which it is when it is found, unless somebody has scrolled by then (COMPARE-015).
     pub(crate) shows_first_difference: bool,
+    /// The place of a difference that is about to go away, from which the caret goes on (COMPARE-051).
+    pub(crate) leaves: Option<LeftPlace>,
     /// Which way the file was gone to: backwards, the last difference is shown in place of the first one (COMPARE-041).
     pub(crate) begins_going: StepDirection,
     /// The list of files that the comparison belongs to, if it does.
@@ -348,6 +351,7 @@ impl ComparisonDocument {
             compared: None,
             comparing: None,
             shows_first_difference: true,
+            leaves: None,
             begins_going: StepDirection::Next,
             in_list: None,
             left_share: 0.5,
@@ -608,6 +612,9 @@ impl ComparisonDocument {
         if mem::take(&mut self.shows_first_difference) && is_untouched {
             self.show_difference_at_start(comparison, context);
             self.bring_together(self.keyboard_side(), context);
+        }
+        if is_left_text_new {
+            self.go_on(comparison, context);
         }
         context.notify();
     }

@@ -132,6 +132,52 @@ fn comparison_when_the_staged_version_has_no_text_any_more_should_keep_the_one_i
     assert!(changes.bar_text().contains("staged version"), "message bar: {}", changes.bar_text());
 }
 
+/// Covers COMPARE-051 and COMPARE-071: a comparison from the section Changes has the staged version at its left as soon as there is one, and the last commit
+/// again when there is none any more, in one tab. One that was opened without a section stays that with the last commit.
+#[test]
+fn comparison_when_something_is_staged_or_nothing_any_more_should_show_what_is_not_staged_yet() {
+    for (section, expected) in [(Some("changes"), ["committed\n", "staged\n", "committed\n"]), (None, ["committed\n"; 3])] {
+        // Arrange
+        let RepositoryReading::Ready(snapshot) = reading(FIRST, vec![modified(FILE)]) else { continue };
+        let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+        changes.git.shell.reader.answer_committed_file(FIRST, FILE, Some("committed\n"));
+        let path = work_path(FILE).to_string_lossy().into_owned();
+        let arguments: Vec<(&str, &str)> = [("path", path.as_str())].into_iter().chain(section.map(|name| ("section", name))).collect();
+        changes.run(COMPARE, &arguments);
+        changes.git.window.run_until_parked();
+        let left = |known: &ChangesWindow| shown(known).map(|([name, _], [text, _])| (name, text)).unwrap_or_default();
+        let at_first = left(&changes);
+
+        // Act
+        stage(&changes, "staged\n");
+        read_again(&mut changes, reading(FIRST, vec![staged(FILE), modified(FILE)]));
+        let while_staged = left(&changes);
+        changes.git.shell.reader.answer_committed_file(IndexStage::Staged.name(), FILE, None);
+        read_again(&mut changes, reading(FIRST, vec![modified(FILE)]));
+        let after = left(&changes);
+
+        // Assert
+        assert_eq!([&at_first.1, &while_staged.1, &after.1], expected, "section: {section:?}");
+        assert_eq!(while_staged.0 == "Cart.cs (Staged)", section.is_some(), "section: {section:?}, {while_staged:?}");
+        assert_eq!((after, tab_count(&changes)), (at_first, 1), "section: {section:?}");
+    }
+}
+
+/// Covers COMPARE-051: after a commit of the staged part, a comparison from the section Changes has the new last commit at its left.
+#[test]
+fn comparison_when_the_staged_part_is_committed_should_compare_the_rest_with_the_new_commit() {
+    // Arrange
+    let mut changes = window_comparing("changes").expect("the comparison opens");
+    changes.git.shell.reader.answer_committed_file(LATER, FILE, Some("staged\n"));
+
+    // Act
+    read_again(&mut changes, reading(LATER, vec![modified(FILE)]));
+
+    // Assert
+    let (names, texts) = shown(&changes).expect("a comparison is shown");
+    assert_eq!((names[0].as_str(), texts[0].as_str()), ("Cart.cs (e5f6a7b8)", "staged\n"));
+}
+
 /// Covers COMPARE-051: a reading after which both versions are the same reads no text, and a closed comparison is not followed.
 #[test]
 fn comparison_when_its_versions_are_the_same_or_it_is_closed_should_read_nothing() {

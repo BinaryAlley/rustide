@@ -11,7 +11,7 @@ use crate::{
     ChangeKind, ChangeSection, ChangedFile, GitService, IndexStage, RepositoryPath, RepositorySnapshot,
     changes_rows::absolute_os_path,
     changes_window::short_id,
-    compare_commands::NO_STAGED_TEXT,
+    compare_commands::{NO_COMMITTED_TEXT, NO_STAGED_TEXT},
     compare_conflict::ConflictSides,
     compared_versions::{AskedComparison, ReadComparison, ReadVersions, ShownVersions, WantedRight, WantedVersion, WantedVersions},
     difference_commands::ComparedStages,
@@ -20,13 +20,16 @@ use crate::{
 /// What the tab of a comparison with the staged version is kept as, whichever that is (COMPARE-051).
 const STAGED_VERSION: &str = "the staged version";
 
+/// What the tab of a comparison from the section Changes is kept as, whichever version is at its left.
+const NOT_STAGED_YET: &str = "what is not staged yet";
+
 /// Which versions of a file that Git's index has part in are compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IndexComparison {
     /// The last commit with the staged version.
     CommitWithStaged,
-    /// The staged version with the file.
-    StagedWithFile,
+    /// What is not staged yet: the staged version with the file, or the last commit with it while nothing of the file is staged.
+    NotStagedYet,
     /// Two versions of a file in conflict.
     Conflict(ConflictSides),
 }
@@ -70,9 +73,14 @@ impl FollowedComparison {
     pub(crate) const fn stages(&self) -> Option<ComparedStages> {
         match self.kind {
             IndexComparison::CommitWithStaged => Some(ComparedStages::CommitWithStaged),
-            IndexComparison::StagedWithFile => Some(ComparedStages::WithFile),
+            IndexComparison::NotStagedYet => Some(ComparedStages::WithFile),
             IndexComparison::Conflict(_) => None,
         }
+    }
+
+    /// Returns whether a difference goes away from it when it is staged.
+    pub(crate) fn loses_what_is_staged(&self) -> bool {
+        self.kind == IndexComparison::NotStagedYet
     }
 }
 
@@ -90,18 +98,20 @@ impl IndexComparison {
         let in_stage =
             |stage: IndexStage, name: VersionName| WantedVersion { revision: Some(stage.name().to_owned()), place: place.clone(), path: path.clone(), name };
         let staged = in_stage(IndexStage::Staged, VersionName::new("Staged", "staged").told_at_left());
+        // The file can have had another name in the last commit, which the change in `section` tells.
+        let in_last_commit = |section: ChangeSection| {
+            let commit = snapshot.commit.clone().ok_or_else(|| "The repository has no commit to compare with yet.".to_owned())?;
+            let earlier_place = change_in(snapshot, section, place).and_then(|file| file.old_path.clone()).unwrap_or_else(|| place.clone());
+            let earlier_path = on_this_computer(&earlier_place)?;
+            Ok::<_, String>(WantedVersion { name: short_id(&commit).into(), revision: Some(commit), place: earlier_place, path: earlier_path })
+        };
         let (left, right, kept_as) = match self {
-            Self::CommitWithStaged => {
-                let commit = snapshot.commit.clone().ok_or_else(|| "The repository has no commit to compare with yet.".to_owned())?;
-                let entry = change_in(snapshot, ChangeSection::Staged, place);
-                let earlier_place = entry.and_then(|file| file.old_path.clone()).unwrap_or_else(|| place.clone());
-                let earlier_path = on_this_computer(&earlier_place)?;
-                let left = WantedVersion { name: short_id(&commit).into(), revision: Some(commit), place: earlier_place, path: earlier_path };
-                (left, WantedRight::Version(staged), STAGED_VERSION)
-            }
-            Self::StagedWithFile => {
+            Self::CommitWithStaged => (in_last_commit(ChangeSection::Staged)?, WantedRight::Version(staged), STAGED_VERSION),
+            Self::NotStagedYet => {
+                let is_staged = change_in(snapshot, ChangeSection::Staged, place).is_some();
+                let left = if is_staged { staged } else { in_last_commit(ChangeSection::Changes)? };
                 let is_deleted = change_in(snapshot, ChangeSection::Changes, place).is_some_and(|file| file.kind == ChangeKind::Deleted);
-                (staged, if is_deleted { WantedRight::DeletedFile(path) } else { WantedRight::File(path) }, STAGED_VERSION)
+                (left, if is_deleted { WantedRight::DeletedFile(path) } else { WantedRight::File(path) }, NOT_STAGED_YET)
             }
             Self::Conflict(sides) => {
                 change_in(snapshot, ChangeSection::Unmerged, place).ok_or_else(|| "This file is not in conflict.".to_owned())?;
@@ -126,9 +136,9 @@ impl GitService {
         match section {
             Some(ChangeSection::Staged) if is_staged => Ok(Some(IndexComparison::CommitWithStaged)),
             Some(ChangeSection::Staged) => Err("This file has no staged changes.".to_owned()),
-            Some(ChangeSection::Changes) if is_staged => Ok(Some(IndexComparison::StagedWithFile)),
+            Some(ChangeSection::Changes) => Ok(Some(IndexComparison::NotStagedYet)),
             Some(ChangeSection::Unmerged) => Err("The versions of a file in conflict are compared with the commands for conflicts.".to_owned()),
-            Some(ChangeSection::Changes) | None => Ok(None),
+            None => Ok(None),
         }
     }
 
@@ -204,10 +214,12 @@ impl GitService {
     fn take_versions(&mut self, view: &WeakEntity<ComparisonDocument>, number: u64, versions: ReadVersions, context: &mut Context<'_, Self>) {
         let Some(known) = self.followed_comparisons.iter_mut().find(|known| known.view == *view && known.look_count == number) else { return };
         known.shown = versions.shown;
+        // This look is the last one, so the state is the one that it was started with.
+        let is_staged = self.state.snapshot().is_some_and(|snapshot| change_in(snapshot, ChangeSection::Staged, &known.place).is_some());
         let taken = match versions.comparison {
             ReadComparison::Both(comparison) => view.update(context, |shown, view_context| shown.take_versions(comparison, view_context)),
             ReadComparison::WithFile(comparison) | ReadComparison::WithDeletedFile(comparison) if keeps_text(view, &comparison, context) => {
-                self.show_information(NO_STAGED_TEXT, context);
+                self.show_information(if is_staged { NO_STAGED_TEXT } else { NO_COMMITTED_TEXT }, context);
                 Ok(())
             }
             ReadComparison::WithFile(comparison) | ReadComparison::WithDeletedFile(comparison) => {
