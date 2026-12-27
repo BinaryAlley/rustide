@@ -197,6 +197,10 @@ THEMEDARK-175 to THEMEDARK-183.
   - The details can be those of a commit that the history does not list, because it is on another branch or the history is
     still being read (decision). The commit is then read by its id, and the selected row of the history stays. When there
     is no such commit, the message bar says so. While the window is not open, the command answers that.
+  - "Open in New Tab" shows the same comparison and the same tree of files, side by side as in the details, with a chosen
+    file and collapsed folders of its own (decision).
+  - Selecting a file, in the details or in such a tab, runs `git.choose-commit-file` (COMPARE-100). `git.commit-files`
+    (GITHISTORY-091) goes on telling the files of the details in the window, not those of a tab (decision).
   - "Reset ▾" holds "Reset and Keep Changes (--mixed)" and "Reset and Delete Changes (--hard)" (GITHISTORY-061).
   - "..." beside it holds "New Tag..."; "Cherry-Pick", disabled for a commit of the current branch; "Copy Commit ID" and
     "Copy Commit Details"; and "Go to Parent" (Alt+PgDn).

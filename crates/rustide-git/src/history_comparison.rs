@@ -1,16 +1,16 @@
-//! The comparison in the details of a commit in the Git Repository window (GITHISTORY-050, COMPARE-072).
+//! The comparison in the details of a commit, in the Git Repository window and in a tab (GITHISTORY-050, COMPARE-072).
 
 use std::mem;
 
 use gpui::{
-    AnyElement, AsyncApp, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, Styled as _, Task,
-    WeakEntity, Window, div,
+    AnyElement, AsyncApp, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+    Styled as _, Task, WeakEntity, Window, div,
 };
 use rustide_editor_view::{ComparisonDocument, ComparisonOfVersions};
 use rustide_theme::Theme;
 use rustide_user_interface::{DocumentView as _, DocumentVisibility, to_color, to_pixels};
 
-use crate::{GitRepositoryWindow, RepositoryPath};
+use crate::{GitService, RepositoryPath, commit_details_files::CommitDetailsFiles};
 
 /// The comparison of the file that is selected in the details of a commit.
 pub(crate) struct DetailsComparison {
@@ -20,7 +20,7 @@ pub(crate) struct DetailsComparison {
     shown: ShownComparison,
     /// The comparison that was replaced, until it is known whether it had the keyboard.
     replaced: Option<Entity<ComparisonDocument>>,
-    /// Where the window's tab is, which the comparison is told.
+    /// Where the tab with the details is, which the comparison is told.
     visibility: DocumentVisibility,
     /// The reading of the versions, which ends when it is dropped.
     reading: Option<Task<()>>,
@@ -37,7 +37,7 @@ enum ShownComparison {
 }
 
 impl DetailsComparison {
-    /// Creates it for a window that shows no details, whose tab is not open yet.
+    /// Creates it for a tab that shows no details and is not open yet.
     pub(crate) const fn new() -> Self {
         Self { wanted: None, shown: ShownComparison::Nothing, replaced: None, visibility: DocumentVisibility::Hidden, reading: None }
     }
@@ -64,25 +64,23 @@ impl DetailsComparison {
     }
 }
 
-impl GitRepositoryWindow {
-    /// Shows the comparison of the file that is selected in the details, once its versions are read. Until then the one before stays. Without details there is
-    /// none.
-    pub(crate) fn follow_selected_file(&mut self, context: &mut Context<'_, Self>) {
-        let wanted = self.selected_file_of_details();
-        if wanted == self.details_comparison.wanted {
+impl CommitDetailsFiles {
+    /// Shows the comparison of `wanted`, a commit and a file in it, once its versions are read. Until then the one before stays. Without a file there is none.
+    pub(crate) fn follow_chosen_file(&mut self, wanted: Option<(String, RepositoryPath)>, service: &Entity<GitService>, context: &mut Context<'_, Self>) {
+        if wanted == self.comparison.wanted {
             return;
         }
-        self.details_comparison.wanted.clone_from(&wanted);
+        self.comparison.wanted.clone_from(&wanted);
         let Some((commit, file)) = wanted else {
-            self.details_comparison.reading = None;
+            self.comparison.reading = None;
             self.replace_comparison(ShownComparison::Nothing);
             context.notify();
             return;
         };
-        let reading = self.service.read(context).read_with_previous(&file, &commit, context);
-        self.details_comparison.reading = Some(context.spawn(async move |window: WeakEntity<Self>, task_context: &mut AsyncApp| {
+        let reading = service.read(context).read_with_previous(&file, &commit, context);
+        self.comparison.reading = Some(context.spawn(async move |details: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let versions = reading.await;
-            let shown = window.update(task_context, |this, update_context| this.show_details_comparison(versions, update_context));
+            let shown = details.update(task_context, |this, update_context| this.show_details_comparison(versions, update_context));
             tracing::trace!(is_there = shown.is_ok(), "a file of a commit was read");
         }));
     }
@@ -91,7 +89,7 @@ impl GitRepositoryWindow {
     fn show_details_comparison(&mut self, versions: Result<ComparisonOfVersions, String>, context: &mut Context<'_, Self>) {
         let shown = match versions.and_then(|both| both.create(context)) {
             Ok(view) => {
-                let visibility = self.details_comparison.visibility;
+                let visibility = self.comparison.visibility;
                 view.update(context, |created, view_context| created.set_visibility(visibility, view_context));
                 ShownComparison::Comparison(view)
             }
@@ -103,25 +101,25 @@ impl GitRepositoryWindow {
 
     /// Puts `shown` in the place of what is there.
     fn replace_comparison(&mut self, shown: ShownComparison) {
-        if let ShownComparison::Comparison(before) = mem::replace(&mut self.details_comparison.shown, shown) {
+        if let ShownComparison::Comparison(before) = mem::replace(&mut self.comparison.shown, shown) {
             // One that was never drawn cannot have the keyboard.
-            self.details_comparison.replaced.get_or_insert(before);
+            self.comparison.replaced.get_or_insert(before);
         }
     }
 
-    /// Gives the keyboard to what stands in the place of a comparison that had it, or to the window when nothing does.
-    pub(crate) fn keep_keyboard_of_comparison(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let had_keyboard = self.details_comparison.replaced.take().is_some_and(|before| before.focus_handle(context).contains_focused(window, context));
+    /// Gives the keyboard to what stands in the place of a comparison that had it, or to `tab`, which shows the details, when nothing does.
+    pub(crate) fn keep_keyboard_of_comparison(&mut self, tab: &FocusHandle, window: &mut Window, context: &mut Context<'_, Self>) {
+        let had_keyboard = self.comparison.replaced.take().is_some_and(|before| before.focus_handle(context).contains_focused(window, context));
         if had_keyboard {
-            let handle = self.details_comparison.view().map_or_else(|| self.focus_handle(context), |view| view.focus_handle(context));
+            let handle = self.comparison.view().map_or_else(|| tab.clone(), |view| view.focus_handle(context));
             window.defer(context, move |deferred_window, app| deferred_window.focus(&handle, app));
         }
     }
 
-    /// Tells the comparison where the window's tab is.
+    /// Tells the comparison where the tab with the details is.
     pub(crate) fn set_comparison_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
-        self.details_comparison.visibility = visibility;
-        if let Some(view) = self.details_comparison.view().cloned() {
+        self.comparison.visibility = visibility;
+        if let Some(view) = self.comparison.view().cloned() {
             view.update(context, |shown, view_context| shown.set_visibility(visibility, view_context));
         }
     }

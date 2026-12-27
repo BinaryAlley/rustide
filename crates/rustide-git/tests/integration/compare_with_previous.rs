@@ -7,19 +7,22 @@ use rustide_git::{
     fixtures::{RepositorySnapshotOverrides, TestRepository},
 };
 use rustide_testkit::Override;
-use rustide_user_interface::active_document;
+use rustide_user_interface::{ClosedFolder, ClosedFolders, active_document};
 use serde_json::{Value, json};
 
 use crate::{
     agent_folders::{OUTSIDE_REFUSAL, path_in_repository, run_as_agent, window_above_the_solution},
     changes_window::{ChangesWindow, snapshot_of},
     compare_staged::{line_above_one_editor, shown},
-    git_shell::work_path,
+    git_shell::{GitShell, work_path},
     repository_window::{RepositoryWindow, example_repository},
 };
 
 /// The command.
 const COMPARE: &str = "git.compare-with-previous";
+
+/// The command that chooses a file in the details of a commit.
+const CHOOSE: &str = "git.choose-commit-file";
 
 /// The commit whose files are compared.
 const COMMIT: &str = "c1c2c3c4c5c6c7c8c9c0c1c2c3c4c5c6c7c8c9c0";
@@ -253,6 +256,121 @@ fn commit_details_when_shown_should_hold_the_comparison_of_the_chosen_file() {
     assert_eq!(went, CommandOutcome::Completed);
     assert_eq!(documents["documents"].as_array().map(Vec::len), Some(1), "{documents}");
     assert_eq!(closed, Value::Null);
+}
+
+/// Returns whether `state` tells the comparison of the file called `name`, with its differences.
+fn is_comparison_of(state: &Value, name: &str) -> bool {
+    state["right"]["name"] == json!(name) && state["differenceCount"].is_number()
+}
+
+/// Opens the window over a repository whose newest commit changes `src/Order.cs` and adds `src/Zone.cs`, and returns it with the id of that commit.
+///
+/// # Errors
+///
+/// Returns why that could not be set up.
+fn window_with_two_files() -> Result<(RepositoryWindow, String), String> {
+    let repository = example_repository();
+    repository.write("src/Order.cs", "order\nsecond\n").map_err(|error| error.to_string())?;
+    repository.commit_file("src/Zone.cs", "zone\n").map_err(|error| error.to_string())?;
+    let commit = repository.git(["rev-parse", "HEAD"]).map_err(|error| error.to_string())?.trim().to_owned();
+    Ok((open(repository)?, commit))
+}
+
+/// Covers GITHISTORY-050 and COMPARE-072: the tab with the details of a commit holds the comparison of the topmost file, then that of the file that is clicked,
+/// and a double click opens a tab of its own. The details in the window keep their own file.
+#[test]
+fn commit_details_tab_when_opened_should_hold_the_comparison_of_the_chosen_file() {
+    // Arrange
+    let (mut window, commit) = window_with_two_files().expect("the window opens");
+    drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+    window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+
+    // Act
+    let opened = window.run("git.open-commit-details-in-new-tab", &[]);
+    let first = window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+    let is_drawn = window.is_drawn("git-commit-details-tab") && window.is_drawn("git-details-comparison-view");
+    window.click_at("git-commit-files-row-2");
+    let second = window.wait_state("comparison.active", |state| is_comparison_of(state, "Zone.cs"));
+    let went = window.run("comparison.go-to-difference", &[("index", "0")]);
+    drop(window.git.shell.run("view.git-repository", &[]));
+    let in_the_window = window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+
+    // Assert
+    assert_eq!(opened, CommandOutcome::Completed);
+    assert!(is_drawn, "the tab draws the comparison");
+    assert_eq!((&first["left"]["version"], first["right"]["version"].as_str()), (&json!(short_parent(&window)), commit.get(..8)), "{first}");
+    assert_eq!(second["left"]["version"], json!("Does not exist"), "{second}");
+    assert_eq!(went, CommandOutcome::Completed);
+    assert!(is_comparison_of(&in_the_window, "Order.cs"), "{in_the_window}");
+}
+
+/// Covers COMPARE-072 and COMPARE-100: the command chooses a file in the details, in the window and in a tab, and answers one that the commit does not change
+/// with a message. Without details it cannot run.
+#[test]
+fn choose_commit_file_when_run_should_show_the_comparison_of_that_file() {
+    for is_in_a_tab in [false, true] {
+        // Arrange
+        let (mut window, commit) = window_with_two_files().expect("the window opens");
+        let was_enabled = window.git.shell.is_enabled(CHOOSE);
+        drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+        window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+        if is_in_a_tab {
+            drop(window.run("git.open-commit-details-in-new-tab", &[]));
+            window.wait_state("comparison.active", |state| is_comparison_of(state, "Order.cs"));
+        }
+
+        // Act
+        let outcome = window.run(CHOOSE, &[("path", "src/Zone.cs")]);
+
+        // Assert
+        assert_eq!((was_enabled, outcome), (false, CommandOutcome::Completed), "in a tab: {is_in_a_tab}");
+        let state = window.wait_state("comparison.active", |state| is_comparison_of(state, "Zone.cs"));
+        assert!(is_comparison_of(&state, "Zone.cs"), "in a tab: {is_in_a_tab}, {state}");
+        let CommandOutcome::Failed { message } = window.run(CHOOSE, &[("path", "src/Cart.cs")]) else { panic!("in a tab: {is_in_a_tab}: it must fail") };
+        assert!(message.contains("not one of the files"), "in a tab: {is_in_a_tab}, {message}");
+    }
+}
+
+/// Covers COMPARE-104 and COMPARE-105: an agent chooses a file in its folders. It is refused any path that is closed to it, whether or not the commit has the
+/// file, also when the file was at one before, and what is shown stays.
+#[test]
+fn choose_commit_file_when_an_agent_runs_it_should_stay_in_its_folders() {
+    for is_in_a_tab in [false, true] {
+        // Arrange
+        let repository = example_repository();
+        repository.commit_file(".rustide/secret.txt", "a line that nobody else has\nand another one\n").expect("git works");
+        repository.write("src/Order.cs", "order\nsecond\n").expect("the file can be written");
+        repository.write(".rustide/kept.txt", "kept\n").expect("the file can be written");
+        repository.git(["mv", ".rustide/secret.txt", "src/Moved.txt"]).expect("git works");
+        repository.commit_file("src/Zone.cs", "zone\n").expect("git works");
+        repository.git(["add", "--all", "--force"]).expect("git works");
+        repository.git(["commit", "--quiet", "--amend", "--no-edit"]).expect("git works");
+        let commit = repository.git(["rev-parse", "HEAD"]).expect("the head").trim().to_owned();
+        let mut window = open(repository).expect("the window opens");
+        let closed = ClosedFolder::new(window.repo.folder().join(".rustide"), "This did not run. The folder is closed.");
+        window.git.shell.context.update(|app| ClosedFolders::close(app, closed));
+        drop(window.run("git.show-commit-details", &[("commit", &commit)]));
+        drop(window.wait_state("git.commit-files", |files| files["fileCount"] == json!(4)));
+        if is_in_a_tab {
+            drop(window.run("git.open-commit-details-in-new-tab", &[]));
+        }
+        window.wait_state("comparison.active", |state| is_comparison_of(state, "kept.txt"));
+        let choose = |shell: &GitShell, path: &str| run_as_agent(shell, None, &[], CHOOSE, &[("path", path)]);
+
+        // Act
+        let refused = [".rustide/kept.txt", ".rustide/not-there.txt", "src/Moved.txt"].map(|path| choose(&window.git.shell, path));
+        let still = window.git.state("comparison.active");
+        let chosen = choose(&window.git.shell, "src/Zone.cs");
+
+        // Assert
+        let [CommandOutcome::Failed { message }, others @ ..] = &refused else { panic!("in a tab: {is_in_a_tab}: {refused:?}") };
+        assert_eq!(message, "This did not run. The folder is closed.", "in a tab: {is_in_a_tab}");
+        assert!(others.iter().all(|other| *other == refused[0]), "in a tab: {is_in_a_tab}: {refused:?}");
+        assert!(is_comparison_of(&still, "kept.txt"), "in a tab: {is_in_a_tab}: {still}");
+        assert_eq!(chosen, CommandOutcome::Completed, "in a tab: {is_in_a_tab}");
+        let state = window.wait_state("comparison.active", |state| is_comparison_of(state, "Zone.cs"));
+        assert!(is_comparison_of(&state, "Zone.cs"), "in a tab: {is_in_a_tab}: {state}");
+    }
 }
 
 /// Returns the short id of the commit before the newest one.

@@ -26,12 +26,13 @@ use rustide_user_interface::{
 
 use crate::{
     ChangeKind, CommitFile, ComparedCommits, ComparedNames, ComparedWay, GitService, RepositoryPath, RepositoryReader,
+    agent_paths::{NO_SUCH_NAME, follow_then},
     changes_filter::ChangesFilter,
     changes_model::{SortColumn, shown_on_one_line},
     changes_rows::{absolute_os_path, list_path},
     commit_file_tree::CommitTreeRow,
     compare_commands::{CommittedReading, MISSING_VERSION, may_read},
-    compared_commits_access::{Asker, FollowedFiles, FollowedPlaces, NO_SUCH_NAME},
+    compared_commits_access::{Asker, FollowedFiles, FollowedPlaces},
     compared_commits_commands::{CHOOSE_COMPARED_FILE, SORT_COMPARED_FILES, TOGGLE_COMPARED_FOLDER, compared_files_menu},
     compared_files_layout::{ArrangedFiles, ComparedFilesLayout},
     files_section::{list_columns, menu_width, new_filter_field},
@@ -346,30 +347,6 @@ impl ComparedCommitsTab {
         }
     }
 
-    /// Checks in the background that `paths`, whose names were checked, lead where the agent that runs the command may use them, and then does `work` on its
-    /// behalf. When they do not, the agent is told so with a message, and nothing else happens.
-    fn check_then(
-        paths: Vec<PathBuf>,
-        access: FileAccess,
-        context: &Context<'_, Self>,
-        work: impl FnOnce(&mut Self, Result<(), String>, &mut Context<'_, Self>) + 'static,
-    ) -> Task<()> {
-        let origin = CommandDispatcher::origin(context);
-        let checking = context.background_spawn(async move { paths.iter().try_for_each(|path| access.check_on_disk(path)) });
-        context.spawn(async move |tab: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let checked = checking.await;
-            let done = task_context.update(|app| {
-                CommandDispatcher::run_for(app, origin, |origin_app| {
-                    if let Err(refusal) = &checked {
-                        StatusMessage::set(origin_app, refusal.clone());
-                    }
-                    tab.update(origin_app, |this, update_context| work(this, checked, update_context))
-                })
-            });
-            tracing::trace!(is_there = done.is_ok(), "the paths that an agent named were followed");
-        })
-    }
-
     /// Returns whether the tab compares the same two that `names` names, in either order, in the repository at `top_folder`.
     pub(crate) fn is_of(&self, top_folder: &Path, names: &ComparedNames) -> bool {
         let is_same = |one: [&String; 2], other: [&String; 2]| {
@@ -456,7 +433,7 @@ impl ComparedCommitsTab {
             return Ok(());
         }
         // A link can lead elsewhere since somebody looked. What is shown stays until it is known that the agent may use the file.
-        self.checking_file = Some(Self::check_then(named, access, context, move |this, checked, update_context| {
+        self.checking_file = Some(follow_then(named, access, context, move |this, checked, update_context| {
             this.checking_file = None;
             if checked.is_ok() {
                 this.show(&file, StepDirection::Next, update_context);
@@ -537,7 +514,7 @@ impl ComparedCommitsTab {
             return Ok(());
         }
         let folder = path.to_owned();
-        let checking = Self::check_then(named.into_iter().collect(), access, context, move |this, checked, update_context| {
+        let checking = follow_then(named.into_iter().collect(), access, context, move |this, checked, update_context| {
             if checked.is_ok() {
                 this.toggle_shown_folder(&folder, update_context);
             }

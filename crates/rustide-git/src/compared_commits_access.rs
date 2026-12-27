@@ -12,10 +12,7 @@ use rustide_commands::CommandOrigin;
 use rustide_platform::{PathDestination, PathMap, PathSet};
 use rustide_user_interface::FileAccess;
 
-use crate::{CommitFile, changes_filter::ChangesFilter, changes_rows::absolute_os_path};
-
-/// What is said of a name that no file on this computer can have.
-pub(crate) const NO_SUCH_NAME: &str = "This computer cannot have a file with this name.";
+use crate::{CommitFile, agent_paths::NO_SUCH_NAME, changes_filter::ChangesFilter, changes_rows::absolute_os_path};
 
 /// Where the paths of the files that differ were found to lead.
 ///

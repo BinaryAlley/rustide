@@ -47,6 +47,7 @@ use crate::{
         stage_markers_question, undo_question,
     },
     changes_selection::{SelectedPath, SelectedRows},
+    commit_details_files::register_commit_files,
     commit_files_state::CommitFilesState,
     commit_messages::{CommitMessages, committed_text},
     compare_commands::{OpenComparison, register_compare_with_unmodified},
@@ -897,6 +898,7 @@ impl GitService {
         register_compare_with_previous(app, service)?;
         register_compare_conflict(app, service)?;
         register_compared_commits(app, service)?;
+        register_commit_files(app)?;
         if let Err(reason) = register_compared_commits_state(app) {
             tracing::error!(reason, "the state of compared commits could not be registered");
         }

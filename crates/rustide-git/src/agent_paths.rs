@@ -1,0 +1,33 @@
+//! Following the paths of files that an agent names, before anything is done with them (COMPARE-105).
+
+use std::path::PathBuf;
+
+use gpui::{AppContext as _, AsyncApp, Context, Task, WeakEntity};
+use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage};
+
+/// What is said of a file whose name this computer cannot have, so that nobody can tell where it would lie.
+pub(crate) const NO_SUCH_NAME: &str = "This computer cannot have a file with this name.";
+
+/// Checks in the background that `paths`, whose names were checked, lead where the agent that runs the command may use them, and then does `work` on its
+/// behalf. When they do not, the agent is told so with a message, and `work` gets the refusal.
+pub(crate) fn follow_then<T: 'static>(
+    paths: Vec<PathBuf>,
+    access: FileAccess,
+    context: &Context<'_, T>,
+    work: impl FnOnce(&mut T, Result<(), String>, &mut Context<'_, T>) + 'static,
+) -> Task<()> {
+    let origin = CommandDispatcher::origin(context);
+    let checking = context.background_spawn(async move { paths.iter().try_for_each(|path| access.check_on_disk(path)) });
+    context.spawn(async move |view: WeakEntity<T>, task_context: &mut AsyncApp| {
+        let checked = checking.await;
+        let done = task_context.update(|app| {
+            CommandDispatcher::run_for(app, origin, |origin_app| {
+                if let Err(refusal) = &checked {
+                    StatusMessage::set(origin_app, refusal.clone());
+                }
+                view.update(origin_app, |this, update_context| work(this, checked, update_context))
+            })
+        });
+        tracing::trace!(is_there = done.is_ok(), "the paths that an agent named were followed");
+    })
+}

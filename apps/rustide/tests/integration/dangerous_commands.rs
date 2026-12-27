@@ -485,6 +485,7 @@ const HARMLESS: &[&str] = &[
     "git.cancel-identity",
     "git.cancel-new-tag",
     "git.cancel-squash-commits",
+    "git.choose-commit-file",
     "git.choose-compared-file",
     "git.clear-toggled-branches",
     "git.close-branch-picker",

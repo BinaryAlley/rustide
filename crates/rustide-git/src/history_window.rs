@@ -26,26 +26,26 @@ use rustide_user_interface::{
 };
 
 use crate::{
-    CommitCounts, CommitFile, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, DOWNLOAD_AUTHOR_IMAGES, GitMessage, GitService, HistoryCommit,
-    HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
+    CommitCounts, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, DOWNLOAD_AUTHOR_IMAGES, GitService, HistoryCommit, HistoryReading, HistoryRequest,
+    RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
     author_pictures::AuthorPictureCommit,
     bar_message::BarMessage,
-    commit_file_tree::{CommitFileTree, CommitTreeRow},
+    commit_details_files::{CommitDetailsFiles, CommitDetailsFilesEvent},
+    commit_file_tree::CommitTreeRow,
     compare_commands::may_read,
     git_commands::{CLOSE_MESSAGE, REFRESH},
     git_settings::CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
     history_author::{color_index, initials},
     history_commands::{
         AMEND_COMMIT_MESSAGE, CANCEL_EDIT_COMMIT_MESSAGE, CANCEL_NEW_TAG, CANCEL_SQUASH, CHECKOUT_BRANCH, CLEAR_TOGGLED_BRANCHES, CLOSE_COMMIT_DETAILS,
-        COMPARE_WITH_PREVIOUS, CONFIRM_NEW_TAG, CONFIRM_SQUASH, COPY_COMMIT_DETAILS, COPY_COMMIT_ID, EDIT_COMMIT_MESSAGE, FETCH, GO_TO_CHILD, GO_TO_PARENT,
-        GRAPH_COLOR_NAMES, KEY_CONTEXT, MANAGE_BRANCHES, NEW_TAG, OPEN_COMMIT_DETAILS_IN_TAB, PULL, PUSH, REVERT_COMMIT, SELECT_BRANCH, SELECT_COMMIT,
-        SELECT_COMMIT_WITH_CTRL, SET_BRANCH_FILTER, SET_HISTORY_FILTER, SET_NEW_TAG_MESSAGE, SET_NEW_TAG_NAME, SET_SQUASH_MESSAGE, SHOW_COMMIT_DETAILS,
-        SHOW_NEW_TAG_DIALOG, SHOW_SQUASH_DIALOG, SQUASH_COMMITS, SYNC, TOGGLE_BRANCH_FOLDER, TOGGLE_BRANCH_IN_HISTORY, TOGGLE_BRANCHES_PANE,
-        TOGGLE_COMMIT_DETAILS_FULL_HEIGHT, TOGGLE_FIRST_PARENT, TOGGLE_HISTORY_BAND, TOGGLE_LOCAL_BRANCH_LABELS, TOGGLE_REMOTE_BRANCH_LABELS,
-        TOGGLE_TAG_LABELS, TOGGLE_UNSYNCED_ONLY, VIEW_FILE_HISTORY, VIEW_GIT_REPOSITORY as OPEN_GIT_REPOSITORY, branch_context_menu, commit_context_menu,
-        commit_file_context_menu, details_changes_menu, details_more_menu, remote_folder_context_menu, reset_submenu, tag_context_menu, window_commands,
+        CONFIRM_NEW_TAG, CONFIRM_SQUASH, COPY_COMMIT_DETAILS, COPY_COMMIT_ID, EDIT_COMMIT_MESSAGE, FETCH, GO_TO_CHILD, GO_TO_PARENT, GRAPH_COLOR_NAMES,
+        KEY_CONTEXT, MANAGE_BRANCHES, NEW_TAG, OPEN_COMMIT_DETAILS_IN_TAB, PULL, PUSH, REVERT_COMMIT, SELECT_BRANCH, SELECT_COMMIT, SELECT_COMMIT_WITH_CTRL,
+        SET_BRANCH_FILTER, SET_HISTORY_FILTER, SET_NEW_TAG_MESSAGE, SET_NEW_TAG_NAME, SET_SQUASH_MESSAGE, SHOW_COMMIT_DETAILS, SHOW_NEW_TAG_DIALOG,
+        SHOW_SQUASH_DIALOG, SQUASH_COMMITS, SYNC, TOGGLE_BRANCH_FOLDER, TOGGLE_BRANCH_IN_HISTORY, TOGGLE_BRANCHES_PANE, TOGGLE_COMMIT_DETAILS_FULL_HEIGHT,
+        TOGGLE_FIRST_PARENT, TOGGLE_HISTORY_BAND, TOGGLE_LOCAL_BRANCH_LABELS, TOGGLE_REMOTE_BRANCH_LABELS, TOGGLE_TAG_LABELS, TOGGLE_UNSYNCED_ONLY,
+        VIEW_FILE_HISTORY, VIEW_GIT_REPOSITORY as OPEN_GIT_REPOSITORY, branch_context_menu, commit_context_menu, commit_file_context_menu,
+        details_changes_menu, details_more_menu, remote_folder_context_menu, reset_submenu, tag_context_menu, window_commands,
     },
-    history_comparison::DetailsComparison,
     history_details_tab::open_commit_details_tab,
     history_dialogs::{open_new_tag_dialog, open_squash_dialog},
     history_filter::{EarlierFilters, HistoryFilter, HistoryFilterField},
@@ -181,8 +181,7 @@ pub struct GitRepositoryWindow {
     branch_filter_field: Entity<TextField>,
     /// The box that filters the history (GITHISTORY-022).
     history_filter_field: Entity<TextField>,
-    /// The tree of the files of the commit whose details are shown (GITHISTORY-050).
-    details_tree: Entity<TreeView>,
+
     /// The box that edits the message of the newest commit (GITHISTORY-051), while it is edited.
     edit_message_field: Option<Entity<TextField>>,
     /// The text of the message being edited.
@@ -257,16 +256,8 @@ pub struct GitRepositoryWindow {
     is_details_full_height: bool,
     /// Whether the message of the newest commit is being edited (GITHISTORY-051).
     is_editing_message: bool,
-    /// The files of the commit whose details are shown.
-    details_files: Vec<CommitFile>,
-    /// The commit that `details_files` belong to.
-    details_files_commit: Option<String>,
-    /// The collapsed folders of the commit details' file tree.
-    details_collapsed: BTreeSet<String>,
-    /// The selected file of the commit details.
-    details_selected_file: Option<RepositoryPath>,
-    /// The comparison of that file with the version before (COMPARE-072).
-    pub(crate) details_comparison: DetailsComparison,
+    /// The files of that commit, with the comparison of the chosen one (COMPARE-072).
+    details_files: Entity<CommitDetailsFiles>,
     /// Whether the branches part at the left is collapsed to its strip (GITHISTORY-003).
     is_left_collapsed: bool,
     /// How wide the branches part is while it is not collapsed (GITHISTORY-003).
@@ -307,8 +298,7 @@ pub struct GitRepositoryWindow {
     refs_generation: u64,
     /// Goes up with each read of the commit sets.
     sets_generation: u64,
-    /// Goes up with each read of the files of a commit.
-    files_generation: u64,
+
     /// What was asked of the background task by state reads that went past the commits read so far.
     request_sender: Sender<WindowRequest>,
     /// The number of the service's state that the window last saw, to read the repository again when it changed (GITBASE-011).
@@ -353,23 +343,15 @@ impl GitRepositoryWindow {
             tree.mark_row_under_pointer(tree_context);
             tree
         });
-        let details_tree = context.new(|tree_context| {
-            let theme = ActiveTheme::of(tree_context);
-            let metrics = &theme.metrics;
-            let colors = &theme.colors;
-            TreeView::new()
-                .with_name("git-commit-files")
-                .without_status_slot()
-                .with_row_geometry(metrics.git_changes_tree_row_height, metrics.git_changes_tree_indent)
-                .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill)
-        });
+        let details_files = context.new(|files_context| CommitDetailsFiles::new(service, files_context));
         let (request_sender, requests) = async_channel::unbounded();
         let subscriptions = vec![
             context.observe(service, |this, _, context| this.service_changed(context)),
             context.subscribe(&branch_filter_field, |this, _, event: &TextFieldEvent, context| this.branch_filter_changed(event, context)),
             context.subscribe(&history_filter_field, |this, _, event: &TextFieldEvent, context| this.history_filter_changed(event, context)),
             context.subscribe(&tree, |this, _, event: &TreeViewEvent, context| this.tree_event(event, context)),
-            context.subscribe(&details_tree, |this, _, event: &TreeViewEvent, context| this.details_tree_event(event, context)),
+            context.observe(&details_files, |_, _, context| context.notify()),
+            context.subscribe(&details_files, |this, _, event, context| this.follow_details_files(event, context)),
             context.observe_global::<SettingsRegistry>(|this, context| {
                 this.request_author_pictures(&this.commits, context);
                 context.notify();
@@ -396,7 +378,6 @@ impl GitRepositoryWindow {
             tree,
             branch_filter_field,
             history_filter_field,
-            details_tree,
             edit_message_field: None,
             edited_message: String::new(),
             has_been_opened: false,
@@ -434,11 +415,8 @@ impl GitRepositoryWindow {
             finding_commit: None,
             is_details_full_height: false,
             is_editing_message: false,
-            details_files: Vec::new(),
-            details_files_commit: None,
-            details_collapsed: BTreeSet::new(),
-            details_selected_file: None,
-            details_comparison: DetailsComparison::new(),
+            details_files,
+
             is_left_collapsed: false,
             left_width: ActiveTheme::of(context).metrics.git_history_left_width.get(),
             divider_drag: None,
@@ -459,7 +437,6 @@ impl GitRepositoryWindow {
             history_generation: 0,
             refs_generation: 0,
             sets_generation: 0,
-            files_generation: 0,
             last_state_number: 0,
             last_refs_epoch: 0,
             pending_open: None,
@@ -1292,126 +1269,37 @@ impl GitRepositoryWindow {
         }
     }
 
-    /// Reads the files of the commit whose details are shown (GITHISTORY-050).
-    fn read_details_files(&mut self, context: &mut Context<'_, Self>) {
-        let Some(commit) = self.details_commit.clone() else {
-            self.details_files.clear();
-            self.details_files_commit = None;
-            return;
-        };
-        if self.details_files_commit.as_deref() == Some(commit.as_str()) {
-            return;
-        }
-        let Some(top_folder) = self.top_folder(context) else { return };
-        self.files_generation = self.files_generation.saturating_add(1);
-        let generation = self.files_generation;
-        self.details_files_commit = Some(commit.clone());
-        let commit_for_state = commit.clone();
-        self.service.update(context, |git, git_context| git.begin_commit_files(&commit_for_state, git_context));
-        let reader = self.service.read(context).repository_reader();
-        let window = context.weak_entity();
-        let read_top = top_folder;
-        let read_commit = commit.clone();
-        context
-            .spawn(async move |_, task_context: &mut AsyncApp| {
-                let reading = task_context.background_spawn(async move { reader.read_commit_files(&read_top, &read_commit) }).await;
-                if window.update(task_context, |this, update_context| this.files_arrived(generation, &commit, reading, update_context)).is_err() {
-                    tracing::debug!("the Git Repository window was gone before the files of the commit were read");
-                }
-            })
-            .detach();
-        context.notify();
+    /// Returns the files of the commit whose details are shown, which are none while no details are.
+    pub(crate) const fn details_files(&self) -> &Entity<CommitDetailsFiles> {
+        &self.details_files
     }
 
-    /// Takes over the files of a commit that were read (GITHISTORY-050).
-    fn files_arrived(&mut self, generation: u64, commit: &str, reading: Result<Vec<CommitFile>, GitMessage>, context: &mut Context<'_, Self>) {
-        if generation != self.files_generation || self.details_commit.as_deref() != Some(commit) {
-            return;
-        }
-        if let Ok(files) = reading {
-            self.details_selected_file = files.first().map(|file| file.path.clone());
-            let commit_for_state = commit.to_owned();
-            let files_for_state = files.clone();
-            self.service.update(context, |git, git_context| git.show_commit_files(&commit_for_state, files_for_state, git_context));
-            self.details_files = files;
-        } else {
-            self.details_files.clear();
-            self.details_selected_file = None;
-        }
-        self.sync_details_tree(context);
-        self.follow_selected_file(context);
-        context.notify();
+    /// Lets the files be those of the commit whose details are shown (GITHISTORY-050).
+    fn show_details_files(&self, context: &mut Context<'_, Self>) {
+        self.details_files.update(context, |files, files_context| files.show(self.details_commit.as_deref(), files_context));
     }
 
-    /// Gives the tree of the commit's files its rows (GITHISTORY-050).
-    fn sync_details_tree(&mut self, context: &mut Context<'_, Self>) {
-        let tree = CommitFileTree::build(&self.details_files, &self.details_collapsed);
-        let rows = Arc::new(tree.rows);
-        let selected_index = self.details_selected_file.as_ref().and_then(|path| rows.iter().position(|row| row.path.as_ref() == Some(path)));
-        let rows_for_source = Arc::clone(&rows);
-        self.details_tree.update(context, |tree_view, tree_context| {
-            tree_view.set_row_source(
-                rows.len(),
-                move |range, _| range.filter_map(|index| rows_for_source.get(index)).map(commit_file_tree_row).collect(),
-                selected_index,
-                tree_context,
-            );
-        });
-    }
-
-    /// Handles what the pointer and the keys do in the tree of the commit's files (GITHISTORY-050).
-    fn details_tree_event(&mut self, event: &TreeViewEvent, context: &mut Context<'_, Self>) {
-        let rows = CommitFileTree::build(&self.details_files, &self.details_collapsed).rows;
+    /// Puts the files of the commit into the state `git.commit-files` (GITHISTORY-091), and opens the context menu of a file.
+    fn follow_details_files(&mut self, event: &CommitDetailsFilesEvent, context: &mut Context<'_, Self>) {
+        let details = self.details_files.read(context);
         match event {
-            TreeViewEvent::Selected(index) => {
-                if let Some(CommitTreeRow { path: Some(path), .. }) = rows.get(*index) {
-                    self.details_selected_file = Some(path.clone());
-                    let selected_index = (*index < rows.len()).then_some(*index);
-                    self.details_tree.update(context, |tree, tree_context| tree.set_selected(selected_index, tree_context));
-                    self.follow_selected_file(context);
+            CommitDetailsFilesEvent::Began => {
+                if let Some(commit) = details.commit().map(str::to_owned) {
+                    self.service.update(context, |git, git_context| git.begin_commit_files(&commit, git_context));
                 }
             }
-            TreeViewEvent::Toggled(index) => {
-                if let Some(CommitTreeRow { is_folder: true, tooltip, .. }) = rows.get(*index) {
-                    let key = tooltip.clone();
-                    if !self.details_collapsed.remove(&key) {
-                        self.details_collapsed.insert(key);
-                    }
-                    self.sync_details_tree(context);
-                    context.notify();
+            CommitDetailsFilesEvent::Arrived => {
+                if let Some(commit) = details.commit().map(str::to_owned) {
+                    let files = details.files().to_vec();
+                    self.service.update(context, |git, git_context| git.show_commit_files(&commit, files, git_context));
                 }
             }
-            TreeViewEvent::Activated(index) => {
-                if let Some(CommitTreeRow { path: Some(path), is_folder: false, .. }) = rows.get(*index)
-                    && let Some(absolute) = self.absolute_path(context, path)
-                    && let Some(commit) = self.details_commit_info()
-                {
-                    let arguments = CommandArguments::default().with("path", absolute.to_string_lossy().into_owned()).with("commit", commit.id.clone());
-                    run_command_later(context, COMPARE_WITH_PREVIOUS, arguments);
-                }
-            }
-            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) => {}
-            TreeViewEvent::ContextMenuRequested { index, position } => {
-                if let Some(CommitTreeRow { path: Some(path), is_folder: false, .. }) = rows.get(*index)
-                    && let Some(absolute) = self.absolute_path(context, path)
-                {
-                    self.pending_context_position = Some(*position);
-                    self.pending_context_target = Some(ContextTarget::File(absolute));
-                    context.notify();
-                }
+            CommitDetailsFilesEvent::MenuRequested(path, position) => {
+                self.pending_context_position = Some(*position);
+                self.pending_context_target = Some(ContextTarget::File(path.clone()));
+                context.notify();
             }
         }
-    }
-
-    /// Returns the absolute path of `path` below the repository's top folder.
-    fn absolute_path(&self, app: &App, path: &RepositoryPath) -> Option<PathBuf> {
-        let top = self.top_folder(app)?;
-        rustide_platform::path_from_bytes(path.as_bytes()).map(|relative| top.join(relative))
-    }
-
-    /// Returns the commit whose details are shown, with the file that is selected in them, if there is one.
-    pub(crate) fn selected_file_of_details(&self) -> Option<(String, RepositoryPath)> {
-        self.details_commit.clone().zip(self.details_selected_file.clone())
     }
 
     /// Returns the commit whose details are shown, if it was read.
@@ -1579,20 +1467,20 @@ impl DocumentView for GitRepositoryWindow {
         serde_json::json!({ "kind": "git-repository" })
     }
 
-    fn held_view(&self, _: &App) -> Option<AnyView> {
-        self.details_comparison.view().map(|comparison| comparison.clone().into())
+    fn held_view(&self, app: &App) -> Option<AnyView> {
+        self.details_files.read(app).comparison.view().map(|comparison| comparison.clone().into())
     }
 
     fn text_parts(&self, app: &App) -> Vec<TextPart> {
-        self.details_comparison.view().map_or_else(Vec::new, |comparison| comparison.read(app).text_parts(app))
+        self.details_files.read(app).comparison.view().map_or_else(Vec::new, |comparison| comparison.read(app).text_parts(app))
     }
 
     fn second_view(&self, app: &App) -> Option<SecondView> {
-        self.details_comparison.view()?.read(app).second_view(app)
+        self.details_files.read(app).comparison.view()?.read(app).second_view(app)
     }
 
     fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
-        self.set_comparison_visibility(visibility, context);
+        self.details_files.update(context, |files, files_context| files.set_comparison_visibility(visibility, files_context));
     }
 }
 
@@ -1753,12 +1641,8 @@ impl GitRepositoryWindow {
             self.details_commit = Some(id.to_owned());
             self.is_editing_message = false;
             self.edit_message_field = None;
-            self.details_files.clear();
-            self.details_files_commit = None;
-            self.details_collapsed.clear();
-            self.details_selected_file = None;
             self.message_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-            self.read_details_files(context);
+            self.show_details_files(context);
         }
         if let Some(row_index) = self.selected_row_index() {
             self.scroll.scroll_to_item(row_index, gpui::ScrollStrategy::Nearest);
@@ -1811,11 +1695,7 @@ impl GitRepositoryWindow {
             CLOSE_COMMIT_DETAILS => {
                 self.details_commit = None;
                 self.finding_commit = None;
-                self.details_files.clear();
-                self.details_files_commit = None;
-                self.details_collapsed.clear();
-                self.details_selected_file = None;
-                self.follow_selected_file(context);
+                self.show_details_files(context);
                 self.is_editing_message = false;
                 self.edit_message_field = None;
                 context.notify();
@@ -2125,12 +2005,8 @@ impl GitRepositoryWindow {
             self.details_commit = Some(id);
             self.is_editing_message = false;
             self.edit_message_field = None;
-            self.details_selected_file = None;
-            self.details_collapsed.clear();
-            self.details_files.clear();
-            self.details_files_commit = None;
             self.message_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-            self.read_details_files(context);
+            self.show_details_files(context);
         }
         context.notify();
     }
@@ -2164,10 +2040,8 @@ impl GitRepositoryWindow {
         }
         if self.details_commit.as_deref() != Some(commit.id.as_str()) {
             self.details_commit = Some(commit.id.clone());
-            self.details_files.clear();
-            self.details_files_commit = None;
             self.message_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-            self.read_details_files(context);
+            self.show_details_files(context);
         }
         self.is_editing_message = true;
         self.edited_message.clone_from(&commit.message);
@@ -3871,7 +3745,8 @@ impl GitRepositoryWindow {
         let committer_picture = self.author_picture(&commit.committer, context);
         let committer_row =
             commit.has_other_committer().then(|| render_person_line(&commit.committer, "Committer", &commit.committer_date, committer_picture.as_ref(), theme));
-        let files_count = self.details_files.len();
+        let details_files = self.details_files.read(context);
+        let files_count = details_files.files().len();
         let changes_menu_bounds = ToolbarButtonBounds::default();
         let changes_menu_bounds_click = Rc::clone(&changes_menu_bounds);
         let changes_menu_window = context.weak_entity();
@@ -3923,7 +3798,7 @@ impl GitRepositoryWindow {
             .min_h(to_pixels(metrics.git_history_message_edit_min_height))
             .border_1()
             .border_color(to_color(colors.git_box_border))
-            .child(self.details_tree.clone());
+            .child(details_files.tree().clone());
         let right = div()
             .debug_selector(|| "git-details-right".to_owned())
             .flex_none()
@@ -3945,7 +3820,7 @@ impl GitRepositoryWindow {
             .children(committer_row)
             .child(changes_header)
             .child(changes_tree);
-        let details_area = div().flex_1().min_h_0().w_full().flex().flex_row().child(self.details_comparison.render(theme)).child(right);
+        let details_area = div().flex_1().min_h_0().w_full().flex().flex_row().child(details_files.comparison.render(theme)).child(right);
         div()
             .debug_selector(|| "git-commit-details".to_owned())
             .flex_1()
@@ -4085,7 +3960,8 @@ impl Render for GitRepositoryWindow {
             context.defer_in(window, move |_, focus_window, focus_context| focus_window.focus(&focus, focus_context));
         }
         self.open_pending_context_menu(window, context);
-        self.keep_keyboard_of_comparison(window, context);
+        let own_focus = self.focus_handle(context);
+        self.details_files.update(context, |files, files_context| files.keep_keyboard_of_comparison(&own_focus, window, files_context));
         let theme = ActiveTheme::of(context);
         let state = self.service.read(context).state();
         let message_bar = self.render_message_bar(&theme, window, context);

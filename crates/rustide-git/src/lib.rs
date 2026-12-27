@@ -5,6 +5,7 @@
 //! one [`RepositorySnapshot`], so all parts show the same state (GITBASE-010).
 
 mod agent_operations;
+mod agent_paths;
 mod agent_reach;
 mod author_image_downloader;
 mod author_picture_url;
@@ -35,6 +36,7 @@ mod changes_view;
 mod changes_window;
 mod command_words;
 mod commit_cancellation;
+mod commit_details_files;
 mod commit_file;
 mod commit_file_tree;
 mod commit_files;
