@@ -602,7 +602,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   (decision): a commit by its short id alone, also when it is a first parent, and the sides of a conflict as `current`,
   `incoming` and `common`. One that is not there is "Does not exist".
   `actions` has the commands of COMPARE-080 to COMPARE-082 that are for
-  this comparison, `showsStagingControls` whether their buttons are shown, and `contextMenuStart` the rows of COMPARE-085
+  this comparison, `fileActions` those that the upper line has for the whole file (COMPARE-020), `showsStagingControls` whether their buttons are shown, and `contextMenuStart` the rows of COMPARE-085
   (decision).
 - **COMPARE-102** (CMP-4) — **State `comparison.files`**, a long state for the tab of COMPARE-073, null when the active
   tab is none: its list `files` with `path`, `oldPath` and `letter`; `fileCount` and `firstFile`; `kind` (`branches`,

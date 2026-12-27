@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, PermissionNeed};
-use rustide_editor_view::{ChosenDifference, ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, active_comparison};
+use rustide_editor_view::{ChosenDifference, ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, FileAction, active_comparison};
 use rustide_text::ComparedSide;
 use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, StatusMessage, SystemEncoding};
 
 use crate::{
     GitService, IndexPart,
     agent_paths::follow_then,
+    changes_commands::{STAGE, UNDO_CHANGES, UNSTAGE},
     git_service::{handler, set_check},
     operation_command::OperationCommand,
     repository_snapshot::document_path_in,
@@ -29,6 +30,21 @@ pub(crate) enum ComparedStages {
     WithFile,
     /// The last commit with the staged version.
     CommitWithStaged,
+}
+
+impl ComparedStages {
+    /// Returns what the upper line of the comparison offers for the whole file (COMPARE-020).
+    fn file_actions(self) -> Vec<FileAction> {
+        match self {
+            Self::WithFile => vec![
+                FileAction { command: STAGE, text: "Stage All", icon: "stage", tooltip: "Stage All Changes of This File" },
+                FileAction { command: UNDO_CHANGES, text: "Undo All", icon: "undo", tooltip: "Undo All Changes of This File" },
+            ],
+            Self::CommitWithStaged => {
+                vec![FileAction { command: UNSTAGE, text: "Unstage All", icon: "unstage", tooltip: "Unstage All Changes of This File" }]
+            }
+        }
+    }
 }
 
 /// Something that is done with a difference.
@@ -203,7 +219,7 @@ impl GitService {
         })
     }
 
-    /// Lets the comparison `view`, which has just been followed, offer what can be done with its differences.
+    /// Lets the comparison `view`, which has just been followed, offer what can be done with its differences and with the whole file.
     pub(crate) fn offer_difference_actions(&self, view: &WeakEntity<ComparisonDocument>, context: &mut Context<'_, Self>) {
         let stages = self.compared_stages(view);
         let offered = view.update(context, |shown, view_context| {
@@ -211,6 +227,7 @@ impl GitService {
             let deeds = [DifferenceDeed::Stage, DifferenceDeed::Unstage, DifferenceDeed::Undo].into_iter();
             let possible = deeds.filter(|deed| stages.is_some_and(|compared| deed.is_for(compared, has_document)));
             shown.offer_actions(possible.map(DifferenceDeed::action).collect(), view_context);
+            shown.offer_file_actions(stages.map_or_default(ComparedStages::file_actions), view_context);
         });
         if let Err(error) = offered {
             tracing::debug!(%error, "a comparison was closed before its differences could be staged");

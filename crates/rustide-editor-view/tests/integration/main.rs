@@ -30,6 +30,7 @@ mod editor_fixture;
 mod editor_options;
 mod embedded_box;
 mod failed_classification;
+mod file_action;
 mod file_encodings;
 mod find_all_references;
 mod followed_settings;

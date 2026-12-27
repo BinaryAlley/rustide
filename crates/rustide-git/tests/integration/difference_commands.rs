@@ -179,6 +179,32 @@ fn difference_commands_when_the_comparison_is_of_other_versions_should_be_disabl
     }
 }
 
+/// Covers COMPARE-020 and COMPARE-101: the upper line stages and undoes all changes of the file, or unstages them in a comparison of staged changes, and does
+/// that when it is run as the button does.
+#[test]
+fn file_commands_when_a_comparison_offers_them_should_act_on_the_whole_file() {
+    let staged = "one\n2\nthree\nfour\nfive\n";
+    let both = ["git.stage", "git.undo-changes"];
+    let cases: [(Option<&str>, &[&str], &'static str, &str); 3] =
+        [(None, &both, "git.stage", CHANGED), (Some("changes"), &both, "git.stage", CHANGED), (Some("staged"), &["git.unstage"], "git.unstage", COMMITTED)];
+    for (section, expected, command, staged_after) in cases {
+        // Arrange
+        let mut window = comparing(staged, section).expect("the comparison opens");
+        let offered = state(&mut window)["fileActions"].clone();
+        let path = window.repo.path(FILE).to_string_lossy().into_owned();
+
+        // Act
+        let outcome = window.run(command, &[("path", &path)]);
+        state(&mut window);
+
+        // Assert
+        assert_eq!(offered, json!(expected), "section: {section:?}");
+        assert!(matches!(outcome, CommandOutcome::Started { .. }), "section: {section:?}, {outcome:?}");
+        assert!(is_staged(&window, staged_after), "section: {section:?}, {:?}", window.repo.git(["show", &format!(":{FILE}")]));
+        assert_eq!(on_disk(&window), CHANGED, "section: {section:?}");
+    }
+}
+
 /// Covers COMPARE-082: undoing puts the left lines into the document as one step of its history, asks nothing and saves nothing.
 #[test]
 fn undo_difference_when_run_should_edit_the_document_in_one_step_and_not_save() {

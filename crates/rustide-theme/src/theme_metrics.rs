@@ -265,6 +265,10 @@ pub struct ThemeMetrics {
     pub comparison_least_width_with_line_counts: LogicalPixels,
     /// The width of a comparison below which the number of hidden lines is left out (COMPARE-025).
     pub comparison_least_width_with_hidden_count: LogicalPixels,
+    /// The width of a comparison below which the button "Summary" has no text, when nothing can be staged in it (COMPARE-022).
+    pub comparison_least_width_with_summary_text: LogicalPixels,
+    /// The width of a comparison below which its buttons have no texts, when something can be staged or unstaged in it (COMPARE-022).
+    pub comparison_least_width_with_staging_texts: LogicalPixels,
     /// The height of the line with the names of the texts of a comparison (COMPARE-012).
     pub comparison_names_height: LogicalPixels,
     /// The space left of each of those names.

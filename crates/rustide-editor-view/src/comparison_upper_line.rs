@@ -70,6 +70,46 @@ impl ComparisonDocument {
         Some(div().debug_selector(|| "comparison-hidden-lines".to_owned()).flex_none().child(button))
     }
 
+    /// Returns whether the buttons have their texts, which are the first to go when it gets narrow (COMPARE-022).
+    fn has_button_texts(&self, theme: &Theme) -> bool {
+        let is_staging = !self.offered_actions().is_empty() || !self.file_actions.is_empty();
+        let metrics = &theme.metrics;
+        let least = if is_staging { metrics.comparison_least_width_with_staging_texts } else { metrics.comparison_least_width_with_summary_text };
+        self.has_room(least)
+    }
+
+    /// Returns whether the line is at least as wide as `least`. How wide it is was seen when the texts below it were drawn.
+    fn has_room(&self, least: LogicalPixels) -> bool {
+        self.width().is_none_or(|width| width >= least.get())
+    }
+
+    /// Returns the buttons for the whole file, such as "Stage All" (COMPARE-020).
+    fn render_file_actions(&self, theme: &Theme, app: &App) -> Vec<ToolbarButton> {
+        let path = self.document().read(app).file_path().to_string_lossy();
+        let has_texts = self.has_button_texts(theme);
+        let buttons = self.file_actions.iter().map(|action| {
+            let button = action.button(&path);
+            if has_texts { button.with_text(action.text) } else { button }
+        });
+        buttons.collect()
+    }
+
+    /// Returns the buttons at the right that are on or off: "Show Staging Controls", unless nothing can be staged, and "Summary".
+    fn render_switches(&self, theme: &Theme) -> Div {
+        let has_texts = self.has_button_texts(theme);
+        let switch = |(command, icon, tooltip): (CommandId, &'static str, &'static str), text: &'static str, is_on: bool| {
+            let button = ToolbarButton::new(command, icon, tooltip).keeping_focus().checked(is_on);
+            if has_texts { button.with_text(text) } else { button }
+        };
+        let staging = (!self.offered_actions().is_empty()).then(|| {
+            let toggle = (TOGGLE_STAGING_CONTROLS, STAGING_CONTROLS_ICON, "Toggle staging controls visibility");
+            switch(toggle, "Show Staging Controls", self.options.shows_staging_controls)
+        });
+        let toggle = (TOGGLE_SUMMARY, SUMMARY_ICON, "Show Only What Differs (Ctrl+\\, Ctrl+5)");
+        let summary = switch(toggle, "Summary", self.shown_lines == ShownLines::Differing);
+        div().flex().items_center().min_w_0().overflow_hidden().children(staging).child(summary)
+    }
+
     /// Returns the upper line.
     pub(crate) fn render_upper_line(&self, theme: &Theme, app: &App) -> Div {
         let metrics = &theme.metrics;
@@ -79,10 +119,8 @@ impl ComparisonDocument {
         if let Some(tooltip) = self.counts_tooltip(app) {
             changes = changes.tooltip(TooltipView::builder(tooltip));
         }
-        // How wide the line is was seen when the texts below it were drawn.
-        let has_room = |least: LogicalPixels| self.width().is_none_or(|width| width >= least.get());
-        let hidden_lines = self.render_hidden_lines(app).filter(|_| has_room(metrics.comparison_least_width_with_hidden_count));
-        let has_room_for_counts = has_room(metrics.comparison_least_width_with_line_counts);
+        let hidden_lines = self.render_hidden_lines(app).filter(|_| self.has_room(metrics.comparison_least_width_with_hidden_count));
+        let has_room_for_counts = self.has_room(metrics.comparison_least_width_with_line_counts);
         let line_counts = self.comparison(app).filter(|_| has_room_for_counts && !self.is_comparing()).map(|comparison| {
             let [removed, added] = [ComparedSide::Left, ComparedSide::Right].map(|side| comparison.changed_line_count(side));
             let colors = &theme.colors;
@@ -91,16 +129,6 @@ impl ComparisonDocument {
                 line_count("comparison-added-lines", (added > 0).then(|| format!("+{added}")), colors.comparison_added_line, "Added lines", theme),
             ]
         });
-        let summary = button(TOGGLE_SUMMARY, SUMMARY_ICON, "Show Only What Differs (Ctrl+\\, Ctrl+5)")
-            .with_text("Summary")
-            .checked(self.shown_lines == ShownLines::Differing);
-        // Nothing is said about staging where nothing can be staged.
-        let staging = (!self.offered_actions().is_empty()).then(|| {
-            button(TOGGLE_STAGING_CONTROLS, STAGING_CONTROLS_ICON, "Toggle staging controls visibility")
-                .with_text("Show Staging Controls")
-                .checked(self.options.shows_staging_controls)
-        });
-        let switches = div().flex().items_center().min_w_0().overflow_hidden().children(staging).child(summary);
         div()
             .debug_selector(|| "comparison-upper-line".to_owned())
             .flex_none()
@@ -114,8 +142,9 @@ impl ComparisonDocument {
             .child(changes)
             .children(line_counts.into_iter().flatten().flatten())
             .children(hidden_lines)
+            .children(self.render_file_actions(theme, app))
             .child(div().flex_1())
-            .child(switches)
+            .child(self.render_switches(theme))
             .child(toolbar_separator(app))
             .child(
                 button(SHOW_OPTIONS, "gear", "Comparison Options")
