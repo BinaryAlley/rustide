@@ -6,6 +6,8 @@ use gpui::SharedString;
 use rustide_text::{LineEnding, TextEncoding};
 use rustide_workspace::TextFile;
 
+use crate::ReadyText;
+
 /// The most bytes that a version in a comparison has. Whoever reads one for it reads no more, and tells a larger one as [`EarlierText::NotShown`].
 pub const MAXIMUM_COMPARED_BYTES: usize = 16 * 1024 * 1024;
 
@@ -19,7 +21,7 @@ type AskWhetherSame = dyn Fn(&Path) -> Option<bool> + Send + Sync;
 #[derive(Debug, Clone)]
 pub enum EarlierText {
     /// Its text.
-    File(TextFile),
+    File(ReadyText),
     /// The file did not exist in that version.
     Missing,
     /// It is there, but no text, or a too large one.
@@ -90,13 +92,13 @@ pub(crate) enum EarlierSide {
 
 impl EarlierText {
     /// Returns what the comparison keeps, and the text for its editor or what the commands of that say without one.
-    pub(crate) fn into_side(self) -> (EarlierSide, Result<TextFile, String>) {
+    pub(crate) fn into_side(self) -> (EarlierSide, Result<ReadyText, String>) {
         match self {
             Self::File(file) => {
-                let side = EarlierSide::Text { encoding: file.encoding, line_ending: LineEnding::detect(&file.text) };
+                let side = EarlierSide::Text { encoding: file.encoding, line_ending: file.first_line_ending };
                 (side, Ok(file))
             }
-            Self::Missing => (EarlierSide::Missing, Ok(empty_text())),
+            Self::Missing => (EarlierSide::Missing, Ok(empty_text().into())),
             Self::NotShown(version) => (EarlierSide::NotShown(version), Err(NO_TEXT.to_owned())),
             Self::Unreadable { reason, reading } => {
                 let message = reason.to_string();
@@ -204,8 +206,9 @@ impl HiddenDifference {
 }
 
 impl From<TextFile> for EarlierText {
+    /// Makes the text ready for its editor, which takes the longer the longer it is, so whoever reads a version does this where it is read.
     fn from(file: TextFile) -> Self {
-        Self::File(file)
+        Self::File(file.into())
     }
 }
 

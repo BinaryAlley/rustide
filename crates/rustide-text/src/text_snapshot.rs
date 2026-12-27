@@ -35,6 +35,12 @@ impl TextSnapshot {
         Self { rope: Rope::from_str(text), version }
     }
 
+    /// Returns the same text as one of `version`, however long it is without a look at it, for a text that was made ready before its version was known.
+    #[must_use]
+    pub fn at_version(self, version: TextVersion) -> Self {
+        Self { version, ..self }
+    }
+
     /// Returns the version this snapshot was taken at.
     pub const fn version(&self) -> TextVersion {
         self.version

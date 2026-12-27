@@ -307,6 +307,20 @@ proptest! {
 
 /// Covers COMPARE-111: clones and equal texts of one version are equal, and other texts and versions are not.
 #[test]
+fn at_version_when_called_should_share_the_text_and_have_that_version() {
+    // Arrange
+    let snapshot = TextSnapshot::new("one\ntwo\n", TextVersion::default());
+    let version = snapshot.version().next();
+
+    // Act
+    let versioned = snapshot.clone().at_version(version);
+
+    // Assert
+    assert!(versioned.rope().is_instance(snapshot.rope()), "the text was copied");
+    assert_eq!(versioned.version(), version);
+}
+
+#[test]
 fn eq_when_the_text_or_the_version_differs_should_not_hold() {
     // Arrange
     let first = snapshot("one\ntwo");

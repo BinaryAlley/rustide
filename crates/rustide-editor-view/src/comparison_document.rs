@@ -28,11 +28,11 @@ use rustide_user_interface::{
     SecondView, SettingsRegistry, TextPart, TextSurfaceHandle, TooltipView, active_document, main_document_well, open_document, pointer_capture, to_color,
     to_pixels,
 };
-use rustide_workspace::{DocumentPlace, TabWords, TextFile};
+use rustide_workspace::{DocumentPlace, TabWords};
 use serde_json::{Value, json};
 
 use crate::{
-    AGENT_OPERATION_NOTE, ComparisonOfVersions, EditorView, StepDirection, VersionName,
+    AGENT_OPERATION_NOTE, ComparisonOfVersions, EditorView, ReadyText, StepDirection, VersionName,
     compared_editor::{ComparedRole, KeyboardSide, join_editors},
     comparison_access::{FollowedPaths, after_look, number_of_name},
     comparison_file_list::PlaceInFileList,
@@ -1115,11 +1115,11 @@ fn run_move(share: f32, app: &mut App) {
 }
 
 /// Returns an editor with `text`, that of a version in which the file was called `path`, or one that says why there is none.
-fn open_version(path: &Path, text: Result<TextFile, String>, role: ComparedRole, app: &mut App) -> Entity<EditorView> {
+fn open_version(path: &Path, text: Result<ReadyText, String>, role: ComparedRole, app: &mut App) -> Entity<EditorView> {
     match text {
         Ok(file) => EditorView::open_compared_text(path.to_path_buf(), file, role, app),
         Err(reason) => {
-            let editor = EditorView::open_compared_text(path.to_path_buf(), empty_text(), role, app);
+            let editor = EditorView::open_compared_text(path.to_path_buf(), empty_text().into(), role, app);
             editor.update(app, |view, context| view.finish_load(Err(reason), context));
             editor
         }

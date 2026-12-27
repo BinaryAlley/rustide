@@ -17,10 +17,9 @@ use rustide_editor::{ComparedRows, EditorModel, PaneCarets, PreparedChange, RowA
 use rustide_text::{ComparedSide, LineIndex, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{DocumentVisibility, FileAccess, TextStep};
-use rustide_workspace::TextFile;
 
 use crate::{
-    EditorView,
+    EditorView, ReadyText,
     change_tracking::ScrollBarLayout,
     comparison_marks::ComparisonMarks,
     editor_navigation::expand_regions_hiding,
@@ -106,7 +105,7 @@ struct ForeignCarets {
 
 impl EditorView {
     /// Opens `text`, a version of the file at `path` that no document has, as the text of a comparison that has `role`.
-    pub(crate) fn open_compared_text(path: PathBuf, text: TextFile, role: ComparedRole, app: &mut App) -> Entity<Self> {
+    pub(crate) fn open_compared_text(path: PathBuf, text: ReadyText, role: ComparedRole, app: &mut App) -> Entity<Self> {
         let embedding = Embedding::compared(ComparedRole { is_version: true, ..role }, FileAccess::now(app));
         Self::open_as(path, embedding, TextSource::Given(text), app)
     }

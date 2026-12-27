@@ -151,7 +151,7 @@ impl EditorView {
             if self.load_error().is_none() {
                 return Err("it is still being read".to_owned());
             }
-            self.finish_load(Ok(TextFile { text: text.to_string(), encoding, line_ending }), context);
+            self.finish_load(Ok(TextFile { text: text.to_string(), encoding, line_ending }.into()), context);
             self.mark_file_missing_text(context);
             return Ok(());
         };

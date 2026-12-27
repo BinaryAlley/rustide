@@ -38,6 +38,7 @@ use rustide_workspace::{DocumentPlace, FileFingerprint, FileSave, RecoveredSave,
 use serde_json::{Value, json};
 
 use crate::{
+    ReadyText,
     change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
     code_formatting::EditorFormatting,
@@ -277,7 +278,7 @@ pub(crate) enum TextSource {
     /// From nowhere: it is a new document with this name, which has no file.
     New(SharedString),
     /// This one, for the left text of a comparison.
-    Given(TextFile),
+    Given(ReadyText),
     /// From an open document that is still being read and hands its text over when it has it, for the right text of a comparison.
     Awaited,
 }
@@ -553,7 +554,7 @@ impl EditorView {
                 TextSource::Awaited => {}
                 TextSource::New(name) => {
                     view.new_name = Some(name);
-                    view.finish_load(Ok(TextFile { text: String::new(), encoding: TextEncoding::Utf8, line_ending: None }), context);
+                    view.finish_load(Ok(TextFile { text: String::new(), encoding: TextEncoding::Utf8, line_ending: None }.into()), context);
                 }
             }
             view
@@ -670,7 +671,8 @@ impl EditorView {
             files_in_change.settled(&destination).await;
             // A save that was cut off is finished first, so that its text is the one that is read (FILECMD-042).
             let saves = RecoveredSave::of_file(&path);
-            (Ok((destination, TextFile::read_marked(&path, detection), saves)), turn)
+            let file = TextFile::read_marked(&path, detection).map(|(file, fingerprint)| (ReadyText::from(file), fingerprint));
+            (Ok((destination, file, saves)), turn)
         });
         let settings_loaded = if self.embedding.is_inside() { Task::ready(()) } else { SettingsRegistry::loaded(context) };
         self.load_task = Some(context.spawn(async move |view, task_context| {
@@ -708,7 +710,7 @@ impl EditorView {
     }
 
     /// Shows the file read, or why it could not be.
-    pub(crate) fn finish_load(&mut self, result: Result<TextFile, String>, context: &mut Context<'_, Self>) {
+    pub(crate) fn finish_load(&mut self, result: Result<ReadyText, String>, context: &mut Context<'_, Self>) {
         self.load_task = None;
         // The language service sees one document per file (PEEK-006): an embedded editor shows the text of whoever has the file open, and gives way to a
         // document that opens it.
@@ -725,9 +727,9 @@ impl EditorView {
         // versions that it had, so that whoever still knows one of them never takes the new text for it.
         let version = if self.shows_version() { next_version_text() } else { self.version_after_all().unwrap_or_default() };
         let opened = result.map(|file| {
-            let indentation = Indentation::detect(&file.text).unwrap_or(Indentation::Spaces);
+            let indentation = file.indentation.unwrap_or(Indentation::Spaces);
             let settings = EditorSettings { indentation, ..EditorSettings::default() };
-            let mut model = EditorModel::of_snapshot(TextSnapshot::new(&file.text, version), file.line_ending.unwrap_or_else(LineEnding::of_system), settings);
+            let mut model = EditorModel::of_snapshot(file.snapshot.at_version(version), file.line_ending.unwrap_or_else(LineEnding::of_system), settings);
             model.set_indentation_provider(self.indentation_provider.clone());
             model.set_bracket_pairs(self.bracket_pairs);
             model.set_opening_brace_style(self.opening_brace_style);

@@ -139,7 +139,7 @@ impl TextWithNotes {
     /// Creates the editor.
     pub fn create(self, app: &mut App) -> Entity<EditorView> {
         let role = ComparedRole::beside_notes(Rc::new(Cell::new(ComparedSide::Left)));
-        let editor = EditorView::open_compared_text(self.path, self.text, role, app);
+        let editor = EditorView::open_compared_text(self.path, self.text.into(), role, app);
         editor.update(app, |view, _| {
             view.destination = self.destination;
             view.margin_notes = Some(Arc::from([]));
@@ -209,7 +209,7 @@ impl EditorView {
         }
         self.margin_notes = Some(Arc::from([]));
         let caret = self.model().map(|model| model.snapshot().position_of(model.selection().head));
-        self.finish_load(Ok(text), context);
+        self.finish_load(Ok(text.into()), context);
         if let Some(place) = caret {
             self.go_to_place(place..place, PlaceToShow::Caret, NavigationReport::Nothing, context);
         }

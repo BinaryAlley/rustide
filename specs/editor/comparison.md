@@ -851,6 +851,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - It holds for what is freed as well (decision): when a text gives way to another one or its tab closes, what was
     worked out for it, such as its colors and regions, is freed in the background, also for a document by itself. The next
     comparison in the preview tab (COMPARE-013) does not wait for the one before it to go.
+  - A text that is read, from a file or as a version, is made ready for its editor where it is read, in the background
+    (decision). When its tab opens, only what does not grow with the text is left to do.
 ## Measurements
 
 Captures of the Dark theme at 100% display scaling, read pixel by pixel; "published" is a published screenshot of about

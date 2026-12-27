@@ -263,7 +263,7 @@ impl ComparisonDocument {
         context.notify();
         let editor = self.editor(side).clone();
         let known = editor.read(context).model().map(|model| (model.snapshot(), model.snapshot().position_of(model.selection().head)));
-        if known.as_ref().zip(text.as_ref().ok()).is_some_and(|((shown, _), file)| shown.has_text(&file.text)) {
+        if known.as_ref().zip(text.as_ref().ok()).is_some_and(|((shown, _), file)| shown.is_same_text(&file.snapshot)) {
             return;
         }
         self.compared = None;
