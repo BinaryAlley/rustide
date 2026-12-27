@@ -729,6 +729,16 @@ All keys below are the documented defaults of the General profile (public docume
   one (inferred). The option is the setting `editor.cut-or-copy-line-without-selection` (OPTEDITOR-001). While it is
   off, both commands refuse with a message when nothing is selected, and leave the text and the clipboard as they are;
   Ctrl+L (EDITOR-072) is about the line and takes it still (decision).
+- **EDITOR-145** — **Copying with colors**: what Copy, Cut and Line Cut put on the clipboard is always the plain text,
+  and Rustide pastes only that. With the setting `editor.copy-rich-text` on, the default (capture), the same text is
+  there for other programs as HTML too, in the font and the colors that it has in the editor (documentation; HTML is a
+  decision). A text of more characters than `editor.rich-text-maximum-length` says, 10240 by default (capture) and from
+  1 to 1000000 (decision), is copied without colors. The HTML is made in the background, so that copying never waits
+  for it; when another text is on the clipboard by then, nothing is added (decision). Underlines, marks and the faded
+  look of unnecessary code are left out, and text that is selected across both sides of a comparison in one column is
+  copied plain (decision). Agents may change both settings. The options page is Text Editor > Advanced (OPTEDITOR-002).
+  It works on Windows. On Linux the program that offers a text must offer its HTML with it, which the user interface
+  library cannot, with Wayland as with X11; for macOS it is not built. Both rows are marked as not implemented there.
 - **EDITOR-072** — Ctrl+L cuts the caret's line, and Ctrl+Shift+L deletes it.
 
 ### Automatic closing of brackets and quotes

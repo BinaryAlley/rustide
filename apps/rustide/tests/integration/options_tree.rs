@@ -16,7 +16,7 @@ const EXTERNAL_ITEMS: &str = "solution-explorer.search-within-external-items";
 const ASK_BEFORE_GLOBAL_UNDO: &str = "edit.ask-before-global-undo-in-edited-files";
 
 /// The settings of the editor that have a page, in the order of their names.
-const EDITOR_SETTINGS: [&str; 44] = [
+const EDITOR_SETTINGS: [&str; 46] = [
     "editor.adaptive-formatting",
     "editor.auto-detect-utf8-encoding",
     "editor.automatic-delimiter-highlighting",
@@ -24,6 +24,7 @@ const EDITOR_SETTINGS: [&str; 44] = [
     "editor.brace-pair-colorization",
     "editor.change-tracking-mode",
     "editor.combine-inheritance-margin-with-indicator-margin",
+    "editor.copy-rich-text",
     "editor.cut-or-copy-line-without-selection",
     "editor.drag-and-drop-text-editing",
     "editor.enable-go-to-definition-on-click",
@@ -38,6 +39,7 @@ const EDITOR_SETTINGS: [&str; 44] = [
     "editor.maximum-sticky-lines",
     "editor.navigation-bar",
     "editor.open-definition-in-peek-view",
+    "editor.rich-text-maximum-length",
     "editor.select-subword-on-double-click",
     "editor.selection-margin",
     "editor.show-caret-position",
@@ -750,7 +752,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     .into_iter()
     .chain(DEBUGGER_SETTINGS.into_iter().filter(|name| cfg!(windows) || *name != CLOSE_CONSOLE))
     .chain(["docking.close-button-affects-active-tool-window-only", "documents.reopen-with-solution", ASK_BEFORE_GLOBAL_UNDO])
-    .chain(EDITOR_SETTINGS)
+    .chain(EDITOR_SETTINGS.into_iter().filter(|name| cfg!(windows) || !name.contains("rich-text")))
     .chain([
         "environment.recent-item-count",
         "environment.title-case-menu-bar",

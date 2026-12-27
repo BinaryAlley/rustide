@@ -75,6 +75,7 @@ mod peek_definition_tab_menu;
 mod pointed_value;
 mod prepared_changes;
 mod reference_hints;
+mod rich_copy;
 mod saving_as;
 mod saving_as_for_agents;
 mod scroll_arrows;

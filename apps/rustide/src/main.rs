@@ -8,12 +8,13 @@
 
 #![windows_subsystem = "windows"]
 
-use std::{env, path::PathBuf};
+use std::{env, path::PathBuf, sync::Arc};
 
 use gpui::App;
 use rustide::{assets_folder, main_window_bounds, start_desktop_or_exit, use_real_console_windows};
 use rustide_automation::AutomationEndpoint;
 use rustide_containers_window::{ContainerEngineClient, EngineLimits, use_container_engine_clients};
+use rustide_editor_view::{SystemRichClipboard, use_rich_clipboard};
 use rustide_git::GitServiceOptions;
 use rustide_platform::{DesktopEntry, configuration_folder, local_state_folder};
 use rustide_user_interface::{AssetFolderSource, RecentSolutions, SettingsRegistry, SolutionState, WindowLayout, keep_application_menu_entry};
@@ -29,6 +30,7 @@ fn main() {
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
         use_container_engine_clients(app, ContainerEngineClient::from_environment(), EngineLimits::default());
         use_real_console_windows(app);
+        use_rich_clipboard(app, Arc::new(SystemRichClipboard));
         start_desktop_or_exit(app, solution_path, &AutomationEndpoint::default_file(), bounds, git_options);
         keep_application_menu_entry(app, DesktopEntry::of_this_program(&assets_folder()));
     });

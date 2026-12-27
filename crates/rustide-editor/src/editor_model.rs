@@ -15,10 +15,10 @@ use rustide_text::{
 };
 
 use crate::{
-    BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, ColumnLayout, ComparedRows, CopiedText, DisplayRow, EditorError, EditorSettings,
-    Indentation, IndentationProvider, InvisibleCharacters, LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining,
-    PaneCarets, PreparedChange, RectangleEditing, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind,
-    StructureRegion, TextToChange, TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
+    BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, ColoredCopy, ColumnLayout, ComparedRows, CopiedText, DisplayRow, EditorError,
+    EditorSettings, Indentation, IndentationProvider, InvisibleCharacters, LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline,
+    OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, RectangleEditing, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections,
+    StepId, StructureKind, StructureRegion, TextToChange, TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{
         first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_part_around,
@@ -870,6 +870,24 @@ impl EditorModel {
             .map(Cow::into_owned)
             .collect();
         CopiedText { text: texts.join(self.line_ending.as_str()), is_whole_line: false }
+    }
+
+    /// Returns what the text that [`Self::copy`] returns is colored by, or, when `takes_lines`, the one that [`Self::cut_lines`] does (EDITOR-145). It has to
+    /// be asked for before the text is cut.
+    pub fn colored_copy(&self, takes_lines: bool) -> ColoredCopy {
+        let snapshot = self.buffer.snapshot();
+        let are_whole_lines = takes_lines || self.selections.all().all(|selection| selection.is_empty());
+        let ranges = if are_whole_lines {
+            let places = self.line_blocks(&snapshot).into_iter().map(|lines| {
+                let end = snapshot.line_end(*lines.end()).unwrap_or_else(|| snapshot.length());
+                snapshot.line_start(*lines.start()).unwrap_or_default()..end
+            });
+            places.collect()
+        } else {
+            self.selections.all().filter(|selection| !selection.is_empty() || self.has_box()).map(|selection| selection.range()).collect()
+        };
+        let (syntax, semantic) = (self.followers.classifications.clone(), self.followers.semantic_classifications.clone());
+        ColoredCopy { snapshot, syntax, semantic, ranges, are_whole_lines }
     }
 
     /// Copies as [`Self::copy`] does and deletes what was copied.

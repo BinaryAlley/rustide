@@ -71,7 +71,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Line endings | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-048 | on | on | setting exists | `editor.show-line-endings` |
 | Editor | Use box selection | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-144 | off | off | setting exists | `editor.box-selection` |
 | Editor | Use adaptive formatting | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-143 | on | on | setting exists | `editor.adaptive-formatting` |
-| Editor | Copy rich text on copy/cut | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | — | — | on | behavior missing | — |
+| Editor | Copy rich text on copy/cut | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-145 | on | on | setting exists | `editor.copy-rich-text`, and `editor.rich-text-maximum-length` for its Max length, 10240; on Windows only |
 | Editor | Vertical scrolling sensitivity (lines per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | 3 | 3 | setting exists | `editor.vertical-scrolling-sensitivity` |
 | Editor | Horizontal scrolling sensitivity (characters per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | 10 | 10 | setting exists | `editor.horizontal-scrolling-sensitivity` |
 | Editor | Editor horizontal scrollbar location | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-039 | Adjust according to available space | Adjust according to available space | setting exists | `editor.horizontal-scroll-bar-location` |

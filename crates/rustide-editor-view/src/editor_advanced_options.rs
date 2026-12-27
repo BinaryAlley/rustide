@@ -2,6 +2,7 @@
 
 use gpui::App;
 use rustide_commands::{CommandError, CommandId};
+use rustide_platform::can_add_html_to_clipboard;
 use rustide_user_interface::{GroupPlace, OptionsChoice, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, register_options_page};
 
 use crate::{
@@ -11,6 +12,7 @@ use crate::{
     completion_settings::DEFAULT_COMPLETION_MODE,
     followed_settings::{ADAPTIVE_FORMATTING, BOX_SELECTION},
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
+    rich_copy::{COPY_RICH_TEXT, RICH_TEXT_MAXIMUM_LENGTH},
     scrolling_sensitivity::{HORIZONTAL_SCROLLING_SENSITIVITY, VERTICAL_SCROLLING_SENSITIVITY},
 };
 
@@ -97,7 +99,7 @@ fn rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(OptionsSetting::check_box(&BOX_SELECTION, "Use box selection").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&ADAPTIVE_FORMATTING, "Use adaptive formatting").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Use indexing with Find in Files")),
-        OptionsItem::Group { heading: Some(OptionsHeading::CheckBox(OptionsSetting::planned("Copy rich text on copy/cut"))), items: rich_text_rows() },
+        rich_text_group(),
         OptionsItem::Group { heading: Some(OptionsHeading::Text("Touchpad and mouse wheel scrolling sensitivity")), items: scrolling_rows() },
         OptionsItem::Setting(
             OptionsSetting::choice(&HORIZONTAL_SCROLL_BAR_LOCATION, "Editor horizontal scrollbar location:", SCROLL_BAR_LOCATION_NAMES).harmless_for_agents(),
@@ -106,9 +108,19 @@ fn rows() -> Vec<OptionsItem> {
     ]
 }
 
-/// Returns the rows below "Copy rich text on copy/cut".
-fn rich_text_rows() -> Vec<OptionsItem> {
-    vec![OptionsItem::Setting(OptionsSetting::planned_number("Max length:"))]
+/// Returns the frame "Copy rich text on copy/cut", which is not implemented where the system has no way for it (EDITOR-145).
+fn rich_text_group() -> OptionsItem {
+    const LABEL: &str = "Copy rich text on copy/cut";
+    const LENGTH_LABEL: &str = "Max length:";
+    let (heading, length) = if can_add_html_to_clipboard() {
+        (
+            OptionsSetting::check_box(&COPY_RICH_TEXT, LABEL).harmless_for_agents(),
+            OptionsSetting::number(&RICH_TEXT_MAXIMUM_LENGTH, LENGTH_LABEL).harmless_for_agents(),
+        )
+    } else {
+        (OptionsSetting::planned(LABEL), OptionsSetting::planned_number(LENGTH_LABEL))
+    };
+    OptionsItem::Group { heading: Some(OptionsHeading::CheckBox(heading)), items: vec![OptionsItem::Setting(length)] }
 }
 
 /// Returns the rows of the frame "Touchpad and mouse wheel scrolling sensitivity".

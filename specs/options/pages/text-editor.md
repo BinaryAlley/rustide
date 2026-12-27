@@ -91,8 +91,8 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | none | Use box selection | check box | off | — | Shift+Alt with the arrows selects a rectangle instead of adding carets | `editor.box-selection` (EDITOR-144) |
   | none | Use adaptive formatting | check box | on | — | takes tabs or spaces from what the file uses already | `editor.adaptive-formatting` (EDITOR-143) |
   | none | Use indexing with Find in Files | check box | on | — | — | planned |
-  | frame | Copy rich text on copy/cut | check box as a heading | on | — | the copied text keeps its colors for other programs | not decided |
-  | frame | Max length: | number | 10240 | — | longer texts are copied without colors | not decided |
+  | frame | Copy rich text on copy/cut | check box as a heading | on | — | the copied text keeps its colors for other programs | `editor.copy-rich-text` on Windows; not implemented on Linux and macOS (EDITOR-145) |
+  | frame | Max length: | number | 10240 | 1 to 1000000 (decision) | longer texts are copied without colors | `editor.rich-text-maximum-length` on Windows; not implemented on Linux and macOS (EDITOR-145) |
   | frame | Auto cancel long running auxiliary operations on typing | check box as a heading | on | — | — | left out: always so (AGENTS.md rule 24) |
   | frame | Automatically adjust maximum allowed typing latency | radio button (new) | chosen | one of two | — | left out: not needed |
   | frame | Maximum allowed typing latency in milliseconds: | radio button with a number box behind it (new) | not chosen, box empty | the other of the two | — | left out: not needed |

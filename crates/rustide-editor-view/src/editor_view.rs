@@ -65,6 +65,7 @@ use crate::{
     last_zoom::{LAST_ZOOM, remember_zoom},
     navigation_bar::NavigationBarState,
     peek_definition::PeekSession,
+    rich_copy::add_colors,
     scroll_arrows::HeldArrow,
     scrolled_rows::TopRow,
     selection_count::{CountedSelections, with_selection_count},
@@ -2141,13 +2142,24 @@ fn apply_edit(model: &mut EditorModel, action: EditAction, arguments: &CommandAr
         EditAction::Indent => model.indent(),
         EditAction::Outdent => model.outdent(),
         EditAction::DeleteLines => model.delete_lines(),
-        EditAction::CutLines => model.cut_lines().map(|copied| write_clipboard(&copied, app)),
+        EditAction::CutLines => {
+            let colored = model.colored_copy(true);
+            model.cut_lines().map(|copied| {
+                write_clipboard(&copied, app);
+                add_colors(&copied, colored, app);
+            })
+        }
         EditAction::Cut => {
-            let is_box = model.has_box();
-            model.cut().map(|copied| write_copied(&copied, is_box, app))
+            let (is_box, colored) = (model.has_box(), model.colored_copy(false));
+            model.cut().map(|copied| {
+                write_copied(&copied, is_box, app);
+                add_colors(&copied, colored, app);
+            })
         }
         EditAction::Copy => {
-            write_copied(&model.copy(), model.has_box(), app);
+            let copied = model.copy();
+            write_copied(&copied, model.has_box(), app);
+            add_colors(&copied, model.colored_copy(false), app);
             Ok(())
         }
         EditAction::Paste => {

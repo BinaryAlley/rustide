@@ -9,6 +9,7 @@ use std::{
 use gpui::{App, SharedString};
 use rustide_commands::{CommandError, CommandId};
 use rustide_editor::{BraceIndentationProvider, BraceStructureProvider};
+use rustide_platform::can_add_html_to_clipboard;
 use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, SettingsRegistry, register_document_editor, register_new_document_opener};
 
 use crate::{
@@ -44,6 +45,7 @@ use crate::{
     reference_hints::register_reference_hints,
     reference_search_command::register_reference_search,
     register_language,
+    rich_copy::register_rich_copy,
     split_editor::register_split_editor,
     sticky_scroll::register_sticky_scroll,
     symbol_highlights::register_highlights,
@@ -163,6 +165,9 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_followed_settings(app)?;
     register_text_drag(app)?;
     register_editor_options(app)?;
+    if can_add_html_to_clipboard() {
+        register_rich_copy(app)?;
+    }
     register_editor_advanced_options(app)?;
     register_csharp_options(app)
 }

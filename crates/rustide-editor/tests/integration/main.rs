@@ -3,6 +3,7 @@
 mod box_selection;
 mod brace_indentation_provider;
 mod bracket_pair;
+mod colored_copy;
 mod hostile_input;
 mod indentation_provider;
 mod invisible_characters;

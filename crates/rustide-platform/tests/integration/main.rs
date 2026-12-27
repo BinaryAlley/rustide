@@ -30,6 +30,7 @@ mod private_folder;
 mod process_meter;
 mod process_tree;
 mod recycle_bin;
+mod rich_clipboard;
 mod runtime_programs;
 mod system_code_page;
 mod taskbar_progress;
