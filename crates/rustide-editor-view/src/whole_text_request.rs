@@ -100,7 +100,8 @@ pub(crate) trait WholeTextQuestion: 'static {
 impl EditorView {
     /// Asks the language service a question about the current text once for each `about`: when the document is on screen, has its colors, and what was edited
     /// has stayed still for [`QUIET_TIME`] (SYNTAX-087), or when a peek view that shows the document is so (DIAG-012), or when it is the turn of a hidden
-    /// document ([`WholeTextRequest::let_ask_while_hidden`]). Something newer cancels the request under way. What was answered before stays until the answer. Does nothing for a file that no language service serves.
+    /// document ([`WholeTextRequest::let_ask_while_hidden`]). Something newer cancels the request under way. What was answered before stays until the answer.
+    /// Does nothing for a file that no language service serves.
     pub(crate) fn follow_whole_text<Question: WholeTextQuestion>(&mut self, about: AskedAbout, context: &mut Context<'_, Self>) {
         if !self.has_language_document() {
             return;

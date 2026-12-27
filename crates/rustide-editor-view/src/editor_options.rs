@@ -9,6 +9,7 @@ use rustide_user_interface::{
 
 use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
+    file_health::SHOW_FILE_HEALTH_INDICATOR,
     followed_settings::{
         AUTOMATIC_DELIMITER_HIGHLIGHTING, BRACE_PAIR_COLORIZATION, CUT_OR_COPY_LINE_WITHOUT_SELECTION, DRAG_AND_DROP_TEXT_EDITING, HIGHLIGHT_CURRENT_LINE,
         INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION, SHOW_EDITING_CONTEXT, SHOW_ERROR_SQUIGGLES, SHOW_INDENTATION,
@@ -159,7 +160,7 @@ fn display_rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_STRUCTURE_GUIDE_LINES, "Show structure guide lines").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_ERROR_SQUIGGLES, "Show error squiggles").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_SELECTION_MATCHES, "Show selection matches").harmless_for_agents()),
-        OptionsItem::Setting(OptionsSetting::planned("Show file health indicator")),
+        OptionsItem::Setting(OptionsSetting::check_box(&SHOW_FILE_HEALTH_INDICATOR, "Show file health indicator").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::choice(&LINE_SPACING, "Line spacing", LINE_SPACING_NAMES).harmless_for_agents()),
         OptionsItem::Group {
             heading: Some(OptionsHeading::CheckBox(

@@ -21,6 +21,7 @@ use rustide_user_interface::{Setting, SettingsRegistry};
 use crate::{
     EditorView,
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
+    file_health::SHOW_FILE_HEALTH_INDICATOR,
     invisible_characters::{VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS, VIEW_WHITE_SPACE, VIEW_ZERO_WIDTH_CHARACTERS, shown_by},
     line_spacing::LINE_SPACING,
     overwrite_mode::SHOW_TYPING_MODE,
@@ -201,6 +202,8 @@ pub(crate) enum EditorSwitch {
     AdaptiveFormatting,
     /// [`BOX_SELECTION`].
     BoxSelection,
+    /// [`SHOW_FILE_HEALTH_INDICATOR`].
+    ShowFileHealthIndicator,
     /// [`SHOW_ERRORS_IN_SCROLL_BAR`].
     ShowErrorsInScrollBar,
 }
@@ -232,6 +235,7 @@ impl EditorSwitch {
         Self::ShowErrorSquiggles,
         Self::AdaptiveFormatting,
         Self::BoxSelection,
+        Self::ShowFileHealthIndicator,
         Self::ShowErrorsInScrollBar,
     ];
 
@@ -262,6 +266,7 @@ impl EditorSwitch {
             Self::ShowErrorSquiggles => &SHOW_ERROR_SQUIGGLES,
             Self::AdaptiveFormatting => &ADAPTIVE_FORMATTING,
             Self::BoxSelection => &BOX_SELECTION,
+            Self::ShowFileHealthIndicator => &SHOW_FILE_HEALTH_INDICATOR,
             Self::ShowErrorsInScrollBar => &SHOW_ERRORS_IN_SCROLL_BAR,
         }
     }

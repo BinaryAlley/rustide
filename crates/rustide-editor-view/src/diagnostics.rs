@@ -15,6 +15,7 @@ use crate::{
     diagnostic_lines::{DiagnosticLine, lines_in_view},
     diagnostic_marks::{DiagnosticMark, DiagnosticMarks},
     editor_frame::EditorFrame,
+    file_health::ReachedIssue,
     followed_settings::EditorSwitch,
     hidden_diagnostics::HiddenDiagnostics,
     whole_text_request::{AskedAbout, PendingAnswer, WholeTextQuestion, WholeTextRequest},
@@ -42,6 +43,8 @@ pub(crate) struct DiagnosticsRequests {
     listed: Option<(PathBuf, usize)>,
     /// The marks in the vertical scroll bar.
     pub(crate) marks: DiagnosticMarks,
+    /// The error or warning that a command went to last.
+    pub(crate) reached: Option<ReachedIssue>,
 }
 
 impl DiagnosticsRequests {
@@ -167,7 +170,7 @@ impl EditorView {
     }
 
     /// Returns `state` with what is wrong in the text, in bytes of it, and whether that is known for the text as it is; `null` before the first answer
-    /// (DIAG-036).
+    /// (DIAG-036). Also with what the file health indicator tells of it (DIAG-061).
     pub(crate) fn with_diagnostics(&self, mut state: Value, app: &App) -> Value {
         if let Some(fields) = state.as_object_mut() {
             let is_current = self.diagnostics_asked_about(app).is_some_and(|about| self.diagnostics.request.is_answered(about));
@@ -180,6 +183,7 @@ impl EditorView {
                 })
             });
             fields.insert("diagnostics".to_owned(), found.unwrap_or_default());
+            fields.insert("fileHealth".to_owned(), self.file_health_state());
         }
         state
     }
@@ -198,7 +202,7 @@ fn item_state(diagnostic: &Diagnostic) -> Value {
 }
 
 /// Returns the name of `severity` in the state for automation.
-const fn severity_name(severity: DiagnosticSeverity) -> &'static str {
+pub(crate) const fn severity_name(severity: DiagnosticSeverity) -> &'static str {
     match severity {
         DiagnosticSeverity::Error => "error",
         DiagnosticSeverity::Warning => "warning",

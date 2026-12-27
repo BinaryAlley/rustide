@@ -61,7 +61,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Enable mouse click to perform Go to Definition | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | on | on | setting exists | `editor.enable-go-to-definition-on-click` |
 | Editor | Use modifier key for mouse-click navigation | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | Ctrl | Ctrl | setting exists | `editor.go-to-definition-click-modifier` |
 | Editor | Open definition in peek view | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | PEEK-014 | off | off | setting exists | `editor.open-definition-in-peek-view` |
-| Editor | Show file health indicator | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-045 | on | on | fixed in the spec | shown only once there are diagnostics |
+| Editor | Show file health indicator | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-045, DIAG-061 | on | on | setting exists | `editor.show-file-health-indicator` |
 | Editor | Line spacing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | LINESPACE-001 | 1.0 | 1.0 | setting exists | `editor.line-spacing` |
 | Editor | Show editing context in the editor | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-041 | on | on | setting exists | `editor.show-editing-context` |
 | Editor | Line/Col | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-046 | on | on | setting exists | `editor.show-caret-position` |
@@ -88,7 +88,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Show changes | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-038 | on | on | fixed in the spec | for each language |
 | Editor | Show caret position | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-037 | on | on | fixed in the spec | for each language |
 | Editor | Show marks | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | — | — | on | behavior missing | breakpoints and bookmarks |
-| Editor | Show errors | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | — | — | on | behavior missing | needs diagnostics (ERRORLIST-050) |
+| Editor | Show errors | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | DIAG-060 | on | on | setting exists, no page yet | `editor.show-errors-in-scroll-bar`, one for all languages |
 | Editor | Bar mode or map mode for the vertical scroll bar | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-036 | bar mode | bar mode for C# | fixed in the spec | map mode is out of scope in text-editor.md |
 | Editor | Indenting: None, Block or Smart | [Text Editor > C# > Tabs](pages/text-editor-csharp.md), OPTCSHARP-003 | EDITOR-129 | Smart for C#, Block without a language | Smart | fixed in the spec | for each language |
 | Editor | Tab size | [Text Editor > C# > Tabs](pages/text-editor-csharp.md), OPTCSHARP-003 | EDITOR-030 | 4 | 4 | fixed in the spec | for each language; the editor model already has the value, but nothing sets it |

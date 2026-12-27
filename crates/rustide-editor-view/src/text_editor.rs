@@ -30,6 +30,7 @@ use crate::{
     editor_commands::register_editor_commands,
     editor_context_menu::register_editor_context_menu,
     editor_options::register_editor_options,
+    file_health::register_file_health,
     followed_settings::register_followed_settings,
     go_to_line::register_go_to_line,
     held_documents::held_document,
@@ -147,6 +148,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_unnecessary_code(app)?;
     register_white_space_command(app)?;
     register_go_to_line(app)?;
+    register_file_health(app)?;
     register_split_editor(app)?;
     register_comparisons(app)?;
     register_comparing_files(app)?;

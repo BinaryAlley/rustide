@@ -478,7 +478,7 @@ impl EditorView {
         ];
         let context: f32 =
             items.into_iter().filter(|(item, _)| self.followed_settings.shows_in_bottom_bar(*item)).map(|(_, item_width)| item_width + gap).sum();
-        width - metrics.zoom_box_width.get() - gap - context
+        width - metrics.zoom_box_width.get() - gap - self.file_health_room(theme, window) - context
     }
 
     /// Decides whether the horizontal scroll bar is in this frame, where, and how much room the caret position beside it takes (EDITOR-039, EDITOR-136).
@@ -551,6 +551,7 @@ impl EditorView {
             .font_family(theme.fonts.user_interface_family)
             .text_color(to_color(colors.editor_bottom_bar_text))
             .children(zoom_box)
+            .children(self.render_file_health(theme, window))
             .child(middle)
             .children(self.render_editing_context(model, theme, window))
             .into_any_element()
@@ -606,7 +607,8 @@ impl EditorView {
     }
 }
 
-/// Returns how marks that are at least `mark_height` high are laid out in the scroll bar of `model`, which shows `visible` rows and whose track is `track` high.
+/// Returns how marks that are at least `mark_height` high are laid out in the scroll bar of `model`, which shows `visible` rows and whose track is `track`
+/// high.
 fn scroll_bar_layout(model: &EditorModel, (visible, track): (usize, f32), mark_height: LogicalPixels) -> ScrollBarLayout {
     ScrollBarLayout { rows: model.outlining().display_map().row_count().max(1), visible, track, minimum: mark_height.get() }
 }

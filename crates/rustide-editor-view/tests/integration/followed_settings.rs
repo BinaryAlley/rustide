@@ -23,7 +23,7 @@ const BRACE_PAIR_COLORIZATION: &str = "editor.brace-pair-colorization";
 const SHOW_ERROR_SQUIGGLES: &str = "editor.show-error-squiggles";
 
 /// The settings that are on or off, each with whether it is on by default.
-const SWITCHES: [(&str, bool); 16] = [
+const SWITCHES: [(&str, bool); 17] = [
     ("editor.select-subword-on-double-click", false),
     ("editor.cut-or-copy-line-without-selection", true),
     ("editor.track-changes", true),
@@ -40,6 +40,7 @@ const SWITCHES: [(&str, bool); 16] = [
     (AUTOMATIC_DELIMITER_HIGHLIGHTING, true),
     (BRACE_PAIR_COLORIZATION, false),
     (SHOW_ERROR_SQUIGGLES, true),
+    ("editor.show-file-health-indicator", true),
 ];
 
 /// A text with blocks, whose first line has the name `Target` at byte 12.

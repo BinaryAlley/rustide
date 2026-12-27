@@ -70,6 +70,7 @@ mod embedded_part;
 mod embedded_tab;
 mod failed_requests;
 mod file_action;
+mod file_health;
 mod focused_commands;
 mod followed_settings;
 mod formatting_operations;
