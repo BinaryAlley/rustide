@@ -915,3 +915,41 @@ fn take_left_lines_when_the_versions_are_written_otherwise_should_take_over_how_
         assert_eq!(told(), before, "case: {case}");
     }
 }
+
+/// Covers COMPARE-086, COMPARE-101 and COMPARE-103: while the texts are compared again no version is told, and a difference is not taken by its number, but the
+/// one with the caret is.
+#[test]
+fn chosen_difference_when_the_texts_are_being_compared_again_should_take_none_by_its_number() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let (_, comparison) = compare(&fixture, "one\ntwo old\n", "one\ntwo new\n").expect("the comparison opens");
+    let versions = || {
+        let state = fixture.context.read(|app| StateRegistry::read(app, "comparison.active")).unwrap_or_default();
+        ["left", "right"].map(|side| state[side]["snapshotVersion"].as_u64())
+    };
+    fixture.run("edit.go-to-line", &[("line", "2")]);
+    let typing = CommandArguments::default().with("text", "x");
+    fixture.context.update(|app| CommandDispatcher::run(CommandId::new("editor.insert-text"), &typing, app));
+    let told = versions();
+    let right_version = side_version(&fixture, &comparison);
+    let named = CommandArguments::default().with("index", "0").with("rightVersion", right_version);
+
+    // Act
+    let outcomes = [&named, &CommandArguments::default()]
+        .map(|arguments| fixture.context.read(|app| comparison.read(app).chosen_difference(arguments, "undone", app)).map(|chosen| chosen.index));
+
+    // Assert
+    let refusal = "The texts are being compared again. Nothing was undone. Read the differences once that is done.";
+    assert_eq!(told, [None; 2]);
+    assert_eq!(outcomes, [Err(refusal.to_owned()), Ok(0)]);
+    fixture.wait_for_structure();
+    assert!(versions().iter().all(Option::is_some), "the versions are told again");
+}
+
+/// Returns the version of the text at the right of `comparison`, as an argument.
+fn side_version(fixture: &EditorFixture, comparison: &Entity<ComparisonDocument>) -> String {
+    fixture.context.read(|app| {
+        let model = comparison.read(app).editor(ComparedSide::Right).read(app).model();
+        model.map(|text| text.version().get().to_string()).unwrap_or_default()
+    })
+}

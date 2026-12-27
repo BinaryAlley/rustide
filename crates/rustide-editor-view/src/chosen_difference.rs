@@ -22,7 +22,7 @@ pub const DIFFERENCE_ARGUMENTS: &[CommandParameter] = &[
     ),
     optional(
         "leftVersion",
-        "The snapshotVersion of the left text that the numbers are for, needed with any other argument. Nothing is done when it is another one now.",
+        "The snapshotVersion of the left text that the numbers are for, needed with any other argument. Nothing is done when it is another one now, or while the texts are compared again.",
         ParameterKind::Text,
     ),
     optional(
@@ -52,8 +52,9 @@ impl ComparisonDocument {
     ///
     /// # Errors
     ///
-    /// Returns in a sentence why there is nothing to act on: an agent names a path that is closed to it (COMPARE-105), the texts are not compared yet, the
-    /// arguments name nothing, or a text has changed since they were worked out (COMPARE-086).
+    /// Returns in a sentence why there is nothing to act on: an agent names a path that is closed to it (COMPARE-105), the texts are not compared yet, or are
+    /// compared again while the arguments name a difference by its number, the arguments name nothing, or a text has changed since they were worked out
+    /// (COMPARE-086).
     pub fn chosen_difference(&self, arguments: &CommandArguments, done: &str, app: &App) -> Result<ChosenDifference, String> {
         if let Some(named) = arguments.get("path") {
             // First, so that nothing else is said about a file outside (MCPOPTIONS-062).
@@ -65,6 +66,10 @@ impl ComparisonDocument {
         }
         // Whoever names something names all that it was seen in, so that nothing is guessed.
         let is_named = DIFFERENCE_ARGUMENTS.iter().any(|parameter| arguments.get(parameter.name).is_some());
+        if is_named && self.is_comparing() {
+            // The differences are those from before the last change, and have other numbers when the new ones are there.
+            return Err(format!("The texts are being compared again. Nothing was {done}. Read the differences once that is done."));
+        }
         if let Some(missing) = ["index", "leftVersion", "rightVersion"].into_iter().find(|name| is_named && arguments.get(name).is_none()) {
             return Err(format!("The argument {missing} is missing."));
         }

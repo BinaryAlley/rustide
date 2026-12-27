@@ -518,6 +518,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     comparison showed, nothing is done and the message says that the file has changed; where it has the chosen lines
     already, it says that (decision).
   - The message is "Cart.cs has changed since then. Nothing was staged.", or "unstaged" or "undone" (decision).
+  - While the texts are compared again after a change, a difference that is named by its number is refused with a message
+    that says so, because the numbers can be others afterwards. The difference with the caret can still be taken
+    (decision).
   - The number of a version from Git is a new one whenever another text is loaded there: another staged version, another
     commit, or the comparison opened again. No two such texts have the same number while Rustide runs (decision).
   - A selection that goes beyond the difference is cut to it. Lines given as arguments have to lie in it completely,
@@ -665,7 +668,9 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   `synchronizesViews`, and `isSummary` with COMPARE-055); `isComputing`; the message of COMPARE-061 to
   COMPARE-063; the current difference, the side with the keyboard, and each side's caret and selection. Of one
   difference at most 1,000 lines of each text are given, and no more once these have 1 MiB; it then says `isCutOff`
-  beside the full number of lines (decision). A side whose text cannot be shown (COMPARE-062) has `withoutText` with the
+  beside the full number of lines (decision). While `isComputing` is true the differences are those from before the last
+  change, and the versions of both snapshots are null, so that no command can name one of them (COMPARE-086; decision). A
+  side whose text cannot be shown (COMPARE-062) has `withoutText` with the
   `reason`, `size` in bytes and `date` in seconds since 1970, null when not known; it is null for a side with a text.
   `message` is then what the upper line says. What is not known is null: the encoding of a version without a text, and
   `differenceCount` before the texts were compared. The version is named for programs and not as above the texts
@@ -692,7 +697,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-103** (CMP-5) — **The three commands for parts** take `path`, `index` of the difference, `leftVersion` and
   `rightVersion` as COMPARE-101 gave them, and, for lines only, `firstLine` and `lastLine` of the right text or
   `firstRemovedLine` and `lastRemovedLine` of the left one. Without arguments they take the difference with the caret.
-  When the versions are no longer those, COMPARE-086 holds. The first line without the last one, or the last
+  When the versions are no longer those, or the texts are being compared again, COMPARE-086 holds. The first line without the last one, or the last
   without the first, is refused: a single line is named twice (decision).
 - **COMPARE-104** (CMP-2, CMP-5 for the last two rows) — **What an agent may do** (ADR 0006; decision):
 

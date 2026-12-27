@@ -115,11 +115,13 @@ impl ComparisonDocument {
         app: &App,
     ) -> Vec<(DifferenceAction, String, CommandArguments)> {
         let version = |side: ComparedSide| comparison.text(side).version().get().to_string();
-        let mut arguments = CommandArguments::default()
-            .with("path", self.document().read(app).file_path().to_string_lossy())
-            .with("index", index.to_string())
-            .with("leftVersion", version(ComparedSide::Left))
-            .with("rightVersion", version(ComparedSide::Right));
+        let path = self.document().read(app).file_path().to_string_lossy();
+        let mut arguments = CommandArguments::default().with("path", path).with("index", index.to_string());
+        if !self.is_comparing() {
+            // While the texts are compared again the number can be that of another difference afterwards, and without the versions nothing is done
+            // (COMPARE-086).
+            arguments = arguments.with("leftVersion", version(ComparedSide::Left)).with("rightVersion", version(ComparedSide::Right));
+        }
         let chosen = match lines {
             ChosenLines::All => None,
             ChosenLines::Added(added) => Some((["firstLine", "lastLine"], added)),
