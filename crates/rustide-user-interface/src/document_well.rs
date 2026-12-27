@@ -236,6 +236,27 @@ impl DocumentWell {
         }
     }
 
+    /// Adds the documents `entries`, whose files are not open yet, where new tabs go, in their order and each with an ordinary tab. The active document stays
+    /// the active one, the focus stays where it is, and the new ones count as not used yet (QUICKACT-012).
+    pub(crate) fn open_behind(&mut self, entries: Vec<DocumentEntry>, context: &mut Context<'_, Self>) {
+        if entries.is_empty() {
+            return;
+        }
+        let is_first = self.recent.is_empty();
+        let first_index = self.index_of_new_tab(context);
+        for (index, entry) in (first_index..).zip(entries) {
+            let path = entry.path().to_path_buf();
+            let color = entry.is_file_document().then(|| self.coloring.color_of(&path, context)).flatten();
+            self.documents.insert(index, OpenDocument { color, ..Self::follow(entry, context) });
+            self.recent.push(path);
+        }
+        self.arrangement += 1;
+        if is_first {
+            self.tell_active(DocumentVisibility::Shown, context);
+        }
+        context.notify();
+    }
+
     /// Puts `entry` where the tab at `index` waited for it since its solution was opened (SOLSTATE-035). When that is the active one, `entry` is on screen now,
     /// and has the focus unless the user works elsewhere. Another one becomes active only when somebody asked for it: the tab was not opening by itself.
     fn take_waiting_place(&mut self, index: usize, entry: DocumentEntry, context: &mut Context<'_, Self>) {

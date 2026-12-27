@@ -1,6 +1,6 @@
-//! The [`WorkspaceError`], [`SolutionFileEditError`], [`ProjectAdditionError`], [`HostMessageError`], [`TextFileError`], [`FileEditsError`], [`ConfigurationFileError`],
-//! [`SettingsFileError`], [`WindowLayoutFileError`], [`RecentSolutionsFileError`], [`ProjectChoicesFileError`], [`BreakpointsFileError`],
-//! [`SharedBreakpointsFileError`],
+//! The [`WorkspaceError`], [`SolutionFileEditError`], [`ProjectAdditionError`], [`HostMessageError`], [`TextFileError`], [`FileEditsError`],
+//! [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`], [`RecentSolutionsFileError`], [`ProjectChoicesFileError`],
+//! [`BreakpointsFileError`], [`SharedBreakpointsFileError`],
 //! [`BreakpointSettingsError`], [`SolutionStateError`], [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`], [`DebugSessionError`],
 //! [`MemorySnapshotError`], [`MemorySessionError`] and [`MemoryQueryError`] types.
 

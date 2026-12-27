@@ -337,11 +337,7 @@ fn change_documents(plan: &GlobalActionPlan, app: &mut App) -> Result<(), String
     let direction = plan.direction;
     let mut changed = ChangedDocuments::default();
     if let Err(message) = go_through_documents(plan, &mut changed, app) {
-        for (entry, count) in changed.entries.into_iter().rev() {
-            if let Err(error) = entry.take_steps(opposite(direction), count, app) {
-                tracing::warn!(path = %entry.path().display(), error, "a document could not be put back");
-            }
-        }
+        take_back(changed.entries, opposite(direction), app);
         return Err(message);
     }
     let open_files = OpenFiles::now(app);
@@ -359,6 +355,16 @@ fn change_documents(plan: &GlobalActionPlan, app: &mut App) -> Result<(), String
         }
     });
     Ok(())
+}
+
+/// Puts `entries` back, the last one first, after a document behind them has refused its part: goes through as many steps of each as stand with it in
+/// `direction`, which is the other way than the one before.
+pub(crate) fn take_back(entries: Vec<(DocumentEntry, usize)>, direction: UndoDirection, app: &mut App) {
+    for (entry, count) in entries.into_iter().rev() {
+        if let Err(error) = entry.take_steps(direction, count, app) {
+            tracing::warn!(path = %entry.path().display(), error, "a document could not be put back");
+        }
+    }
 }
 
 /// Goes through the steps of the open documents of `plan`, and adds each to `changed` once it is done.

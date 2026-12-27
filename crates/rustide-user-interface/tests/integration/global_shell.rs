@@ -14,17 +14,19 @@ use gpui::{
     div,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_editor::{EditorModel, EditorSettings, StepId};
+use rustide_editor::{EditorModel, EditorSettings, PreparedChange, StepId, TextToChange};
+use rustide_host_protocol::{DocumentChange, FileEdits, Utf16Offset};
 use rustide_platform::PathDestination;
 use rustide_text::{ByteOffset, LineEnding, ReversibleEdits, TextEdit, TextEncoding, TextSnapshot, apply_edits};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ChangedFile, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, GlobalActions,
-    NavigationService, SolutionService, StateRegistry, StatusMessage, TextStep, UndoDirection, register_docking_commands, register_document_editor,
-    register_shell_commands, register_shell_states,
+    ActiveTheme, ChangedFile, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, FileChangesError,
+    GlobalActions, NavigationService, SolutionService, StateRegistry, StatusMessage, TextStep, UndoDirection, register_docking_commands,
+    register_document_editor, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, KnownText, TextFile};
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
 
 /// A document with the text of its file and a history.
@@ -37,9 +39,31 @@ pub(crate) struct TextDocument {
     model: EditorModel,
     /// Its focus handle.
     focus_handle: FocusHandle,
+    /// Whether its file is still being read, which takes a while when its name begins with "late".
+    is_loading: bool,
+}
+
+/// A change of several files that was started, until its outcome is there. Dropping it gives the change up.
+pub(crate) struct StartedChange {
+    /// The outcome.
+    outcome: Rc<RefCell<Option<Result<(), FileChangesError>>>>,
+    /// What waits for it.
+    _waiting: Task<()>,
+}
+
+impl StartedChange {
+    /// Returns the outcome, if it is there.
+    pub(crate) fn outcome(&self) -> Option<Result<(), FileChangesError>> {
+        self.outcome.borrow().clone()
+    }
 }
 
 impl TextDocument {
+    /// Returns whether the name of the file begins with `beginning`.
+    fn is_called(path: &Path, beginning: &str) -> bool {
+        path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(beginning))
+    }
+
     /// Runs `change` and reports the edit that it made.
     fn edit<Output>(&mut self, context: &mut Context<'_, Self>, change: impl FnOnce(&mut EditorModel) -> Output) -> Output {
         let before = self.model.snapshot();
@@ -89,12 +113,31 @@ impl DocumentView for TextDocument {
         Value::Null
     }
 
+    fn is_loading(&self) -> bool {
+        self.is_loading
+    }
+
     fn destination(&self) -> Option<&PathDestination> {
-        Some(&self.destination)
+        (!self.is_loading).then_some(&self.destination)
     }
 
     fn text_snapshot(&self) -> Option<TextSnapshot> {
-        Some(self.model.snapshot())
+        (!self.is_loading).then(|| self.model.snapshot())
+    }
+
+    fn text_to_change(&self) -> Option<TextToChange> {
+        (!self.is_loading).then(|| self.model.text_to_change())
+    }
+
+    fn takes_change(&self, change: &PreparedChange) -> bool {
+        self.model.takes(change)
+    }
+
+    fn put_change(&mut self, change: PreparedChange, _name: SharedString, context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        if Self::is_called(&self.path, "refusing") {
+            return Err("It refuses every change.".to_owned());
+        }
+        self.edit(context, |model| model.put_change(change, "Change")).map_err(|error| error.to_string())
     }
 
     fn step_count(&self, direction: UndoDirection) -> usize {
@@ -189,8 +232,19 @@ impl GlobalShell {
                             destination: PathDestination::of(&path),
                             model: EditorModel::new(&text, LineEnding::LineFeed, EditorSettings::default()),
                             focus_handle: view_context.focus_handle(),
+                            is_loading: TextDocument::is_called(&path, "late"),
                             path,
                         });
+                        let (loaded, reading) = (view.clone(), open_app.background_spawn(async {}));
+                        open_app
+                            .spawn(async move |task_app| {
+                                reading.await;
+                                loaded.update(task_app, |document, document_context| {
+                                    document.is_loading = false;
+                                    document_context.notify();
+                                });
+                            })
+                            .detach();
                         factory_created.borrow_mut().push(view.clone());
                         DocumentEntry::new(&view, open_app)
                     }),
@@ -284,6 +338,60 @@ impl GlobalShell {
         })
     }
 
+    /// Returns what replaces `old` by `new` where it stands first in the file `name`, as the language host would answer it now: in the document when it is
+    /// open.
+    pub(crate) fn edits_of(&self, name: &str, texts: (&str, &str)) -> FileEdits {
+        let document = self.entry(name).and_then(|entry| self.context.read(|app| entry.text_snapshot(app)));
+        let text = document.as_ref().map_or_else(|| self.on_disk(name), TextSnapshot::to_text);
+        file_edits(&self.path(name), document.map(|snapshot| snapshot.version().get()), &text, texts)
+    }
+
+    /// Changes `files` as one action called `title` for the user, to its end.
+    pub(crate) fn change_files(&self, title: &'static str, files: Vec<FileEdits>) -> Result<(), FileChangesError> {
+        self.change_files_for(CommandOrigin::User, title, files)
+    }
+
+    /// Changes `files` as one action called `title` on behalf of `origin`, to its end.
+    ///
+    /// # Panics
+    ///
+    /// Panics when there is no outcome in the end, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a change that never ends must fail the test that waits for it")]
+    pub(crate) fn change_files_for(&self, origin: CommandOrigin, title: &'static str, files: Vec<FileEdits>) -> Result<(), FileChangesError> {
+        let started = self.start_change_for(origin, title, files);
+        self.context.run_until_parked();
+        started.outcome().expect("the change has ended")
+    }
+
+    /// Starts to change `files` as one action called `title` for the user. What that does in the background has not run yet.
+    pub(crate) fn start_change(&self, title: &'static str, files: Vec<FileEdits>) -> StartedChange {
+        self.start_change_for(CommandOrigin::User, title, files)
+    }
+
+    /// Starts to change `files` as [`Self::start_change`] does, on behalf of `origin`.
+    fn start_change_for(&self, origin: CommandOrigin, title: &'static str, files: Vec<FileEdits>) -> StartedChange {
+        let outcome: Rc<RefCell<Option<Result<(), FileChangesError>>>> = Rc::default();
+        let told = Rc::clone(&outcome);
+        let waiting = self.context.update(|app| {
+            let changing = CommandDispatcher::run_for(app, origin, |run_app| GlobalActions::change_files(run_app, title.into(), files));
+            app.spawn(async move |_| {
+                let ended = changing.await;
+                *told.borrow_mut() = Some(ended);
+            })
+        });
+        StartedChange { outcome, _waiting: waiting }
+    }
+
+    /// Returns the names of the open documents, in tab order.
+    pub(crate) fn open_names(&self) -> Vec<String> {
+        self.context.read(|app| self.documents.read(app).documents().into_iter().map(name_of).collect())
+    }
+
+    /// Returns the name of the active document, if there is one.
+    pub(crate) fn active_name(&self) -> Option<String> {
+        self.context.read(|app| self.documents.read(app).active().map(name_of))
+    }
+
     /// Returns the texts of the files `names` as a person sees them: those of the editors where they are open, and otherwise those on disk.
     pub(crate) fn texts<const COUNT: usize>(&self, names: [&str; COUNT]) -> [String; COUNT] {
         names.map(|name| {
@@ -322,6 +430,27 @@ impl GlobalShell {
         let is_enabled = |id| self.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(id)));
         (is_enabled("edit.undo-last-global-action"), is_enabled("edit.redo-last-global-action"))
     }
+}
+
+/// Returns the name of the file of `entry`.
+fn name_of(entry: &DocumentEntry) -> String {
+    entry.path().file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// Returns what replaces `old` by `new` where it stands first in `text`, for the file at `path` with that text: in `version` of its document, or on disk.
+///
+/// # Panics
+///
+/// Panics when `old` is not in `text`, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a text without the words to replace must fail the test")]
+pub(crate) fn file_edits(path: &Path, version: Option<u64>, text: &str, (old, new): (&str, &str)) -> FileEdits {
+    let before = text.split_once(old).expect("the words are in the text").0;
+    let units = |part: &str| u32::try_from(part.encode_utf16().count()).unwrap_or(u32::MAX);
+    let start = units(before);
+    let edit = DocumentChange { start: Utf16Offset::new(start), end: Utf16Offset::new(start + units(old)), text: new.to_owned() };
+    let digits = |byte: u8| [byte >> 4, byte & 15].map(|digit| char::from_digit(u32::from(digit), 16).unwrap_or_default());
+    let text_hash = version.is_none().then(|| Sha256::digest(text).into_iter().flat_map(digits).collect());
+    FileEdits { path: path.to_string_lossy().into_owned(), version, text_hash, edits: vec![edit] }
 }
 
 /// Returns the edit that replaces `old` by `new` where it stands first in `text`.

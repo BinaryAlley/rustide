@@ -7,26 +7,29 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, EntityId, Global, SharedString};
+use gpui::{App, EntityId, Global, SharedString, Task};
 use rustide_commands::{AgentPermission, CommandError};
 use rustide_editor::StepId;
+use rustide_host_protocol::FileEdits;
 use serde_json::{Value, json};
 
 use crate::{
-    CHANGE_CLOSED_FILES, ChangedFile, DocumentEdits, DocumentEditsEvent, DocumentEntry, FileAccess, UndoDirection,
+    CHANGE_CLOSED_FILES, ChangedFile, DocumentEdits, DocumentEditsEvent, DocumentEntry, FileAccess, FileChangesError, UndoDirection,
     document_editors::open_documents,
     drop_in_background,
     files_in_change::FileKey,
     global_action::{ChangePlace, GlobalAction},
     global_action_plan::{GlobalActionPlan, Steps},
     global_action_run::{register_questions, take},
+    several_files_change,
 };
 
 /// The actions that changed the text of several files at once, which Undo and Redo take back and make again in all of these (UNDOREDO-045 to UNDOREDO-057).
 ///
 /// This is the extension point for whatever changes several files at once, such as Replace All. Its contract:
 ///
-/// - The feature changes open documents with [`DocumentEntry::change_text`], each with one step, and closed files on disk. It holds a closed file with
+/// - What an answer of the language host changes, such as a quick action, goes to [`GlobalActions::change_files`], which does all of the following.
+/// - Any other feature changes open documents with [`DocumentEntry::change_text`], each with one step, and closed files on disk. It holds a closed file with
 ///   [`crate::FilesInChange`] from before it looks whether the file is open until it was written, so that no editor reads it halfway.
 /// - When all of it is done, it calls [`GlobalActions::record`] once, with every file that it changed and nothing else. It changes the open documents right
 ///   before, without letting anything else run in between, so that nobody can edit one of them while nobody knows yet that it belongs to the action.
@@ -86,6 +89,25 @@ impl GlobalActions {
         actions.last_id = actions.last_id.saturating_add(1);
         actions.done.push(GlobalAction { id: actions.last_id, description, files });
         drop_in_background(dropped, app);
+    }
+
+    /// Changes `files`, which an answer of the language host tells, as one action called `title`: in all of them or in none (RENAME-032). It is done on behalf
+    /// of whoever wants it when this is called ([`crate::CommandDispatcher::origin`]).
+    ///
+    /// Every file is changed in its document and stays unsaved. One that is not open is read and compared with its hash, and then opened behind the others
+    /// (QUICKACT-028). All that takes time happens in the background; the documents are changed in one turn, and only while each still has the text that the
+    /// answer is for. The carets stay at their text, and the active document stays that. Undo takes the whole change back ([`Self::record`]).
+    ///
+    /// The checks come in this order: whether an agent may use every file, first by the names and then by where they lead (QUICKACT-030); whether the answer
+    /// can be used at all (RENAME-033); then the files one by one. No file is opened before all of them have passed.
+    ///
+    /// The task ends when the change was made. Dropping it before gives the change up.
+    ///
+    /// # Errors
+    ///
+    /// The task returns why no document was changed. Those that were opened for the change are closed again then, unless the user has gone to them.
+    pub fn change_files(app: &mut App, title: SharedString, files: Vec<FileEdits>) -> Task<Result<(), FileChangesError>> {
+        several_files_change::change_files(app, title, files)
     }
 
     /// Returns whether there is an action that `direction` can go through now: not while files are being written (UNDOREDO-055).

@@ -1,11 +1,11 @@
 //! The errors of this crate.
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use rustide_commands::CommandError;
-use rustide_workspace::DebugSessionError;
+use rustide_workspace::{DebugSessionError, FileEditsError};
 
-use crate::{DockTarget, QuestionId};
+use crate::{DockTarget, QuestionId, global_action_plan::name_of};
 
 /// Why a debugging session did not begin, or did not do what it was asked. Those that speak of a session name its state by the word that the state
 /// `debug.session` has for it (DEBUGRUN-075).
@@ -164,6 +164,40 @@ pub enum DocumentError {
         /// How many documents are open.
         count: usize,
     },
+}
+
+/// Why a change of several files was made in none of them (RENAME-032, RENAME-033, QUICKACT-028).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FileChangesError {
+    /// An agent wants the change that may not use one of the files (QUICKACT-030).
+    #[error("{refusal}")]
+    Refused {
+        /// The sentence that the agent gets, which names no file.
+        refusal: String,
+    },
+    /// The answer that says what to change cannot be used as a whole. The log has the reason.
+    #[error(transparent)]
+    Unusable(#[from] FileEditsError),
+    /// More files would be opened than one change may open.
+    #[error("the change would open {count} files")]
+    TooManyToOpen {
+        /// How many files would be opened.
+        count: usize,
+    },
+    /// A file stands in the way.
+    #[error("'{}' {reason}", name_of(.path))]
+    File {
+        /// The file.
+        path: PathBuf,
+        /// Why, as the end of a sentence that begins with the name of the file.
+        reason: String,
+    },
+    /// There is no window that documents could be opened in.
+    #[error("no document well is open")]
+    NoDocumentWell,
+    /// Nobody waited for the change any more, or Rustide ends.
+    #[error("the change was given up")]
+    GivenUp,
 }
 
 /// Why a kind of question cannot be registered, a question is not asked, or an answer does not reach one.

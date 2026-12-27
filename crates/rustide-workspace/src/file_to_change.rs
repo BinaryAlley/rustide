@@ -88,8 +88,8 @@ impl FileToChange {
     ///
     /// Returns why it cannot be used.
     fn check(file: FileEdits, known: &mut PathMap<()>) -> Result<Self, FileEditsError> {
-        let FileEdits { path, version, text_hash, edits } = file;
-        let told = PathBuf::from(path);
+        let FileEdits { path: written, version, text_hash, edits } = file;
+        let told = PathBuf::from(written);
         let plain = if told.is_absolute() { plain_path_on_disk(&told) } else { None };
         let path = plain.ok_or(FileEditsError::NotAbsolute { path: told })?;
         if known.insert(&path, ()).is_some() {

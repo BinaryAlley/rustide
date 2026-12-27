@@ -262,6 +262,7 @@ mod selected_kind;
 mod setting;
 mod settings_registry;
 mod settings_store;
+mod several_files_change;
 mod shared_search;
 mod shell_commands;
 mod shell_states;
@@ -472,7 +473,7 @@ pub use edit_menu::outlining_menu_items;
 pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};
 pub use environment_general_page::register_environment_general_page;
-pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, QuestionError, RegistrationError};
+pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, QuestionError, RegistrationError};
 pub use error_list_commands::{
     ERROR_LIST_KEY_CONTEXT, OPEN_ENTRY, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS,
 };
