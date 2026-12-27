@@ -26,6 +26,9 @@ const QUICK_ACTIONS: &str = "edit.quick-actions";
 /// The command that applies an action.
 const APPLY: &str = "edit.apply-quick-action";
 
+/// What opens the menu in a window.
+type OpenMenu<'opener> = &'opener dyn Fn(&mut SurfaceShell);
+
 /// Returns a fix, and a refactoring of another group with a submenu.
 fn actions() -> Vec<QuickAction> {
     let constant = QuickAction {
@@ -65,7 +68,7 @@ fn quick_actions_when_asked_for_should_open_the_menu_below_the_glyph() {
         let row = shell.window.debug_bounds("menu-0-row-0").unwrap_or_default().center();
         shell.window.simulate_click(row, Modifiers::none());
     };
-    let cases: [(&str, &dyn Fn(&mut SurfaceShell)); 4] = [
+    let cases: [(&str, OpenMenu<'_>); 4] = [
         ("Ctrl+.", &|shell| shell.window.simulate_keystrokes("ctrl-.")),
         ("Alt+Enter", &|shell| shell.window.simulate_keystrokes("alt-enter")),
         ("the glyph", &by_glyph),
@@ -167,7 +170,7 @@ fn quick_actions_when_there_is_nothing_to_show_should_say_so_in_the_status_bar()
 fn quick_actions_when_the_file_has_no_language_service_should_be_disabled() {
     // Arrange
     let (fixture, _) = editor_with_actions(actions()).expect("the file opens");
-    let is_enabled = |fixture: &EditorFixture| fixture.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(QUICK_ACTIONS)));
+    let is_enabled = |editor: &EditorFixture| editor.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(QUICK_ACTIONS)));
     let in_code = is_enabled(&fixture);
 
     // Act

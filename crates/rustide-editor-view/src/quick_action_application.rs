@@ -1,6 +1,6 @@
 //! Choosing a quick action (QUICKACT-018, QUICKACT-028): asking for its changes and handing them on.
 
-use std::rc::Rc;
+use std::{rc::Rc, str::FromStr};
 
 use gpui::{App, AsyncApp, Context, WeakEntity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
@@ -76,16 +76,16 @@ fn with_submenus(actions: &[QuickAction]) -> Vec<&QuickAction> {
 /// Returns [`CommandError::DuplicateId`] when it is already registered.
 pub(crate) fn register_apply_quick_action(app: &mut App) -> Result<(), CommandError> {
     let apply = Command::new(APPLY_QUICK_ACTION, "Apply Quick Action").with_parameters(APPLY_PARAMETERS).with_result_note(AGENT_OPERATION_NOTE);
-    let run = |arguments: &CommandArguments, app: &mut App| {
+    let run = |arguments: &CommandArguments, run_app: &mut App| {
         let list = QuickActionListId::new(number(arguments, "list")?);
         let action = QuickActionId::new(number(arguments, "action")?);
-        target_editor(arguments.get("path"), app)?.update(app, |view, context| view.apply_quick_action(list, action, context))
+        target_editor(arguments.get("path"), run_app)?.update(run_app, |view, context| view.apply_quick_action(list, action, context))
     };
     CommandDispatcher::register_maybe_starting(app, apply, Rc::new(run))
 }
 
 /// Returns the number that the argument `name` gives, or why it is none.
-fn number<T: std::str::FromStr>(arguments: &CommandArguments, name: &str) -> Result<T, String> {
+fn number<T: FromStr>(arguments: &CommandArguments, name: &str) -> Result<T, String> {
     let value = arguments.get(name).ok_or_else(|| format!("The command needs {name}."))?;
     value.parse().map_err(|_| format!("{name} must be a whole number, not \"{value}\"."))
 }

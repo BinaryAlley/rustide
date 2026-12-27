@@ -105,7 +105,7 @@ fn simulate_click_when_a_submenu_is_open_should_run_its_row() {
     // Arrange
     let mut context = TestAppContext::single();
     let (mut window, happened) = open(&mut context, rows(), px(100.0));
-    let parent = window.debug_bounds("menu-0-row-2").map(|bounds| bounds.center()).unwrap_or_default();
+    let parent = window.debug_bounds("menu-0-row-2").map_or_default(|bounds| bounds.center());
 
     // Act
     window.simulate_mouse_move(parent, None, Modifiers::none());
@@ -113,7 +113,7 @@ fn simulate_click_when_a_submenu_is_open_should_run_its_row() {
     window.simulate_click(parent, Modifiers::none());
     window.run_until_parked();
     let after_parent = happened.borrow().len();
-    let inner = window.debug_bounds("menu-1-row-1").map(|bounds| bounds.center()).unwrap_or_default();
+    let inner = window.debug_bounds("menu-1-row-1").map_or_default(|bounds| bounds.center());
     window.simulate_click(inner, Modifiers::none());
     window.run_until_parked();
 

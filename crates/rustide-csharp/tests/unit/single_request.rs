@@ -37,7 +37,7 @@ fn start_when_a_request_is_under_way_should_cancel_it_before_the_new_one_is_sent
     let (first_id, _) = told(host.receive()).expect("the first request is sent");
 
     // Act
-    let mut second = pin!(single.clone().start(|| send(&client, "second")));
+    let mut second = pin!(single.start(|| send(&client, "second")));
 
     // Assert
     assert_eq!(told(host.receive()), Some((first_id, false)));

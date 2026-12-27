@@ -3037,8 +3037,8 @@ fn find_quick_actions_when_the_host_exits_should_fail_as_unavailable() {
     // Assert
     let answer = fake_host.wait_for(list);
     assert!(matches!(answer, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {answer:?}");
-    let answer = fake_host.wait_for(changes);
-    assert!(matches!(answer, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {answer:?}");
+    let second_answer = fake_host.wait_for(changes);
+    assert!(matches!(second_answer, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {second_answer:?}");
 }
 
 /// Covers QUICKACT-024: the request names the document, the version, the list and the action, and asks for no fix of everything.

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     editor_fixture::EditorFixture,
-    text_surface_shell::{SurfaceShell, offsets, surface_of},
+    text_surface_shell::{SurfaceShell, offsets, place_of, surface_of},
 };
 
 /// A file of our own. Its second line begins at 1, its third at 12 and its fourth at 14.
@@ -224,7 +224,7 @@ fn glyph_when_there_is_no_answer_should_not_show() {
 fn glyph_when_drawn_should_stand_in_the_margin_and_grow_under_the_pointer() {
     // Arrange
     let (mut shell, _) = shell_with_actions(vec![action(1, "Fix it", 0, QuickActionKind::Error)]).expect("the file opens");
-    let first_letter = |shell: &mut SurfaceShell| crate::text_surface_shell::place_of(shell, 1..2);
+    let first_letter = |drawn: &mut SurfaceShell| place_of(drawn, 1..2);
 
     // Act
     let resting = glyph_bounds(&mut shell).expect("the glyph is drawn");

@@ -69,7 +69,10 @@ impl EditorView {
                 this.quick_actions.is_glyph_pointed = *is_pointed;
                 hover_context.notify();
             }))
-            .on_mouse_down(MouseButton::Left, context.listener(|this, _, window, press_context| this.click_quick_action_glyph(window, press_context)))
+            .on_mouse_down(
+                MouseButton::Left,
+                context.listener(|this, _, press_window, press_context| this.click_quick_action_glyph(press_window, press_context)),
+            )
             .child(picture);
         if is_framed {
             let arrow_room = place.framed_width - place.side;

@@ -59,15 +59,17 @@ pub(crate) fn register_quick_actions(app: &mut App) -> Result<(), CommandError> 
         .with_more_shortcuts(&["Alt+Enter"])
         .with_shortcut_context(KEY_CONTEXT)
         .with_result_note(AGENT_OPERATION_NOTE);
-    let can_open = |app: &App| target_editor(None, app).is_ok_and(|editor| editor.read(app).check_quick_actions(app).is_ok());
+    let can_open = |enabled_app: &App| target_editor(None, enabled_app).is_ok_and(|editor| editor.read(enabled_app).check_quick_actions(enabled_app).is_ok());
     CommandDispatcher::set_enablement(app, QUICK_ACTIONS, Rc::new(can_open));
-    let run_open = |arguments: &CommandArguments, app: &mut App| target_editor(arguments.get("path"), app)?.update(app, EditorView::open_quick_actions);
+    let run_open =
+        |arguments: &CommandArguments, run_app: &mut App| target_editor(arguments.get("path"), run_app)?.update(run_app, EditorView::open_quick_actions);
     CommandDispatcher::register_maybe_starting(app, open, Rc::new(run_open))?;
     let cancel = Command::new(CANCEL_QUICK_ACTIONS, "Cancel Quick Actions")
         .with_parameters(PATH_PARAMETERS)
         .with_shortcut("Esc")
         .with_shortcut_context(WAITING_KEY_CONTEXT);
-    let run_cancel = |arguments: &CommandArguments, app: &mut App| target_editor(arguments.get("path"), app)?.update(app, EditorView::cancel_quick_actions);
+    let run_cancel =
+        |arguments: &CommandArguments, run_app: &mut App| target_editor(arguments.get("path"), run_app)?.update(run_app, EditorView::cancel_quick_actions);
     CommandDispatcher::register(app, cancel, Some(Rc::new(run_cancel)))?;
     register_apply_quick_action(app)
 }

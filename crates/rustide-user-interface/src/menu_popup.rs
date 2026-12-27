@@ -783,7 +783,7 @@ fn render_submenu_arrow(is_implemented: bool, theme: &Theme, window: &Window) ->
     square.child(glyph.child(shape.size_full()))
 }
 
-/// Returns the characters that `event` types, or `None` when it is a key for something else. AltGr, which some keyboards need for a character, comes as Ctrl
+/// Returns the characters that `event` types, or `None` when it is a key for something else. `AltGr`, which some keyboards need for a character, comes as Ctrl
 /// and Alt together.
 fn typed_text(event: &KeyDownEvent) -> Option<&str> {
     let modifiers = event.keystroke.modifiers;
