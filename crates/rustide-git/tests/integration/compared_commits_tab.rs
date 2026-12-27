@@ -32,10 +32,12 @@ fn finish(shell: &GitShell) -> Value {
     state(shell, "comparison.files")
 }
 
-/// Opens [`repository_with_parted_branches`] and compares `main`, which is checked out, with `feature`: `main` is the base.
+/// Opens [`repository_with_parted_branches`] and compares `main`, which is checked out, with `feature`: `main` is the base. The person has chosen before
+/// that branches are compared from where they parted.
 fn compare_branches() -> (TestRepository, GitShell) {
     let repository = repository_with_parted_branches();
     let mut shell = shell_with_repository(&repository);
+    shell.context.update(|app| SettingsRegistry::set(app, &BRANCHES_FROM_MERGE_BASE, true));
     let outcome = shell.run("git.compare-branches", &[("branch", "main"), ("with", "feature")]);
     assert_eq!(outcome, CommandOutcome::Completed);
     finish(&shell);
@@ -83,7 +85,7 @@ fn compare_branches_when_they_have_parted_should_show_the_topmost_file_of_what_c
         { "path": "folder/new name.txt", "oldPath": "old name.txt", "letter": "R" },
         { "path": "gone.txt", "oldPath": null, "letter": "D" },
     ]);
-    assert_eq!(title(&shell), "Comparing main with feature");
+    assert_eq!(title(&shell), "Comparing Branches - main with feature");
     assert_eq!(files["files"], expected);
     assert_eq!((&files["kind"], &files["way"], &files["fileCount"]), (&json!("branches"), &json!("sinceParted"), &json!(3)));
     assert_eq!((&files["base"]["name"], &files["compare"]["name"]), (&json!("main"), &json!("feature")));
@@ -199,7 +201,7 @@ fn switch_compared_branches_when_run_should_exchange_both() {
 
     // Assert
     let files = finish(&shell);
-    assert_eq!((outcome, title(&shell)), (CommandOutcome::Completed, "Comparing feature with main".to_owned()));
+    assert_eq!((outcome, title(&shell)), (CommandOutcome::Completed, "Comparing Branches - feature with main".to_owned()));
     assert_eq!(paths(&files), ["shared.txt"]);
     assert_eq!(shell.open_paths().len(), 1);
 }
@@ -217,7 +219,7 @@ fn compare_commits_when_the_newer_one_is_named_first_should_put_the_older_one_at
 
     // Assert
     let files = finish(&shell);
-    assert_eq!((outcome, title(&shell)), (CommandOutcome::Completed, format!("Comparing {older} with {newer}")));
+    assert_eq!((outcome, title(&shell)), (CommandOutcome::Completed, format!("Comparing Commits - {older} with {newer}")));
     assert_eq!((&files["kind"], &files["way"], &files["base"]["name"]), (&json!("commits"), &json!("direct"), &Value::Null));
     assert_eq!(paths(&files), ["folder/new name.txt", "gone.txt"]);
     assert!(!shell.is_enabled("git.switch-compared-branches") && !shell.is_enabled("git.set-compared-way"));
@@ -236,7 +238,7 @@ fn compare_branches_when_the_same_two_are_open_should_show_their_tab() {
 
     // Assert
     finish(&shell);
-    assert_eq!((outcome, title(&shell)), (CommandOutcome::Completed, "Comparing feature with main".to_owned()));
+    assert_eq!((outcome, title(&shell)), (CommandOutcome::Completed, "Comparing Branches - feature with main".to_owned()));
     assert_eq!(shell.open_paths().len(), before);
 }
 
@@ -688,7 +690,7 @@ fn compare_with_the_solution_in_a_folder() -> (TestRepository, GitShell) {
     let mut shell = GitShell::with_program(&repository.program()).expect("the service can be created");
     shell.open_solution(&repository.path("folder"));
     shell.finish_reading();
-    shell.run("git.compare-with-current-branch", &[("branch", "main")]);
+    shell.run("git.compare-with-current-branch", &[("branch", "main"), ("way", "sinceParted")]);
     finish(&shell);
     (repository, shell)
 }
