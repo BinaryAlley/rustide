@@ -790,8 +790,10 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     commit.
   - When only the earlier path is closed to it, an agent may still edit the text at the right: it is the document.
   - It copies nothing of a version whose path is closed to it, whoever selected that: a version from Git is no open
-    document, at either side, and neither is the left one of two files. What is said of a file that cannot be compared names it only to an agent that may use it, also when a link
-    in its path leads outside.
+    document, at either side, and neither is the left one of two files. What is said of a file that cannot be compared
+    names it only to an agent that may use it, also when a link in its path leads outside. What a command says of a file
+    before anybody has looked where its path leads names it in the status bar to no agent; whoever runs the command gets
+    it as the answer (decision, 2026-12-27).
   - Words that a person took from a closed earlier version to search for are withheld as MCPOPTIONS-054 says for closed
     folders.
   - `git.compare-with-unmodified` without a path takes the active document, with the same limits.
@@ -814,7 +816,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     not known yet. The state `editor.agent-commands` has, of each agent, all that still run (at
     most a hundred, of which the oldest goes) and the last ten that are over, each with its `status` (`running`,
     `finished` or `failed`) and, when it failed, the sentence of the status bar as its `message`. An agent reads only its
-    own, and a person those of every agent. The same holds for the commands of a text with notes beside its lines
+    own, and a person those of every agent. The numbers are counted over all agents, so a gap can show an agent that
+    something else ran, but never what or by whom (decision, 2026-12-27). The same holds for the commands of a text with notes beside its lines
     (GITLINK-041), for `git.undo-difference` (COMPARE-082) and for the commands that choose a file or collapse a folder
     among the files of a commit or of two commits (COMPARE-072, COMPARE-073) (decision). A choice before whose look has
     ended another file is chosen has failed (decision, 2026-12-27). When `comparison.next-difference` or
