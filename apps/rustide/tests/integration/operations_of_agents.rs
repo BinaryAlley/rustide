@@ -81,6 +81,17 @@ fn run_when_a_link_closes_the_chosen_file_should_refuse_it_alike_whether_or_not_
     assert_eq!(missing, listed, "the file that is not in the list, and the one that is");
 }
 
+/// Covers COMPARE-105 and MCPOPTIONS-062: a folder of the list that a link leads outside is refused in the same way as one there that the list does not have.
+#[test]
+fn run_when_a_link_closes_the_folder_should_refuse_it_alike_whether_or_not_it_is_there() {
+    // Act
+    let [listed, missing] = ["App/Lane", "App/Lane/Nothing"].map(|path| said_behind_a_link(TOGGLE_FOLDER, path));
+
+    // Assert
+    assert!(listed.contains(OUTSIDE_REFUSAL), "{listed}");
+    assert_eq!(missing, listed, "the folder that is not in the list, and the one that is");
+}
+
 /// Runs `id` as an agent for `path`, which is in `App/Lane`, after that folder has become a link that leads outside. Returns everything that is said of it,
 /// with "the file" in the place of the path.
 ///
