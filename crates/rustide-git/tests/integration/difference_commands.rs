@@ -107,7 +107,7 @@ fn stage_difference_when_run_should_stage_that_difference_or_those_lines_only() 
     let cases: [(&[(&str, &str)], &str); 4] = [
         (&[("index", "0")], "one\n2\n2b\nthree\nfour\nfive\n"),
         (&[("index", "1")], "one\ntwo\nthree\nfour\n5\n"),
-        (&[("index", "0"), ("firstLine", "3")], "one\ntwo\n2b\nthree\nfour\nfive\n"),
+        (&[("index", "0"), ("firstLine", "3"), ("lastLine", "3")], "one\ntwo\n2b\nthree\nfour\nfive\n"),
         (&[("index", "0"), ("firstRemovedLine", "2"), ("lastRemovedLine", "2")], "one\n2\nthree\nfour\nfive\n"),
     ];
     for (arguments, expected) in cases {
@@ -132,7 +132,7 @@ fn stage_difference_when_others_were_staged_before_should_add_to_them() {
     let mut window = comparing(COMMITTED, None).expect("the comparison opens");
 
     // Act
-    run(&mut window, STAGE, &[("index", "0"), ("firstLine", "3")]);
+    run(&mut window, STAGE, &[("index", "0"), ("firstLine", "3"), ("lastLine", "3")]);
     run(&mut window, STAGE, &[("index", "1")]);
     run(&mut window, STAGE, &[("index", "1")]);
 

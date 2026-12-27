@@ -609,7 +609,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-103** (CMP-5) — **The three commands for parts** take `path`, `index` of the difference, `leftVersion` and
   `rightVersion` as COMPARE-101 gave them, and, for lines only, `firstLine` and `lastLine` of the right text or
   `firstRemovedLine` and `lastRemovedLine` of the left one. Without arguments they take the difference with the caret.
-  When the versions are no longer those, COMPARE-086 holds.
+  When the versions are no longer those, COMPARE-086 holds. The first line without the last one, or the last
+  without the first, is refused: a single line is named twice (decision).
 - **COMPARE-104** (CMP-2, CMP-5 for the last two rows) — **What an agent may do** (ADR 0006; decision):
 
   | Commands | For an agent |
