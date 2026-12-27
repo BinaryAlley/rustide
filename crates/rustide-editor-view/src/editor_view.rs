@@ -458,6 +458,7 @@ impl EditorView {
     /// Opens the file at `path` in a new editor view, which shows that it is loading until the file has been read on
     /// a background thread. The document's path has the separators of this system, whoever wrote `path`, because the language host knows the files of a project
     /// by the text of their paths (COMPARE-036).
+    #[expect(clippy::needless_pass_by_value, reason = "the view keeps the path, written with the separators of this system")]
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
         Self::open_as(with_own_separators(&path), Embedding::default(), TextSource::File, app)
     }

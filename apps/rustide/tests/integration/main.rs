@@ -26,6 +26,7 @@ mod compared_commits_for_agents;
 mod compared_commits_shell;
 mod compared_commits_ways_for_agents;
 mod compared_parts_shell;
+mod compared_projects;
 mod compared_versions_shell;
 mod comparison_for_agents;
 mod comparison_part_refusals_for_agents;

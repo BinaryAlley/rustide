@@ -2,7 +2,7 @@
 //! specs/editor/comparison.md).
 
 use std::{
-    path::{Path, PathBuf},
+    path::{MAIN_SEPARATOR_STR, Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -43,15 +43,15 @@ impl ComparedFixture {
     ///
     /// Returns why there is no comparison.
     fn open(earlier: &str, now: &str, prepare: impl FnOnce(&FakeLanguageService)) -> Result<Self, String> {
-        Self::open_written_as(Path::to_path_buf, earlier, now, prepare)
+        Self::open_written_with(MAIN_SEPARATOR_STR, earlier, now, prepare)
     }
 
-    /// Does the same as [`Self::open`] for whoever writes the path of the file as `spelling` does.
+    /// Does the same as [`Self::open`] for whoever writes the path of the file with `separator` before its name.
     ///
     /// # Errors
     ///
     /// Returns why there is no comparison.
-    fn open_written_as(spelling: fn(&Path) -> PathBuf, earlier: &str, now: &str, prepare: impl FnOnce(&FakeLanguageService)) -> Result<Self, String> {
+    fn open_written_with(separator: &str, earlier: &str, now: &str, prepare: impl FnOnce(&FakeLanguageService)) -> Result<Self, String> {
         let service = Arc::new(FakeLanguageService::default());
         prepare(&service);
         let editor = EditorFixture::new()?;
@@ -70,8 +70,8 @@ impl ComparedFixture {
         editor.context.update(|app| register_language(app, support));
         let file = editor.file("Use.cs", now)?;
         let compared = ComparisonWithFile {
-            earlier_path: spelling(&file),
-            file: spelling(&file),
+            earlier_path: written_with(separator, &file),
+            file: written_with(separator, &file),
             earlier_version: "a1b2c3d4".into(),
             earlier_text: TextFile { text: earlier.to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
             version: "Working tree".into(),
@@ -159,15 +159,11 @@ fn plane(insertion: CompletionInsertion) -> CompletionItem {
 #[test]
 fn open_when_the_path_is_written_in_another_way_should_give_the_language_the_plain_path() {
     // Arrange
-    let cases: [(&str, fn(&Path) -> PathBuf); 3] = [
-        ("plain", Path::to_path_buf),
-        ("with the separator of Git", |file| written_with("/", file)),
-        ("through the same folder", |file| written_with("/./", file)),
-    ];
+    let cases = [("plain", MAIN_SEPARATOR_STR), ("with the separator of Git", "/"), ("through the same folder", "/./")];
 
-    for (case, spelling) in cases {
+    for (case, separator) in cases {
         // Act
-        let fixture = ComparedFixture::open_written_as(spelling, "a = 1;\n", "a = 2;\n", |_| ()).expect("the comparison opens");
+        let fixture = ComparedFixture::open_written_with(separator, "a = 1;\n", "a = 2;\n", |_| ()).expect("the comparison opens");
         fixture.editor.run("file.open-file", &[("path", &fixture.file.to_string_lossy())]);
         fixture.editor.settle();
 
