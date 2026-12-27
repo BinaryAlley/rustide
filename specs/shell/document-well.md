@@ -802,15 +802,15 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
     - **Opening: the last tab of the row makes room,** however recently it was used. The new tab takes the first place
       (answer 1), all others move to the right, and what does not fit at the right end is hidden. Program.cs, the last
       tab, was hidden although it had been active just before the tab beside it, while tabs not used for long stayed
-      (2026-12-28-01-34-31.png, 2026-12-28-01-34-43.png). Then note.txt was the last tab **and** the active one; two
-      files opened later it was hidden too, with the tab before it (2026-12-28-01-35-35.png, 2026-12-28-01-35-45.png).
+      (2026-12-28-01-34-31.png, 2026-12-28-01-34-43.png). Then Anchor.cs was the last tab **and**
+      the active one: opening one more file hid it (2026-12-28-01-35-35.png, 2026-12-28-01-35-45.png).
     - **Choosing a hidden document from the tab list is another rule,** as answer 15 says: the chosen one gets the last
       place, and the unpinned tab used longest ago makes room, here Net.cs, fourth from the end, while the three behind
       it stayed (2026-12-28-01-37-06.png, 2026-12-28-01-37-10.png). DOCWELL-033 describes this one only; no requirement
       names the rule for opening.
     - **When room is freed, the tab that was hidden last comes back first,** at the right end of the row; how recently
       it was used does not count. Hidden one after the other were Program.cs, note.txt, Anchor.cs, Keel.cs and Lamp.cs,
-      of which the first two had been used last; closing three tabs brought back Lamp.cs, Keel.cs and Anchor.cs, one
+      of which the first three had been used last; closing three tabs brought back Lamp.cs, Keel.cs and Anchor.cs, one
       each time (2026-12-28-01-36-36.png, 2026-12-28-01-36-39.png, 2026-12-28-01-36-41.png). After Net.cs had been
       hidden by the choice from the list, closing a tab brought back Net.cs and not Program.cs
       (2026-12-28-01-37-13.png). *Differs from answer 15,* which took it for the one used most recently: there the two
