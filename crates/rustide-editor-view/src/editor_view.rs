@@ -980,6 +980,7 @@ impl EditorView {
     fn let_go(&mut self, app: &mut App) {
         self.stop_formatting(app);
         self.take_from_error_list(app);
+        self.give_up_all_of_quick_actions("The document was closed.", app);
         let classifier = self.classification.take().map(|classification| classification.document);
         drop_in_background((mem::replace(&mut self.state, DocumentState::Loading), classifier), app);
     }

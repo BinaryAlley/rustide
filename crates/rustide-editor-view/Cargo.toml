@@ -14,6 +14,7 @@ gpui.workspace = true
 parking_lot.workspace = true
 rustide-commands.workspace = true
 rustide-editor.workspace = true
+rustide-host-protocol.workspace = true
 rustide-language.workspace = true
 rustide-platform.workspace = true
 rustide-syntax.workspace = true
@@ -28,7 +29,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-rustide-host-protocol.workspace = true
 rustide-editor = { workspace = true, features = ["fixtures"] }
 rustide-language = { workspace = true, features = ["fixtures"] }
 rustide-syntax = { workspace = true, features = ["fixtures"] }

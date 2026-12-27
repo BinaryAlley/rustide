@@ -1,10 +1,10 @@
 //! The menu of the quick actions (QUICKACT-006 to QUICKACT-009): the commands that open it and give it up, its rows, and its popup.
 
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, Subscription, Window, point, px};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, MenuCommandRow, MenuItem};
-use rustide_language::{QuickAction, QuickActionList, QuickActionListId};
+use rustide_language::{QuickAction, QuickActionId, QuickActionList, QuickActionListId, QuickActionObstacle};
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, PressBeside};
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     editor_commands::{KEY_CONTEXT, target_editor},
     editor_geometry::EditorArea,
     editor_view::report,
-    quick_action_application::{APPLY_QUICK_ACTION, register_apply_quick_action},
+    quick_action_application::{APPLY_QUICK_ACTION, obstacle_message, register_apply_quick_action},
     quick_action_glyph::GlyphPlace,
 };
 
@@ -75,8 +75,14 @@ pub(crate) fn register_quick_actions(app: &mut App) -> Result<(), CommandError> 
 }
 
 /// Returns the rows for `actions` of the list `list`, with a line between two groups (QUICKACT-007). They name the document at `path`, or none for an editor
-/// inside of something else, which has the keyboard while its menu is open.
-fn action_rows(actions: &[QuickAction], list: QuickActionListId, path: Option<&str>) -> Vec<MenuItem> {
+/// inside of something else, which has the keyboard while its menu is open. A row for one of the actions in `impossible` is disabled and says why
+/// (QUICKACT-027).
+fn action_rows(
+    actions: &[QuickAction],
+    list: QuickActionListId,
+    path: Option<&str>,
+    impossible: &HashMap<QuickActionId, QuickActionObstacle>,
+) -> Vec<MenuItem> {
     let mut rows = Vec::with_capacity(actions.len());
     let mut last_group = None;
     for action in actions {
@@ -88,9 +94,12 @@ fn action_rows(actions: &[QuickAction], list: QuickActionListId, path: Option<&s
             .with_own_label(action.title.clone())
             .with_argument("list", &list.get().to_string())
             .with_argument("action", &action.id.get().to_string())
-            .with_children(action_rows(&action.children, list, path));
+            .with_children(action_rows(&action.children, list, path, impossible));
         if let Some(path) = path {
             row = row.with_argument("path", path);
+        }
+        if let Some(obstacle) = impossible.get(&action.id) {
+            row = row.available_when(false).with_tooltip(obstacle_message(&action.title, *obstacle));
         }
         rows.push(MenuItem::CommandRow(row));
     }
@@ -113,7 +122,7 @@ impl EditorView {
         if !self.quick_actions.is_waited_for() {
             return Err("No quick action is waited for.".to_owned());
         }
-        self.give_up_quick_actions("It was cancelled.", context);
+        self.give_up_all_of_quick_actions("It was cancelled.", context);
         context.notify();
         Ok(())
     }
@@ -163,11 +172,11 @@ impl EditorView {
             let is_wanted = editor.quick_actions.menu.as_ref().is_some_and(|menu| menu.id == list.id) && editor.quick_action_popup.is_none();
             is_wanted.then(|| {
                 window.focus(&editor.focus_handle, view_context);
-                (editor.path_for_commands(), Self::press_beside_quick_actions(view_context))
+                (editor.path_for_commands(), editor.impossible_actions(), Self::press_beside_quick_actions(view_context))
             })
         });
-        let Ok(Some((path, press_beside))) = prepared else { return };
-        let rows = action_rows(&list.actions, list.id, path.as_deref());
+        let Ok(Some((path, impossible, press_beside))) = prepared else { return };
+        let rows = action_rows(&list.actions, list.id, path.as_deref(), &impossible);
         let typed_view = view.clone();
         let type_text = move |text: &str, _: &mut Window, typing_app: &mut App| {
             let typed = typed_view.update(typing_app, |editor, view_context| editor.type_from_platform(text, false, view_context));

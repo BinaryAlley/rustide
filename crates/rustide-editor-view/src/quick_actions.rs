@@ -1,15 +1,17 @@
 //! The quick actions at the caret (specs/editor/quick-actions.md): when the language service is asked for them, and when they go.
 
-use std::{ops::Range, rc::Rc, time::Duration};
+use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
 use gpui::{App, Context, Subscription, Task};
 use rustide_commands::CommandOrigin;
-use rustide_language::{LanguageServiceError, PendingQuickActions, QuickAction, QuickActionKind, QuickActionList};
+use rustide_language::{
+    LanguageServiceError, PendingQuickActions, QuickAction, QuickActionId, QuickActionKind, QuickActionList, QuickActionListId, QuickActionObstacle,
+};
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
 use rustide_user_interface::{CommandDispatcher, DocumentVisibility, LanguageHostStops, LanguageKnowledge};
 use serde_json::{Value, json};
 
-use crate::{AgentOperations, EditorView, editor_view::report};
+use crate::{AgentOperations, EditorView, editor_view::report, quick_action_application::obstacle_message};
 
 /// How long the caret must rest before the actions are asked for (QUICKACT-003).
 const REST_TIME: Duration = Duration::from_millis(250);
@@ -29,8 +31,8 @@ pub(crate) struct QuickActions {
     wanted_menu: Option<WaitingCommand>,
     /// The list whose menu is open.
     pub(crate) menu: Option<Rc<QuickActionList>>,
-    /// The command that waits for the changes of an action, and the request for them. Dropping that cancels it.
-    pub(crate) applied: Option<(WaitingCommand, Task<()>)>,
+    /// The action that is being applied.
+    pub(crate) applied: Option<AppliedAction>,
     /// Whether the pointer is on the glyph.
     pub(crate) is_glyph_pointed: bool,
     /// How often the language host had stopped when this last looked.
@@ -42,6 +44,17 @@ impl QuickActions {
     pub(crate) const fn is_waited_for(&self) -> bool {
         self.wanted_menu.is_some() || self.applied.is_some()
     }
+}
+
+/// An action that was chosen and is being applied.
+#[derive(Debug)]
+pub(crate) struct AppliedAction {
+    /// The command that applies it.
+    pub(crate) command: WaitingCommand,
+    /// Whether its changes are known and being made. The change itself moves the caret and the text then, and looks after files that are edited meanwhile.
+    pub(crate) is_changing: bool,
+    /// Asks for the changes and makes them. Dropping it cancels the request, or gives the change up.
+    pub(crate) _task: Task<()>,
 }
 
 /// A command that goes on until the language service has answered. An agent reads its end as that of an operation; anyone else is told in the status bar.
@@ -114,6 +127,8 @@ struct OfferedActions {
     asked: AskedActions,
     /// The actions.
     list: Rc<QuickActionList>,
+    /// Those that turned out not to be possible, and why (QUICKACT-027).
+    impossible: HashMap<QuickActionId, QuickActionObstacle>,
 }
 
 /// Which glyph stands for what is offered (QUICKACT-001).
@@ -218,9 +233,22 @@ impl EditorView {
         }
     }
 
-    /// Gives up the commands that wait for an answer, for `reason`, and the request for the changes of an action (QUICKACT-026).
+    /// Gives up the commands that wait for an answer, for `reason`, and the request for the changes of an action (QUICKACT-026). Changes that are being made
+    /// go on.
     pub(crate) fn give_up_quick_actions(&mut self, reason: &str, app: &mut App) {
-        let applied = self.quick_actions.applied.take().map(|(command, _)| command);
+        let applied = self.quick_actions.applied.take_if(|applied| !applied.is_changing);
+        self.end_given_up(applied, reason, app);
+    }
+
+    /// Does what [`Self::give_up_quick_actions`] does, and gives up changes that are being made too.
+    pub(crate) fn give_up_all_of_quick_actions(&mut self, reason: &str, app: &mut App) {
+        let applied = self.quick_actions.applied.take();
+        self.end_given_up(applied, reason, app);
+    }
+
+    /// Ends the command that waits for the menu, and that of `applied`, for `reason`.
+    fn end_given_up(&mut self, applied: Option<AppliedAction>, reason: &str, app: &mut App) {
+        let applied = applied.map(|applied| applied.command);
         for command in [self.quick_actions.wanted_menu.take(), applied].into_iter().flatten() {
             command.give_up(reason, app);
         }
@@ -266,6 +294,18 @@ impl EditorView {
         let place = self.place_of_actions(app)?;
         let offered = self.quick_actions.offered.as_ref().filter(|offered| offered.asked.is_same_place(&place))?;
         Some((place, Rc::clone(&offered.list)))
+    }
+
+    /// Remembers that `action` of the list `list` is not possible because of `obstacle`, for as long as that list is offered (QUICKACT-027).
+    pub(crate) fn mark_impossible(&mut self, list: QuickActionListId, action: QuickActionId, obstacle: QuickActionObstacle) {
+        if let Some(offered) = self.quick_actions.offered.as_mut().filter(|offered| offered.list.id == list) {
+            offered.impossible.insert(action, obstacle);
+        }
+    }
+
+    /// Returns the offered actions that turned out not to be possible, and why.
+    pub(crate) fn impossible_actions(&self) -> HashMap<QuickActionId, QuickActionObstacle> {
+        self.quick_actions.offered.as_ref().map_or_default(|offered| offered.impossible.clone())
     }
 
     /// Returns the place to ask for, or `None` when no action can be offered or applied here: the language has none, or the text cannot be changed.
@@ -325,7 +365,8 @@ impl EditorView {
             Err(error) => Err(format!("No quick actions: {error}.")),
         };
         let list = answer.inspect_err(|error| tracing::debug!(%error, "the quick actions at the caret were not found")).ok();
-        self.quick_actions.offered = list.filter(|list| !list.actions.is_empty()).map(|list| OfferedActions { asked, list: Rc::new(list) });
+        self.quick_actions.offered =
+            list.filter(|list| !list.actions.is_empty()).map(|list| OfferedActions { asked, list: Rc::new(list), impossible: HashMap::new() });
         if let Some(command) = self.quick_actions.wanted_menu.take() {
             self.quick_actions.menu = self.quick_actions.offered.as_ref().map(|offered| Rc::clone(&offered.list));
             command.end(outcome, context);
@@ -348,13 +389,13 @@ impl EditorView {
             "isCurrent": self.offered_actions(app).is_some(),
             "isMenuOpen": self.quick_actions.menu.is_some(),
             "list": offered.list.id.get().to_string(),
-            "actions": actions_state(&offered.list.actions),
+            "actions": actions_state(&offered.list.actions, &offered.impossible),
         })
     }
 }
 
-/// Returns `actions` for automation, each with the actions of its submenu.
-fn actions_state(actions: &[QuickAction]) -> Vec<Value> {
+/// Returns `actions` for automation, each with the actions of its submenu, and the sentence that says why it is not possible for those in `impossible`.
+fn actions_state(actions: &[QuickAction], impossible: &HashMap<QuickActionId, QuickActionObstacle>) -> Vec<Value> {
     let kind_name = |kind| match kind {
         QuickActionKind::Error => "error",
         QuickActionKind::Warning => "warning",
@@ -364,14 +405,18 @@ fn actions_state(actions: &[QuickAction]) -> Vec<Value> {
     actions
         .iter()
         .map(|action| {
-            json!({
+            let mut entry = json!({
                 "action": action.id.get(),
                 "title": action.title,
                 "group": action.group,
                 "kind": kind_name(action.kind),
                 "diagnostic": action.diagnostic.as_ref().map(|diagnostic| diagnostic.id.as_str()),
-                "rows": actions_state(&action.children),
-            })
+                "rows": actions_state(&action.children, impossible),
+            });
+            if let (Some(obstacle), Some(fields)) = (impossible.get(&action.id), entry.as_object_mut()) {
+                fields.insert("notPossible".to_owned(), json!(obstacle_message(&action.title, *obstacle)));
+            }
+            entry
         })
         .collect()
 }

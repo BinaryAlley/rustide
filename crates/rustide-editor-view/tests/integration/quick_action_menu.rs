@@ -1,15 +1,19 @@
 //! Integration tests for the menu of the quick actions, for choosing one, and for what automation reads of them (specs/editor/quick-actions.md).
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use gpui::{Modifiers, point, px};
+use gpui::{App, Modifiers, point, px};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_language::{
     ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionId, QuickActionKind, QuickActionList,
     QuickActionListId, QuickActionObstacle, Utf16Place, fixtures::FakeLanguageService,
 };
 use rustide_text::TextVersion;
-use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, LanguageHostStops, LanguageKnowledge, StatusMessage};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, LanguageHostStops, LanguageKnowledge, StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 
 use crate::{
@@ -25,6 +29,9 @@ const QUICK_ACTIONS: &str = "edit.quick-actions";
 
 /// The command that applies an action.
 const APPLY: &str = "edit.apply-quick-action";
+
+/// The SHA-256 of an empty text.
+const HASH_OF_NOTHING: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// What opens the menu in a window.
 type OpenMenu<'opener> = &'opener dyn Fn(&mut SurfaceShell);
@@ -48,12 +55,31 @@ fn status_bar(fixture: &EditorFixture) -> String {
     fixture.context.read(|app| StatusMessage::text(app).to_string())
 }
 
-/// Returns a change of one file.
-fn one_file() -> QuickActionChanges {
-    let edits = vec![ChangedPlace { range: Utf16Place::new(1)..Utf16Place::new(2), text: "k".to_owned() }];
-    QuickActionChanges::Files(vec![ChangedFile { path: PathBuf::from("Cart.cs"), text: ChangedText::Open(TextVersion::new(1)), edits }])
+/// The line that the changes of these tests put at the start of a file.
+const ADDED: &str = "// New.\n";
+
+/// Returns a change of the file at `path` that puts [`ADDED`] at its start, for its `text`.
+fn change_at_start(path: &Path, text: ChangedText) -> ChangedFile {
+    ChangedFile { path: path.to_path_buf(), text, edits: vec![ChangedPlace { range: Utf16Place::new(0)..Utf16Place::new(0), text: ADDED.to_owned() }] }
 }
 
+/// Returns which text the call for changes numbered `call` was made for.
+fn text_of_call(service: &FakeLanguageService, call: usize) -> ChangedText {
+    ChangedText::Open(service.quick_action_changes_calls().get(call).map_or(TextVersion::new(0), |(snapshot, ..)| snapshot.version()))
+}
+
+/// Returns the path of the active document.
+fn active_file(fixture: &EditorFixture) -> PathBuf {
+    PathBuf::from(fixture.active_path().unwrap_or_default())
+}
+
+/// Returns the text of the open document called `name` and whether it has unsaved changes, or `None` when it is not open.
+fn open_document(fixture: &EditorFixture, name: &str) -> Option<(String, bool)> {
+    let state = fixture.context.read(|app| StateRegistry::read(app, "shell.documents"))?;
+    let has_name = |document: &&Value| document.get("path").and_then(Value::as_str).is_some_and(|path| Path::new(path).ends_with(name));
+    let document = state.get("documents")?.as_array()?.iter().find(has_name)?;
+    Some((document.pointer("/state/text")?.as_str()?.to_owned(), document.get("isDirty")?.as_bool()?))
+}
 /// Covers QUICKACT-004, QUICKACT-006 and QUICKACT-007: the keys, the glyph and the context menu open the menu below the glyph.
 #[test]
 fn quick_actions_when_asked_for_should_open_the_menu_below_the_glyph() {
@@ -227,13 +253,15 @@ fn menu_when_the_host_stops_should_close() {
     assert_eq!(shell.fixture.state().get("quickActions"), Some(&Value::Null));
 }
 
-/// Covers QUICKACT-018 and QUICKACT-009: Enter asks for the changes of the chosen row, also one of a submenu, and until they can be applied the status bar says
-/// so and the text stays as it is.
+/// Covers QUICKACT-009, QUICKACT-012 and QUICKACT-028: Enter applies the chosen row, also one of a submenu. The caret stays at its place in the code, nothing
+/// is written, and one undo takes the change back.
 #[test]
-fn menu_when_a_row_is_chosen_should_say_that_it_cannot_be_applied_yet() {
-    for (keys, expected, title) in [("enter", 1, "Fix it"), ("down right down enter", 4, "For all places")] {
+fn menu_when_a_row_is_chosen_should_apply_it_in_one_step() {
+    for (keys, expected) in [("enter", 1), ("down right down enter", 4)] {
         // Arrange
         let (mut shell, service) = shell_with_actions(actions()).expect("the file opens");
+        let path = active_file(&shell.fixture);
+        let caret = shell.fixture.selection().1;
         shell.window.simulate_keystrokes("ctrl-.");
         shell.draw();
 
@@ -241,17 +269,115 @@ fn menu_when_a_row_is_chosen_should_say_that_it_cannot_be_applied_yet() {
         shell.window.simulate_keystrokes(keys);
         shell.draw();
         let calls = service.quick_action_changes_calls();
-        service.answer_quick_action_changes_with(0, Ok(one_file()));
+        service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(vec![change_at_start(&path, text_of_call(&service, 0))])));
         shell.draw();
 
         // Assert
         assert_eq!(calls.iter().map(|(_, list, chosen)| (list.get(), chosen.get())).collect::<Vec<_>>(), [(0, expected)], "keys: {keys}");
         assert!(!is_menu_open(&shell.fixture), "keys: {keys}");
-        assert_eq!(status_bar(&shell.fixture), format!("\"{title}\" would change 1 file. Rustide cannot apply quick actions yet, so nothing was changed."));
-        assert_eq!(shell.fixture.text(), SAMPLE, "keys: {keys}");
+        assert_eq!(open_document(&shell.fixture, "Cart.cs"), Some((format!("{ADDED}{SAMPLE}"), true)), "keys: {keys}, {}", status_bar(&shell.fixture));
+        assert_eq!(shell.fixture.selection().1, caret + u64::try_from(ADDED.len()).unwrap_or_default(), "keys: {keys}");
+        assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some(SAMPLE), "keys: {keys}");
+        shell.run("edit.undo", &[]);
+        assert_eq!((shell.fixture.text().as_str(), shell.fixture.selection().1), (SAMPLE, caret), "keys: {keys}");
     }
 }
 
+/// Covers QUICKACT-003 and QUICKACT-012: what is offered in the changed code is asked for once the action was applied.
+#[test]
+fn apply_when_the_change_is_made_should_ask_what_the_new_code_offers() {
+    // Arrange
+    let (fixture, service) = editor_with_known_actions().expect("the file opens");
+    choose_first(&fixture);
+
+    // Act
+    let change = change_at_start(&active_file(&fixture), text_of_call(&service, 0));
+    service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(vec![change])));
+    fixture.settle();
+    wait(&fixture, 250);
+
+    // Assert
+    assert_eq!(service.quick_action_calls().last().map(|(snapshot, _)| snapshot.to_text()), Some(format!("{ADDED}{SAMPLE}")));
+    assert_eq!(fixture.state().pointer("/quickActions/line"), Some(&json!(3)));
+}
+
+/// Covers QUICKACT-012 and QUICKACT-028: a file that is not open is opened behind the editor and changed unsaved, and one global undo takes all of it back.
+#[test]
+fn apply_when_a_closed_file_changes_too_should_open_it_unsaved() {
+    // Arrange
+    let (fixture, service) = editor_with_known_actions().expect("the file opens");
+    let path = active_file(&fixture);
+    let other = fixture.file("Shelf.cs", "").expect("the file can be written");
+    choose_first(&fixture);
+
+    // Act
+    let files = vec![change_at_start(&path, text_of_call(&service, 0)), change_at_start(&other, ChangedText::Closed(HASH_OF_NOTHING.to_owned()))];
+    service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(files)));
+    fixture.settle();
+
+    // Assert
+    assert_eq!(open_document(&fixture, "Shelf.cs"), Some((ADDED.to_owned(), true)), "{}", status_bar(&fixture));
+    assert_eq!(open_document(&fixture, "Cart.cs"), Some((format!("{ADDED}{SAMPLE}"), true)));
+    assert_eq!((active_file(&fixture), fs::read_to_string(&other).ok()), (path, Some(String::new())));
+    fixture.run("edit.undo-last-global-action", &[]);
+    fixture.settle();
+    assert_eq!(open_document(&fixture, "Shelf.cs"), Some((String::new(), false)));
+    assert_eq!(fixture.text(), SAMPLE);
+}
+
+/// Covers QUICKACT-012 and QUICKACT-028: when the change does not go through, the status bar says why, and nothing is changed or left open.
+#[test]
+fn apply_when_the_change_does_not_go_through_should_say_why_and_change_nothing() {
+    let another_hash = "0".repeat(64);
+    let cases = [("another text", 1, "'Shelf0.cs' has changed"), ("too many", 101, "This would open 101 files. Choose a smaller scope.")];
+    for (case, count, expected) in cases {
+        // Arrange
+        let (fixture, service) = editor_with_known_actions().expect("the file opens");
+        let path = active_file(&fixture);
+        choose_first(&fixture);
+        let paths: Result<Vec<_>, _> = (0..count).map(|number| fixture.file(&format!("Shelf{number}.cs"), "")).collect();
+        let others = paths.expect("the files can be written").into_iter().map(|other| change_at_start(&other, ChangedText::Closed(another_hash.clone())));
+        let files = [change_at_start(&path, text_of_call(&service, 0))].into_iter().chain(others).collect();
+
+        // Act
+        service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(files)));
+        fixture.settle();
+
+        // Assert
+        assert!(status_bar(&fixture).contains(expected), "case: {case}, status: {}", status_bar(&fixture));
+        assert_eq!((fixture.text().as_str(), open_document(&fixture, "Shelf0.cs")), (SAMPLE, None), "case: {case}");
+    }
+}
+
+/// Covers QUICKACT-027: an action that turned out not to be possible is disabled in its menu, says why, and is not asked for again. Another list has it anew.
+#[test]
+fn menu_when_an_action_was_not_possible_should_keep_it_disabled() {
+    // Arrange
+    let (mut shell, service) = shell_with_actions(actions()).expect("the file opens");
+    choose_first(&shell.fixture);
+    service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::NotPossible(QuickActionObstacle::Project)));
+    shell.draw();
+    let told = shell.fixture.state().pointer("/quickActions/actions/0/notPossible").cloned();
+    shell.window.simulate_keystrokes("ctrl-.");
+    shell.draw();
+
+    // Act
+    let row = shell.window.debug_bounds("menu-0-row-0").unwrap_or_default().center();
+    shell.window.simulate_click(row, Modifiers::none());
+    shell.draw();
+    let again = choose_first(&shell.fixture);
+    let calls = service.quick_action_changes_calls().len();
+    shell.window.simulate_keystrokes("escape");
+    shell.draw();
+    select(&shell.fixture, 4, 4);
+    wait(&shell.fixture, 250);
+    let anew = shell.fixture.state().pointer("/quickActions/actions/0/notPossible").cloned();
+
+    // Assert
+    assert_eq!(told.and_then(|reason| reason.as_str().map(|text| text.contains("change a project"))), Some(true));
+    assert!(matches!(&again, CommandOutcome::Failed { message } if message.contains("change a project")), "{again:?}");
+    assert_eq!((calls, anew), (1, None));
+}
 /// Runs [`APPLY`] for the action 1 and returns the service with the request for its changes.
 fn choose_first(fixture: &EditorFixture) -> CommandOutcome {
     let list = fixture.state().pointer("/quickActions/list").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -301,6 +427,7 @@ fn apply_when_the_list_has_expired_should_look_for_the_same_action_once() {
         ("there again", vec![action(7, "Fix it", 0, QuickActionKind::Error)], true),
         ("another title", vec![action(1, "Fix that", 0, QuickActionKind::Error)], false),
         ("another kind", vec![action(1, "Fix it", 0, QuickActionKind::Warning)], false),
+        ("twice", vec![action(7, "Fix it", 0, QuickActionKind::Error), action(8, "Fix it", 1, QuickActionKind::Error)], false),
         ("gone", Vec::new(), false),
     ];
     for (case, offered, is_found) in cases {
@@ -395,29 +522,98 @@ fn state_when_actions_are_offered_should_list_them() {
     assert_eq!(after_moving, Some(json!(false)));
 }
 
-/// Covers QUICKACT-018 and AGENTS.md rule 30: an agent reads as an operation that its action was not applied, and the user's status bar stays as it was.
+/// An agent with its connection, which may use the folder of a fixture.
+struct AgentInFolder {
+    /// The agent.
+    origin: CommandOrigin,
+}
+
+impl AgentInFolder {
+    /// Lets an agent into the folder of `fixture`.
+    fn new(fixture: &EditorFixture) -> Self {
+        let connection = AgentConnectionId::new(1);
+        let folder = active_file(fixture).with_file_name("");
+        fixture.context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(&folder).follow()]));
+        Self { origin: CommandOrigin::Agent(Some(connection)) }
+    }
+
+    /// Runs [`APPLY`] for the action 1 as this agent.
+    fn choose_first(&self, fixture: &EditorFixture) -> CommandOutcome {
+        let arguments = CommandArguments::default().with("list", "0").with("action", "1");
+        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(APPLY), &arguments, app);
+        let outcome = fixture.context.update(|app| CommandDispatcher::run_for(app, self.origin, run));
+        fixture.settle();
+        outcome
+    }
+}
+
+/// Covers QUICKACT-018: the operation of an agent goes on until the change is made, and the user's status bar stays as it was.
 #[test]
-fn apply_when_an_agent_runs_it_should_end_its_operation_with_the_reason() {
+fn apply_when_an_agent_runs_it_should_end_its_operation_with_the_change() {
     // Arrange
-    let connection = AgentConnectionId::new(1);
-    let agent = CommandOrigin::Agent(Some(connection));
     let (fixture, service) = editor_with_known_actions().expect("the file opens");
-    let folder = fixture.file("Seed.cs", "").expect("the file can be written").with_file_name("");
-    fixture.context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(&folder).follow()]));
-    let arguments = CommandArguments::default().with("list", "0").with("action", "1");
+    let agent = AgentInFolder::new(&fixture);
     let status = status_bar(&fixture);
 
     // Act
-    let outcome = fixture
-        .context
-        .update(|app| CommandDispatcher::run_for(app, agent, |origin_app| CommandDispatcher::run(CommandId::new(APPLY), &arguments, origin_app)));
-    fixture.settle();
-    service.answer_quick_action_changes_with(0, Ok(one_file()));
+    let outcome = agent.choose_first(&fixture);
+    let before = operation_of(&fixture, agent.origin, &outcome);
+    let change = change_at_start(&active_file(&fixture), text_of_call(&service, 0));
+    service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(vec![change])));
     fixture.settle();
 
     // Assert
-    let operation = operation_of(&fixture, agent, &outcome);
-    assert_eq!(operation.get("status"), Some(&json!("failed")), "{outcome:?}");
-    assert!(operation.get("message").and_then(Value::as_str).is_some_and(|message| message.contains("cannot apply quick actions yet")), "{operation}");
-    assert_eq!(status_bar(&fixture), status);
+    let after = operation_of(&fixture, agent.origin, &outcome);
+    assert_eq!([&before, &after].map(|operation| operation.get("status")), [Some(&json!("running")), Some(&json!("finished"))], "{after}");
+    assert_eq!((fixture.text(), status_bar(&fixture)), (format!("{ADDED}{SAMPLE}"), status));
+}
+
+/// Covers QUICKACT-018 and QUICKACT-030: a change of a file outside the agent's folders is refused as a whole when the answer comes, without its name.
+#[test]
+fn apply_when_a_file_is_outside_the_folders_of_the_agent_should_change_nothing() {
+    // Arrange
+    let (fixture, service) = editor_with_known_actions().expect("the file opens");
+    let agent = AgentInFolder::new(&fixture);
+    let elsewhere = tempfile::tempdir().expect("a folder can be made");
+    let secret = elsewhere.path().join("Secret.cs");
+    fs::write(&secret, "").expect("the file can be written");
+
+    // Act
+    let outcome = agent.choose_first(&fixture);
+    let own = change_at_start(&active_file(&fixture), text_of_call(&service, 0));
+    let other = change_at_start(&secret, ChangedText::Closed(HASH_OF_NOTHING.to_owned()));
+    service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(vec![own, other])));
+    fixture.settle();
+
+    // Assert
+    let operation = operation_of(&fixture, agent.origin, &outcome);
+    assert_eq!(operation.get("status"), Some(&json!("failed")), "{operation}");
+    assert!(!operation.to_string().contains("Secret") && !status_bar(&fixture).contains("Secret"), "{operation}");
+    assert_eq!((fixture.text().as_str(), open_document(&fixture, "Secret.cs")), (SAMPLE, None));
+}
+
+/// Covers QUICKACT-018 and AGENTS.md rule 30: an agent reads as an operation why its action was not applied, also when the document closes before the answer.
+#[test]
+fn apply_when_nothing_is_changed_for_an_agent_should_end_its_operation_with_the_reason() {
+    for (case, expected) in [("closed", "closed"), ("not possible", "change a project")] {
+        // Arrange
+        let (fixture, service) = editor_with_known_actions().expect("the file opens");
+        let agent = AgentInFolder::new(&fixture);
+        let status = status_bar(&fixture);
+        let outcome = agent.choose_first(&fixture);
+
+        // Act
+        if case == "closed" {
+            fixture.run("file.close", &[]);
+        } else {
+            service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::NotPossible(QuickActionObstacle::Project)));
+        }
+        fixture.settle();
+
+        // Assert
+        let operation = operation_of(&fixture, agent.origin, &outcome);
+        assert_eq!(operation.get("status"), Some(&json!("failed")), "case: {case}, {operation}");
+        assert!(operation.get("message").and_then(Value::as_str).is_some_and(|message| message.contains(expected)), "case: {case}, {operation}");
+        assert_eq!(status_bar(&fixture), status, "case: {case}");
+    }
 }
