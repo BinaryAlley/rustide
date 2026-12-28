@@ -75,7 +75,7 @@ fn with_members(value: EvaluatedValue, result: Result<AdapterResponse, DebugAdap
 }
 
 /// Returns, as a sentence, why `error` left nothing to show.
-fn reason_of(error: &DebugAdapterError) -> String {
+pub(crate) fn reason_of(error: &DebugAdapterError) -> String {
     match error {
         DebugAdapterError::MessageTooLarge { .. } => "The answer of the debugger is too long to show.".to_owned(),
         DebugAdapterError::MessageNestedTooDeeply { .. } => "The answer of the debugger is nested too deeply to show.".to_owned(),
