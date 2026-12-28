@@ -9,6 +9,7 @@ mod diagnostics_in_bars;
 mod diagnostics_in_box;
 mod diagnostics_of_two_documents;
 mod diagnostics_shell;
+mod entries_beside_edits;
 mod errors_in_daily_work;
 mod file_health;
 mod find_references;
