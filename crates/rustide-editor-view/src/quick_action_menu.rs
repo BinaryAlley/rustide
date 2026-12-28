@@ -148,6 +148,7 @@ impl EditorView {
 
     /// Opens or closes the popup as the state says.
     pub(crate) fn sync_quick_action_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.note_keyboard_of_wanted_menu(window, context);
         let wanted = self.quick_actions.menu.clone();
         if let Some(open) = &self.quick_action_popup {
             if wanted.as_ref().is_some_and(|list| list.id == open.list) {

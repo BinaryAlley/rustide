@@ -2,11 +2,11 @@
 
 use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
-use gpui::{App, Context, Subscription, Task};
+use gpui::{AnyWindowHandle, App, Context, FocusHandle, Subscription, Task, Window};
 use rustide_commands::CommandOrigin;
 use rustide_language::{LanguageServiceError, PendingQuickActions, QuickAction, QuickActionId, QuickActionKind, QuickActionList, QuickActionListId};
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
-use rustide_user_interface::{CommandDispatcher, DocumentVisibility, LanguageHostStops, LanguageKnowledge, StatusMessage, TextByReader};
+use rustide_user_interface::{CommandDispatcher, DocumentVisibility, LanguageHostStops, LanguageKnowledge, PopupFocus, StatusMessage, TextByReader};
 use serde_json::{Value, json};
 
 use crate::{AgentOperations, EditorView, quick_action_failures::service_failure, selected_quick_action::SelectedQuickAction};
@@ -26,7 +26,7 @@ pub(crate) struct QuickActions {
     /// Whether the request has been sent.
     is_sent: bool,
     /// The command that waits for the answer to open the menu.
-    wanted_menu: Option<WaitingCommand>,
+    wanted_menu: Option<WantedMenu>,
     /// The list whose menu is open.
     pub(crate) menu: Option<Rc<QuickActionList>>,
     /// The action whose row is selected in there, with its preview.
@@ -49,6 +49,25 @@ impl QuickActions {
     /// Returns whether a command waits for an answer, which Escape gives up.
     pub(crate) const fn is_waited_for(&self) -> bool {
         self.wanted_menu.is_some() || self.applied.is_some()
+    }
+}
+
+/// A menu that opens once the language service has answered.
+#[derive(Debug)]
+struct WantedMenu {
+    /// The command that waits for it.
+    command: WaitingCommand,
+    /// The window, and what had the keyboard in there when the menu was asked for. It is noted when the editor is drawn next, since a command knows no window.
+    asked_from: Option<(AnyWindowHandle, Option<FocusHandle>)>,
+}
+
+impl WantedMenu {
+    /// Returns whether the keyboard is at another place now than when the menu was asked for, and not in `text` either, where the menu opens (QUICKACT-006).
+    fn has_lost_keyboard(&self, text: &FocusHandle, app: &mut App) -> bool {
+        let Some((window, asked_from)) = &self.asked_from else { return false };
+        // A window that has closed has no keyboard to take.
+        let focused = window.update(app, |_, shown, window_app| shown.focused(window_app)).ok().flatten();
+        focused.is_some_and(|now| now != *text && asked_from.as_ref() != Some(&now))
     }
 }
 
@@ -257,7 +276,8 @@ impl EditorView {
     /// Ends the command that waits for the menu, and that of `applied`, for `reason`.
     fn end_given_up(&mut self, applied: Option<AppliedAction>, reason: &str, app: &mut App) {
         let applied = applied.map(|applied| applied.command);
-        for command in [self.quick_actions.wanted_menu.take(), applied].into_iter().flatten() {
+        let wanted = self.quick_actions.wanted_menu.take().map(|wanted| wanted.command);
+        for command in [wanted, applied].into_iter().flatten() {
             command.give_up(reason, app);
         }
     }
@@ -268,6 +288,16 @@ impl EditorView {
         self.give_up_all_of_quick_actions("It was cancelled.", app);
         self.quick_actions.task = None;
         self.quick_actions.is_sent = false;
+    }
+
+    /// Notes what has the keyboard in `window` when a menu was asked for since the last time.
+    pub(crate) fn note_keyboard_of_wanted_menu(&mut self, window: &Window, app: &App) {
+        let Some(wanted) = self.quick_actions.wanted_menu.as_mut().filter(|wanted| wanted.asked_from.is_none()) else { return };
+        let focused = window.focused(app);
+        // The menu that the command was chosen from gives the keyboard back when it has closed.
+        if !focused.as_ref().is_some_and(|focus| PopupFocus::is_popup(focus, app)) {
+            wanted.asked_from = Some((window.window_handle(), focused));
+        }
     }
 
     /// Checks that quick actions can be offered here (QUICKACT-020).
@@ -298,7 +328,7 @@ impl EditorView {
         }
         let command = WaitingCommand::start(context);
         let operation = command.operation();
-        self.quick_actions.wanted_menu = Some(command);
+        self.quick_actions.wanted_menu = Some(WantedMenu { command, asked_from: None });
         if !self.quick_actions.is_sent {
             self.ask_for_actions(asked, Duration::ZERO, context);
         }
@@ -368,8 +398,8 @@ impl EditorView {
         Some(self.language_document()?.find_quick_actions(&snapshot, asked.selection.clone()))
     }
 
-    /// Takes the answer to the request for `asked`, shows the glyph for it, and opens the menu when a command waits for that. The answer is dropped when the
-    /// caret or the text has moved on.
+    /// Takes the answer to the request for `asked`, shows the glyph for it, and opens the menu when a command waits for that and the keyboard has not gone
+    /// elsewhere. The answer is dropped when the caret or the text has moved on.
     fn finish_actions(&mut self, asked: AskedActions, answer: Result<QuickActionList, LanguageServiceError>, context: &mut Context<'_, Self>) {
         self.quick_actions.task = None;
         self.quick_actions.is_sent = false;
@@ -384,9 +414,13 @@ impl EditorView {
         let list = answer.inspect_err(|error| tracing::debug!(%error, "the quick actions at the caret were not found")).ok();
         self.quick_actions.offered =
             list.filter(|list| !list.actions.is_empty()).map(|list| OfferedActions { asked, list: Rc::new(list), impossible: HashMap::new() });
-        if let Some(command) = self.quick_actions.wanted_menu.take() {
-            self.quick_actions.menu = self.quick_actions.offered.as_ref().map(|offered| Rc::clone(&offered.list));
-            command.end(outcome, context);
+        if let Some(wanted) = self.quick_actions.wanted_menu.take() {
+            if outcome.is_ok() && wanted.has_lost_keyboard(&self.focus_handle, context) {
+                wanted.command.give_up("The keyboard has gone to another place meanwhile.", context);
+            } else {
+                self.quick_actions.menu = self.quick_actions.offered.as_ref().map(|offered| Rc::clone(&offered.list));
+                wanted.command.end(outcome, context);
+            }
         }
         context.notify();
     }

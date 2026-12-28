@@ -780,6 +780,65 @@ fn apply_when_a_file_stops_the_action_of_an_agent_should_judge_its_name_when_it_
     assert!(before.contains("'Shelf.cs' has changed"), "{before}");
     assert!(after.contains("failed") && after.contains("cannot be applied") && !after.contains("Shelf"), "{after}");
 }
+/// Covers QUICKACT-006: a menu that was asked for while the keyboard was elsewhere, as in a tool window, opens with a late answer when the keyboard is still
+/// there. So does one that was asked for by a click on the glyph, which brings the keyboard into the text.
+#[test]
+fn quick_actions_when_asked_for_from_elsewhere_should_open_the_late_menu() {
+    let by_command = |shell: &mut SurfaceShell| shell.run(QUICK_ACTIONS, &[]);
+    let by_glyph = |shell: &mut SurfaceShell| {
+        let glyph = shell.window.debug_bounds(GLYPH).unwrap_or_default().center();
+        shell.window.simulate_click(glyph, Modifiers::none());
+        shell.draw();
+    };
+    let cases: [(&str, OpenMenu<'_>); 2] = [("the command", &by_command), ("the glyph", &by_glyph)];
+    for (case, open) in cases {
+        // Arrange
+        let (mut shell, service) = shell_with_actions(actions()).expect("the file opens");
+        let elsewhere = shell.put_box();
+        shell.window.update(|window, app| window.focus(&elsewhere, app));
+        shell.draw();
+        service.hold_quick_actions();
+        shell.fixture.context.update(LanguageKnowledge::mark_changed);
+
+        // Act
+        open(&mut shell);
+        let was_open = is_menu_open(&shell.fixture);
+        service.answer_quick_actions(service.quick_action_calls().len() - 1);
+        shell.draw();
+
+        // Assert
+        assert!(!was_open, "case: {case}, the answer is awaited");
+        assert!(is_menu_open(&shell.fixture) && shell.window.debug_bounds("menu-0").is_some(), "case: {case}");
+    }
+}
+
+/// Covers QUICKACT-006 and QUICKACT-018: when the keyboard has gone elsewhere, no menu is open for automation either, the operation of an agent does not end as
+/// if one were, and what is offered is kept, so that the menu opens at once the next time.
+#[test]
+fn quick_actions_when_the_keyboard_has_gone_elsewhere_should_say_so_to_an_agent() {
+    // Arrange
+    let (mut shell, service) = shell_with_actions(actions()).expect("the file opens");
+    let agent = AgentInFolder::new(&shell.fixture);
+    let elsewhere = shell.put_box();
+    service.hold_quick_actions();
+    select(&shell.fixture, 4, 4);
+    let open = |app: &mut App| CommandDispatcher::run(CommandId::new(QUICK_ACTIONS), &CommandArguments::default(), app);
+    let outcome = shell.fixture.context.update(|app| CommandDispatcher::run_for(app, agent.origin, open));
+    shell.draw();
+    shell.window.update(|window, app| window.focus(&elsewhere, app));
+    shell.draw();
+
+    // Act
+    service.answer_quick_actions(service.quick_action_calls().len() - 1);
+    shell.draw();
+
+    // Assert
+    let operation = operation_of(&shell.fixture, agent.origin, &outcome);
+    assert_eq!((operation.get("status"), is_menu_open(&shell.fixture)), (Some(&json!("failed")), false), "{operation}");
+    shell.run(QUICK_ACTIONS, &[]);
+    assert!(is_menu_open(&shell.fixture), "the actions are known");
+}
+
 /// Covers QUICKACT-026: after Escape the actions are not asked for again by themselves, and the command asks for them.
 #[test]
 fn quick_actions_when_cancelled_should_be_asked_for_only_by_the_next_command() {
