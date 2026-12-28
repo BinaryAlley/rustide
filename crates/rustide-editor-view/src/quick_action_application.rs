@@ -130,11 +130,16 @@ async fn apply_changed_files(
         let edits = files.into_iter().map(file_edits).collect();
         Some(CommandDispatcher::run_for(app, chosen.origin, |origin_app| GlobalActions::change_files(origin_app, title.clone().into(), edits)))
     });
-    let changing = changing.ok().flatten().ok_or_else(|| TextByReader::new(format!("\"{title}\" was given up.")))?;
+    let changing = changing.ok().flatten().ok_or_else(|| given_up(title))?;
     match changing.await {
         Ok(()) => Ok(()),
         Err(error) => Err(change_failure(title, error, context).await),
     }
+}
+
+/// Returns that the action called `title` was given up.
+pub(crate) fn given_up(title: &str) -> TextByReader {
+    TextByReader::new(format!("\"{title}\" was given up."))
 }
 
 /// Returns [`DOES_NOT_FIT`] as everybody reads it.
@@ -165,9 +170,14 @@ impl EditorView {
         Ok(self.wait_for_action(context, async move |view, task_context| change_code(view, chosen, known, task_context).await))
     }
 
-    /// Applies `chosen`, which makes the changes `known`. Returns the number of the operation that an agent reads the end of, if any.
+    /// Applies `chosen`, which makes the changes `known` that the dialog Preview Changes has shown. The dialog has closed, so the status bar says it when that
+    /// fails, whoever wanted it (QUICKACT-011). Returns the number of the operation that an agent reads the end of, if any.
     pub(crate) fn apply_known_changes(&mut self, chosen: ChosenAction, known: QuickActionChanges, context: &mut Context<'_, Self>) -> Option<u64> {
-        self.wait_for_action(context, async move |view, task_context| change_code(view, chosen, Some(known), task_context).await)
+        let operation = self.wait_for_action(context, async move |view, task_context| change_code(view, chosen, Some(known), task_context).await);
+        if let Some(applied) = &mut self.quick_actions.applied {
+            applied.command.mark_seen();
+        }
+        operation
     }
 
     /// Checks that no changes of an action are being made.

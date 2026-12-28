@@ -4,9 +4,10 @@
 use std::{cell::Cell, mem, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
+use rustide_commands::CommandOrigin;
 use rustide_editor::{EditorModel, TextMarks};
 use rustide_text::ComparedSide;
-use rustide_user_interface::{DocumentView as _, DocumentVisibility, FileAccess, ModalDialog, StatePart, TextMarkKind, TextSurface as _};
+use rustide_user_interface::{CommandDispatcher, DocumentView as _, DocumentVisibility, FileAccess, ModalDialog, StatePart, TextMarkKind, TextSurface as _};
 use serde_json::{Value, json};
 
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
     change_preview_rows::ChangePreviewRows,
     compared_editor::ComparedRole,
     editor_navigation::NavigationReport,
-    editor_view::PlaceToShow,
+    editor_view::{PlaceToShow, report},
     previewed_changes_dialog::{PreviewedChangesDialog, TITLE},
 };
 
@@ -110,7 +111,12 @@ impl PreviewedChanges {
     pub(crate) fn apply(app: &mut App) -> Result<Option<u64>, String> {
         open_for_reader(app)?;
         let make = Self::close(app)?;
-        make(app)
+        let outcome = make(app);
+        // The dialog itself tells a person.
+        if let (CommandOrigin::Agent(_), Err(reason)) = (CommandDispatcher::origin(app), &outcome) {
+            report(app, reason.clone());
+        }
+        outcome
     }
 
     /// Selects the row `number` and shows its place.

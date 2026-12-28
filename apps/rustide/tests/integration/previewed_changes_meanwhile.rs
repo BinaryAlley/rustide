@@ -53,7 +53,7 @@ fn open_another_solution(shell: &ActionShell, folder: &Path) -> bool {
 }
 
 /// Covers QUICKACT-011, QUICKACT-030 and MCPOPTIONS-041: a dialog that an agent has asked for does not open when the agent is gone before the changes are
-/// there. Fails on purpose until it is repaired: the dialog opens on the person's screen for an agent that is gone.
+/// there.
 #[test]
 fn preview_when_the_agent_is_gone_before_the_answer_should_open_no_dialog() {
     let mut opened = Vec::new();
@@ -266,7 +266,6 @@ fn apply_when_a_file_was_replaced_meanwhile_should_change_nothing() {
 }
 
 /// Covers QUICKACT-011, "nothing is changed and the status bar says why": the dialog closes on the person's screen also when it was an agent that applied.
-/// Fails on purpose until it is repaired: only the agent is told why, and for the person the dialog goes away without a word.
 #[test]
 fn apply_when_it_fails_for_an_agent_should_say_why_in_the_status_bar() {
     // Arrange

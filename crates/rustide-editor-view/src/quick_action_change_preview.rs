@@ -11,14 +11,14 @@ use std::{
 use gpui::{App, AsyncApp, Context, WeakEntity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId};
 use rustide_language::{ChangedFile, QuickActionChanges, QuickActionId, QuickActionListId};
-use rustide_user_interface::{CommandDispatcher, SystemEncoding, TextByReader};
+use rustide_user_interface::{AgentConnections, CommandDispatcher, SystemEncoding, TextByReader};
 
 use crate::{
     AGENT_OPERATION_NOTE, EditorView,
     change_preview::PreviewedFile,
     editor_commands::target_editor,
     previewed_changes::PreviewedChanges,
-    quick_action_application::{APPLY_PARAMETERS, ChosenAction, does_not_fit, find_changed_files, nothing_message, number},
+    quick_action_application::{APPLY_PARAMETERS, ChosenAction, does_not_fit, find_changed_files, given_up, nothing_message, number},
 };
 
 /// Opens the dialog Preview Changes for a quick action.
@@ -102,6 +102,12 @@ async fn open_preview(
         let applied = applying.update(app, |this, view_context| this.apply_previewed(chosen, files, view_context));
         applied.map_err(|_| "The document of this change is not open any more.".to_owned())?
     });
-    let opened = context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| PreviewedChanges::open(title.into(), previewed, make, origin_app)));
-    opened.map_err(TextByReader::new)
+    context.update(|app| {
+        // Also when MCP was switched off meanwhile, which ends every connection.
+        if AgentConnections::has_ended(app, origin) {
+            return Err(given_up(&title));
+        }
+        let opened = CommandDispatcher::run_for(app, origin, |origin_app| PreviewedChanges::open(title.into(), previewed, make, origin_app));
+        opened.map_err(TextByReader::new)
+    })
 }
