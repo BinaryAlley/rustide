@@ -19,7 +19,7 @@ use rustide_workspace::SourcePosition;
 
 use crate::{
     EditorView,
-    compared_editor::ComparedRole,
+    compared_editor::{ComparedRole, LoneText},
     editor_geometry::{EditorGeometry, RowSize, rows_to_hold, to_float},
     editor_view::{STRUCTURE_DELAY, TextSource},
     embedded_drag::EmbeddedEdges,
@@ -281,10 +281,12 @@ impl Embedding {
             return Ok(());
         }
         let file = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
-        let is_beside_notes = inside.compared.as_ref().is_some_and(|role| role.is_beside_notes);
+        let lone = inside.compared.as_ref().and_then(|role| role.lone);
         Err(match side {
-            Some(_) if is_beside_notes => format!("This tab shows {file} read-only, with notes beside its lines. Open the file to edit it."),
-            Some(_) if inside.compared.as_ref().is_some_and(|role| role.is_changed_text) => {
+            Some(_) if lone == Some(LoneText::BesideNotes) => {
+                format!("This tab shows {file} read-only, with notes beside its lines. Open the file to edit it.")
+            }
+            Some(_) if lone == Some(LoneText::AfterChange) => {
                 format!("This shows {file} as it would be after the change. It cannot be edited here.")
             }
             Some(_) => format!("This is an earlier version of {file}, which cannot be changed. Edit the text at the right."),

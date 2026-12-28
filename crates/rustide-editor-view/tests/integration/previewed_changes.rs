@@ -322,7 +322,7 @@ fn select_previewed_change_when_the_place_is_far_away_should_show_it() {
     shell.draw();
     let mut dialog = dialog_window(&mut shell).expect("the dialog has a window");
     let caret_at =
-        |dialog: &mut VisualTestContext| -> Vec<Pixels> { dialog.debug_bounds("previewed-changes-code").map(|bounds| bounds.top()).into_iter().collect() };
+        |shown: &mut VisualTestContext| -> Vec<Pixels> { shown.debug_bounds("previewed-changes-code").map(|bounds| bounds.top()).into_iter().collect() };
     let before = caret_at(&mut dialog);
 
     // Act

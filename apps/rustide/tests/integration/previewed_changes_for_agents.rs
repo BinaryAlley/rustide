@@ -39,18 +39,20 @@ fn preview_when_an_agent_works_with_the_dialog_should_do_what_a_person_can() {
     let applied = run(&shell, "edit.apply-previewed-changes", &[]);
 
     // Assert
-    assert_eq!(shell.ending(started.as_ref()).get("status"), Some(&json!("completed")), "{started:?}");
+    assert_eq!(shell.ending(started.as_ref()).get("status"), Some(&json!("finished")), "{started:?}");
     assert_eq!((shown.get("heading"), shown.get("rowCount")), (Some(&json!("Tidy up")), Some(&json!(5))), "{shown}");
-    assert_eq!((selected, code), (Some(RunOutcome::Completed), Some(json!(format!("{ADDED}{SHELF}")))));
+    assert!(matches!(selected, Some(RunOutcome::Completed { .. })), "{selected:?}");
+    assert_eq!(code, Some(json!(format!("{ADDED}{SHELF}"))));
     let standing = shell.standing().expect("the files can be read");
     let texts = ["Cart.cs", "Shelf5524.cs"].map(|name| standing.document(name).map(|(text, _)| text.to_owned()));
     assert_eq!(texts, [Some(format!("{ADDED}{CART}")), Some(format!("{ADDED}{SHELF}"))], "{applied:?}");
     assert_eq!(shell.read(STATE), Value::Null);
 }
 
-/// Covers QUICKACT-011 and QUICKACT-030: an agent gets no dialog with a file that is closed to it, and nothing that it can read tells of the file.
+/// Covers QUICKACT-011 and QUICKACT-030: when a file of the change is closed to the agent that asked, the dialog tells it only that, nothing else that it can
+/// read tells of the file, and it cannot apply.
 #[test]
-fn preview_when_an_agent_asks_and_a_file_is_closed_to_it_should_open_nothing() {
+fn preview_when_an_agent_asks_and_a_file_is_closed_to_it_should_tell_it_nothing() {
     for way in WAYS {
         // Arrange
         let shell = ActionShell::new().expect("the app starts");
@@ -61,14 +63,17 @@ fn preview_when_an_agent_asks_and_a_file_is_closed_to_it_should_open_nothing() {
         let started = preview(&shell);
         shell.answer(0, vec![shell.cart_change(0), vault_change(vault)]);
 
+        let applied = shell.ending(run(&shell, "edit.apply-previewed-changes", &[]).as_ref());
+
         // Assert
         let ending = shell.ending(started.as_ref());
-        assert!(has_failed_with_a_reason(&ending), "{way:?}: {ending}");
-        assert_eq!(shell.shell.state(STATE), Value::Null, "{way:?}");
+        assert_eq!(shell.read(STATE), json!({ "title": "Preview Changes", "isClosedToYou": true }), "{way:?}: {ending}");
+        assert!(has_failed_with_a_reason(&applied), "{way:?}: {applied}");
         let mut told = shell.everything_read();
-        told.push(("the ending".to_owned(), ending.to_string()));
+        told.extend([("the ending".to_owned(), ending.to_string()), ("applying".to_owned(), applied.to_string())]);
         assert_eq!(leaks_in(&told), [], "{way:?}");
         assert_eq!(shell.standing().expect("the files can be read"), before, "{way:?}");
+        assert!(matches!(run(&shell, "edit.cancel-previewed-changes", &[]), Some(RunOutcome::Completed { .. })), "{way:?}");
     }
 }
 

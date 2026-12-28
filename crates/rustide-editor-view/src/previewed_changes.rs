@@ -1,7 +1,7 @@
 //! The [`PreviewedChanges`] type: the dialog Preview Changes while it is open (QUICKACT-011). It takes what it shows as plain data, so that whatever changes
 //! several files at once can use it. Its window draws it, and without a main window it is the whole dialog.
 
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::Cell, mem, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use rustide_editor::{EditorModel, TextMarks};
@@ -230,7 +230,7 @@ impl PreviewedChanges {
         let open = app.default_global::<OpenPreview>().0.take().ok_or_else(|| NO_DIALOG.to_owned())?;
         let (window, make) = open.update(app, |this, _| {
             let gone: MakeChanges = Box::new(|_| Err(NO_DIALOG.to_owned()));
-            (this.window.take(), std::mem::replace(&mut this.make, gone))
+            (this.window.take(), mem::replace(&mut this.make, gone))
         });
         if let Some(window) = window {
             window.close(app);

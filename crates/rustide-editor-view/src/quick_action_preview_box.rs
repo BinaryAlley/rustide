@@ -4,7 +4,7 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, Div, Font, HighlightStyle, InteractiveElement as _, InteractiveText, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledText, TextAlign, TextRun,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled, StyledText, TextAlign, TextRun,
     UnderlineStyle, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use rustide_editor::{EditorSettings, ZoomLevel};
@@ -133,7 +133,7 @@ impl QuickActionPreviewBox {
             .debug_selector(|| "quick-action-preview-changes".to_owned())
             .text_color(to_color(theme.colors.link_text))
             .cursor_pointer()
-            .when(self.link == Some(usize::from(self.has_help())), |link| link.underline())
+            .when(self.link == Some(usize::from(self.has_help())), Styled::underline)
             .child("Preview changes")
             .on_click(move |_, _, app| open_changes(app));
         let inset = to_pixels(theme.metrics.quick_action_preview_heading_inset);

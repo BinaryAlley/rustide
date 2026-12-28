@@ -78,6 +78,7 @@ const STATES: &[&str] = &[
     "diagnostic-tools.window",
     "editor.agent-commands",
     "editor.formatting",
+    "editor.previewed-changes",
     "error-list.entries",
     "error-list.window",
     "exception-settings.window",

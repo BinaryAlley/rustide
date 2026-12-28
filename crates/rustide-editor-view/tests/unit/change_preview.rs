@@ -118,14 +118,14 @@ fn try_new_all_when_the_change_cannot_be_shown_should_say_so() {
 fn try_new_all_when_very_many_places_change_should_have_all_of_them() {
     // Arrange
     let folder = tempfile::tempdir().expect("a folder can be made");
-    let lines = |name: &str| (0..20_000).map(|number| format!("same {number}\n{name} {number}\n")).collect::<String>();
+    let lines = |name: &str| (0..20_000).map(|number| format!("same {number}\n{name} {number}\n")).collect::<Vec<_>>().concat();
 
     // Act
     let files = previewed(vec![changed_file(&folder.path().join("Cart.cs"), &lines("old"), &lines("new"))]).expect("the change fits");
 
     // Assert
     let files = files.unwrap_or_default();
-    let places = files.first().map(PreviewedFile::places).unwrap_or_default();
+    let places = files.first().map_or(&[][..], PreviewedFile::places);
     assert_eq!(places.len(), 20_000);
     assert_eq!(places.last().map(|place| place.label.as_str()), Some("new 19999"));
 }

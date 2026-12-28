@@ -142,8 +142,8 @@ impl PreviewedChangesDialog {
                 None => return,
             },
             Some(direction @ (DialogKey::NextControl | DialogKey::PreviousControl)) => {
-                let buttons = [self.apply_focus.clone(), self.cancel_focus.clone()];
-                let controls: Vec<FocusHandle> = [self.tree_focus.clone()].into_iter().chain(self.code_focus(context)).chain(buttons).collect();
+                let last = [self.apply_focus.clone(), self.cancel_focus.clone()];
+                let controls: Vec<FocusHandle> = [self.tree_focus.clone()].into_iter().chain(self.code_focus(context)).chain(last).collect();
                 move_focus(&controls, direction == DialogKey::NextControl, window, context);
             }
             None if self.tree_focus.is_focused(window) => {
@@ -204,14 +204,14 @@ impl Render for PreviewedChangesDialog {
         let has_code_focus = self.code_focus(context).is_some_and(|focus| focus.is_focused(window));
         self.changes.update(context, |changes, _| changes.set_code_keyboard(has_code_focus));
         let changes = self.changes.read(context);
-        let (heading, code) = (changes.heading(), changes.code_editor().cloned());
+        let (heading, editor) = (changes.heading(), changes.code_editor().cloned());
         let label = |name: &'static str| div().debug_selector(move || name.to_owned()).flex_none().w_full().truncate();
         let tree = Self::framed(self.tree.clone().into_any_element(), self.tree_focus.is_focused(window), &theme)
             .debug_selector(|| "previewed-changes-tree".to_owned())
             .track_focus(&self.tree_focus)
             .flex_none()
             .h(to_pixels(metrics.previewed_changes_tree_height));
-        let shown_code = div().size_full().children(code).into_any_element();
+        let shown_code = div().size_full().children(editor).into_any_element();
         let code = Self::framed(shown_code, has_code_focus, &theme).debug_selector(|| "previewed-changes-code".to_owned()).flex_1();
         let inset = to_pixels(metrics.previewed_changes_inset);
         let body = div()
