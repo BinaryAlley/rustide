@@ -1,13 +1,13 @@
 //! The file health indicator in the bottom bar, and the commands that go from one error or warning to the next (DIAG-061, DIAG-062).
 
-use std::rc::Rc;
+use std::{fmt, rc::Rc};
 
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId};
-use rustide_language::{Diagnostic, DiagnosticSeverity};
+use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{CommandDispatcher, Setting, StatusMessage, TooltipView, icon, text_width, to_color, to_pixels};
@@ -42,6 +42,9 @@ pub(crate) const SHOW_FILE_HEALTH_INDICATOR: Setting<bool> = Setting {
 /// What the indicator says about a file without errors and warnings.
 const NO_ISSUES: &str = "No issues found";
 
+/// What the tooltip says when diagnostics were left out (DIAG-042).
+const HAS_MORE: &str = "More was found than Rustide keeps, so a number with a + can be higher.";
+
 /// The number that the indicator always has room for, so that the bar beside it stays where it is while numbers change.
 const COUNT_WITH_ROOM: &str = "99";
 
@@ -65,15 +68,75 @@ pub(crate) struct ReachedIssue {
     version: TextVersion,
 }
 
+/// How many errors or warnings are known of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct IssueCount {
+    /// Their number.
+    number: usize,
+    /// Whether some can have been left out (DIAG-042).
+    can_be_higher: bool,
+}
+
+impl IssueCount {
+    /// Returns it with `noun` behind it, such as "2 errors" or "1000+ errors".
+    fn in_words(self, noun: &str) -> String {
+        if self.can_be_higher { format!("{self} {noun}s") } else { counted(self.number, noun) }
+    }
+}
+
+impl fmt::Display for IssueCount {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}{}", self.number, if self.can_be_higher { "+" } else { "" })
+    }
+}
+
 /// What the indicator tells of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FileHealth {
     /// How many errors it has.
-    error_count: usize,
+    errors: IssueCount,
     /// How many warnings it has.
-    warning_count: usize,
+    warnings: IssueCount,
     /// How bad the one is that the caret was brought to.
     reached: Option<DiagnosticSeverity>,
+}
+
+impl FileHealth {
+    /// Returns what is told of a file in which `found` is wrong. Of too many diagnostics the least bad ones are left out first (DIAG-042), so as long as
+    /// something less bad is there, all errors or warnings are.
+    fn new(found: &DocumentDiagnostics, reached: Option<DiagnosticSeverity>) -> Self {
+        let count = |severity| found.diagnostics.iter().filter(|diagnostic| diagnostic.severity == severity).count();
+        let (error_count, warning_count) = (count(DiagnosticSeverity::Error), count(DiagnosticSeverity::Warning));
+        let has_more_warnings = found.omitted_count > 0 && count(DiagnosticSeverity::Message) == 0;
+        Self {
+            errors: IssueCount { number: error_count, can_be_higher: has_more_warnings && warning_count == 0 },
+            warnings: IssueCount { number: warning_count, can_be_higher: has_more_warnings },
+            reached,
+        }
+    }
+
+    /// Returns whether the file is known to have neither errors nor warnings.
+    const fn is_in_order(self) -> bool {
+        self.errors.number == 0 && self.warnings.number == 0 && !self.warnings.can_be_higher
+    }
+
+    /// Returns what the tooltip of the numbers says.
+    fn tooltip(self) -> String {
+        let counts = format!("{} and {} in this file.", self.errors.in_words("error"), self.warnings.in_words("warning"));
+        let more = if self.warnings.can_be_higher { format!("\n{HAS_MORE}") } else { String::new() };
+        format!("{counts}{more}\nClick to see them in the Error List.")
+    }
+
+    /// Returns this for automation.
+    fn state(self) -> Value {
+        let mut state = json!({ "errorCount": self.errors.number, "warningCount": self.warnings.number, "reachedSeverity": self.reached.map(severity_name) });
+        let incomplete: Vec<&str> =
+            [("errors", self.errors), ("warnings", self.warnings)].into_iter().filter(|(_, count)| count.can_be_higher).map(|(name, _)| name).collect();
+        if let Some(fields) = state.as_object_mut().filter(|_| !incomplete.is_empty()) {
+            fields.insert("incompleteCounts".to_owned(), json!(incomplete));
+        }
+        state
+    }
 }
 
 /// Registers the two commands. The setting is one of those that every editor follows.
@@ -124,22 +187,15 @@ impl EditorView {
             return None;
         }
         let model = self.model()?;
-        let found = &model.diagnostics()?.diagnostics;
-        let count = |severity| found.iter().filter(|diagnostic| diagnostic.severity == severity).count();
+        let found = model.diagnostics()?;
         let is_there = |reached: &ReachedIssue| reached.version == model.version() && reached.place == model.selection().head;
-        Some(FileHealth {
-            error_count: count(DiagnosticSeverity::Error),
-            warning_count: count(DiagnosticSeverity::Warning),
-            reached: self.diagnostics.reached.filter(is_there).map(|reached| reached.severity),
-        })
+        Some(FileHealth::new(found, self.diagnostics.reached.filter(is_there).map(|reached| reached.severity)))
     }
 
-    /// Returns what the indicator tells for automation, or `null` while there is none.
+    /// Returns what the indicator tells for automation, or `null` while there is none. `incompleteCounts` names the numbers that can be too small, when there
+    /// are such.
     pub(crate) fn file_health_state(&self) -> Value {
-        self.file_health().map_or(
-            Value::Null,
-            |health| json!({ "errorCount": health.error_count, "warningCount": health.warning_count, "reachedSeverity": health.reached.map(severity_name) }),
-        )
+        self.file_health().map_or(Value::Null, FileHealth::state)
     }
 
     /// Returns how wide the indicator is at least, with the gap beside it: none while there is no indicator. It depends on no number.
@@ -150,7 +206,6 @@ impl EditorView {
     /// Returns the indicator (DIAG-061), or `None` while there is none or the bar is too narrow for it.
     pub(crate) fn render_file_health(&self, theme: &Theme, window: &Window) -> Option<AnyElement> {
         let health = self.file_health().filter(|_| self.bottom_bar_room >= 0.0)?;
-        let is_in_order = health.error_count == 0 && health.warning_count == 0;
         let indicator = div()
             .debug_selector(|| "editor-file-health".to_owned())
             .flex_none()
@@ -159,7 +214,7 @@ impl EditorView {
             .flex()
             .items_center()
             .gap(to_pixels(theme.metrics.editor_bottom_bar_item_padding));
-        let shown = if is_in_order {
+        let shown = if health.is_in_order() {
             indicator.child(icon("test-passed", window)).child(NO_ISSUES)
         } else {
             let path: SharedString = self.file_path().to_string_lossy().into_owned().into();
@@ -178,18 +233,12 @@ impl EditorView {
 /// List.
 fn render_count(severity: DiagnosticSeverity, health: FileHealth, theme: &Theme, window: &Window) -> AnyElement {
     let is_error = severity == DiagnosticSeverity::Error;
-    let (id, glyph, count) =
-        if is_error { ("editor-error-count", "error", health.error_count) } else { ("editor-warning-count", "warning", health.warning_count) };
-    let tooltip = format!(
-        "{} and {} in this file.\nClick to see them in the Error List.",
-        counted(health.error_count, "error"),
-        counted(health.warning_count, "warning")
-    );
+    let (id, glyph, count) = if is_error { ("editor-error-count", "error", health.errors) } else { ("editor-warning-count", "warning", health.warnings) };
     let run = |app: &mut App| {
         let outcome = CommandDispatcher::run(VIEW_ERROR_LIST, &CommandArguments::default(), app);
         tracing::debug!(?outcome, "the numbers of the file health indicator were clicked");
     };
-    render_box(id, tooltip, health.reached == Some(severity), run, theme).child(icon(glyph, window)).child(count.to_string()).into_any_element()
+    render_box(id, health.tooltip(), health.reached == Some(severity), run, theme).child(icon(glyph, window)).child(count.to_string()).into_any_element()
 }
 
 /// Returns the arrow that goes to the next issue in `direction` in the document at `path`.

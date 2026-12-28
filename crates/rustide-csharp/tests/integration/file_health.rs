@@ -8,7 +8,10 @@ use rustide_commands::{Command, CommandId, CommandOutcome};
 use rustide_user_interface::{CommandDispatcher, Setting, StatusMessage};
 use serde_json::{Value, json};
 
-use crate::{diagnostics_drawing::DrawnShell, diagnostics_shell::Diagnostic};
+use crate::{
+    diagnostics_drawing::DrawnShell,
+    diagnostics_shell::{Diagnostic, outcome_of},
+};
 
 /// The setting for the indicator (DIAG-061).
 const SHOW_FILE_HEALTH_INDICATOR: Setting<bool> = Setting { name: "editor.show-file-health-indicator", default: true, description: "" };
@@ -80,6 +83,34 @@ fn open_file_when_the_answer_comes_should_tell_the_health_of_the_file() {
         let indicator = shell.part(INDICATOR).expect("the indicator is drawn");
         let position = shell.part("editor-caret-position").expect("the place of the caret is drawn");
         assert!(zoom_box.right() < indicator.left() && indicator.right() < position.left(), "case: {case}: the indicator is not right of the zoom box");
+    }
+}
+
+/// Covers DIAG-042 and DIAG-061: when diagnostics were left out, agents read which numbers can be too small. What is less bad is left out first, so the
+/// numbers of what is worse than something that is there are right.
+#[test]
+fn open_file_when_diagnostics_were_left_out_should_tell_which_numbers_can_be_too_small() {
+    let (error, warning, message) = (Diagnostic::new("error", 0..2), Diagnostic::new("warning", 3..5), Diagnostic::new("message", 6..8));
+    let cases = [
+        ("errors alone", vec![error.clone()], json!(["errors", "warnings"])),
+        ("a warning too", vec![error.clone(), warning.clone()], json!(["warnings"])),
+        ("a message too", vec![error, warning, message], Value::Null),
+    ];
+    for (case, found, expected) in cases {
+        // Arrange
+        let mut shell = DrawnShell::waiting(SAMPLE).unwrap_or_else(|reason| panic!("case: {case}: {reason}"));
+        let request = shell.diagnostics.request(1).expect("the document is asked about");
+        let mut outcome = outcome_of(SAMPLE, &found);
+        outcome["omittedCount"] = json!(3);
+
+        // Act
+        shell.diagnostics.answer(&request, &outcome).expect("the application reads");
+
+        // Assert
+        assert!(shell.diagnostics.shell.wait_until(|_| !shell.health().is_null()), "case: {case}: the answer was not taken");
+        shell.draw();
+        assert_eq!(shell.health().get("incompleteCounts").cloned().unwrap_or_default(), expected, "case: {case}");
+        assert!(shell.part("editor-error-count").is_some(), "case: {case}: the numbers are not drawn");
     }
 }
 

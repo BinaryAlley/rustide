@@ -2,10 +2,11 @@
 
 use std::ops::Range;
 
-use rustide_language::{Diagnostic, DiagnosticSeverity};
+use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics};
 use rustide_text::ByteOffset;
 
 use super::{
+    FileHealth, HAS_MORE,
     IssueDirection::{self, Next, Previous},
     counted, issue_from,
 };
@@ -59,6 +60,36 @@ fn issue_from_when_there_is_none_or_one_should_find_that() {
 
         // Assert
         assert_eq!((nothing, itself), (None, Some((ByteOffset::new(3), DiagnosticSeverity::Error))), "{direction:?}");
+    }
+}
+
+/// Covers DIAG-042 and DIAG-061: a "+" stands behind each number that can be too small, and only then the tooltip says why. A file of which nothing is left
+/// after an edit, while something was left out, is not said to be in order.
+#[test]
+fn new_when_diagnostics_were_left_out_should_mark_the_numbers_that_can_be_higher() {
+    let (error, warning, message) = (DiagnosticSeverity::Error, DiagnosticSeverity::Warning, DiagnosticSeverity::Message);
+    let cases = [
+        ("nothing left out", vec![error, error, warning], 0, ["2", "1"], "2 errors and 1 warning in", false),
+        ("errors alone", vec![error], 5, ["1+", "0+"], "1+ errors and 0+ warnings in", false),
+        ("a warning too", vec![error, warning], 5, ["1", "1+"], "1 error and 1+ warnings in", false),
+        ("messages left out", vec![error, message], 5, ["1", "0"], "1 error and 0 warnings in", false),
+        ("messages alone", vec![message], 5, ["0", "0"], "0 errors and 0 warnings in", true),
+        ("nothing left", vec![], 5, ["0+", "0+"], "0+ errors and 0+ warnings in", false),
+    ];
+    for (case, severities, omitted_count, numbers, words, is_in_order) in cases {
+        // Arrange
+        let diagnostics = severities.into_iter().map(|severity| diagnostic(severity, 0..1)).collect();
+        let found = DocumentDiagnostics { diagnostics, omitted_count, is_syntax_only: false };
+
+        // Act
+        let health = FileHealth::new(&found, None);
+
+        // Assert
+        assert_eq!([health.errors, health.warnings].map(|count| count.to_string()), numbers, "case: {case}");
+        let tooltip = health.tooltip();
+        assert!(tooltip.starts_with(words), "case: {case}: {tooltip}");
+        assert_eq!(tooltip.contains(HAS_MORE), numbers.iter().any(|number| number.ends_with('+')), "case: {case}: {tooltip}");
+        assert_eq!(health.is_in_order(), is_in_order, "case: {case}");
     }
 }
 
