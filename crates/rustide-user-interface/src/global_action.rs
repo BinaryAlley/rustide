@@ -8,34 +8,43 @@ use std::{
 use gpui::{App, EntityId, SharedString};
 use rustide_commands::{CommandOrigin, ReadingNeeds};
 use rustide_editor::StepId;
-use rustide_platform::PathDestination;
+use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::{ReversibleEdits, TextSnapshot};
 use rustide_workspace::{FileChange, KnownText};
 
 use crate::{
     AgentPermissions, DocumentEdits, DocumentEntry, FileAccess, UndoDirection,
+    file_rename::PlacedRename,
     files_in_change::{FileKey, file_key},
+    global_action_plan::name_of,
 };
 
 /// A file that an action has changed, with all that is needed to take the change back and to make it again, for as long as Rustide runs. Copying it costs the
 /// same however much was changed.
 #[derive(Debug, Clone)]
 pub struct ChangedFile {
+    /// Which file it is.
+    names: Arc<FileNames>,
     /// What was changed.
     content: Arc<ChangedContent>,
     /// Where the file was changed.
     pub(crate) place: ChangePlace,
 }
 
-/// What an action has changed in a file, which stays as it is.
+/// Which file an action has changed. It is another one once Rustide has renamed the file.
 #[derive(Debug)]
-struct ChangedContent {
+struct FileNames {
     /// The path by which the file was changed, which is what people read.
     path: PathBuf,
     /// Where that leads.
     destination: PathDestination,
     /// What tells the file from others.
     key: FileKey,
+}
+
+/// What an action has changed in a file, which stays as it is.
+#[derive(Debug)]
+struct ChangedContent {
     /// The edits.
     change: ReversibleEdits,
     /// The text before them.
@@ -66,11 +75,18 @@ pub(crate) struct ChangedDocument {
     is_on_disk: bool,
 }
 
+impl FileNames {
+    /// Returns what tells the file at `path` from others, where the path leads to `destination`.
+    fn new(path: PathBuf, destination: PathDestination) -> Self {
+        let key = file_key(destination.path().unwrap_or(&path));
+        Self { path, destination, key }
+    }
+}
+
 impl ChangedFile {
     /// Returns the file at `path` that was changed on disk, where the path leads to `destination`. `change` was made of the text `before`, which gave `after`.
     pub fn on_disk(path: PathBuf, destination: PathDestination, change: ReversibleEdits, (before, after): (KnownText, KnownText)) -> Self {
-        let key = file_key(destination.path().unwrap_or(&path));
-        Self { content: Arc::new(ChangedContent { path, destination, key, change, before, after }), place: ChangePlace::Disk }
+        Self { names: Arc::new(FileNames::new(path, destination)), content: Arc::new(ChangedContent { change, before, after }), place: ChangePlace::Disk }
     }
 
     /// Returns the file that was changed in the open document of `entry` just now, as its step `step`. `change` was made of the text `before`, which gave
@@ -84,12 +100,12 @@ impl ChangedFile {
 
     /// Returns the path by which the file was changed, which is what people read.
     pub fn path(&self) -> &Path {
-        &self.content.path
+        &self.names.path
     }
 
     /// Returns where that leads.
     pub(crate) fn destination(&self) -> &PathDestination {
-        &self.content.destination
+        &self.names.destination
     }
 
     /// Returns the path that leads to the file without links, as far as somebody found it out.
@@ -99,7 +115,12 @@ impl ChangedFile {
 
     /// Returns what tells the file from others.
     pub(crate) fn key(&self) -> &FileKey {
-        &self.content.key
+        &self.names.key
+    }
+
+    /// Takes note that the file was renamed to `path`, which leads to `destination`.
+    pub(crate) fn follow_rename(&mut self, path: &Path, destination: &PathDestination) {
+        self.names = Arc::new(FileNames::new(path.to_path_buf(), destination.clone()));
     }
 
     /// Returns the edits, with those that take them back.
@@ -166,7 +187,50 @@ impl ChangedDocument {
     }
 }
 
-/// One action of the user that changed the text of several files, or of a closed one (UNDOREDO-045).
+/// The new name that an action has given a file (RENAME-037).
+#[derive(Debug, Clone)]
+pub(crate) struct ActionRename {
+    /// The rename, as it is made with the action.
+    placed: PlacedRename,
+    /// Whether the file's document was saved under another name since, so that it is no longer that of the file.
+    is_left: bool,
+}
+
+impl ActionRename {
+    /// Returns `placed` as the rename of an action that was just made.
+    pub(crate) const fn new(placed: PlacedRename) -> Self {
+        Self { placed, is_left: false }
+    }
+
+    /// Returns the rename that goes with the action in `direction`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the document of the file was saved under another name since.
+    pub(crate) fn in_direction(&self, direction: UndoDirection) -> Result<PlacedRename, String> {
+        let placed = self.next(direction);
+        if self.is_left {
+            let name = name_of(placed.names().old_path());
+            return Err(format!("{name} cannot get its other name, because its document was saved under another name since."));
+        }
+        Ok(placed)
+    }
+
+    /// Takes note that the document at `path` was saved under another name, if it is that of the file, which `direction` renames next.
+    pub(crate) fn note_saved_elsewhere(&mut self, path: &Path, direction: UndoDirection) {
+        self.is_left |= is_same_path(self.next(direction).names().old_path(), path);
+    }
+
+    /// Returns the rename that goes with the action in `direction`, whatever has happened since.
+    fn next(&self, direction: UndoDirection) -> PlacedRename {
+        match direction {
+            UndoDirection::Undo => self.placed.reversed(),
+            UndoDirection::Redo => self.placed.clone(),
+        }
+    }
+}
+
+/// One action of the user that changed the text of several files, or of a closed one, or that renamed a file (UNDOREDO-045, RENAME-022).
 #[derive(Debug)]
 pub(crate) struct GlobalAction {
     /// Its number, which no other one has.
@@ -175,6 +239,8 @@ pub(crate) struct GlobalAction {
     pub(crate) description: SharedString,
     /// The files that belong to it.
     pub(crate) files: Vec<ChangedFile>,
+    /// The new name that it has given a file, if it has.
+    pub(crate) rename: Option<ActionRename>,
 }
 
 impl GlobalAction {
@@ -183,7 +249,16 @@ impl GlobalAction {
     pub(crate) fn reading_needs(&self, app: &App) -> ReadingNeeds {
         let agents = FileAccess::of(app, CommandOrigin::Agent(None));
         let is_closed = |file: &ChangedFile| agents.check_not_closed(file.path(), Some(file.destination())).is_err();
-        if self.files.iter().any(is_closed) { ReadingNeeds::of_closed_file() } else { ReadingNeeds::default() }
+        let names = self.rename.as_ref().map(|rename| rename.placed.names());
+        let has_closed_name =
+            names.is_some_and(|rename| [rename.old_path(), rename.new_path()].iter().any(|path| agents.check_not_closed(path, None).is_err()));
+        if has_closed_name || self.files.iter().any(is_closed) { ReadingNeeds::of_closed_file() } else { ReadingNeeds::default() }
+    }
+
+    /// Returns what tells the files that it has changed or renamed from others, those that it renamed by both names.
+    pub(crate) fn keys(&self) -> impl Iterator<Item = FileKey> + '_ {
+        let renamed = self.rename.iter().flat_map(|rename| [rename.placed.old_key(), rename.placed.new_key()]);
+        self.files.iter().map(|file| FileKey::clone(file.key())).chain(renamed)
     }
 
     /// Checks whether whoever asks right now may read what the action is called.

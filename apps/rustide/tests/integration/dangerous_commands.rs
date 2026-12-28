@@ -16,7 +16,7 @@ use rustide_containers_window::{READ_CONTAINER_CONTENTS, REMOVE_CONTAINERS_AND_I
 use rustide_git::COMMIT;
 use rustide_user_interface::{
     CHANGE_CLOSED_FILES, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService,
-    READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS,
+    READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES, RUN_PROGRAMS,
 };
 use rustide_workspace::HostLaunchOptions;
 
@@ -1164,7 +1164,12 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
         Some(&[("save-mine", &[&DELETE_FILES, &EXIT_RUSTIDE]), ("load", &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE]), ("cancel", &[])]),
     ),
     ("edit.take-steps-in-closed-files", Some(&[("all-files", &[&CHANGE_CLOSED_FILES]), ("this-file", &[]), ("cancel", &[])])),
+    (
+        "edit.take-steps-in-closed-files-with-rename",
+        Some(&[("all-files", &[&CHANGE_CLOSED_FILES, &RENAME_AND_MOVE_FILES]), ("this-file", &[]), ("cancel", &[])]),
+    ),
     ("edit.take-steps-in-open-files", Some(&[("all-files", &[]), ("this-file", &[]), ("cancel", &[])])),
+    ("edit.take-steps-with-rename", Some(&[("all-files", &[&RENAME_AND_MOVE_FILES]), ("this-file", &[]), ("cancel", &[])])),
     ("files.choose-version", None),
     ("git.abort-operation", Some(&[("abort", &[&COMMIT]), ("cancel", &[])])),
     ("git.amend-on-server", Some(&[("amend", &[&COMMIT]), ("cancel", &[])])),

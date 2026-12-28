@@ -288,7 +288,7 @@ pub use name_changes::NameChanges;
 pub use name_renames::{ConfigurationRenames, NameRenames};
 pub use navigation_history::NavigationHistory;
 pub use navigation_place::NavigationPlace;
-pub use new_item::NewItem;
+pub use new_item::{NewItem, check_item_name};
 pub use node_id::NodeId;
 pub use node_key::NodeKey;
 pub use node_kind::{DependencyGroupKind, NodeKind};

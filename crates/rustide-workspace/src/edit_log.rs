@@ -114,6 +114,15 @@ impl EditLog {
         }
     }
 
+    /// Lets the edits of the document at `from` be those of the document at `to`, because its file was renamed with the document open.
+    pub fn follow_rename(&mut self, from: &Path, to: &Path) {
+        let document = self.documents.remove(from);
+        self.documents.remove(to);
+        if let Some(document) = document {
+            self.documents.insert(to, document);
+        }
+    }
+
     /// Forgets the edits of the document at `path`.
     pub fn forget(&mut self, path: &Path) {
         self.documents.remove(path);

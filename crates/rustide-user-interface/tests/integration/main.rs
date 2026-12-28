@@ -57,6 +57,7 @@ mod expression_list;
 mod fake_document_view;
 mod feature_dialogs;
 mod file_command_shell;
+mod file_rename;
 mod file_searches;
 mod finishing_feature;
 mod floating_by_default;

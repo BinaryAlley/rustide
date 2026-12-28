@@ -10,11 +10,11 @@ use rustide_text::TextSnapshot;
 use rustide_workspace::SolutionSaves;
 
 use crate::{
-    CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, LanguageHost, LeftFile,
-    OpenFiles, OpenSolutionSaves, PreparedQuestion, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, Setting, SettingsRegistry,
-    StatusMessage, TextByReader, TextStep, UndoDirection, WorkGuard,
+    AgentPermissions, CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, LanguageHost,
+    LeftFile, OpenFiles, OpenSolutionSaves, PreparedQuestion, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, RENAME_AND_MOVE_FILES,
+    Setting, SettingsRegistry, StatusMessage, TextByReader, TextStep, UndoDirection, WorkGuard,
     files_in_change::FileKey,
-    files_on_disk::{FilesOnDisk, UnchangedFiles},
+    files_on_disk::{DiskProblem, FilesOnDisk, UnchangedFiles},
     global_action::{ChangePlace, ChangedDocument},
     global_action_plan::{GlobalActionPlan, OpenedDocument, PlannedChange, Steps, name_of},
 };
@@ -47,6 +47,22 @@ const IN_CLOSED_FILES: QuestionKind = QuestionKind {
     user_only: None,
 };
 
+/// The same where a file gets another name, for which an agent needs a permission (RENAME-034), and no file that is not open is written.
+const WITH_RENAME: QuestionKind = QuestionKind {
+    id: "edit.take-steps-with-rename",
+    description: "Whether an action that changed several files and renamed one is undone or redone in all of them, with the steps that stand in the way in some.",
+    answers: &[QuestionAnswer { permissions: &[&RENAME_AND_MOVE_FILES], ..ALL_FILES }, THIS_FILE, CANCEL],
+    user_only: None,
+};
+
+/// The same where files that are not open are written and a file gets another name.
+const IN_CLOSED_FILES_WITH_RENAME: QuestionKind = QuestionKind {
+    id: "edit.take-steps-in-closed-files-with-rename",
+    description: "Whether an action that changed several files, also some that are not open, and renamed one is undone or redone in all of them, with the steps that stand in the way in some.",
+    answers: &[QuestionAnswer { permissions: &[&CHANGE_CLOSED_FILES, &RENAME_AND_MOVE_FILES], ..ALL_FILES }, THIS_FILE, CANCEL],
+    user_only: None,
+};
+
 /// Whether Rustide asks before an action is undone or redone in several files although some have other steps in the way (UNDOREDO-050, OPTENV-004). It is for
 /// the user only, because it switches a question off (OPTIONS-081).
 pub(crate) const ASKS_ABOUT_OTHER_STEPS: Setting<bool> = Setting {
@@ -62,7 +78,7 @@ pub(crate) const ASKS_ABOUT_OTHER_STEPS: Setting<bool> = Setting {
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_questions(app: &mut App) -> Result<(), CommandError> {
     SettingsRegistry::register(app, &ASKS_ABOUT_OTHER_STEPS).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
-    [IN_OPEN_FILES, IN_CLOSED_FILES]
+    [IN_OPEN_FILES, IN_CLOSED_FILES, WITH_RENAME, IN_CLOSED_FILES_WITH_RENAME]
         .into_iter()
         .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
 }
@@ -106,7 +122,12 @@ fn ask(plan: GlobalActionPlan, steps: Steps, app: &mut App) -> Result<(), String
         ),
     };
     let question = Question {
-        kind: if plan.writes_files() { IN_CLOSED_FILES.id } else { IN_OPEN_FILES.id },
+        kind: match (plan.writes_files(), plan.renames.is_empty()) {
+            (false, true) => IN_OPEN_FILES.id,
+            (true, true) => IN_CLOSED_FILES.id,
+            (false, false) => WITH_RENAME.id,
+            (true, false) => IN_CLOSED_FILES_WITH_RENAME.id,
+        },
         origin: CommandDispatcher::origin(app),
         title: format!("{word} in Several Files").into(),
         text: text.into(),
@@ -150,19 +171,21 @@ fn answered(asked: &GlobalActionPlan, steps: Steps, is_for_all_files: bool, app:
     }
 }
 
-/// Carries out `plan`: at once when all its files are open with their steps, and otherwise after its files on disk have been written in the background. Returns
-/// the number of that operation.
+/// Carries out `plan`: at once when all its files are open with their steps and keep their names, and otherwise after the disk was changed in the background.
+/// Returns the number of that operation.
 ///
 /// # Errors
 ///
 /// Returns why nothing was changed.
 fn carry_out(plan: GlobalActionPlan, app: &mut App) -> Result<Option<u64>, String> {
-    if plan.files.is_empty() && plan.opened.is_empty() {
+    if plan.files.is_empty() && plan.opened.is_empty() && plan.renames.is_empty() {
         return change_documents(&plan, app).map(|()| None);
     }
     let keys = plan.files.iter().map(|file| FileKey::clone(file.file.key())).collect();
-    let hold =
-        FilesInChange::of(app).try_hold_keys(keys).map_err(|_| "Rustide is changing one of the files right now. Try again when that is done.".to_owned())?;
+    let renamed = plan.renames.iter().flat_map(|rename| [rename.placed.old_key(), rename.placed.new_key()]).collect();
+    let hold = FilesInChange::of(app)
+        .try_hold_with_renames(keys, renamed)
+        .map_err(|_| "Rustide is changing one of the files right now. Try again when that is done.".to_owned())?;
     let operation = GlobalActions::begin(app);
     let going = match plan.direction {
         UndoDirection::Undo => "Undoing",
@@ -193,15 +216,27 @@ async fn write_and_change(
     task_app: &mut AsyncApp,
 ) -> Result<(), String> {
     let direction = plan.direction;
-    let on_disk = FilesOnDisk { files: Arc::clone(&plan.files), direction, saves, is_given_up: Arc::default() };
+    let renames = plan.renames.iter().map(|rename| rename.placed.clone()).collect();
+    let on_disk = FilesOnDisk { files: Arc::clone(&plan.files), direction, renames, saves, is_given_up: Arc::default() };
     let opened: Vec<OpenedText> = plan.opened.iter().filter_map(OpenedText::of).collect();
     let checked = on_disk.clone();
+    for rename in &plan.renames {
+        rename.wait_for_save().await;
+    }
     task_app
         .background_spawn(async move {
             opened.iter().try_for_each(|text| text.check(direction))?;
             check_files(&checked, &access)
         })
         .await?;
+    // All of this took time, in which the user can have switched a permission off, and a document can have been closed or edited.
+    let _writing = task_app.update(|app| {
+        CommandDispatcher::run_for(app, origin, |origin_app| {
+            AgentPermissions::check_going_on(origin_app, &plan.permissions())?;
+            plan.check_unchanged(origin_app)?;
+            Ok::<_, String>(plan.renames.iter().flat_map(|rename| rename.note_writing(origin_app)).collect::<Vec<_>>())
+        })
+    })?;
     let executor = task_app.background_executor().clone();
     let written = on_disk.write(&executor).await;
     tell_of(&on_disk, task_app).await;
@@ -209,7 +244,9 @@ async fn write_and_change(
     let changed = task_app.update(|app| {
         CommandDispatcher::run_for(app, origin, |origin_app| {
             plan.check_unchanged(origin_app)?;
-            change_documents(plan, origin_app)
+            change_documents(plan, origin_app)?;
+            plan.renames.iter().for_each(|rename| rename.follow(origin_app));
+            Ok::<_, String>(())
         })
     });
     let Err(message) = changed else { return Ok(()) };
@@ -224,6 +261,7 @@ pub(crate) async fn tell_of(on_disk: &FilesOnDisk, app: &mut AsyncApp) {
     let paths = app.background_spawn(async move { told.paths() }).await;
     app.update(|tell_app| LanguageHost::tell_of_changed_files(tell_app, paths));
 }
+
 /// Says in the status bar and in the state how `plan` ended, and lets others have its files.
 fn finish(plan: &GlobalActionPlan, outcome: Result<(), String>, (hold, under_way): (FileHold, WorkGuard), app: &mut App) {
     drop(hold);
@@ -280,14 +318,18 @@ fn check_files(on_disk: &FilesOnDisk, access: &FileAccess) -> Result<(), String>
         let expected = first.on_disk_change(on_disk.direction).expected;
         on_disk.saves.check(file.file.real_path(), expected).map_err(|error| sentence(file.file.path(), &error.reason()))?;
     }
-    Ok(())
+    on_disk.renames.iter().flat_map(|rename| [rename.names().old_path(), rename.names().new_path()]).try_for_each(|path| access.check_on_disk(path))
 }
 
 /// Returns what is said when files were not changed because of `unchanged`.
 fn about_unchanged(unchanged: &UnchangedFiles) -> String {
-    let cause = unchanged.cause.as_ref().map_or_default(|(path, error)| sentence(path, &error.reason()));
+    let cause = unchanged.cause.as_ref().map_or_default(|problem| match problem {
+        DiskProblem::Text(path, error) => sentence(path, &error.reason()),
+        DiskProblem::Rename(error) => format!("{error}."),
+    });
     format!("{cause}{}", about_left(&unchanged.left))
 }
+
 /// Returns what there is to add to a message when the files `left` could not be put back, or nothing.
 fn about_left(left: &[LeftFile]) -> String {
     let sentences: Vec<String> = left.iter().map(|file| sentence(&file.path, &file.reason)).collect();

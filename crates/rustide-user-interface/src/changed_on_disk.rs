@@ -14,7 +14,7 @@ use rustide_text::TextVersion;
 use rustide_workspace::FileFingerprint;
 
 use crate::{
-    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, PreparedQuestion, Question, QuestionItem, QuestionService, StatusMessage,
+    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, FilesInChange, PreparedQuestion, Question, QuestionItem, QuestionService, StatusMessage,
     disk_state::DiskState,
     loading_from_disk::{DiskText, OtherVersion, load_from_disk, load_from_disk_replacing, opened, read_for},
     saving_before_closing::CHANGED_ON_DISK_KIND,
@@ -94,6 +94,12 @@ pub fn follow_changed_files(documents: &Entity<DocumentWell>, paths: &[PathBuf],
 /// Examines `document`: applies the text on disk or marks the file missing, or adds the document to `differing` when it has unsaved edits that differ from
 /// what is on disk.
 async fn examine(documents: &Entity<DocumentWell>, document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app: &mut AsyncApp) {
+    // While Rustide gives the file another name there is none by the old one, and the document goes along.
+    let rename_end = |read_app: &mut App| document.destination(read_app).and_then(|destination| FilesInChange::of(read_app).rename_end(&destination));
+    if let Some(end) = app.update(rename_end) {
+        let _closed = end.recv().await;
+    }
+    let document = &app.update(|read_app| document.as_it_is_now(read_app));
     let Some(text) = app.update(|read_app| document.text_to_change(read_app)) else {
         app.update(|update_app| forget_waiting(document, update_app));
         return;

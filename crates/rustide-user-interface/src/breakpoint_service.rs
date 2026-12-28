@@ -706,6 +706,8 @@ impl BreakpointService {
 
     /// Takes that the file or folder at `old` is called `new` now.
     fn follow_rename(&mut self, old: &Path, new: &Path, context: &mut Context<'_, Self>) {
+        // The document can be open with unsaved edits, which the breakpoints follow back when it is closed without saving.
+        self.edits.follow_rename(old, new);
         if self.breakpoints.rename(old, new) {
             self.write();
             self.follow_paths(context);

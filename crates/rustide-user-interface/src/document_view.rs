@@ -1,6 +1,9 @@
 //! The [`DocumentView`] trait.
 
-use std::{ops::Range, path::Path};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use gpui::{AnyView, App, AppContext as _, Context, Entity, Focusable, Render, SharedString, Task};
 use rustide_commands::Guarded;
@@ -366,6 +369,17 @@ pub trait DocumentView: Render + Focusable {
     fn recover_text(&mut self, _text: RecoveredText, _context: &mut Context<'_, Self>) -> Result<(), String> {
         Err("This document has no text that can be changed.".to_owned())
     }
+
+    /// Returns whether the document can go along when its file gets another name ([`Self::follow_rename`]). When it cannot, Rustide does not rename the file
+    /// while the document is open. An editor that keeps the default cannot.
+    fn can_follow_rename(&self) -> bool {
+        false
+    }
+
+    /// Makes the document that of the file at `path`, which leads to `destination`: the file has just got this name and is otherwise as it was. The text with
+    /// its unsaved changes stays, and so do the carets, the steps to undo, what is in view, and what saving may replace. The language is that of the new name.
+    /// The document is not saved (FILEOP-078).
+    fn follow_rename(&mut self, (_path, _destination): (PathBuf, PathDestination), _context: &mut Context<'_, Self>) {}
 
     /// Records that the document counts as changed although its text is still the text of its file, because the file is gone from the disk (OUTSIDE-030).
     /// Its text stays, and saving it writes the file again. An editor that has no text keeps the default.

@@ -38,7 +38,7 @@ fn rename_without_replacing_when_the_name_is_taken_should_change_nothing() {
         let folder = TempDir::new().expect("a temporary folder can be made");
         let (from, to) = (folder.path().join("Basket.cs"), folder.path().join("Hamper.cs"));
         fs::write(&from, "basket").expect("the file can be written");
-        if is_folder { fs::create_dir(&to) } else { fs::write(&to, "") }.expect("the other entry can be made");
+        if is_folder { fs::create_dir_all(&to) } else { fs::write(&to, "") }.expect("the other entry can be made");
 
         // Act
         let result = rename_without_replacing(&from, &to);
@@ -80,7 +80,7 @@ fn rename_without_replacing_when_the_file_is_gone_should_say_so() {
 
     // Assert
     assert_eq!(result.map_err(|error| error.kind()), Err(ErrorKind::NotFound));
-    assert!(names_in(folder.path()).is_empty());
+    assert_eq!(names_in(folder.path()), [""; 0]);
 }
 
 /// Covers RENAME-037 and FILEOP-076: a name is taken by another file or folder, and not by the file itself in another letter case.
@@ -91,7 +91,7 @@ fn is_name_taken_when_asked_should_tell_other_entries_from_the_file_itself() {
     let from = folder.path().join("basket.cs");
     fs::write(&from, "").expect("the file can be written");
     fs::write(folder.path().join("Crate.cs"), "").expect("the file can be written");
-    fs::create_dir(folder.path().join("Hamper.cs")).expect("the folder can be made");
+    fs::create_dir_all(folder.path().join("Hamper.cs")).expect("the folder can be made");
     let cases = [("Box.cs", false), ("Basket.cs", false), ("Crate.cs", true), ("Hamper.cs", true), ("basket.cs", true)];
 
     for (name, expected) in cases {

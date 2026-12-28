@@ -14,11 +14,12 @@ use rustide_host_protocol::FileEdits;
 use serde_json::{Value, json};
 
 use crate::{
-    CHANGE_CLOSED_FILES, ChangedFile, DocumentEdits, DocumentEditsEvent, DocumentEntry, FileAccess, FileChangesError, TextByReader, UndoDirection,
+    ChangedFile, DocumentEdits, DocumentEditsEvent, DocumentEntry, FileAccess, FileChangesError, FileRename, TextByReader, UndoDirection,
     document_editors::open_documents,
     drop_in_background,
+    file_rename::PlacedRename,
     files_in_change::FileKey,
-    global_action::{ChangePlace, GlobalAction},
+    global_action::{ActionRename, ChangePlace, GlobalAction},
     global_action_plan::{GlobalActionPlan, Steps},
     global_action_run::{register_questions, take},
     several_files_change::{self, ClosedFileHandling},
@@ -29,7 +30,8 @@ use crate::{
 /// This is the extension point for whatever changes several files at once, such as Replace All. Its contract:
 ///
 /// - What an answer of the language host changes, such as a quick action or a rename, goes to [`GlobalActions::change_files`] or
-///   [`GlobalActions::change_and_write_files`], which do all of the following.
+///   [`GlobalActions::change_and_write_files`], or to [`GlobalActions::change_files_and_rename`] when a file gets another name with it. They do all of the
+///   following.
 /// - Any other feature changes open documents with [`DocumentEntry::change_text`], each with one step, and closed files on disk. It holds a closed file with
 ///   [`crate::FilesInChange`] from before it looks whether the file is open until it was written, so that no editor reads it halfway.
 /// - When all of it is done, it calls [`GlobalActions::record`] once, with every file that it changed and nothing else. It changes the open documents right
@@ -76,20 +78,49 @@ impl GlobalActions {
     /// Takes note that one action, called `description`, has changed `files`. When that is one open document only, it is an ordinary step of it. A closed file
     /// counts always, because nothing else could take the change back (FINDFILES-057).
     pub fn record(app: &mut App, description: SharedString, files: Vec<ChangedFile>) {
-        if files.is_empty() || (files.len() == 1 && files.iter().all(|file| file.document().is_some())) {
+        Self::record_with_rename(app, description, files, None);
+    }
+
+    /// Takes note of an action as [`Self::record`] does, which has given a file a new name besides when there is a `rename`. It is an action of its own then
+    /// in any case, because no document's steps could take the name back (RENAME-022).
+    pub(crate) fn record_with_rename(app: &mut App, description: SharedString, files: Vec<ChangedFile>, rename: Option<PlacedRename>) {
+        let is_ordinary = files.is_empty() || (files.len() == 1 && files.iter().all(|file| file.document().is_some()));
+        if is_ordinary && rename.is_none() {
             return;
         }
         let actions = app.default_global::<Self>();
+        actions.last_id = actions.last_id.saturating_add(1);
+        let made = GlobalAction { id: actions.last_id, description, files, rename: rename.map(ActionRename::new) };
         // Closed files have no history that says so: what was taken back in them before does not fit them any more.
         let dropped: Vec<GlobalAction> = if actions.undone.is_empty() {
             Vec::new()
         } else {
-            let changed: HashSet<&FileKey> = files.iter().map(ChangedFile::key).collect();
-            actions.undone.extract_if(.., |action| action.files.iter().any(|file| changed.contains(file.key()))).collect()
+            let changed: HashSet<FileKey> = made.keys().collect();
+            actions.undone.extract_if(.., |action| action.keys().any(|key| changed.contains(&key))).collect()
         };
-        actions.last_id = actions.last_id.saturating_add(1);
-        actions.done.push(GlobalAction { id: actions.last_id, description, files });
+        actions.done.push(made);
         drop_in_background(dropped, app);
+    }
+
+    /// Lets every action find the file under its new name that `placed` has just renamed.
+    pub(crate) fn follow_rename(app: &mut App, placed: &PlacedRename) {
+        let Some(actions) = Self::existing(app) else { return };
+        let (old_key, destination) = (placed.old_key(), placed.new_destination());
+        let files = actions.done.iter_mut().chain(&mut actions.undone).flat_map(|action| &mut action.files);
+        for file in files.filter(|file| *file.key() == old_key) {
+            file.follow_rename(placed.names().new_path(), &destination);
+        }
+    }
+
+    /// Takes note that the document at `path` was saved under another name. An action that has renamed the file can no longer take that back or make it again,
+    /// because the document would not go along (RENAME-037).
+    pub(crate) fn note_saved_elsewhere(app: &mut App, path: &Path) {
+        let Some(actions) = Self::existing(app) else { return };
+        for (list, next) in [(&mut actions.done, UndoDirection::Undo), (&mut actions.undone, UndoDirection::Redo)] {
+            for rename in list.iter_mut().filter_map(|action| action.rename.as_mut()) {
+                rename.note_saved_elsewhere(path, next);
+            }
+        }
     }
 
     /// Changes `files`, which an answer of the language host tells, as one action called `title`: in all of them or in none (RENAME-032). It is done on behalf
@@ -108,7 +139,7 @@ impl GlobalActions {
     ///
     /// The task returns why no document was changed. Those that were opened for the change are closed again then, unless the user has gone to them.
     pub fn change_files(app: &mut App, title: SharedString, files: Vec<FileEdits>) -> Task<Result<(), FileChangesError>> {
-        several_files_change::change_files(app, title, files, ClosedFileHandling::Opened)
+        several_files_change::change_files(app, title, (files, None), ClosedFileHandling::Opened)
     }
 
     /// Changes `files`, which an answer of the language host tells, as one action called `title`, as [`Self::change_files`] does, but opens none: a file that
@@ -120,7 +151,7 @@ impl GlobalActions {
     /// Rustide reads or changes the closed files, and Rustide does not end. A file keeps its encoding, its signature and its line ends. The language host is
     /// told of the files afterwards. Undo and Redo go through open and closed files together, also for a single closed file ([`Self::record`]).
     ///
-    /// The checks are those of [`Self::change_files`] in the same order. An agent needs [`CHANGE_CLOSED_FILES`] besides as soon as one file is
+    /// The checks are those of [`Self::change_files`] in the same order. An agent needs [`crate::CHANGE_CLOSED_FILES`] besides as soon as one file is
     /// not open (RENAME-034): that is asked once all files are known to be in its folders, and again right before the first is written.
     ///
     /// Dropping the task gives the change up as long as no document has changed. What was written is put back then too.
@@ -129,7 +160,27 @@ impl GlobalActions {
     ///
     /// The task returns why nothing was changed. With [`FileChangesError::NotPutBack`] some files on disk are not as they were, and it names them.
     pub fn change_and_write_files(app: &mut App, title: SharedString, files: Vec<FileEdits>) -> Task<Result<(), FileChangesError>> {
-        several_files_change::change_files(app, title, files, ClosedFileHandling::Written)
+        several_files_change::change_files(app, title, (files, None), ClosedFileHandling::Written)
+    }
+
+    /// Changes `files` as [`Self::change_and_write_files`] does, and gives one file another name in the same action (RENAME-037). That file can be among
+    /// `files`, which name it by its old path, or not, and there may be no `files` at all.
+    ///
+    /// First the closed files are written, then the file is renamed, and then the first open document changes. Another file is never replaced, also not one
+    /// that another program makes at the last moment; the letter case alone can change (FILEOP-076). A document of the file goes along as it is: with its
+    /// unsaved edits, its steps, its carets and its tab, and it is not saved by this (FILEOP-078). Saving it meanwhile waits. Undo and Redo change the name
+    /// with the texts, also when only one document has changed. The language host, the projects, Git and the breakpoints are told (FILEOP-191).
+    ///
+    /// An agent needs [`crate::RENAME_AND_MOVE_FILES`] for the name, also when the file is open, and both paths have to be in its folders. That is asked before
+    /// anything else and again right before the disk is touched, as it is for [`crate::CHANGE_CLOSED_FILES`]. Without the folders it hears nothing about either
+    /// name.
+    ///
+    /// # Errors
+    ///
+    /// The task returns what [`Self::change_and_write_files`] does, and [`FileChangesError::Rename`] when the file cannot get the name. Nothing is changed
+    /// then either.
+    pub fn change_files_and_rename(app: &mut App, title: SharedString, files: Vec<FileEdits>, rename: FileRename) -> Task<Result<(), FileChangesError>> {
+        several_files_change::change_files(app, title, (files, Some(rename)), ClosedFileHandling::Written)
     }
 
     /// Returns whether there is an action that `direction` can go through now: not while files are being written (UNDOREDO-055).
@@ -184,14 +235,17 @@ impl GlobalActions {
         }
     }
 
-    /// Returns the permissions that an agent needs to take `steps` in `direction`: one when files on disk are written (FINDFILES-059).
+    /// Returns the permissions that an agent needs to take `steps` in `direction`: one when files on disk are written (FINDFILES-059), and one when a file gets
+    /// another name (RENAME-034).
     pub(crate) fn agent_needs(direction: UndoDirection, steps: &Steps, app: &App) -> Vec<&'static AgentPermission> {
         let is_relevant = match steps {
             Steps::LastAction => Self::has_last(direction, app),
             Steps::Of { entry, .. } => Self::has_steps_in(direction, entry.view().entity_id(), app),
         };
-        let writes_files = is_relevant && GlobalActionPlan::new(direction, steps, app).is_ok_and(|plan| plan.writes_files());
-        if writes_files { vec![&CHANGE_CLOSED_FILES] } else { Vec::new() }
+        if !is_relevant {
+            return Vec::new();
+        }
+        GlobalActionPlan::new(direction, steps, app).map_or_else(|_| Vec::new(), |plan| plan.permissions())
     }
 
     /// Follows the documents, and registers the questions about global actions.
@@ -282,7 +336,7 @@ impl GlobalActions {
                     for action in list.iter_mut() {
                         close_without_saving(&mut action.files, path, last);
                     }
-                    list.retain(|action| !action.files.is_empty());
+                    list.retain(|action| !action.files.is_empty() || action.rename.is_some());
                 }
             }
         }

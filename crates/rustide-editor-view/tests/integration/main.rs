@@ -42,6 +42,7 @@ mod embedded_box;
 mod failed_classification;
 mod file_action;
 mod file_encodings;
+mod file_rename;
 mod find_all_references;
 mod followed_settings;
 mod go_to_line;

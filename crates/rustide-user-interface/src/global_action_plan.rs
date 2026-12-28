@@ -7,13 +7,17 @@ use std::{
 };
 
 use gpui::{App, EntityId, SharedString};
-use rustide_commands::{Guarded, ReadingNeeds};
+use rustide_commands::{AgentPermission, Guarded, ReadingNeeds};
 use rustide_editor::StepId;
 use rustide_text::TextSnapshot;
 
 use crate::{
-    ChangedFile, DocumentEntry, FileAccess, GlobalActions, OpenFiles, TextByReader, UndoDirection, document_editors::open_documents, files_in_change::FileKey,
-    files_on_disk::FileOnDisk, global_action::GlobalAction,
+    CHANGE_CLOSED_FILES, ChangedFile, DocumentEntry, FileAccess, GlobalActions, OpenFiles, RENAME_AND_MOVE_FILES, TextByReader, UndoDirection,
+    document_editors::open_documents,
+    file_rename::{FollowedRename, PlacedRename},
+    files_in_change::FileKey,
+    files_on_disk::FileOnDisk,
+    global_action::GlobalAction,
 };
 
 /// Which steps are to be taken back, or made again.
@@ -49,6 +53,8 @@ pub(crate) struct GlobalActionPlan {
     pub(crate) opened: Vec<OpenedDocument>,
     /// The files on disk, which go to the background to be written.
     pub(crate) files: Arc<[FileOnDisk]>,
+    /// The files that get another name, with their documents, in this order.
+    pub(crate) renames: Vec<FollowedRename>,
     /// The documents where other steps have to be gone through too, in tab order (UNDOREDO-050).
     pub(crate) edited: Vec<DocumentEntry>,
 }
@@ -112,11 +118,12 @@ impl GlobalActionPlan {
         let documents = reach.documents(app);
         let chosen: Vec<&GlobalAction> = reach.chosen.iter().rev().filter_map(|place| list.get(*place)).collect();
         let (opened, files) = files_of(&chosen, &open_files, app)?;
+        let renames = renames_of(&chosen, direction, app)?;
         let ids = |places: &BTreeSet<usize>| places.iter().rev().filter_map(|place| list.get(*place)).map(|action| action.id).collect();
         let named: Vec<&GlobalAction> = wanted.iter().rev().filter_map(|place| list.get(*place)).collect();
         let needs = named.iter().fold(ReadingNeeds::default(), |known, action| known.and(action.reading_needs(app)));
         let (description, files) = (describe(&named), files.into());
-        Ok(Self { direction, actions: ids(&reach.chosen), wanted: ids(&wanted), description, needs, documents, opened, files, edited })
+        Ok(Self { direction, actions: ids(&reach.chosen), wanted: ids(&wanted), description, needs, documents, opened, files, renames, edited })
     }
 
     /// Returns `message`, which names the actions, with what an agent needs to read it.
@@ -135,7 +142,17 @@ impl GlobalActionPlan {
         let on_disk = self.files.iter().flat_map(|file| [file.file.path(), file.file.real_path()]);
         let steps = self.documents.iter().map(|document| document.entry.path());
         let opened = self.opened.iter().map(|document| document.entry.path());
-        on_disk.chain(steps).chain(opened).map(Path::to_path_buf).collect()
+        on_disk.chain(steps).chain(opened).chain(self.renamed_paths()).map(Path::to_path_buf).collect()
+    }
+
+    /// Returns the old and the new paths of the files that get another name.
+    pub(crate) fn renamed_paths(&self) -> impl Iterator<Item = &Path> {
+        self.renames.iter().map(|rename| rename.placed.names()).flat_map(|names| [names.old_path(), names.new_path()])
+    }
+
+    /// Returns the permissions that an agent needs to carry it out.
+    pub(crate) fn permissions(&self) -> Vec<&'static AgentPermission> {
+        permissions_for(self.writes_files(), !self.renames.is_empty())
     }
 
     /// Checks that whoever wants it may change every file.
@@ -150,7 +167,8 @@ impl GlobalActionPlan {
         }
         let documents = self.documents.iter().map(|document| &document.entry).chain(self.opened.iter().map(|document| &document.entry));
         documents.into_iter().try_for_each(|entry| entry.check_access(app))?;
-        self.files.iter().try_for_each(|file| access.check(file.file.path(), Some(file.file.destination())))
+        self.files.iter().try_for_each(|file| access.check(file.file.path(), Some(file.file.destination())))?;
+        self.renamed_paths().try_for_each(|path| access.check(path, None))
     }
 
     /// Returns whether files on disk are written.
@@ -171,7 +189,7 @@ impl GlobalActionPlan {
         let edited_opened = self.opened.iter().find(|document| !is_open(&document.entry) || !is_text(&document.entry, &document.text));
         match edited.map(|document| &document.entry).or_else(|| edited_opened.map(|document| &document.entry)) {
             Some(entry) => Err(format!("{} was edited or closed meanwhile.", name_of(entry.path()))),
-            None => Ok(()),
+            None => FollowedRename::check_all(&self.renames, app).map_err(|error| format!("{error}.")),
         }
     }
 
@@ -186,7 +204,34 @@ impl GlobalActionPlan {
             && documents(self) == documents(other)
             && opened(self) == opened(other)
             && self.edited.len() == other.edited.len()
+            && self.renamed_paths().eq(other.renamed_paths())
     }
+}
+
+/// Returns the permissions that an agent needs when files on disk are written and when files get other names (FINDFILES-059, RENAME-034).
+pub(crate) fn permissions_for(writes_files: bool, renames_files: bool) -> Vec<&'static AgentPermission> {
+    let wanted: [(bool, &'static AgentPermission); 2] = [(writes_files, &CHANGE_CLOSED_FILES), (renames_files, &RENAME_AND_MOVE_FILES)];
+    wanted.into_iter().filter(|(is_needed, _)| *is_needed).map(|(_, permission)| permission).collect()
+}
+
+/// Returns the names that files get when `actions` are gone through in `direction`, those of one file as one rename, with the documents that go along.
+///
+/// # Errors
+///
+/// Returns which file cannot get its name, and why, as far as that is known without the disk.
+fn renames_of(actions: &[&GlobalAction], direction: UndoDirection, app: &App) -> Result<Vec<FollowedRename>, String> {
+    let mut placed: Vec<PlacedRename> = Vec::new();
+    for rename in actions.iter().filter_map(|action| action.rename.as_ref()) {
+        let next = rename.in_direction(direction)?;
+        match placed.iter_mut().find(|known| known.new_key() == next.old_key()) {
+            Some(known) => known.go_on_with(next),
+            None => placed.push(next),
+        }
+    }
+    placed.retain(PlacedRename::changes_name);
+    let followed = placed.into_iter().map(|rename| FollowedRename::new(rename, app)).collect::<Result<Vec<_>, _>>();
+    let checked = followed.and_then(|renames| FollowedRename::check_all(&renames, app).map(|()| renames));
+    checked.map_err(|error| format!("{error}."))
 }
 
 /// Returns the name of the file at `path`, as messages show it.

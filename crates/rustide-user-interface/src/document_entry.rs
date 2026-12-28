@@ -1,13 +1,14 @@
 //! The [`DocumentEntry`] type.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fmt,
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
 };
 
+use async_channel::Receiver;
 use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Global, SharedString, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded, ReadingNeeds};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
@@ -17,9 +18,9 @@ use rustide_workspace::{AgentChange, AgentWriting, DocumentPlace, FileFingerprin
 use serde_json::{Value, json};
 
 use crate::{
-    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentSave, DocumentSaveAs, DocumentView, DocumentVisibility, Evaluations, FileAccess, QuestionItem,
-    RecoveredText, SaveTarget, SecondView, SystemEncoding, TextFromDisk, TextPart, TextStep, TextSurfaceHandle, UndoDirection, UnsavedText, WorkInProgress,
-    disk_state::DiskState, document_changer::DocumentChanger, waiting_tab::WaitingTab,
+    AgentPermissions, CommandDispatcher, DocumentEdits, DocumentSave, DocumentSaveAs, DocumentView, DocumentVisibility, Evaluations, FileAccess, FilesInChange,
+    OpenFiles, QuestionItem, RecoveredText, SaveTarget, SecondView, SystemEncoding, TextFromDisk, TextPart, TextStep, TextSurfaceHandle, UndoDirection,
+    UnsavedText, WorkInProgress, disk_state::DiskState, document_changer::DocumentChanger, waiting_tab::WaitingTab,
 };
 
 /// Reads something from a document's view.
@@ -154,8 +155,8 @@ pub struct DocumentEntry {
     step_ids: DocumentStepIdReader,
     /// Changes the text.
     changer: DocumentChanger,
-    /// Marks the document as changed because its file is gone from the disk.
-    mark_missing: DocumentMissingMarker,
+    /// How the document follows what happens to its file.
+    file_follower: FileFollower,
     /// Watches the view for changes.
     observe: DocumentObserver,
     /// How the file on disk stands to the document, shared by all its clones.
@@ -168,6 +169,32 @@ impl fmt::Debug for DocumentEntry {
     }
 }
 
+/// How a document follows what happens to its file on disk.
+#[derive(Clone)]
+struct FileFollower {
+    /// Marks the document as changed because the file is gone.
+    mark_missing: DocumentMissingMarker,
+    /// Reads whether the document can go along when the file gets another name.
+    can_follow_rename: DocumentReader<bool>,
+    /// Makes the document that of the renamed file.
+    follow_rename: DocumentSetter<(PathBuf, PathDestination)>,
+    /// What is closed when the last save has ended, shared by all clones of the entry.
+    last_save: Rc<RefCell<Option<Receiver<()>>>>,
+}
+
+impl FileFollower {
+    /// Returns how the document of `view` follows its file.
+    fn new<V: DocumentView>(view: &Entity<V>) -> Self {
+        let marked = view.clone();
+        Self {
+            mark_missing: Rc::new(move |app| marked.update(app, V::mark_file_missing)),
+            can_follow_rename: reader(view, V::can_follow_rename),
+            follow_rename: setter(view, V::follow_rename),
+            last_save: Rc::default(),
+        }
+    }
+}
+
 impl DocumentEntry {
     /// Creates the entry of the document shown by `view`.
     pub fn new<V: DocumentView>(view: &Entity<V>, app: &App) -> Self {
@@ -176,7 +203,7 @@ impl DocumentEntry {
         let renewed_view = view.clone();
         let followed_view = view.clone();
         let [line_view, selection_view] = [(); 2].map(|()| view.clone());
-        let [counted_view, named_view, versioned_view, stepped_view, listed_view, missing_view, observed_view] = [(); 7].map(|()| view.clone());
+        let [counted_view, named_view, versioned_view, stepped_view, listed_view, observed_view] = [(); 6].map(|()| view.clone());
         Self {
             path: view.read(app).path().to_path_buf(),
             is_file: view.read(app).is_file_document(),
@@ -225,9 +252,7 @@ impl DocumentEntry {
             }),
             step_ids: Rc::new(move |direction, range, reader_app| listed_view.read(reader_app).step_ids(direction, range)),
             changer: DocumentChanger::new(view),
-            mark_missing: Rc::new(move |missing_app| {
-                missing_view.update(missing_app, DocumentView::mark_file_missing);
-            }),
+            file_follower: FileFollower::new(view),
             observe: Rc::new(move |observer_app, callback| observer_app.observe(&observed_view, move |_, changed_app| callback(changed_app))),
             disk_state: Rc::new(Cell::new(DiskState::Same)),
         }
@@ -400,7 +425,7 @@ impl DocumentEntry {
 
     /// Notes that the file at `path`, which leads to `destination` as far as somebody looked, is being written until the returned value is dropped, when an
     /// agent wants that or the text has something of an agent in it, as `has_text_of_agents` says (MCPOPTIONS-061).
-    fn note_writing((path, destination): (&Path, Option<PathDestination>), has_text_of_agents: bool, app: &mut App) -> Option<AgentWriting> {
+    pub(crate) fn note_writing((path, destination): (&Path, Option<PathDestination>), has_text_of_agents: bool, app: &mut App) -> Option<AgentWriting> {
         if !has_text_of_agents && !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
             return None;
         }
@@ -423,11 +448,23 @@ impl DocumentEntry {
     }
 
     /// Starts saving the document as [`Self::save`] does, over the content that its file held last and the one with the fingerprint `decided`, as
-    /// [`DocumentView::save_over`] says. When the file holds something else, its versions differ from then on.
+    /// [`DocumentView::save_over`] says. When the file holds something else, its versions differ from then on. While the file gets another name this waits, and
+    /// then saves under the name that it has.
     pub(crate) fn save_over(&self, decided: Option<FileFingerprint>, app: &mut App) -> Task<Result<DocumentSave, String>> {
         if let Err(refusal) = self.check_access(app) {
             return Task::ready(Err(refusal));
         }
+        if let Some(end) = self.destination(app).and_then(|destination| FilesInChange::of(app).rename_end(&destination)) {
+            let (document, origin, waiting) = (self.clone(), CommandDispatcher::origin(app), Self::saves(app).begin());
+            return app.spawn(async move |task_app| {
+                let _waiting = waiting;
+                let _closed = end.recv().await;
+                let save = |save_app: &mut App| document.as_it_is_now(save_app).save_over(decided, save_app);
+                task_app.update(|save_app| CommandDispatcher::run_for(save_app, origin, save)).await
+            });
+        }
+        let (saving_now, ended) = async_channel::bounded::<()>(1);
+        self.file_follower.last_save.replace(Some(ended));
         let under_way = Self::saves(app).begin();
         let writing = Self::note_writing((&self.path, self.destination(app)), DocumentEdits::has_text_of_agents(app, &self.path), app);
         let path = self.path().to_path_buf();
@@ -440,6 +477,7 @@ impl DocumentEntry {
         });
         let disk_state = Rc::clone(&self.disk_state);
         app.spawn(async move |task_app| {
+            let _saving_now = saving_now;
             let outcome = saving.await;
             drop(under_way);
             match outcome {
@@ -474,6 +512,34 @@ impl DocumentEntry {
     /// Returns the entry of the same document as it is now, after it became that of another file.
     pub(crate) fn renewed(&self, app: &App) -> Self {
         (self.renew)(app)
+    }
+
+    /// Returns the entry that the document has by now: its file can have got another name since this one was taken.
+    pub(crate) fn as_it_is_now(&self, app: &App) -> Self {
+        let view = self.view.entity_id();
+        let known = OpenFiles::now(app).with_view(view).cloned();
+        known.or_else(|| OpenFiles::shown_beside(app).with_view(view).cloned()).unwrap_or_else(|| self.clone())
+    }
+
+    /// Waits until the save that was started last has ended, if there was one.
+    pub(crate) async fn save_ended(&self) {
+        let last_save = self.file_follower.last_save.borrow().clone();
+        if let Some(ended) = last_save {
+            let _closed = ended.recv().await;
+        }
+    }
+
+    /// Returns whether the document can go along when its file gets another name ([`DocumentView::can_follow_rename`]).
+    pub(crate) fn can_follow_rename(&self, app: &App) -> bool {
+        self.is_file && (self.file_follower.can_follow_rename)(app)
+    }
+
+    /// Makes the document that of its file, which was renamed to `path` and leads to `destination` ([`DocumentView::follow_rename`]). Returns its new entry.
+    pub(crate) fn follow_rename(&self, path: PathBuf, destination: PathDestination, app: &mut App) -> Self {
+        (self.file_follower.follow_rename)((path, destination), app);
+        let renewed = self.renewed(app);
+        renewed.set_disk_state(self.disk_state());
+        renewed
     }
 
     /// Records that saving may replace the content of the file with the fingerprint `fingerprint` from now on, and no other
@@ -689,7 +755,7 @@ impl DocumentEntry {
 
     /// Marks the document as changed because its file is gone from the disk: its text stays, and saving it writes the file again (OUTSIDE-030).
     pub(crate) fn mark_file_missing(&self, app: &mut App) {
-        (self.mark_missing)(app);
+        (self.file_follower.mark_missing)(app);
     }
 
     /// Returns how the document's file on disk stands to the document (OUTSIDE-100).

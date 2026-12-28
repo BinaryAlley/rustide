@@ -22,8 +22,17 @@ pub(crate) type FileKey = Arc<str>;
 /// Files are known by where their paths lead ([`PathDestination`]), so that links hide nothing. Clones know the same files.
 #[derive(Debug, Clone, Default)]
 pub struct FilesInChange {
-    /// What is closed when a file is free again, by the file.
-    held: Arc<Mutex<HashMap<FileKey, Receiver<()>>>>,
+    /// How each file is held.
+    held: Arc<Mutex<HashMap<FileKey, HeldFile>>>,
+}
+
+/// How a file is held.
+#[derive(Debug, Clone)]
+struct HeldFile {
+    /// What is closed when it is free again.
+    free: Receiver<()>,
+    /// Whether it is being renamed, or gets this name.
+    is_renamed: bool,
 }
 
 impl Global for FilesInChange {}
@@ -65,13 +74,33 @@ impl FilesInChange {
     ///
     /// Returns what [`Self::try_hold`] does.
     pub(crate) fn try_hold_keys(&self, keys: Vec<FileKey>) -> Result<FileHold, Receiver<()>> {
+        self.try_hold_with_renames(keys, Vec::new())
+    }
+
+    /// Holds the files with the keys `keys` as [`Self::try_hold`] does, and those with the keys `renamed`, which are the old and the new names of files that
+    /// are being renamed. The document of such a file can be open. Saving it waits until this ends ([`Self::rename_end`]), so that the old file is not made
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::try_hold`] does.
+    pub(crate) fn try_hold_with_renames(&self, mut keys: Vec<FileKey>, renamed: Vec<FileKey>) -> Result<FileHold, Receiver<()>> {
         let mut held = self.held.lock();
-        if let Some(busy) = keys.iter().find_map(|key| held.get(key)) {
-            return Err(busy.clone());
+        if let Some(busy) = keys.iter().chain(&renamed).find_map(|key| held.get(key)) {
+            return Err(busy.free.clone());
         }
         let (open, free) = async_channel::bounded(1);
-        held.extend(keys.iter().map(|key| (FileKey::clone(key), free.clone())));
+        keys.retain(|key| !renamed.contains(key));
+        held.extend(keys.iter().map(|key| (FileKey::clone(key), HeldFile { free: free.clone(), is_renamed: false })));
+        held.extend(renamed.iter().map(|key| (FileKey::clone(key), HeldFile { free: free.clone(), is_renamed: true })));
+        keys.extend(renamed);
         Ok(FileHold { files: self.clone(), keys, _open: open })
+    }
+
+    /// Returns what is closed when the rename ends that `destination` is a name of, if there is one.
+    pub(crate) fn rename_end(&self, destination: &PathDestination) -> Option<Receiver<()>> {
+        let key = destination.path().map(file_key)?;
+        self.held.lock().get(&key).filter(|file| file.is_renamed).map(|file| file.free.clone())
     }
 
     /// Waits until nobody holds the file that `destination` leads to. An editor calls it right before it reads its file.
@@ -84,7 +113,7 @@ impl FilesInChange {
 
     /// Returns what is closed when the file `key` is free, if somebody holds it.
     fn holder_of(&self, key: &FileKey) -> Option<Receiver<()>> {
-        self.held.lock().get(key).cloned()
+        self.held.lock().get(key).map(|file| file.free.clone())
     }
 }
 

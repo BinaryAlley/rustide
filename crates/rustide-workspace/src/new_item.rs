@@ -61,7 +61,7 @@ impl NewItem {
         if name == ".." {
             return Err(NewItemNameError::Empty);
         }
-        check_name(name)?;
+        check_item_name(name)?;
         Ok(Self { folders: vec![name.to_owned()], file_name: None })
     }
 
@@ -80,7 +80,7 @@ impl NewItem {
         // What follows the last separator is the file, and nothing when the text ends with one.
         let file_name = names.pop().filter(|name| !name.is_empty() || names.is_empty());
         for name in names.iter().copied().chain(file_name) {
-            check_name(name)?;
+            check_item_name(name)?;
         }
         Ok(Self { folders: names.into_iter().map(str::to_owned).collect(), file_name: file_name.map(str::to_owned) })
     }
@@ -178,7 +178,11 @@ fn write_new_file(path: &Path, (contents, detection): (&str, EncodingDetection))
 }
 
 /// Checks that `name` can be the name of a file or folder on every system (FILEOP-075).
-fn check_name(name: &str) -> Result<(), NewItemNameError> {
+///
+/// # Errors
+///
+/// Returns what is wrong with it.
+pub fn check_item_name(name: &str) -> Result<(), NewItemNameError> {
     if name.is_empty() || name == "." {
         return Err(NewItemNameError::Empty);
     }
