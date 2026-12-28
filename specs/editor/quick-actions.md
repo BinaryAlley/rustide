@@ -53,6 +53,9 @@ Each requirement names its source: **observed**, **documented** (public document
     refactorings only, or with fixes for another part of the line, there is neither (decision).
   - *Opening*: a click on the glyph or on the link runs `edit.quick-actions`, which opens the menu for that place as long as the box is open, also when the answer is still on its way. When it is
     known that there is no fix, the command is about the caret (decision). The box closes when the menu opens; the glyph stays until the menu has closed, without its tooltip, which would cover the first row (decision). The view does not scroll to the caret.
+  - *An answer without a fix for the pointer* (decision, 2026-12-28): when the menu was asked for before the answer was there and that has no fix for what is marked at the pointer, the menu opens for the caret as if the pointer were not there;
+    "No quick actions here" is said only when the caret has none either. The box stays open until a menu opens. That there is no fix is known only for that answer: it is asked again when the language
+    services know more, and after a request that failed or was cancelled. A fix counts when the pointer is in the marked part that it is for, not when that part only touches or lies inside another one.
   - *The caret* stays where it is, and so does the glyph in its margin. The actions at the caret are asked for again when the box, or the menu of the pointer, has gone, since the
     language host only knows its last list (QUICKACT-024) (decision). A command that waits for an answer, an open menu and an action that is being applied are not disturbed by a pointer that rests
     somewhere (decision).
@@ -147,6 +150,9 @@ Each requirement names its source: **observed**, **documented** (public document
   - *State* (decision): `editor.previewed-changes` has the `title`, the `heading`, the `rows` of the tree with their number, depth, kind, text, whether they are folded and, for a place, its
     first and last line; the selected `row`; and `code` with the `path` and the `text` of the file that is shown and the `line` of its caret. It is `null` while no dialog is
     open. When one of the files is closed to the agent that reads it, it has only the `title` and `isClosedToYou`, and that agent cannot select a row or apply (QUICKACT-030). It can cancel.
+  - *Outlining* works in the code of the dialog as in an editor: a region can be collapsed there, and selecting a place in it opens it (decision, 2026-12-28).
+  - *When it cannot be shown* (decision, 2026-12-28): an agent for which one of the files is closed is told the same sentence whether the file is not there, has another text, cannot be read or does not fit, without its name,
+    and that is also what it is told when everything fits: the operation ends in the same way. A person is told the name and the reason.
   - *Another one* (decision, 2026-12-28): while the dialog is open, opening it for another action is refused with a reason, for a person and an agent, as FILEOP-032 has it. One whose
     changes were still asked for by then does not open either. So the dialog on the screen never changes under whoever is about to press Enter.
   - *Whose limits count* (decision, 2026-12-28): those of whoever reads, selects or applies, at that moment, never of whoever opened the dialog. A person can apply what an agent
