@@ -158,9 +158,12 @@ proptest! {
     }
 }
 
-/// Returns a strategy for a text with line breaks of Windows and edits of it as [`text_with_edits`] has them, and for two positions in order, of which the first
-/// may have no column and both may be behind the end of their line or of the text.
-fn windows_text_with_edits_and_range() -> impl Strategy<Value = (String, Vec<(Range<usize>, String)>, Range<SourcePosition>)> {
+/// A text, edits of it, in order, and two positions, in order.
+type EditsAndRange = (String, Vec<(Range<usize>, String)>, Range<SourcePosition>);
+
+/// Returns a strategy for a text with line breaks of Windows and edits of it as [`text_with_edits`] has them, and for two positions in order, of which the
+/// first may have no column and both may be behind the end of their line or of the text.
+fn windows_text_with_edits_and_range() -> impl Strategy<Value = EditsAndRange> {
     let position = || (1..=12_u32, 1..=12_u32);
     (text_with_edits(), position(), position(), any::<bool>()).prop_map(|((text, edits), first, second, has_column)| {
         let breaks_before = |offset: usize| text.bytes().take(offset).filter(|byte| *byte == b'\n').count();
@@ -176,7 +179,7 @@ proptest! {
     /// Covers BREAKPOINT-018 and ERRORLIST-033: an edit of several places does to a statement what the edits of each place do one after the other, from the last
     /// to the first, and very many places do the same as few, also taken back and for positions that the text does not have.
     #[test]
-    fn places_around_when_places_were_edited_should_be_as_edits_one_after_the_other((text, edits, range) in windows_text_with_edits_and_range()) {
+    fn places_around_when_places_were_edited_should_be_as_edits_one_after_the_other((text, edits, statement) in windows_text_with_edits_and_range()) {
         // Arrange
         let edits: Vec<(Range<usize>, &str)> = edits.iter().map(|(range, new)| (range.clone(), new.as_str())).collect();
         let (buffer, few) = edited(&text, &edits);
@@ -187,12 +190,12 @@ proptest! {
             places: EditedPlaces::Many(ManyPlaces { before, after: after.clone(), places: Arc::clone(&places), is_opposite: false }),
         };
         let new_text = after.to_text();
-        let one_by_one = places.iter().rev().try_fold(range.clone(), |statement, place| {
+        let one_by_one = places.iter().rev().try_fold(statement.clone(), |moved, place| {
             let new = new_text.get(place.new.start.get()..place.new.end.get()).expect("the place is in the new text");
             let (_, single) = edited(&text, &[(place.old.start.get()..place.old.end.get(), new)]);
-            Breakpoint::new(PathBuf::from("Cart.cs"), statement).statement_after(&single)
+            Breakpoint::new(PathBuf::from("Cart.cs"), moved).statement_after(&single)
         });
-        let statement_after = |edit: &DocumentEdit| Breakpoint::new(PathBuf::from("Cart.cs"), range.clone()).statement_after(edit);
+        let statement_after = |edit: &DocumentEdit| Breakpoint::new(PathBuf::from("Cart.cs"), statement.clone()).statement_after(edit);
 
         // Act
         let followed = statement_after(&few);
@@ -201,7 +204,7 @@ proptest! {
         prop_assert_eq!(&followed, &one_by_one);
         prop_assert_eq!(statement_after(&many), followed);
         prop_assert_eq!(statement_after(&many.opposite()), statement_after(&few.opposite()));
-        for position in [range.start, range.end] {
+        for position in [statement.start, statement.end] {
             prop_assert_eq!(many.map(position), few.map(position));
             prop_assert_eq!(many.place_deleting(position), few.place_deleting(position));
             prop_assert_eq!(many.opposite().map(position), few.opposite().map(position));
