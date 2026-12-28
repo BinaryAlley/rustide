@@ -12,6 +12,7 @@ mod diagnostics_shell;
 mod entries_beside_edits;
 mod entries_beside_solutions;
 mod errors_in_daily_work;
+mod evaluated_expressions;
 mod file_health;
 mod find_references;
 mod find_references_shell;
