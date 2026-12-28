@@ -3,12 +3,13 @@
 use std::env;
 
 use rustide_host_protocol::{
-    DocumentChange, FileEdits, FilePlaces, RenameConflict as ProtocolRenameConflict, RenameObstacle as ProtocolRenameObstacle, RenameOutcome, RenameOverloads,
-    RenamePlace as ProtocolRenamePlace, RenamePlaceKind as ProtocolRenamePlaceKind, RenamePlacesOutcome, Utf16Offset,
+    DocumentChange, FileEdits, FilePlaces, RenameConflict as ProtocolRenameConflict, RenameObstacle as ProtocolRenameObstacle, RenameOutcome,
+    RenameOverloads as ProtocolRenameOverloads, RenamePlace as ProtocolRenamePlace, RenamePlaceKind as ProtocolRenamePlaceKind, RenamePlacesOutcome,
+    Utf16Offset,
 };
 use rustide_language::{
-    ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, RenameChanges, RenameConflict, RenameObstacle, RenamePlace, RenamePlaceKind, RenamePlaces,
-    RenamedFile, RenamedSymbol, Utf16Place,
+    ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, RenameChanges, RenameConflict, RenameObstacle, RenameOverloads, RenamePlace, RenamePlaceKind,
+    RenamePlaces, RenamedFile, RenamedSymbol, Utf16Place,
 };
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 
@@ -54,7 +55,7 @@ fn found(start: u32, end: u32, files: Vec<FilePlaces>) -> RenamePlacesOutcome {
         name: "abc".to_owned(),
         start: Utf16Offset::new(start),
         end: Utf16Offset::new(end),
-        overloads: RenameOverloads::None,
+        overloads: ProtocolRenameOverloads::None,
         type_file: None,
         files,
     }
@@ -86,8 +87,31 @@ fn rename_places_when_they_fit_the_text_should_take_over_all_files() {
         RenamedFile { path: own, text: ChangedText::Open(TextVersion::new(4)), places: vec![place(0, 1), place(4, 7)] },
         RenamedFile { path: env::temp_dir().join("Closed.cs"), text: ChangedText::Closed(hash()), places: vec![place(90, 93)] },
     ];
-    let symbol = RenamedSymbol { name: "abc".to_owned(), range: ByteOffset::new(7)..ByteOffset::new(10), files };
+    let symbol = RenamedSymbol { name: "abc".to_owned(), range: ByteOffset::new(7)..ByteOffset::new(10), overloads: RenameOverloads::None, files };
     assert_eq!(answer, Ok(RenamePlaces::Found(symbol)));
+}
+
+/// Covers RENAME-009 and RENAME-027: what the host knows about the other methods of the same name comes along.
+#[test]
+fn rename_places_when_there_are_overloads_should_say_so() {
+    let cases = [
+        (ProtocolRenameOverloads::None, RenameOverloads::None),
+        (ProtocolRenameOverloads::Optional, RenameOverloads::Optional),
+        (ProtocolRenameOverloads::Always, RenameOverloads::Always),
+    ];
+    for (told, expected) in cases {
+        // Arrange
+        let mut outcome = found(4, 7, vec![places("Shelf.cs", Some(4), None, &[(4, 7)])]);
+        if let RenamePlacesOutcome::Found { overloads, .. } = &mut outcome {
+            *overloads = told;
+        }
+
+        // Act
+        let answer = rename_places(&env::temp_dir().join("Shelf.cs"), (&snapshot(), POSITION), outcome);
+
+        // Assert
+        assert!(matches!(&answer, Ok(RenamePlaces::Found(symbol)) if symbol.overloads == expected), "{told:?}: {answer:?}");
+    }
 }
 
 /// Covers RENAME-033: places of which something cannot be right are not used at all.
