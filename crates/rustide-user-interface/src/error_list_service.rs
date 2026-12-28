@@ -723,6 +723,8 @@ impl ErrorListService {
     fn state(&self, part: StatePart, app: &App) -> Value {
         let rows = self.rows(app);
         let snapshot = rows.snapshot();
+        // Until the entries of other sources are published, those shown are the ones from before (ERRORLIST-060).
+        let is_arranging = self.round.is_some() || snapshot.sources() != self.shown_sources;
         let positions = (part.start()..rows.entry_count()).take(part.count());
         let entries = part.read_items(positions.filter_map(|position| rows.listed_entry(position)).map(|listed| self.entry_state(listed, app)));
         json!({
@@ -743,7 +745,7 @@ impl ErrorListService {
             "filters": self.filtered_columns(),
             "sorting": self.sorting_state(),
             "grouping": self.shown_seen.2.column().map(ErrorColumn::id),
-            "isArranging": self.round.is_some(),
+            "isArranging": is_arranging,
             "buildNumber": snapshot.run_number(),
             "hasLeftOutEntries": snapshot.left_out_count() > 0,
         })

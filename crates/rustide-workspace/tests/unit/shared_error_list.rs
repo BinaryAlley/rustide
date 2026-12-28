@@ -54,6 +54,24 @@ fn lines(snapshot: &ErrorListSnapshot) -> Vec<u32> {
     snapshot.entries().iter().filter_map(|listed| Some(listed.entry.place.as_ref()?.start?.line)).collect()
 }
 
+/// Covers DIAG-055 and ERRORLIST-060: a snapshot tells whose entries it has, which are the earlier ones until the others are published, also once emptied.
+#[test]
+fn sources_when_others_were_chosen_should_be_the_earlier_ones_until_the_entries_are_published() {
+    // Arrange
+    let list = SharedErrorList::new();
+    let chosen = EntrySources::LiveOnly;
+    list.show_sources(chosen);
+
+    // Act
+    let before = list.snapshot().sources();
+    list.publish_pending_changes();
+    let after = list.snapshot().sources();
+    list.clear();
+
+    // Assert
+    assert_eq!((before, after, list.snapshot().sources()), (EntrySources::default(), chosen, chosen));
+}
+
 /// Covers AGENTS.md rule 25: an edit counts for a run by when it was made, not by when the list hears of it.
 #[test]
 fn begin_run_when_an_edit_was_made_just_before_should_not_map_the_places_of_the_run_through_it() {

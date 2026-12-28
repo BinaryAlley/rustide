@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
-use crate::{ErrorListEntry, ErrorListEntryId, Severity, live_entries::LIVE_ANALYSIS};
+use crate::{EntrySources, ErrorListEntry, ErrorListEntryId, Severity, live_entries::LIVE_ANALYSIS};
 
 /// The entries of an Error List at one moment, in the order shown (ERRORLIST-015). They stay as they are while the list goes on.
 ///
@@ -22,6 +22,8 @@ pub struct ErrorListSnapshot {
     run_number: Option<u64>,
     /// Whether any source has reported something.
     has_reports: bool,
+    /// The sources whose entries these are.
+    sources: EntrySources,
 }
 
 /// An entry of the Error List.
@@ -75,15 +77,20 @@ impl SeverityCounts {
 }
 
 impl ErrorListSnapshot {
-    /// Creates the snapshot of `entries`, which are in the order shown, with the numbers of those that are left out, the number of the run, and whether any
-    /// source has reported something.
-    pub(crate) fn new(entries: Vec<ListedEntry>, left_out: SeverityCounts, run_number: Option<u64>, has_reports: bool) -> Self {
+    /// Creates the snapshot of `entries`, which are in the order shown, with the numbers of those that are left out, the number of the run, whether any source
+    /// has reported something, and the sources that are shown.
+    pub(crate) fn new(entries: Vec<ListedEntry>, left_out: SeverityCounts, run_number: Option<u64>, has_reports: bool, sources: EntrySources) -> Self {
         let mut listed = SeverityCounts::default();
         for listed_entry in &entries {
             listed.add(listed_entry.entry.severity, 1);
         }
         let positions = entries.iter().enumerate().map(|(position, listed_entry)| (listed_entry.id, position)).collect();
-        Self { entries: entries.into(), positions: Arc::new(positions), listed, left_out, run_number, has_reports }
+        Self { entries: entries.into(), positions: Arc::new(positions), listed, left_out, run_number, has_reports, sources }
+    }
+
+    /// Returns the snapshot of a list that shows the same sources and was emptied.
+    pub(crate) fn emptied(&self) -> Self {
+        Self { sources: self.sources, ..Self::default() }
     }
 
     /// Returns the entries, in the order shown: errors, then warnings, then messages, inside each by project, file and line.
@@ -130,5 +137,10 @@ impl ErrorListSnapshot {
     /// that only began has reported nothing yet (ERRORLIST-005).
     pub const fn has_reports(&self) -> bool {
         self.has_reports
+    }
+
+    /// Returns the sources whose entries these are (DIAG-055).
+    pub const fn sources(&self) -> EntrySources {
+        self.sources
     }
 }

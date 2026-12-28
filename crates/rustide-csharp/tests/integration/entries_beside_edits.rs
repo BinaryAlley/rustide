@@ -269,7 +269,7 @@ fn close_solution_when_a_search_hides_a_live_entry_should_not_show_it() {
 }
 
 /// Covers DIAG-055 and ERRORLIST-060: right after the source was chosen, the state has the entries of that source or says that they are still being worked out.
-/// It fails: it names the new source beside the entries of the old one and says that nothing is being worked out.
+/// It names the new source at once, while the entries of the old one are still there.
 #[test]
 fn select_source_when_the_state_is_read_at_once_should_say_that_the_entries_are_still_worked_out() {
     // Arrange

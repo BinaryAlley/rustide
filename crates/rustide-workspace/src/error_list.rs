@@ -290,7 +290,7 @@ impl ErrorList {
         } else {
             entries.extend(live.into_iter().map(|(_, listed)| listed));
         }
-        ErrorListSnapshot::new(entries, left_out, self.run_number, self.has_reports)
+        ErrorListSnapshot::new(entries, left_out, self.run_number, self.has_reports, self.sources)
     }
 
     /// Returns the entries that builds have reported about the file at `path`, as they are shown.

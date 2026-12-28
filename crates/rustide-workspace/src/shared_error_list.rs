@@ -209,7 +209,8 @@ impl SharedErrorList {
         let mut front = self.shared.front.lock();
         front.pending.push(PendingChange::Clear);
         front.is_cleared = true;
-        mem::take(&mut front.snapshot)
+        let emptied = front.snapshot.emptied();
+        mem::replace(&mut front.snapshot, emptied)
     }
 
     /// Runs `change`, which `source` makes, on the list. What is pending waits, unless the list was emptied, or the source began no run, so that its places are
