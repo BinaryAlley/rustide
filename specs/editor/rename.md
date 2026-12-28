@@ -233,7 +233,10 @@ refused, as in every message, and every request is answered exactly once, a canc
     and those that already had the new name: a renamed place that no longer means the renamed symbol; a use of the new name that meant something else before and now means another thing;
     and an error of the compiler that was not there before. In the last case the place is that of the error, mapped back. This can miss a conflict in a document that has neither name; the compiler then reports it after the rename.
   - **One file in several projects** or for several target frameworks is told once. If its edits differ between them, the answer is `failed` with "This file means different things in two projects."
+    An edit that only some of the projects have is no difference where the others leave that code out by `#if`: the file then gets the edits of all of them (decision, 2026-12-28), so a
+    project for several target frameworks is renamed everywhere. The answer is `failed` only when code that is active in two of them is changed differently, or in one and not in the other.
   - Files made by source generators are never told: they are made anew from the changed code.
+  - The language service does not see a documentation comment directly below a `//` line, so names in it stay as they are (known, 2026-12-28).
   - The search runs in the background, gives way to completion and what else typing needs, and ends at once when it is cancelled.
 - **RENAME-032** — **How the frontend changes the files.** One mechanism, shared by rename and quick actions and built from the one that undoes global actions (UNDOREDO-052, UNDOREDO-057), makes a prepared change in
   all files or in none:
