@@ -1,6 +1,7 @@
 //! The [`PreviewedFile`] type: a file as a change of several files would make it, with the places that change, for the dialog Preview Changes (QUICKACT-011).
 
 use std::{
+    borrow::Cow,
     ops::Range,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -105,20 +106,49 @@ fn ready_text(text: &TextSnapshot) -> ReadyText {
     TextFile { text, encoding: TextEncoding::Utf8, line_ending }.into()
 }
 
-/// Returns the places that change in `comparison`, one for each difference.
+/// Returns the places that change in `comparison`, one for each difference. It takes lines as equal that only end in another way, so when there is no other
+/// difference, those lines are the changed ones.
 fn places_of(comparison: &TextComparison) -> Vec<PreviewedPlace> {
+    if comparison.difference_count() == 0 {
+        return lines_with_other_ends(comparison).into_iter().map(|lines| place_at(comparison.text(ComparedSide::Right), lines, || None)).collect();
+    }
     (0..comparison.difference_count()).map_while(|index| comparison.difference(index)).map(|difference| place_of(comparison, difference)).collect()
+}
+
+/// Returns the lines that end in another way in the new text of `comparison`, which has the same lines as the old one. Those that follow each other are
+/// together.
+fn lines_with_other_ends(comparison: &TextComparison) -> Vec<Range<LineIndex>> {
+    let (before, after) = (comparison.text(ComparedSide::Left), comparison.text(ComparedSide::Right));
+    let mut found: Vec<Range<LineIndex>> = Vec::new();
+    for line in (0..after.line_count()).map(LineIndex::new).filter(|line| line_end_of(before, *line) != line_end_of(after, *line)) {
+        let next = LineIndex::new(line.get().saturating_add(1));
+        match found.last_mut().filter(|last| last.end == line) {
+            Some(last) => last.end = next,
+            None => found.push(line..next),
+        }
+    }
+    found
+}
+
+/// Returns the characters that end `line` of `text`, none for the last one.
+fn line_end_of(text: &TextSnapshot, line: LineIndex) -> Option<Cow<'_, str>> {
+    let next = text.line_start(LineIndex::new(line.get().saturating_add(1)))?;
+    text.text_in(text.line_end(line)?..next).ok()
 }
 
 /// Returns `difference` of `comparison` as a place in the new text.
 fn place_of(comparison: &TextComparison, difference: TextDifference) -> PreviewedPlace {
-    let after = comparison.text(ComparedSide::Right);
     let TextDifference { left_lines, right_lines, .. } = difference;
-    let marks: Vec<Range<ByteOffset>> = numbers_of(&right_lines).filter_map(|line| text_range(after, line)).collect();
-    let first_line = right_lines.start.min(after.last_line());
+    place_at(comparison.text(ComparedSide::Right), right_lines, || first_text(comparison.text(ComparedSide::Left), &left_lines))
+}
+
+/// Returns the place of `lines` in `after`, the new text. When they have no text, its row says what `removed_text` returns.
+fn place_at(after: &TextSnapshot, lines: Range<LineIndex>, removed_text: impl FnOnce() -> Option<String>) -> PreviewedPlace {
+    let marks: Vec<Range<ByteOffset>> = numbers_of(&lines).filter_map(|line| text_range(after, line)).collect();
+    let first_line = lines.start.min(after.last_line());
     let start = marks.first().map(|mark| mark.start).or_else(|| after.line_start(first_line)).unwrap_or_default();
-    let label = first_text(after, &right_lines).or_else(|| first_text(comparison.text(ComparedSide::Left), &left_lines));
-    PreviewedPlace { label: label.unwrap_or_else(|| EMPTY_LINES.to_owned()), lines: right_lines, start, marks }
+    let label = first_text(after, &lines).or_else(removed_text);
+    PreviewedPlace { label: label.unwrap_or_else(|| EMPTY_LINES.to_owned()), lines, start, marks }
 }
 
 /// Returns the lines of `lines`.

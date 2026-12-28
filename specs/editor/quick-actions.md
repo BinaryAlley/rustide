@@ -131,7 +131,8 @@ Each requirement names its source: **observed**, **documented** (public document
     that the keys are at is underlined, and Enter or a click opens the dialog. The menu closes. The dialog can also be opened for an action whose preview is not there: its changes are asked for first, and Esc gives that up
     (decision). When they turn out to be nothing or not possible, or the text has changed by then, no dialog opens and the status bar says why (decision).
   - *Tree*: "Changes", below it a row for each file, the active one first, and below that a row for each changed place with its first line of text without its
-    indentation, cut after 1,000 characters, or "(empty lines)" when it has no text (decision for both). Lines that follow each other and are changed are one place. All is unfolded and the first row is selected; a row can be folded (decision). There are no
+    indentation, cut after 1,000 characters, or "(empty lines)" when it has no text (decision for both). Lines that follow each other and are changed are one place. When a file changes only in how its lines end,
+    those lines are the changed ones (decision, 2026-12-28). All is unfolded and the first row is selected; a row can be folded (decision). There are no
     check boxes here. A long row is not cut, and the tree scrolls to the side.
   - *Code*: the whole file as it would be, in an editor that cannot be changed. Every changed place is on dark blue in a thin gray frame, line by line, from the first
     character that is no space to the end of the line; an empty line has no mark. A place where text only goes away has the first line of that as its row, and no

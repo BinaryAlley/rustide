@@ -129,3 +129,29 @@ fn try_new_all_when_very_many_places_change_should_have_all_of_them() {
     assert_eq!(places.len(), 20_000);
     assert_eq!(places.last().map(|place| place.label.as_str()), Some("new 19999"));
 }
+
+/// Covers QUICKACT-011: a line whose end alone changes is a changed line, so the file is not left out as one that stays as it is.
+#[test]
+fn try_new_all_when_only_line_ends_change_should_show_their_lines() {
+    type Case = (&'static str, &'static str, &'static str, &'static [(&'static str, &'static str, &'static [&'static str])]);
+    let cases: [Case; 3] = [
+        ("every line", "one\r\n  two\r\n", "one\n  two\n", &[("one", "one", &["one", "two"])]),
+        ("two lines apart", "one\r\ntwo\nthree\r\n", "one\ntwo\nthree\n", &[("one", "one", &["one"]), ("three", "three", &["three"])]),
+        ("an empty line", "one\n\r\ntwo", "one\n\ntwo", &[(EMPTY_LINES, "", &[])]),
+    ];
+    for (case, before, after, expected) in cases {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a folder can be made");
+
+        // Act
+        let files = previewed(vec![changed_file(&folder.path().join("Cart.cs"), before, after)]);
+
+        // Assert
+        let files = files.expect("the change fits").expect("nobody stops it");
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(label, behind, marks)| ((*label).to_owned(), (*behind).to_owned(), marks.iter().map(|mark| (*mark).to_owned()).collect::<Vec<_>>()))
+            .collect();
+        assert_eq!(files.iter().map(written).collect::<Vec<_>>(), [expected], "case: {case}");
+    }
+}
