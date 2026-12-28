@@ -98,6 +98,7 @@ mod overwrite_mode;
 mod peek_definition;
 mod peek_difference;
 mod placeholder_marks;
+mod pointed_quick_actions;
 mod pointed_value;
 mod prepared_left_text;
 mod previewed_change_commands;

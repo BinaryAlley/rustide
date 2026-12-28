@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Size, Styled as _, Window, canvas,
-    deferred, div, point, px, size,
+    AnyElement, AvailableSpace, Bounds, Context, Div, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Pixels, Size, Styled as _,
+    Window, canvas, deferred, div, point, px, size,
 };
 use rustide_language::{Accessibility, InformationSection, InformationSectionKind, SymbolInformation};
 use rustide_theme::Theme;
@@ -18,12 +18,13 @@ use crate::{
 };
 
 impl EditorView {
-    /// Returns the box about a symbol or with a value, below the line of its name or above it, or `None` while none is open or its line is out of view.
-    pub(crate) fn render_information(&self, theme: &Theme, window: &Window, app: &App) -> Option<AnyElement> {
+    /// Returns the box about a symbol or with a value, below the line of its name or above it, or `None` while none is open or its line is out of view. Left of
+    /// the box that tells what is wrong at the pointer stands the glyph of the quick actions, for which it always leaves room (QUICKACT-005).
+    pub(crate) fn render_information(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Option<AnyElement> {
         let value = self.information.value.as_ref().map(|value| (value.view.clone(), Rc::clone(&value.size)));
-        let information = self.information_to_show(app).filter(|_| value.is_none());
+        let information = self.information_to_show(context).filter(|_| value.is_none());
         if information.is_none() && value.is_none() {
-            return None;
+            return self.render_glyph_of_menu_at_pointer(theme, window, context);
         }
         let (name, left) = self.place_of_information()?;
         let text_area = self.text_bounds.get()?;
@@ -35,29 +36,78 @@ impl EditorView {
         let (top_below, bottom_above) = (name.bottom() + gap, name.top() - gap);
         let room_below = room.height - top_below;
         // Where neither side has room for all of it, the box takes the larger one and is cut there.
-        let largest = size(room.width.min(to_pixels(theme.metrics.symbol_information_maximum_width)), room_below.max(bottom_above));
-        let described = information.map(|(symbol, sections)| information_box(symbol, &sections, largest, theme, window));
+        let metrics = &theme.metrics;
+        let glyph_size = size(to_pixels(metrics.editor_quick_action_box_width), to_pixels(metrics.editor_quick_action_box_height));
+        let has_room_for_glyph = self.marked_place_of_pointer().is_some();
+        let beside = if has_room_for_glyph { glyph_size.width + to_pixels(metrics.quick_action_pointer_gap) } else { px(0.0) };
+        let largest = size((room.width - beside).max(px(0.0)).min(to_pixels(metrics.symbol_information_maximum_width)), room_below.max(bottom_above));
+        let mut glyph = self.render_glyph_at_pointer(theme, window, context);
+        let link = glyph.is_some().then(|| self.render_link_to_fixes(theme, context));
+        let described = information.map(|(symbol, sections)| information_box((symbol, &sections), link, largest, theme, window));
+        let glyph_place = Rc::clone(&self.quick_actions.bounds_at_pointer);
         let box_theme = theme.clone();
         let recorded = Rc::clone(&self.information.bounds);
         let placed = canvas(
             move |_, prepaint_window, prepaint_app| {
                 let valued = value.map(|(view, view_size)| value_box((view, &view_size), largest, &box_theme, prepaint_window, prepaint_app));
-                let mut content = described.or(valued).unwrap_or_else(|| div().into_any_element());
-                let taken = content.layout_as_root(Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent), prepaint_window, prepaint_app);
-                let top = if taken.height <= room_below { top_below } else { bottom_above - taken.height };
-                let origin = point(left.min(room.width - taken.width).max(px(0.0)), top);
-                content.prepaint_at(origin, prepaint_window, prepaint_app);
-                recorded.set(Some(Bounds::new(origin, taken)));
-                content
+                let mut described_box = described.or(valued).unwrap_or_else(|| div().into_any_element());
+                let taken = described_box.layout_as_root(Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent), prepaint_window, prepaint_app);
+                let is_below = taken.height <= room_below;
+                let top = if is_below { top_below } else { bottom_above - taken.height };
+                let origin = point(left.min(room.width - taken.width).max(beside), top);
+                described_box.prepaint_at(origin, prepaint_window, prepaint_app);
+                let drawn = Bounds::new(origin, taken);
+                let glyph_top = if is_below { top } else { bottom_above - glyph_size.height };
+                let glyph_bounds = Bounds::new(point(origin.x - beside, glyph_top), glyph_size);
+                if has_room_for_glyph {
+                    glyph_place.set(Some(glyph_bounds));
+                }
+                if let Some(shown) = &mut glyph {
+                    shown.layout_as_root(Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent), prepaint_window, prepaint_app);
+                    shown.prepaint_at(glyph_bounds.origin, prepaint_window, prepaint_app);
+                }
+                // The pointer can go to the glyph as it can go into the box.
+                recorded.set(Some(if glyph.is_some() { drawn.union(&glyph_bounds) } else { drawn }));
+                (described_box, glyph)
             },
-            |_, mut drawn, paint_window, paint_app| drawn.paint(paint_window, paint_app),
+            |_, (mut drawn, glyph), paint_window, paint_app| {
+                drawn.paint(paint_window, paint_app);
+                if let Some(mut beside_box) = glyph {
+                    beside_box.paint(paint_window, paint_app);
+                }
+            },
         );
         Some(deferred(placed.absolute().size_0()).with_priority(POPUP_PRIORITY).into_any_element())
     }
+
+    /// Returns the line below the messages with the link that opens the menu of the quick actions, and its keys (QUICKACT-005).
+    fn render_link_to_fixes(&self, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
+        let recorded = Rc::clone(&self.quick_actions.link_bounds);
+        let place = canvas(move |bounds, _, _| recorded.set(Some(bounds)), |_, (), _, _| {}).absolute().inset_0();
+        let link = div()
+            .debug_selector(|| "symbol-information-fixes".to_owned())
+            .relative()
+            .text_color(to_color(theme.colors.link_text))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                context.listener(|this, _, press_window, press_context| this.click_quick_action_glyph(press_window, press_context)),
+            )
+            .child("Show potential fixes")
+            .child(place);
+        let keys = div().child("\u{a0}(Alt+Enter or Ctrl+.)");
+        div().flex().flex_none().whitespace_nowrap().mt(to_pixels(theme.metrics.quick_action_link_gap)).child(link).child(keys).into_any_element()
+    }
 }
 
-/// Returns the box with `sections` of `information`, at most as large as `largest`.
-fn information_box(information: &SymbolInformation, sections: &[&InformationSection], largest: Size<Pixels>, theme: &Theme, window: &Window) -> AnyElement {
+/// Returns the box with the sections of the information and `link` below them, at most as large as `largest`.
+fn information_box(
+    (information, sections): (&SymbolInformation, &[&InformationSection]),
+    link: Option<AnyElement>,
+    largest: Size<Pixels>,
+    theme: &Theme,
+    window: &Window,
+) -> AnyElement {
     let (metrics, colors) = (&theme.metrics, &theme.colors);
     let border = metrics.completion_border_width.get();
     let (text_inset, line_inset) = (metrics.symbol_information_text_inset.get(), metrics.symbol_information_line_inset.get());
@@ -90,6 +140,7 @@ fn information_box(information: &SymbolInformation, sections: &[&InformationSect
             let gap = if has_gap { to_pixels(metrics.symbol_information_section_gap) } else { px(0.0) };
             element.flex_none().mt(gap).debug_selector(|| format!("symbol-information-{}", section_name(section.kind)))
         }))
+        .children(link)
         .into_any_element()
 }
 

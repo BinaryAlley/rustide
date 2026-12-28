@@ -68,7 +68,7 @@ impl ChosenAction {
 }
 
 /// Returns `actions` and those of their submenus, in order.
-fn with_submenus(actions: &[QuickAction]) -> Vec<&QuickAction> {
+pub(crate) fn with_submenus(actions: &[QuickAction]) -> Vec<&QuickAction> {
     actions.iter().flat_map(|action| [vec![action], with_submenus(&action.children)].concat()).collect()
 }
 
@@ -205,12 +205,12 @@ impl EditorView {
         context: &mut Context<'_, Self>,
     ) -> Result<(ChosenAction, Option<QuickActionChanges>), String> {
         self.check_quick_actions(context)?;
-        let (place, offered) = self.offered_actions(context).filter(|(_, offered)| offered.id == list).ok_or_else(|| DOES_NOT_FIT.to_owned())?;
+        let (place, offered) = self.offered_actions(list, context).ok_or_else(|| DOES_NOT_FIT.to_owned())?;
         let action = offered.action(action).ok_or_else(|| "The list does not have this action.".to_owned())?.clone();
         if !action.children.is_empty() {
             return Err(format!("\"{}\" only opens a submenu. Choose one of its actions.", action.title));
         }
-        if let Some(message) = self.impossible_actions().get(&action.id) {
+        if let Some(message) = self.impossible_actions(list).get(&action.id) {
             return Err(message.clone());
         }
         self.check_not_changing()?;

@@ -105,7 +105,7 @@ impl EditorView {
             return Err(DOES_NOT_FIT.to_owned());
         }
         shown.action(action).ok_or_else(|| "The list does not have this action.".to_owned())?;
-        if let Some(message) = self.impossible_actions().get(&action) {
+        if let Some(message) = self.impossible_actions(list).get(&action) {
             return Err(message.clone());
         }
         let open = self.quick_action_popup.as_ref().filter(|open| open.list == list);
@@ -135,8 +135,8 @@ impl EditorView {
         popup: WeakEntity<MenuPopup>,
         context: &Context<'_, Self>,
     ) -> Option<SelectedQuickAction> {
-        let (place, offered) = self.offered_actions(context).filter(|(_, offered)| offered.id == list)?;
-        let found = offered.action(action).filter(|found| found.children.is_empty() && !self.impossible_actions().contains_key(&action))?.clone();
+        let (place, offered) = self.offered_actions(list, context)?;
+        let found = offered.action(action).filter(|found| found.children.is_empty() && !self.impossible_actions(list).contains_key(&action))?.clone();
         let chosen = ChosenAction { list, action: found, place: place.clone(), origin: CommandDispatcher::origin(context) };
         let is_stopped = Arc::new(AtomicBool::new(false));
         let (stopped, resting) = (Arc::clone(&is_stopped), context.background_executor().timer(REST_TIME));

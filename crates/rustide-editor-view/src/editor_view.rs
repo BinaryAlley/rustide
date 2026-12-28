@@ -1930,10 +1930,11 @@ impl EditorView {
         state
     }
 
-    /// Returns `state` with the quick actions at the caret added (QUICKACT-018).
+    /// Returns `state` with the quick actions at the caret and those at the pointer added (QUICKACT-005, QUICKACT-018).
     fn with_quick_actions(&self, mut state: Value, app: &App) -> Value {
         if let Some(fields) = state.as_object_mut() {
             fields.insert("quickActions".to_owned(), self.quick_actions_state(app));
+            fields.insert("quickActionsAtPointer".to_owned(), self.quick_actions_at_pointer_state(app));
         }
         state
     }

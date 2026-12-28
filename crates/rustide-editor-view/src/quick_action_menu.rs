@@ -110,14 +110,20 @@ fn action_rows(actions: &[QuickAction], list: QuickActionListId, path: Option<&s
 }
 
 impl EditorView {
-    /// Opens the menu at the caret, now or once the answer is there (QUICKACT-006). Returns the number of the operation that an agent reads the end of, when
+    /// Opens the menu at the caret, or at the pointer while the box there tells something that can be fixed, now or once the answer is there (QUICKACT-005,
+    /// QUICKACT-006). The box closes. Returns the number of the operation that an agent reads the end of, when
     /// one has started.
     fn open_quick_actions(&mut self, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         self.check_quick_actions(context)?;
         self.close_completion(context);
+        self.follow_quick_actions(context);
+        if self.pointed_place().is_none() {
+            self.close_information(context);
+            self.reveal_caret();
+        }
+        let wanted = self.want_quick_action_menu(context);
         self.close_information(context);
-        self.reveal_caret();
-        self.want_quick_action_menu(context)
+        wanted
     }
 
     /// Gives up the requests that the user waits for.
@@ -130,7 +136,7 @@ impl EditorView {
         Ok(())
     }
 
-    /// Does with a click on the glyph what the command does (QUICKACT-004).
+    /// Does with a click on a glyph, or on the link in the box at the pointer, what the command does (QUICKACT-004).
     pub(crate) fn click_quick_action_glyph(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         context.stop_propagation();
         window.focus(&self.focus_handle, context);
@@ -212,11 +218,14 @@ impl EditorView {
     /// Returns the rows of the open menu, or `None` when none is open.
     pub(crate) fn menu_rows(&self) -> Option<Vec<MenuItem>> {
         let list = self.quick_actions.menu.as_ref()?;
-        Some(action_rows(&list.actions, list.id, self.path_for_commands().as_deref(), &self.impossible_actions()))
+        Some(action_rows(&list.actions, list.id, self.path_for_commands().as_deref(), &self.impossible_actions(list.id)))
     }
 
-    /// Returns where the menu opens: right below the glyph on the caret's line, whose left edge it shares.
+    /// Returns where the menu opens: right below the glyph on the caret's line or at the pointer, whose left edge it shares.
     fn quick_action_menu_origin(&self, app: &App) -> Option<MenuOrigin> {
+        if let Some(glyph) = self.quick_actions.bounds_at_pointer.get().filter(|_| self.quick_action_glyph_at_pointer().is_some()) {
+            return Some(MenuOrigin { below: glyph.bottom_left(), line_top: glyph.top() });
+        }
         let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
         let row = model.outlining().display_map().row_of_line(model.caret_line());
         let place = GlyphPlace::new(&geometry, &ActiveTheme::of(app));

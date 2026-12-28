@@ -10,8 +10,8 @@ use std::{
 };
 
 use gpui::{
-    App, AsyncApp, Bounds, Context, DispatchPhase, Entity, Hitbox, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Subscription, Task,
-    WeakEntity, Window, px,
+    App, AsyncApp, Bounds, Context, DispatchPhase, Entity, Hitbox, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Subscription,
+    Task, WeakEntity, Window, px,
 };
 use rustide_commands::{Command, CommandError, CommandId};
 use rustide_editor::{ZoomLevel, offset_at_visual_column, visual_column};
@@ -190,7 +190,8 @@ pub(crate) fn watch_pointer(view: &Entity<EditorView>, text: &Hitbox, window: &m
     window.on_mouse_event(move |event: &MouseDownEvent, phase, _, app| {
         if phase == DispatchPhase::Capture {
             pressed_view.update(app, |editor, context| {
-                if !editor.is_in_value(event.position) {
+                let is_for_quick_actions = event.button == MouseButton::Left && editor.is_on_quick_actions_at_pointer(event.position);
+                if !editor.is_in_value(event.position) && !is_for_quick_actions {
                     editor.close_information(context);
                 }
                 editor.point_for_button(None, context);

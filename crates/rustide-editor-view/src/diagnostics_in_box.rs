@@ -49,6 +49,12 @@ impl EditorView {
         Some(offset..ByteOffset::new(offset.get().saturating_add(length)))
     }
 
+    /// Returns the place that the open box at the pointer is about when it tells what is wrong there, and `None` for the box of a command (QUICKACT-005).
+    pub(crate) fn marked_place_of_pointer(&self) -> Option<ByteOffset> {
+        let tells_marks = self.information.diagnostics.is_some() && self.information.value.is_none();
+        self.place_asked_about().filter(|(_, is_of_command)| tells_marks && !is_of_command).map(|(position, _)| position)
+    }
+
     /// Returns what the box tells of the diagnostics at the place asked about, or `None` when there are none.
     fn diagnostics_asked_for(&self) -> Option<SymbolInformation> {
         let (offset, is_caret) = self.place_asked_about()?;

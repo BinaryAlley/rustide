@@ -2,7 +2,7 @@
 //! that both open (specs/editor/quick-actions.md, QUICKACT-005).
 
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, px, size};
-use rustide_language::{QuickAction, QuickActionChanges, QuickActionKind};
+use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics, QuickAction, QuickActionChanges, QuickActionKind, fixtures::FakeLanguageService};
 use rustide_text::ByteOffset;
 use rustide_theme::Theme;
 use serde_json::{Value, json};
@@ -283,7 +283,8 @@ fn menu_at_the_pointer_when_a_row_is_chosen_should_apply_it() {
     shell.shell.draw();
 
     // Assert
-    let calls: Vec<_> = shell.service.quick_action_changes_calls().into_iter().map(|(_, asked, chosen)| (Some(asked.get().to_string()), chosen.get())).collect();
+    let calls: Vec<_> =
+        shell.service.quick_action_changes_calls().into_iter().map(|(_, asked, chosen)| (Some(asked.get().to_string()), chosen.get())).collect();
     assert_eq!((preview, calls), (Some(json!(1)), vec![(list, 1)]));
     assert_eq!(shell.shell.fixture.text(), format!("{ADDED}{SAMPLE}"), "status: {}", status_bar(&shell.shell.fixture));
     assert_eq!(shell.shell.fixture.selection().1, u64::try_from(CARET + ADDED.len()).unwrap_or_default());
@@ -390,7 +391,7 @@ fn pointer_move_when_it_goes_to_the_glyph_or_the_link_should_keep_them() {
         shell.wait(1_000);
         shell.drawn(selector).is_some() && shell.drawn(BOX).is_some()
     });
-    let beside_link = shell.drawn(BOX).map(|drawn| drawn.origin + gpui::point(px(3.0), px(3.0))).unwrap_or_default();
+    let beside_link = shell.drawn(BOX).map_or_default(|drawn| drawn.origin + gpui::point(px(3.0), px(3.0)));
     shell.shell.window.simulate_mouse_down(beside_link, MouseButton::Left, Modifiers::none());
     shell.shell.draw();
 
@@ -416,31 +417,43 @@ fn quick_info_when_the_caret_is_at_an_error_should_leave_the_glyph_in_the_margin
     assert_eq!((shell.drawn(GLYPH_AT_POINTER), shell.drawn(LINK), at_pointer(&shell)), (None, None, Value::Null));
 }
 
+/// Returns the window with `text`, in which `message` tells what is wrong at `place`, and a fix for that.
+fn shell_with_message(text: &str, place: (usize, usize), message: &str) -> PointerShell {
+    let service = FakeLanguageService::default();
+    service.offer_quick_actions(vec![action_at(1, QuickActionKind::Error, place)]);
+    let wrong =
+        Diagnostic { range: offsets(place.0..place.1), severity: DiagnosticSeverity::Error, id: "CS0246".into(), message: message.into(), help_address: None };
+    service.report_diagnostics(DocumentDiagnostics { diagnostics: vec![wrong], ..DocumentDiagnostics::default() });
+    let mut shell = PointerShell::with_service(text, service);
+    shell.wait(1_000);
+    shell
+}
+
 /// Covers QUICKACT-005: where the box is above its line, the glyph stands at its lower edge, next to the line.
 #[test]
 fn glyph_at_the_pointer_when_there_is_no_room_below_should_stand_above_the_line() {
     // Arrange
-    let mut shell = shell_offering(fix_and_refactoring());
-    let name = shell.place(CART);
-    shell.shell.window.simulate_resize(size(px(1_600.0), name.bottom() + px(30.0)));
-    shell.shell.draw();
+    let place = (200, 204);
+    let mut shell = shell_with_message(&format!("{}Cart cart;\n", "\n".repeat(200)), place, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj");
+    shell.shell.run("editor.caret-document-end", &[]);
 
     // Act
-    shell.rest_on(PLACE);
+    shell.rest_on(201);
     shell.shell.draw();
 
     // Assert
     let (glyph, information) = (shell.drawn(GLYPH_AT_POINTER).expect("the glyph is drawn"), shell.drawn(BOX).expect("the box is drawn"));
-    assert!(information.bottom() <= name.top() && distance(glyph.bottom(), information.bottom()) < px(1.0), "{glyph:?}, {information:?} above {name:?}");
+    let line = shell.place(place);
+    assert!(information.bottom() <= line.top() && distance(glyph.bottom(), information.bottom()) < px(1.0), "{glyph:?}, {information:?} above {line:?}");
 }
 
-/// Covers QUICKACT-005: in a window that is too narrow, the box leaves room for the glyph.
+/// Covers QUICKACT-005: in a window that is too narrow for the box at the pointer, it leaves room for the glyph.
 #[test]
 fn glyph_at_the_pointer_when_the_window_is_narrow_should_stay_in_it() {
     // Arrange
-    let mut shell = shell_offering(fix_and_refactoring());
-    let name = shell.place(CART);
-    shell.shell.window.simulate_resize(size(name.right() + px(5.0), px(1_000.0)));
+    let mut shell = shell_with_message(SAMPLE, CART, &"word ".repeat(100));
+    let width = px(700.0);
+    shell.shell.window.simulate_resize(size(width, px(500.0)));
     shell.shell.draw();
 
     // Act
@@ -450,4 +463,5 @@ fn glyph_at_the_pointer_when_the_window_is_narrow_should_stay_in_it() {
     // Assert
     let (glyph, information) = (shell.drawn(GLYPH_AT_POINTER).expect("the glyph is drawn"), shell.drawn(BOX).expect("the box is drawn"));
     assert!(glyph.left() >= px(0.0) && glyph.right() < information.left(), "{glyph:?} left of {information:?}");
+    assert!(information.right() <= width, "{information:?}");
 }

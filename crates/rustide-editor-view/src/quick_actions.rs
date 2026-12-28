@@ -1,15 +1,18 @@
 //! The quick actions at the caret (specs/editor/quick-actions.md): when the language service is asked for them, and when they go.
 
-use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
+use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
-use gpui::{AnyWindowHandle, App, Context, FocusHandle, Subscription, Task, Window};
+use gpui::{AnyWindowHandle, App, Bounds, Context, FocusHandle, Pixels, Subscription, Task, Window};
 use rustide_commands::CommandOrigin;
+use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, PendingQuickActions, QuickAction, QuickActionId, QuickActionKind, QuickActionList, QuickActionListId};
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
 use rustide_user_interface::{CommandDispatcher, DocumentVisibility, LanguageHostStops, LanguageKnowledge, PopupFocus, StatusMessage, TextByReader};
 use serde_json::{Value, json};
 
-use crate::{AgentOperations, EditorView, quick_action_failures::service_failure, selected_quick_action::SelectedQuickAction};
+use crate::{
+    AgentOperations, EditorView, pointed_quick_actions::PointedPlace, quick_action_failures::service_failure, selected_quick_action::SelectedQuickAction,
+};
 
 /// How long the caret must rest before the actions are asked for (QUICKACT-003).
 const REST_TIME: Duration = Duration::from_millis(250);
@@ -23,6 +26,14 @@ pub(crate) struct QuickActions {
     task: Option<Task<()>>,
     /// What was offered last on the caret's line, which decides the glyph.
     offered: Option<OfferedActions>,
+    /// The place under the pointer that is asked about in place of the caret (QUICKACT-005).
+    pub(crate) pointed: Option<PointedPlace>,
+    /// What was offered last at the pointer. It can be chosen from until the text changes.
+    pub(crate) offered_at_pointer: Option<OfferedActions>,
+    /// Where the glyph at the pointer belongs in the window, since its box was drawn last.
+    pub(crate) bounds_at_pointer: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the link in that box was drawn last.
+    pub(crate) link_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Whether the request has been sent.
     is_sent: bool,
     /// The command that waits for the answer to open the menu.
@@ -44,6 +55,21 @@ impl QuickActions {
     pub(crate) fn close_menu(&mut self) -> bool {
         self.selected = None;
         self.menu.take().is_some()
+    }
+
+    /// Returns whether the open menu shows what `offered` has.
+    pub(crate) fn is_menu_of(&self, offered: &OfferedActions) -> bool {
+        self.menu.as_ref().is_some_and(|menu| menu.id == offered.list.id)
+    }
+
+    /// Returns what was offered last, at the pointer or else at the caret.
+    const fn last_offered(&mut self, is_at_pointer: bool) -> &mut Option<OfferedActions> {
+        if is_at_pointer { &mut self.offered_at_pointer } else { &mut self.offered }
+    }
+
+    /// Returns what was offered with the list `list`, when that is known.
+    fn offered_with(&self, list: QuickActionListId) -> Option<&OfferedActions> {
+        [&self.offered, &self.offered_at_pointer].into_iter().flatten().find(|offered| offered.list.id == list)
     }
 
     /// Returns whether a command waits for an answer, which Escape gives up.
@@ -133,7 +159,9 @@ impl WaitingCommand {
 pub(crate) struct AskedActions {
     /// What is selected, empty for a caret.
     selection: Range<ByteOffset>,
-    /// The line of the main caret.
+    /// Whether that is the place under the pointer (QUICKACT-005).
+    is_at_pointer: bool,
+    /// The line of the main caret or the pointer.
     line: LineIndex,
     /// The version of the text.
     version: TextVersion,
@@ -151,21 +179,40 @@ impl AskedActions {
         self.version
     }
 
-    /// Returns whether both are for the same selection in the same text.
+    /// Returns the place under the pointer, or `None` for actions at the caret.
+    fn position_at_pointer(&self) -> Option<ByteOffset> {
+        self.is_at_pointer.then_some(self.selection.start)
+    }
+
+    /// Returns whether both are for the same selection in the same text, at the pointer or at the caret.
     fn is_same_place(&self, other: &Self) -> bool {
-        self.selection == other.selection && self.version == other.version
+        self.selection == other.selection && self.is_at_pointer == other.is_at_pointer && self.version == other.version
     }
 }
 
 /// Actions that the language service has offered, at least one.
 #[derive(Debug, Clone)]
-struct OfferedActions {
+pub(crate) struct OfferedActions {
     /// The place they are for.
     asked: AskedActions,
     /// The actions.
     list: Rc<QuickActionList>,
     /// Those that turned out not to be possible or to change nothing, and the sentence that says so (QUICKACT-010, QUICKACT-027).
     impossible: HashMap<QuickActionId, String>,
+    /// Whether another list was asked for since, so that the language service does not know this one any more (QUICKACT-024).
+    is_forgotten: bool,
+}
+
+impl OfferedActions {
+    /// Returns the glyph that stands for them.
+    pub(crate) fn glyph(&self) -> Option<QuickActionGlyph> {
+        self.list.most_important_kind().map(QuickActionGlyph::of)
+    }
+
+    /// Returns the place under the pointer that they are for, or `None` for those at the caret.
+    pub(crate) fn position_at_pointer(&self) -> Option<ByteOffset> {
+        self.asked.position_at_pointer()
+    }
 }
 
 /// Which glyph stands for what is offered (QUICKACT-001).
@@ -214,19 +261,23 @@ impl EditorView {
         context.observe_global::<LanguageHostStops>(Self::follow_quick_actions)
     }
 
-    /// Asks for the actions at the caret once it has rested there, and takes the glyph away when it is not for this line or text any more (QUICKACT-003). Costs
-    /// next to nothing when nothing has changed.
+    /// Asks for the actions at the caret once it has rested there, and takes the glyph away when it is not for this line or text any more (QUICKACT-003). While
+    /// the box at the pointer tells what is wrong there, that place is asked about at once instead (QUICKACT-005). Costs next to nothing when nothing has
+    /// changed.
     pub(crate) fn follow_quick_actions(&mut self, context: &mut Context<'_, Self>) {
         self.forget_actions_of_stopped_host(context);
         if self.visibility() != DocumentVisibility::Shown {
             return;
         }
-        let Some(asked) = self.place_of_actions(context) else {
+        self.follow_pointed_place();
+        let (Some(asked), Some(line)) = (self.place_of_actions(context), self.model().map(EditorModel::caret_line)) else {
             self.forget_quick_actions(context);
             return;
         };
-        if self.quick_actions.offered.as_ref().is_some_and(|offered| offered.asked.version != asked.version || offered.asked.line != asked.line) {
-            self.quick_actions.offered = None;
+        let actions = &mut self.quick_actions;
+        let is_old = actions.offered.take_if(|offered| offered.asked.version != asked.version || offered.asked.line != line).is_some();
+        actions.offered_at_pointer.take_if(|offered| offered.asked.version != asked.version);
+        if is_old {
             context.notify();
         }
         if self.quick_actions.asked.as_ref() == Some(&asked) {
@@ -239,7 +290,9 @@ impl EditorView {
         }
         // An open menu, and an action chosen from it, go on with the list that they have.
         if self.quick_actions.menu.is_none() && self.quick_actions.applied.is_none() {
-            let delay = if self.quick_actions.wanted_menu.is_some() { Duration::ZERO } else { REST_TIME };
+            // The pointer has rested already when its box is open.
+            let is_urgent = self.quick_actions.wanted_menu.is_some() || (asked.is_at_pointer && !is_same_place);
+            let delay = if is_urgent { Duration::ZERO } else { REST_TIME };
             self.ask_for_actions(asked, delay, context);
         }
     }
@@ -250,7 +303,9 @@ impl EditorView {
         self.quick_actions.asked = None;
         self.quick_actions.task = None;
         self.quick_actions.is_sent = false;
-        if [self.quick_actions.offered.take().is_some(), self.quick_actions.close_menu()].contains(&true) {
+        self.quick_actions.pointed = None;
+        let had_actions = [self.quick_actions.offered.take(), self.quick_actions.offered_at_pointer.take()].iter().any(Option::is_some);
+        if self.quick_actions.close_menu() || had_actions {
             context.notify();
         }
     }
@@ -266,6 +321,7 @@ impl EditorView {
             self.quick_actions.task = None;
             self.quick_actions.is_sent = false;
             self.quick_actions.offered = None;
+            self.quick_actions.offered_at_pointer = None;
             context.notify();
         }
     }
@@ -322,7 +378,8 @@ impl EditorView {
         self.check_access(app)
     }
 
-    /// Opens the menu with what is offered at the caret, or once that is known (QUICKACT-006). Returns the number of the operation that has started, if any.
+    /// Opens the menu with what is offered at the caret, or at the pointer while its box is open, or once that is known (QUICKACT-006). Returns the number of
+    /// the operation that has started, if any.
     pub(crate) fn want_quick_action_menu(&mut self, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         if self.visibility() != DocumentVisibility::Shown {
             return Err("The document is not on the screen.".to_owned());
@@ -332,8 +389,9 @@ impl EditorView {
         self.give_up_quick_actions("The quick actions were asked for again.", context);
         context.notify();
         // What was offered before the services knew more is being asked for again, so the menu waits for that.
-        if let Some(offered) = self.quick_actions.offered.as_ref().filter(|offered| offered.asked == asked) {
-            self.quick_actions.menu = Some(Rc::clone(&offered.list));
+        if let Some(offered) = self.quick_actions.last_offered(asked.is_at_pointer).as_ref().filter(|offered| offered.asked == asked && !offered.is_forgotten) {
+            let list = Rc::clone(&offered.list);
+            self.quick_actions.menu = Some(list);
             return Ok(None);
         }
         let command = WaitingCommand::start(context);
@@ -345,32 +403,46 @@ impl EditorView {
         Ok(operation)
     }
 
-    /// Returns what is offered for the very place where the caret is now, with that place.
-    pub(crate) fn offered_actions(&self, app: &App) -> Option<(AskedActions, Rc<QuickActionList>)> {
-        let place = self.place_of_actions(app)?;
-        let offered = self.quick_actions.offered.as_ref().filter(|offered| offered.asked.is_same_place(&place))?;
+    /// Returns the list `list` with its place, when it is for the very place where the caret is now, or was offered at the pointer for the text as it is now.
+    pub(crate) fn offered_actions(&self, list: QuickActionListId, app: &App) -> Option<(AskedActions, Rc<QuickActionList>)> {
+        let offered = self.quick_actions.offered_with(list)?;
+        let place = self.current_place_of(offered, app)?;
         Some((place, Rc::clone(&offered.list)))
+    }
+
+    /// Returns the place of `offered` with what is known now, or `None` when the caret or the text has moved on.
+    fn current_place_of(&self, offered: &OfferedActions, app: &App) -> Option<AskedActions> {
+        self.place_for(offered.position_at_pointer(), app).filter(|place| offered.asked.is_same_place(place))
     }
 
     /// Remembers that `action` of the list `list` is not possible, as `message` says, for as long as that list is offered (QUICKACT-027).
     pub(crate) fn mark_impossible(&mut self, list: QuickActionListId, action: QuickActionId, message: String) {
-        if let Some(offered) = self.quick_actions.offered.as_mut().filter(|offered| offered.list.id == list) {
+        let actions = &mut self.quick_actions;
+        let mut known = [&mut actions.offered, &mut actions.offered_at_pointer].into_iter().flatten();
+        if let Some(offered) = known.find(|offered| offered.list.id == list) {
             offered.impossible.insert(action, message);
         }
     }
 
-    /// Returns the offered actions that turned out not to be possible, and why.
-    pub(crate) fn impossible_actions(&self) -> HashMap<QuickActionId, String> {
-        self.quick_actions.offered.as_ref().map_or_default(|offered| offered.impossible.clone())
+    /// Returns the actions of the list `list` that turned out not to be possible, and why.
+    pub(crate) fn impossible_actions(&self, list: QuickActionListId) -> HashMap<QuickActionId, String> {
+        self.quick_actions.offered_with(list).map_or_default(|offered| offered.impossible.clone())
     }
 
-    /// Returns the place to ask for, or `None` when no action can be offered or applied here: the language has none, or the text cannot be changed.
+    /// Returns the place to ask for, that at the pointer while its box is open and else that of the caret, or `None` when no action can be offered or applied
+    /// here: the language has none, or the text cannot be changed.
     fn place_of_actions(&self, app: &App) -> Option<AskedActions> {
+        self.place_for(self.pointed_place(), app)
+    }
+
+    /// Returns the place `pointed` under the pointer, or that of the caret for `None`, with all that is asked for with.
+    fn place_for(&self, pointed: Option<ByteOffset>, app: &App) -> Option<AskedActions> {
         self.check_quick_actions(app).ok()?;
         let model = self.model()?;
         Some(AskedActions {
-            selection: model.selection().range(),
-            line: model.caret_line(),
+            selection: pointed.map_or_else(|| model.selection().range(), |position| position..position),
+            is_at_pointer: pointed.is_some(),
+            line: pointed.map_or_else(|| model.caret_line(), |position| model.snapshot().line_of(position)),
             version: model.version(),
             knowledge: LanguageKnowledge::change_count(app),
             edits_elsewhere: self.edits_elsewhere(app),
@@ -399,17 +471,22 @@ impl EditorView {
         self.quick_actions.task = Some(task);
     }
 
-    /// Sends the request for `asked`, or returns `None` when the text is another one now.
+    /// Sends the request for `asked`, or returns `None` when the text is another one now. The language service forgets the lists before it.
     pub(crate) fn request_actions(&mut self, asked: &AskedActions) -> Option<PendingQuickActions> {
         let snapshot = self.model()?.snapshot();
         if snapshot.version() != asked.version {
             return None;
         }
-        Some(self.language_document()?.find_quick_actions(&snapshot, asked.selection.clone()))
+        let request = self.language_document()?.find_quick_actions(&snapshot, asked.selection.clone());
+        for offered in [&mut self.quick_actions.offered, &mut self.quick_actions.offered_at_pointer].into_iter().flatten() {
+            offered.is_forgotten = true;
+        }
+        Some(request)
     }
 
     /// Takes the answer to the request for `asked`, shows the glyph for it, and opens the menu when a command waits for that and the keyboard has not gone
-    /// elsewhere. The answer is dropped when the caret or the text has moved on.
+    /// elsewhere. The answer is dropped when the caret, the pointer or the text has moved on. At the pointer it is of use only with a fix for what is marked
+    /// there, unless a command waits (QUICKACT-005).
     fn finish_actions(&mut self, asked: AskedActions, answer: Result<QuickActionList, LanguageServiceError>, context: &mut Context<'_, Self>) {
         self.quick_actions.task = None;
         self.quick_actions.is_sent = false;
@@ -421,39 +498,63 @@ impl EditorView {
             Ok(_) => Ok(()),
             Err(error) => Err(service_failure("No quick actions", error)),
         };
-        let list = answer.inspect_err(|error| tracing::debug!(%error, "the quick actions at the caret were not found")).ok();
-        self.quick_actions.offered =
-            list.filter(|list| !list.actions.is_empty()).map(|list| OfferedActions { asked, list: Rc::new(list), impossible: HashMap::new() });
+        let list = answer.inspect_err(|error| tracing::debug!(%error, "the quick actions were not found")).ok();
+        let (pointed, is_waited_for) = (asked.position_at_pointer(), self.quick_actions.wanted_menu.is_some());
+        let is_of_use =
+            |found: &QuickActionList| !found.actions.is_empty() && (is_waited_for || pointed.is_none_or(|position| self.has_fix_at(found, position)));
+        let offered = list.filter(is_of_use).map(|found| OfferedActions { asked, list: Rc::new(found), impossible: HashMap::new(), is_forgotten: false });
+        if pointed.is_some() && offered.is_none() {
+            self.note_missing_fix();
+        }
+        let shown = offered.as_ref().map(|offered| Rc::clone(&offered.list));
+        *self.quick_actions.last_offered(pointed.is_some()) = offered;
         if let Some(wanted) = self.quick_actions.wanted_menu.take() {
             if outcome.is_ok() && wanted.has_lost_keyboard(&self.focus_handle, context) {
                 wanted.command.give_up("The keyboard has gone to another place meanwhile.", context);
             } else {
-                self.quick_actions.menu = self.quick_actions.offered.as_ref().map(|offered| Rc::clone(&offered.list));
+                self.quick_actions.menu = shown;
                 wanted.command.end(outcome, context);
             }
         }
         context.notify();
     }
 
-    /// Returns the line of the glyph and which it is, or `None` when there is none.
-    pub(crate) fn quick_action_glyph(&self) -> Option<(LineIndex, QuickActionGlyph)> {
+    /// Returns the line of the glyph in the margin, which it is and whether its menu is open, or `None` when there is none.
+    pub(crate) fn quick_action_glyph(&self) -> Option<(LineIndex, QuickActionGlyph, bool)> {
         let offered = self.quick_actions.offered.as_ref()?;
-        Some((offered.asked.line, QuickActionGlyph::of(offered.list.most_important_kind()?)))
+        Some((offered.asked.line, offered.glyph()?, self.quick_actions.is_menu_of(offered)))
     }
 
     /// Returns what is offered at the caret, for automation, or `null` when nothing is (QUICKACT-018).
     pub(crate) fn quick_actions_state(&self, app: &App) -> Value {
-        let (Some((line, glyph)), Some(offered)) = (self.quick_action_glyph(), &self.quick_actions.offered) else { return Value::Null };
+        self.quick_actions.offered.as_ref().map_or(Value::Null, |offered| self.state_of_offered(offered, app))
+    }
+
+    /// Returns what is offered at the pointer, for automation, or `null` while there is no glyph (QUICKACT-005).
+    pub(crate) fn quick_actions_at_pointer_state(&self, app: &App) -> Value {
+        let shown = self.quick_actions.offered_at_pointer.as_ref().filter(|_| self.quick_action_glyph_at_pointer().is_some());
+        let Some((offered, position)) = shown.and_then(|offered| Some((offered, offered.position_at_pointer()?))) else { return Value::Null };
+        let mut state = self.state_of_offered(offered, app);
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("position".to_owned(), json!(position.get()));
+        }
+        state
+    }
+
+    /// Returns `offered` for automation.
+    fn state_of_offered(&self, offered: &OfferedActions, app: &App) -> Value {
+        let is_menu_open = self.quick_actions.is_menu_of(offered);
         let mut state = json!({
-            "line": line.get().saturating_add(1),
-            "glyph": glyph.name(),
-            "isCurrent": self.offered_actions(app).is_some(),
-            "isMenuOpen": self.quick_actions.menu.is_some(),
+            "line": offered.asked.line.get().saturating_add(1),
+            "glyph": offered.glyph().map(QuickActionGlyph::name),
+            "isCurrent": self.current_place_of(offered, app).is_some(),
+            "isMenuOpen": is_menu_open,
             "list": offered.list.id.get().to_string(),
             "actions": actions_state(&offered.list.actions, &offered.impossible),
         });
         // Only what is on the screen is there, so that whoever may not see it reads the same as without a preview.
-        if let (Some(preview), Some(fields)) = (self.quick_actions.selected.as_ref().and_then(|selected| selected.state(app)), state.as_object_mut()) {
+        let selected = self.quick_actions.selected.as_ref().filter(|_| is_menu_open);
+        if let (Some(preview), Some(fields)) = (selected.and_then(|selected| selected.state(app)), state.as_object_mut()) {
             fields.insert("preview".to_owned(), preview);
         }
         state

@@ -38,7 +38,7 @@ pub(crate) fn register_quick_action_help(app: &mut App) -> Result<(), CommandErr
 impl EditorView {
     /// Opens the page about what `action` of `list` fixes.
     fn open_quick_action_help(&self, list: QuickActionListId, action: QuickActionId, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let (_, offered) = self.offered_actions(context).filter(|(_, offered)| offered.id == list).ok_or_else(|| DOES_NOT_FIT.to_owned())?;
+        let (_, offered) = self.offered_actions(list, context).ok_or_else(|| DOES_NOT_FIT.to_owned())?;
         let action = offered.action(action).ok_or_else(|| "The list does not have this action.".to_owned())?;
         let address = action.diagnostic.as_ref().and_then(|diagnostic| self.help_address(diagnostic));
         let address = address.ok_or_else(|| format!("There is no help for \"{}\".", action.title))?;
