@@ -1,12 +1,12 @@
-//! What the tests for the limits of agents that rename a symbol do with an [`ActionShell`] (specs/editor/rename.md: RENAME-023 and RENAME-034).
+//! What the tests for the limits of agents that rename a symbol do with an [`ActionShell`] (specs/editor/rename.md: RENAME-023, RENAME-034 and RENAME-035).
 
 use std::{error::Error, fs, io, path::Path};
 
 use rustide_automation::RunOutcome;
 use rustide_commands::CommandOutcome;
 use rustide_language::{
-    ChangedFile, ChangedPlace, ChangedText, DocumentDiagnostics, QuickAction, QuickActionId, QuickActionKind, RenameChanges, RenameConflict, RenamePlaces,
-    RenamedSymbol, Utf16Place,
+    ChangedFile, ChangedPlace, ChangedText, DocumentDiagnostics, QuickAction, QuickActionId, QuickActionKind, RenameChanges, RenameConflict, RenamePlace,
+    RenamePlaceKind, RenamePlaces, RenamedFile, RenamedSymbol, Utf16Place,
 };
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{
@@ -16,7 +16,7 @@ use rustide_user_interface::{
 use serde_json::{Value, json};
 
 use crate::{
-    mcp_shell::{Agent, McpShell},
+    mcp_shell::{Agent, McpShell, text},
     quick_action_shell::{ADDED, ActionShell, CART, OPERATIONS, SHELF, Standing, operation_in},
 };
 
@@ -230,5 +230,142 @@ impl Renames for ActionShell {
         let outcome = self.shell.run_as(&self.agent, id, arguments);
         self.shell.settle();
         outcome
+    }
+}
+
+/// The command that types into the box.
+pub(crate) const SET_NAME: &str = "edit.set-new-name";
+
+/// The command that is Enter in the box.
+pub(crate) const APPLY: &str = "edit.apply-rename";
+
+/// The command that is Esc in the box.
+pub(crate) const CANCEL: &str = "edit.cancel-rename";
+
+/// The state with the open rename.
+pub(crate) const BOX: &str = "editor.rename";
+
+/// Works with the box in which the class of `Cart.cs` gets another name, as a person or as the agent. The answer to a command is what an agent gets, and `None`
+/// for a person.
+pub(crate) trait RenameBox {
+    /// Runs `id` as the agent or as a person, and lets everything happen that comes of it.
+    fn run_for(&self, is_by_the_agent: bool, id: &'static str, arguments: &[(&str, &str)]) -> Option<RunOutcome>;
+
+    /// Opens the box at the class of `Cart.cs`. Its places are not known yet.
+    fn open_box(&self, is_by_the_agent: bool) -> Option<RunOutcome>;
+
+    /// Answers the newest call for the places with the one in `Cart.cs` and with one in each file of `others`, at the name of its class.
+    fn find_places_in(&self, others: &[ChangedFile]);
+
+    /// Opens the box, lets the places be found in `Cart.cs` and `others`, and types `Hamper`, so that the edits are asked for.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the box is not open with this name, or that no edits were asked for.
+    fn open_box_with(&self, is_by_the_agent: bool, others: &[ChangedFile]) -> Result<(), String>;
+
+    /// Does what [`Self::open_box_with`] does, and answers with the changes of `Cart.cs` and `others`, which collide at `conflicts`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the box is not open with this name, or that no edits were asked for.
+    fn open_answered_box(&self, is_by_the_agent: bool, others: &[ChangedFile], conflicts: Vec<RenameConflict>) -> Result<(), String>;
+
+    /// Answers the newest call for the edits with the changes of Cart.cs and others, which collide at conflicts.
+    fn answer_box(&self, others: &[ChangedFile], conflicts: Vec<RenameConflict>);
+
+    /// Runs the command of Enter, and lets everything happen that comes of it.
+    fn apply_box(&self, is_by_the_agent: bool) -> Option<RunOutcome>;
+
+    /// Returns the open rename as a person reads it, or null when none is open.
+    fn open_rename(&self) -> Value;
+
+    /// Returns the old and the new name of the open rename and whether its files are being changed, as a person reads them, or nulls when none is open.
+    fn names_in_box(&self) -> [Value; 3];
+}
+
+impl RenameBox for ActionShell {
+    fn run_for(&self, is_by_the_agent: bool, id: &'static str, arguments: &[(&str, &str)]) -> Option<RunOutcome> {
+        if is_by_the_agent {
+            return self.run_for_the_agent(id, arguments);
+        }
+        self.shell.run(id, arguments);
+        self.shell.settle();
+        None
+    }
+
+    fn open_box(&self, is_by_the_agent: bool) -> Option<RunOutcome> {
+        self.run_for(is_by_the_agent, RENAME, &[("path", &self.cart().to_string_lossy())])
+    }
+
+    fn find_places_in(&self, others: &[ChangedFile]) {
+        let calls = self.service.rename_places_calls();
+        let version = calls.last().map_or(TextVersion::new(0), |(snapshot, _)| snapshot.version());
+        let place_in = |path: &Path, text: &ChangedText, end: u32| RenamedFile {
+            path: path.to_path_buf(),
+            text: text.clone(),
+            places: vec![RenamePlace { range: Utf16Place::new(6)..Utf16Place::new(end), kind: RenamePlaceKind::Code }],
+        };
+        let mut files = vec![place_in(&self.cart(), &ChangedText::Open(version), 10)];
+        files.extend(others.iter().map(|other| place_in(&other.path, &other.text, 15)));
+        let symbol = RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), files };
+        self.service.answer_rename_places_with(calls.len().saturating_sub(1), Ok(RenamePlaces::Found(symbol)));
+        self.shell.settle();
+    }
+
+    fn open_box_with(&self, is_by_the_agent: bool, others: &[ChangedFile]) -> Result<(), String> {
+        let opened = self.open_box(is_by_the_agent);
+        self.find_places_in(others);
+        let typed = self.run_for(is_by_the_agent, SET_NAME, &[("name", "Hamper")]);
+        let state = self.open_rename();
+        if text(&state, "newName") == "Hamper" && !self.service.rename_calls().is_empty() {
+            Ok(())
+        } else {
+            Err(format!("no box with the name: {opened:?}, {typed:?}, {state}, {}", self.shell.state("shell.status-bar")))
+        }
+    }
+
+    fn open_answered_box(&self, is_by_the_agent: bool, others: &[ChangedFile], conflicts: Vec<RenameConflict>) -> Result<(), String> {
+        self.open_box_with(is_by_the_agent, others)?;
+        self.answer_box(others, conflicts);
+        Ok(())
+    }
+
+    fn answer_box(&self, others: &[ChangedFile], conflicts: Vec<RenameConflict>) {
+        let files = [self.cart_rename()].into_iter().chain(others.iter().cloned()).collect();
+        self.answer_only(RenameChanges::Renamed { files, conflicts, has_more_conflicts: false });
+        self.shell.settle();
+    }
+
+    fn apply_box(&self, is_by_the_agent: bool) -> Option<RunOutcome> {
+        let outcome = self.run_for(is_by_the_agent, APPLY, &[]);
+        self.let_end();
+        outcome
+    }
+
+    fn open_rename(&self) -> Value {
+        self.shell.state(BOX)
+    }
+
+    fn names_in_box(&self) -> [Value; 3] {
+        let state = self.open_rename();
+        ["oldName", "newName", "isBeingMade"].map(|name| state.get(name).cloned().unwrap_or_default())
+    }
+}
+
+/// Returns `value` with only the name of the file in each field `path`, so that what was read of two apps can be compared.
+pub(crate) fn without_folders(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(name, field)| {
+                    let file_name = field.as_str().filter(|_| name == "path").and_then(|path| Path::new(path).file_name());
+                    (name.clone(), file_name.map_or_else(|| without_folders(field), |own| json!(own.to_string_lossy())))
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(without_folders).collect()),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
     }
 }

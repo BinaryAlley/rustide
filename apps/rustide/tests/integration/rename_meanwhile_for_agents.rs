@@ -19,10 +19,10 @@ use crate::{
 };
 
 /// How many steps of the work pass before something happens: from none to more than a rename of two files needs.
-const STEP_COUNTS: [usize; 16] = [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 22, 27, 35, 60];
+pub(crate) const STEP_COUNTS: [usize; 16] = [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 22, 27, 35, 60];
 
 /// Lets the app take `step_count` steps of what waits, or as many as there are.
-fn take_steps(shell: &ActionShell, step_count: usize) {
+pub(crate) fn take_steps(shell: &ActionShell, step_count: usize) {
     let executor = shell.shell.context.executor();
     for _ in 0..step_count {
         if !executor.tick() {
