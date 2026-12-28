@@ -14,7 +14,7 @@ use crate::{
     task_file::{TaskFile, TaskProject},
     task_grouping::TaskGrouping,
     task_list::{Task, TaskList, TaskPlace},
-    task_rows::{Arrangement, TaskGroup, TaskRow, TaskRowKey, TaskRows, contains_ignoring_capitals},
+    task_rows::{Arrangement, TaskGroup, TaskRow, TaskRowKey, TaskRows},
     task_token::TaskPriority,
     task_view::{GroupColumn, TaskView},
     token_finder::FoundTask,
@@ -395,27 +395,6 @@ fn with_edits_when_given_edits_should_show_the_tasks_where_they_are_now() {
     assert_eq!((line_of(&before), line_of(&after)), (Some(1), Some(4)));
     assert_eq!(after.list().task(5).map(|task| after.place_of(task)), Some(TaskPlace { line: 4, column: 4 }));
     assert_eq!(texts(&after), texts(&before));
-}
-
-#[test]
-fn contains_ignoring_capitals_when_texts_differ_in_capitals_should_find_the_text() {
-    // Arrange
-    let cases = [
-        ("TODO: Weigh", "weigh", true),
-        ("TODO: Weigh", "", true),
-        ("TODO", "todos", false),
-        ("", "a", false),
-        ("Ärger vermeiden", "ärger", true),
-        ("Ärger vermeiden", "vermeiden", true),
-        ("Arger", "ärger", false),
-        ("ÄRGER", "ärger", true),
-    ];
-
-    // Act
-    let found = cases.map(|(text, needle, _)| contains_ignoring_capitals(text, needle));
-
-    // Assert
-    assert_eq!(found, cases.map(|(_, _, expected)| expected));
 }
 
 /// Returns the rows of `count` tasks of one file, each on a line of its own, in the order of the list.

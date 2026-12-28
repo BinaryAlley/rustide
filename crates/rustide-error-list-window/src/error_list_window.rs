@@ -8,18 +8,19 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, ERROR_LIST_KEY_CONTEXT, ErrorListRows, ErrorListService,
-    GroupPlace, ListScope, MenuChoice, MenuPopup, MenuPopupEvent, NavigationService, OPEN_ENTRY, RegistrationError, SELECT_ALL_ENTRIES, SELECT_ENTRY,
-    SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, SelectionChange, SettingsRegistry, SolutionService, StateRegistry, ToolWindowEntry, ToolWindowId,
-    ToolWindowNavigation, ToolbarButtonBounds, follow_column_setting, menu_rows_state, register_column_commands, register_tool_window, to_color, tool_window,
-    tool_window_toolbar, toolbar_state,
+    ActiveTheme, CLEAR_ERROR_SEARCH, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, ERROR_COLUMNS_SETTING,
+    ERROR_LIST_KEY_CONTEXT, ErrorColumn, ErrorListRows, ErrorListService, GroupPlace, ListScope, MenuChoice, MenuPopup, MenuPopupEvent, NavigationService,
+    OPEN_ENTRY, RegistrationError, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, SelectionChange, SettingsRegistry,
+    SolutionService, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds,
+    follow_column_setting, menu_rows_state, register_column_commands, register_tool_window, to_color, to_pixels, tool_window, tool_window_toolbar,
+    toolbar_state,
 };
 use rustide_workspace::{EntrySources, ErrorListEntryId};
 use serde_json::{Value, json};
 
 use crate::{
-    error_list_columns::{ARRANGED_COLUMNS, COLUMNS_SETTING, DESCRIPTION, SEVERITY, error_list_content},
-    error_list_toolbar::{notice, toolbar_items},
+    error_list_columns::{ARRANGED_COLUMNS, error_list_content},
+    error_list_toolbar::{ToolbarBoxes, notice, toolbar_items},
     window_commands::{context_menu, placeholder_commands, show_command},
 };
 
@@ -50,7 +51,7 @@ pub fn register_error_list_window(app: &mut App, solution: &Entity<SolutionServi
     for command in placeholder_commands() {
         CommandDispatcher::register(app, command, None)?;
     }
-    SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    SettingsRegistry::register(app, &ERROR_COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     register_column_commands(app, ARRANGED_COLUMNS, |_| {})?;
     let service = ErrorListService::global(app);
     let window = app.new(|context| ErrorListWindow::new(service, solution, docking, context));
@@ -58,7 +59,7 @@ pub fn register_error_list_window(app: &mut App, solution: &Entity<SolutionServi
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Error List's window: its title, its toolbar, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. isScopeListOpen says whether the list of the scopes is open. The state error-list.entries holds all entries.",
+        "The Error List's window: its title, its toolbar, the text of its search box, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. isScopeListOpen says whether the list of the scopes is open. The state error-list.entries holds all entries.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -103,6 +104,10 @@ struct ErrorListWindow {
     source_box: ToolbarButtonBounds,
     /// Where the box with the scope was drawn last.
     scope_box: ToolbarButtonBounds,
+    /// The field in the search box.
+    search_field: Entity<TextField>,
+    /// The text that was searched for when the box was filled last.
+    filled_text: String,
     /// The title that the window was given last.
     given_title: String,
     /// Where a context menu was asked for by a right-click. It is opened at the next render, where a window is at hand.
@@ -117,21 +122,32 @@ impl ErrorListWindow {
     /// Creates the window that shows the entries of `service`.
     fn new(service: Entity<ErrorListService>, solution: &Entity<SolutionService>, docking: &Entity<DockingService>, context: &mut Context<'_, Self>) -> Self {
         let focus_handle = context.focus_handle();
-        let metrics = &ActiveTheme::of(context).metrics;
-        let (columns, severity_width) = (error_list_content(metrics), metrics.error_list_severity_width);
+        let theme = ActiveTheme::of(context);
+        let (columns, severity_width) = (error_list_content(&theme.metrics), theme.metrics.error_list_severity_width);
+        let style = TextFieldStyle {
+            caret: to_color(theme.colors.search_box_caret),
+            caret_width: to_pixels(theme.metrics.editor_caret_width),
+            selection: to_color(theme.colors.search_box_selection_fill),
+        };
+        let search_field = context.new(|field_context| TextField::new("", style, field_context).keeping_focus());
         let rows = service.read(context).rows(context);
         let (selecting, list_focus) = (service.clone(), focus_handle.clone());
         let list = context.new(|_| {
             let list = ColumnList::new("error-list", columns, rows, move |app| selecting.read(app).selection(), list_focus);
             // The column of the glyph is narrower than a column can be dragged elsewhere (ERRORLIST-017).
-            list.with_minimum_width(SEVERITY, severity_width)
+            list.with_minimum_width(ErrorColumn::Severity.id(), severity_width)
         });
         let mut subscriptions = vec![
             context.observe(&service, |this, _, context| this.refresh(context)),
             context.observe(solution, |this, _, context| this.refresh(context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<ErrorListEntryId>, context| this.handle_list_event(*event, context)),
+            context.subscribe(&search_field, |this, field, event: &TextFieldEvent, field_context| match event {
+                TextFieldEvent::Changed => this.search(field.read(field_context).text().to_owned(), field_context),
+                // What is typed is searched for at once, and the window handles Esc itself.
+                TextFieldEvent::Submitted(_) | TextFieldEvent::Cancelled => {}
+            }),
         ];
-        subscriptions.extend(follow_column_setting(&list, COLUMNS_SETTING, context));
+        subscriptions.extend(follow_column_setting(&list, ERROR_COLUMNS_SETTING, context));
         let mut window = Self {
             service,
             solution: solution.clone(),
@@ -141,6 +157,8 @@ impl ErrorListWindow {
             box_list: None,
             source_box: ToolbarButtonBounds::default(),
             scope_box: ToolbarButtonBounds::default(),
+            search_field,
+            filled_text: String::new(),
             given_title: WINDOW_TITLE.to_owned(),
             pending_context_menu: None,
             focus_handle,
@@ -152,12 +170,33 @@ impl ErrorListWindow {
 
     /// Shows the entries as they are now.
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
-        let title = self.service.read(context).title().to_owned();
+        let service = self.service.read(context);
+        let (title, search) = (service.title().to_owned(), service.search().to_owned());
         self.show_title(title, context);
+        if self.filled_text != search {
+            self.search_field.update(context, |field, field_context| {
+                if field.text() != search {
+                    field.set_text(&search, field_context);
+                }
+            });
+            self.filled_text = search;
+        }
         let rows = self.service.read(context).rows(context);
         let message = self.message(&rows, context).map(SharedString::from);
         self.list.update(context, |list, list_context| list.set_rows(rows, message, list_context));
         context.notify();
+    }
+
+    /// Shows only the entries with `text`, by the command for it. It runs after the current update.
+    fn search(&self, text: String, context: &mut Context<'_, Self>) {
+        // The box is filled with what a command searched for, and that needs no command of the user.
+        if self.service.read(context).search() == text {
+            return;
+        }
+        context.defer(move |app| {
+            let outcome = CommandDispatcher::run(SEARCH_ERRORS, &CommandArguments::default().with("text", text), app);
+            tracing::debug!(?outcome, "searching the Error List");
+        });
     }
 
     /// Makes `title` the one in the title bar, if it is another one than before (ERRORLIST-019). The tab keeps its own.
@@ -285,20 +324,43 @@ impl ErrorListWindow {
                 }
             }
         };
-        let items = toolbar_items(self.service.read(context), self.list.read(context).rows(), &theme.metrics, |scope_box, source_box| {
-            let opening_scopes = scope_box.opening(Rc::clone(&self.scope_box), open(SET_ERROR_SCOPE)).open_when(self.is_box_list_open(SET_ERROR_SCOPE));
-            let opening_sources =
-                source_box.opening(Rc::clone(&self.source_box), open(SELECT_ENTRY_SOURCES)).open_when(self.is_box_list_open(SELECT_ENTRY_SOURCES));
-            (opening_scopes, opening_sources)
+        let service = (self.service.read(context), &**context);
+        let items = toolbar_items(service, self.list.read(context).rows(), &theme.metrics, |boxes| ToolbarBoxes {
+            scope: boxes.scope.opening(Rc::clone(&self.scope_box), open(SET_ERROR_SCOPE)).open_when(self.is_box_list_open(SET_ERROR_SCOPE)),
+            sources: boxes.sources.opening(Rc::clone(&self.source_box), open(SELECT_ENTRY_SOURCES)).open_when(self.is_box_list_open(SELECT_ENTRY_SOURCES)),
+            search: boxes.search.with_field(self.search_field.clone()).with_cross(),
         });
-        div().flex_none().child(tool_window_toolbar(items, context))
+        div().flex_none().capture_key_down(context.listener(Self::toolbar_key_down)).child(tool_window_toolbar(items, context))
     }
 
-    /// Passes a key pressed in the window, but not in a control of its toolbar, on to the list.
+    /// Passes a key pressed in the window, but not in a control of its toolbar, on to the list. Esc, when the list has no use for it, clears the search
+    /// (ERRORLIST-022).
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if self.focus_handle.is_focused(window) && self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
+        if self.focus_handle.is_focused(window)
+            && (self.list.update(context, |list, list_context| list.key_down(event, list_context)) || self.clear_search_by(event, context))
+        {
             context.stop_propagation();
         }
+    }
+
+    /// Handles Esc in the search box before the box gets it: it empties the box, and goes on to the active document when that is empty (ERRORLIST-022).
+    fn toolbar_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.search_field.focus_handle(context).is_focused(window) && self.clear_search_by(event, context) {
+            context.stop_propagation();
+        }
+    }
+
+    /// Clears the search when `event` is Esc and there is one, by the command for it. Returns whether it does. It runs after the current update.
+    fn clear_search_by(&self, event: &KeyDownEvent, context: &mut Context<'_, Self>) -> bool {
+        let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
+        if !is_escape || self.search_field.read(context).text().is_empty() {
+            return false;
+        }
+        context.defer(|app| {
+            let outcome = CommandDispatcher::run(CLEAR_ERROR_SEARCH, &CommandArguments::default(), app);
+            tracing::debug!(?outcome, "clearing the search of the Error List");
+        });
+        true
     }
 
     /// Returns what a person sees of the window (ERRORLIST-064). Rows are on the screen only while the window is. An agent is not told the descriptions of
@@ -306,16 +368,19 @@ impl ErrorListWindow {
     fn state(&self, app: &App) -> Value {
         let (list, docking) = (self.list.read(app), self.docking.read(app));
         let is_scope_list_open = self.is_box_list_open(SET_ERROR_SCOPE);
-        let items = toolbar_items(self.service.read(app), list.rows(), &ActiveTheme::of(app).metrics, |scope_box, source_box| {
-            (scope_box.open_when(is_scope_list_open), source_box)
+        let service = self.service.read(app);
+        let items = toolbar_items((service, app), list.rows(), &ActiveTheme::of(app).metrics, |boxes| ToolbarBoxes {
+            scope: boxes.scope.open_when(is_scope_list_open),
+            ..boxes
         });
         let withheld = |rows: &ErrorListRows, position: usize| ErrorListService::withheld_description(rows.entry_at(position)?, app);
         let is_shown = docking.is_shown(ERROR_LIST_WINDOW);
-        let rows = if is_shown { list.rows_state_without(DESCRIPTION, withheld, app) } else { json!([]) };
+        let rows = if is_shown { list.rows_state_without(ErrorColumn::Description.id(), withheld, app) } else { json!([]) };
         json!({
             // It is read where it is drawn from.
             "title": docking.tool_window(ERROR_LIST_WINDOW).map(|registered| registered.entry.title().as_ref()),
             "toolbar": toolbar_state(&items, app),
+            "search": service.search(),
             "columns": list.columns_state(),
             "columnWidths": list.column_widths_state(app),
             "rows": rows,
@@ -352,9 +417,8 @@ impl Render for ErrorListWindow {
                 .text_color(to_color(theme.colors.text_secondary))
                 .child(text)
         });
-        div()
+        let whole = div()
             .id("error-list-window")
-            .key_context(ERROR_LIST_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .flex()
             .flex_col()
@@ -364,7 +428,9 @@ impl Render for ErrorListWindow {
             .children(left_out)
             .child(div().flex_1().min_h_0().child(self.list.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
-            .children(self.box_list.as_ref().map(|(_, popup, _)| popup.clone()))
+            .children(self.box_list.as_ref().map(|(_, popup, _)| popup.clone()));
+        // In the search box the keys of the list belong to its text.
+        if self.search_field.focus_handle(context).is_focused(window) { whole } else { whole.key_context(ERROR_LIST_KEY_CONTEXT) }
     }
 }
 

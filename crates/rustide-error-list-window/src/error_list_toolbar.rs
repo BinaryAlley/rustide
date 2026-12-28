@@ -1,24 +1,33 @@
 //! The toolbar of the Error List (ERRORLIST-002, ERRORLIST-010, ERRORLIST-011, ERRORLIST-062).
 
+use gpui::App;
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{
-    ErrorListRows, ErrorListService, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS, ToolbarButton, ToolbarDropDownBox,
-    ToolbarItem, ToolbarSearchBox, severity_icon,
+    CLEAR_ERROR_FILTERS, ErrorListRows, ErrorListService, SEARCH_ERRORS, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, TOGGLE_ERRORS, TOGGLE_MESSAGES,
+    TOGGLE_WARNINGS, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, severity_icon,
 };
 use rustide_workspace::Severity;
-
-use crate::window_commands::{CLEAR_ALL_FILTERS, SEARCH};
 
 /// The smallest number that is written with separators.
 const FIRST_SEPARATED: usize = 10_000;
 
-/// Returns the toolbar's controls, left to right, for the list of `service`, which shows `rows`. `prepare` gives the box of the scope and the box of the
-/// sources what they do when they are used in a window.
+/// The controls of the toolbar that a window gives what they do when they are used in it.
+pub(crate) struct ToolbarBoxes {
+    /// The box of the scope.
+    pub(crate) scope: ToolbarDropDownBox,
+    /// The box of the sources.
+    pub(crate) sources: ToolbarDropDownBox,
+    /// The search box.
+    pub(crate) search: ToolbarSearchBox,
+}
+
+/// Returns the toolbar's controls, left to right, for the list of `service`, which shows `rows`. `prepare` gives the boxes what they do when they are used in a
+/// window.
 pub(crate) fn toolbar_items(
-    service: &ErrorListService,
+    (service, app): (&ErrorListService, &App),
     rows: &ErrorListRows,
     metrics: &ThemeMetrics,
-    prepare: impl FnOnce(ToolbarDropDownBox, ToolbarDropDownBox) -> (ToolbarDropDownBox, ToolbarDropDownBox),
+    prepare: impl FnOnce(ToolbarBoxes) -> ToolbarBoxes,
 ) -> Vec<ToolbarItem> {
     let severity_button = |severity: Severity| {
         let (command, words, tooltip) = match severity {
@@ -30,20 +39,25 @@ pub(crate) fn toolbar_items(
         ToolbarItem::Button(ToolbarButton::new(command, severity_icon(severity), tooltip).with_text(text).checked(rows.shows(severity)))
     };
     let box_width = metrics.error_list_box_width;
-    let plain_scope_box = ToolbarDropDownBox::new(SET_ERROR_SCOPE, service.scope().label(), "Scope of the list", box_width);
-    let plain_source_box = ToolbarDropDownBox::new(SELECT_ENTRY_SOURCES, service.shown_sources().name(), "Source of the entries", box_width);
-    let (scope_box, source_box) = prepare(plain_scope_box, plain_source_box);
+    let boxes = prepare(ToolbarBoxes {
+        scope: ToolbarDropDownBox::new(SET_ERROR_SCOPE, service.scope().label(), "Scope of the list", box_width),
+        sources: ToolbarDropDownBox::new(SELECT_ENTRY_SOURCES, service.shown_sources().name(), "Source of the entries", box_width),
+        search: ToolbarSearchBox::new(SEARCH_ERRORS, "Search Error List", metrics.error_list_search_box_width),
+    });
+    let clear = ToolbarButton::new(CLEAR_ERROR_FILTERS, "clear-all-filters", "Clear All Filters")
+        .with_disabled_icon("clear-all-filters-disabled")
+        .checked(service.has_filters_to_clear(app));
     vec![
-        ToolbarItem::DropDownBox(scope_box),
+        ToolbarItem::DropDownBox(boxes.scope),
         ToolbarItem::Separator,
         severity_button(Severity::Error),
         severity_button(Severity::Warning),
         severity_button(Severity::Message),
         ToolbarItem::Separator,
-        ToolbarItem::Button(ToolbarButton::new(CLEAR_ALL_FILTERS, "clear-all-filters", "Clear All Filters")),
+        ToolbarItem::Button(clear),
         ToolbarItem::Separator,
-        ToolbarItem::DropDownBox(source_box),
-        ToolbarItem::SearchBox(ToolbarSearchBox::new(SEARCH, "Search Error List", metrics.error_list_search_box_width)),
+        ToolbarItem::DropDownBox(boxes.sources),
+        ToolbarItem::SearchBox(boxes.search),
     ]
 }
 

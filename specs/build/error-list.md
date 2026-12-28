@@ -128,7 +128,9 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   types (public documentation for the columns; "ignoring case" and "while typing" inferred). The order stays (public
   documentation). Esc with the focus in the window, or the box's cross, clears it (public documentation). The box looks
   and works like Solution Explorer's (SESEARCH) as far as it applies, and found letters are highlighted the same way
-  (THEMEDARK-118) (decision).
+  (THEMEDARK-118) (decision). The glyph is no text. Esc in the list clears a search first, and the next Esc leaves the
+  window. What an agent searches for is not looked for in a description that it is not told (MCPOPTIONS-054; decision,
+  2026-12-28).
 - **ERRORLIST-023** (stage 1) — Filters and search never delete entries and never change what a build reports
   (decision).
 

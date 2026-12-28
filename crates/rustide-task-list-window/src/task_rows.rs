@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use rustide_user_interface::{FileKey, ListRows, SortValue, StatePart};
+use rustide_user_interface::{FileKey, ListRows, SortValue, StatePart, contains_ignoring_capitals};
 use rustide_workspace::{EditLog, SourcePosition};
 
 use crate::{
@@ -349,18 +349,6 @@ impl ListRows for TaskRows {
     fn position(&self, key: TaskRowKey) -> Option<usize> {
         self.arrangement.positions.get(&key).copied()
     }
-}
-
-/// Returns whether `text` has `needle` in it, whatever the capitals of `text`. `needle` is in small letters and not empty.
-fn contains_ignoring_capitals(text: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    if text.is_ascii() {
-        // Most texts are, and for them nothing is copied.
-        return needle.is_ascii() && text.as_bytes().windows(needle.len()).any(|part| part.eq_ignore_ascii_case(needle.as_bytes()));
-    }
-    text.to_lowercase().contains(needle)
 }
 
 #[cfg(test)]

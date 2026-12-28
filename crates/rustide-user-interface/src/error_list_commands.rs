@@ -28,6 +28,12 @@ pub const TOGGLE_MESSAGES: CommandId = CommandId::new("error-list.toggle-message
 pub const SELECT_ENTRY_SOURCES: CommandId = CommandId::new("error-list.select-source");
 /// Chooses the files whose entries are shown: the Scope box (ERRORLIST-019).
 pub const SET_ERROR_SCOPE: CommandId = CommandId::new("error-list.set-scope");
+/// Shows only the entries with a text: the search box (ERRORLIST-022).
+pub const SEARCH_ERRORS: CommandId = CommandId::new("error-list.search");
+/// Empties the search box: Esc in the window (ERRORLIST-022).
+pub const CLEAR_ERROR_SEARCH: CommandId = CommandId::new("error-list.clear-search");
+/// Takes back everything that narrows the list (ERRORLIST-020).
+pub const CLEAR_ERROR_FILTERS: CommandId = CommandId::new("error-list.clear-all-filters");
 /// The key context of the Error List's window, where the shortcuts for its entries work.
 pub const ERROR_LIST_KEY_CONTEXT: &str = "ErrorList";
 
@@ -67,6 +73,14 @@ const SOURCES_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 const SCOPE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "scope",
     description: "The entries that are shown: entire-solution, current-project (those of the project of the active document or of the item selected in Solution Explorer, whichever was used last), current-document, changed-documents (those of the open documents with unsaved changes) or open-documents.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of the command that searches.
+const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "text",
+    description: "The text that the shown entries have in one of the columns shown, whatever its capitals. With an empty one all are shown.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -118,7 +132,7 @@ pub(crate) fn register_error_list_commands(app: &mut App, documents: &Entity<Doc
     register_view_commands(app)
 }
 
-/// Registers the commands that decide which entries are shown (ERRORLIST-019).
+/// Registers the commands that decide which entries are shown (ERRORLIST-019, ERRORLIST-020, ERRORLIST-022).
 ///
 /// # Errors
 ///
@@ -128,7 +142,25 @@ fn register_view_commands(app: &mut App) -> Result<(), CommandError> {
         ErrorListService::set_scope(handler_app, ListScope::from_argument(arguments.get("scope").unwrap_or_default())?);
         Ok(())
     });
-    CommandDispatcher::register(app, Command::new(SET_ERROR_SCOPE, "Scope").with_parameters(SCOPE_PARAMETERS), Some(set_scope))
+    CommandDispatcher::register(app, Command::new(SET_ERROR_SCOPE, "Scope").with_parameters(SCOPE_PARAMETERS), Some(set_scope))?;
+    let search: CommandHandler = Rc::new(|arguments, handler_app| {
+        ErrorListService::set_search(handler_app, arguments.get("text").unwrap_or_default());
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SEARCH_ERRORS, "Search Error List").with_parameters(SEARCH_PARAMETERS), Some(search))?;
+    let clear_search: CommandHandler = Rc::new(|_, handler_app| {
+        ErrorListService::set_search(handler_app, "");
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(CLEAR_ERROR_SEARCH, "Clear Search of Error List"), Some(clear_search))?;
+    let clear: CommandHandler = Rc::new(|_, handler_app| {
+        ErrorListService::clear_filters(handler_app);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(CLEAR_ERROR_FILTERS, "Clear All Filters").with_icon("clear-all-filters"), Some(clear))?;
+    let service = ErrorListService::global(app);
+    CommandDispatcher::set_enablement(app, CLEAR_ERROR_FILTERS, Rc::new(move |enabled_app| service.read(enabled_app).has_filters_to_clear(enabled_app)));
+    Ok(())
 }
 /// Returns the id in the argument `entry`.
 fn entry_id(arguments: &CommandArguments) -> Result<ErrorListEntryId, String> {

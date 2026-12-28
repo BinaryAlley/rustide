@@ -35,6 +35,11 @@ impl ErrorListRows {
         &self.snapshot
     }
 
+    /// Returns the text that these entries were searched for, in small letters. It is empty when nothing was searched for.
+    pub fn search(&self) -> &str {
+        self.arrangement.as_ref().map_or("", |arrangement| arrangement.search())
+    }
+
     /// Returns whether entries of `severity` are shown.
     pub fn shows(&self, severity: Severity) -> bool {
         self.shown.contains(&Some(severity))

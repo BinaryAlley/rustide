@@ -4,7 +4,7 @@ use std::{collections::HashMap, path::Path};
 
 use rustide_workspace::{ErrorListEntryId, ErrorListSnapshot, ListedEntry, Severity};
 
-use crate::{FileKey, error_list_view::ErrorListView};
+use crate::{ErrorColumn, FileKey, contains_ignoring_capitals, error_list_view::ErrorListView};
 
 /// Which entries of a snapshot are shown while the user has narrowed the list, and in which order. Working it out looks at every entry, so it is work for the
 /// background (ERRORLIST-040).
@@ -16,6 +16,8 @@ pub(crate) struct ErrorListArrangement {
     positions: HashMap<ErrorListEntryId, usize>,
     /// How many entries of each severity are shown, in the order of [`severity_index`].
     counts: [usize; 3],
+    /// The text that was searched for, in small letters.
+    search: String,
 }
 
 /// The keys of the files that entries name, each worked out once: many entries are in one file.
@@ -26,10 +28,10 @@ impl ErrorListArrangement {
     /// Works out which entries of `snapshot` are shown with `view`.
     pub(crate) fn new(snapshot: &ErrorListSnapshot, view: &ErrorListView) -> Self {
         let mut keys = FileKeys::default();
-        let mut arrangement = Self::default();
+        let mut arrangement = Self { search: view.showing.search.clone(), ..Self::default() };
         for (position, listed) in snapshot.entries().iter().enumerate() {
             let severity = listed.entry.severity;
-            if !view.shown.contains(&Some(severity)) || !is_in_scope(listed, view, &mut keys) {
+            if !view.showing.shown.contains(&Some(severity)) || !is_in_scope(listed, view, &mut keys) || !is_found(listed, view) {
                 continue;
             }
             arrangement.positions.insert(listed.id, arrangement.rows.len());
@@ -39,6 +41,11 @@ impl ErrorListArrangement {
             }
         }
         arrangement
+    }
+
+    /// Returns the text that was searched for, in small letters.
+    pub(crate) fn search(&self) -> &str {
+        &self.search
     }
 
     /// Returns how many rows there are.
@@ -74,6 +81,19 @@ fn is_in_scope<'list>(listed: &'list ListedEntry, view: &ErrorListView, keys: &m
     let file = listed.entry.place.as_ref().map(|place| keys.of(&place.path));
     let project = listed.entry.project.as_ref().map(|known| keys.of(&known.path));
     view.scope.holds(file.as_ref(), project.as_ref())
+}
+
+/// Returns whether `listed` has the text that `view` searches for in a column shown. The glyph is no text, and a description that whoever searched is not told
+/// is passed over (ERRORLIST-022, MCPOPTIONS-054).
+fn is_found(listed: &ListedEntry, view: &ErrorListView) -> bool {
+    let showing = &view.showing;
+    let is_searched = |column: ErrorColumn| match column {
+        ErrorColumn::Severity => false,
+        ErrorColumn::Description => listed.entry.place.as_ref().is_none_or(|place| (showing.is_told)(&place.path)),
+        ErrorColumn::Code | ErrorColumn::Project | ErrorColumn::File | ErrorColumn::Line => true,
+    };
+    let has_text = |column: ErrorColumn| contains_ignoring_capitals(&column.text(listed), &showing.search) && is_searched(column);
+    showing.search.is_empty() || showing.columns.iter().copied().any(has_text)
 }
 
 /// Returns where the count of `severity` is.

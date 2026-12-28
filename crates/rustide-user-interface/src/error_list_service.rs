@@ -2,7 +2,6 @@
 
 use std::{
     collections::BTreeSet,
-    mem,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Weak},
@@ -10,17 +9,19 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use rustide_commands::CommandOrigin;
 use rustide_language::DocumentDiagnostics;
 use rustide_text::TextSnapshot;
 use rustide_workspace::{EntryPlace, EntryProject, EntrySources, ErrorListEntryId, ListedEntry, LiveReport, Severity, SharedErrorList, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, ErrorListRows, ErrorListSource, FileAccess, ListRows as _, ListScope, ListSelection,
-    ProjectUsedLast, ScopeDocument, SelectionChange, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, drop_in_background,
+    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, ERROR_COLUMNS_SETTING, ErrorColumn, ErrorListRows, ErrorListSource,
+    FileAccess, ListRows as _, ListScope, ListSelection, ProjectUsedLast, ScopeDocument, SelectionChange, Setting, SettingsRegistry, SolutionService,
+    StatePart, StateRegistry, drop_in_background,
     error_list_arrangement::ErrorListArrangement,
     error_list_rows::shown_severities,
-    error_list_view::{ChosenErrorView, WINDOW_TITLE},
+    error_list_view::{ChosenErrorView, ErrorListShowing, WINDOW_TITLE},
     tool_window_in_use::ToolWindowInUse,
 };
 
@@ -80,6 +81,10 @@ pub struct ErrorListService {
     selection: ListSelection<ErrorListRows>,
     /// The scope (ERRORLIST-019). It is the entire solution each time Rustide starts.
     scope: ListScope,
+    /// The text of the search box, as it was typed (ERRORLIST-022).
+    search: String,
+    /// On whose behalf it was searched for.
+    searched_by: CommandOrigin,
     /// The open documents, once the shell has them.
     documents: Option<Entity<DocumentWell>>,
     /// The file of the active document when the documents were looked at last.
@@ -88,8 +93,8 @@ pub struct ErrorListService {
     open: Vec<ScopeDocument>,
     /// The tree of the solution when the scope asked for it last, to see whether it is another one now.
     tree_seen: Option<Weak<SolutionTree>>,
-    /// The severities shown when the settings were looked at last.
-    shown_seen: [Option<Severity>; 3],
+    /// The severities and the columns shown when the settings were looked at last.
+    shown_seen: ([Option<Severity>; 3], Vec<ErrorColumn>),
     /// The rows that the last round came to, or `None` while the severities alone decide what is shown.
     arranged: Option<ErrorListRows>,
     /// The title of the window with these rows.
@@ -146,6 +151,37 @@ impl ErrorListService {
                 this.arrange_afresh(context);
             }
         });
+    }
+
+    /// Returns the text of the search box.
+    pub fn search(&self) -> &str {
+        &self.search
+    }
+
+    /// Returns whether Clear All Filters has something to take back: a scope, a search or a hidden severity (ERRORLIST-020).
+    pub fn has_filters_to_clear(&self, app: &App) -> bool {
+        !self.is_plain() || shown_now(app).contains(&None)
+    }
+
+    /// Shows only the entries with `text` in a column shown, on behalf of whoever runs this. An empty one shows all.
+    pub(crate) fn set_search(app: &mut App, text: &str) {
+        Self::global(app).update(app, |this, context| {
+            let origin = CommandDispatcher::origin(context);
+            if this.search != text || this.searched_by != origin {
+                text.clone_into(&mut this.search);
+                this.searched_by = origin;
+                this.arrange_afresh(context);
+            }
+        });
+    }
+
+    /// Shows every entry again: of the entire solution, whatever its text and its severity (ERRORLIST-020).
+    pub(crate) fn clear_filters(app: &mut App) {
+        for severity in [Severity::Error, Severity::Warning, Severity::Message] {
+            SettingsRegistry::set(app, shown_setting(severity), true);
+        }
+        Self::set_scope(app, ListScope::EntireSolution);
+        Self::set_search(app, "");
     }
 
     /// Makes the scope follow `documents`, the open solution and where the user works.
@@ -254,7 +290,7 @@ impl ErrorListService {
         StateRegistry::register_long(
             app,
             "error-list.entries",
-            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
+            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; the text of the search box; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
             Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
@@ -279,11 +315,13 @@ impl ErrorListService {
             shown_sources: EntrySources::default(),
             selection: ListSelection::default(),
             scope: ListScope::default(),
+            search: String::new(),
+            searched_by: CommandOrigin::User,
             documents: None,
             active_path: None,
             open: Vec::new(),
             tree_seen: None,
-            shown_seen: shown_now(context),
+            shown_seen: (shown_now(context), columns_now(context)),
             arranged: None,
             title: WINDOW_TITLE.to_owned(),
             round: None,
@@ -294,7 +332,7 @@ impl ErrorListService {
 
     /// Returns whether the severities alone decide what is shown, for which nothing has to be worked out.
     fn is_plain(&self) -> bool {
-        self.scope == ListScope::EntireSolution
+        self.scope == ListScope::EntireSolution && self.search.is_empty()
     }
 
     /// Shows the entries that were published.
@@ -308,10 +346,11 @@ impl ErrorListService {
         }
     }
 
-    /// Shows or hides the severities as the settings say.
+    /// Shows or hides the severities as the settings say, and searches the columns that they show.
     fn follow_settings(&mut self, context: &mut Context<'_, Self>) {
-        let shown = shown_now(context);
-        if mem::replace(&mut self.shown_seen, shown) != shown {
+        let now = (shown_now(context), columns_now(context));
+        if self.shown_seen != now {
+            self.shown_seen = now;
             self.arrange_afresh(context);
         }
     }
@@ -360,7 +399,7 @@ impl ErrorListService {
         let (snapshot, chosen) = (self.list.snapshot(), self.chosen_view(context));
         self.round = Some(context.spawn(async move |service, task_context| {
             let working = task_context.background_spawn(async move {
-                let (title, shown, view) = (chosen.title(), chosen.shown, chosen.resolve());
+                let (title, shown, view) = (chosen.title(), chosen.showing.shown, chosen.resolve());
                 let arrangement = Arc::new(ErrorListArrangement::new(&snapshot, &view));
                 (title, ErrorListRows::arranged(snapshot, shown, arrangement))
             });
@@ -387,7 +426,14 @@ impl ErrorListService {
         let tree = SolutionService::main(context).and_then(|solution| solution.read(context).tree());
         self.tree_seen = tree.as_ref().map(Arc::downgrade);
         let selected_project = ProjectUsedLast::of_selected_item(context).map(Path::to_path_buf);
-        ChosenErrorView { scope: self.scope, documents, tree, selected_project, shown: shown_now(context) }
+        let check = FileAccess::of(context, self.searched_by).for_listed_texts(context);
+        let showing = ErrorListShowing {
+            shown: shown_now(context),
+            search: self.search.to_lowercase(),
+            is_told: Box::new(move |path| check(path).is_ok()),
+            columns: columns_now(context),
+        };
+        ChosenErrorView { scope: self.scope, documents, tree, selected_project, showing }
     }
 
     /// Tells the list what happened in the user interface, and makes it follow in the background.
@@ -439,6 +485,7 @@ impl ErrorListService {
             "showsMessages": rows.shows(Severity::Message),
             "shownSources": self.shown_sources.name(),
             "scope": self.scope.name(),
+            "search": self.search,
             "isArranging": self.round.is_some(),
             "buildNumber": snapshot.run_number(),
             "hasLeftOutEntries": snapshot.left_out_count() > 0,
@@ -503,6 +550,11 @@ fn follow_edits(list: &SharedErrorList, event: DocumentEditsEvent<'_>) {
 /// Returns the severities that the settings show, in the order of their entries.
 fn shown_now(app: &App) -> [Option<Severity>; 3] {
     shown_severities(|severity| SettingsRegistry::get(app, shown_setting(severity)))
+}
+
+/// Returns the columns that the settings show, left to right.
+fn columns_now(app: &App) -> Vec<ErrorColumn> {
+    ErrorColumn::shown(&SettingsRegistry::get(app, &ERROR_COLUMNS_SETTING))
 }
 
 /// Returns what automation calls `severity`.

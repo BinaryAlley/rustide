@@ -10,6 +10,7 @@ mod many_entries;
 mod opening_entries;
 mod sample_document;
 mod scope;
+mod search;
 mod selecting_entries;
 mod severity_buttons;
 mod toolbar;

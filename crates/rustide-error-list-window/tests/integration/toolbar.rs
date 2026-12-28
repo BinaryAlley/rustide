@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use crate::error_list_shell::{ErrorListShell, bounds_of, click, control_selector, homeless, text_in};
 
-/// The controls of later stages: each is there and drawn in the red.
-const LATER: [&str; 2] = ["error-list.clear-all-filters", "error-list.search"];
+/// The button that takes the filters back and the search box.
+const FILTERS: [&str; 2] = ["error-list.clear-all-filters", "error-list.search"];
 
 /// The box with the scope.
 const SCOPE: &str = "error-list.set-scope";
@@ -41,10 +41,10 @@ fn toolbar_when_read_should_list_every_control_of_the_spec() {
         json!(["button", "error-list.toggle-warnings", "0 Warnings", true]),
         json!(["button", "error-list.toggle-messages", "0 Messages", true]),
         separator.clone(),
-        json!(["button", "error-list.clear-all-filters", "", false]),
+        json!(["button", "error-list.clear-all-filters", "", true]),
         separator,
         json!(["dropDownBox", SOURCE, "Build + Live Analysis", true]),
-        json!(["searchBox", "error-list.search", "Search Error List", false]),
+        json!(["searchBox", "error-list.search", "Search Error List", true]),
     ];
     assert_eq!(listed, expected);
 }
@@ -86,7 +86,7 @@ fn toolbar_when_drawn_should_place_the_controls_from_left_to_right() {
     let mut window = shell.open_window();
 
     // Assert
-    let [clear, search] = LATER.map(|command| bounds_of(&mut window, control_selector(command)));
+    let [clear, search] = FILTERS.map(|command| bounds_of(&mut window, control_selector(command)));
     let [scope, source] = [SCOPE, SOURCE].map(|command| bounds_of(&mut window, control_selector(command)));
     let [errors, warnings, messages] = TOGGLES.map(|command| bounds_of(&mut window, control_selector(command)));
     let bounds = [scope, errors, warnings, messages, clear, source, search];
@@ -121,25 +121,6 @@ fn toolbar_when_the_window_is_narrow_should_shrink_the_search_box_first() {
     assert!(search_widths.is_sorted_by(|wider, narrower| wider >= narrower), "widths: {search_widths:?}");
     assert!(search_widths.iter().any(|width| *width < search_widths[0] && *width > px(80.0)), "it does not shrink step by step: {search_widths:?}");
     assert_eq!(search_widths.last(), Some(&px(80.0)), "widths: {search_widths:?}");
-}
-
-/// Covers NOTDONE-003 and AGENTS.md rule 30: the controls of later stages say that they do nothing yet, and change nothing, whether run or clicked.
-#[test]
-fn run_when_a_control_is_of_a_later_stage_should_say_that_it_is_not_implemented() {
-    // Arrange
-    let mut shell = ErrorListShell::with_entries([homeless(Severity::Error, "error")]).expect("the shell can be set up");
-    let mut window = shell.open_window();
-    shell.select("error", "only");
-
-    for command in LATER {
-        // Act
-        let outcome = shell.run(command, &[]);
-        click(&mut window, control_selector(command));
-
-        // Assert
-        assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "command: {command}, outcome: {outcome:?}");
-        assert_eq!((shell.descriptions(), shell.selected()), (vec!["error".to_owned()], vec!["error".to_owned()]), "command: {command}");
-    }
 }
 
 /// Covers DIAG-055 and ERRORLIST-061: the box says whose entries are shown, and a name that is no source changes nothing.

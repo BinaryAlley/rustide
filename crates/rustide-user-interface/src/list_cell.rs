@@ -9,6 +9,7 @@ use rustide_theme::Theme;
 use crate::{
     CellTone, CheckState, RowExpansion, single_line,
     single_line::{long_line, single_line_of_parts},
+    text_search::matches_ignoring_capitals,
     to_color,
 };
 
@@ -131,6 +132,14 @@ impl ListCell {
         let is_in_text = |found: &Range<usize>| !found.is_empty() && self.text.get(found.clone()).is_some();
         self.matches = matches.into_iter().filter(is_in_text).collect();
         self
+    }
+
+    /// Returns the cell with every place of its text filled where `needle` stands, whatever the capitals, as what the search box of the list found. `needle` is
+    /// in small letters, and an empty one is nowhere.
+    #[must_use]
+    pub fn with_search(self, needle: &str) -> Self {
+        let matches = matches_ignoring_capitals(&self.text, needle);
+        self.with_matches(matches)
     }
 
     /// Returns the cell with the part `name` of its text filled as the name of a symbol whose uses were searched (FINDREF-008). A part that is not in the text

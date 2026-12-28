@@ -97,6 +97,7 @@ mod environment_general_page;
 mod environment_settings;
 mod error;
 mod error_list_arrangement;
+mod error_list_column;
 mod error_list_commands;
 mod error_list_rows;
 mod error_list_service;
@@ -327,6 +328,7 @@ mod text_mark_kind;
 mod text_measure;
 mod text_part;
 mod text_rows;
+mod text_search;
 mod text_step;
 mod text_surface;
 mod text_surface_focus;
@@ -481,9 +483,10 @@ pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};
 pub use environment_general_page::register_environment_general_page;
 pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, QuestionError, RegistrationError};
+pub use error_list_column::{ERROR_COLUMNS_SETTING, ErrorColumn};
 pub use error_list_commands::{
-    ERROR_LIST_KEY_CONTEXT, OPEN_ENTRY, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, TOGGLE_ERRORS, TOGGLE_MESSAGES,
-    TOGGLE_WARNINGS,
+    CLEAR_ERROR_FILTERS, CLEAR_ERROR_SEARCH, ERROR_LIST_KEY_CONTEXT, OPEN_ENTRY, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES,
+    SET_ERROR_SCOPE, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS,
 };
 pub use error_list_rows::ErrorListRows;
 pub use error_list_service::{ErrorListService, severity_name};
@@ -661,6 +664,7 @@ pub use text_lines::TextLines;
 pub use text_mark_kind::TextMarkKind;
 pub use text_measure::text_width;
 pub use text_part::{SEARCH_CLOSED_TO_AGENTS, TextPart};
+pub use text_search::{contains_ignoring_capitals, matches_ignoring_capitals};
 pub use text_step::TextStep;
 pub use text_surface::TextSurface;
 pub use text_surface_focus::TextSurfaceFocus;

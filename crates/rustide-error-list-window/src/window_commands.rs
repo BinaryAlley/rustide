@@ -6,10 +6,6 @@ use rustide_user_interface::{ERROR_LIST_KEY_CONTEXT, RUN_PROGRAMS};
 
 /// View > Error List (BUILDBASE-003).
 const SHOW_ERROR_LIST: CommandId = CommandId::new("view.error-list");
-/// Toolbar: Clear All Filters (ERRORLIST-020).
-pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("error-list.clear-all-filters");
-/// Toolbar: the search box (ERRORLIST-022).
-pub(crate) const SEARCH: CommandId = CommandId::new("error-list.search");
 /// Context menu: Copy (ERRORLIST-045).
 const COPY: CommandId = CommandId::new("error-list.copy");
 /// Context menu: Copy Row (ERRORLIST-045).
@@ -26,12 +22,10 @@ pub(crate) const fn show_command() -> Command {
     Command::new(SHOW_ERROR_LIST, "Error List").with_shortcut("Ctrl+W, E").with_more_shortcuts(&["Ctrl+\\, E"]).with_icon("error-list")
 }
 
-/// Returns the commands of the toolbar and the context menu that do nothing yet. Only Show Error Help starts another program (ERRORLIST-063).
-pub(crate) fn placeholder_commands() -> [Command; 7] {
+/// Returns the commands of the context menu that do nothing yet. Only Show Error Help starts another program (ERRORLIST-063).
+pub(crate) fn placeholder_commands() -> [Command; 5] {
     let in_the_list = |command: Command| command.with_shortcut_context(ERROR_LIST_KEY_CONTEXT);
     [
-        Command::new(CLEAR_ALL_FILTERS, "Clear All Filters").with_icon("clear-all-filters"),
-        Command::new(SEARCH, "Search Error List"),
         in_the_list(Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_icon("copy")),
         in_the_list(Command::new(COPY_ROW, "Copy Row").with_shortcut("Ctrl+Shift+C")),
         in_the_list(Command::new(SHOW_HELP, "Show Error Help").with_shortcut("F1"))
