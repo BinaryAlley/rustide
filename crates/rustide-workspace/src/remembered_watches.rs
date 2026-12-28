@@ -40,8 +40,8 @@ pub struct RememberedWatches {
 }
 
 impl RememberedWatches {
-    /// Reads what is remembered in `folder`, or returns `None` when nothing is, or nothing that makes sense. Expressions that make no sense and those beyond the
-    /// limits are left out.
+    /// Reads what is remembered in `folder`, or returns `None` when nothing is, or nothing that makes sense. Expressions that make no sense and those beyond
+    /// the limits are left out.
     pub fn read(folder: &SolutionStateFolder) -> Option<Self> {
         let mut read = Self::default();
         for value in read_list_at_most(folder, FILE_NAME, KIND, LENGTH_LIMIT)? {
@@ -60,7 +60,8 @@ impl RememberedWatches {
     ///
     /// Returns [`SolutionStateError::Unwritable`] when the folder says so.
     pub fn write(&self, folder: &SolutionStateFolder) -> Result<(), SolutionStateError> {
-        let watches = (1_u32..).zip(&self.windows).flat_map(|(number, window)| window.iter().map(move |expression| json!({ WINDOW: number, EXPRESSION: expression })));
+        let watches =
+            (1_u32..).zip(&self.windows).flat_map(|(number, window)| window.iter().map(move |expression| json!({ WINDOW: number, EXPRESSION: expression })));
         write_list(folder, FILE_NAME, KIND, watches.collect())
     }
 }
@@ -70,5 +71,6 @@ fn watch_from_json(value: &Value) -> Option<(usize, &str)> {
     let number = usize::try_from(value.get(WINDOW)?.as_u64()?).ok()?;
     let expression = value.get(EXPRESSION)?.as_str()?;
     let makes_sense = !expression.trim().is_empty() && !expression.contains(char::is_control) && expression.encode_utf16().nth(LONGEST_WATCH).is_none();
-    Some((number.checked_sub(1)?, expression)).filter(|_| makes_sense)
+    let index = number.checked_sub(1)?;
+    makes_sense.then_some((index, expression))
 }
