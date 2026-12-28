@@ -6,14 +6,16 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, Modifiers, point, px};
+use gpui::{App, Entity, Focusable as _, Modifiers, VisualTestContext, point, px};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_editor::EditorModel;
+use rustide_editor_view::ComparisonDocument;
 use rustide_language::{
     ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionId, QuickActionKind, QuickActionList,
     QuickActionListId, QuickActionObstacle, Utf16Place, fixtures::FakeLanguageService,
 };
 use rustide_testkit::link_folder;
-use rustide_text::TextVersion;
+use rustide_text::{ComparedSide, TextVersion};
 use rustide_user_interface::{
     AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, FolderPlace, LanguageHostStops, LanguageKnowledge, StateRegistry, StatusMessage,
 };
@@ -21,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::{
     agent_operations::operation_of,
+    comparison_document::{compare, open_main_window, side},
     editor_context_menu::right_click,
     editor_fixture::EditorFixture,
     quick_actions::{GLYPH, SAMPLE, action, editor_with_actions, select, shell_with_actions, wait},
@@ -780,6 +783,7 @@ fn apply_when_a_file_stops_the_action_of_an_agent_should_judge_its_name_when_it_
     assert!(before.contains("'Shelf.cs' has changed"), "{before}");
     assert!(after.contains("failed") && after.contains("cannot be applied") && !after.contains("Shelf"), "{after}");
 }
+
 /// Covers QUICKACT-006: a menu that was asked for while the keyboard was elsewhere, as in a tool window, opens with a late answer when the keyboard is still
 /// there. So does one that was asked for by a click on the glyph, which brings the keyboard into the text.
 #[test]
@@ -864,3 +868,142 @@ fn quick_actions_when_cancelled_should_be_asked_for_only_by_the_next_command() {
     assert!(is_menu_open(&shell.fixture));
 }
 
+/// The text of the file in a comparison.
+const COMPARED: &str = "\nclass New\n{\n}\n";
+
+/// A comparison with the keyboard, of a file without a tab for which actions are offered.
+struct ComparedActions {
+    /// The editor.
+    fixture: EditorFixture,
+    /// The language service.
+    service: Arc<FakeLanguageService>,
+    /// The window.
+    window: VisualTestContext,
+    /// The file.
+    file: PathBuf,
+    /// The comparison.
+    comparison: Entity<ComparisonDocument>,
+}
+
+impl ComparedActions {
+    /// Opens the comparison of [`COMPARED`] with an earlier text.
+    fn new() -> Result<Self, String> {
+        let mut fixture = EditorFixture::new()?;
+        let service = Arc::new(FakeLanguageService::default());
+        service.offer_quick_actions(actions());
+        fixture.classify_csharp_semantically_with(&service);
+        let (file, comparison) = compare(&fixture, "\nclass Old\n{\n}\n", COMPARED)?;
+        let window = open_main_window(&mut fixture, &comparison)?;
+        fixture.wait_for_structure();
+        wait(&fixture, 250);
+        Ok(Self { fixture, service, window, file, comparison })
+    }
+
+    /// Opens the menu, chooses its first action, and answers with `changes`.
+    fn choose_first(&mut self, changes: Vec<ChangedFile>) {
+        for key in ["ctrl-.", "enter"] {
+            self.window.simulate_keystrokes(key);
+            self.window.run_until_parked();
+        }
+        self.answer(changes);
+    }
+
+    /// Answers the request for the changes of the action with `changes`.
+    fn answer(&self, changes: Vec<ChangedFile>) {
+        self.service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(changes)));
+        self.fixture.settle();
+    }
+
+    /// Returns which text of the file the language service was told of.
+    fn version(&self) -> ChangedText {
+        let version = self.fixture.context.read(|app| self.comparison.read(app).document().read(app).model().map(EditorModel::version));
+        ChangedText::Open(version.unwrap_or_default())
+    }
+
+    /// Returns the text of the file's own tab and whether it has unsaved changes, or `None` when it has no tab.
+    fn in_tab(&self) -> Option<(String, bool)> {
+        self.fixture.context.read(|app| {
+            let entry = self.fixture.documents.read(app).find(&self.file)?;
+            Some((entry.text_snapshot(app)?.to_text(), entry.is_dirty(app)))
+        })
+    }
+
+    /// Returns the text at the right.
+    fn text(&self) -> String {
+        side(&self.fixture, &self.comparison, ComparedSide::Right).map_or_default(|(text, ..)| text)
+    }
+
+    /// Returns whether the comparison is the active tab and has the keyboard.
+    fn is_in_front(&mut self) -> bool {
+        let id = self.comparison.entity_id();
+        let is_active = self.fixture.context.read(|app| self.fixture.documents.read(app).active().is_some_and(|entry| entry.view().entity_id() == id));
+        is_active && self.window.update(|window, app| self.comparison.focus_handle(app).contains_focused(window, app))
+    }
+}
+
+/// Covers QUICKACT-012 with COMPARE-049: an action in a comparison gives the document its tab, behind the comparison, which keeps the keyboard. Undo there
+/// takes the action back.
+#[test]
+fn apply_when_a_comparison_has_the_keyboard_should_give_the_document_a_tab_behind_it() {
+    // Arrange
+    let mut shell = ComparedActions::new().expect("the comparison opens");
+    let had_tab = shell.in_tab().is_some();
+    let change = change_at_start(&shell.file, shell.version());
+
+    // Act
+    shell.choose_first(vec![change]);
+    let (in_tab, text, is_in_front) = (shell.in_tab(), shell.text(), shell.is_in_front());
+    shell.window.simulate_keystrokes("ctrl-z");
+    shell.window.run_until_parked();
+
+    // Assert
+    let changed = format!("{ADDED}{COMPARED}");
+    assert!(!had_tab && is_in_front, "had a tab: {had_tab}, is in front: {is_in_front}");
+    assert_eq!((in_tab, text), (Some((changed.clone(), true)), changed), "{}", status_bar(&shell.fixture));
+    assert_eq!((shell.text().as_str(), shell.in_tab()), (COMPARED, Some((COMPARED.to_owned(), false))));
+    assert!(shell.is_in_front());
+}
+
+/// Covers QUICKACT-028 with COMPARE-049: an action in a comparison that does not go through leaves the document without a tab, and the comparison goes on.
+#[test]
+fn apply_when_a_change_in_a_comparison_does_not_fit_should_leave_no_tab() {
+    // Arrange
+    let mut shell = ComparedActions::new().expect("the comparison opens");
+    let edits = vec![ChangedPlace { range: Utf16Place::new(900)..Utf16Place::new(901), text: String::new() }];
+    let change = ChangedFile { edits, ..change_at_start(&shell.file, shell.version()) };
+
+    // Act
+    shell.choose_first(vec![change]);
+
+    // Assert
+    assert!(status_bar(&shell.fixture).contains("cannot be applied"), "{}", status_bar(&shell.fixture));
+    assert_eq!((shell.text().as_str(), shell.in_tab()), (COMPARED, None));
+    assert!(shell.is_in_front());
+    shell.fixture.type_text("ab");
+    assert_ne!(shell.text(), COMPARED, "the text can still be edited");
+}
+
+/// Covers QUICKACT-012 with COMPARE-049: an action in another file changes a document that only a comparison behind it has open. The file in front stays there,
+/// and one Undo takes back both.
+#[test]
+fn apply_when_another_file_is_only_compared_should_change_it_and_stay_in_front() {
+    // Arrange
+    let shell = ComparedActions::new().expect("the comparison opens");
+    let cart = shell.fixture.open("Cart.cs", SAMPLE).expect("the file opens");
+    select(&shell.fixture, 3, 3);
+    wait(&shell.fixture, 250);
+    let list = shell.fixture.state().pointer("/quickActions/list").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let compared = change_at_start(&shell.file, shell.version());
+
+    // Act
+    shell.fixture.run(APPLY, &[("list", &list), ("action", "1")]);
+    shell.answer(vec![change_at_start(&cart, text_of_call(&shell.service, 0)), compared]);
+    let (in_front, text, in_tab) = (active_file(&shell.fixture), shell.fixture.text(), shell.in_tab());
+    shell.fixture.run("edit.undo", &[]);
+    shell.fixture.settle();
+
+    // Assert
+    assert_eq!((in_front, text), (cart, format!("{ADDED}{SAMPLE}")), "{}", status_bar(&shell.fixture));
+    assert_eq!(in_tab, Some((format!("{ADDED}{COMPARED}"), true)));
+    assert_eq!((shell.fixture.text().as_str(), shell.text().as_str()), (SAMPLE, COMPARED));
+}

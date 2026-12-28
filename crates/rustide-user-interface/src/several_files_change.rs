@@ -170,17 +170,21 @@ impl SeveralFilesChange {
         outcome
     }
 
-    /// Returns the documents of the files `wanted`, and those among them that were not open and are opened now, behind the others.
+    /// Returns the documents of the files `wanted`, and those among them that had no tab and get one now, behind the others: they were not open, or only shown
+    /// beside something else, as in a comparison (COMPARE-049).
     ///
     /// # Errors
     ///
     /// Returns which file cannot be opened. None is then.
     fn open(&self, wanted: &[Arc<WantedFile>], app: &mut App) -> Result<(Vec<DocumentToChange>, Vec<DocumentEntry>), FileChangesError> {
         let well = main_document_well(app).ok_or(FileChangesError::NoDocumentWell)?;
-        let open_files = OpenFiles::now(app);
+        let (open_files, beside) = (OpenFiles::now(app), OpenFiles::shown_beside(app));
         let mut opened_for_it = Vec::new();
         let mut open_one = |file: &Arc<WantedFile>, open_app: &mut App| {
             let entry = if let Some(entry) = open_files.of_key(&file.key) {
+                entry.clone()
+            } else if let Some(entry) = beside.of_key(&file.key) {
+                opened_for_it.push(entry.clone());
                 entry.clone()
             } else {
                 file.check_closed()?;
@@ -331,10 +335,10 @@ async fn wait_for_unknown_documents(app: &mut AsyncApp) {
 /// Returns that there are too many, which one stands in the way because somebody else changes it or no editor opens it, or which document has another version
 /// than the one that the edits are for.
 fn hold_closed(wanted: &[Arc<WantedFile>], app: &mut App) -> Result<(Vec<Arc<WantedFile>>, FileHold, EncodingDetection), FileChangesError> {
-    let open_files = OpenFiles::now(app);
+    let (open_files, beside) = (OpenFiles::now(app), OpenFiles::shown_beside(app));
     let mut closed = Vec::new();
     for file in wanted {
-        match open_files.of_key(&file.key) {
+        match open_files.of_key(&file.key).or_else(|| beside.of_key(&file.key)) {
             Some(entry) => entry.text_snapshot(app).map_or(Ok(()), |text| file.check_version(&text))?,
             None => closed.push(Arc::clone(file)),
         }

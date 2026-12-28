@@ -32,7 +32,17 @@ pub struct OpenFiles {
 impl OpenFiles {
     /// Returns the documents that are open now in the main window.
     pub fn now(app: &App) -> Self {
-        let mut files = Self { documents: open_documents(app), ..Self::default() };
+        Self::of(open_documents(app), app)
+    }
+
+    /// Returns the documents that tabs show beside something else, as a comparison does (COMPARE-049). One can have a tab of its own too.
+    pub(crate) fn shown_beside(app: &App) -> Self {
+        Self::of(open_documents(app).iter().filter_map(|entry| entry.document_shown(app)).collect(), app)
+    }
+
+    /// Returns `documents`, to be found by their files.
+    fn of(documents: Vec<DocumentEntry>, app: &App) -> Self {
+        let mut files = Self { documents, ..Self::default() };
         for (place, entry) in files.documents.iter().enumerate() {
             let known = entry.destination(app);
             files.has_unknown |= known.is_none() && entry.is_loading(app);
