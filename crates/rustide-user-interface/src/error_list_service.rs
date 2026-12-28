@@ -1,6 +1,7 @@
 //! The [`ErrorListService`] type.
 
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     path::{Path, PathBuf},
     rc::Rc,
@@ -8,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_language::DocumentDiagnostics;
 use rustide_text::TextSnapshot;
@@ -20,6 +21,8 @@ use crate::{
     ErrorListSource, FileAccess, ListRows as _, ListScope, ListSelection, ProjectUsedLast, ScopeDocument, SelectionChange, Setting, SettingsRegistry,
     SolutionService, SortDirection, StatePart, StateRegistry, drop_in_background,
     error_list_arrangement::ErrorListArrangement,
+    error_list_column::all_fields,
+    error_list_help::help_address,
     error_list_rows::shown_severities,
     error_list_view::{ChosenErrorView, ErrorListShowing, WINDOW_TITLE},
     tool_window_in_use::ToolWindowInUse,
@@ -292,7 +295,7 @@ impl ErrorListService {
         Self::global(app).update(app, |this, context| {
             let rows = this.rows(context);
             if rows.snapshot().entry(id).is_none() {
-                return Err(format!("The Error List has no entry with the id {id}."));
+                return Err(unknown_entry(id));
             }
             let replaced = this.selection.select(&rows, id, change);
             drop_in_background((replaced, rows), context);
@@ -314,6 +317,90 @@ impl ErrorListService {
     /// Returns where the entry `id` points to now, or `None` when it names no file.
     pub(crate) fn place_of(app: &App, id: ErrorListEntryId) -> Option<EntryPlace> {
         app.try_global::<MainErrorList>()?.0.read(app).list.current_place(id)
+    }
+
+    /// Returns whether entries were selected last, some of which may be gone since.
+    pub(crate) fn has_selected(app: &App) -> bool {
+        Self::global_if_any(app).is_some_and(|service| service.read(app).selection.count() > 0)
+    }
+
+    /// Returns the entry selected last, when it still is and is shown.
+    pub(crate) fn current_entry(app: &App) -> Option<ErrorListEntryId> {
+        let service = Self::global_if_any(app)?.read(app);
+        service.selection.current_selected(&service.rows(app))
+    }
+
+    /// Returns the entry shown after the one selected last, or before it unless `is_forward`, that has a place. Without one selected it is the first or the
+    /// last of them. `None` means that there is no further one (ERRORLIST-027).
+    pub(crate) fn entry_beside(app: &App, is_forward: bool) -> Option<ErrorListEntryId> {
+        let service = Self::global_if_any(app)?.read(app);
+        let rows = service.rows(app);
+        let from = service.selection.current(&rows).and_then(|id| rows.position(id));
+        let with_place = |position: usize| rows.entry_at(position).filter(|listed| listed.entry.place.is_some()).map(|listed| listed.id);
+        if is_forward {
+            (from.map_or(0, |position| position.saturating_add(1))..rows.row_count()).find_map(with_place)
+        } else {
+            (0..from.unwrap_or_else(|| rows.row_count())).rev().find_map(with_place)
+        }
+    }
+
+    /// Copies the selected entries that are shown, one line each, with the visible columns behind tabs, under a line with the headings when there are several
+    /// (ERRORLIST-045).
+    ///
+    /// # Errors
+    ///
+    /// Returns that none is selected.
+    pub(crate) fn copy_selected(app: &App) -> Result<(), String> {
+        let service = Self::global_if_any(app).ok_or_else(|| NOTHING_SELECTED.to_owned())?.read(app);
+        let (rows, columns) = (service.rows(app), columns_now(app));
+        let line = |position: usize| {
+            let listed = rows.entry_at(position)?;
+            let cell = |column: &ErrorColumn| in_one_cell(&if *column == ErrorColumn::Description { told(listed, app) } else { column.text(listed) });
+            Some(columns.iter().map(cell).collect::<Vec<_>>().join("\t"))
+        };
+        let mut lines: Vec<String> = service.selection.positions(&rows).into_iter().filter_map(line).collect();
+        if lines.is_empty() {
+            return Err(NOTHING_SELECTED.to_owned());
+        }
+        if lines.len() > 1 {
+            lines.insert(0, columns.iter().map(|column| column.label()).collect::<Vec<_>>().join("\t"));
+        }
+        app.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        Ok(())
+    }
+
+    /// Copies all that is known of the entry `id`, in one line (ERRORLIST-045).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no entry has the id.
+    pub(crate) fn copy_row(app: &App, id: ErrorListEntryId) -> Result<(), String> {
+        let rows = Self::global_if_any(app).ok_or_else(|| unknown_entry(id))?.read(app).rows(app);
+        let listed = rows.snapshot().entry(id).ok_or_else(|| unknown_entry(id))?;
+        let fields: Vec<String> = all_fields(listed, &told(listed, app)).iter().map(|field| in_one_cell(field)).collect();
+        app.write_to_clipboard(ClipboardItem::new_string(fields.join("\t")));
+        Ok(())
+    }
+
+    /// Returns the address of the page about the code of the entry `id` (ERRORLIST-030).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no entry has the id, or that there is no page.
+    pub(crate) fn help_address_of(app: &App, id: ErrorListEntryId) -> Result<String, String> {
+        let snapshot = Self::global_if_any(app).ok_or_else(|| unknown_entry(id))?.read(app).list.snapshot();
+        let listed = snapshot.entry(id).ok_or_else(|| unknown_entry(id))?;
+        help_address(&listed.entry).ok_or_else(|| "No documentation page is known for this entry.".to_owned())
+    }
+
+    /// Returns whether a page about the code of `listed` is known, so that the code is a link (ERRORLIST-030).
+    pub fn has_help(listed: &ListedEntry) -> bool {
+        help_address(&listed.entry).is_some()
+    }
+
+    /// Returns the service, if the program has it.
+    fn global_if_any(app: &App) -> Option<&Entity<Self>> {
+        app.try_global::<MainErrorList>().map(|list| &list.0)
     }
 
     /// Registers the long state `error-list.entries` (ERRORLIST-060).
@@ -584,6 +671,24 @@ fn follow_edits(list: &SharedErrorList, event: DocumentEditsEvent<'_>) {
         DocumentEditsEvent::Saved { .. } => {}
         DocumentEditsEvent::Discarded { path } => list.forget_edits(path),
     }
+}
+
+/// Why a command does nothing that acts on what is selected.
+pub(crate) const NOTHING_SELECTED: &str = "No entry is selected.";
+
+/// Returns why nothing is done with the entry `id`, which there is not.
+fn unknown_entry(id: ErrorListEntryId) -> String {
+    format!("The Error List has no entry with the id {id}.")
+}
+
+/// Returns the description of `listed`, or what stands in its place for somebody who is not told it (MCPOPTIONS-054).
+fn told<'list>(listed: &'list ListedEntry, app: &App) -> Cow<'list, str> {
+    ErrorListService::withheld_description(listed, app).map_or(Cow::Borrowed(&listed.entry.description), Cow::Owned)
+}
+
+/// Returns `text` as one cell of a line whose cells tabs divide: a line break or a tab in it is a space.
+fn in_one_cell(text: &str) -> String {
+    text.replace("\r\n", " ").replace(['\r', '\n', '\t'], " ")
 }
 
 /// Returns the severities that the settings show, in the order of their entries.

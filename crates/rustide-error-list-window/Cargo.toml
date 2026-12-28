@@ -19,6 +19,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+parking_lot.workspace = true
 rustide-testkit.workspace = true
 rustide-text.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }

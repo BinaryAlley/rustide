@@ -1,7 +1,7 @@
 //! Integration tests for the context menu of the Error List's window (ERRORLIST-046, ERRORLIST-045, ERRORLIST-063).
 
 use gpui::{Modifiers, MouseButton, VisualTestContext};
-use rustide_commands::{AgentAccess, CommandId, CommandOutcome};
+use rustide_commands::{AgentAccess, CommandId};
 use rustide_user_interface::{CommandDispatcher, RUN_PROGRAMS};
 use rustide_workspace::Severity;
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ fn shell_and_window() -> Result<(ErrorListShell, VisualTestContext), String> {
     Ok((shell, window))
 }
 
-/// Covers ERRORLIST-046 and NOTDONE-006: the rows in their order with their shortcuts. All of them are of later stages, so all are in the red.
+/// Covers ERRORLIST-046 and NOTDONE-006: the rows in their order with their shortcuts. The two submenus are of a later stage, so they are in the red.
 #[test]
 fn context_menu_when_read_should_list_the_rows_of_the_spec() {
     // Arrange
@@ -39,12 +39,12 @@ fn context_menu_when_read_should_list_the_rows_of_the_spec() {
         json!(["submenu", "", "Show Columns", "", false]),
         json!(["submenu", "", "Grouping", "", false]),
         separator.clone(),
-        json!(["command", COPY, "Copy", "Ctrl+C", false]),
-        json!(["command", "error-list.copy-row", "Copy Row", "Ctrl+Shift+C", false]),
-        json!(["command", "error-list.show-help", "Show Error Help", "F1", false]),
+        json!(["command", COPY, "Copy", "Ctrl+C", true]),
+        json!(["command", "error-list.copy-row", "Copy Row", "Ctrl+Shift+C", true]),
+        json!(["command", "error-list.show-help", "Show Error Help", "F1", true]),
         separator,
-        json!(["command", "error-list.next-entry", "Next Error", "Ctrl+Shift+F12", false]),
-        json!(["command", "error-list.previous-entry", "Previous Error", "", false]),
+        json!(["command", "error-list.next-entry", "Next Error", "Ctrl+Shift+F12", true]),
+        json!(["command", "error-list.previous-entry", "Previous Error", "", true]),
     ];
     assert_eq!(listed, expected);
 }
@@ -102,26 +102,6 @@ fn right_click_when_on_an_entry_that_is_not_selected_should_select_only_it() {
     // Assert
     assert_eq!(before, ["first", "second"]);
     assert_eq!((shell.selected(), shell.window_state("isContextMenuOpen")), (vec!["third".to_owned()], json!(true)));
-}
-
-/// Covers ERRORLIST-046 and AGENTS.md rule 30: the rows say that they do nothing yet, and the clipboard keeps what is on it.
-#[test]
-fn run_when_a_row_is_of_a_later_stage_should_say_that_it_is_not_implemented() {
-    // Arrange
-    let (shell, mut window) = shell_and_window().expect("the shell can be set up");
-    shell.select("first", "only");
-
-    for command in [COPY, "error-list.copy-row", "error-list.show-help", "error-list.next-entry", "error-list.previous-entry"] {
-        // Act
-        let outcome = shell.run(command, &[]);
-
-        // Assert
-        assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "command: {command}, outcome: {outcome:?}");
-    }
-    press(&mut window, "ctrl-c");
-    press(&mut window, "ctrl-shift-c");
-    assert!(shell.context.read_from_clipboard().is_none(), "something was copied");
-    assert_eq!(shell.selected(), ["first"]);
 }
 
 /// Covers ERRORLIST-063 and BUILDBASE-055: every command is harmless for an agent but the one that starts the browser.

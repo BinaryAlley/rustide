@@ -1,39 +1,15 @@
-//! The commands that the Error List has with its window only, and its context menu (ERRORLIST-046, ERRORLIST-061). Those that work on the entries without a
-//! window are registered with the list itself.
+//! The command that shows the Error List's window, and its context menu (ERRORLIST-046). The commands that work on the entries are registered with the list
+//! itself, since they need no window (ERRORLIST-061).
 
-use rustide_commands::{AgentAccess, Command, CommandId, MenuItem, PermissionNeed};
-use rustide_user_interface::{ERROR_LIST_KEY_CONTEXT, RUN_PROGRAMS};
+use rustide_commands::{Command, CommandId, MenuItem};
+use rustide_user_interface::{COPY_ENTRIES, COPY_ENTRY_ROW, NEXT_ENTRY, PREVIOUS_ENTRY, SHOW_ENTRY_HELP};
 
 /// View > Error List (BUILDBASE-003).
 const SHOW_ERROR_LIST: CommandId = CommandId::new("view.error-list");
-/// Context menu: Copy (ERRORLIST-045).
-const COPY: CommandId = CommandId::new("error-list.copy");
-/// Context menu: Copy Row (ERRORLIST-045).
-const COPY_ROW: CommandId = CommandId::new("error-list.copy-row");
-/// Context menu: Show Error Help (ERRORLIST-030).
-const SHOW_HELP: CommandId = CommandId::new("error-list.show-help");
-/// Context menu: Next Error (ERRORLIST-027).
-const NEXT_ENTRY: CommandId = CommandId::new("error-list.next-entry");
-/// Context menu: Previous Error (ERRORLIST-027).
-const PREVIOUS_ENTRY: CommandId = CommandId::new("error-list.previous-entry");
 
 /// Returns the command that shows the window.
 pub(crate) const fn show_command() -> Command {
     Command::new(SHOW_ERROR_LIST, "Error List").with_shortcut("Ctrl+W, E").with_more_shortcuts(&["Ctrl+\\, E"]).with_icon("error-list")
-}
-
-/// Returns the commands of the context menu that do nothing yet. Only Show Error Help starts another program (ERRORLIST-063).
-pub(crate) fn placeholder_commands() -> [Command; 5] {
-    let in_the_list = |command: Command| command.with_shortcut_context(ERROR_LIST_KEY_CONTEXT);
-    [
-        in_the_list(Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_icon("copy")),
-        in_the_list(Command::new(COPY_ROW, "Copy Row").with_shortcut("Ctrl+Shift+C")),
-        in_the_list(Command::new(SHOW_HELP, "Show Error Help").with_shortcut("F1"))
-            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)])),
-        Command::new(NEXT_ENTRY, "Next Error").with_shortcut("Ctrl+Shift+F12"),
-        Command::new(PREVIOUS_ENTRY, "Previous Error"),
-    ]
-    .map(Command::not_implemented)
 }
 
 /// Returns the context menu of an entry and of a heading, which is the same (ERRORLIST-046).
@@ -42,9 +18,9 @@ pub(crate) fn context_menu() -> Vec<MenuItem> {
         MenuItem::Submenu { label: "Show Columns", items: Vec::new() },
         MenuItem::Submenu { label: "Grouping", items: Vec::new() },
         MenuItem::Separator,
-        MenuItem::Command(COPY),
-        MenuItem::Command(COPY_ROW),
-        MenuItem::Command(SHOW_HELP),
+        MenuItem::Command(COPY_ENTRIES),
+        MenuItem::Command(COPY_ENTRY_ROW),
+        MenuItem::Command(SHOW_ENTRY_HELP),
         MenuItem::Separator,
         MenuItem::Command(NEXT_ENTRY),
         MenuItem::Command(PREVIOUS_ENTRY),

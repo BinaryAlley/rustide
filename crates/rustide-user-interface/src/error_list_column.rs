@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use rustide_workspace::{EntryPlace, ListedEntry, Severity};
 
-use crate::{ColumnArrangement, Setting, SortValue, severity_name};
+use crate::{ColumnArrangement, Setting, SortValue};
 
 /// How the user arranged the columns (ERRORLIST-018).
 pub const ERROR_COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
@@ -95,7 +95,7 @@ impl ErrorColumn {
         let entry = &listed.entry;
         let place = entry.place.as_ref();
         match self {
-            Self::Severity => Cow::Borrowed(severity_name(entry.severity)),
+            Self::Severity => Cow::Borrowed(severity_label(entry.severity)),
             Self::Code => Cow::Borrowed(entry.code.as_deref().unwrap_or_default()),
             Self::Description => Cow::Borrowed(&entry.description),
             Self::Project => Cow::Borrowed(entry.project.as_ref().map_or("", |project| project.name.as_str())),
@@ -119,6 +119,35 @@ impl ErrorColumn {
                 Cow::Owned(_) => "",
             }),
         }
+    }
+}
+
+/// Returns every field of `listed` with its text, for a copy of all that is known of it (ERRORLIST-045): the columns, with the full path in place of the file's
+/// name, and then what no column shows. `description` is what is told of the message.
+pub(crate) fn all_fields(listed: &ListedEntry, description: &str) -> Vec<String> {
+    let entry = &listed.entry;
+    let place = entry.place.as_ref();
+    let number_in_line = place.and_then(|known| known.start?.column);
+    let text = |column: ErrorColumn| column.text(listed).into_owned();
+    vec![
+        text(ErrorColumn::Severity),
+        text(ErrorColumn::Code),
+        description.to_owned(),
+        text(ErrorColumn::Project),
+        place.map_or_else(String::new, |known| known.path.display().to_string()),
+        text(ErrorColumn::Line),
+        number_in_line.map_or_else(String::new, |number| number.to_string()),
+        listed.source.to_owned(),
+        entry.tool.clone().unwrap_or_default(),
+    ]
+}
+
+/// Returns what a person calls `severity`.
+const fn severity_label(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "Error",
+        Severity::Warning => "Warning",
+        Severity::Message => "Message",
     }
 }
 

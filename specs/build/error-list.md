@@ -150,7 +150,10 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   opens its document, which says why the file could not be read, as OUTPUT-052 does (decision, revised 2026-12-18). Where the navigation history comes in is BUILDBASE-005.
 - **ERRORLIST-027** (stage 2) — **Next and previous**: F8 and Shift+F8 (OUTPUT-055), and Ctrl+Shift+F12 for the next one
   (public documentation), go to the next or previous shown entry that has a place, select it, scroll it into view and
-  open it. From the last one they stop, and the status bar says so (decision).
+  open it. From the last one they stop, and the status bar says so (decision). F8 and Shift+F8 are for the list that was
+  used last, as in FINDFILES-035, and for this one until another is used; they have commands of their own,
+  `error-list.next-location` and `error-list.previous-location`, so that Ctrl+Shift+F12 is always for the Error List
+  (decision, 2026-12-28).
 - **ERRORLIST-028** (stage 1) — **Tooltip**: resting the pointer on a description or file that is cut off shows the
   whole text, or the full path, wrapped at 600 px (decision; the product cuts nothing off, so it shows none, observed).
   The text is passed through unchanged, but a row shows at most its first 1,000 characters and the tooltip 10,000
@@ -164,7 +167,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   SDK's or package manager's (public documentation for both ways). Other codes are plain text (decision). Nothing is
   sent anywhere but the address with the code in it; searching the web for the description is left out (decision).
   Only addresses that start with `https://` or `http://` are opened; any other is shown as plain text, since a package
-  can choose it (decision).
+  can choose it (decision). The pages of codes without an address are those of Microsoft's public documentation for CS,
+  FS, NETSDK, NU and MSB with a number; Visual Basic's codes have no pages of their own there (decision, 2026-12-28).
 
 ### Entries from builds
 
@@ -207,7 +211,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   columns separated by tabs, so that a spreadsheet puts them into columns (public documentation). The first line holds
   the headings when several entries are copied (inferred). **Copy Row** (Ctrl+Shift+C) does the same for the entry under
   the pointer or the focus, with all its fields, the full path included (public documentation for the command; "all its
-  fields" inferred).
+  fields" inferred). These are severity, code, description, project, path, line, column, source and tool, without a line
+  of headings. A tab or a line break in a text becomes a space (decision, 2026-12-28).
 - **ERRORLIST-046** (stage 1) — **Context menu** of an entry and, the same, of a heading (observed; rows of a later
   stage in the red, stages in brackets): Show Columns ▸ (3), Grouping ▸ (3), a separator, Copy "Ctrl+C" (2), Copy Row
   "Ctrl+Shift+C" (2), Show Error Help "F1" (2), a separator, Next Error "Ctrl+Shift+F12" (2), Previous Error (2). In the

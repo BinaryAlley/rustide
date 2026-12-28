@@ -1,6 +1,6 @@
 //! The [`ErrorListWindow`] type and its registration (specs/build/error-list.md).
 
-use std::rc::Rc;
+use std::{mem, rc::Rc};
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
@@ -9,11 +9,11 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, CLEAR_ERROR_SEARCH, ColumnList, ColumnListEvent, ColumnListPointerEvent, ColumnSorting, CommandDispatcher, DefaultPlace, DockingService,
-    ERROR_COLUMNS_SETTING, ERROR_LIST_KEY_CONTEXT, ErrorColumn, ErrorListRows, ErrorListService, GroupPlace, ListScope, MenuChoice, MenuPopup, MenuPopupEvent,
-    NavigationService, OPEN_ENTRY, RegistrationError, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, SORT_ERRORS,
-    SelectionChange, SettingsRegistry, SolutionService, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowEntry, ToolWindowId,
-    ToolWindowNavigation, ToolbarButtonBounds, UNSORTED_ERRORS, follow_column_setting, menu_rows_state, register_column_commands, register_tool_window,
-    to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
+    ERROR_COLUMNS_SETTING, ERROR_LIST_KEY_CONTEXT, ErrorColumn, ErrorListRows, ErrorListService, GroupPlace, ListRows as _, ListScope, MenuChoice, MenuPopup,
+    MenuPopupEvent, NavigationService, OPEN_ENTRY, RegistrationError, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE,
+    SHOW_ENTRY_HELP, SORT_ERRORS, SelectionChange, SettingsRegistry, SolutionService, StateRegistry, TextField, TextFieldEvent, TextFieldStyle,
+    ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, UNSORTED_ERRORS, follow_column_setting, menu_rows_state,
+    register_column_commands, register_tool_window, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{EntrySources, ErrorListEntryId};
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::{
     error_list_columns::{ARRANGED_COLUMNS, error_list_content},
     error_list_toolbar::{ToolbarBoxes, notice, toolbar_items},
-    window_commands::{context_menu, placeholder_commands, show_command},
+    window_commands::{context_menu, show_command},
 };
 
 /// The Error List's tool window identifier.
@@ -39,18 +39,14 @@ const EDIT_COMMANDS: &[(CommandId, CommandId)] = &[(CommandId::new("edit.select-
 /// The state of the window.
 const WINDOW_STATE: &str = "error-list.window";
 
-/// Adds the Error List's window to `app`: the tool window in `docking`, which View > Error List shows, the state `error-list.window`, and the commands of its
-/// toolbar and context menu that the list itself does not have. The setting `error-list.columns` keeps how the user arranged the columns, and two commands
-/// arrange them as the mouse does. What the window shows while nothing was built depends on whether a solution is open in
-/// `solution`.
+/// Adds the Error List's window to `app`: the tool window in `docking`, which View > Error List shows, and the state `error-list.window`. The setting
+/// `error-list.columns` keeps how the user arranged the columns, and two commands arrange them as the mouse does. What the window shows while nothing was built
+/// depends on whether a solution is open in `solution`.
 ///
 /// # Errors
 ///
 /// Returns a [`RegistrationError`] when something with the same name is registered already, so also when this is called twice.
 pub fn register_error_list_window(app: &mut App, solution: &Entity<SolutionService>, docking: &Entity<DockingService>) -> Result<(), RegistrationError> {
-    for command in placeholder_commands() {
-        CommandDispatcher::register(app, command, None)?;
-    }
     SettingsRegistry::register(app, &ERROR_COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     register_column_commands(app, ARRANGED_COLUMNS, |_| {})?;
     let service = ErrorListService::global(app);
@@ -108,6 +104,8 @@ struct ErrorListWindow {
     search_field: Entity<TextField>,
     /// The text that was searched for when the box was filled last.
     filled_text: String,
+    /// The entry selected last when the list was drawn last, which is scrolled into view when it is another one (ERRORLIST-027).
+    current: Option<ErrorListEntryId>,
     /// The title that the window was given last.
     given_title: String,
     /// Where a context menu was asked for by a right-click. It is opened at the next render, where a window is at hand.
@@ -146,7 +144,12 @@ impl ErrorListWindow {
                     let current = this.service.read(list_context).sortings().into_iter().find(|sorting| sorting.column == *column);
                     Self::sort(column, ColumnSorting::after_click(current, column), true, list_context);
                 }
-                ColumnListPointerEvent::ExpanderClicked(_) | ColumnListPointerEvent::LinkClicked { .. } | ColumnListPointerEvent::RowHovered(_) => {}
+                // Only the codes are links.
+                ColumnListPointerEvent::LinkClicked { key, .. } => {
+                    let entry = *key;
+                    list_context.defer(move |app| run_on_entry(SHOW_ENTRY_HELP, entry, SelectionChange::Only, app));
+                }
+                ColumnListPointerEvent::ExpanderClicked(_) | ColumnListPointerEvent::RowHovered(_) => {}
             }),
             context.subscribe(&search_field, |this, field, event: &TextFieldEvent, field_context| match event {
                 TextFieldEvent::Changed => this.search(field.read(field_context).text().to_owned(), field_context),
@@ -166,6 +169,7 @@ impl ErrorListWindow {
             scope_box: ToolbarButtonBounds::default(),
             search_field,
             filled_text: String::new(),
+            current: None,
             given_title: WINDOW_TITLE.to_owned(),
             pending_context_menu: None,
             focus_handle,
@@ -191,9 +195,14 @@ impl ErrorListWindow {
         let rows = self.service.read(context).rows(context);
         let message = self.message(&rows, context).map(SharedString::from);
         let sortings = self.service.read(context).sortings();
+        let current = self.service.read(context).selection().current(&rows).filter(|id| rows.position(*id).is_some());
+        let is_moved = current != mem::replace(&mut self.current, current);
         self.list.update(context, |list, list_context| {
             list.set_sortings(sortings, list_context);
             list.set_rows(rows, message, list_context);
+            if let Some(id) = current.filter(|_| is_moved) {
+                list.scroll_to(id, list_context);
+            }
         });
         context.notify();
     }

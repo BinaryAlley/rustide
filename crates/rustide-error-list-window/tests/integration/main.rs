@@ -2,16 +2,19 @@
 
 mod arranging_columns;
 mod context_menu;
+mod copying;
 mod entries_from_builds;
 mod error_list_shell;
 mod error_list_window;
 mod hostile_input;
 mod many_entries;
+mod moving_on;
 mod opening_entries;
 mod sample_document;
 mod scope;
 mod search;
 mod selecting_entries;
 mod severity_buttons;
+mod showing_help;
 mod sorting;
 mod toolbar;

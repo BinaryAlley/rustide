@@ -3,12 +3,13 @@
 use std::rc::Rc;
 
 use gpui::{App, Entity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_workspace::{EntrySources, ErrorListEntryId};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentWell, ErrorColumn, ErrorListService, ListScope, SelectionChange, SettingsRegistry, SortDirection,
-    error_list_service::{SHOW_ERRORS, SHOW_MESSAGES, SHOW_WARNINGS},
+    CommandDispatcher, CommandHandler, DocumentWell, ErrorColumn, ErrorListService, ListScope, ListUsedLast, RUN_PROGRAMS, SelectionChange, SettingsRegistry,
+    SortDirection, StatusMessage, WebPages,
+    error_list_service::{NOTHING_SELECTED, SHOW_ERRORS, SHOW_MESSAGES, SHOW_WARNINGS},
     message_place::open_at_place,
 };
 
@@ -38,6 +39,22 @@ pub const CLEAR_ERROR_FILTERS: CommandId = CommandId::new("error-list.clear-all-
 pub const SORT_ERRORS: CommandId = CommandId::new("error-list.sort");
 /// What the command that sorts calls no direction, which gives back the order of the list.
 pub const UNSORTED_ERRORS: &str = "none";
+/// Copies the selected entries (ERRORLIST-045).
+pub const COPY_ENTRIES: CommandId = CommandId::new("error-list.copy");
+/// Copies one entry with all its fields (ERRORLIST-045).
+pub const COPY_ENTRY_ROW: CommandId = CommandId::new("error-list.copy-row");
+/// Opens the documentation page of a code: a click on it (ERRORLIST-030).
+pub const SHOW_ENTRY_HELP: CommandId = CommandId::new("error-list.show-help");
+/// Goes to the next entry (ERRORLIST-027).
+pub const NEXT_ENTRY: CommandId = CommandId::new("error-list.next-entry");
+/// Goes to the previous entry (ERRORLIST-027).
+pub const PREVIOUS_ENTRY: CommandId = CommandId::new("error-list.previous-entry");
+/// Does what [`NEXT_ENTRY`] does, with a key that it shares with the lists of other features (OUTPUT-055).
+const NEXT_LOCATION: CommandId = CommandId::new("error-list.next-location");
+/// Does what [`PREVIOUS_ENTRY`] does, with a key that it shares with the lists of other features (OUTPUT-055).
+const PREVIOUS_LOCATION: CommandId = CommandId::new("error-list.previous-location");
+/// What the entries are called among the lists whose places F8 goes through (OUTPUT-055).
+const ERRORS: &str = "error-list";
 /// The key context of the Error List's window, where the shortcuts for its entries work.
 pub const ERROR_LIST_KEY_CONTEXT: &str = "ErrorList";
 
@@ -47,6 +64,14 @@ const ENTRY_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     description: "The id of an entry, as the state error-list.entries lists it.",
     kind: ParameterKind::Text,
     is_required: true,
+}];
+
+/// The input of the commands that act on the entry selected last unless another one is named.
+const OPTIONAL_ENTRY_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "entry",
+    description: "The id of an entry, as the state error-list.entries lists it. It is the one selected last when left out.",
+    kind: ParameterKind::Text,
+    is_required: false,
 }];
 
 /// The inputs of the command that selects an entry.
@@ -117,7 +142,10 @@ const SORT_PARAMETERS: &[CommandParameter] = &[
 ///
 /// Returns [`CommandError::DuplicateId`] when one of the commands or settings is already registered.
 pub(crate) fn register_error_list_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
-    let select: CommandHandler = Rc::new(|arguments, handler_app| ErrorListService::select(handler_app, entry_id(arguments)?, selection_change(arguments)?));
+    let select: CommandHandler = Rc::new(|arguments, handler_app| {
+        ListUsedLast::use_list(handler_app, ERRORS);
+        ErrorListService::select(handler_app, entry_id(arguments)?, selection_change(arguments)?)
+    });
     CommandDispatcher::register(app, Command::new(SELECT_ENTRY, "Select Entry").with_parameters(SELECT_PARAMETERS), Some(select))?;
     let select_all: CommandHandler = Rc::new(|_, handler_app| {
         ErrorListService::select_all(handler_app);
@@ -126,14 +154,8 @@ pub(crate) fn register_error_list_commands(app: &mut App, documents: &Entity<Doc
     let select_all_command = Command::new(SELECT_ALL_ENTRIES, "Select All").with_shortcut("Ctrl+A").with_shortcut_context(ERROR_LIST_KEY_CONTEXT);
     CommandDispatcher::register(app, select_all_command, Some(select_all))?;
     let place_documents = documents.clone();
-    let open: CommandHandler = Rc::new(move |arguments, handler_app| {
-        let id = entry_id(arguments)?;
-        ErrorListService::select(handler_app, id, SelectionChange::Only)?;
-        match ErrorListService::place_of(handler_app, id) {
-            Some(place) => open_at_place(&place_documents, &place.path, place.start.map(|position| position..position), handler_app),
-            None => Ok(()),
-        }
-    });
+    let open: CommandHandler = Rc::new(move |arguments, handler_app| open_entry(&place_documents, entry_id(arguments)?, handler_app));
+
     CommandDispatcher::register(app, Command::new(OPEN_ENTRY, "Open Entry").with_parameters(ENTRY_PARAMETERS), Some(open))?;
     let select_sources: CommandHandler = Rc::new(|arguments, handler_app| {
         let name = arguments.get("name").unwrap_or_default();
@@ -155,7 +177,80 @@ pub(crate) fn register_error_list_commands(app: &mut App, documents: &Entity<Doc
         CommandDispatcher::register(app, Command::new(id, label), Some(toggle))?;
     }
     ErrorListService::follow_documents(app, documents);
+    register_entry_commands(app, documents)?;
     register_view_commands(app)
+}
+
+/// Selects the entry `id` and opens its file at its place, if it has one (ERRORLIST-026).
+fn open_entry(documents: &Entity<DocumentWell>, id: ErrorListEntryId, app: &mut App) -> Result<(), String> {
+    ListUsedLast::use_list(app, ERRORS);
+    ErrorListService::select(app, id, SelectionChange::Only)?;
+    match ErrorListService::place_of(app, id) {
+        Some(place) => open_at_place(documents, &place.path, place.start.map(|position| position..position), app),
+        None => Ok(()),
+    }
+}
+
+/// Goes to the entry after the one selected last, or before it unless `is_forward`. At the end the status bar says that there is none (ERRORLIST-027).
+fn go_beside(documents: &Entity<DocumentWell>, is_forward: bool, app: &mut App) -> Result<(), String> {
+    if let Some(id) = ErrorListService::entry_beside(app, is_forward) {
+        return open_entry(documents, id, app);
+    }
+    let direction = if is_forward { "after" } else { "before" };
+    StatusMessage::set(app, format!("The Error List shows no entry with a place {direction} this one."));
+    Ok(())
+}
+
+/// Registers the commands that go from entry to entry, copy entries and open the page about a code (ERRORLIST-027, ERRORLIST-030, ERRORLIST-045).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of the commands is already registered.
+fn register_entry_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+    for (command, is_forward) in [
+        (Command::new(NEXT_ENTRY, "Next Error").with_shortcut("Ctrl+Shift+F12"), true),
+        (Command::new(PREVIOUS_ENTRY, "Previous Error"), false),
+        (Command::new(NEXT_LOCATION, "Next Location in Error List").with_shortcut("F8"), true),
+        (Command::new(PREVIOUS_LOCATION, "Previous Location in Error List").with_shortcut("Shift+F8"), false),
+    ] {
+        let opened_in = documents.clone();
+        CommandDispatcher::register(app, command, Some(Rc::new(move |_, handler_app| go_beside(&opened_in, is_forward, handler_app))))?;
+    }
+    ListUsedLast::share_keys(app, ERRORS, [NEXT_LOCATION, PREVIOUS_LOCATION]);
+    // Until another list is used the keys are for this one.
+    ListUsedLast::use_list(app, ERRORS);
+    let in_the_list = |command: Command| command.with_shortcut_context(ERROR_LIST_KEY_CONTEXT);
+    let copy_command = in_the_list(Command::new(COPY_ENTRIES, "Copy").with_shortcut("Ctrl+C").with_icon("copy"));
+    CommandDispatcher::register(app, copy_command, Some(Rc::new(|_, handler_app| ErrorListService::copy_selected(handler_app))))?;
+    CommandDispatcher::set_enablement(app, COPY_ENTRIES, Rc::new(ErrorListService::has_selected));
+    let copy_row_command = in_the_list(Command::new(COPY_ENTRY_ROW, "Copy Row").with_shortcut("Ctrl+Shift+C")).with_parameters(OPTIONAL_ENTRY_PARAMETERS);
+    let copy_row: CommandHandler = Rc::new(|arguments, handler_app| ErrorListService::copy_row(handler_app, entry_or_current(arguments, handler_app)?));
+    CommandDispatcher::register(app, copy_row_command, Some(copy_row))?;
+    // Only this one starts another program (ERRORLIST-063).
+    let help_command = in_the_list(Command::new(SHOW_ENTRY_HELP, "Show Error Help").with_shortcut("F1"))
+        .with_parameters(OPTIONAL_ENTRY_PARAMETERS)
+        .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
+    let show_help: CommandHandler = Rc::new(|arguments, handler_app| {
+        let address = ErrorListService::help_address_of(handler_app, entry_or_current(arguments, handler_app)?)?;
+        let opening = WebPages::open(handler_app, &address)?;
+        handler_app
+            .spawn(async move |task_app| {
+                if let Err(error) = opening.await {
+                    task_app.update(|update_app| StatusMessage::set(update_app, format!("The page cannot be opened: {error}.")));
+                }
+            })
+            .detach();
+        Ok(())
+    });
+    CommandDispatcher::register(app, help_command, Some(show_help))
+}
+
+/// Returns the entry that the argument `entry` names, or the one selected last when it is left out.
+fn entry_or_current(arguments: &CommandArguments, app: &App) -> Result<ErrorListEntryId, String> {
+    if arguments.get("entry").is_some() {
+        return entry_id(arguments);
+    }
+    ErrorListService::current_entry(app).ok_or_else(|| NOTHING_SELECTED.to_owned())
 }
 
 /// Registers the commands that decide which entries are shown (ERRORLIST-019, ERRORLIST-020, ERRORLIST-022).

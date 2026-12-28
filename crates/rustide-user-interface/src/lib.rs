@@ -99,6 +99,7 @@ mod error;
 mod error_list_arrangement;
 mod error_list_column;
 mod error_list_commands;
+mod error_list_help;
 mod error_list_rows;
 mod error_list_service;
 mod error_list_source;
@@ -485,8 +486,9 @@ pub use environment_general_page::register_environment_general_page;
 pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, QuestionError, RegistrationError};
 pub use error_list_column::{ERROR_COLUMNS_SETTING, ErrorColumn};
 pub use error_list_commands::{
-    CLEAR_ERROR_FILTERS, CLEAR_ERROR_SEARCH, ERROR_LIST_KEY_CONTEXT, OPEN_ENTRY, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES,
-    SET_ERROR_SCOPE, SORT_ERRORS, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS, UNSORTED_ERRORS,
+    CLEAR_ERROR_FILTERS, CLEAR_ERROR_SEARCH, COPY_ENTRIES, COPY_ENTRY_ROW, ERROR_LIST_KEY_CONTEXT, NEXT_ENTRY, OPEN_ENTRY, PREVIOUS_ENTRY, SEARCH_ERRORS,
+    SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, SHOW_ENTRY_HELP, SORT_ERRORS, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS,
+    UNSORTED_ERRORS,
 };
 pub use error_list_rows::ErrorListRows;
 pub use error_list_service::{ErrorListService, severity_name};

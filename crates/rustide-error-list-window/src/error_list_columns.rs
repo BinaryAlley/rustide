@@ -4,7 +4,8 @@ use gpui::SharedString;
 use rustide_commands::CommandId;
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{
-    ArrangedColumns, ColumnListContent, ColumnWidth, ERROR_COLUMNS_SETTING, ErrorColumn, ErrorListRows, ListCell, ListColumn, severity_icon, severity_name,
+    ArrangedColumns, ColumnListContent, ColumnWidth, ERROR_COLUMNS_SETTING, ErrorColumn, ErrorListRows, ErrorListService, ListCell, ListColumn, severity_icon,
+    severity_name,
 };
 
 /// The columns with the commands that arrange them as the mouse does (ERRORLIST-061, LISTCOL-011).
@@ -40,7 +41,8 @@ fn cells(rows: &ErrorListRows, position: usize) -> Vec<ListCell> {
             return ListCell::icon(severity_icon(listed.entry.severity), severity_name(listed.entry.severity));
         }
         let text = column.text(listed);
-        ListCell::text(&text).with_search(rows.search())
+        let shown = ListCell::text(&text).with_search(rows.search());
+        if column == ErrorColumn::Code && ErrorListService::has_help(listed) { shown.linked() } else { shown }
     };
     ErrorColumn::ALL.map(cell).to_vec()
 }
