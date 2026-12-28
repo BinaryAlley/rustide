@@ -131,6 +131,11 @@ Each requirement names its source: **observed**, **documented** (public document
   - *State* (decision): `editor.previewed-changes` has the `title`, the `heading`, the `rows` of the tree with their number, depth, kind, text, whether they are folded and, for a place, its
     first and last line; the selected `row`; and `code` with the `path` and the `text` of the file that is shown and the `line` of its caret. It is `null` while no dialog is
     open. When one of the files is closed to the agent that reads it, it has only the `title` and `isClosedToYou`, and that agent cannot select a row or apply (QUICKACT-030). It can cancel.
+  - *Another one* (decision, 2026-12-28): while the dialog is open, opening it for another action is refused with a reason, for a person and an agent, as FILEOP-032 has it. One whose
+    changes were still asked for by then does not open either. So the dialog on the screen never changes under whoever is about to press Enter.
+  - *Whose limits count* (decision, 2026-12-28): those of whoever reads, selects or applies, at that moment, never of whoever opened the dialog. A person can apply what an agent
+    has opened. A dialog that an agent has asked for does not open any more when MCP is switched off or the connection of the agent ends before its changes are there; one that is open
+    stays, since it belongs to the screen. Links are resolved anew at Apply; what the dialog shows is judged by where its text was read from. What a closed dialog refuses is told in the same words whichever row is named, so that an agent does not learn how many there are.
 
 ### Applying
 
