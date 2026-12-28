@@ -65,7 +65,9 @@ The work comes in stages:
 - **DIAG-011** — An edit in **another open document** can change what is wrong in this one. A document on screen is therefore asked for again
   when another one was edited, after the quiet time. An open one that no tab shows is asked for too, so that the Error List has its new
   errors without a look at it (observed 2026-12-28: within about 6 s): one after the other, when nothing on screen waits, and once more
-  only when the edits have come to rest (decision).
+  only when the edits have come to rest (decision). The same round follows when the language services have learned something new (DIAG-010)
+  and when a solution was opened beside open documents (decision, 2026-12-28). A document whose answer does not come holds up the others no
+  longer than the time after which the host counts as hanging (decision, 2026-12-28).
 - **DIAG-012** — A request whose answer is no longer needed is cancelled: when the text has changed, when the document is closed, and
   when a newer request takes its place (AGENTS.md rule 26). There is at most one at a time for a document, also when a peek view
   shows the document too (PEEK-006): only the editor of the document asks, and the view takes over what that one is told.
@@ -231,12 +233,14 @@ They come with version 17 of the protocol (AGENTS.md rule 26).
   answers as the lines, through the extension point for entries, and nothing is asked for a second time. The setting of DIAG-035 does
   not touch them.
 - **DIAG-051** — An answer replaces the live entries of its document and no others. They move with edits as the lines do (DIAG-020), and go when the
-  document is closed (decision: a file that is not open has only the entries of the build). While the list is empty and nothing was
+  document is closed (decision: a file that is not open has only the entries of the build). Opening or closing a solution takes away only the
+  entries of documents that it closes; those of documents that stay open stay (decision, 2026-12-28; ERRORLIST-036 is about the build's). While the list is empty and nothing was
   built, it says what ERRORLIST-005 says, since only the open documents were looked at (decision, 2026-12-27).
 - **DIAG-052** — **One error, one entry** (decision). A live entry and one of the build are the same when severity, code and file are equal and
   both begin on the same line of the current text (ERRORLIST-033). The project of a live entry is that of its file, or none when the file
   is in several. The text is not compared, since languages and versions of
-  the compiler differ. The live entry is shown, and the build's is hidden, not removed.
+  the compiler differ. The live entry is shown, and the build's is hidden, not removed. Files are equal as the document well has it, so on
+  Windows other capitals in the path are the same file (decision, 2026-12-28).
 - **DIAG-053** — **The build's entries give way** (decision). While a document has an answer for its current text with meaning, the entries of the build
   for it that the C# compiler made (`CS` and digits) are hidden: what the compiler says now is newer. All others stay, such as
   those of analyzers and of MSBuild, and so do all of a file whose diagnostics are only those of syntax (DIAG-007) or were cut off by the limit of
@@ -276,7 +280,8 @@ Observed 2026-12-28; sizes and colors under question 6.
 - **DIAG-061** — **The file health indicator** (EDITOR-045), in the lower bar right of the zoom box, shows the green check and "No issues found" when the
   document has neither errors nor warnings. Otherwise it shows the error glyph with their number, the warning glyph with theirs, a 0 too,
   and an arrow up and one down. Messages are not counted. Until the first answer (DIAG-036) it shows nothing, since nothing is known yet
-  (decision). A click on the numbers shows the Error List. Its tooltips tell the numbers and the keys in our own words.
+  (decision). When diagnostics were left out (DIAG-042), a "+" stands behind each number that can be too small, such as "1000+", and its
+  tooltip says so (decision, 2026-12-28). A click on the numbers shows the Error List. Its tooltips tell the numbers and the keys in our own words.
 - **DIAG-062** — `edit.next-issue` (Alt+PgDn) and `edit.previous-issue` (Alt+PgUp), also the arrows, put the caret at the start of the next or
   previous error or warning in the order of the text, and go round at the ends. The severity of the one that was reached has a frame in the
   indicator until the caret moves on. With nothing to go to, the status bar says so (decision).

@@ -198,7 +198,7 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 - **ERRORLIST-035** (stage 1) — Warnings that the project treats as errors are errors here, as MSBuild reports them.
   Entries come only from what the host delivers as data (shared-behavior.md, item 6), never from reading output text
   (decision).
-- **ERRORLIST-036** (stage 1) — Closing the solution empties the list (inferred). Entries are not kept across a restart
+- **ERRORLIST-036** (stage 1) — Closing the solution empties the list (inferred), but for the live entries of documents that stay open (DIAG-051). Entries are not kept across a restart
   (decision).
 
 ### Many entries
