@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::{
     mcp_shell::text,
     previewed_changes_shell::is_refused,
-    quick_action_shell::{CART, OPERATIONS, Way, has_failed_with_a_reason, leaks_in, vault_change},
+    quick_action_shell::{ActionShell, CART, OPERATIONS, Standing, Way, has_failed_with_a_reason, leaks_in, vault_change},
     rename_shell::{APPLY, BOX, CANCEL, CLOSED_FILES, RENAME, RenameBox as _, Renames as _, SET_NAME, changing, conflict_in, start_renaming},
 };
 
@@ -107,6 +107,88 @@ fn rename_when_the_agent_opens_the_box_should_leave_the_keyboard_in_the_text() {
     assert!(is_open, "{outcome:?}");
     assert_eq!(shell.now().document("Cart.cs"), Some((CART.replace("Cart", "Cxart").as_str(), true)));
     assert_eq!(shell.open_rename(), Value::Null);
+}
+
+/// Opens the box as the agent in an app in which a person has added a space to `Cart.cs`, as an earlier step, and has the caret in the name of its class. With
+/// `is_waiting` the Enter of the agent waits for the answer about the edits, and otherwise that answer is there and nobody has pressed Enter.
+///
+/// # Panics
+///
+/// Panics when the app or the box does not open, which makes the test fail.
+#[expect(clippy::expect_used, reason = "an app that does not start must fail the test that needs it")]
+fn with_box_of_the_agent(is_waiting: bool) -> (ActionShell, Option<RunOutcome>) {
+    let shell = start_renaming(&[CLOSED_FILES]).expect("the app starts");
+    shell.shell.run("editor.set-selection", &[("anchor", "14"), ("head", "14")]);
+    shell.shell.run("editor.insert-text", &[("text", " ")]);
+    shell.shell.run("editor.set-selection", &[("anchor", "7"), ("head", "7")]);
+    shell.open_box_with(true, &[shell.shelf_change()]).expect("the box opens");
+    if is_waiting {
+        let outcome = shell.run_for(true, APPLY, &[]);
+        return (shell, outcome);
+    }
+    shell.answer_box(&[shell.shelf_change()], Vec::new());
+    (shell, None)
+}
+
+/// Covers RENAME-018 and RENAME-035, "Esc and Undo give it up as they do one's own": the key of a person gives up the rename of an agent, also when its Enter
+/// waits. The text and the earlier steps stay, a late answer changes nothing, and only the next Undo takes the earlier step back.
+#[test]
+fn rename_when_a_person_presses_escape_or_undo_should_give_up_that_of_the_agent_alone() {
+    for key in ["escape", "ctrl-z"] {
+        for is_waiting in [false, true] {
+            // Arrange
+            let (shell, waiting) = with_box_of_the_agent(is_waiting);
+            let answer = changing(vec![shell.cart_rename(), shell.shelf_change()]);
+            let (before, steps) = (shell.now(), shell.shell.state("shell.undo-steps"));
+
+            // Act
+            shell.press(key);
+            let after_the_key = shell.open_rename();
+            if is_waiting {
+                shell.answer_rename(answer);
+            }
+
+            // Assert
+            let case = format!("{key}, the agent waits: {is_waiting}");
+            assert_eq!(before.document("Cart.cs"), Some((CART.replace("}\n", "} \n").as_str(), true)), "{case}: there is an earlier step");
+            assert_eq!(after_the_key, Value::Null, "{case}");
+            assert_eq!((shell.now(), shell.shell.state("shell.undo-steps")), (before, steps), "{case}");
+            assert!(!is_waiting || has_failed_with_a_reason(&shell.ending(waiting.as_ref())), "{case}: {waiting:?}");
+            shell.press("ctrl-z");
+            assert_eq!(shell.now().document("Cart.cs"), Some((CART, false)), "{case}: the next Undo");
+        }
+    }
+}
+
+/// Covers RENAME-018 and RENAME-035, "Enter in the text is a line break then, which gives the rename up": the Enter of a person renames nothing while the box
+/// of an agent is open, also when that of the agent waits. One Undo takes the line break back.
+#[test]
+fn rename_when_a_person_presses_enter_in_the_text_should_break_the_line_and_give_up_that_of_the_agent() {
+    for is_waiting in [false, true] {
+        // Arrange
+        let (shell, waiting) = with_box_of_the_agent(is_waiting);
+        let answer = changing(vec![shell.cart_rename(), shell.shelf_change()]);
+        let before = shell.now();
+
+        // Act
+        shell.press("enter");
+        let after_the_key = shell.open_rename();
+        if is_waiting {
+            shell.answer_rename(answer);
+        }
+
+        // Assert
+        let after = shell.now();
+        let shown = |standing: &Standing| standing.document("Cart.cs").map_or_else(String::new, |(content, _)| content.to_owned());
+        let without_space = |content: &str| content.split_whitespace().collect::<String>();
+        assert_eq!(after_the_key, Value::Null, "the agent waits: {is_waiting}");
+        assert_eq!(shown(&after).lines().count(), shown(&before).lines().count() + 1, "the agent waits: {is_waiting}: {:?}", shown(&after));
+        assert_eq!(without_space(&shown(&after)), without_space(&shown(&before)), "the agent waits: {is_waiting}");
+        assert_eq!(after.on_disk, before.on_disk, "the agent waits: {is_waiting}");
+        assert!(!is_waiting || has_failed_with_a_reason(&shell.ending(waiting.as_ref())), "{waiting:?}");
+        shell.press("ctrl-z");
+        assert_eq!(shell.now(), before, "the agent waits: {is_waiting}: one Undo");
+    }
 }
 
 /// Covers RENAME-034 and RENAME-035, "An Enter that still waits for an answer is dropped by the next key": when a person has pressed Enter and the agent types

@@ -131,6 +131,7 @@ mod quick_find_withheld_searches;
 mod real_console_windows;
 mod recovering_unsaved_work;
 mod recovering_unsaved_work_for_agents;
+mod rename_box_counts_for_agents;
 mod rename_box_limits_for_agents;
 mod rename_box_meanwhile_for_agents;
 mod rename_box_names_for_agents;
