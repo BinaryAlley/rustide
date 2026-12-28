@@ -41,7 +41,7 @@ pub(crate) const CART: (usize, usize) = (18, 22);
 pub(crate) const VARIABLE: (usize, usize) = (23, 27);
 
 /// What a test does with a shell.
-type Deed = fn(&mut PointerShell);
+pub(crate) type Deed = fn(&mut PointerShell);
 
 /// Returns a section of `kind` with the plain text `text`.
 fn section(kind: InformationSectionKind, text: &str) -> InformationSection {
@@ -118,7 +118,7 @@ impl PointerShell {
     }
 
     /// Opens [`SAMPLE`] with a language that describes no name but says that something is wrong at `place`.
-    fn with_an_error_at(place: (usize, usize)) -> Self {
+    pub(crate) fn with_an_error_at(place: (usize, usize)) -> Self {
         let service = FakeLanguageService::default();
         service.report_diagnostics(DocumentDiagnostics {
             diagnostics: vec![Diagnostic {
@@ -315,7 +315,7 @@ fn pointer_move_when_the_box_is_open_should_keep_it_on_the_name_and_in_the_box()
 
 /// Returns what closes the box about [`CART`] at once, each with its name.
 #[expect(clippy::expect_used, reason = "a file that does not open must fail the test that needs it")]
-fn closing_deeds() -> [(&'static str, Deed); 12] {
+pub(crate) fn closing_deeds() -> [(&'static str, Deed); 12] {
     [
         ("the pointer goes to a place without text", |shell| shell.hover(15)),
         ("the pointer goes to the line above", |shell| {

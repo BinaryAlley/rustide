@@ -79,6 +79,7 @@ mod quick_action_edge_cases;
 mod quick_action_menu;
 mod quick_action_preview;
 mod quick_actions;
+mod quick_actions_at_pointer;
 mod quick_actions_in_comparisons;
 mod reference_hints;
 mod rich_copy;

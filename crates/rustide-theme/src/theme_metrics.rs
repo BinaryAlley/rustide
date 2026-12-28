@@ -261,6 +261,10 @@ pub struct ThemeMetrics {
     pub quick_action_preview_heading_inset: LogicalPixels,
     /// The room between the parts of that heading.
     pub quick_action_preview_heading_gap: LogicalPixels,
+    /// The gap between the glyph of the quick actions at the pointer and the box that tells what is wrong there (QUICKACT-005).
+    pub quick_action_pointer_gap: LogicalPixels,
+    /// The gap between the last message in that box and the link to the quick actions.
+    pub quick_action_link_gap: LogicalPixels,
     /// The selection margin between the line numbers and the change mark column (EDITOR-002, EDITOR-009).
     pub editor_line_number_gap: LogicalPixels,
     /// The width of the change mark column.

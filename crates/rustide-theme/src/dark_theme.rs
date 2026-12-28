@@ -580,6 +580,8 @@ const fn dark_metrics() -> ThemeMetrics {
         quick_action_preview_code_left: LogicalPixels::new(22.0),
         quick_action_preview_heading_inset: LogicalPixels::new(4.0),
         quick_action_preview_heading_gap: LogicalPixels::new(6.0),
+        quick_action_pointer_gap: LogicalPixels::new(8.0),
+        quick_action_link_gap: LogicalPixels::new(10.0),
         editor_line_number_gap: LogicalPixels::new(37.0),
         editor_change_mark_width: LogicalPixels::new(5.0),
         editor_change_mark_border: LogicalPixels::new(1.0),
