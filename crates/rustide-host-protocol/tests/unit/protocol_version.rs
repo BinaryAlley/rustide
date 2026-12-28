@@ -2,9 +2,9 @@
 
 use crate::PROTOCOL_VERSION;
 
-/// Covers RENAME-026, RENAME-028, QUICKACT-022, QUICKACT-025, NEWPROJ-114, NEWPROJ-080 and BUILDCONFIG-025: version 28 has the messages about renaming. Version 27 has the messages about quick actions. Version 26 can say that a
-/// `global.json` brings an SDK along. Version 25 has the messages that list kinds of projects and create one. Version 24 has the path of the solution in the
-/// request to evaluate projects.
+/// Covers RENAME-026, RENAME-028, QUICKACT-022, QUICKACT-025, NEWPROJ-114, NEWPROJ-080 and BUILDCONFIG-025: version 28 has the messages about renaming. Version
+/// 27 has the messages about quick actions. Version 26 can say that a `global.json` brings an SDK along. Version 25 has the messages that list kinds of
+/// projects and create one. Version 24 has the path of the solution in the request to evaluate projects.
 #[test]
 fn protocol_version_when_read_should_be_the_version_that_knows_renaming() {
     // Act

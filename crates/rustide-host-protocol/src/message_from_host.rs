@@ -6,8 +6,8 @@ use crate::{
     EvaluateProjectsResponse, FindReferencesResponse, FormatResponse, HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse,
     LanguageKnowledgeChangedNotification, ListProjectKindsResponse, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification,
     ProjectCreationPlannedNotification, ProjectEvaluatedNotification, QuickActionChangesResponse, QuickActionsResponse, ReferencesFoundNotification,
-    RenamePlacesResponse, RenameResponse, RunTestsResponse, SymbolLocationResponse, TestOutputNotification, TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification,
-    UnnecessaryCodeResponse,
+    RenamePlacesResponse, RenameResponse, RunTestsResponse, SymbolLocationResponse, TestOutputNotification, TestResultsNotification,
+    TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
 };
 
 /// Any message the host sends to the frontend.
