@@ -4,8 +4,8 @@ using Microsoft.CodeAnalysis.Text;
 namespace Rustide.Host.Languages;
 
 /// <summary>
-/// Splits what Roslyn changes in a text for a rename into one edit for each name, and others for what it writes in full (RENAME-029). Roslyn tells changes that span
-/// several names or half a declaration, so both texts are compared word by word.
+/// Splits what Roslyn changes in a text for a rename into one edit for each name, and others for what it writes in full (RENAME-029). The changes that Roslyn tells span several
+/// names or half a declaration, and may even take away one line and put another one behind it, so both texts are compared word by word.
 /// </summary>
 internal static class RenameEdits
 {
@@ -15,66 +15,22 @@ internal static class RenameEdits
     /// <summary>The largest number of words that a difference is looked for in. What is longer becomes one edit.</summary>
     private const int MaximumDifference = 256;
 
-    /// <summary>Returns the edits that make <paramref name="changes"/> in <paramref name="text"/>.</summary>
-    /// <param name="text">The text before the rename.</param>
-    /// <param name="changes">The changes, not overlapping.</param>
+    /// <summary>Returns the edits that make <paramref name="after"/> of <paramref name="before"/>.</summary>
+    /// <param name="before">The text before the rename.</param>
+    /// <param name="after">The text after it.</param>
     /// <param name="oldName">The name before the rename.</param>
     /// <param name="newName">The name after it.</param>
-    /// <param name="kindAt">Returns what a position of the text is part of, one of <see cref="Protocol.RenamePlaceKind"/>.</param>
+    /// <param name="kindAt">Returns what a position of the text before is part of, one of <see cref="Protocol.RenamePlaceKind"/>.</param>
     /// <returns>The edits, in order and not overlapping. An edit of a name replaces the whole name, with what is written directly before and behind it.</returns>
-    public static IReadOnlyList<RenameEdit> Of(string text, IEnumerable<TextChange> changes, RenamedName oldName, RenamedName newName, Func<int, string> kindAt)
-    {
-        List<RenameEdit> edits = [];
-        foreach ((TextSpan span, string replacement) in OfWholeWords(text, changes))
-        {
-            new Comparison(text, span, replacement, oldName, newName, edits).Run();
-        }
-        return [.. edits.Select(edit => edit with { Kind = kindAt(edit.Span.Start) })];
-    }
-
-    /// <summary>Returns <paramref name="changes"/> in order, each widened to whole words, with those that then touch each other made one.</summary>
-    private static List<(TextSpan Span, string Replacement)> OfWholeWords(string text, IEnumerable<TextChange> changes)
-    {
-        List<(TextSpan Span, string Replacement)> whole = [];
-        foreach (TextChange change in changes.OrderBy(change => change.Span.Start).ThenBy(change => change.Span.End))
-        {
-            string replacement = change.NewText ?? "";
-            int start = change.Span.Start;
-            while (start > 0 && (SyntaxFacts.IsIdentifierPartCharacter(text[start - 1]) || text[start - 1] == '@'))
-            {
-                start--;
-            }
-            if (whole.Count > 0 && start <= whole[^1].Span.End)
-            {
-                // The change before reaches to the end of its word, which may be behind the start of this change.
-                (TextSpan before, string replaced) = whole[^1];
-                int shared = before.End - change.Span.Start;
-                string joined = shared >= 0 ? replaced[..^shared] : replaced + text[before.End..change.Span.Start];
-                whole[^1] = WithWordEnd(text, before.Start, change.Span.End, joined + replacement);
-            }
-            else
-            {
-                whole.Add(WithWordEnd(text, start, change.Span.End, text[start..change.Span.Start] + replacement));
-            }
-        }
-        return whole;
-    }
-
-    private static (TextSpan Span, string Replacement) WithWordEnd(string text, int start, int changeEnd, string replacement)
-    {
-        int end = changeEnd;
-        while (end < text.Length && SyntaxFacts.IsIdentifierPartCharacter(text[end]))
-        {
-            end++;
-        }
-        return (TextSpan.FromBounds(start, end), replacement + text[changeEnd..end]);
-    }
+    public static IReadOnlyList<RenameEdit> Of(string before, string after, RenamedName oldName, RenamedName newName, Func<int, string> kindAt) =>
+        [.. new Comparison(before, after, oldName, newName).Run().Select(edit => edit with { Kind = kindAt(edit.Span.Start) })];
 
     /// <summary>Cuts <paramref name="text"/> into words, with the <c>@</c> before them, and single characters.</summary>
-    private static List<TextSpan> WordsOf(string text, int start, int end)
+    private static List<TextSpan> WordsOf(string text)
     {
         List<TextSpan> words = [];
-        int position = start;
+        int end = text.Length;
+        int position = 0;
         while (position < end)
         {
             int next = position + 1;
@@ -95,13 +51,14 @@ internal static class RenameEdits
         return words;
     }
 
-    /// <summary>Compares one changed part of a text with what takes its place.</summary>
-    private sealed class Comparison(string text, TextSpan span, string replacement, RenamedName oldName, RenamedName newName, List<RenameEdit> edits)
+    /// <summary>Compares a text with what takes its place.</summary>
+    private sealed class Comparison(string text, string replacement, RenamedName oldName, RenamedName newName)
     {
-        private readonly List<TextSpan> _before = WordsOf(text, span.Start, span.End);
-        private readonly List<TextSpan> _after = WordsOf(replacement, 0, replacement.Length);
+        private readonly List<TextSpan> _before = WordsOf(text);
+        private readonly List<TextSpan> _after = WordsOf(replacement);
+        private readonly List<RenameEdit> _edits = [];
 
-        public void Run()
+        public List<RenameEdit> Run()
         {
             (int before, int after) = (0, 0);
             while (before < _before.Count || after < _after.Count)
@@ -109,7 +66,7 @@ internal static class RenameEdits
                 (int skippedBefore, int skippedAfter) = DifferenceAt(before, after);
                 if (skippedBefore > 0 || skippedAfter > 0)
                 {
-                    TextSpan old = Joined(_before, before, skippedBefore, span.End);
+                    TextSpan old = Joined(_before, before, skippedBefore, text.Length);
                     TextSpan renewed = Joined(_after, after, skippedAfter, replacement.Length);
                     Add(new RenameEdit(old, replacement[renewed.Start..renewed.End], NameOffset: null, Kind: ""));
                     before += skippedBefore;
@@ -125,6 +82,7 @@ internal static class RenameEdits
                 before++;
                 after++;
             }
+            return _edits;
         }
 
         private static ReadOnlySpan<char> WordAt(string text, TextSpan word) => text.AsSpan(word.Start, word.Length);
@@ -139,20 +97,20 @@ internal static class RenameEdits
         /// <summary>Adds an edit. What is written directly before or behind a name is part of the edit of the name.</summary>
         private void Add(RenameEdit edit)
         {
-            if (edits.Count > 0 && edits[^1] is var last && last.Span.End == edit.Span.Start)
+            if (_edits.Count > 0 && _edits[^1] is var last && last.Span.End == edit.Span.Start)
             {
                 if (last.Span.IsEmpty && last.NameOffset is null && edit.NameOffset is { } offset)
                 {
-                    edits[^1] = edit with { Text = last.Text + edit.Text, NameOffset = last.Text.Length + offset };
+                    _edits[^1] = edit with { Text = last.Text + edit.Text, NameOffset = last.Text.Length + offset };
                     return;
                 }
                 if (last.NameOffset is not null && edit.Span.IsEmpty)
                 {
-                    edits[^1] = last with { Text = last.Text + edit.Text };
+                    _edits[^1] = last with { Text = last.Text + edit.Text };
                     return;
                 }
             }
-            edits.Add(edit);
+            _edits.Add(edit);
         }
 
         /// <summary>Returns how many words of each text to leave out so that both go on in the same way, none when they already do.</summary>
@@ -163,7 +121,7 @@ internal static class RenameEdits
                 // Words that are only new come first, because a name that is written in full is the usual difference.
                 for (int skippedBefore = 0; skippedBefore <= count; skippedBefore++)
                 {
-                    if (GoOnTogether(before + skippedBefore, after + count - skippedBefore))
+                    if (GoOnTogether(before + skippedBefore, after + count - skippedBefore, count == 0 ? 1 : SameWordCount))
                     {
                         return (skippedBefore, count - skippedBefore);
                     }
@@ -172,9 +130,10 @@ internal static class RenameEdits
             return (_before.Count - before, _after.Count - after);
         }
 
-        private bool GoOnTogether(int before, int after)
+        // One word is enough where nothing is left out, and so is an old name that has become the new one.
+        private bool GoOnTogether(int before, int after, int wordCount)
         {
-            for (int index = 0; index < SameWordCount; index++)
+            for (int index = 0; index < wordCount; index++)
             {
                 (int nextBefore, int nextAfter) = (before + index, after + index);
                 if (nextBefore >= _before.Count || nextAfter >= _after.Count)
@@ -183,9 +142,14 @@ internal static class RenameEdits
                 }
                 ReadOnlySpan<char> written = WordAt(text, _before[nextBefore]);
                 ReadOnlySpan<char> renamed = WordAt(replacement, _after[nextAfter]);
-                if (!written.SequenceEqual(renamed) && !(oldName.IsWrittenAs(written) && newName.IsWrittenAs(renamed)))
+                if (written.SequenceEqual(renamed))
                 {
-                    return false;
+                    continue;
+                }
+                bool isRenamed = oldName.IsWrittenAs(written) && newName.IsWrittenAs(renamed);
+                if (!isRenamed || index == 0)
+                {
+                    return isRenamed;
                 }
             }
             return true;

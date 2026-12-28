@@ -152,8 +152,8 @@ internal sealed class SymbolRename(Document document, bool isLoose, IReadOnlyDic
                     continue;
                 }
                 SourceText text = await old.GetTextAsync(cancellationToken).ConfigureAwait(false);
-                IEnumerable<TextChange> changes = await changed.GetTextChangesAsync(old, cancellationToken).ConfigureAwait(false);
-                IReadOnlyList<RenameEdit> edits = RenameEdits.Of(text.ToString(), changes, new RenamedName(target.Symbol.Name), new RenamedName(newName), start => KindAt(root, start));
+                string renamed = (await changed.GetTextAsync(cancellationToken).ConfigureAwait(false)).ToString();
+                IReadOnlyList<RenameEdit> edits = RenameEdits.Of(text.ToString(), renamed, new RenamedName(target.Symbol.Name), new RenamedName(newName), start => KindAt(root, start));
                 if (edits.Count > 0)
                 {
                     documents.Add(id, new RenamedDocument(old, root, text, edits));
