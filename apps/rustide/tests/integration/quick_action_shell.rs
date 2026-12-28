@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::{
+    edit_shell::{told_by, wait_for_the_end_of_the_language_host},
     editor_context_menu::register_language_service,
     mcp_shell::{Agent, McpShell, settings_with, text},
 };
@@ -144,6 +145,8 @@ impl ActionShell {
         let outside = tempfile::tempdir()?;
         fs::create_dir_all(outside.path().join("Strongroom7391"))?;
         shell.open_solution()?;
+        // Whenever a language host stops, the actions that are known go (QUICKACT-026).
+        wait_for_the_end_of_the_language_host(&shell.context, &shell.home.file(""))?;
         let service = Arc::new(FakeLanguageService::default());
         service.offer_quick_actions(actions());
         register_language_service(&shell.context, &service);
@@ -232,9 +235,25 @@ impl ActionShell {
         if !self.shell.wait_until(is_open) {
             return Err(format!("the file did not open: {outcome:?}"));
         }
-        self.shell.run("editor.set-selection", &[("anchor", "7"), ("head", "7")]);
-        self.shell.settle();
-        if self.list_of(path).is_empty() { Err("no actions are known".to_owned()) } else { Ok(()) }
+        let selected = self.shell.run("editor.set-selection", &[("anchor", "7"), ("head", "7")]);
+        if selected != CommandOutcome::Completed {
+            return Err(format!("the caret did not move: {}", told_by(&selected)));
+        }
+        self.wait_for_actions(path)
+    }
+
+    /// Waits until the actions at the caret of the open document at `path` are known, however busy the computer is.
+    ///
+    /// # Errors
+    ///
+    /// Returns that nothing is offered there.
+    pub(crate) fn wait_for_actions(&self, path: &Path) -> Result<(), String> {
+        let is_current = |shell: &McpShell| document_in(&shell.state("shell.documents"), path).pointer("/state/quickActions/isCurrent") == Some(&json!(true));
+        if self.shell.wait_until(is_current) {
+            Ok(())
+        } else {
+            Err(format!("no actions are known: {}, asked {} times", self.shell.state("shell.documents"), self.service.quick_action_calls().len()))
+        }
     }
 
     /// Returns the number of the list of actions of the open document at `path`, as a person reads it, or an empty text without one.

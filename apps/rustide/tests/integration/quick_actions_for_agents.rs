@@ -234,7 +234,7 @@ fn apply_when_an_agent_names_what_is_not_offered_should_refuse_and_ask_nothing()
     let list_of_shelf = shell.list_of(&shell.shelf());
     shell.open_as_a_person(&shell.cart()).expect("a person goes back to the first file");
     shell.shell.run("editor.insert-text", &[("text", " ")]);
-    shell.shell.settle();
+    shell.wait_for_actions(&shell.cart()).expect("the actions of the new text are known");
     let (cart, list) = (shell.cart(), shell.list_of(&shell.cart()));
     let closed = |way: Way| shell.vault(way).expect("the file can be named");
     let before = shell.standing().expect("the files can be read");
