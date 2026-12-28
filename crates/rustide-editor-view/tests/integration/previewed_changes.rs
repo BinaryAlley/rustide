@@ -11,6 +11,7 @@ use rustide_user_interface::{CommandDispatcher, StateRegistry, to_color};
 use serde_json::{Value, json};
 
 use crate::{
+    agent_operations::operation_of,
     quick_action_menu::{ADDED, AgentInFolder, HASH_OF_NOTHING, actions, active_file, change_at_start, status_bar, text_of_call},
     quick_action_preview::press_and_rest,
     quick_actions::{SAMPLE, shell_with_actions, wait},
@@ -539,5 +540,37 @@ fn dialog_when_an_agent_may_not_use_a_file_should_be_closed_to_it() {
         }
         assert_eq!(state(&shell), Value::Null, "outside: {is_outside}");
         wait(&shell.fixture, 1);
+    }
+}
+
+/// Covers QUICKACT-011, "An agent and a closed file", and QUICKACT-030: an agent that asks for the dialog itself gets none when it may not use one of the
+/// files, and its operation ends in the same words whether that file is there. The user's status bar stays as it was.
+/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
+#[test]
+fn preview_quick_action_changes_when_an_agent_may_not_use_a_file_should_open_no_dialog() {
+    for is_there in [true, false] {
+        // Arrange
+        let (mut shell, service) = shell_with_actions(actions()).expect("the file opens");
+        let agent = AgentInFolder::new(&shell.fixture);
+        let elsewhere = tempfile::tempdir().expect("a folder can be made");
+        let secret = elsewhere.path().join("Secret.cs");
+        if is_there {
+            fs::write(&secret, "").expect("the file can be written");
+        }
+        let status = status_bar(&shell.fixture);
+        let outcome = agent.run(&shell.fixture, PREVIEW);
+
+        // Act
+        let files = vec![two_places(&shell, &service, 0), change_at_start(&secret, ChangedText::Closed(HASH_OF_NOTHING.to_owned()))];
+        service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(files)));
+        shell.draw();
+
+        // Assert
+        let operation = operation_of(&shell.fixture, agent.origin, &outcome);
+        let expected = (Some(&json!("failed")), Some(&json!("The action changes a file that you may not use.")));
+        assert_eq!((operation.get("status"), operation.get("message")), expected, "there: {is_there}");
+        assert_eq!((state(&shell), state_for(&shell, agent.origin)), (Value::Null, Value::Null), "there: {is_there}");
+        assert_eq!(status_bar(&shell.fixture), status, "there: {is_there}");
+        assert!(matches!(run_for(&shell, agent.origin, CANCEL), CommandOutcome::Failed { .. }), "there: {is_there}: there is nothing to cancel");
     }
 }

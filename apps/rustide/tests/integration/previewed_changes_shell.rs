@@ -1,13 +1,16 @@
 //! What the tests for the limits of agents in the dialog Preview Changes do with an [`ActionShell`] (specs/editor/quick-actions.md: QUICKACT-011).
 
+use std::{fs, io, path::Path};
+
 use rustide_automation::RunOutcome;
 use rustide_commands::CommandOutcome;
 use rustide_language::ChangedFile;
+use rustide_testkit::link_folder;
 use rustide_user_interface::AgentConnections;
 use serde_json::{Value, json};
 
 use crate::{
-    mcp_shell::ENABLED,
+    mcp_shell::{Agent, ENABLED},
     quick_action_shell::{ActionShell, OPERATIONS, operation_in},
 };
 
@@ -28,6 +31,9 @@ pub(crate) const CANCEL: &str = "edit.cancel-previewed-changes";
 
 /// The state with the content of the dialog.
 pub(crate) const STATE: &str = "editor.previewed-changes";
+
+/// What an agent is told that asks for the dialog when one of the files is closed to it, whatever is at that path (QUICKACT-011, "An agent and a closed file").
+pub(crate) const REFUSAL: &str = "The action changes a file that you may not use.";
 
 /// How agents lose what they were allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +58,13 @@ pub(crate) trait PreviewedChanges {
     ///
     /// Returns that it has not opened.
     fn open_dialog(&self, is_by_the_agent: bool, others: Vec<ChangedFile>) -> Result<(), String>;
+
+    /// Opens the dialog as [`Self::open_dialog`] does, as `agent`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it has not opened.
+    fn open_dialog_as(&self, agent: &Agent, others: Vec<ChangedFile>) -> Result<(), String>;
 
     /// Returns the state of the dialog as a person reads it.
     fn dialog(&self) -> Value;
@@ -88,6 +101,15 @@ impl PreviewedChanges for ActionShell {
         if self.dialog().get("rowCount").is_some() { Ok(()) } else { Err(format!("no dialog: {outcome:?}, {}", self.shell.state("shell.status-bar"))) }
     }
 
+    fn open_dialog_as(&self, agent: &Agent, others: Vec<ChangedFile>) -> Result<(), String> {
+        let call = self.calls();
+        let (path, list) = (self.cart().to_string_lossy().into_owned(), self.list_of(&self.cart()));
+        let outcome = self.shell.run_as(agent, PREVIEW, &[("path", &path), ("list", &list), ("action", "1")]);
+        self.shell.settle();
+        self.answer(call, [self.cart_change(call)].into_iter().chain(others).collect());
+        if self.dialog().get("rowCount").is_some() { Ok(()) } else { Err(format!("no dialog: {outcome:?}, {}", self.shell.state(OPERATIONS))) }
+    }
+
     fn dialog(&self) -> Value {
         self.shell.state(STATE)
     }
@@ -108,6 +130,18 @@ impl PreviewedChanges for ActionShell {
             _ => self.ending(outcome),
         }
     }
+}
+
+/// Lets `link` lead to `target`, wherever it led before.
+///
+/// # Errors
+///
+/// Returns why the link could not be changed.
+pub(crate) fn lead(link: &Path, target: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(link).is_ok() {
+        fs::remove_dir(link).or_else(|_| fs::remove_file(link))?;
+    }
+    link_folder(target, link)
 }
 
 /// Returns whether `outcome` says that a command was refused, and why.

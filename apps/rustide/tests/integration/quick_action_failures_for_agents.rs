@@ -1,7 +1,11 @@
 //! Hostile-input tests for what an agent reads of the quick actions at the pointer and of a dialog Preview Changes that cannot open
 //! (specs/editor/quick-actions.md: QUICKACT-005, QUICKACT-011, QUICKACT-018 and QUICKACT-030). The agent may use the solution's folder only.
 
-use std::{fs, io, ops::Range, path::PathBuf};
+use std::{
+    fs, io,
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use gpui::{Modifiers, point, px};
 use rustide_language::{
@@ -12,9 +16,9 @@ use rustide_text::ByteOffset;
 use serde_json::{Value, json};
 
 use crate::{
-    mcp_shell::Agent,
-    previewed_changes_shell::{APPLY, CANCEL, PREVIEW, PreviewedChanges as _, SELECT, STATE, TOGGLE},
-    quick_action_shell::{ActionShell, Way, document_in, has_failed_with_a_reason, leaks_in, vault_change},
+    mcp_shell::{Agent, text},
+    previewed_changes_shell::{APPLY, CANCEL, PreviewedChanges as _, REFUSAL, SELECT, STATE, TOGGLE},
+    quick_action_shell::{ActionShell, OPERATIONS, Way, document_in, has_failed_with_a_reason, leaks_in, vault_change},
 };
 
 /// The first line of `Cart.cs`, where the caret and the pointer are.
@@ -48,29 +52,91 @@ fn preview_when_the_change_of_a_closed_file_does_not_fit_should_not_name_it() {
     }
 }
 
-/// Covers QUICKACT-011, "it has only the `title` and `isClosedToYou`", with QUICKACT-030: how the dialog for a closed file ends does not tell the agent that
-/// asked whether that file is there and has the expected text.
+/// What is at the path of a closed file when the changes of an action are there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    /// The file with the text that the change is for.
+    TheText,
+    /// The file with another text.
+    AnotherText,
+    /// Nothing.
+    Nothing,
+    /// A folder, which cannot be read as a file.
+    AFolder,
+}
+
+/// Every [`Found`].
+const EVERYTHING_FOUND: [Found; 4] = [Found::TheText, Found::AnotherText, Found::Nothing, Found::AFolder];
+
+/// Puts `found` at `path`, where the file with the expected text is.
+///
+/// # Errors
+///
+/// Returns why the file could not be replaced.
+fn put(found: Found, path: &Path) -> io::Result<()> {
+    match found {
+        Found::TheText => Ok(()),
+        Found::AnotherText => fs::write(path, "class Other { }\n"),
+        Found::Nothing => fs::remove_file(path),
+        Found::AFolder => fs::remove_file(path).and_then(|()| fs::create_dir_all(path)),
+    }
+}
+
+/// Covers QUICKACT-011, "An agent and a closed file", with QUICKACT-030: an agent that asks for the dialog reads the same, word for word, in its operation, in
+/// the status bar and in the state of the dialog, whatever is at the path of the closed file and wherever that lies, also behind a link.
+/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
 #[test]
 fn preview_when_an_agent_asks_about_a_closed_file_should_not_tell_whether_it_is_there() {
-    for way in [Way::Outside, Way::InGitsFolder] {
-        // Arrange
-        let told_after = |prepare: &dyn Fn(&PathBuf) -> io::Result<()>| {
+    // Arrange
+    let told_after = |way: Way, found: Found| {
+        let shell = ActionShell::new().expect("the app starts");
+        let path = shell.vault(way).expect("the file can be named");
+        put(found, &path).expect("the file can be prepared");
+        let outcome = shell.ask_for_dialog(true);
+        shell.answer(0, vec![shell.cart_change(0), vault_change(path)]);
+        let ending = shell.ending(outcome.as_ref());
+        assert_eq!(leaks_in(&shell.everything_read()), [], "{way:?}, {found:?}");
+        assert_eq!(shell.dialog(), Value::Null, "{way:?}, {found:?}: no dialog opens for a person either");
+        ([ending.get("status").cloned(), ending.get("message").cloned()], [shell.read(STATE), shell.read(OPERATIONS), shell.read("shell.status-bar")])
+    };
+    let first = told_after(Way::Outside, Found::TheText);
+
+    for way in [Way::Outside, Way::ThroughALink, Way::InGitsFolder, Way::InTheSettingsFolder] {
+        for found in EVERYTHING_FOUND {
+            // Act
+            let told = told_after(way, found);
+
+            // Assert
+            assert_eq!(told.0, [Some(json!("failed")), Some(json!(REFUSAL))], "{way:?}, {found:?}");
+            assert_eq!(told.1[0], Value::Null, "{way:?}, {found:?}");
+            assert_eq!(told, first, "{way:?}, {found:?}");
+        }
+    }
+}
+
+/// Covers QUICKACT-011, "decided from the paths [...] before any of the files is read": one closed file among several is enough, wherever it stands, and an
+/// agent is told the same also when another file, which it may use, could not be shown either.
+/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
+#[test]
+fn preview_when_one_of_several_files_is_closed_should_be_refused_before_any_is_read() {
+    for place in 0..=2 {
+        for shelf in EVERYTHING_FOUND {
+            // Arrange
             let shell = ActionShell::new().expect("the app starts");
-            let path = shell.vault(way).expect("the file can be named");
-            prepare(&path).expect("the file can be prepared");
+            put(shelf, &shell.shelf()).expect("the file can be prepared");
             let outcome = shell.ask_for_dialog(true);
-            shell.answer(0, vec![shell.cart_change(0), vault_change(path)]);
+            let mut files = vec![shell.cart_change(0), shell.shelf_change()];
+            files.insert(place, vault_change(shell.vault(Way::Outside).expect("the file can be named")));
+
+            // Act
+            shell.answer(0, files);
+
+            // Assert
             let ending = shell.ending(outcome.as_ref());
-            [ending.get("status").cloned(), ending.get("message").cloned(), Some(shell.read("editor.previewed-changes"))]
-        };
-
-        // Act
-        let fitting = told_after(&|_| Ok(()));
-        let changed = told_after(&|path| fs::write(path, "class Other { }\n"));
-        let missing = told_after(&|path| fs::remove_file(path));
-
-        // Assert
-        assert_eq!((&changed, &missing), (&fitting, &fitting), "{way:?}");
+            assert_eq!((ending.get("status"), ending.get("message")), (Some(&json!("failed")), Some(&json!(REFUSAL))), "at {place}, {shelf:?}");
+            assert_eq!((shell.dialog(), shell.read(STATE)), (Value::Null, Value::Null), "at {place}, {shelf:?}");
+            assert_eq!(leaks_in(&shell.everything_read()), [], "at {place}, {shelf:?}");
+        }
     }
 }
 
@@ -149,51 +215,71 @@ fn quick_actions_at_the_pointer_when_the_change_has_a_closed_file_should_tell_th
     }
 }
 
-/// Covers QUICKACT-011, "the operation ends in the same way": after an agent has asked for a dialog with a closed file, each command for the dialog answers it
-/// in the same words whether that has opened, and also after a person has closed it, until the agent cancels.
-#[test]
-fn commands_when_an_agent_asked_for_a_closed_file_should_not_tell_whether_the_dialog_is_open() {
-    // Arrange
-    let answers_after = |is_there: bool, is_closed_by_a_person: bool| {
-        let shell = ActionShell::new().expect("the app starts");
-        let path = shell.vault(Way::Outside).expect("the file can be named");
-        if !is_there {
-            fs::remove_file(&path).expect("the file can be removed");
-        }
-        shell.ask_for_dialog(true);
-        shell.answer(0, vec![shell.cart_change(0), vault_change(path)]);
-        let was_open = !shell.dialog().is_null();
-        if is_closed_by_a_person {
-            shell.press("escape");
-        }
-        let (cart, list) = (shell.cart().to_string_lossy().into_owned(), shell.list_of(&shell.cart()));
-        let again = [("path", cart.as_str()), ("list", list.as_str()), ("action", "1")];
-        let commands: [(&str, &[(&str, &str)]); 5] = [(SELECT, &[("row", "1")]), (TOGGLE, &[("row", "1")]), (APPLY, &[]), (PREVIEW, &again), (CANCEL, &[])];
-        let answers = commands.map(|(id, arguments)| (format!("{:?}", shell.run_by_agent(id, arguments)), shell.read(STATE)));
-        (was_open, answers, format!("{:?}", shell.run_by_agent(CANCEL, &[])))
-    };
-
-    // Act
-    let open = answers_after(true, false);
-    let closed_by_a_person = answers_after(true, true);
-    let missing = answers_after(false, false);
-
-    // Assert
-    assert_eq!((open.0, closed_by_a_person.0, missing.0), (true, true, false));
-    assert_eq!((&closed_by_a_person.1, &missing.1), (&open.1, &open.1));
-    let last = open.1.last().map(|(_, state)| state.clone());
-    assert_eq!(last, Some(Value::Null), "it is told again once it has cancelled");
-    assert!([&open.2, &closed_by_a_person.2, &missing.2].iter().all(|answer| answer.starts_with("Some(Failed")), "{}", missing.2);
+/// What happened before an agent runs the commands for the dialog, while none is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Before {
+    /// Nothing.
+    Nothing,
+    /// The agent asked for a dialog with a closed file, at whose path this is.
+    Refused(Found),
+    /// A person had a dialog with a closed file open, and closed it.
+    ClosedByAPerson,
 }
 
-/// Covers QUICKACT-011, "A person is told the name and the reason", also of what an agent has started.
+/// Covers QUICKACT-011, "What the agent reads is then `null`, as without a dialog": after an agent was refused a dialog with a closed file, or a person has
+/// closed one, each command for the dialog and another command that opens a dialog answer the agent as if there had never been one, and it can ask for the
+/// next.
+/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
+#[test]
+fn commands_when_an_agent_was_refused_a_closed_file_should_answer_as_without_a_dialog() {
+    // Arrange
+    let answers_after = |before: Before| {
+        let shell = ActionShell::new().expect("the app starts");
+        let path = shell.vault(Way::Outside).expect("the file can be named");
+        match before {
+            Before::Nothing => {}
+            Before::Refused(found) => {
+                put(found, &path).expect("the file can be prepared");
+                shell.ask_for_dialog(true);
+                shell.answer(0, vec![shell.cart_change(0), vault_change(path)]);
+            }
+            Before::ClosedByAPerson => {
+                shell.open_dialog(false, vec![vault_change(path)]).expect("the dialog opens");
+                shell.press("escape");
+            }
+        }
+        let commands: [(&str, &[(&str, &str)]); 4] = [(SELECT, &[("row", "1")]), (TOGGLE, &[("row", "1")]), (APPLY, &[]), (CANCEL, &[])];
+        let answers = commands.map(|(id, arguments)| (format!("{:?}", shell.run_by_agent(id, arguments)), shell.read(STATE)));
+        let next = shell.open_dialog(true, vec![shell.shelf_change()]);
+        let shown = shell.read(STATE);
+        let cancelled = format!("{:?}", shell.run_by_agent(CANCEL, &[]));
+        let another = format!("{:?}", shell.run_by_agent("edit.go-to-line", &[]));
+        (answers, next, shown.get("rowCount").cloned(), cancelled, another)
+    };
+    let without = answers_after(Before::Nothing);
+
+    for before in [Before::ClosedByAPerson, Before::Refused(Found::TheText), Before::Refused(Found::AnotherText), Before::Refused(Found::Nothing)] {
+        // Act
+        let answers = answers_after(before);
+
+        // Assert
+        assert_eq!(answers, without, "{before:?}");
+    }
+    assert!(without.0.iter().all(|(answer, state)| answer.starts_with("Some(Failed") && state.is_null()), "{without:?}");
+    assert_eq!((without.1, without.2), (Ok(()), Some(json!(5))), "the agent reads the next dialog");
+    assert!(without.3.starts_with("Some(Completed") && without.4.starts_with("Some(Completed"), "{}, {}", without.3, without.4);
+}
+
+/// Covers QUICKACT-011, "A person is told the name and the reason", for a dialog that the person asked for. The agent that reads the status bar later reads a
+/// sentence without the name, which is the same whatever the reason, so that it does not tell whether the file is there.
 #[test]
 fn preview_when_the_change_of_a_closed_file_cannot_be_shown_should_tell_a_person_why() {
-    for (is_there, reason) in [(true, "another text"), (false, "cannot be read")] {
+    let mut read_by_agents = Vec::new();
+    for (found, reason) in [(Found::AnotherText, "another text"), (Found::Nothing, "cannot be read"), (Found::AFolder, "cannot be read")] {
         // Arrange
         let shell = ActionShell::new().expect("the app starts");
         let path = shell.vault(Way::Outside).expect("the file can be named");
-        if is_there { fs::write(&path, "class Other { }\n") } else { fs::remove_file(&path) }.expect("the file can be prepared");
+        put(found, &path).expect("the file can be prepared");
         shell.ask_for_dialog(false);
 
         // Act
@@ -201,7 +287,10 @@ fn preview_when_the_change_of_a_closed_file_cannot_be_shown_should_tell_a_person
 
         // Assert
         let told = shell.shell.state("shell.status-bar").to_string();
-        assert!(told.contains("Vault7391.cs") && told.contains(reason), "{told}");
-        assert_eq!(leaks_in(&shell.everything_read()), [], "{reason}");
+        assert!(told.contains("Vault7391.cs") && told.contains(reason), "{found:?}: {told}");
+        assert_eq!((shell.dialog(), shell.read(STATE)), (Value::Null, Value::Null), "{found:?}");
+        assert_eq!(leaks_in(&shell.everything_read()), [], "{found:?}");
+        read_by_agents.push(text(&shell.read("shell.status-bar"), "text").to_owned());
     }
+    assert!(read_by_agents.iter().all(|sentence| !sentence.is_empty() && *sentence == read_by_agents[0]), "{read_by_agents:?}");
 }

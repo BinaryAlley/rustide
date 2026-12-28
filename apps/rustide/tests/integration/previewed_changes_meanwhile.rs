@@ -2,16 +2,15 @@
 //! QUICKACT-028 and QUICKACT-030; specs/options/mcp-page.md: MCPOPTIONS-041 and MCPOPTIONS-059): agents lose what they were allowed, files and links change,
 //! and a second dialog is asked for.
 
-use std::{fs, io, path::Path, thread, time::Duration};
+use std::{fs, path::Path, thread, time::Duration};
 
 use rustide_automation::RunOutcome;
 use rustide_language::ChangedFile;
-use rustide_testkit::link_folder;
 use serde_json::{Value, json};
 
 use crate::{
     mcp_shell::{McpShell, text},
-    previewed_changes_shell::{APPLY, CANCEL, End, PREVIEW, PreviewedChanges, SELECT, STATE, is_refused, is_refused_to_a_person},
+    previewed_changes_shell::{APPLY, CANCEL, End, PREVIEW, PreviewedChanges, REFUSAL, SELECT, STATE, is_refused, is_refused_to_a_person, lead},
     quick_action_shell::{ADDED, ActionShell, CART, SHELF, Way, leaks_in, vault_change},
     workbench::open_solution_in,
 };
@@ -21,18 +20,6 @@ const MANY_STEPS: usize = 20_000;
 
 /// The name of a file that is reached through a link.
 const LINKED: &str = "Crate6120.cs";
-
-/// Lets `link` lead to `target`, wherever it led before.
-///
-/// # Errors
-///
-/// Returns why the link could not be changed.
-fn lead(link: &Path, target: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(link).is_ok() {
-        fs::remove_dir(link).or_else(|_| fs::remove_file(link))?;
-    }
-    link_folder(target, link)
-}
 
 /// Returns whether the file beside the active one is open and not changed.
 fn is_shelf_open_and_unchanged(shell: &ActionShell) -> bool {
@@ -149,26 +136,28 @@ fn apply_when_the_connection_ends_while_the_files_are_opened_should_change_nothi
     }
 }
 
-/// Covers QUICKACT-030 and MCPOPTIONS-059: when a person opens another solution, the files of the old one are closed to the agent, before the dialog is there
-/// and while it is open.
+/// Covers QUICKACT-011, "An agent and a closed file", QUICKACT-030 and MCPOPTIONS-059: when a person opens another solution, the files of the old one are
+/// closed to the agent. A dialog that it waits for does not open any more, and one that is open is closed to it.
 #[test]
 fn dialog_when_a_person_opened_another_solution_should_be_closed_to_the_agent() {
     for is_open_before in [true, false] {
         // Arrange
         let shell = ActionShell::new().expect("the app starts");
         let next = tempfile::tempdir().expect("a folder can be made");
-        if is_open_before {
+        let asked = if is_open_before {
             shell.open_dialog(true, vec![shell.shelf_change()]).expect("the dialog opens");
+            None
         } else {
-            shell.ask_for_dialog(true);
-        }
+            shell.ask_for_dialog(true)
+        };
         let has_changed = open_another_solution(&shell, next.path());
 
         // Act
         if !is_open_before {
             shell.answer(0, vec![shell.cart_change(0), shell.shelf_change()]);
         }
-        let read = shell.everything_read();
+        let (read, of_a_person) = (shell.everything_read(), shell.dialog());
+        let ending = shell.ending_for_a_person(asked.as_ref());
         let before = shell.standing().expect("the files can be read");
         let applied = shell.run_by_agent(APPLY, &[]);
 
@@ -176,6 +165,8 @@ fn dialog_when_a_person_opened_another_solution_should_be_closed_to_the_agent() 
         let naming: Vec<&String> = read.iter().filter(|(_, value)| value.to_lowercase().contains("shelf5524")).map(|(state, _)| state).collect();
         assert!(has_changed, "the agent may use the folder of the other solution");
         assert_eq!(naming, Vec::<&String>::new(), "open before: {is_open_before}");
+        assert_eq!(of_a_person.is_null(), !is_open_before, "{ending}");
+        assert!(is_open_before || text(&ending, "status") == "failed", "{ending}");
         assert_ne!(text(&shell.ending(applied.as_ref()), "status"), "finished", "open before: {is_open_before}");
         assert_eq!(shell.standing().expect("the files can be read"), before, "open before: {is_open_before}: {applied:?}");
     }
@@ -212,6 +203,41 @@ fn apply_when_a_link_leads_to_a_closed_folder_meanwhile_should_change_nothing() 
         assert_eq!(text(&ending, "status"), if way.is_some() { "failed" } else { "finished" }, "{case}: {ending}");
         assert_eq!(shell.standing().expect("the files can be read") == before, way.is_some(), "{case}");
         assert_eq!(leaks_in(&[("ending".to_owned(), ending.to_string())]), [], "{case}");
+    }
+}
+
+/// Covers QUICKACT-011, "An agent and a closed file": the limits count when the changes are there, not when the agent asked. A link that leads to a closed
+/// folder by then opens no dialog, and one that has come to lead inside opens it for the agent too.
+/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
+#[test]
+fn preview_when_a_link_leads_elsewhere_before_the_answer_should_follow_it() {
+    for (way, leads_out) in [Way::Outside, Way::InGitsFolder, Way::InTheSettingsFolder].into_iter().flat_map(|way| [(way, false), (way, true)]) {
+        // Arrange
+        let shell = ActionShell::new().expect("the app starts");
+        let closed_folder = shell.vault(way).expect("the file can be named").with_file_name("");
+        let (kept, link) = (shell.solution_folder().join("Kept"), shell.solution_folder().join("passage"));
+        fs::create_dir_all(&kept).expect("the folder can be made");
+        for folder in [&kept, &closed_folder] {
+            fs::write(folder.join(LINKED), SHELF).expect("the file can be written");
+        }
+        let (first, then) = if leads_out { (&kept, &closed_folder) } else { (&closed_folder, &kept) };
+        lead(&link, first).expect("the folder can be linked");
+        let outcome = shell.ask_for_dialog(true);
+        lead(&link, then).expect("the link can lead elsewhere");
+
+        // Act
+        shell.answer(0, vec![shell.cart_change(0), ChangedFile { path: link.join(LINKED), ..shell.shelf_change() }]);
+
+        // Assert
+        let (ending, read) = (shell.ending(outcome.as_ref()), shell.read(STATE));
+        assert_eq!(read, shell.dialog(), "{way:?}, leads out: {leads_out}: both read the same");
+        if leads_out {
+            assert_eq!((text(&ending, "status"), text(&ending, "message")), ("failed", REFUSAL), "{way:?}");
+            assert_eq!(read, Value::Null, "{way:?}");
+        } else {
+            assert_eq!(text(&ending, "status"), "finished", "{way:?}: {ending}");
+            assert_eq!(read.get("rowCount"), Some(&json!(5)), "{way:?}: {read}");
+        }
     }
 }
 

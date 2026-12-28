@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     mcp_shell::text,
-    previewed_changes_shell::{APPLY, CANCEL, PREVIEW, PreviewedChanges, SELECT, STATE, TOGGLE, is_refused},
+    previewed_changes_shell::{APPLY, CANCEL, PREVIEW, PreviewedChanges, SELECT, STATE, TOGGLE, is_refused, lead},
     quick_action_shell::{ADDED, ActionShell, CART, SHELF, VAULT, Way, change_at_start, document_in, has_failed_with_a_reason, leaks_in, vault_change},
 };
 
@@ -70,15 +70,20 @@ fn dialog_when_a_person_opened_it_and_every_file_is_allowed_should_be_open_to_th
     }
 }
 
-/// Covers QUICKACT-011, "Whose limits count": in a dialog that an agent opened, a person sees and applies also what is closed to the agent, and the agent reads
-/// nothing of the file in the closed folder afterwards.
+/// Covers QUICKACT-011, "Whose limits count": in a dialog that an agent opened, a person sees and applies also what is closed to the agent by then, since a
+/// link leads to a closed folder now, and the agent reads nothing of the file in the closed folder afterwards.
 #[test]
 fn apply_when_a_person_answers_the_dialog_of_an_agent_should_have_no_limits() {
     for way in [Way::InGitsFolder, Way::InTheSettingsFolder] {
         // Arrange
         let shell = ActionShell::new().expect("the app starts");
-        let vault = shell.vault(way).expect("the file can be named");
-        shell.open_dialog(true, vec![vault_change(vault)]).expect("the dialog opens");
+        let closed_folder = shell.vault(way).expect("the file can be named").with_file_name("");
+        let (kept, link) = (shell.solution_folder().join("Kept"), shell.solution_folder().join("passage"));
+        fs::create_dir_all(&kept).expect("the folder can be made");
+        fs::write(kept.join(VAULT_NAME), VAULT).expect("the file can be written");
+        lead(&link, &kept).expect("the folder can be linked");
+        shell.open_dialog(true, vec![vault_change(link.join(VAULT_NAME))]).expect("the dialog opens");
+        lead(&link, &closed_folder).expect("the link can lead elsewhere");
         let of_a_person = shell.dialog();
 
         // Act
@@ -93,16 +98,19 @@ fn apply_when_a_person_answers_the_dialog_of_an_agent_should_have_no_limits() {
     }
 }
 
-/// Covers QUICKACT-011 and QUICKACT-030: who reads decides. An agent that was given the folder outside works with the dialog that the other one has opened, and
-/// Rustide's settings and Git's folder stay closed to both.
+/// Covers QUICKACT-011 and QUICKACT-030: who reads decides. An agent that was given the folder outside works with the dialog that it or a person has opened,
+/// which is closed to the other agent, and Rustide's settings and Git's folder stay closed to both.
 #[test]
 fn dialog_when_two_agents_use_it_should_follow_the_folders_of_each() {
-    for (way, is_open_to_the_other) in [(Way::Outside, true), (Way::InTheSettingsFolder, false), (Way::InGitsFolder, false)] {
+    for (way, is_open_to_the_other, is_by_the_other) in
+        [(Way::Outside, true, true), (Way::Outside, true, false), (Way::InTheSettingsFolder, false, false), (Way::InGitsFolder, false, false)]
+    {
         // Arrange
         let shell = ActionShell::new().expect("the app starts");
         let vault = shell.vault(way).expect("the file can be named");
         let other = shell.shell.attach_with(vec![vault.with_file_name("")]).expect("the other agent is attached with the folder");
-        shell.open_dialog(true, vec![vault_change(vault)]).expect("the dialog opens");
+        let others = vec![vault_change(vault)];
+        if is_by_the_other { shell.open_dialog_as(&other, others) } else { shell.open_dialog(false, others) }.expect("the dialog opens");
         let (before, shown) = (shell.standing().expect("the files can be read"), shell.dialog());
         let read = (shell.read(STATE), shell.read_as(&other, STATE));
         let refused = shell.run_by_agent(APPLY, &[]);
