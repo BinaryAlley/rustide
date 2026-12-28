@@ -89,6 +89,19 @@ fn end_of_text(snapshot: &TextSnapshot) -> Option<ByteOffset> {
     None
 }
 
+/// Returns how many bytes of white space end the text that `insertions` put at one place. They come from the last to the first.
+fn white_space_at_end<'edits>(insertions: impl Iterator<Item = &'edits TextEdit>) -> usize {
+    let mut length = 0_usize;
+    for insertion in insertions {
+        let text_length = insertion.text.trim_end().len();
+        length = length.saturating_add(insertion.text.len().saturating_sub(text_length));
+        if text_length > 0 {
+            break;
+        }
+    }
+    length
+}
+
 /// Where edits move the places of a text. Finding one takes time in proportion to the logarithm of the number of edits.
 #[derive(Debug)]
 struct EditedPlaces<'edits> {
@@ -139,16 +152,19 @@ impl<'edits> EditedPlaces<'edits> {
         }
     }
 
-    /// Returns where the empty `place` is after the edits, behind any text that was put there, or `None` when text on both of its sides was taken away.
+    /// Returns where the empty `place` is after the edits, behind any text that was put there but before the white space at its end, or `None` when text on
+    /// both of its sides was taken away.
     fn moved_empty(&self, place: ByteOffset) -> Option<ByteOffset> {
         let next = self.edits.partition_point(|(edit, _)| edit.range.end <= place);
-        let mut ending_there = self.edits.iter().take(next).rev().take_while(|(edit, _)| edit.range.end == place);
-        let is_gone_before = ending_there.any(|(edit, _)| !edit.range.is_empty());
-        match self.edits.get(next) {
-            Some((edit, _)) if edit.range.start < place || (is_gone_before && edit.range.start == place) => None,
-            Some((_, before)) => Some(shifted(place, *before)),
-            None => Some(shifted(place, self.growth)),
-        }
+        let ending_there = || self.edits.iter().take(next).rev().map(|(edit, _)| *edit).take_while(|edit| edit.range.end == place);
+        let is_gone_before = ending_there().any(|edit| !edit.range.is_empty());
+        let growth = match self.edits.get(next) {
+            Some((edit, _)) if edit.range.start < place || (is_gone_before && edit.range.start == place) => return None,
+            Some((_, before)) => *before,
+            None => self.growth,
+        };
+        let behind = shifted(place, growth).get();
+        Some(ByteOffset::new(behind.saturating_sub(white_space_at_end(ending_there().take_while(|edit| edit.range.is_empty())))))
     }
 }
 

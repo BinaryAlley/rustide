@@ -133,6 +133,32 @@ fn change_text_when_a_place_is_empty_should_remove_it_only_with_both_its_sides()
     }
 }
 
+/// Covers DIAG-020: white space typed at an empty place is not the text that something is missing behind, so the place stays before it.
+#[test]
+fn change_text_when_white_space_is_typed_at_an_empty_place_should_leave_it_there() {
+    let cases: [EditCase<'_>; 9] = [
+        ("a space", vec![(7..7, " ")], vec![(7, 7)]),
+        ("a line break with an indentation", vec![(7..7, "\r\n\t  ")], vec![(7, 7)]),
+        ("a wide space", vec![(7..7, "\u{3000}")], vec![(7, 7)]),
+        ("text with white space behind it", vec![(7..7, " \u{e9} \n")], vec![(10, 10)]),
+        ("text and white space in two edits", vec![(7..7, "ab "), (7..7, "\n")], vec![(9, 9)]),
+        ("white space and text in two edits", vec![(7..7, "\n"), (7..7, "ab")], vec![(10, 10)]),
+        ("text before it too", vec![(0..0, "ab"), (7..7, "\n")], vec![(9, 9)]),
+        ("text behind it is deleted too", vec![(7..7, "\n"), (7..8, "")], vec![(7, 7)]),
+        ("text before it is deleted too", vec![(5..7, ""), (7..7, "\n")], vec![(5, 5)]),
+    ];
+    for (case, edits, expected) in cases {
+        // Arrange
+        let mut model = model_with(&[(7, 7)]);
+
+        // Act
+        change(&mut model, edits);
+
+        // Assert
+        assert_eq!(places(&model), expected, "case: {case}");
+    }
+}
+
 /// Covers DIAG-027: what is missing at the end of the file is missing behind its last text; any other place stays.
 #[test]
 fn set_diagnostics_when_a_place_is_empty_at_the_end_should_put_it_behind_the_last_text() {
