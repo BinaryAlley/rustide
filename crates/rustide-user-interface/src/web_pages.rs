@@ -40,18 +40,7 @@ impl WebPages {
     /// Returns whether `address` is a whole address of a web page: it begins with `https://` or `http://`, names a computer, and has no space, quotation mark or
     /// control character (QUICKACT-010). Only such a one is opened, so only such a one is shown as a link.
     pub fn is_address(address: &str) -> bool {
-        let Some(rest) = ["https://", "http://"].iter().find_map(|scheme| address.strip_prefix(scheme)) else { return false };
-        if address.contains(|character: char| character.is_whitespace() || character.is_control() || character == '"') {
-            return false;
-        }
-        // Browsers read a backslash as a slash.
-        let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
-        let place = authority.rsplit('@').next().unwrap_or_default();
-        let computer = match place.strip_prefix('[') {
-            Some(numbers) => numbers.split(']').next(),
-            None => place.split(':').next(),
-        };
-        computer.is_some_and(|name| !name.is_empty())
+        rustide_platform::is_web_address(address)
     }
 
     /// Opens the page at `address` in the background. The task tells how that ended.

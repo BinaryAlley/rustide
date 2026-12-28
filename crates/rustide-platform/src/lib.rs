@@ -104,7 +104,7 @@ pub use file_bytes::FileBytes;
 pub use file_version::FileVersion;
 pub use folder_change_reporter::FolderChangeReporter;
 pub use folder_depth::FolderDepth;
-pub use folder_programs::{open_in_file_manager, open_in_terminal, open_url};
+pub use folder_programs::{is_web_address, open_in_file_manager, open_in_terminal, open_url};
 pub use folder_watch::FolderWatch;
 pub use folder_watch_event::FolderWatchEvent;
 pub use folder_watch_events::FolderWatchEvents;

@@ -91,7 +91,8 @@ THEMEDARK-164.
   one. The open submenu's parent row is highlighted as in MENUBAR-014 (capture).
 - **GITREMOTE-021** (stage 4) — **Open in Browser** works out the page from the address of the remote the branch
   follows, or else of "origin": the same host and path over HTTPS, without user name and password. It is disabled when
-  the address is no web or SSH address of a host (inferred). Nothing is sent before the browser opens the page.
+  the address is no web or SSH address of a host (inferred). The address can come from a stranger: only a whole address of a web page is given
+  to the browser, and never through a shell, which would run what stands behind a `&` (decision, 2026-12-28). Nothing is sent before the browser opens the page.
 - **GITREMOTE-022** (stage 2) — Rows 10 and 11 start the program the operating system has for it, away from the UI
   thread. On other systems than Windows their labels are "Open in File Manager" and "Open in Terminal" (decision).
 

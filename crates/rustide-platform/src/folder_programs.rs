@@ -11,20 +11,41 @@ pub fn open_in_file_manager(folder: &Path) -> io::Result<()> {
     file_manager_command(folder).spawn().map(drop)
 }
 
+/// Returns whether `address` is a whole address of a web page: it begins with `https://` or `http://`, names a computer, and has no space, quotation mark or
+/// control character (QUICKACT-010).
+pub fn is_web_address(address: &str) -> bool {
+    let Some(rest) = ["https://", "http://"].iter().find_map(|scheme| address.strip_prefix(scheme)) else { return false };
+    if address.contains(|character: char| character.is_whitespace() || character.is_control() || character == '"') {
+        return false;
+    }
+    // Browsers read a backslash as a slash.
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let place = authority.rsplit('@').next().unwrap_or_default();
+    let computer = match place.strip_prefix('[') {
+        Some(numbers) => numbers.split(']').next(),
+        None => place.split(':').next(),
+    };
+    computer.is_some_and(|name| !name.is_empty())
+}
+
 /// Opens `url` in the browser that the operating system uses for it, without waiting for the browser to end (GITREMOTE-021).
 ///
 /// # Errors
 ///
-/// Returns why the browser could not be started.
+/// Returns why the browser could not be started, or that it was not tried because `url` is not a whole address of a web page, as [`is_web_address`] tells.
 pub fn open_url(url: &str) -> io::Result<()> {
+    if !is_web_address(url) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "this is not the address of a web page"));
+    }
     browser_command(url).spawn().map(drop)
 }
 
-/// Returns the command that opens `url` in the browser of the operating system (GITREMOTE-021).
+/// Returns the command that opens `url` in the browser of the operating system (GITREMOTE-021). No shell takes part, because it would run what stands behind a
+/// `&` in the address as a command of its own.
 #[cfg(windows)]
 fn browser_command(url: &str) -> Command {
-    let mut command = Command::new("cmd.exe");
-    command.args(["/C", "start", "", url]);
+    let mut command = Command::new("rundll32.exe");
+    command.args(["url.dll,FileProtocolHandler", url]);
     command
 }
 
