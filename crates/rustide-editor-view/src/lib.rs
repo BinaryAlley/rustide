@@ -116,6 +116,8 @@ mod ready_text;
 mod reference_counting;
 mod reference_hints;
 mod reference_search_command;
+mod rename;
+mod rename_application;
 mod rich_copy;
 mod scroll_arrows;
 mod scrolled_rows;

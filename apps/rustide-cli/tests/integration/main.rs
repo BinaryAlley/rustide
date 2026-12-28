@@ -53,6 +53,7 @@ mod project_references_over_mcp;
 mod quick_find_over_mcp;
 #[cfg(windows)]
 mod real_debugged_console;
+mod rename_over_mcp;
 mod restoring_after_additions_over_mcp;
 mod restoring_after_references_over_mcp;
 mod restoring_over_mcp;

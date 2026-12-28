@@ -15,6 +15,7 @@ use crate::{
     peek_difference::{PEEK_DIFFERENCE, offers_difference},
     quick_action_menu::QUICK_ACTIONS,
     reference_search_command::FIND_ALL_REFERENCES,
+    rename::RENAME,
     symbol_navigation::{GO_TO_BASE, GO_TO_DEFINITION, GO_TO_IMPLEMENTATION},
 };
 
@@ -37,9 +38,7 @@ const FORCE_RUN_TO_CURSOR: &str = "editor.force-run-to-cursor";
 /// Execute in Interactive (EDCTX-001).
 const EXECUTE_IN_INTERACTIVE: &str = "editor.execute-in-interactive";
 
-/// Commands of other features that the menu shows: Rename..., Remove and Sort Usings, Cut, Copy and Paste.
-const RENAME: CommandId = CommandId::new("edit.rename");
-/// Edit > Completion List > Remove and Sort Usings.
+/// Commands of other features that the menu shows: Remove and Sort Usings, Cut, Copy and Paste. This one is Edit > Completion List > Remove and Sort Usings.
 const REMOVE_AND_SORT_USINGS: CommandId = CommandId::new("edit.remove-and-sort-usings");
 /// Edit > Cut.
 const CUT: CommandId = CommandId::new("edit.cut");

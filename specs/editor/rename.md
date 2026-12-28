@@ -148,6 +148,10 @@ Each requirement names its source: **observed**, **documented** (public document
   box; with it, it renames at once, and fails without changing anything for a name that is not valid or that
   collides. An agent's rename is refused as a whole when it would change a file outside the folders the agent may use, or
   without the permissions of RENAME-034.
+  In detail (decisions, 2026-12-28): it renames at the caret. A single `@` before the name is not part of it, and an empty name is not valid here. A name that stays the same changes nothing and is no
+  failure. A collision says "Nothing was renamed: 'Hamper' is already used in 'Basket.cs' (line 3)." with at most ten places, for a person too. Text that is edited before the answer is there stops the
+  rename with the message of RENAME-032, and starting another rename gives up the one before, unless its files are being changed already. Until the box is there, the command without `newName` is not
+  implemented and is marked so (NOTDONE-005).
   An open rename is state: the old and the new name, the numbers, the check boxes, the error or conflict and the places with file,
   line and column.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and

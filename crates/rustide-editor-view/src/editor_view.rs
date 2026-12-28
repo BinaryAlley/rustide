@@ -67,6 +67,7 @@ use crate::{
     peek_definition::PeekSession,
     quick_action_menu::QuickActionPopup,
     quick_actions::QuickActions,
+    rename::RunningRename,
     rich_copy::add_colors,
     scroll_arrows::HeldArrow,
     scrolled_rows::TopRow,
@@ -238,6 +239,8 @@ pub struct EditorView {
     pub(crate) quick_actions: QuickActions,
     /// The popup that shows their menu, while it is open.
     pub(crate) quick_action_popup: Option<QuickActionPopup>,
+    /// The rename that is under way.
+    pub(crate) rename: Option<RunningRename>,
     /// The popup that shows the list open from an inheritance icon, while it has one.
     pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
     /// The request for the unnecessary code, which is faded, and the settings of that.
@@ -543,6 +546,7 @@ impl EditorView {
                 inheritance: InheritanceMargin::new(context),
                 quick_actions: QuickActions::default(),
                 quick_action_popup: None,
+                rename: None,
                 inheritance_menu: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),
                 diagnostics: DiagnosticsRequests::default(),
@@ -845,6 +849,7 @@ impl EditorView {
         self.close_language_document();
         self.forget_inheritance();
         self.forget_quick_actions(context);
+        self.give_up_rename("The document was saved as another file.", context);
         self.counted_state = None;
         let old_path = mem::replace(&mut self.path, written.path);
         self.new_name = None;
@@ -981,6 +986,7 @@ impl EditorView {
         self.stop_formatting(app);
         self.take_from_error_list(app);
         self.give_up_all_of_quick_actions("The document was closed.", app);
+        self.give_up_rename("The document was closed.", app);
         let classifier = self.classification.take().map(|classification| classification.document);
         drop_in_background((mem::replace(&mut self.state, DocumentState::Loading), classifier), app);
     }
@@ -1045,6 +1051,11 @@ impl EditorView {
     /// Returns whether the document's language can offer quick actions (QUICKACT-020).
     pub(crate) fn has_quick_actions(&self) -> bool {
         self.semantics.as_ref().is_some_and(|semantics| semantics.document.has_quick_actions())
+    }
+
+    /// Returns whether the document's language can rename symbols (RENAME-001).
+    pub(crate) fn can_rename(&self) -> bool {
+        self.semantics.as_ref().is_some_and(|semantics| semantics.document.can_rename())
     }
 
     /// Returns whether the document's language formats code by itself after `trigger` (FORMAT-010).

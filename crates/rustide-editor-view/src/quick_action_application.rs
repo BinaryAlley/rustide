@@ -133,7 +133,7 @@ async fn apply_changed_files(
     let changing = changing.ok().flatten().ok_or_else(|| given_up(title))?;
     match changing.await {
         Ok(()) => Ok(()),
-        Err(error) => Err(change_failure(title, error, context).await),
+        Err(error) => Err(change_failure(&not_applied(title), error, context).await),
     }
 }
 

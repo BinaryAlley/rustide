@@ -1,4 +1,5 @@
-//! What is said when a quick action, or the list of them, fails (QUICKACT-030): the reason can name a file, which an agent reads only when it may use it.
+//! What is said when a quick action, the list of them, or a rename fails (QUICKACT-030, RENAME-034): the reason can name a file, which an agent reads only when
+//! it may use it.
 
 use gpui::{AppContext as _, AsyncApp};
 use rustide_language::LanguageServiceError;
@@ -20,15 +21,14 @@ pub(crate) fn service_failure(beginning: &str, error: &LanguageServiceError) -> 
     }
 }
 
-/// Returns what is said about the action called `title` whose changes were not made because of `error`. Where the path of a file in the way leads is looked up
+/// Returns `beginning` with `error` as the reason why changes of files were not made. Where the path of a file in the way leads is looked up
 /// in the background, since an agent may be told its name only when it may use the file there too.
-pub(crate) async fn change_failure(title: &str, error: FileChangesError, context: &AsyncApp) -> TextByReader {
-    let beginning = not_applied(title);
+pub(crate) async fn change_failure(beginning: &str, error: FileChangesError, context: &AsyncApp) -> TextByReader {
     let text = TextByReader::new(format!("{beginning}: {error}."));
     match error {
         FileChangesError::Refused { refusal } => TextByReader::new(refusal),
         FileChangesError::TooManyToOpen { count } => TextByReader::new(format!("This would open {count} files. Choose a smaller scope.")),
-        // Quick actions write no files, but it names those that a change has left.
+        // It names the files that the change has left as they are.
         FileChangesError::NotPutBack { .. } => text.or_for_agents(format!("{beginning}, and some files could not be put back.")),
         // It can name any file of an answer that is wrong as a whole.
         FileChangesError::Unusable(_) => text.or_for_agents(format!("{beginning}: the answer of the language service cannot be used.")),
