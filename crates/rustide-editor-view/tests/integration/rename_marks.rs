@@ -5,10 +5,12 @@ use std::{fs, path::Path};
 
 use gpui::{Bounds, Entity, Modifiers, Pixels, Quad, point, px};
 use rustide_commands::{CommandId, CommandOrigin};
-use rustide_editor_view::EditorView;
+use rustide_editor_view::{ComparisonDocument, ComparisonWithFile, EditorView};
 use rustide_language::{RenameChanges, RenameConflict, SymbolRelation, Utf16Place};
+use rustide_text::TextEncoding;
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
 use rustide_user_interface::{CommandDispatcher, DocumentView as _, LanguageKnowledge, active_document, to_color};
+use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
 use crate::{
@@ -416,4 +418,39 @@ fn rename_marks_when_the_symbol_at_the_caret_is_marked_should_take_its_place() {
 
     // Assert
     assert_eq!((before, meanwhile, symbol_marks(&mut shell)), (Some(2), Some(0), Some(2)));
+}
+
+/// Covers RENAME-011: the document's side of a comparison takes part, and the names of the comparison are marked too, until the rename is given up.
+#[test]
+fn rename_marks_when_a_document_is_compared_should_mark_the_comparison_too() {
+    // Arrange
+    let mut shell = RenameShell::new().expect("the file opens");
+    let compared = shell.renaming.shelf.clone();
+    let comparison = ComparisonWithFile {
+        earlier_path: compared.clone(),
+        file: compared,
+        earlier_version: "a1b2c3d4".into(),
+        earlier_text: TextFile { text: "class Shelf { }\n".to_owned(), encoding: TextEncoding::Utf8, line_ending: None }.into(),
+        version: "Working tree".into(),
+    };
+    shell.renaming.fixture.context.update(|app| comparison.open(app)).expect("the comparison opens");
+    shell.renaming.fixture.settle();
+    let view = shell.renaming.fixture.context.read(|app| active_document(app)?.main_view(app).downcast::<ComparisonDocument>().ok());
+    let view = view.expect("the comparison is the active document");
+    let title = |shown: &RenameShell| shown.renaming.fixture.context.read(|app| view.read(app).title().to_string());
+    let before = title(&shell);
+    let renamed_file = shell.renaming.cart.to_string_lossy().into_owned();
+    shell.run_for(CommandOrigin::User, "file.open-file", &[("path", &renamed_file)]);
+    shell.press("f2");
+    shell.renaming.answer_all_places(0);
+    shell.draw();
+
+    // Act
+    shell.type_text("Hamper");
+    let (drawn, meanwhile) = (shell.drawn(), title(&shell));
+    shell.press("escape");
+
+    // Assert
+    assert_eq!(drawn, json!(["Hamper", "typing", [["Cart.cs", 2, 0], ["Shelf.cs", 1, 0]]]));
+    assert_eq!((meanwhile, title(&shell)), (format!("{before}*"), before));
 }
