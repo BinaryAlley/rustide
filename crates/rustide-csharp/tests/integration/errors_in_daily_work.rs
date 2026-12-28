@@ -80,8 +80,8 @@ fn shell_with_a_hidden_document() -> Result<DiagnosticsShell, String> {
     if shell.shell.wait_until(|_| listed_files(&shell).len() == 2) { Ok(shell) } else { Err("the errors of both files are not listed".to_owned()) }
 }
 
-/// Covers DIAG-010, DIAG-011 and DIAG-050: when the language services know something else, such as after a switch of the branch, the entries of an open document
-/// that no tab shows are out of date. It fails: such a document is asked about again only after an edit or when it is shown.
+/// Covers DIAG-010, DIAG-011 and DIAG-050: when the language services know something else, such as after a switch of the branch, the entries of an open
+/// document that no tab shows are out of date. It fails: such a document is asked about again only after an edit or when it is shown.
 #[test]
 fn knowledge_changed_when_no_tab_shows_a_document_should_ask_for_it_too() {
     // Arrange
@@ -97,8 +97,8 @@ fn knowledge_changed_when_no_tab_shows_a_document_should_ask_for_it_too() {
     assert_eq!(shell.requests().len(), 2, "the hidden document was not asked about again, and the list still has {:?}", listed_files(&shell));
 }
 
-/// Covers DIAG-050 and DIAG-051: documents that stay open while a solution is opened beside them, as after recovering unsaved work, keep their entries or get them
-/// again. It fails: the list is emptied, and a document that no tab shows is not asked about.
+/// Covers DIAG-050 and DIAG-051: documents that stay open while a solution is opened beside them, as after recovering unsaved work, keep their entries or get
+/// them again. It fails: the list is emptied, and a document that no tab shows is not asked about.
 #[test]
 fn open_solution_when_documents_stay_open_should_list_the_errors_of_all_of_them() {
     // Arrange

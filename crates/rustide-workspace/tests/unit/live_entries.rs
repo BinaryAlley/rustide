@@ -218,7 +218,8 @@ fn clear_when_a_source_was_chosen_should_keep_the_choice() {
     assert!(list.snapshot().entries().is_empty());
 }
 
-/// Covers DIAG-052 and DIAG-053: an edit brings no entry of the build back. What the answer hid stays hidden, and what both have said moves along on both sides.
+/// Covers DIAG-052 and DIAG-053: an edit brings no entry of the build back. What the answer hid stays hidden, and what both have said moves along on both
+/// sides.
 #[test]
 fn map_through_edit_when_entries_of_a_build_are_hidden_should_keep_them_hidden() {
     // Arrange

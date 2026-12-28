@@ -10,9 +10,10 @@ use rustide_git::{
     GitServiceOptions, RepositoryReading,
     fixtures::{FakeRepositoryReader, RepositorySnapshotFixture, RepositorySnapshotOverrides},
 };
-use rustide_language::{SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
+use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
 use rustide_platform::FolderWatch;
 use rustide_testkit::{Override, link_folder};
+use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{CommandDispatcher, ErrorListService, OutputService, SettingsRegistry, fixtures::switch_mcp};
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
@@ -1009,5 +1010,42 @@ fn answer_request_when_an_agent_promotes_a_peek_view_on_a_closed_file_should_ref
         assert!(is_refused(&outcome, refusal), "case: {name}, outcome: {outcome:?}");
         assert_eq!(shell.document(name), None, "case: {name}: no document opened");
         assert_eq!(shell.shell.editor().get("peekDefinition").cloned(), view, "case: {name}: PEEK-011: the peek view stays as it is");
+    }
+}
+
+/// Covers DIAG-050 with MCPOPTIONS-054: what is found while a person types in a closed file can hold words of it. An agent reads that there is an entry, but
+/// not what it says, neither among the entries nor in the window, and all of it about an ordinary file.
+#[test]
+fn answer_request_when_errors_are_found_in_a_closed_document_should_not_tell_an_agent_what_they_say() {
+    for (name, is_told) in [(HOOK, false), (SETTINGS, false), (KEY, false), (REMEMBERED, false), (ORDINARY, true)] {
+        // Arrange
+        let shell = ClosedFolderShell::new().expect("the workbench opens");
+        shell.open(name);
+        shell.shell.run("view.error-list", &[]);
+        let message = "The name 'alpha' does not exist.";
+        let wrong = Diagnostic {
+            range: ByteOffset::new(0)..ByteOffset::new(5),
+            severity: DiagnosticSeverity::Error,
+            id: "CS0103".into(),
+            message: message.into(),
+            help_address: None,
+        };
+        let found = Arc::new(DocumentDiagnostics { diagnostics: vec![wrong], omitted_count: 0, is_syntax_only: false });
+        let snapshot = TextSnapshot::new(TEXT, TextVersion::default());
+        shell.shell.context.update(|app| ErrorListService::report_document(app, &shell.path(name), snapshot, found));
+        shell.settle();
+        shell.settle();
+
+        for state in ["error-list.entries", "error-list.window", "shell.documents"] {
+            // Act
+            let request = AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None };
+            let response = shell.shell.context.update(|app| CommandDispatcher::run_for(app, AGENT, |agent_app| answer_request(request, agent_app)));
+
+            // Assert
+            let told = format!("{response:?}");
+            let has_entry = state == "shell.documents" || told.contains("CS0103");
+            assert!(has_entry, "{name}, {state}: the entry is not there: {told}");
+            assert_eq!(told.contains("alpha"), is_told, "{name}, {state}: {told}");
+        }
     }
 }
