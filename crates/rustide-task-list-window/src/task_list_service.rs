@@ -19,21 +19,20 @@ use rustide_commands::CommandOrigin;
 use rustide_editor_view::StructureProviders;
 use rustide_text::{EncodingDetection, TextVersion};
 use rustide_user_interface::{
-    AgentFolders, ClosedFolders, ColumnSorting, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, FileAccess, ListRows as _, ListSelection,
-    SelectionChange, SettingsRegistry, SolutionService, StatePart, SystemEncoding, drop_in_background,
+    AgentFolders, ClosedFolders, ColumnSorting, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, FileAccess, FileKey, ListRows as _, ListScope,
+    ListSelection, ScopeDocument, SelectionChange, SettingsRegistry, SolutionService, StatePart, SystemEncoding, drop_in_background,
 };
 use rustide_workspace::{EditLog, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
     task_column::{COLUMNS_SETTING, TaskColumn},
-    task_file::FileKey,
     task_grouping::{GROUPING_SETTING, TaskGrouping},
     task_list::{Task, TaskList, TaskLists, TaskPlace},
     task_rows::{Arrangement, TaskRow, TaskRowKey, TaskRows},
     task_scan::{FileRecords, FinishedFiles, OpenDocument, ScannedFiles, TaskIds, TaskScan},
     task_token::TOKENS_SETTING,
-    task_view::{ChosenView, ScopeDocument, TaskScope, WINDOW_TITLE},
+    task_view::{ChosenView, WINDOW_TITLE},
     token_finder::TokenFinder,
 };
 
@@ -146,7 +145,7 @@ pub(crate) struct TaskListService {
     /// The files that looks have finished since the last one that came to its end (TASKLIST-025).
     finished: Arc<FinishedFiles>,
     /// The scope (TASKLIST-035). It is the entire solution each time Rustide starts.
-    scope: TaskScope,
+    scope: ListScope,
     /// The text of the search box (TASKLIST-036).
     search: String,
     /// The column that the tasks are sorted by, kept while Rustide runs (TASKLIST-031).
@@ -265,7 +264,7 @@ impl TaskListService {
             detection: SystemEncoding::detection(context),
             ids: Arc::default(),
             finished: Arc::default(),
-            scope: TaskScope::default(),
+            scope: ListScope::default(),
             search: String::new(),
             sorting: None,
             collapsed: Arc::default(),
@@ -323,7 +322,7 @@ impl TaskListService {
     }
 
     /// Returns the scope.
-    pub(crate) const fn scope(&self) -> TaskScope {
+    pub(crate) const fn scope(&self) -> ListScope {
         self.scope
     }
 
@@ -349,7 +348,7 @@ impl TaskListService {
 
     /// Returns whether Clear All Filters has something to clear, which is a scope that is not the entire solution (TASKLIST-037).
     pub(crate) fn has_filters_to_clear(&self) -> bool {
-        self.scope != TaskScope::EntireSolution
+        self.scope != ListScope::EntireSolution
     }
 
     /// Returns whether files are looked through now, or will be in a moment.
@@ -427,7 +426,7 @@ impl TaskListService {
     }
 
     /// Chooses `scope` (TASKLIST-035).
-    pub(crate) fn set_scope(&mut self, scope: TaskScope, context: &mut Context<'_, Self>) {
+    pub(crate) fn set_scope(&mut self, scope: ListScope, context: &mut Context<'_, Self>) {
         if self.scope != scope {
             self.scope = scope;
             self.arrange_again(context);
@@ -444,7 +443,7 @@ impl TaskListService {
 
     /// Sets the scope back to the entire solution and empties the search box (TASKLIST-037).
     pub(crate) fn clear_filters(&mut self, context: &mut Context<'_, Self>) {
-        self.set_scope(TaskScope::EntireSolution, context);
+        self.set_scope(ListScope::EntireSolution, context);
         self.set_search("", context);
     }
 
@@ -675,7 +674,7 @@ impl TaskListService {
             return;
         }
         let version_before = |path: &Path| before.iter().find(|known| known.document.path == path).map(|known| known.version);
-        let mut now = Wanted { arrangement: self.scope != TaskScope::EntireSolution, ..Wanted::default() };
+        let mut now = Wanted { arrangement: self.scope != ListScope::EntireSolution, ..Wanted::default() };
         let mut later = Wanted::default();
         for state in &self.open {
             let path = &state.document.path;
@@ -927,10 +926,8 @@ fn shown_now(app: &App) -> (Vec<TaskColumn>, TaskGrouping) {
 fn open_states(documents: &Entity<DocumentWell>, app: &App) -> Vec<OpenState> {
     let well = documents.read(app);
     let active = well.active().map(DocumentEntry::path);
-    let state = |entry: &DocumentEntry| OpenState {
-        document: ScopeDocument { path: entry.path().to_path_buf(), is_active: active == Some(entry.path()), is_dirty: entry.is_dirty(app) },
-        version: entry.text_snapshot(app).map(|text| text.version()),
-    };
+    let state =
+        |entry: &DocumentEntry| OpenState { document: ScopeDocument::new(entry, active, app), version: entry.text_snapshot(app).map(|text| text.version()) };
     well.documents().into_iter().map(state).collect()
 }
 

@@ -7,7 +7,7 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_workspace::{EntrySources, ErrorListEntryId};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentWell, ErrorListService, SelectionChange, SettingsRegistry,
+    CommandDispatcher, CommandHandler, DocumentWell, ErrorListService, ListScope, SelectionChange, SettingsRegistry,
     error_list_service::{SHOW_ERRORS, SHOW_MESSAGES, SHOW_WARNINGS},
     message_place::open_at_place,
 };
@@ -26,7 +26,8 @@ pub const TOGGLE_WARNINGS: CommandId = CommandId::new("error-list.toggle-warning
 pub const TOGGLE_MESSAGES: CommandId = CommandId::new("error-list.toggle-messages");
 /// Chooses whose entries are shown: the Source box (DIAG-055).
 pub const SELECT_ENTRY_SOURCES: CommandId = CommandId::new("error-list.select-source");
-
+/// Chooses the files whose entries are shown: the Scope box (ERRORLIST-019).
+pub const SET_ERROR_SCOPE: CommandId = CommandId::new("error-list.set-scope");
 /// The key context of the Error List's window, where the shortcuts for its entries work.
 pub const ERROR_LIST_KEY_CONTEXT: &str = "ErrorList";
 
@@ -58,6 +59,14 @@ const SELECT_PARAMETERS: &[CommandParameter] = &[
 const SOURCES_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "name",
     description: "Whose entries are shown: Build + Live Analysis, Build Only or Live Analysis Only.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of the command that chooses the scope.
+const SCOPE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "scope",
+    description: "The entries that are shown: entire-solution, current-project (those of the project of the active document or of the item selected in Solution Explorer, whichever was used last), current-document, changed-documents (those of the open documents with unsaved changes) or open-documents.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -105,9 +114,22 @@ pub(crate) fn register_error_list_commands(app: &mut App, documents: &Entity<Doc
         });
         CommandDispatcher::register(app, Command::new(id, label), Some(toggle))?;
     }
-    Ok(())
+    ErrorListService::follow_documents(app, documents);
+    register_view_commands(app)
 }
 
+/// Registers the commands that decide which entries are shown (ERRORLIST-019).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of the commands is already registered.
+fn register_view_commands(app: &mut App) -> Result<(), CommandError> {
+    let set_scope: CommandHandler = Rc::new(|arguments, handler_app| {
+        ErrorListService::set_scope(handler_app, ListScope::from_argument(arguments.get("scope").unwrap_or_default())?);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SET_ERROR_SCOPE, "Scope").with_parameters(SCOPE_PARAMETERS), Some(set_scope))
+}
 /// Returns the id in the argument `entry`.
 fn entry_id(arguments: &CommandArguments) -> Result<ErrorListEntryId, String> {
     let text = arguments.get("entry").unwrap_or_default();

@@ -1,30 +1,14 @@
 //! What the window shows of the tasks: the scope, the search, the sorting and the groups (TASKLIST-031, TASKLIST-035 to TASKLIST-038).
 
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::{collections::HashSet, sync::Arc};
 
-use rustide_user_interface::ColumnSorting;
+use rustide_user_interface::{ColumnSorting, ListScope, ScopeDocument, ScopeFiles};
 use rustide_workspace::SolutionTree;
 
-use crate::{task_column::TaskColumn, task_file::FileKey, task_grouping::TaskGrouping};
+use crate::{task_column::TaskColumn, task_grouping::TaskGrouping};
 
 /// What the window and its tab are called (TASKLIST-001). The title goes on with the scope unless that is the entire solution (TASKLIST-006).
 pub(crate) const WINDOW_TITLE: &str = "Task List";
-
-/// Which tasks the window shows (TASKLIST-035).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum TaskScope {
-    /// Every task.
-    #[default]
-    EntireSolution,
-    /// Those of the project of the active document.
-    CurrentProject,
-    /// Those of the active document.
-    CurrentDocument,
-    /// Those of the open documents with unsaved changes.
-    ChangedDocuments,
-    /// Those of all open documents.
-    OpenDocuments,
-}
 
 /// A column that the tasks can be grouped by (TASKLIST-038).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,28 +21,6 @@ pub(crate) enum GroupColumn {
     Path,
     /// The file.
     File,
-}
-
-/// A document that is open, as far as a scope asks.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ScopeDocument {
-    /// Its file.
-    pub(crate) path: PathBuf,
-    /// Whether it is the active one.
-    pub(crate) is_active: bool,
-    /// Whether it has unsaved changes.
-    pub(crate) is_dirty: bool,
-}
-
-/// The files whose tasks a scope shows at one moment.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ScopeFiles {
-    /// Every file.
-    All,
-    /// The files of the project with this project file, or none when the active document belongs to no project.
-    Project(Option<FileKey>),
-    /// These files.
-    Files(HashSet<FileKey>),
 }
 
 /// What decides which rows the window has, at one moment.
@@ -82,7 +44,7 @@ pub(crate) struct TaskView {
 #[derive(Debug, Clone)]
 pub(crate) struct ChosenView {
     /// The scope.
-    pub(crate) scope: TaskScope,
+    pub(crate) scope: ListScope,
     /// The open documents.
     pub(crate) documents: Vec<ScopeDocument>,
     /// The tree of the open solution, if one is open.
@@ -104,19 +66,7 @@ impl ChosenView {
     /// current document if there is one (TASKLIST-006). For the scope of the current project this looks at every project at most, so it is work for the
     /// background.
     pub(crate) fn title(&self) -> String {
-        let current = match self.scope {
-            TaskScope::EntireSolution => return WINDOW_TITLE.to_owned(),
-            TaskScope::CurrentProject => active_project(&self.documents, self.tree.as_deref()).map(|(name, _)| name),
-            TaskScope::CurrentDocument => {
-                active_document(&self.documents).and_then(|document| document.path.file_name()).map(|name| name.to_string_lossy().into_owned())
-            }
-            TaskScope::ChangedDocuments | TaskScope::OpenDocuments => None,
-        };
-        let title = format!("{WINDOW_TITLE} - {}", self.scope.label());
-        match current {
-            Some(name) => format!("{title} ({name})"),
-            None => title,
-        }
+        self.scope.title(WINDOW_TITLE, &self.documents, self.tree.as_deref())
     }
 
     /// Returns what decides the rows. For the scope of the current project this looks at every project at most, so it is work for the background.
@@ -128,58 +78,6 @@ impl ChosenView {
             sorting: self.sorting,
             grouping: self.grouping,
             collapsed: self.collapsed,
-        }
-    }
-}
-
-impl TaskScope {
-    /// Every scope, in the order of the list of the box (TASKLIST-035).
-    pub(crate) const ALL: [Self; 5] = [Self::EntireSolution, Self::CurrentProject, Self::CurrentDocument, Self::ChangedDocuments, Self::OpenDocuments];
-
-    /// Returns the scope that a command calls `name`.
-    ///
-    /// # Errors
-    ///
-    /// Returns that there is no such scope, with the names of those that there are.
-    pub(crate) fn from_argument(name: &str) -> Result<Self, String> {
-        let names = || Self::ALL.map(Self::name).join(", ");
-        Self::ALL.into_iter().find(|scope| scope.name() == name).ok_or_else(|| format!("There is no scope called \"{name}\". There are: {}.", names()))
-    }
-
-    /// Returns what commands and states call the scope.
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::EntireSolution => "entire-solution",
-            Self::CurrentProject => "current-project",
-            Self::CurrentDocument => "current-document",
-            Self::ChangedDocuments => "changed-documents",
-            Self::OpenDocuments => "open-documents",
-        }
-    }
-
-    /// Returns what the box and its list call the scope.
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::EntireSolution => "Entire Solution",
-            Self::CurrentProject => "Current Project",
-            Self::CurrentDocument => "Current Document",
-            Self::ChangedDocuments => "Changed Documents",
-            Self::OpenDocuments => "Open Documents",
-        }
-    }
-
-    /// Returns the files whose tasks the scope shows while `documents` are open and the solution has `tree`. For the current project this looks at every
-    /// project at most, so it is work for the background.
-    pub(crate) fn files(self, documents: &[ScopeDocument], tree: Option<&SolutionTree>) -> ScopeFiles {
-        let keys = |is_meant: fn(&ScopeDocument) -> bool| {
-            ScopeFiles::Files(documents.iter().filter(|document| is_meant(document)).map(|document| FileKey::of(&document.path)).collect())
-        };
-        match self {
-            Self::EntireSolution => ScopeFiles::All,
-            Self::CurrentProject => ScopeFiles::Project(active_project(documents, tree).map(|(_, file)| file)),
-            Self::CurrentDocument => keys(|document| document.is_active),
-            Self::ChangedDocuments => keys(|document| document.is_dirty),
-            Self::OpenDocuments => keys(|_| true),
         }
     }
 }
@@ -218,18 +116,6 @@ impl GroupColumn {
             Self::File => "File",
         }
     }
-}
-
-/// Returns the active one of `documents`, if one is active.
-fn active_document(documents: &[ScopeDocument]) -> Option<&ScopeDocument> {
-    documents.iter().find(|document| document.is_active)
-}
-
-/// Returns the project in `tree` that the active one of `documents` belongs to: its name and its project file. It is `None` when there is no such project.
-fn active_project(documents: &[ScopeDocument], tree: Option<&SolutionTree>) -> Option<(String, FileKey)> {
-    let (document, known) = active_document(documents).zip(tree)?;
-    let project = known.node(known.project_of(&document.path)?)?;
-    Some((project.text().to_owned(), FileKey::of(project.path()?)))
 }
 
 #[cfg(test)]

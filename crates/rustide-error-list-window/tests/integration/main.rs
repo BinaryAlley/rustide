@@ -9,6 +9,7 @@ mod hostile_input;
 mod many_entries;
 mod opening_entries;
 mod sample_document;
+mod scope;
 mod selecting_entries;
 mod severity_buttons;
 mod toolbar;

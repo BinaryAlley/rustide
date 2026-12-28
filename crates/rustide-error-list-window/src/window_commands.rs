@@ -6,8 +6,6 @@ use rustide_user_interface::{ERROR_LIST_KEY_CONTEXT, RUN_PROGRAMS};
 
 /// View > Error List (BUILDBASE-003).
 const SHOW_ERROR_LIST: CommandId = CommandId::new("view.error-list");
-/// Toolbar: the scope of the list (ERRORLIST-019).
-pub(crate) const SET_SCOPE: CommandId = CommandId::new("error-list.set-scope");
 /// Toolbar: Clear All Filters (ERRORLIST-020).
 pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("error-list.clear-all-filters");
 /// Toolbar: the search box (ERRORLIST-022).
@@ -29,10 +27,9 @@ pub(crate) const fn show_command() -> Command {
 }
 
 /// Returns the commands of the toolbar and the context menu that do nothing yet. Only Show Error Help starts another program (ERRORLIST-063).
-pub(crate) fn placeholder_commands() -> [Command; 8] {
+pub(crate) fn placeholder_commands() -> [Command; 7] {
     let in_the_list = |command: Command| command.with_shortcut_context(ERROR_LIST_KEY_CONTEXT);
     [
-        Command::new(SET_SCOPE, "Scope"),
         Command::new(CLEAR_ALL_FILTERS, "Clear All Filters").with_icon("clear-all-filters"),
         Command::new(SEARCH, "Search Error List"),
         in_the_list(Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_icon("copy")),

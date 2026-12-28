@@ -1,24 +1,33 @@
 //! The [`ErrorListRows`] type.
 
+use std::sync::Arc;
+
 use rustide_workspace::{ErrorListEntryId, ErrorListSnapshot, ListedEntry, Severity};
 
-use crate::ListRows;
+use crate::{ListRows, error_list_arrangement::ErrorListArrangement};
 
-/// The entries that the Error List shows at one moment: those of a snapshot whose severities are not hidden (ERRORLIST-010). Nothing it answers takes longer
-/// the more entries there are, because hiding a severity leaves out one range of the snapshot.
+/// The entries that the Error List shows at one moment: those of a snapshot whose severities are not hidden (ERRORLIST-010), or, once the user has narrowed the
+/// list in another way, those of an arrangement that was worked out in the background (ERRORLIST-040). Nothing it answers takes longer the more entries there
+/// are, because hiding a severity leaves out one range of the snapshot. A clone shares everything.
 #[derive(Debug, Clone)]
 pub struct ErrorListRows {
     /// All entries.
     snapshot: ErrorListSnapshot,
     /// The severities shown, in the order their entries have.
     shown: [Option<Severity>; 3],
+    /// Which entries are shown, when the severities alone do not decide it.
+    arrangement: Option<Arc<ErrorListArrangement>>,
 }
 
 impl ErrorListRows {
     /// Creates the rows of `snapshot` with the severities for which `is_shown` returns `true`.
     pub(crate) fn new(snapshot: ErrorListSnapshot, is_shown: impl Fn(Severity) -> bool) -> Self {
-        let shown = [Severity::Error, Severity::Warning, Severity::Message].map(|severity| is_shown(severity).then_some(severity));
-        Self { snapshot, shown }
+        Self { snapshot, shown: shown_severities(is_shown), arrangement: None }
+    }
+
+    /// Creates the rows of `snapshot` that `arrangement` shows, which was worked out for it with the severities `shown`.
+    pub(crate) const fn arranged(snapshot: ErrorListSnapshot, shown: [Option<Severity>; 3], arrangement: Arc<ErrorListArrangement>) -> Self {
+        Self { snapshot, shown, arrangement: Some(arrangement) }
     }
 
     /// Returns all entries, the hidden ones included.
@@ -31,13 +40,21 @@ impl ErrorListRows {
         self.shown.contains(&Some(severity))
     }
 
-    /// Returns how many entries of `severity` are shown, those that were left out because there are too many included (ERRORLIST-041).
+    /// Returns how many entries of `severity` are shown. Those that were left out because there are too many are included while the severities alone decide
+    /// what is shown (ERRORLIST-041).
     pub fn shown_count(&self, severity: Severity) -> usize {
-        if self.shows(severity) { self.snapshot.count(severity) } else { 0 }
+        match &self.arrangement {
+            Some(arrangement) => arrangement.count(severity),
+            None if self.shows(severity) => self.snapshot.count(severity),
+            None => 0,
+        }
     }
 
     /// Returns the entry of the row at `position`.
     pub fn entry_at(&self, position: usize) -> Option<&ListedEntry> {
+        if let Some(arrangement) = &self.arrangement {
+            return self.snapshot.entries().get(arrangement.entry_at(position)?);
+        }
         let mut before = 0_usize;
         for range in self.shown.into_iter().flatten().map(|severity| self.snapshot.range(severity)) {
             let in_range = position.saturating_sub(before);
@@ -54,7 +71,10 @@ impl ListRows for ErrorListRows {
     type Key = ErrorListEntryId;
 
     fn row_count(&self) -> usize {
-        self.shown.into_iter().flatten().map(|severity| self.snapshot.range(severity).len()).sum()
+        match &self.arrangement {
+            Some(arrangement) => arrangement.row_count(),
+            None => self.shown.into_iter().flatten().map(|severity| self.snapshot.range(severity).len()).sum(),
+        }
     }
 
     fn key_at(&self, position: usize) -> Option<ErrorListEntryId> {
@@ -62,6 +82,9 @@ impl ListRows for ErrorListRows {
     }
 
     fn position(&self, key: ErrorListEntryId) -> Option<usize> {
+        if let Some(arrangement) = &self.arrangement {
+            return arrangement.position(key);
+        }
         let in_snapshot = self.snapshot.position(key)?;
         let mut before = 0_usize;
         for range in self.shown.into_iter().flatten().map(|severity| self.snapshot.range(severity)) {
@@ -72,6 +95,11 @@ impl ListRows for ErrorListRows {
         }
         None
     }
+}
+
+/// Returns the severities for which `is_shown` returns `true`, in the order their entries have.
+pub(crate) fn shown_severities(is_shown: impl Fn(Severity) -> bool) -> [Option<Severity>; 3] {
+    [Severity::Error, Severity::Warning, Severity::Message].map(|severity| is_shown(severity).then_some(severity))
 }
 
 #[cfg(test)]

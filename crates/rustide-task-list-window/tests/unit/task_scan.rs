@@ -15,11 +15,11 @@ use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_editor::{StructureProvider, StructureRegion, fixtures::FakeStructureProvider};
 use rustide_editor_view::{LanguageSupport, StructureProviders, register_language};
 use rustide_text::{ByteOffset, EncodingDetection, TextSnapshot, TextVersion};
-use rustide_user_interface::{AgentFolders, CommandDispatcher, FileAccess, FolderPlace};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FileAccess, FileKey, FolderPlace};
 use tempfile::TempDir;
 
 use crate::{
-    task_file::{FileKey, TaskFile},
+    task_file::TaskFile,
     task_list::{MOST_TASKS, TaskList},
     task_scan::{FileRecord, FileRecords, FinishedFiles, OpenDocument, ScannedFiles, TaskIds, TaskScan, TaskSource},
     task_token::TaskTokens,

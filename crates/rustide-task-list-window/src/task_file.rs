@@ -1,17 +1,11 @@
 //! The [`TaskFile`] type: a file whose comments are looked through, with what the list says of it.
 
 use std::{
-    borrow::Borrow,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use rustide_platform::{normalize_lexically, part_key};
-
-/// What tells a file apart from every other one, however its path is written: with other separators, with parts that lead up and down again, and with
-/// other capitals where disks take those for the same.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct FileKey(Arc<str>);
+use rustide_user_interface::FileKey;
 
 /// A project that files with tasks belong to.
 #[derive(Debug, PartialEq, Eq)]
@@ -39,26 +33,6 @@ pub(crate) struct TaskFile {
     pub(crate) sort_path: String,
     /// The first project by name that it belongs to, or `None` when it belongs to none (TASKLIST-012).
     pub(crate) project: Option<Arc<TaskProject>>,
-}
-
-impl FileKey {
-    /// Returns the key of the file at `path`. It asks the disk nothing, so two links to one file have two keys.
-    pub(crate) fn of(path: &Path) -> Self {
-        let parts: Vec<String> = normalize_lexically(path).components().map(part_key).collect();
-        Self(parts.join("/").into())
-    }
-
-    /// Returns the key as a path, for what is kept by path. It names no file.
-    pub(crate) fn as_path(&self) -> &Path {
-        Path::new(&*self.0)
-    }
-}
-
-impl Borrow<str> for FileKey {
-    /// Returns the text of the key, by which what is kept by key is found again from [`FileKey::as_path`].
-    fn borrow(&self) -> &str {
-        &self.0
-    }
 }
 
 impl TaskProject {

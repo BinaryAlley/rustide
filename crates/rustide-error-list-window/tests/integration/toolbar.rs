@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 use crate::error_list_shell::{ErrorListShell, bounds_of, click, control_selector, homeless, text_in};
 
 /// The controls of later stages: each is there and drawn in the red.
-const LATER: [&str; 3] = ["error-list.set-scope", "error-list.clear-all-filters", "error-list.search"];
+const LATER: [&str; 2] = ["error-list.clear-all-filters", "error-list.search"];
+
+/// The box with the scope.
+const SCOPE: &str = "error-list.set-scope";
 
 /// The box with the sources.
 const SOURCE: &str = "error-list.select-source";
@@ -32,7 +35,7 @@ fn toolbar_when_read_should_list_every_control_of_the_spec() {
         .collect();
     let separator = json!(["separator", "", "", null]);
     let expected = [
-        json!(["dropDownBox", "error-list.set-scope", "Entire Solution", false]),
+        json!(["dropDownBox", SCOPE, "Entire Solution", true]),
         separator.clone(),
         json!(["button", "error-list.toggle-errors", "1 Error", true]),
         json!(["button", "error-list.toggle-warnings", "0 Warnings", true]),
@@ -83,8 +86,8 @@ fn toolbar_when_drawn_should_place_the_controls_from_left_to_right() {
     let mut window = shell.open_window();
 
     // Assert
-    let [scope, clear, search] = LATER.map(|command| bounds_of(&mut window, control_selector(command)));
-    let source = bounds_of(&mut window, control_selector(SOURCE));
+    let [clear, search] = LATER.map(|command| bounds_of(&mut window, control_selector(command)));
+    let [scope, source] = [SCOPE, SOURCE].map(|command| bounds_of(&mut window, control_selector(command)));
     let [errors, warnings, messages] = TOGGLES.map(|command| bounds_of(&mut window, control_selector(command)));
     let bounds = [scope, errors, warnings, messages, clear, source, search];
     for pair in bounds.windows(2) {

@@ -9,11 +9,11 @@ use gpui::{
 use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MenuGroup, MenuPopup, MenuPopupEvent,
-    NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, QuestionService, REOPEN_DOCUMENTS, RegistrationError,
-    SelectedItems, SelectedKind, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage,
-    ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView,
-    TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work, register_menu_group, register_options_page,
-    register_tool_window, show_in_preview, tool_window, tool_window_toolbar, toolbar_state,
+    NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast, QuestionService, REOPEN_DOCUMENTS,
+    RegistrationError, SelectedItems, SelectedKind, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders, SolutionService, StatePart,
+    StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow,
+    TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work, register_menu_group,
+    register_options_page, register_tool_window, show_in_preview, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -1120,6 +1120,8 @@ fn handler_for_selection(id: CommandId, explorer: Entity<SolutionExplorer>) -> O
     let handler: CommandHandler = match id {
         SELECT_NODE => Rc::new(move |arguments, app| {
             explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context))?;
+            let project = explorer.read(app).selection_saving.as_ref().and_then(SelectionSaving::project);
+            ProjectUsedLast::select(app, project);
             preview_selected_file(&explorer, app);
             Ok(())
         }),

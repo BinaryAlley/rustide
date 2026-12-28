@@ -14,7 +14,9 @@ use rustide_commands::CommandOrigin;
 use rustide_editor::fixtures::FakeStructureProvider;
 use rustide_editor_view::{LanguageSupport, StructureProviders, register_language};
 use rustide_text::{EncodingDetection, TextSnapshot, TextVersion};
-use rustide_user_interface::{CommandDispatcher, DocumentWell, FileAccess, ListRows as _, SelectionChange, SettingsRegistry, SolutionService, StatePart};
+use rustide_user_interface::{
+    CommandDispatcher, DocumentWell, FileAccess, ListRows as _, ListScope, SelectionChange, SettingsRegistry, SolutionService, StatePart,
+};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
@@ -25,7 +27,7 @@ use crate::{
     task_rows::{TaskRow, TaskRowKey, TaskRows},
     task_scan::{FileRecords, OpenDocument, ScannedFiles, TaskScan},
     task_token::{TOKENS_SETTING, TaskPriority, TaskTokens},
-    task_view::{ChosenView, GroupColumn, TaskScope},
+    task_view::{ChosenView, GroupColumn},
     token_finder::TokenFinder,
 };
 
@@ -505,7 +507,7 @@ fn round_after(text: &str, is_view_same: bool) -> (TaskRows, RoundResult) {
         finished: Arc::default(),
     };
     let view = || ChosenView {
-        scope: TaskScope::EntireSolution,
+        scope: ListScope::EntireSolution,
         documents: Vec::new(),
         tree: None,
         search: String::new(),

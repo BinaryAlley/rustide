@@ -110,7 +110,10 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   Solution, Current Project, Current Document, Changed Documents, Open Documents in this order (observed); Rustide has
   the five rows in that order. With any but the first, the title reads, for example, "Error List - Current Project
   (Shop.Core)" (public documentation: published screenshot), and the list follows when the document or the selection
-  changes.
+  changes. An item of no project, such as the solution, leaves the active document as what counts. The scope is the
+  entire solution each time Rustide starts, and the tab keeps the plain title, both as in the Task List (TASKLIST-006,
+  TASKLIST-035). Entries without a file are in the entire solution, and in the current project when they name it
+  (decision, 2026-12-28).
 - **ERRORLIST-020** (stage 3) — **Column filters** (observed on Code): with the pointer over a heading of Code, Project,
   File, Category or Tool, the heading gets a lighter fill and a small funnel of three lines at its right. The funnel
   opens a list: "Clear Filter", dimmed while nothing is filtered, a line, "(Select All)" with a check box, and a check
@@ -227,7 +230,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   end line and end column, tool, source, address of its documentation, and whether it is selected. Other fields: the
   number of entries shown, the position of the first one returned, the counts for each severity (shown and in total),
   the severity buttons, scope, order, filters, grouping and search, the number of the build the list is of, and whether
-  entries were left out (ERRORLIST-041).
+  entries were left out (ERRORLIST-041). `isArranging` says that another choice of what is shown is still being worked
+  out (ERRORLIST-040), until which the entries are those from before (decision, 2026-12-28).
 - **ERRORLIST-061** (stage 1) — Commands: `error-list.open-entry` and `error-list.select-entry` with an `entry` id; the
   latter takes `selection` too: `only`, which is meant when it is left out, `toggle` as with Ctrl, or `range` as with
   Shift; `error-list.select-all`, which Edit > Select All runs while the list is in use (MENUBAR-030);

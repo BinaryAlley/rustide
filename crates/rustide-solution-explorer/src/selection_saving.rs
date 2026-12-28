@@ -1,6 +1,10 @@
 //! The [`SelectionSaving`] type.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    iter,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::SharedString;
 use rustide_user_interface::SelectedKind;
@@ -72,6 +76,12 @@ impl SelectionSaving {
             | NodeKind::WebRootFolder
             | NodeKind::Folder => SelectedKind::Other,
         }
+    }
+
+    /// Returns the project file of the project that the node is or is in, or `None` when it is in none (ERRORLIST-019).
+    pub(crate) fn project(&self) -> Option<PathBuf> {
+        let mut nodes = iter::successors(self.tree.node(self.node_id), |node| self.tree.node(node.parent()?));
+        nodes.find(|node| matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject))?.path().cloned()
     }
 
     /// Returns whether saving the node saves the file at `path`.

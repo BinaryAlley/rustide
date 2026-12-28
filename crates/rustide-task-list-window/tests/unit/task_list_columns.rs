@@ -3,7 +3,7 @@
 use std::{collections::HashSet, path::Path, sync::Arc};
 
 use rustide_theme::Theme;
-use rustide_user_interface::{ColumnArrangement, ColumnWidth, ListCell, RowExpansion};
+use rustide_user_interface::{ColumnArrangement, ColumnWidth, ListCell, RowExpansion, ScopeFiles};
 
 use crate::{
     task_column::TaskColumn,
@@ -13,7 +13,7 @@ use crate::{
     task_list_columns::{cells, full_text, task_list_content},
     task_rows::{Arrangement, TaskGroup, TaskRows},
     task_token::TaskPriority,
-    task_view::{GroupColumn, ScopeFiles, TaskView},
+    task_view::{GroupColumn, TaskView},
     token_finder::FoundTask,
 };
 

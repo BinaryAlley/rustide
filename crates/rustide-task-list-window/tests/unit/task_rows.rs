@@ -6,17 +6,17 @@ use std::{
     sync::Arc,
 };
 
-use rustide_user_interface::{ColumnArrangement, ColumnSorting, ListRows as _, SortDirection};
+use rustide_user_interface::{ColumnArrangement, ColumnSorting, FileKey, ListRows as _, ScopeFiles, SortDirection};
 use rustide_workspace::{DocumentEdit, EditLog, SourcePosition};
 
 use crate::{
     task_column::TaskColumn,
-    task_file::{FileKey, TaskFile, TaskProject},
+    task_file::{TaskFile, TaskProject},
     task_grouping::TaskGrouping,
     task_list::{Task, TaskList, TaskPlace},
     task_rows::{Arrangement, TaskGroup, TaskRow, TaskRowKey, TaskRows, contains_ignoring_capitals},
     task_token::TaskPriority,
-    task_view::{GroupColumn, ScopeFiles, TaskView},
+    task_view::{GroupColumn, TaskView},
     token_finder::FoundTask,
 };
 

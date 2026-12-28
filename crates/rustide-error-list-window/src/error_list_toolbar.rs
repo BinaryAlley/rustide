@@ -1,26 +1,24 @@
 //! The toolbar of the Error List (ERRORLIST-002, ERRORLIST-010, ERRORLIST-011, ERRORLIST-062).
 
-use gpui::{App, Window};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{
-    ErrorListRows, SELECT_ENTRY_SOURCES, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox, ToolbarItem,
-    ToolbarSearchBox, severity_icon,
+    ErrorListRows, ErrorListService, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS, ToolbarButton, ToolbarDropDownBox,
+    ToolbarItem, ToolbarSearchBox, severity_icon,
 };
-use rustide_workspace::{EntrySources, Severity};
+use rustide_workspace::Severity;
 
-use crate::window_commands::{CLEAR_ALL_FILTERS, SEARCH, SET_SCOPE};
+use crate::window_commands::{CLEAR_ALL_FILTERS, SEARCH};
 
 /// The smallest number that is written with separators.
 const FIRST_SEPARATED: usize = 10_000;
 
-/// Returns the toolbar's controls, left to right, for a list that shows `rows`, those of `sources`. A click on the box with the sources calls `open_list`, and
-/// the box records in `box_bounds` where it is.
+/// Returns the toolbar's controls, left to right, for the list of `service`, which shows `rows`. `prepare` gives the box of the scope and the box of the
+/// sources what they do when they are used in a window.
 pub(crate) fn toolbar_items(
+    service: &ErrorListService,
     rows: &ErrorListRows,
-    sources: EntrySources,
     metrics: &ThemeMetrics,
-    box_bounds: ToolbarButtonBounds,
-    open_list: impl Fn(&mut Window, &mut App) + 'static,
+    prepare: impl FnOnce(ToolbarDropDownBox, ToolbarDropDownBox) -> (ToolbarDropDownBox, ToolbarDropDownBox),
 ) -> Vec<ToolbarItem> {
     let severity_button = |severity: Severity| {
         let (command, words, tooltip) = match severity {
@@ -32,9 +30,11 @@ pub(crate) fn toolbar_items(
         ToolbarItem::Button(ToolbarButton::new(command, severity_icon(severity), tooltip).with_text(text).checked(rows.shows(severity)))
     };
     let box_width = metrics.error_list_box_width;
-    let source_box = ToolbarDropDownBox::new(SELECT_ENTRY_SOURCES, sources.name(), "Source of the entries", box_width).opening(box_bounds, open_list);
+    let plain_scope_box = ToolbarDropDownBox::new(SET_ERROR_SCOPE, service.scope().label(), "Scope of the list", box_width);
+    let plain_source_box = ToolbarDropDownBox::new(SELECT_ENTRY_SOURCES, service.shown_sources().name(), "Source of the entries", box_width);
+    let (scope_box, source_box) = prepare(plain_scope_box, plain_source_box);
     vec![
-        ToolbarItem::DropDownBox(ToolbarDropDownBox::new(SET_SCOPE, "Entire Solution", "Scope of the list", box_width)),
+        ToolbarItem::DropDownBox(scope_box),
         ToolbarItem::Separator,
         severity_button(Severity::Error),
         severity_button(Severity::Warning),

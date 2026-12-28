@@ -1,0 +1,61 @@
+//! What the user chose to see of the Error List: the scope and the severities (ERRORLIST-010, ERRORLIST-019).
+
+use std::{path::PathBuf, sync::Arc};
+
+use rustide_workspace::{Severity, SolutionTree};
+
+use crate::{FileKey, ListScope, ScopeDocument, ScopeFiles};
+
+/// What the window and its tab are called. The title goes on with the scope unless that is the entire solution (ERRORLIST-019).
+pub(crate) const WINDOW_TITLE: &str = "Error List";
+
+/// What the user chose to see, as it is taken on the user interface thread. Which files the scope means is worked out from it in the background.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ChosenErrorView {
+    /// The scope.
+    pub(crate) scope: ListScope,
+    /// The open documents.
+    pub(crate) documents: Vec<ScopeDocument>,
+    /// The tree of the open solution, if one is open.
+    pub(crate) tree: Option<Arc<SolutionTree>>,
+    /// The project file of the item selected in Solution Explorer, if that was used later than the active document.
+    pub(crate) selected_project: Option<PathBuf>,
+    /// The severities shown, in the order of their entries.
+    pub(crate) shown: [Option<Severity>; 3],
+}
+
+/// What decides which entries are shown, at one moment.
+#[derive(Debug)]
+pub(crate) struct ErrorListView {
+    /// The files whose entries are shown.
+    pub(crate) scope: ScopeFiles,
+    /// The severities shown, in the order of their entries.
+    pub(crate) shown: [Option<Severity>; 3],
+}
+
+impl ChosenErrorView {
+    /// Returns the title of the window with this scope. For the current project this looks at every project at most, so it is work for the background.
+    pub(crate) fn title(&self) -> String {
+        match self.used_project() {
+            Some(project) => {
+                let name = project.file_stem().map(|stem| stem.to_string_lossy().into_owned());
+                self.scope.title_with(WINDOW_TITLE, name.as_deref())
+            }
+            None => self.scope.title(WINDOW_TITLE, &self.documents, self.tree.as_deref()),
+        }
+    }
+
+    /// Returns what decides the entries shown. For the current project this looks at every project at most, so it is work for the background.
+    pub(crate) fn resolve(self) -> ErrorListView {
+        let scope = match self.used_project() {
+            Some(project) => ScopeFiles::Project(Some(FileKey::of(project))),
+            None => self.scope.files(&self.documents, self.tree.as_deref()),
+        };
+        ErrorListView { scope, shown: self.shown }
+    }
+
+    /// Returns the project that the scope means because an item of it was selected, or `None` when the scope goes by the documents.
+    fn used_project(&self) -> Option<&PathBuf> {
+        self.selected_project.as_ref().filter(|_| self.scope == ListScope::CurrentProject)
+    }
+}

@@ -1,43 +1,16 @@
 //! Unit tests for [`TaskFile`].
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
-use crate::task_file::{FileKey, TaskFile, TaskProject};
+use rustide_user_interface::FileKey;
+
+use crate::task_file::{TaskFile, TaskProject};
 
 /// Returns the file `name` in the folder `shop`, which belongs to the project `project` if one is named.
 fn file(name: &str, project: Option<&str>) -> TaskFile {
     let folder = Path::new("shop");
     let owner = project.map(|known| Arc::new(TaskProject::new(known, &folder.join(format!("{known}.csproj")))));
     TaskFile::new(&folder.join(name), owner)
-}
-
-#[test]
-fn key_of_when_a_path_leads_up_and_down_again_should_be_the_key_of_the_plain_path() {
-    // Arrange
-    let plain = Path::new("shop").join("app").join("Cart.cs");
-    let winding = Path::new("shop").join("core").join("..").join("app").join("Cart.cs");
-    let other = Path::new("shop").join("core").join("Cart.cs");
-
-    // Act
-    let keys = [&plain, &winding, &other].map(|path| FileKey::of(path));
-
-    // Assert
-    let [of_plain, of_winding, of_other] = keys;
-    assert_eq!(of_plain, of_winding);
-    assert_ne!(of_plain, of_other);
-}
-
-#[test]
-fn as_path_when_what_is_kept_by_key_is_looked_for_should_lead_to_it_again() {
-    // Arrange
-    let key = FileKey::of(&Path::new("shop").join("Cart.cs"));
-    let kept = HashMap::from([(key.clone(), 7)]);
-
-    // Act
-    let path = key.as_path();
-
-    // Assert
-    assert_eq!(path.to_str().and_then(|text| kept.get(text)), Some(&7));
 }
 
 #[test]

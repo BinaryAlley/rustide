@@ -3,7 +3,10 @@
 use std::{fs, path::Path, sync::Arc};
 
 use rustide_user_interface::SelectedKind;
-use rustide_workspace::{NodeId, SolutionFile, SolutionSession, SolutionTree, fixtures::SampleSolutionFolder};
+use rustide_workspace::{
+    NodeId, SolutionFile, SolutionSession, SolutionTree,
+    fixtures::{SampleSolutionFolder, SampleSolutionLoad},
+};
 
 use crate::selection_saving::SelectionSaving;
 
@@ -132,4 +135,23 @@ fn saves_file_when_the_solution_writes_a_path_with_parent_segments_should_find_t
         assert!(selection.saves_file(&Path::new("work").join("solution").join("..").join("shop").join("Shop.csproj")), "failed to load: {is_failed}");
         assert!(!selection.saves_file(&other_file), "failed to load: {is_failed}");
     }
+}
+
+/// Covers ERRORLIST-019: a project and what is in it are of that project, and other nodes are of none.
+#[test]
+fn project_when_a_node_is_in_a_project_should_be_the_project_file() {
+    // Arrange
+    let sample = SampleSolutionLoad::new();
+    let tree = Arc::new(sample.tree());
+    let of_app = Some(sample.project_path("Sample.App"));
+    let cases = [("Sample.App", of_app.clone()), ("Models", of_app.clone()), ("Program.cs", of_app), ("Solution ", None)];
+
+    // Act
+    let projects = cases.each_ref().map(|(text, _)| {
+        let node_id = node_called(&tree, text).expect("the solution has the node");
+        SelectionSaving::new(Arc::clone(&tree), node_id).expect("the node is in the tree").project()
+    });
+
+    // Assert
+    assert_eq!(projects, cases.map(|(_, expected)| expected));
 }

@@ -1,16 +1,27 @@
 //! The [`ErrorListService`] type.
 
-use std::{collections::BTreeSet, path::Path, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    mem,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use rustide_language::DocumentDiagnostics;
 use rustide_text::TextSnapshot;
-use rustide_workspace::{EntryPlace, EntryProject, EntrySources, ErrorListEntryId, ListedEntry, LiveReport, Severity, SharedErrorList};
+use rustide_workspace::{EntryPlace, EntryProject, EntrySources, ErrorListEntryId, ListedEntry, LiveReport, Severity, SharedErrorList, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEdits, DocumentEditsEvent, ErrorListRows, ErrorListSource, FileAccess, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry,
-    SolutionService, StatePart, StateRegistry, drop_in_background,
+    DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, ErrorListRows, ErrorListSource, FileAccess, ListRows as _, ListScope, ListSelection,
+    ProjectUsedLast, ScopeDocument, SelectionChange, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, drop_in_background,
+    error_list_arrangement::ErrorListArrangement,
+    error_list_rows::shown_severities,
+    error_list_view::{ChosenErrorView, WINDOW_TITLE},
+    tool_window_in_use::ToolWindowInUse,
 };
 
 /// How long the edits of documents are collected before the entries follow them.
@@ -50,7 +61,9 @@ impl Global for MainErrorList {}
 /// when others are selected, and draws [`ErrorListService::rows`] with [`ErrorListService::selection`]. It changes both with commands only.
 ///
 /// The user interface thread never works with the list itself, only with snapshots of it, whose cost does not grow with the number of entries: the entries are
-/// in the order of their severity first, so hiding a severity leaves out one range of them.
+/// in the order of their severity first, so hiding a severity leaves out one range of them. What else the user chooses to see of them, such as a scope
+/// (ERRORLIST-019), is worked out in rounds on a background thread, one at a time (ERRORLIST-040): the rows before stay until a round is done, another choice
+/// drops the round under way, and entries that arrive while one runs are taken in by the next.
 #[derive(Debug)]
 pub struct ErrorListService {
     /// Tells the observers when other entries were published. It comes before `list`, so that it is dropped first.
@@ -65,8 +78,28 @@ pub struct ErrorListService {
     shown_sources: EntrySources,
     /// The entries selected.
     selection: ListSelection<ErrorListRows>,
-    /// Tells the observers when a severity is shown or hidden.
-    _subscription: Subscription,
+    /// The scope (ERRORLIST-019). It is the entire solution each time Rustide starts.
+    scope: ListScope,
+    /// The open documents, once the shell has them.
+    documents: Option<Entity<DocumentWell>>,
+    /// The file of the active document when the documents were looked at last.
+    active_path: Option<PathBuf>,
+    /// The open documents when the scope asked for them last.
+    open: Vec<ScopeDocument>,
+    /// The tree of the solution when the scope asked for it last, to see whether it is another one now.
+    tree_seen: Option<Weak<SolutionTree>>,
+    /// The severities shown when the settings were looked at last.
+    shown_seen: [Option<Severity>; 3],
+    /// The rows that the last round came to, or `None` while the severities alone decide what is shown.
+    arranged: Option<ErrorListRows>,
+    /// The title of the window with these rows.
+    title: String,
+    /// The round that runs.
+    round: Option<Task<()>>,
+    /// Whether the entries have changed since the round that runs took them.
+    is_round_outdated: bool,
+    /// Follow the settings, and once the shell has them the documents, the solution and where the user works.
+    subscriptions: Vec<Subscription>,
 }
 
 impl ErrorListService {
@@ -90,9 +123,50 @@ impl ErrorListService {
         service
     }
 
-    /// Returns the entries that are shown, as they were published last, in the order shown.
+    /// Returns the entries that are shown, in the order shown: as they were published last, or as the last round had them.
     pub fn rows(&self, app: &App) -> ErrorListRows {
-        ErrorListRows::new(self.list.snapshot(), |severity| SettingsRegistry::get(app, shown_setting(severity)))
+        self.arranged.clone().unwrap_or_else(|| ErrorListRows::new(self.list.snapshot(), |severity| SettingsRegistry::get(app, shown_setting(severity))))
+    }
+
+    /// Returns the scope (ERRORLIST-019).
+    pub const fn scope(&self) -> ListScope {
+        self.scope
+    }
+
+    /// Returns the title of the window, which names the scope of the rows that there are now (ERRORLIST-019).
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// Chooses `scope`.
+    pub(crate) fn set_scope(app: &mut App, scope: ListScope) {
+        Self::global(app).update(app, |this, context| {
+            if this.scope != scope {
+                this.scope = scope;
+                this.arrange_afresh(context);
+            }
+        });
+    }
+
+    /// Makes the scope follow `documents`, the open solution and where the user works.
+    pub(crate) fn follow_documents(app: &mut App, documents: &Entity<DocumentWell>) {
+        Self::global(app).update(app, |service, context| {
+            service.documents = Some(documents.clone());
+            service.subscriptions.push(context.observe(documents, |this, _, observer_context| this.follow_open_documents(observer_context)));
+            service.subscriptions.push(context.observe_global::<ProjectUsedLast>(|this, observer_context| {
+                if this.scope == ListScope::CurrentProject {
+                    this.arrange_afresh(observer_context);
+                }
+            }));
+            service.subscriptions.push(context.observe_global::<ToolWindowInUse>(|_, observer_context| {
+                if ToolWindowInUse::current(observer_context).is_none() {
+                    ProjectUsedLast::use_document(observer_context);
+                }
+            }));
+            if let Some(solution) = SolutionService::main(context) {
+                service.subscriptions.push(context.observe(&solution, |this, _, observer_context| this.follow_solution(observer_context)));
+            }
+        });
     }
 
     /// Returns which entries are selected (ERRORLIST-025).
@@ -132,8 +206,8 @@ impl ErrorListService {
     /// Empties the list, as closing the solution does (ERRORLIST-036).
     pub(crate) fn clear(app: &mut App) {
         Self::change(app, |this, context| {
-            drop_in_background((this.list.clear(), this.selection.clear()), context);
-            context.notify();
+            drop_in_background((this.list.clear(), this.selection.clear(), this.arranged.take()), context);
+            this.arrange_afresh(context);
         });
     }
 
@@ -180,7 +254,7 @@ impl ErrorListService {
         StateRegistry::register_long(
             app,
             "error-list.entries",
-            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the number of the build the list is of; and whether there were more entries than it keeps.",
+            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
             Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
@@ -191,12 +265,12 @@ impl ErrorListService {
         let changes = list.changes();
         let following = context.spawn(async move |service, task_context| {
             while changes.recv().await.is_ok() {
-                if service.update(task_context, |_, update_context| update_context.notify()).is_err() {
+                if service.update(task_context, Self::follow_entries).is_err() {
                     break;
                 }
             }
         });
-        let subscription = context.observe_global::<SettingsRegistry>(|_, observer_context| observer_context.notify());
+        let subscription = context.observe_global::<SettingsRegistry>(Self::follow_settings);
         Self {
             _following: following,
             catching_up: None,
@@ -204,8 +278,116 @@ impl ErrorListService {
             sources: BTreeSet::new(),
             shown_sources: EntrySources::default(),
             selection: ListSelection::default(),
-            _subscription: subscription,
+            scope: ListScope::default(),
+            documents: None,
+            active_path: None,
+            open: Vec::new(),
+            tree_seen: None,
+            shown_seen: shown_now(context),
+            arranged: None,
+            title: WINDOW_TITLE.to_owned(),
+            round: None,
+            is_round_outdated: false,
+            subscriptions: vec![subscription],
         }
+    }
+
+    /// Returns whether the severities alone decide what is shown, for which nothing has to be worked out.
+    fn is_plain(&self) -> bool {
+        self.scope == ListScope::EntireSolution
+    }
+
+    /// Shows the entries that were published.
+    fn follow_entries(&mut self, context: &mut Context<'_, Self>) {
+        if self.is_plain() {
+            context.notify();
+        } else if self.round.is_some() {
+            self.is_round_outdated = true;
+        } else {
+            self.start_round(context);
+        }
+    }
+
+    /// Shows or hides the severities as the settings say.
+    fn follow_settings(&mut self, context: &mut Context<'_, Self>) {
+        let shown = shown_now(context);
+        if mem::replace(&mut self.shown_seen, shown) != shown {
+            self.arrange_afresh(context);
+        }
+    }
+
+    /// Takes note of the document that is used, and shows other entries when the scope means other documents now.
+    fn follow_open_documents(&mut self, context: &mut Context<'_, Self>) {
+        let Some(documents) = self.documents.clone() else { return };
+        let active = documents.read(context).active().map(|entry: &DocumentEntry| entry.path().to_path_buf());
+        if active != self.active_path {
+            if active.is_some() {
+                ProjectUsedLast::use_document(context);
+            }
+            self.active_path = active;
+        }
+        if !self.is_plain() && ScopeDocument::open_in(&documents, context) != self.open {
+            self.arrange_afresh(context);
+        }
+    }
+
+    /// Shows other entries when the solution has another tree and the scope asks for it.
+    fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
+        if self.scope != ListScope::CurrentProject {
+            return;
+        }
+        let tree = SolutionService::main(context).and_then(|solution| solution.read(context).tree());
+        if tree.as_ref().map(Arc::as_ptr) != self.tree_seen.as_ref().map(Weak::as_ptr) {
+            self.arrange_afresh(context);
+        }
+    }
+
+    /// Works out what is shown again because the user chose something else, which drops the round under way.
+    fn arrange_afresh(&mut self, context: &mut Context<'_, Self>) {
+        self.round = None;
+        if self.is_plain() {
+            drop_in_background(self.arranged.take(), context);
+            WINDOW_TITLE.clone_into(&mut self.title);
+        } else {
+            self.start_round(context);
+        }
+        context.notify();
+    }
+
+    /// Starts a round in the background that works out what is shown of the entries as they are now.
+    fn start_round(&mut self, context: &mut Context<'_, Self>) {
+        self.is_round_outdated = false;
+        let (snapshot, chosen) = (self.list.snapshot(), self.chosen_view(context));
+        self.round = Some(context.spawn(async move |service, task_context| {
+            let working = task_context.background_spawn(async move {
+                let (title, shown, view) = (chosen.title(), chosen.shown, chosen.resolve());
+                let arrangement = Arc::new(ErrorListArrangement::new(&snapshot, &view));
+                (title, ErrorListRows::arranged(snapshot, shown, arrangement))
+            });
+            let (title, rows) = working.await;
+            let applied = service.update(task_context, |this, update_context| {
+                this.round = None;
+                this.title = title;
+                drop_in_background(this.arranged.replace(rows), update_context);
+                if this.is_round_outdated {
+                    this.start_round(update_context);
+                }
+                update_context.notify();
+            });
+            if applied.is_err() {
+                tracing::debug!("the Error List was gone before its entries were arranged");
+            }
+        }));
+    }
+
+    /// Returns what the user chose to see, as it is now.
+    fn chosen_view(&mut self, context: &Context<'_, Self>) -> ChosenErrorView {
+        let documents = self.documents.as_ref().map_or_else(Vec::new, |open| ScopeDocument::open_in(open, context));
+        self.open.clone_from(&documents);
+        let tree = SolutionService::main(context).and_then(|solution| solution.read(context).tree());
+        self.tree_seen = tree.as_ref().map(Arc::downgrade);
+        let selected_project = ProjectUsedLast::of_selected_item(context).map(Path::to_path_buf);
+        ChosenErrorView { scope: self.scope, documents, tree, selected_project, shown: shown_now(context) }
     }
 
     /// Tells the list what happened in the user interface, and makes it follow in the background.
@@ -256,6 +438,8 @@ impl ErrorListService {
             "showsWarnings": rows.shows(Severity::Warning),
             "showsMessages": rows.shows(Severity::Message),
             "shownSources": self.shown_sources.name(),
+            "scope": self.scope.name(),
+            "isArranging": self.round.is_some(),
             "buildNumber": snapshot.run_number(),
             "hasLeftOutEntries": snapshot.left_out_count() > 0,
         })
@@ -314,6 +498,11 @@ fn follow_edits(list: &SharedErrorList, event: DocumentEditsEvent<'_>) {
         DocumentEditsEvent::Saved { .. } => {}
         DocumentEditsEvent::Discarded { path } => list.forget_edits(path),
     }
+}
+
+/// Returns the severities that the settings show, in the order of their entries.
+fn shown_now(app: &App) -> [Option<Severity>; 3] {
+    shown_severities(|severity| SettingsRegistry::get(app, shown_setting(severity)))
 }
 
 /// Returns what automation calls `severity`.

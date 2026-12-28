@@ -16,11 +16,11 @@ use rustide_editor::StructureProvider;
 use rustide_editor_view::StructureProviders;
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, TextSnapshot, TextVersion};
-use rustide_user_interface::FileAccess;
+use rustide_user_interface::{FileAccess, FileKey};
 use rustide_workspace::{NodeKind, SolutionTree, TextFile};
 
 use crate::{
-    task_file::{FileKey, TaskFile, TaskProject},
+    task_file::{TaskFile, TaskProject},
     task_list::{Task, TaskList, TaskLists},
     task_token::TaskPriority,
     token_finder::{FoundTask, TokenFinder},

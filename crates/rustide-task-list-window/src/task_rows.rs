@@ -7,15 +7,14 @@ use std::{
     sync::Arc,
 };
 
-use rustide_user_interface::{ListRows, SortValue, StatePart};
+use rustide_user_interface::{FileKey, ListRows, SortValue, StatePart};
 use rustide_workspace::{EditLog, SourcePosition};
 
 use crate::{
     task_column::TaskColumn,
-    task_file::{FileKey, TaskFile},
     task_list::{Task, TaskList, TaskPlace},
     task_token::TaskPriority,
-    task_view::{GroupColumn, ScopeFiles, TaskView},
+    task_view::{GroupColumn, TaskView},
 };
 
 /// What the group of the tasks without a project is called (TASKLIST-038).
@@ -124,17 +123,6 @@ pub(crate) struct TaskRows {
     edits: Arc<EditLog>,
 }
 
-impl ScopeFiles {
-    /// Returns whether the tasks of `file` are shown.
-    fn holds(&self, file: &TaskFile) -> bool {
-        match self {
-            Self::All => true,
-            Self::Project(project) => project.is_some() && file.project.as_ref().map(|known| &known.key) == project.as_ref(),
-            Self::Files(files) => files.contains(&file.key),
-        }
-    }
-}
-
 impl<'list> GroupOf<'list> {
     /// Returns what `task` has in common with the other tasks of its group by `column`.
     fn new(task: &'list Task, column: GroupColumn) -> Self {
@@ -200,7 +188,9 @@ impl Arrangement {
         // The glyph of the priority is no text.
         let searched: Vec<TaskColumn> = view.shown_columns.iter().copied().filter(|column| *column != TaskColumn::Priority).collect();
         let has_text = |task: &Task| searched.iter().any(|column| contains_ignoring_capitals(&task.text(*column, task.found_place()), &view.search));
-        let is_shown = |task: &Task| view.scope.holds(&task.file) && (view.search.is_empty() || has_text(task));
+        let is_shown = |task: &Task| {
+            view.scope.holds(Some(&task.file.key), task.file.project.as_ref().map(|known| &known.key)) && (view.search.is_empty() || has_text(task))
+        };
         let mut shown: Vec<usize> = list.tasks().iter().enumerate().filter(|(_, task)| is_shown(task)).map(|(position, _)| position).collect();
         let sorted_by = view.sorting.and_then(|sorting| Some((sorting.direction, TaskColumn::from_id(sorting.column)?)));
         if let Some((direction, column)) = sorted_by {

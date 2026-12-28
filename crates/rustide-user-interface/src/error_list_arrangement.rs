@@ -1,0 +1,86 @@
+//! The [`ErrorListArrangement`] type.
+
+use std::{collections::HashMap, path::Path};
+
+use rustide_workspace::{ErrorListEntryId, ErrorListSnapshot, ListedEntry, Severity};
+
+use crate::{FileKey, error_list_view::ErrorListView};
+
+/// Which entries of a snapshot are shown while the user has narrowed the list, and in which order. Working it out looks at every entry, so it is work for the
+/// background (ERRORLIST-040).
+#[derive(Debug, Default)]
+pub(crate) struct ErrorListArrangement {
+    /// The positions of the entries in the snapshot, top down.
+    rows: Vec<usize>,
+    /// Where the row of each entry is.
+    positions: HashMap<ErrorListEntryId, usize>,
+    /// How many entries of each severity are shown, in the order of [`severity_index`].
+    counts: [usize; 3],
+}
+
+/// The keys of the files that entries name, each worked out once: many entries are in one file.
+#[derive(Debug, Default)]
+struct FileKeys<'list>(HashMap<&'list Path, FileKey>);
+
+impl ErrorListArrangement {
+    /// Works out which entries of `snapshot` are shown with `view`.
+    pub(crate) fn new(snapshot: &ErrorListSnapshot, view: &ErrorListView) -> Self {
+        let mut keys = FileKeys::default();
+        let mut arrangement = Self::default();
+        for (position, listed) in snapshot.entries().iter().enumerate() {
+            let severity = listed.entry.severity;
+            if !view.shown.contains(&Some(severity)) || !is_in_scope(listed, view, &mut keys) {
+                continue;
+            }
+            arrangement.positions.insert(listed.id, arrangement.rows.len());
+            arrangement.rows.push(position);
+            if let Some(count) = arrangement.counts.get_mut(severity_index(severity)) {
+                *count = count.saturating_add(1);
+            }
+        }
+        arrangement
+    }
+
+    /// Returns how many rows there are.
+    pub(crate) const fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Returns the position in the snapshot of the entry in the row at `position`.
+    pub(crate) fn entry_at(&self, position: usize) -> Option<usize> {
+        self.rows.get(position).copied()
+    }
+
+    /// Returns where the row of the entry `id` is, or `None` when it has none.
+    pub(crate) fn position(&self, id: ErrorListEntryId) -> Option<usize> {
+        self.positions.get(&id).copied()
+    }
+
+    /// Returns how many entries of `severity` are shown.
+    pub(crate) fn count(&self, severity: Severity) -> usize {
+        self.counts.get(severity_index(severity)).copied().unwrap_or_default()
+    }
+}
+
+impl<'list> FileKeys<'list> {
+    /// Returns the key of the file at `path`.
+    fn of(&mut self, path: &'list Path) -> FileKey {
+        self.0.entry(path).or_insert_with(|| FileKey::of(path)).clone()
+    }
+}
+
+/// Returns whether the scope of `view` shows `listed`.
+fn is_in_scope<'list>(listed: &'list ListedEntry, view: &ErrorListView, keys: &mut FileKeys<'list>) -> bool {
+    let file = listed.entry.place.as_ref().map(|place| keys.of(&place.path));
+    let project = listed.entry.project.as_ref().map(|known| keys.of(&known.path));
+    view.scope.holds(file.as_ref(), project.as_ref())
+}
+
+/// Returns where the count of `severity` is.
+const fn severity_index(severity: Severity) -> usize {
+    match severity {
+        Severity::Error => 0,
+        Severity::Warning => 1,
+        Severity::Message => 2,
+    }
+}

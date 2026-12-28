@@ -6,17 +6,17 @@ use std::{collections::HashSet, ops::Range, path::PathBuf, rc::Rc};
 use gpui::{App, AsyncApp, Context, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_user_interface::{
-    ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, FileAccess, SelectionChange, SettingsRegistry, SortDirection, StatusMessage, open_at_place,
+    ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, FileAccess, FileKey, ListScope, SelectionChange, SettingsRegistry, SortDirection,
+    StatusMessage, open_at_place,
 };
 use rustide_workspace::SourcePosition;
 
 use crate::{
     task_column::{COLUMNS_SETTING, TaskColumn, arranged_columns},
-    task_file::FileKey,
     task_grouping::GROUPING_SETTING,
     task_list::TaskPlace,
     task_list_service::TaskListService,
-    task_view::{GroupColumn, TaskScope},
+    task_view::GroupColumn,
 };
 
 /// View > Task List: shows the window (TASKLIST-001).
@@ -311,7 +311,7 @@ fn register_task_commands(app: &mut App, service: &Entity<TaskListService>, docu
 /// Registers the commands that decide which tasks are shown, and in which order and groups (TASKLIST-031, TASKLIST-035 to TASKLIST-038).
 fn register_view_commands(app: &mut App, service: &Entity<TaskListService>) -> Result<(), CommandError> {
     let set_scope = changing(service, "scope", |this, name, context| {
-        this.set_scope(TaskScope::from_argument(name)?, context);
+        this.set_scope(ListScope::from_argument(name)?, context);
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(SET_SCOPE, "Scope").with_parameters(SCOPE_PARAMETERS), Some(set_scope))?;

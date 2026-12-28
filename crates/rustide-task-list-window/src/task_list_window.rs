@@ -9,9 +9,9 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin};
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, ColumnSorting, CommandDispatcher, DefaultPlace, DockingService, DocumentWell, GroupPlace, ListRows as _,
-    MenuChoice, MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, SelectionChange, SettingsRegistry, SolutionService, StateRegistry, TextField,
-    TextFieldEvent, TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, menu_rows_state, register_tool_window, to_color,
-    to_pixels, tool_window, tool_window_toolbar, toolbar_state,
+    ListScope, MenuChoice, MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, SelectionChange, SettingsRegistry, SolutionService, StateRegistry,
+    TextField, TextFieldEvent, TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, menu_rows_state, register_tool_window,
+    to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Map, Value, json};
 
@@ -23,7 +23,7 @@ use crate::{
     task_list_toolbar::toolbar_items,
     task_rows::{TaskRow, TaskRowKey, TaskRows},
     task_token::TOKENS_SETTING,
-    task_view::{TaskScope, WINDOW_TITLE},
+    task_view::WINDOW_TITLE,
     window_commands::{
         COPY, OPEN_ENTRY, SEARCH, SELECT_ENTRY, SET_SCOPE, SORT, TASK_LIST_KEY_CONTEXT, TOGGLE_GROUP, UNSORTED, context_menu, given_context_menu,
         register_commands, show_command,
@@ -324,13 +324,13 @@ impl TaskListWindow {
 
     /// Opens the list of the scopes below their box. No row has a check mark: the box itself says which one is chosen (TASKLIST-035).
     fn open_scope_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let choice = |scope: TaskScope| MenuChoice {
+        let choice = |scope: ListScope| MenuChoice {
             label: scope.label().into(),
             is_checked: false,
             command: SET_SCOPE,
             arguments: CommandArguments::default().with("scope", scope.name()),
         };
-        let choices = TaskScope::ALL.map(choice).to_vec();
+        let choices = ListScope::ALL.map(choice).to_vec();
         let border = to_pixels(ActiveTheme::of(context).metrics.toolbar_box_border);
         let origin = self.scope_box.get().map_or_else(Point::default, |drawn| point(drawn.left() + border, drawn.bottom() - border));
         let popup = context.new(|popup_context| MenuPopup::with_choices(choices, origin, window, popup_context));
