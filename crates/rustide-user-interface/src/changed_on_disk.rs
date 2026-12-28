@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
 };
 
+use async_channel::Receiver;
 use gpui::{App, AppContext as _, AsyncApp, Entity, Global, Task};
 use rustide_commands::CommandOrigin;
 use rustide_platform::is_same_path;
@@ -91,12 +92,17 @@ pub fn follow_changed_files(documents: &Entity<DocumentWell>, paths: &[PathBuf],
     }
 }
 
+/// Returns what is closed when the rename ends in which Rustide gives the file of `document` another name, if there is one.
+fn rename_end(document: &DocumentEntry, app: &mut App) -> Option<Receiver<()>> {
+    let destination = document.destination(app)?;
+    FilesInChange::of(app).rename_end(&destination)
+}
+
 /// Examines `document`: applies the text on disk or marks the file missing, or adds the document to `differing` when it has unsaved edits that differ from
 /// what is on disk.
 async fn examine(documents: &Entity<DocumentWell>, document: &DocumentEntry, differing: &mut Vec<ChangedFile>, app: &mut AsyncApp) {
     // While Rustide gives the file another name there is none by the old one, and the document goes along.
-    let rename_end = |read_app: &mut App| document.destination(read_app).and_then(|destination| FilesInChange::of(read_app).rename_end(&destination));
-    if let Some(end) = app.update(rename_end) {
+    if let Some(end) = app.update(|read_app| rename_end(document, read_app)) {
         let _closed = end.recv().await;
     }
     let document = &app.update(|read_app| document.as_it_is_now(read_app));
@@ -115,7 +121,10 @@ async fn examine(documents: &Entity<DocumentWell>, document: &DocumentEntry, dif
             Some(read_for(&path, detection, text))
         })
         .await;
+    let is_renamed = |read_app: &mut App| rename_end(document, read_app).is_some() || document.as_it_is_now(read_app).path() != document.path();
     match read {
+        // The file got its other name while it was looked for by the old one.
+        None if app.update(is_renamed) => Box::pin(examine(documents, document, differing, app)).await,
         None => {
             app.update(|update_app| forget_waiting(document, update_app));
             mark_missing(document, app);

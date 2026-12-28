@@ -5,7 +5,7 @@ use std::{fs, path::Path, sync::Arc};
 
 use rustide_language::fixtures::FakeLanguageService;
 use rustide_syntax::Classification;
-use rustide_user_interface::{FileChangesError, FileRename, GlobalActions};
+use rustide_user_interface::{FileChangesError, FileRename, GlobalActions, follow_changed_files};
 use serde_json::json;
 
 use crate::editor_fixture::EditorFixture;
@@ -41,6 +41,33 @@ fn change_files_and_rename_when_the_document_has_unsaved_text_should_keep_it_wit
     assert!(!old.exists(), "saving made the old file again");
     fixture.run("edit.undo", &[]);
     assert!(!fixture.state()["text"].as_str().is_some_and(|text| text.contains('!')), "the steps are gone");
+}
+
+/// Covers FILEOP-193: whenever somebody reports that the old file is gone, its document is not taken for one whose file was deleted.
+#[test]
+fn change_files_and_rename_when_the_change_on_disk_is_reported_meanwhile_should_not_mark_the_file_missing() {
+    for step_count in 0..200 {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let old = fixture.open("a.txt", "one\n").expect("the file opens");
+        let new = old.with_file_name("b.txt");
+        let wanted = FileRename::new(old.clone(), new.clone());
+        let renaming = fixture.context.update(|app| GlobalActions::change_files_and_rename(app, "Rename".into(), Vec::new(), wanted));
+        let has_more = (0..step_count).all(|_| fixture.context.executor().tick());
+
+        // Act
+        fixture.context.update(|app| follow_changed_files(&fixture.documents, &[old.clone(), new.clone()], app));
+        fixture.context.run_until_parked();
+        let outcome = fixture.context.foreground_executor().block_test(renaming);
+
+        // Assert
+        let state = fixture.state();
+        assert_eq!(outcome, Ok(()), "after {step_count} steps");
+        assert_eq!((&state["path"], &state["isModified"]), (&json!(new.to_string_lossy()), &json!(false)), "after {step_count} steps");
+        if !has_more {
+            break;
+        }
+    }
 }
 
 /// Covers RENAME-037: the language service knows the document by its new name from then on.
