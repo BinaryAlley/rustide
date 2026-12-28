@@ -10,6 +10,7 @@ mod connect_to_runtime;
 mod console_window;
 mod desktop_entry;
 mod file_bytes;
+mod file_rename;
 mod folder_watch;
 mod free_memory;
 mod free_space;

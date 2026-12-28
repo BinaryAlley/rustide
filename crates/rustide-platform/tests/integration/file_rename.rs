@@ -1,0 +1,104 @@
+//! Integration tests for [`rename_without_replacing`] and [`is_name_taken`] (specs/editor/rename.md, RENAME-037).
+
+use std::{fs, io::ErrorKind, path::Path};
+
+use rustide_platform::{is_name_taken, rename_without_replacing};
+use tempfile::TempDir;
+
+/// Returns the names in `folder`, sorted.
+fn names_in(folder: &Path) -> Vec<String> {
+    let entries = fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok);
+    let mut names: Vec<String> = entries.map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+    names.sort_unstable();
+    names
+}
+
+/// Covers RENAME-037: the file has the new name and its content, and the old name is free.
+#[test]
+fn rename_without_replacing_when_the_name_is_free_should_give_it() {
+    // Arrange
+    let folder = TempDir::new().expect("a temporary folder can be made");
+    let (from, to) = (folder.path().join("Basket.cs"), folder.path().join("Hamper.cs"));
+    fs::write(&from, "class Basket;").expect("the file can be written");
+
+    // Act
+    let result = rename_without_replacing(&from, &to);
+
+    // Assert
+    assert!(result.is_ok(), "unexpected result: {result:?}");
+    assert_eq!(names_in(folder.path()), ["Hamper.cs"]);
+    assert_eq!(fs::read_to_string(&to).ok().as_deref(), Some("class Basket;"));
+}
+
+/// Covers RENAME-037 and FILEOP-074: neither a file nor a folder is ever replaced, not even an empty one.
+#[test]
+fn rename_without_replacing_when_the_name_is_taken_should_change_nothing() {
+    for is_folder in [false, true] {
+        // Arrange
+        let folder = TempDir::new().expect("a temporary folder can be made");
+        let (from, to) = (folder.path().join("Basket.cs"), folder.path().join("Hamper.cs"));
+        fs::write(&from, "basket").expect("the file can be written");
+        if is_folder { fs::create_dir(&to) } else { fs::write(&to, "") }.expect("the other entry can be made");
+
+        // Act
+        let result = rename_without_replacing(&from, &to);
+
+        // Assert
+        let error = result.expect_err("a name that is taken must be refused");
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists, "is a folder: {is_folder}: {error}");
+        assert_eq!(names_in(folder.path()), ["Basket.cs", "Hamper.cs"], "is a folder: {is_folder}");
+        assert_eq!(fs::read_to_string(&from).ok().as_deref(), Some("basket"), "is a folder: {is_folder}");
+        assert_eq!(to.is_dir(), is_folder);
+    }
+}
+
+/// Covers FILEOP-076: the letter case alone can change, also where both names mean the same file.
+#[test]
+fn rename_without_replacing_when_only_the_letter_case_changes_should_change_it() {
+    // Arrange
+    let folder = TempDir::new().expect("a temporary folder can be made");
+    let (from, to) = (folder.path().join("basket.cs"), folder.path().join("Basket.cs"));
+    fs::write(&from, "basket").expect("the file can be written");
+
+    // Act
+    let result = rename_without_replacing(&from, &to);
+
+    // Assert
+    assert!(result.is_ok(), "unexpected result: {result:?}");
+    assert_eq!(names_in(folder.path()), ["Basket.cs"]);
+    assert_eq!(fs::read_to_string(&to).ok().as_deref(), Some("basket"));
+}
+
+/// Covers RENAME-037: a file that is not there is told, and nothing is made.
+#[test]
+fn rename_without_replacing_when_the_file_is_gone_should_say_so() {
+    // Arrange
+    let folder = TempDir::new().expect("a temporary folder can be made");
+
+    // Act
+    let result = rename_without_replacing(&folder.path().join("Basket.cs"), &folder.path().join("Hamper.cs"));
+
+    // Assert
+    assert_eq!(result.map_err(|error| error.kind()), Err(ErrorKind::NotFound));
+    assert!(names_in(folder.path()).is_empty());
+}
+
+/// Covers RENAME-037 and FILEOP-076: a name is taken by another file or folder, and not by the file itself in another letter case.
+#[test]
+fn is_name_taken_when_asked_should_tell_other_entries_from_the_file_itself() {
+    // Arrange
+    let folder = TempDir::new().expect("a temporary folder can be made");
+    let from = folder.path().join("basket.cs");
+    fs::write(&from, "").expect("the file can be written");
+    fs::write(folder.path().join("Crate.cs"), "").expect("the file can be written");
+    fs::create_dir(folder.path().join("Hamper.cs")).expect("the folder can be made");
+    let cases = [("Box.cs", false), ("Basket.cs", false), ("Crate.cs", true), ("Hamper.cs", true), ("basket.cs", true)];
+
+    for (name, expected) in cases {
+        // Act
+        let is_taken = is_name_taken(&from, &folder.path().join(name));
+
+        // Assert
+        assert_eq!(is_taken.ok(), Some(expected), "case: {name}");
+    }
+}
