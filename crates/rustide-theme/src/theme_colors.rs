@@ -428,6 +428,8 @@ pub struct ThemeColors {
     pub rename_box_border: ThemeColor,
     /// The border of the field for a new name (THEMEDARK-600).
     pub rename_box_field_border: ThemeColor,
+    /// The outline of a check box in the box for a new name (THEMEDARK-600).
+    pub rename_box_check_box_outline: ThemeColor,
     /// The fill of the place where a rename was started, before the first key (THEMEDARK-601).
     pub renamed_start: ThemeColor,
     /// The border of the place where a rename was started, before the first key (THEMEDARK-601).

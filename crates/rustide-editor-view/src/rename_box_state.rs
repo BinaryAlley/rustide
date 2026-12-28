@@ -8,14 +8,17 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Task};
 use rustide_editor::EditorModel;
-use rustide_language::{ChangedFile, ChangedText, RenamePlace, RenamedFile};
+use rustide_language::{ChangedFile, ChangedText, RenameOverloads, RenamePlace, RenamedFile};
 use rustide_platform::PathDestination;
 use rustide_text::{TextSnapshot, TextVersion};
 use rustide_user_interface::{FileAccess, StatePart};
 use rustide_workspace::{FileToChange, TextFile};
 use serde_json::{Value, json};
 
-use crate::{EditorView, editor_commands::document_editor, quick_action_application::file_edits, rename_box::NameVerdict, rename_preview::DrawnPlaces};
+use crate::{
+    EditorView, editor_commands::document_editor, quick_action_application::file_edits, rename_box::NameVerdict, rename_options::RenameOption,
+    rename_preview::DrawnPlaces,
+};
 
 /// A file with places that a rename will change, with their lines.
 #[derive(Debug, Clone)]
@@ -104,6 +107,11 @@ impl EditorView {
             "fileCount": counted.as_ref().map(Vec::len),
             "conflictCount": conflict_count,
             "hasMoreConflicts": changes.is_some_and(|known| known.has_more_conflicts),
+            "includeOverloads": open.options.is_on(RenameOption::Overloads),
+            "includeComments": open.options.is_on(RenameOption::Comments),
+            "includeStrings": open.options.is_on(RenameOption::Strings),
+            "overloads": symbol.map(|known| overloads_name(known.overloads)),
+            "areOptionsShown": open.options.are_shown(),
             "arePlacesListed": open.listed.is_some(),
             "hasOmittedPlaces": !omitted.is_empty() || has_omitted_conflicts,
             "placeCount": files.iter().map(|file| file.places.len()).sum::<usize>(),
@@ -113,6 +121,15 @@ impl EditorView {
             "firstPlace": part.start(),
             "places": part.read_items(places),
         })
+    }
+}
+
+/// Returns what the state calls `overloads`.
+const fn overloads_name(overloads: RenameOverloads) -> &'static str {
+    match overloads {
+        RenameOverloads::None => "none",
+        RenameOverloads::Optional => "optional",
+        RenameOverloads::Always => "always",
     }
 }
 

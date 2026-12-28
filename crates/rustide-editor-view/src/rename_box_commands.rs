@@ -33,7 +33,7 @@ pub(crate) const RENAME_OF_AGENT_KEY_CONTEXT: &str = "RenameOfAgent";
 const RENAME_STATE: &str = "editor.rename";
 
 /// What the state shows.
-const DESCRIPTION: &str = "The open rename, or null: path, the document in which it was started, oldName, newName, isSearching while the places are not known, isValid, isBeingMade, referenceCount and fileCount, how much will change, conflictCount and hasMoreConflicts, where the new name collides with another symbol. The counts leave out files that are closed to the agent that reads this. Its list is `places`, of which there are placeCount: each with its path, line and column, counted from 1; the line and column are null when the file has another text now. arePlacesListed is false until the places were looked up. hasOmittedPlaces says that there are places or collisions in files that are closed to the agent that reads this. When the document is closed to it, there is only isClosedToYou.";
+const DESCRIPTION: &str = "The open rename, or null: path, the document in which it was started, oldName, newName, isSearching while the places are not known, isValid, isBeingMade, referenceCount and fileCount, how much will change, conflictCount and hasMoreConflicts, where the new name collides with another symbol, includeOverloads, includeComments and includeStrings, what else is renamed, overloads, which is none, optional or always, or null while searching, and areOptionsShown, whether the box shows these check boxes. The counts leave out files that are closed to the agent that reads this. Its list is `places`, of which there are placeCount: each with its path, line and column, counted from 1; the line and column are null when the file has another text now. arePlacesListed is false until the places were looked up. hasOmittedPlaces says that there are places or collisions in files that are closed to the agent that reads this. When the document is closed to it, there is only isClosedToYou.";
 
 /// The input of [`SET_NEW_NAME`].
 const NAME_PARAMETERS: &[CommandParameter] =
@@ -83,6 +83,6 @@ pub(crate) fn register_rename_box(app: &mut App) -> Result<(), CommandError> {
 /// # Errors
 ///
 /// Returns that there is none.
-fn editor_with_box(app: &App) -> Result<Entity<EditorView>, String> {
+pub(crate) fn editor_with_box(app: &App) -> Result<Entity<EditorView>, String> {
     renaming_editor(app).filter(|editor| editor.read(app).rename_box.is_some()).ok_or_else(|| NONE_OPEN.to_owned())
 }

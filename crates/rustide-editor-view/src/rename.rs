@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task, WeakEntity};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_language::RenameTarget;
 use rustide_user_interface::{CommandDispatcher, Evaluations, LanguageKnowledge, TextByReader};
 use rustide_workspace::EvaluationRefusal;
@@ -16,6 +16,7 @@ use crate::{
     quick_actions::WaitingCommand,
     rename_application::{AtConflicts, WantedRename, rename_symbol},
     rename_box::can_be_name,
+    rename_options::with_kept_options,
 };
 
 /// Renames the symbol at the caret (RENAME-001).
@@ -37,13 +38,13 @@ pub(crate) const AGENT_ACCESS: AgentAccess = AgentAccess::DependsOnState {
 const NEW_NAME: &str = "newName";
 
 /// The argument of [`RENAME`] that takes the other methods with the same name along.
-const INCLUDE_OVERLOADS: &str = "includeOverloads";
+pub(crate) const INCLUDE_OVERLOADS: &str = "includeOverloads";
 
 /// The argument of [`RENAME`] that takes the name in comments along.
-const INCLUDE_COMMENTS: &str = "includeComments";
+pub(crate) const INCLUDE_COMMENTS: &str = "includeComments";
 
 /// The argument of [`RENAME`] that takes the name in strings along.
-const INCLUDE_STRINGS: &str = "includeStrings";
+pub(crate) const INCLUDE_STRINGS: &str = "includeStrings";
 
 /// The argument of [`RENAME`] that renames the file of a type with it.
 const RENAME_FILE: &str = "renameFile";
@@ -62,7 +63,7 @@ const PARAMETERS: &[CommandParameter] = &[
 ];
 
 /// Returns the parameter `name` of a command that can be left out.
-const fn optional(name: &'static str, description: &'static str) -> CommandParameter {
+pub(crate) const fn optional(name: &'static str, description: &'static str) -> CommandParameter {
     CommandParameter { name, description, kind: ParameterKind::Text, is_required: false }
 }
 
@@ -162,9 +163,19 @@ fn new_name(given: &str) -> Result<String, String> {
 ///
 /// Returns that it is neither `true` nor `false`.
 fn is_on(arguments: &CommandArguments, name: &str) -> Result<bool, String> {
+    switch(arguments, name).map(Option::unwrap_or_default)
+}
+
+/// Returns what the argument `name` switches something to, or `None` when it is left out.
+///
+/// # Errors
+///
+/// Returns that it is neither `true` nor `false`.
+pub(crate) fn switch(arguments: &CommandArguments, name: &str) -> Result<Option<bool>, String> {
     match arguments.get(name) {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
+        None => Ok(None),
+        Some("false") => Ok(Some(false)),
+        Some("true") => Ok(Some(true)),
         Some(other) => Err(format!("{name} must be true or false, not \"{other}\".")),
     }
 }
@@ -192,8 +203,11 @@ impl EditorView {
             has_comments: is_on(arguments, INCLUDE_COMMENTS)?,
             has_strings: is_on(arguments, INCLUDE_STRINGS)?,
         };
-        let Some(given) = arguments.get(NEW_NAME) else { return self.open_rename_box(target, context) };
         let origin = CommandDispatcher::origin(context);
+        let Some(given) = arguments.get(NEW_NAME) else {
+            let begun = if origin == CommandOrigin::User { with_kept_options(target, arguments, context) } else { target };
+            return self.open_rename_box(begun, context);
+        };
         let wanted = WantedRename { snapshot, target, new_name: new_name(given)?, origin, at_conflicts: AtConflicts::Stop };
         self.take_over_rename(context)?;
         let command = WaitingCommand::start(context);
