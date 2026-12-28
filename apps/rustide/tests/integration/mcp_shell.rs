@@ -565,16 +565,22 @@ impl McpShell {
 
     /// Sends the command `id` as `agent` and returns where its answer arrives. The command has most likely reached the app then, and no time has passed for it.
     pub(crate) fn start_as(&self, agent: &Agent, id: &str) -> async_channel::Receiver<Option<RunOutcome>> {
+        let receiver = Self::send_only(agent, id);
+        for _ in 0..30 {
+            self.context.run_until_parked();
+            thread::park_timeout(Duration::from_millis(10));
+        }
+        receiver
+    }
+
+    /// Sends the command `id` as `agent`, lets nothing happen in the app, and returns where its answer arrives.
+    pub(crate) fn send_only(agent: &Agent, id: &str) -> async_channel::Receiver<Option<RunOutcome>> {
         let (client, request) = (Arc::clone(&agent.client), run_request(id, &[]));
         let (sender, receiver) = async_channel::bounded(1);
         thread::spawn(move || {
             let outcome = client.send(request).ok().and_then(outcome_of);
             let _is_awaited = sender.send_blocking(outcome).is_ok();
         });
-        for _ in 0..30 {
-            self.context.run_until_parked();
-            thread::park_timeout(Duration::from_millis(10));
-        }
         receiver
     }
 
