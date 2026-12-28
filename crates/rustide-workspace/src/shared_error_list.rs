@@ -2,7 +2,6 @@
 
 use std::{
     mem,
-    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -12,8 +11,7 @@ use parking_lot::Mutex;
 use rustide_platform::is_same_path;
 
 use crate::{
-    EarlierEntries, EntryPlace, EntrySources, ErrorList, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, LiveReport, SourcePosition,
-    document_edit::DocumentEdit,
+    EarlierEntries, EntryPlace, EntrySources, ErrorList, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, LiveReport, document_edit::DocumentEdit,
 };
 
 /// An [`ErrorList`] that several threads fill while the user interface thread reads it. Clones share the list.
@@ -184,9 +182,9 @@ impl SharedErrorList {
         Some(place)
     }
 
-    /// Takes note of an edit of the document at `path`, for [`ErrorList::map_through_edit`]. It costs the same however many entries there are.
-    pub fn map_through_edit(&self, path: &Path, replaced: Range<SourcePosition>, new_end: SourcePosition) {
-        self.leave(PendingChange::Edit { path: path.to_path_buf(), edit: DocumentEdit { replaced, new_end } });
+    /// Takes note that `edit` was made of the document at `path`, for [`ErrorList::map_through_edit`]. It costs the same however many entries there are.
+    pub fn map_through_edit(&self, path: &Path, edit: DocumentEdit) {
+        self.leave(PendingChange::Edit { path: path.to_path_buf(), edit });
     }
 
     /// Takes note that the document at `path` was closed without saving, so that its edits are gone (ERRORLIST-033).

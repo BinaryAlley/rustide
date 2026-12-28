@@ -230,7 +230,7 @@ pub use debug_session_step::DebugSessionStep;
 pub use debug_step_kind::DebugStepKind;
 pub use debugger_words::{characters_in_one_line, in_one_line};
 pub use dependent_projects::DependentProjects;
-pub use document_edit::DocumentEdit;
+pub use document_edit::{DocumentEdit, EditedPlace};
 pub use document_place::DocumentPlace;
 pub use earlier_entries::EarlierEntries;
 pub use edit_log::EditLog;

@@ -1,6 +1,8 @@
 //! Integration tests for edits of an open document that the list has no answer for yet, and for edits that are taken back (TASKLIST-021; AGENTS.md
 //! rule 25).
 
+use std::fs;
+
 use rustide_commands::CommandOutcome;
 use serde_json::{Value, json};
 
@@ -92,4 +94,29 @@ fn undo_when_lines_typed_above_a_task_are_taken_back_should_move_the_task_back_a
     assert_eq!((moved, undone), (json!(4), CommandOutcome::Completed));
     assert_eq!(at_once, (json!(2), id.clone()), "before the document is looked through again");
     assert_eq!((line_of(&shell, GREET), shell.id_of(GREET)), (json!(2), id));
+}
+
+/// Covers TASKLIST-021 as ERRORLIST-033 has it: a task between two carets that type stays at its line at once, and is there again when that is undone.
+#[test]
+fn insert_text_when_carets_are_above_and_below_a_task_should_move_the_task_with_its_line_at_once() {
+    // Arrange
+    let files = shop();
+    let shell = TaskListShell::shown(&files).expect("the shell can be set up");
+    let program = files.path("Shop/Shop.App/Program.cs");
+    shell.open(&program);
+    let text = fs::read_to_string(&program).expect("the file can be read");
+    let last_line = text.rfind('}').unwrap_or_default().to_string();
+    shell.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+    shell.run("edit.insert-caret", &[("anchor", &last_line)]);
+
+    // Act
+    shell.start("editor.insert-text", &[("text", "\n")]);
+    shell.context.run_until_parked();
+    let at_once = line_of(&shell, GREET);
+    shell.start(UNDO, &[]);
+    shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!(at_once, json!(3), "before the document is looked through again");
+    assert_eq!(line_of(&shell, GREET), json!(2), "once that is undone");
 }

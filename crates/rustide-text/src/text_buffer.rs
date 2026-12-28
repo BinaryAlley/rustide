@@ -1,7 +1,9 @@
 //! The [`TextBuffer`] type.
 
+use std::ops::Range;
+
 use crate::{
-    Bias, ByteOffset, EditedText, TextChange, TextEdit, TextError, TextSnapshot, TextVersion,
+    Bias, ByteOffset, ChangedPlace, ChangedPlaces, EditedText, TextChange, TextEdit, TextError, TextSnapshot, TextVersion,
     edit_composition::{compose_changes, compose_places},
     edited_text::{TextChanges, to_signed},
     side_mapping::Replacement,
@@ -101,6 +103,20 @@ impl TextBuffer {
         let old_end = old_length.saturating_sub(unchanged_suffix).max(start);
         let new_end = self.snapshot.length().get().saturating_sub(unchanged_suffix).max(start);
         Ok(Some(TextChange { start: ByteOffset::new(start), old_end: ByteOffset::new(old_end), new_end: ByteOffset::new(new_end) }))
+    }
+
+    /// Returns how the current text differs from the text at version `from`, every place that changed since by itself and all of them as one range, or `None`
+    /// when nothing changed. Changes of several versions that touch are one place. The time it takes grows with the number of edits made since, and no text is
+    /// read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextError::UnknownVersion`] when `from` is newer than the buffer, or older than its first version.
+    pub fn changed_places_since(&self, from: TextVersion) -> Result<Option<ChangedPlaces>, TextError> {
+        let Some(whole) = self.changed_since(from)? else { return Ok(None) };
+        let offsets = |range: Range<usize>| ByteOffset::new(range.start)..ByteOffset::new(range.end);
+        let places = self.places_since(from)?.into_iter().map(|place| ChangedPlace { old: offsets(place.old), new: offsets(place.new) });
+        Ok(Some(ChangedPlaces { whole, places: places.collect() }))
     }
 
     /// Returns the edits that make the text at version `from` into the current text: every place that changed since by itself, with the text it has now.

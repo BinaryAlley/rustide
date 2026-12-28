@@ -326,7 +326,7 @@ impl OutputService {
     fn follow_edits(app: &App, event: DocumentEditsEvent<'_>) {
         for output in Self::outputs(app) {
             match event {
-                DocumentEditsEvent::Edited { path, edit, .. } => output.map_through_edit(path, edit.replaced.clone(), edit.new_end),
+                DocumentEditsEvent::Edited { path, edit, .. } => output.map_through_edit(path, edit),
                 // The places of messages are those of the files that the build read (OUTPUT-052).
                 DocumentEditsEvent::Saved { .. } => {}
                 DocumentEditsEvent::Discarded { path } => output.forget_edits(path),

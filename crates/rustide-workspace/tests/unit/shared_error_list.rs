@@ -8,7 +8,7 @@ use std::{
 use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics};
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 
-use crate::{EntryPlace, EntrySources, ErrorListEntry, ErrorListSnapshot, LiveReport, Severity, SharedErrorList, SourcePosition};
+use crate::{DocumentEdit, EntryPlace, EntrySources, ErrorListEntry, ErrorListSnapshot, LiveReport, Severity, SharedErrorList, SourcePosition};
 
 /// The source of the entries.
 const SOURCE: &str = "Build";
@@ -33,7 +33,7 @@ fn entry(line: u32) -> ErrorListEntry {
 /// Tells `list` that `count` lines were inserted at the top of `file`.
 fn insert_lines(list: &SharedErrorList, file: &str, count: u32) {
     let start_of = |line: u32| SourcePosition { line: line + 1, column: Some(1) };
-    list.map_through_edit(Path::new(file), start_of(0)..start_of(0), start_of(count));
+    list.map_through_edit(Path::new(file), DocumentEdit::replacing(start_of(0)..start_of(0), start_of(count)));
 }
 
 /// Returns the report of one error in the first line of a document.

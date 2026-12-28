@@ -1,6 +1,6 @@
 //! Integration tests for the results of Find in Files: their order, going to them, searching again and following edits (FINDFILES-030 to FINDFILES-039).
 
-use std::fs;
+use std::{fs, path::PathBuf};
 
 use rustide_commands::CommandOutcome;
 use rustide_workspace::fixtures::SolutionOnDisk;
@@ -411,5 +411,74 @@ fn undo_when_lines_with_results_were_deleted_should_point_to_each_line_again() {
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(shell.active_document()["text"], text);
+    assert_eq!(places(&shell.results()), before);
+}
+
+/// Returns a solution with the file `Cart.txt`, whose text is `text`, and the path of that file.
+fn cart_with(text: &str) -> (SolutionOnDisk, PathBuf) {
+    let mut files = SolutionOnDisk::new();
+    let path = files.write("Shop/App/Cart.txt", text);
+    files.add_project("App", &["Shop/App/Cart.txt"]);
+    (files, path)
+}
+
+/// Puts `typed` at each of the bytes `offsets` of the active document of `shell`, as typing with a caret at each does.
+fn type_at(shell: &FindShell, offsets: &[usize], typed: &str) {
+    for (index, offset) in offsets.iter().map(usize::to_string).enumerate() {
+        if index == 0 {
+            shell.run("editor.set-selection", &[("anchor", &offset), ("head", &offset)]);
+        } else {
+            shell.run("edit.insert-caret", &[("anchor", &offset)]);
+        }
+    }
+    assert_eq!(shell.run("editor.insert-text", &[("text", typed)]), CommandOutcome::Completed);
+}
+
+/// Covers FINDFILES-039 as ERRORLIST-033 has it: an edit of several places moves each result between them with its line, counts as one edit when the document
+/// is saved, and is taken back as a whole.
+#[test]
+fn insert_text_when_carets_are_around_results_should_keep_each_at_its_line_through_saving_and_closing() {
+    // Arrange
+    let (files, path) = cart_with("first\nTotal 1\nmiddle\nTotal 2\nlast\n");
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    let lines = || places(&shell.results()).into_iter().map(|(_, line, _)| line).collect::<Vec<_>>();
+    shell.find("Total", &[]);
+    shell.open(&path);
+
+    // Act
+    type_at(&shell, &[0, 14, 29], "\n");
+    let typed = lines();
+    shell.run("file.save", &[]);
+    type_at(&shell, &[0, 16, 32], "\n");
+    let typed_again = lines();
+    shell.run("window.close-document", &[]);
+    let question = shell.state("shell.question")["id"].to_string();
+    shell.run("window.answer-question", &[("question", &question), ("answer", "dont-save")]);
+
+    // Assert
+    assert_eq!((typed, typed_again), (vec![3, 6], vec![4, 8]));
+    assert_eq!(lines(), [3, 6], "only what was saved is left");
+}
+
+/// Covers FINDFILES-039 as ERRORLIST-033 has it: results whose text went in an edit of several places are at their text again once that is undone.
+#[test]
+fn undo_when_several_places_with_results_were_deleted_at_once_should_point_to_each_line_again() {
+    // Arrange
+    let (files, path) = cart_with("Total 1\nkept Total\nTotal 2\nlast\n");
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    let before = places(&shell.find("Total", &[]));
+    shell.open(&path);
+    shell.run("editor.set-selection", &[("anchor", "0"), ("head", "8")]);
+    shell.run("edit.insert-caret", &[("anchor", "19"), ("head", "27")]);
+    shell.run("editor.insert-text", &[("text", "")]);
+    let text = shell.active_document()["text"].clone();
+    let deleted = places(&shell.results());
+
+    // Act
+    shell.run("edit.undo", &[]);
+
+    // Assert
+    assert_eq!(text, "kept Total\nlast\n");
+    assert_eq!(deleted.get(1).map(|(_, line, column)| (*line, *column)), Some((1, 6)), "{deleted:?}");
     assert_eq!(places(&shell.results()), before);
 }

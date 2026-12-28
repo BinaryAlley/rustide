@@ -797,7 +797,7 @@ fn only_project_of(app: &App, path: &Path) -> Option<EntryProject> {
 /// saving (ERRORLIST-033).
 fn follow_edits(list: &SharedErrorList, event: DocumentEditsEvent<'_>) {
     match event {
-        DocumentEditsEvent::Edited { path, edit, .. } => list.map_through_edit(path, edit.replaced.clone(), edit.new_end),
+        DocumentEditsEvent::Edited { path, edit, .. } => list.map_through_edit(path, edit.clone()),
         // The places of a build are those of the files that it read (ERRORLIST-033).
         DocumentEditsEvent::Saved { .. } => {}
         DocumentEditsEvent::Discarded { path } => list.forget_edits(path),

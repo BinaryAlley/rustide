@@ -7,7 +7,7 @@ use std::{
 
 use proptest::prelude::*;
 
-use crate::{FilePlace, OutputEntry, OutputLimits, OutputLineKind, OutputMessage, OutputSnapshot, OutputText, Severity, SourcePosition};
+use crate::{DocumentEdit, FilePlace, OutputEntry, OutputLimits, OutputLineKind, OutputMessage, OutputSnapshot, OutputText, Severity, SourcePosition};
 
 /// The file the places are in.
 const FILE: &str = "/shop/Customer.cs";
@@ -15,7 +15,7 @@ const FILE: &str = "/shop/Customer.cs";
 /// Tells `output` that `count` lines were inserted at the top of [`FILE`].
 fn insert_lines(output: &OutputText, count: u32) {
     let start_of = |line: u32| SourcePosition { line: line + 1, column: Some(1) };
-    output.map_through_edit(Path::new(FILE), start_of(0)..start_of(0), start_of(count));
+    output.map_through_edit(Path::new(FILE), &DocumentEdit::replacing(start_of(0)..start_of(0), start_of(count)));
 }
 
 /// Returns the line that `output` finds the code of line 5 of [`FILE`] in.

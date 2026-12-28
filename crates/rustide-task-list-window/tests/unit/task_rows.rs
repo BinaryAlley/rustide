@@ -100,7 +100,7 @@ fn ids(shown: &TaskView) -> Vec<String> {
 /// Returns the edit that puts `count` new lines before the first line of a text.
 fn lines_above(count: u32) -> DocumentEdit {
     let start = SourcePosition { line: 1, column: Some(1) };
-    DocumentEdit { replaced: start..start, new_end: SourcePosition { line: count.saturating_add(1), column: Some(1) } }
+    DocumentEdit::replacing(start..start, SourcePosition { line: count.saturating_add(1), column: Some(1) })
 }
 
 #[test]

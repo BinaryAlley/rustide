@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
 use rustide_commands::CommandArguments;
-use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition, TextSnapshot};
+use rustide_text::{ByteOffset, ChangedPlaces, LineIndex, TextPosition, TextSnapshot};
 use rustide_workspace::{DocumentEdit, NavigationHistory, NavigationPlace};
 use serde_json::{Value, json};
 
@@ -114,10 +114,10 @@ impl NavigationService {
         }
     }
 
-    /// Reports that `change` made `after`, the text of the document at `path`, out of `before`, and that the main caret stands at `caret` now (NAVHIST-020,
+    /// Reports that `changes` made `after`, the text of the document at `path`, out of `before`, and that the main caret stands at `caret` now (NAVHIST-020,
     /// NAVHIST-023). Everybody who follows [`DocumentEdits`] is told too.
-    pub fn report_edit(app: &mut App, path: &Path, before: &TextSnapshot, after: &TextSnapshot, change: TextChange, caret: TextPosition) {
-        Self::report_change(app, path, before, after, change);
+    pub fn report_edit(app: &mut App, path: &Path, before: &TextSnapshot, after: &TextSnapshot, changes: impl Into<ChangedPlaces>, caret: TextPosition) {
+        Self::report_change(app, path, before, after, changes);
         let Some(service) = Self::global(app) else { return };
         let this = service.read(app);
         if this.is_navigating || !this.is_active_document(path, app) {
@@ -131,10 +131,13 @@ impl NavigationService {
         });
     }
 
-    /// Reports that `change` made `after`, the text of the document at `path`, out of `before`, without the user going anywhere: places follow it
-    /// (NAVHIST-023), but it is none itself. Everybody who follows [`DocumentEdits`] is told too.
-    pub fn report_change(app: &mut App, path: &Path, before: &TextSnapshot, after: &TextSnapshot, change: TextChange) {
-        DocumentEdits::report_edit(app, path, &DocumentEdit::new(before, after, change), after);
+    /// Reports that `changes` made `after`, the text of the document at `path`, out of `before`, without the user going anywhere: places follow it
+    /// (NAVHIST-023), but it is none itself. Everybody who follows [`DocumentEdits`] is told too, as one edit however many places it has. The history takes
+    /// them as one range.
+    pub fn report_change(app: &mut App, path: &Path, before: &TextSnapshot, after: &TextSnapshot, changes: impl Into<ChangedPlaces>) {
+        let changes = changes.into();
+        let change = changes.whole;
+        DocumentEdits::report_edit(app, path, &DocumentEdit::new(before, after, changes), after);
         let Some(service) = Self::global(app) else { return };
         let replaced = before.position_of(change.start)..before.position_of(change.old_end);
         let new_end = after.position_of(change.new_end);

@@ -2353,6 +2353,24 @@ fn changed_since_when_the_version_is_newer_than_the_text_should_fail() {
 }
 
 #[test]
+fn changed_places_since_when_two_carets_typed_should_return_each_place_or_fail_for_a_newer_version() {
+    // Arrange
+    let mut editor = model("abc\ndef\nghi");
+    let before = editor.version();
+    editor.set_selection(caret(0));
+    editor.add_selection(caret(8));
+    editor.insert_text("x").expect("the edit applies");
+
+    // Act
+    let changes = editor.changed_places_since(before).expect("the version is known").expect("text was typed");
+
+    // Assert
+    let places: Vec<_> = changes.places.iter().map(|place| (place.old.start.get(), place.new.end.get())).collect();
+    assert_eq!(places, [(0, 1), (8, 10)]);
+    assert!(editor.changed_places_since(TextVersion::new(4)).is_err());
+}
+
+#[test]
 fn edits_since_when_two_carets_typed_far_apart_should_return_each_edit_by_itself() {
     // Arrange
     let mut editor = model("abc\ndef\nghi");

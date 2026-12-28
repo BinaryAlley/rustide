@@ -1,6 +1,6 @@
 //! The [`OutputText`] type.
 
-use std::{fmt, mem, ops::Range, path::Path, sync::Arc};
+use std::{fmt, mem, path::Path, slice, sync::Arc};
 
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
@@ -148,10 +148,10 @@ impl OutputText {
         self.shared.changes.clone()
     }
 
-    /// Takes note that the text of the document at `path` from `replaced.start` to `replaced.end` was replaced by text ending at `new_end`, whether or not a
-    /// message names that document. It costs the same however many lines there are.
-    pub fn map_through_edit(&self, path: &Path, replaced: Range<SourcePosition>, new_end: SourcePosition) {
-        self.shared.content.lock().edits.record(path, &[DocumentEdit { replaced, new_end }]);
+    /// Takes note that `edit` was made of the document at `path`, whether or not a message names that document. It costs the same however many lines there
+    /// are.
+    pub fn map_through_edit(&self, path: &Path, edit: &DocumentEdit) {
+        self.shared.content.lock().edits.record(path, slice::from_ref(edit));
     }
 
     /// Forgets the edits of the document at `path`, as they are gone when it was closed without saving.

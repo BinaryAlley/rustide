@@ -2,7 +2,10 @@
 
 use proptest::{collection, prelude::*};
 
-use crate::{Bias, ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextError, TextSnapshot, TextVersion, compose_edits, side_mapping::Replacement};
+use crate::{
+    Bias, ByteOffset, ChangedPlace, ChangedPlaces, LineIndex, TextBuffer, TextChange, TextEdit, TextError, TextSnapshot, TextVersion, compose_edits,
+    side_mapping::Replacement,
+};
 
 #[test]
 fn apply_when_edits_are_in_order_should_make_the_next_version_with_every_edit() {
@@ -208,6 +211,53 @@ fn changed_since_when_versions_edited_both_ends_should_span_the_whole_text() {
     // Assert
     assert_eq!(buffer.snapshot().to_text(), "123456789z");
     assert_eq!(change, Ok(Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(10), new_end: ByteOffset::new(10) })));
+}
+
+#[test]
+fn changed_places_since_when_versions_changed_places_apart_should_return_each_and_the_range_of_all() {
+    // Arrange
+    let mut buffer = TextBuffer::new("0123456789");
+    let before = buffer.version();
+    buffer.apply(&[TextEdit::insert(ByteOffset::new(1), "ab"), TextEdit::delete(ByteOffset::new(6)..ByteOffset::new(8))]).expect("valid edits");
+    buffer.apply(&[TextEdit::insert(ByteOffset::new(3), "c")]).expect("a valid edit");
+    let range = |start, end| ByteOffset::new(start)..ByteOffset::new(end);
+
+    // Act
+    let changes = buffer.changed_places_since(before).expect("the version is known");
+
+    // Assert
+    assert_eq!(buffer.snapshot().to_text(), "0abc1234589");
+    let places = [ChangedPlace { old: range(1, 1), new: range(1, 4) }, ChangedPlace { old: range(6, 8), new: range(9, 9) }];
+    let whole = TextChange { start: ByteOffset::new(1), old_end: ByteOffset::new(8), new_end: ByteOffset::new(9) };
+    assert_eq!(changes, Some(ChangedPlaces { whole, places: places.into() }));
+    assert_eq!(buffer.changed_places_since(buffer.version()), Ok(None));
+}
+
+#[test]
+fn changed_places_since_when_a_change_was_taken_back_should_return_no_place_and_still_the_range() {
+    // Arrange
+    let mut buffer = TextBuffer::new("0123");
+    let before = buffer.version();
+    buffer.apply(&[TextEdit::insert(ByteOffset::new(2), "ab")]).expect("a valid edit");
+    buffer.apply(&[TextEdit::delete(ByteOffset::new(2)..ByteOffset::new(4))]).expect("a valid edit");
+
+    // Act
+    let changes = buffer.changed_places_since(before);
+
+    // Assert
+    assert_eq!(changes.map(|known| known.map(|found| found.places.len())), Ok(Some(0)));
+}
+
+#[test]
+fn changed_places_since_when_the_version_is_newer_than_the_buffer_should_fail() {
+    // Arrange
+    let buffer = TextBuffer::new("text");
+
+    // Act
+    let changes = buffer.changed_places_since(TextVersion::new(3));
+
+    // Assert
+    assert_eq!(changes, Err(TextError::UnknownVersion { version: TextVersion::new(3), current: TextVersion::default() }));
 }
 
 #[test]

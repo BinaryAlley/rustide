@@ -3,7 +3,7 @@
 use rustide_commands::{CommandOrigin, CommandOutcome};
 use serde_json::json;
 
-use crate::breakpoints_shell::BreakpointsShell;
+use crate::breakpoints_shell::{BreakpointsShell, CART};
 
 /// Sets a breakpoint on a line, or removes the ones there.
 const TOGGLE: &str = "debug.toggle-breakpoint";
@@ -144,4 +144,28 @@ fn set_when_the_text_changes_before_the_statement_is_found_should_follow_it() {
     // Assert
     assert_eq!(before, [], "the search does not hold up the command");
     assert_eq!(shell.lines(), [(6, true)]);
+}
+
+/// Covers BREAKPOINT-018 as ERRORLIST-033 has it: breakpoints between the carets of an edit of three places stay at their statements, also when it is undone.
+#[test]
+fn insert_text_when_carets_are_around_breakpoints_should_move_each_with_its_statement() {
+    // Arrange
+    let shell = BreakpointsShell::new().expect("the shell can be set up");
+    shell.open_cart();
+    shell.run_at(SET, &shell.cart(), 5);
+    shell.run_at(SET, &shell.cart(), 7);
+    shell.put_caret("class Cart");
+    for text in ["        total", "// end"] {
+        let offset = CART.find(text).unwrap_or_default().to_string();
+        shell.run("edit.insert-caret", &[("anchor", &offset)]);
+    }
+
+    // Act
+    shell.run("editor.insert-text", &[("text", "// new\n")]);
+    let edited = shell.lines();
+    shell.run("edit.undo", &[]);
+
+    // Assert
+    assert_eq!(edited, [(6, true), (9, true)]);
+    assert_eq!(shell.lines(), [(5, true), (7, true)]);
 }

@@ -190,13 +190,13 @@ where
 
 /// Returns where the name at `name` is after `edit`, or `None` when the edit changed it. Text that is put directly before or behind the name does not count.
 fn follow(edit: &DocumentEdit, name: Range<SourcePosition>) -> Option<Range<SourcePosition>> {
-    if edit.replaced.start >= name.end {
-        Some(name)
-    } else if edit.replaced.end <= name.start {
-        Some(edit.map(name.start)..edit.map(name.end))
-    } else {
-        None
-    }
+    edit.places_around(&name).try_fold(name.clone(), |followed, place| {
+        if place.replaced.start >= followed.end {
+            Some(followed)
+        } else {
+            (place.replaced.end <= followed.start).then(|| place.map(followed.start)..place.map(followed.end))
+        }
+    })
 }
 
 /// Returns the range from `start` to `end`, in UTF-16 code units, of the texts of `code`, joined; `None` when it is inverted, past the end, or cuts a

@@ -5,7 +5,7 @@ use std::{collections::HashMap, ops::Range, path::Path, sync::atomic::AtomicBool
 use regex::Regex;
 use rustide_text::TextVersion;
 use rustide_text_search::TextQuery;
-use rustide_workspace::{DocumentEdit, SourcePosition};
+use rustide_workspace::{DocumentEdit, EditedPlace, SourcePosition};
 
 use crate::{
     file_to_search::{FileToSearch, TextSource},
@@ -195,7 +195,32 @@ fn keep_match_at_when_the_text_is_edited_should_follow_the_match() {
         let mut round = SearchRound { query, look_in: LookIn::default(), direction: StepDirection::Next, key: key("a"), last: at(3, 5)..at(3, 9), stand };
 
         // Act
-        let is_there = round.keep_match_at(&DocumentEdit { replaced, new_end });
+        let is_there = round.keep_match_at(&DocumentEdit::replacing(replaced, new_end));
+
+        // Assert
+        assert_eq!(is_there.then_some(round.last), expected, "{edit}");
+    }
+}
+
+/// Covers QUICKFIND-035 for an edit of several places at once: the match moves with the text between them, and is gone when one of them is in it.
+#[test]
+fn keep_match_at_when_several_places_are_edited_at_once_should_follow_the_match_between_them() {
+    let at = |line: u32, column: u32| SourcePosition { line, column: Some(column) };
+    let above = || EditedPlace { replaced: at(1, 1)..at(1, 1), new: at(1, 1)..at(2, 1) };
+    let before = || EditedPlace { replaced: at(3, 2)..at(3, 2), new: at(4, 2)..at(4, 5) };
+    let cases = [
+        ("before and right behind", EditedPlace { replaced: at(3, 9)..at(3, 9), new: at(4, 12)..at(4, 15) }, Some(at(4, 8)..at(4, 12))),
+        ("before and in it", EditedPlace { replaced: at(3, 7)..at(3, 8), new: at(4, 10)..at(4, 10) }, None),
+    ];
+
+    for (edit, last_place, expected) in cases {
+        // Arrange
+        let stand = RoundStand { first: key("a"), in_file: FileStand { origin: None, has_passed_end: false } };
+        let query = TextQuery { text: "cart".to_owned(), should_match_case: true, should_match_whole_word: false, should_use_expressions: false };
+        let mut round = SearchRound { query, look_in: LookIn::default(), direction: StepDirection::Next, key: key("a"), last: at(3, 5)..at(3, 9), stand };
+
+        // Act
+        let is_there = round.keep_match_at(&[above(), before(), last_place].into_iter().collect());
 
         // Assert
         assert_eq!(is_there.then_some(round.last), expected, "{edit}");

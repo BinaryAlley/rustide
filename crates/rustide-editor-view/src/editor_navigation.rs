@@ -38,7 +38,7 @@ impl EditorView {
             .navigation_point
             .as_ref()
             .filter(|(previous, _)| previous.version() != snapshot.version())
-            .and_then(|(previous, _)| model.changed_since(previous.version()).ok().flatten().map(|change| (previous.clone(), change)));
+            .and_then(|(previous, _)| model.changed_places_since(previous.version()).ok().flatten().map(|change| (previous.clone(), change)));
         let previous_caret = self.navigation_point.as_ref().filter(|(previous, _)| previous.version() == snapshot.version()).map(|(_, previous)| *previous);
         self.navigation_point = Some((snapshot.clone(), caret));
         match (change, previous_caret) {

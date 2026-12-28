@@ -2,6 +2,7 @@
 
 mod bias;
 mod byte_offset;
+mod changed_places;
 mod changed_words;
 mod chosen_lines;
 mod code_page;
@@ -39,6 +40,7 @@ mod white_space_at_ends;
 
 pub use bias::Bias;
 pub use byte_offset::ByteOffset;
+pub use changed_places::{ChangedPlace, ChangedPlaces};
 pub use chosen_lines::ChosenLines;
 pub use code_page::CodePage;
 pub use compared_row::ComparedRow;

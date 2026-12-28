@@ -259,7 +259,7 @@ impl ErrorList {
     /// Makes the places in the document at `path` follow an edit that replaced its text from `replaced.start` to `replaced.end` by text ending at `new_end`
     /// (ERRORLIST-033). It takes as many steps as there are entries in that document.
     pub fn map_through_edit(&mut self, path: &Path, replaced: Range<SourcePosition>, new_end: SourcePosition) {
-        self.map_through_edits(path, &[DocumentEdit { replaced, new_end }]);
+        self.map_through_edits(path, &[DocumentEdit::replacing(replaced, new_end)]);
     }
 
     /// Returns the entries of the sources that are shown, as they are now. It takes as many steps as there are entries.

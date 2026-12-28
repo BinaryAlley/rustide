@@ -11,7 +11,8 @@ use std::{
 use rustide_language::{DocumentDiagnostics, ReferenceCount, UnnecessaryCode};
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{
-    Bias, ByteOffset, EditedText, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits,
+    Bias, ByteOffset, ChangedPlaces, EditedText, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion,
+    compose_edits,
 };
 
 use crate::{
@@ -1671,6 +1672,15 @@ impl EditorModel {
     /// Returns an [`EditorError`] when `version` is newer than the current text.
     pub fn changed_since(&self, version: TextVersion) -> Result<Option<TextChange>, EditorError> {
         Ok(self.buffer.changed_since(version)?)
+    }
+
+    /// Returns how the current text differs from the text at `version`, every place by itself, or `None` when it does not. No text is read for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EditorError`] when `version` is newer than the current text.
+    pub fn changed_places_since(&self, version: TextVersion) -> Result<Option<ChangedPlaces>, EditorError> {
+        Ok(self.buffer.changed_places_since(version)?)
     }
 
     /// Returns the edits that make the text at `version` into the current text, every place that changed since by itself, for an editor that shows this

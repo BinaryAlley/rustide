@@ -67,8 +67,8 @@ fn framed_shell() -> Result<(DiagnosticsShell, ErrorListSource), String> {
     if lines_of_use(&shell).len() == 2 { Ok((shell, source)) } else { Err(format!("the entries are {:?}", lines_of_use(&shell))) }
 }
 
-/// Covers DIAG-020, DIAG-051 and ERRORLIST-033: typing with a caret above and one below an error leaves the entries at their code. It fails: the list is told
-/// of one edit that replaces everything between the carets, so both entries jump to the first caret, and that of a build stays there until the next build.
+/// Covers DIAG-020, DIAG-051 and ERRORLIST-033: typing with a caret above and one below an error leaves the entries at their code. The
+/// list once was told of one edit that replaced everything between the carets, so that both entries jumped to the first caret.
 #[test]
 fn insert_text_when_carets_are_above_and_below_an_error_should_leave_the_entries_at_their_code() {
     // Arrange
@@ -89,7 +89,7 @@ fn insert_text_when_carets_are_above_and_below_an_error_should_leave_the_entries
 }
 
 /// Covers ERRORLIST-033 with OUTSIDE-011: a file that changed on the disk above and below an error, as a switch of the branch changes it, leaves the entry of
-/// a build at its code. It fails for the same reason as typing with two carets.
+/// a build at its code. Each place that differs from the text before is one of the edit, as with typing at two carets.
 #[test]
 fn follow_changed_files_when_lines_above_and_below_an_error_changed_should_leave_the_entry_at_its_code() {
     // Arrange

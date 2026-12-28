@@ -29,7 +29,9 @@ fn follow(shell: &FileCommandShell) -> Heard {
     let notes = Rc::clone(&heard);
     let follower = Rc::new(move |event: DocumentEditsEvent<'_>, _: &mut App| {
         let (path, note) = match event {
-            DocumentEditsEvent::Edited { path, edit, after } => (path, Note::Edited(edit.new_end.line, after.line_count())),
+            DocumentEditsEvent::Edited { path, edit, after } => {
+                (path, Note::Edited(edit.places().last().map_or(0, |place| place.new.end.line), after.line_count()))
+            }
             DocumentEditsEvent::Saved { path, unsaved_count } => (path, Note::Saved(unsaved_count)),
             DocumentEditsEvent::Discarded { path } => (path, Note::Discarded),
         };

@@ -18,8 +18,8 @@ const fn place(line: u32, column: u32) -> SourcePosition {
 }
 
 /// Returns the edit that puts `new_end` in the place of what ended at `old_end`, both from `start` on.
-const fn edit(start: SourcePosition, old_end: SourcePosition, new_end: SourcePosition) -> DocumentEdit {
-    DocumentEdit { replaced: start..old_end, new_end }
+fn edit(start: SourcePosition, old_end: SourcePosition, new_end: SourcePosition) -> DocumentEdit {
+    DocumentEdit::replacing(start..old_end, new_end)
 }
 
 /// Returns a statement on `line`.

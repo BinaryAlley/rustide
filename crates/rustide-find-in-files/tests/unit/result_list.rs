@@ -31,7 +31,7 @@ fn batch(names: &[&str]) -> SearchBatch {
 /// Returns the edit that puts a line at the beginning of a document.
 fn line_above() -> DocumentEdit {
     let start_of = |line| SourcePosition { line, column: Some(1) };
-    DocumentEdit { replaced: start_of(1)..start_of(1), new_end: start_of(2) }
+    DocumentEdit::replacing(start_of(1)..start_of(1), start_of(2))
 }
 
 /// Returns the lines of all results of `list` after `edits`.
@@ -191,7 +191,7 @@ fn add_when_an_output_is_searched_again_should_list_lines_with_another_text() {
 fn follow_when_deletions_are_undone_should_put_the_results_back() {
     // Arrange: the second line goes, then a new first line comes, and then the two lines around the deleted one go.
     let start_of = |line| SourcePosition { line, column: Some(1) };
-    let deleted = |first, end| DocumentEdit { replaced: start_of(first)..start_of(end), new_end: start_of(first) };
+    let deleted = |first, end| DocumentEdit::replacing(start_of(first)..start_of(end), start_of(first));
     let done = [deleted(2, 3), line_above(), deleted(1, 4)];
     let undone = done.iter().rev().map(DocumentEdit::opposite);
     let key = PathKey::new(&PathBuf::from("a"));

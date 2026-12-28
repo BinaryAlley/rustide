@@ -6,11 +6,11 @@ use proptest::prelude::*;
 use rustide_platform::is_same_path;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
 
-use crate::{SourcePosition, document_edit::DocumentEdit, edit_log::EditLog};
+use crate::{EditedPlace, SourcePosition, document_edit::DocumentEdit, edit_log::EditLog};
 
 /// Returns the edit that inserts `count` lines before the line `line`, counted from 0.
 fn lines_inserted(line: u32, count: u32) -> DocumentEdit {
-    DocumentEdit { replaced: start_of(line)..start_of(line), new_end: start_of(line + count) }
+    DocumentEdit::replacing(start_of(line)..start_of(line), start_of(line + count))
 }
 
 /// Returns the start of the line `line`, counted from 0.
@@ -60,7 +60,7 @@ fn map_when_the_replaced_text_ends_before_it_starts_should_leave_the_position() 
     let position = SourcePosition { line: 5, column: Some(0) };
     let mut log = EditLog::default();
     let backwards = Range { start: start_of(9), end: start_of(1) };
-    log.record(path, &[DocumentEdit { replaced: backwards, new_end: start_of(3) }]);
+    log.record(path, &[DocumentEdit::replacing(backwards, start_of(3))]);
 
     // Act
     let mapped = log.map(path, position, 0);
@@ -205,7 +205,7 @@ fn take_back_unsaved_when_the_text_of_a_place_was_deleted_should_bring_the_place
     // Arrange
     let path = Path::new("/shop/Customer.cs");
     let start_of = |line| SourcePosition { line, column: Some(1) };
-    let deletion = DocumentEdit { replaced: start_of(2)..start_of(9), new_end: start_of(2) };
+    let deletion = DocumentEdit::replacing(start_of(2)..start_of(9), start_of(2));
     let mut log = EditLog::default();
     log.record(path, &[deletion]);
     let place = SourcePosition { line: 5, column: Some(7) };
@@ -243,6 +243,25 @@ fn forget_saved_when_called_should_keep_the_edits_that_are_not_saved() {
     // Assert
     assert_eq!([counts(&everywhere), counts(&in_one), counts(&up_to_one)], [[1, 1], [1, 3], [2, 3]]);
     assert_eq!((in_one.first_unsaved(path), in_one.first_unsaved(Path::new("/shop/Unknown.cs"))), (2, 0));
+}
+
+/// Covers ERRORLIST-033: an edit of several places is one edit when the document is saved, as it is one step to undo.
+#[test]
+fn mark_saved_when_the_last_edit_has_several_places_should_count_it_as_one() {
+    // Arrange
+    let path = Path::new("/shop/Customer.cs");
+    let place = |line: u32, new_line: u32| EditedPlace { replaced: start_of(line)..start_of(line), new: start_of(new_line)..start_of(new_line + 1) };
+    let several: DocumentEdit = [place(0, 0), place(2, 3), place(9, 11)].into_iter().collect();
+    let mut log = EditLog::default();
+    log.record(path, &[lines_inserted(0, 1), several]);
+    let edited = log.map(path, start_of(4), 0);
+
+    // Act
+    log.mark_saved(path, 1);
+    log.take_back_unsaved(path);
+
+    // Assert
+    assert_eq!((edited, log.map(path, start_of(4), 0)), (start_of(7), start_of(5)));
 }
 
 /// Covers TASKLIST-024: a clone shares the edits of a document until one of the two changes them, so that taking note of an edit while a clone is in use

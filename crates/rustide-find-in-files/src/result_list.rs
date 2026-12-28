@@ -343,10 +343,11 @@ impl FollowedPlaces {
             let undone = deleted.iter().rposition(|known| known.undoing == *edit).map(|index| deleted.remove(index));
             // A place at the start of text that another one takes the place of stays there, and needs no note. Where nothing takes its place, undoing that
             // would move it behind the text.
-            let leaves_nothing = edit.new_end == edit.replaced.start;
-            let is_lost = |place: SourcePosition| edit.deletes(place) && (leaves_nothing || edit.map(place) != place);
+            let is_lost = |place: SourcePosition| {
+                edit.place_deleting(place).is_some_and(|deleting| deleting.new.end == deleting.replaced.start || deleting.map(place) != place)
+            };
             let places: Vec<(usize, SourcePosition)> = moved.iter().copied().enumerate().filter(|(_, place)| is_lost(*place)).collect();
-            let (within, outside): (Vec<_>, Vec<_>) = deleted.into_iter().partition(|known| is_lost(known.undoing.replaced.start));
+            let (within, outside): (Vec<_>, Vec<_>) = deleted.into_iter().partition(|known| known.undoing.start().is_some_and(is_lost));
             deleted = outside;
             for place in &mut moved {
                 *place = edit.map(*place);
@@ -374,7 +375,7 @@ impl FollowedPlaces {
 impl DeletedPlaces {
     /// Moves everything along with `edit`, so that undoing the deletion is still recognized after that. The text that was deleted moves as a whole.
     fn follow(&mut self, edit: &DocumentEdit) {
-        let before = self.undoing.replaced.start;
+        let Some(before) = self.undoing.start() else { return };
         let after = edit.map(before);
         if after != before {
             self.move_from(before, after);
@@ -391,7 +392,7 @@ impl DeletedPlaces {
             };
             SourcePosition { line: place.line.saturating_sub(before.line).saturating_add(after.line), column }
         };
-        self.undoing = DocumentEdit { replaced: moved(self.undoing.replaced.start)..moved(self.undoing.replaced.end), new_end: moved(self.undoing.new_end) };
+        self.undoing = self.undoing.moved(moved);
         for (_, place) in &mut self.places {
             *place = moved(*place);
         }

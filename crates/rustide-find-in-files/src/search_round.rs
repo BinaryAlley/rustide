@@ -40,13 +40,14 @@ impl SearchRound {
     /// It is a line and a column, so this needs no text, which a file that was closed does not have until it is loaded.
     #[must_use]
     pub(crate) fn keep_match_at(&mut self, edit: &DocumentEdit) -> bool {
-        let is_before = edit.replaced.end <= self.last.start;
-        // What is put right behind the match does not become part of it.
-        let is_behind = edit.replaced.start >= self.last.end;
-        if is_before && !is_behind {
-            self.last = edit.map(self.last.start)..edit.map(self.last.end);
-        }
-        is_before || is_behind
+        let kept = edit.places_around(&self.last).try_fold(self.last.clone(), |last, place| {
+            // What is put right behind the match does not become part of it.
+            let is_behind = place.replaced.start >= last.end;
+            if is_behind { Some(last) } else { (place.replaced.end <= last.start).then(|| place.map(last.start)..place.map(last.end)) }
+        });
+        let is_kept = kept.is_some();
+        self.last = kept.unwrap_or_else(|| self.last.clone());
+        is_kept
     }
 }
 
