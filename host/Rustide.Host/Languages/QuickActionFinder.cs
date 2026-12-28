@@ -24,7 +24,8 @@ internal sealed class QuickActionFinder(Document document, bool isLoose, TextSpa
     private const string UnnecessaryUsing = "CS8019";
 
     private readonly List<FoundQuickAction> _found = [];
-    private readonly HashSet<(string Provider, string Title, string Id, string Message)> _known = [];
+    private readonly HashSet<(string Provider, string Title, string Id, string Message)> _knownByMessage = [];
+    private readonly HashSet<(string Provider, string Title, string Id, TextSpan Span)> _knownByPlace = [];
     private uint _nextGroup;
     private int _count;
 
@@ -135,10 +136,12 @@ internal sealed class QuickActionFinder(Document document, bool isLoose, TextSpa
                         },
                         cancellationToken)
                     .ConfigureAwait(false);
-                // The same thing may be wrong at several places of a line, and one row for it is enough.
+                // The same thing may be wrong at several places of a line, and several things at one place, such as each missing member of an interface. One
+                // row for the fix is enough.
                 hasActions |= await AddAsync(
                         provider.Name,
-                        actions.Where(action => _known.Add((provider.Name, action.Title, diagnostic.Id, message))),
+                        actions.Where(action => _knownByMessage.Add((provider.Name, action.Title, diagnostic.Id, message))
+                            && _knownByPlace.Add((provider.Name, action.Title, diagnostic.Id, span))),
                         KindOf(diagnostic),
                         described,
                         cancellationToken)

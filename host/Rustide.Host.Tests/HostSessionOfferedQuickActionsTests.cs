@@ -218,6 +218,22 @@ public sealed class HostSessionOfferedQuickActionsTests(QuickActionsSolution sol
         Assert.True(expected.SequenceEqual(titles.Where(expected.Contains)), $"{testCase}: {string.Join("; ", titles)}");
     }
 
+    /// <summary>Covers QUICKACT-007: one fix for several errors at one place has one row, and the same fix for something else on the line has its own.</summary>
+    [Theory]
+    [InlineData("two members", "internal interface IShelf { void First(); void Second(); } internal class Use : $IShelf;", 1)]
+    [InlineData("two interfaces", "internal interface IShelf { void First(); } internal interface IBox { void Second(); } internal class Use : $IShelf, IBox;", 2)]
+    public async Task RunAsync_WhenSeveralMembersOfAnInterfaceAreMissing_ShouldListEachFixOnceForThePlace(string testCase, string code, int expected)
+    {
+        // Act
+        OfferedActions offered = await OfferedActions.AtAsync(solution, $"namespace App;\n\n{code}\n");
+
+        // Assert
+        string[] titles = [.. offered.Actions.Select(OfferedActions.TitleOf)];
+        Assert.All(
+            ["Implement interface", "Implement all members explicitly"],
+            fix => Assert.True(titles.Count(title => title == fix) == expected, $"{testCase}: {string.Join("; ", titles)}"));
+    }
+
     /// <summary>Covers QUICKACT-007: the full names of a type of several namespaces are in a submenu, in the order of the namespaces.</summary>
     [Fact]
     public async Task RunAsync_WhenATypeIsInSeveralNamespaces_ShouldOfferTheFullNamesInASubmenu()

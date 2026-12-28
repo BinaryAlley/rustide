@@ -58,6 +58,8 @@ Each requirement names its source: **observed**, **documented** (public document
   - The refactorings of one place come as in the captures: "Use implicit type", "Move declaration near reference", "Inline temporary variable"
     (observed 2026-12-25). Of several namespaces with the type, that of `System` comes first, then the others by the alphabet; behind them, with more
     than one, "Fully qualify" with a submenu in the same order (observed 2026-12-28).
+  - A fix stands once in the menu when it is offered for several errors of one kind at one place, such as "Implement interface" for each missing member. For another
+    interface on the same line it has its own row (decision, 2026-12-28).
   - Other refactorings come as Roslyn's providers ask for, except where a menu was seen in another order: "Introduce parameter" before "Use implicit type"
     (2026-12-25-02-59-21.png). "Use explicit type" has the place of "Use implicit type" (inferred).
 - **QUICKACT-008** — **What is offered where** (observed). Fixes are offered for what is marked anywhere on the caret's line,
