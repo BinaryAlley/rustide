@@ -67,7 +67,7 @@ The work comes in stages:
   errors without a look at it (observed 2026-12-28: within about 6 s): one after the other, when nothing on screen waits, and once more
   only when the edits have come to rest (decision). The same round follows when the language services have learned something new (DIAG-010)
   and when a solution was opened beside open documents (decision, 2026-12-28). A document whose answer does not come holds up the others no
-  longer than the time after which the host counts as hanging (decision, 2026-12-28).
+  longer than 20 s, the time that the debugger gets for an answer too (decision, 2026-12-28).
 - **DIAG-012** — A request whose answer is no longer needed is cancelled: when the text has changed, when the document is closed, and
   when a newer request takes its place (AGENTS.md rule 26). There is at most one at a time for a document, also when a peek view
   shows the document too (PEEK-006): only the editor of the document asks, and the view takes over what that one is told.
