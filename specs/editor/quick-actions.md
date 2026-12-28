@@ -55,6 +55,9 @@ Each requirement names its source: **observed**, **documented** (public document
   one kind, such as "Generate Equals(object)" and "Generate Equals and GetHashCode". Order: fixes for errors and warnings,
   refactorings, fixes for suggestions, "Suppress or configure issues". A row whose action has variants has an arrow and opens
   a submenu ("Introduce constant": for this place, for all occurrences, as a local constant, ...).
+  - The refactorings of one place come as in the captures: "Use implicit type", "Move declaration near reference", "Inline temporary variable"
+    (observed 2026-12-25). Of several namespaces with the type, that of `System` comes first, then the others by the alphabet; behind them, with more
+    than one, "Fully qualify" with a submenu in the same order (observed 2026-12-28).
 - **QUICKACT-008** — **What is offered where** (observed). Fixes are offered for what is marked anywhere on the caret's line,
   refactorings for the code directly at the caret: at the start of a field's line there were fewer rows than on its name.
   With a selection the refactorings are those for the selected code (inferred).
@@ -76,6 +79,19 @@ Each requirement names its source: **observed**, **documented** (public document
   4. for an action that can be applied in many places, "Fix all occurrences in:" with links (QUICKACT-013).
 
   For a submenu's row, the preview stands beside the submenu. The box stays inside the window (inferred).
+
+  In detail (observed 2026-12-28, question 5; decisions where marked):
+  - Its left edge is the menu's right one, and its upper edge that of the menu's first row, whichever row is selected. Near the lower edge of the window it
+    moves up as far as it has to.
+  - It is as wide as its longest line needs, at least 410 px at 100%, and as high as the change needs. Where the window ends, the code gets
+    scroll bars, while the heading and the links stay in view. Unlike the product it does not go over the title bar (decision).
+  - Its changes are asked for when a row has been selected for 200 ms, so that going through the rows asks for nothing (decision). When another row is
+    selected the old one goes at once. Until the answer is there the menu stands alone; nothing blinks and nothing waits.
+  - A row with a submenu has none. A row whose action turns out to change nothing or not to be possible (QUICKACT-025) has none either, and is disabled
+    (QUICKACT-027).
+  - A change of several files shows each file's name above its lines, the active file first (decision). At most 2,000 lines are shown, then a line
+    says how many are left out (decision).
+  - What the preview got is used when the row is chosen, so nothing is worked out twice (QUICKACT-026).
 - **QUICKACT-011** — **Preview Changes** (observed) opens a dialog named so: the action's name, a tree of the files and changes, a
   view "Preview Code Changes:" with the file as it would be, and the buttons Apply (default) and Cancel. Selecting a change
   shows its place. The product draws it white; Rustide draws it in the theme (decision).
