@@ -29,7 +29,7 @@ fn is_shelf_open_and_unchanged(shell: &ActionShell) -> bool {
 }
 
 /// Opens another solution as a person, and returns whether the agent may use its folder then.
-fn open_another_solution(shell: &ActionShell, folder: &Path) -> bool {
+pub(crate) fn open_another_solution(shell: &ActionShell, folder: &Path) -> bool {
     let welcome = folder.join("Welcome.txt");
     if fs::write(&welcome, "welcome\n").is_err() || open_solution_in(&shell.shell.context, &shell.shell.workbench, folder).is_err() {
         return false;

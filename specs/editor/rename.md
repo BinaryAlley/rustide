@@ -284,8 +284,8 @@ refused, as in every message, and every request is answered exactly once, a canc
 
   In detail (decisions, 2026-12-28), following QUICKACT-030 and MCPOPTIONS-041:
   - What counts is what holds when the answer is there and the files are about to be changed, not when the agent asked: its folders, where links lead, its permissions, and which files are open.
-  - When MCP is switched off, the permission is taken away or the agent's connection ends before the first file is written, the rename is given up and nothing changes. Once a file is written it goes on to its end, since
-    stopping halfway would be worse; either every file has the change then or none has.
+  - When MCP is switched off, the permission is taken away or the agent's connection ends before Rustide begins to write, the rename is given up and nothing changes. This is looked at a last time after the closed files
+    have been read. From then on the rename goes on to its end or puts back what it wrote: either every file has the change or none has.
   - What went wrong with a rename can name a file that the agent may not use, also when a person had started it. An agent then reads, everywhere, a sentence without its name, judged when it reads, and the same one whether the file is
     there or not. A conflict in such a file is one "at other places".
   - Redo needs what undo needs. Both are refused when a file of the rename lies outside the agent's folders, whoever renamed.
