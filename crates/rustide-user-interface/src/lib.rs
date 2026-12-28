@@ -226,6 +226,7 @@ mod popup_layer;
 mod prepared_question;
 mod program_window_options;
 mod project_used_last;
+mod projects_of_documents;
 mod question;
 mod question_answer;
 mod question_commands;

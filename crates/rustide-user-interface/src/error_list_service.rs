@@ -14,9 +14,7 @@ use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, Subscri
 use rustide_commands::CommandOrigin;
 use rustide_language::DocumentDiagnostics;
 use rustide_text::TextSnapshot;
-use rustide_workspace::{
-    EntryPlace, EntryProject, EntrySources, ErrorListEntryId, ErrorListSnapshot, ListedEntry, LiveReport, Severity, SharedErrorList, SolutionTree,
-};
+use rustide_workspace::{EntryPlace, EntrySources, ErrorListEntryId, ErrorListSnapshot, ListedEntry, LiveReport, Severity, SharedErrorList, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
@@ -30,6 +28,7 @@ use crate::{
     error_list_help::help_address,
     error_list_rows::shown_severities,
     error_list_view::{ChosenErrorView, ErrorListShowing, WINDOW_TITLE},
+    projects_of_documents::ProjectsOfDocuments,
     tool_window_in_use::ToolWindowInUse,
 };
 
@@ -82,6 +81,8 @@ pub struct ErrorListService {
     catching_up: Option<Task<()>>,
     /// The list.
     list: SharedErrorList,
+    /// The projects of the open documents in which something is wrong.
+    projects: ProjectsOfDocuments,
     /// The names of the sources.
     sources: BTreeSet<&'static str>,
     /// Whose entries are shown.
@@ -308,15 +309,21 @@ impl ErrorListService {
     }
 
     /// Shows that `found` is wrong in the open document at `path`, whose text is `snapshot` now, in the place of what was wrong before (DIAG-051). This costs
-    /// next to nothing however much was found.
+    /// next to nothing however much was found, and however many projects the solution has while its tree stays the same.
     pub fn report_document(app: &mut App, path: &Path, snapshot: TextSnapshot, found: Arc<DocumentDiagnostics>) {
-        let report = LiveReport { snapshot, found, project: only_project_of(app, path) };
-        Self::change(app, |this, _| this.list.report_live(path, Some(report)));
+        Self::change(app, |this, context| {
+            let tree = SolutionService::main(context).and_then(|solution| solution.read(context).tree());
+            let project = tree.and_then(|current| this.projects.only_project_of(path, &current));
+            this.list.report_live(path, Some(LiveReport { snapshot, found, project }));
+        });
     }
 
     /// Takes away what is shown as wrong in the document at `path`, which was closed: the entries of the builds count again (DIAG-054).
     pub fn close_document(app: &mut App, path: &Path) {
-        Self::change(app, |this, _| this.list.report_live(path, None));
+        Self::change(app, |this, _| {
+            this.projects.forget(path);
+            this.list.report_live(path, None);
+        });
     }
 
     /// Returns whose entries are shown.
@@ -534,6 +541,7 @@ impl ErrorListService {
             _following: following,
             catching_up: None,
             list,
+            projects: ProjectsOfDocuments::default(),
             sources: BTreeSet::new(),
             shown_sources: EntrySources::default(),
             selection: ListSelection::default(),
@@ -784,15 +792,6 @@ impl ErrorListService {
         }
         state
     }
-}
-
-/// Returns the project of the file at `path`, or `None` when it is in none or in several (DIAG-052).
-fn only_project_of(app: &App, path: &Path) -> Option<EntryProject> {
-    let tree = SolutionService::main(app)?.read(app).tree()?;
-    let projects = tree.projects_of(path);
-    let [project] = projects.as_slice() else { return None };
-    let project_path = tree.node(*project)?.path()?;
-    Some(EntryProject { path: project_path.clone(), name: project_path.file_stem()?.to_string_lossy().into_owned() })
 }
 
 /// Makes the entries of `list` follow an edit of their document, a moment later, or puts them back to where they were reported when it was closed without

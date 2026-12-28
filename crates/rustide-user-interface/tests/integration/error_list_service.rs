@@ -12,7 +12,7 @@ use rustide_commands::CommandOutcome;
 use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics};
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{ErrorListService, ErrorListSource, StatePart, StateRegistry};
-use rustide_workspace::{EarlierEntries, EntryPlace, EntryProject, ErrorListEntry, Severity, SourcePosition};
+use rustide_workspace::{EarlierEntries, EntryPlace, EntryProject, ErrorListEntry, Severity, SourcePosition, fixtures::SampleSolutionFolder};
 use serde_json::{Value, json};
 
 use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
@@ -378,6 +378,36 @@ fn report_document_when_a_document_has_an_error_should_list_it_until_the_documen
     shell.context.executor().advance_clock(MOMENT);
     shell.settle();
     assert_eq!(descriptions(&shell), ["built"]);
+}
+
+/// Covers DIAG-052: the project is that of the solution as it is now, also when the file comes into a project, or into a second one, while its document is
+/// open.
+#[test]
+fn report_document_when_the_file_comes_into_projects_should_list_it_with_the_project_of_now() {
+    // Arrange
+    let (shell, _source) = shell_with(Vec::new()).expect("the shell can be set up");
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let path = files.path("Sample.Library/Models/Customer.cs");
+    let load = files.load();
+    shell.context.update(|app| shell.solution.update(app, |service, context| service.open_load(load, context)));
+    files.read_solution();
+    let steps: [(&str, &dyn Fn(), Value); 3] = [
+        ("in no project", &|| {}, Value::Null),
+        ("in one", &|| files.evaluate_project("Sample.Library"), json!("Sample.Library")),
+        ("in two", &|| files.report("Sample.Standard", files.evaluation("Sample.Library")), Value::Null),
+    ];
+
+    for (case, change, expected) in steps {
+        change();
+        shell.settle();
+
+        // Act
+        report_document(&shell, &path, "one\ntwo");
+
+        // Assert
+        let listed: Vec<_> = entries(&shell).iter().map(|shown| (shown["description"].clone(), shown["project"].clone())).collect();
+        assert_eq!(listed, [(json!("live"), expected)], "case: {case}");
+    }
 }
 
 /// Covers DIAG-055 and ERRORLIST-060: the command chooses the sources at once, the state names them, and a name that is none is refused.
