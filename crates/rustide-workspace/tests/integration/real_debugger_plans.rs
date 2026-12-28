@@ -317,6 +317,6 @@ fn evaluate_plan_when_a_real_value_has_no_literal_should_hand_it_over_exactly() 
         let answer = evaluate(&mut paused, plan);
 
         // Assert
-        assert_eq!(told(answer.as_ref()).map(|(text, _)| text), Some(expected), "{case}: {answer:?}");
+        assert_eq!(told(answer.as_ref()).map(|(shown, _)| shown), Some(expected), "{case}: {answer:?}");
     }
 }
