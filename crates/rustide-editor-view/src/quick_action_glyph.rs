@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AvailableSpace, Context, Div, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Size, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, deferred, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, deferred, div, prelude::FluentBuilder as _, px,
 };
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{TooltipView, icon_of_size, to_color, to_pixels};
@@ -42,6 +42,8 @@ struct GlyphLook {
     glyph: QuickActionGlyph,
     /// Whether it has its frame and its arrow.
     is_framed: bool,
+    /// Whether its menu is open, over which it shows no tooltip.
+    is_menu_open: bool,
     /// How much larger than at a zoom of 100% it is.
     scale: f32,
     /// What finds it in a window.
@@ -58,7 +60,7 @@ impl EditorView {
         let row = paint.frame.rows.iter().find(|row| row.number.checked_sub(1) == Some(line.get()))?;
         let place = GlyphPlace::new(&paint.geometry, theme);
         let is_framed = self.quick_actions.is_glyph_pointed || is_menu_open;
-        let look = GlyphLook { glyph, is_framed, scale: paint.geometry.scale, selector: "editor-quick-actions-glyph" };
+        let look = GlyphLook { glyph, is_framed, is_menu_open, scale: paint.geometry.scale, selector: "editor-quick-actions-glyph" };
         let element = Self::glyph_element(look, theme, window, context).absolute().left(px(place.left)).top(px(row.top + place.top));
         let follow_pointer = context.listener(|this, is_pointed: &bool, _, hover_context| {
             this.quick_actions.is_glyph_pointed = *is_pointed;
@@ -70,7 +72,8 @@ impl EditorView {
     /// Returns the glyph that stands beside the box at the pointer, without a place, when something can be fixed there (QUICKACT-005). It keeps the pointer
     /// from the text beneath it.
     pub(crate) fn render_glyph_at_pointer(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Option<AnyElement> {
-        let look = GlyphLook { glyph: self.quick_action_glyph_at_pointer()?, is_framed: true, scale: 1.0, selector: "editor-quick-actions-glyph-at-pointer" };
+        let (glyph, is_menu_open) = (self.quick_action_glyph_at_pointer()?, self.quick_actions.menu.is_some());
+        let look = GlyphLook { glyph, is_framed: true, is_menu_open, scale: 1.0, selector: "editor-quick-actions-glyph-at-pointer" };
         Some(Self::glyph_element(look, theme, window, context).occlude().into_any_element())
     }
 
@@ -94,7 +97,7 @@ impl EditorView {
 
     /// Returns a glyph that looks as `look` says and opens the menu.
     fn glyph_element(look: GlyphLook, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Stateful<Div> {
-        let GlyphLook { glyph, is_framed, scale, selector } = look;
+        let GlyphLook { glyph, is_framed, is_menu_open, scale, selector } = look;
         let metrics = &theme.metrics;
         let (side, framed_width) = (to_pixels(metrics.editor_quick_action_box_height) * scale, to_pixels(metrics.editor_quick_action_box_width) * scale);
         let icon_side = LogicalPixels::new(metrics.icon_size.get() * scale);
@@ -108,7 +111,7 @@ impl EditorView {
             .items_center()
             .overflow_hidden()
             .cursor_default()
-            .tooltip(TooltipView::builder(TOOLTIP))
+            .when(!is_menu_open, |resting| resting.tooltip(TooltipView::builder(TOOLTIP)))
             .on_mouse_down(
                 MouseButton::Left,
                 context.listener(|this, _, press_window, press_context| this.click_quick_action_glyph(press_window, press_context)),

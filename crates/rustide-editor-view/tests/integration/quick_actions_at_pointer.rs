@@ -1,7 +1,7 @@
 //! Integration tests for the glyph of the quick actions beside the box that tells what is wrong at the pointer, for the link in that box, and for the menu
 //! that both open (specs/editor/quick-actions.md, QUICKACT-005).
 
-use gpui::{Bounds, Modifiers, MouseButton, Pixels, px, size};
+use gpui::{Bounds, Modifiers, MouseButton, Pixels, point, px, size};
 use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics, QuickAction, QuickActionChanges, QuickActionKind, fixtures::FakeLanguageService};
 use rustide_text::ByteOffset;
 use rustide_theme::Theme;
@@ -391,7 +391,7 @@ fn pointer_move_when_it_goes_to_the_glyph_or_the_link_should_keep_them() {
         shell.wait(1_000);
         shell.drawn(selector).is_some() && shell.drawn(BOX).is_some()
     });
-    let beside_link = shell.drawn(BOX).map_or_default(|drawn| drawn.origin + gpui::point(px(3.0), px(3.0)));
+    let beside_link = shell.drawn(BOX).map_or_default(|drawn| drawn.origin + point(px(3.0), px(3.0)));
     shell.shell.window.simulate_mouse_down(beside_link, MouseButton::Left, Modifiers::none());
     shell.shell.draw();
 
@@ -464,4 +464,28 @@ fn glyph_at_the_pointer_when_the_window_is_narrow_should_stay_in_it() {
     let (glyph, information) = (shell.drawn(GLYPH_AT_POINTER).expect("the glyph is drawn"), shell.drawn(BOX).expect("the box is drawn"));
     assert!(glyph.left() >= px(0.0) && glyph.right() < information.left(), "{glyph:?} left of {information:?}");
     assert!(information.right() <= width, "{information:?}");
+}
+
+/// Covers QUICKACT-004 and QUICKACT-005: a glyph on which the pointer rests has its tooltip, but not over its open menu.
+#[test]
+fn glyph_when_its_menu_is_open_should_have_no_tooltip() {
+    for selector in [GLYPH, GLYPH_AT_POINTER] {
+        // Arrange
+        let mut shell = shell_with_glyph();
+        let glyph = shell.drawn(selector).expect("the glyph is drawn").center();
+        shell.move_to(glyph, None);
+        shell.wait(1_000);
+        let before = shell.drawn("tooltip").is_some();
+
+        // Act
+        shell.shell.window.simulate_click(glyph, Modifiers::none());
+        shell.shell.draw();
+        shell.wait(250);
+        shell.move_to(glyph + point(px(1.0), px(0.0)), None);
+        shell.wait(1_000);
+
+        // Assert
+        assert!(before && shell.drawn("menu-0").is_some(), "glyph: {selector}");
+        assert_eq!(shell.drawn("tooltip"), None, "glyph: {selector}");
+    }
 }

@@ -52,7 +52,7 @@ Each requirement names its source: **observed**, **documented** (public document
     box does not wait for the answer. Glyph and link come when the answer has a fix for something that is marked at the pointer; which glyph it is follows from QUICKACT-001. With
     refactorings only, or with fixes for another part of the line, there is neither (decision).
   - *Opening*: a click on the glyph or on the link runs `edit.quick-actions`, which opens the menu for that place as long as the box is open, also when the answer is still on its way. When it is
-    known that there is no fix, the command is about the caret (decision). The box closes when the menu opens; the glyph stays until the menu has closed (decision). The view does not scroll to the caret.
+    known that there is no fix, the command is about the caret (decision). The box closes when the menu opens; the glyph stays until the menu has closed, without its tooltip, which would cover the first row (decision). The view does not scroll to the caret.
   - *The caret* stays where it is, and so does the glyph in its margin. The actions at the caret are asked for again when the box, or the menu of the pointer, has gone, since the
     language host only knows its last list (QUICKACT-024) (decision). A command that waits for an answer, an open menu and an action that is being applied are not disturbed by a pointer that rests
     somewhere (decision).
