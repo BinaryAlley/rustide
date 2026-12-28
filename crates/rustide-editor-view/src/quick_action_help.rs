@@ -53,9 +53,13 @@ impl EditorView {
         Ok(())
     }
 
-    /// Returns the address of the help about `diagnostic`, which the diagnostics of the document have.
+    /// Returns the address of the help about `diagnostic`, which the diagnostics of the document have, or `None` when it has none that can be opened.
     pub(crate) fn help_address(&self, diagnostic: &QuickActionDiagnostic) -> Option<Arc<str>> {
         let found = self.model().and_then(EditorModel::diagnostics)?;
-        found.diagnostics.iter().filter(|known| *known.id == *diagnostic.id).find_map(|known| known.help_address.clone())
+        found
+            .diagnostics
+            .iter()
+            .filter(|known| *known.id == *diagnostic.id)
+            .find_map(|known| known.help_address.clone().filter(|address| WebPages::is_address(address)))
     }
 }

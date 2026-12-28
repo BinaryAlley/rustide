@@ -211,10 +211,17 @@ fn shell_with_help(help: Option<&str>) -> Option<(SurfaceShell, Arc<FakeLanguage
     Some((shell, service, pages))
 }
 
-/// Covers QUICKACT-009: Right goes to the id in the heading, where Enter opens its help, Left goes back to the row, and without help there is no link.
+/// Covers QUICKACT-009 and QUICKACT-010: Right goes to the id in the heading, where Enter opens its help, Left goes back to the row, and without help there is
+/// no link.
 #[test]
 fn menu_when_the_keys_go_to_the_id_should_open_its_help() {
-    let cases = [("right enter", Some(HELP), true), ("right left enter", Some(HELP), false), ("right enter", None, false)];
+    let cases = [
+        ("right enter", Some(HELP), true),
+        ("right left enter", Some(HELP), false),
+        ("right enter", None, false),
+        // What is no whole address of a web page would not be opened, so there is no link either.
+        ("right enter", Some("https://example.com/a b"), false),
+    ];
     for (keys, help, is_opened) in cases {
         // Arrange
         let (mut shell, _, pages) = shell_with_help(help).expect("the file opens");
