@@ -98,5 +98,5 @@ fn serve_mcp_when_an_agent_gives_no_name_should_say_what_is_missing() {
     // Assert
     assert!(is_without_error && without.to_string().contains("not available in Rustide yet"), "{without}");
     assert!(is_empty_error && empty.to_string().contains("The new name is not a valid name."), "{empty}");
-    assert!(service.rename_places_calls().is_empty());
+    assert_eq!(service.rename_places_calls().len(), 0);
 }

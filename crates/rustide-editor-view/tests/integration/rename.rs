@@ -1,6 +1,6 @@
 //! Tests of the command that renames the symbol at the caret, with the new name given to it (specs/editor/rename.md).
 
-use std::{error::Error, fs, path::PathBuf, sync::Arc};
+use std::{fs, path::PathBuf, sync::Arc};
 
 use rustide_commands::{CommandArguments, CommandAvailability, CommandId, CommandOrigin, CommandOutcome};
 use rustide_language::{
@@ -133,16 +133,16 @@ fn rename_when_no_name_is_given_should_say_that_it_is_not_implemented() {
     // Assert
     let command = renaming.fixture.command(RENAME).expect("the command is registered");
     assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{outcome:?}");
-    assert_eq!((command.shortcut.as_deref(), command.availability), (Some("F2"), CommandAvailability::OnlyWith("newName")));
-    assert!(renaming.service.rename_places_calls().is_empty());
+    assert_eq!((command.shortcut, command.availability), (Some("F2"), CommandAvailability::OnlyWith("newName")));
+    assert_eq!(renaming.service.rename_places_calls().len(), 0);
 }
 
 /// Covers RENAME-019, RENAME-022 and RENAME-023: open files are changed in their documents, closed ones on disk, the caret is behind the name, and one Undo
 /// takes everything back.
 #[test]
-fn rename_when_a_name_is_given_should_change_open_and_closed_files_as_one_step() -> Result<(), Box<dyn Error>> {
+fn rename_when_a_name_is_given_should_change_open_and_closed_files_as_one_step() {
     // Arrange
-    let renaming = Renaming::new()?;
+    let renaming = Renaming::new().expect("the file opens");
 
     // Act
     let outcome = renaming.run_for(CommandOrigin::User, &[("newName", " Hamper ")]);
@@ -154,14 +154,13 @@ fn rename_when_a_name_is_given_should_change_open_and_closed_files_as_one_step()
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(asked, [(RenameTarget { position: ByteOffset::new(8), ..RenameTarget::default() }, "Hamper".to_owned())]);
     assert_eq!(renaming.cart_document(), Some((CART.replace("Cart", "Hamper"), true)));
-    assert_eq!(fs::read_to_string(&renaming.shelf)?, SHELF.replace("Cart", "Hamper"));
+    assert_eq!(fs::read_to_string(&renaming.shelf).ok(), Some(SHELF.replace("Cart", "Hamper")));
     assert_eq!(open_document(&renaming.fixture, "Shelf.cs"), None, "no file is opened");
     assert_eq!(renaming.fixture.selection(), (12, 12), "the caret is behind the new name");
     let undo = renaming.fixture.context.read(|app| CommandDispatcher::label(app, CommandId::new("edit.undo-last-global-action")));
     assert!(undo.contains("Rename 'Cart' to 'Hamper'"), "{undo}");
     renaming.fixture.run("edit.undo", &[]);
     assert!(renaming.is_untouched(), "one Undo takes it back");
-    Ok(())
 }
 
 /// Covers RENAME-019: the caret goes behind the name also when the answer writes more in its place, and stays where the user has put it meanwhile.
@@ -210,7 +209,7 @@ fn rename_when_the_arguments_are_wrong_should_fail_without_asking() {
 
         // Assert
         assert_eq!(outcome, CommandOutcome::Failed { message: expected.to_owned() });
-        assert!(renaming.service.rename_places_calls().is_empty());
+        assert_eq!(renaming.service.rename_places_calls().len(), 0);
         assert_eq!(status_bar(&renaming.fixture), expected);
     }
 }
@@ -244,7 +243,7 @@ fn rename_when_the_name_stays_should_change_nothing() {
     renaming.answer_places(0);
 
     // Assert
-    assert!(renaming.service.rename_calls().is_empty());
+    assert_eq!(renaming.service.rename_calls().len(), 0);
     assert!(renaming.is_untouched());
 }
 
@@ -271,7 +270,7 @@ fn rename_when_there_are_no_places_should_say_why() {
 
         // Assert
         assert_eq!(status_bar(&renaming.fixture), expected);
-        assert!(renaming.service.rename_calls().is_empty());
+        assert_eq!(renaming.service.rename_calls().len(), 0);
     }
 }
 
@@ -373,5 +372,5 @@ fn rename_when_the_language_cannot_should_be_refused() {
     let is_enabled = renaming.fixture.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(RENAME)));
     assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
     assert!(!is_enabled);
-    assert!(renaming.service.rename_places_calls().is_empty());
+    assert_eq!(renaming.service.rename_places_calls().len(), 0);
 }

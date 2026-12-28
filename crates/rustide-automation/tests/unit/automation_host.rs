@@ -63,11 +63,8 @@ fn answer_request_when_a_command_works_only_with_an_argument_should_describe_it_
     let commands = context.update(|app| answer_request(AutomationRequest::ListCommands, app));
 
     // Assert
-    let is_implemented = match commands {
-        AutomationResponse::Commands { commands } => commands.first().map(|command| command.is_implemented),
-        _ => None,
-    };
-    assert_eq!(is_implemented, Some(true));
+    let AutomationResponse::Commands { commands } = commands else { panic!("the commands are listed") };
+    assert_eq!(commands.first().map(|described| described.is_implemented), Some(true));
 }
 
 #[test]

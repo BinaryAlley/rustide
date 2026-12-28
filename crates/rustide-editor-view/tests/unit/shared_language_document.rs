@@ -8,7 +8,7 @@ use std::{
 };
 
 use rustide_language::{
-    CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument as _, LanguageService as _,
+    CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageService as _,
     LanguageServiceError, QuickActionId, ReferenceSearchStep, RenameTarget, SymbolRelation, fixtures::FakeLanguageService,
 };
 use rustide_text::{ByteOffset, LineEnding, TextSnapshot, TextVersion};
@@ -309,7 +309,7 @@ fn rename_when_owner_and_followers_ask_should_ask_the_document_for_those_that_ed
     let target = RenameTarget { position: ByteOffset::new(2), ..RenameTarget::default() };
 
     // Act
-    let offered = [&document, &showing, &editing].map(|shared| shared.can_rename());
+    let offered = [&document, &showing, &editing].map(LanguageDocument::can_rename);
     let refused = answer_now(showing.find_rename_places(&snapshot(TEXT, 9), target));
     let refused_edits = answer_now(showing.rename(&snapshot(TEXT, 9), target, "Rack"));
     let _places = (document.find_rename_places(&snapshot(TEXT, 1), target), editing.find_rename_places(&snapshot(TEXT, 9), target));

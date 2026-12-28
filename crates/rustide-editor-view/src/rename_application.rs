@@ -195,7 +195,7 @@ async fn change_files(
             return Err(not_worked_out());
         }
         this.mark_rename_changing();
-        let own_edits = files.iter().find(|file| file.path == this.file_path()).map(|file| file.edits.clone()).unwrap_or_default();
+        let own_edits = files.iter().find(|file| file.path == this.file_path()).map_or_default(|file| file.edits.clone());
         let edits = files.into_iter().map(file_edits).collect();
         let change = |origin_app: &mut App| GlobalActions::change_and_write_files(origin_app, title.into(), edits);
         Ok((own_edits, CommandDispatcher::run_for(app, wanted.origin, change)))
