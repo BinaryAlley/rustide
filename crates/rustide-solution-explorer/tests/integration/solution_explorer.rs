@@ -279,6 +279,27 @@ fn open_when_a_file_is_double_clicked_or_entered_should_open_it_and_refuse_other
     assert_eq!(*opened.borrow(), vec![expected.clone(), expected], "a double click and Enter each open the file");
 }
 
+/// Covers NOTDONE-006 until FILEOP-078 and FILEOP-125 are built: nothing in the Solution Explorer renames or moves a file yet, and each command says so, so
+/// an open document cannot be left with a path that its file does not have any more. Whoever builds them makes the open document go along.
+#[test]
+fn rename_and_move_when_chosen_should_say_that_they_are_not_implemented_and_leave_the_file() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create();
+    let service = loaded_service(&mut context, solution_file.path().to_path_buf());
+    let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+
+    for command in ["solution-explorer.rename", "solution-explorer.cut", "solution-explorer.paste"] {
+        // Act
+        let outcome = context.update(|app| CommandDispatcher::run(CommandId::new(command), &CommandArguments::default(), app));
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{command}: {outcome:?}");
+        assert!(solution_file.path().is_file(), "{command}");
+    }
+}
+
 /// Covers NOTDONE-001, NOTDONE-002 and NOTDONE-006, and SECTX-006 and BUILD-005 while no feature builds: the row of Build Solution is there with its shortcut.
 #[test]
 fn state_when_the_solution_node_is_selected_should_mark_its_not_implemented_context_menu_rows() {
