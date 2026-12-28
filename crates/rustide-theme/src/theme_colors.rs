@@ -428,6 +428,24 @@ pub struct ThemeColors {
     pub rename_box_border: ThemeColor,
     /// The border of the field for a new name (THEMEDARK-600).
     pub rename_box_field_border: ThemeColor,
+    /// The fill of the place where a rename was started, before the first key (THEMEDARK-601).
+    pub renamed_start: ThemeColor,
+    /// The border of the place where a rename was started, before the first key (THEMEDARK-601).
+    pub renamed_start_border: ThemeColor,
+    /// The fill of the other places that a rename changes, before the first key (THEMEDARK-601).
+    pub renamed_place: ThemeColor,
+    /// The fill of the place where a rename was started, while the new name is typed (THEMEDARK-601).
+    pub renamed_start_typing: ThemeColor,
+    /// The fill of the other places that a rename changes, while the new name is typed (THEMEDARK-601).
+    pub renamed_place_typing: ThemeColor,
+    /// The name at the places that a rename changes (THEMEDARK-601).
+    pub renamed_text: ThemeColor,
+    /// The fill of these places while the new name is not valid (THEMEDARK-601).
+    pub renamed_invalid: ThemeColor,
+    /// The border of these places while the new name is not valid (THEMEDARK-601).
+    pub renamed_invalid_border: ThemeColor,
+    /// The dashed border of a place in conflict with the new name (THEMEDARK-601).
+    pub renamed_conflict_border: ThemeColor,
     /// The 1 px border around a dialog (THEMEDARK-185).
     pub dialog_border: ThemeColor,
     /// The fill of a dialog's title bar (THEMEDARK-185).

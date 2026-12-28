@@ -28,11 +28,13 @@ impl ShownLine {
         let snapshot = text.snapshot();
         let line_text = snapshot.line_text(line)?;
         let line_start = snapshot.line_start(line)?.get();
-        let characters: Vec<ShownCharacter> = shown_characters(&line_text, columns, text.column_layout()).collect();
+        let layout = text.line_layout(line);
+        let characters: Vec<ShownCharacter> = shown_characters(&line_text, columns, layout).collect();
         let (start, end, end_column) = match (characters.first(), characters.last()) {
             (Some(first), Some(last)) => {
-                let length = line_text.get(last.offset..).and_then(|rest| rest.chars().next()).map_or(0, char::len_utf8);
-                (first.offset, last.offset.saturating_add(length), last.column.saturating_add(last.count))
+                let length_of_last = || line_text.get(last.offset..).and_then(|rest| rest.chars().next()).map_or(0, char::len_utf8);
+                let end = layout.name_at(last.offset).map_or_else(|| last.offset.saturating_add(length_of_last()), |name| name.end);
+                (first.offset, end, last.column.saturating_add(last.count))
             }
             _ if line_text.is_empty() => (0, 0, 0),
             _ => return None,

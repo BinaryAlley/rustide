@@ -283,7 +283,7 @@ fn dark_theme_when_called_should_underline_links_only() {
 #[test]
 fn dark_theme_when_called_should_color_the_completion_list_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 19] = [
+    let cases: [(&str, ColorToken, ThemeColor); 28] = [
         ("THEMEDARK-092 list background", |colors| colors.completion_list_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
         ("THEMEDARK-093 list border", |colors| colors.completion_list_border, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
         ("THEMEDARK-093 filter bar line", |colors| colors.completion_filter_bar_line, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
@@ -303,6 +303,15 @@ fn dark_theme_when_called_should_color_the_completion_list_with_its_measured_val
         ("THEMEDARK-600 rename box fill", |colors| colors.rename_box_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
         ("THEMEDARK-600 rename box border", |colors| colors.rename_box_border, ThemeColor::rgb(0x39, 0x39, 0x39)),
         ("THEMEDARK-600 rename box field border", |colors| colors.rename_box_field_border, ThemeColor::rgb(0x7D, 0x7D, 0x7D)),
+        ("THEMEDARK-601 renamed start", |colors| colors.renamed_start, ThemeColor::rgb(0x81, 0xC1, 0xCD)),
+        ("THEMEDARK-601 renamed start border", |colors| colors.renamed_start_border, ThemeColor::rgb(0x5E, 0x96, 0xAD)),
+        ("THEMEDARK-601 renamed place", |colors| colors.renamed_place, ThemeColor::rgb(0x53, 0x5B, 0x57)),
+        ("THEMEDARK-601 renamed start typing", |colors| colors.renamed_start_typing, ThemeColor::rgb(0xB6, 0xDC, 0xAC)),
+        ("THEMEDARK-601 renamed place typing", |colors| colors.renamed_place_typing, ThemeColor::rgb(0xAC, 0xD2, 0xBF)),
+        ("THEMEDARK-601 renamed text", |colors| colors.renamed_text, ThemeColor::rgb(0x01, 0x63, 0x01)),
+        ("THEMEDARK-601 renamed invalid", |colors| colors.renamed_invalid, ThemeColor::rgb(0x2F, 0x2F, 0x2F)),
+        ("THEMEDARK-601 renamed invalid border", |colors| colors.renamed_invalid_border, ThemeColor::rgb(0xFF, 0x00, 0x00)),
+        ("THEMEDARK-601 renamed conflict border", |colors| colors.renamed_conflict_border, ThemeColor::rgb(0xFF, 0x00, 0x00)),
     ];
 
     // Act

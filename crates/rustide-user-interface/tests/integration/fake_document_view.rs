@@ -20,6 +20,8 @@ pub(crate) struct FakeDocumentView {
     pub(crate) own_icon: Option<&'static str>,
     /// Whether it has unsaved changes.
     pub(crate) is_dirty: bool,
+    /// Whether a change is drawn in it that is not made.
+    pub(crate) has_preview: bool,
     /// What would be lost with it when it closes.
     pub(crate) loss_on_closing: Option<&'static str>,
     /// The name on its tab that an agent reads only with Read Program Output; without it the name is that of the path.
@@ -50,6 +52,7 @@ impl FakeDocumentView {
             is_file: true,
             own_icon: None,
             is_dirty: false,
+            has_preview: false,
             loss_on_closing: None,
             guarded_title: None,
             save_outcome: Ok(()),
@@ -99,6 +102,10 @@ impl DocumentView for FakeDocumentView {
 
     fn is_dirty(&self) -> bool {
         self.is_dirty
+    }
+
+    fn shows_modified_marker(&self) -> bool {
+        self.is_dirty || self.has_preview
     }
 
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {

@@ -2,6 +2,11 @@
 
 use rustide_theme::{ThemeColor, ThemeColors};
 
+use crate::MarkBorder;
+
+/// Reads a color of the theme.
+type ColorToken = fn(&ThemeColors) -> ThemeColor;
+
 /// A kind of marks in a text, with its look. A feature has a `static` for each of its kinds, as it has for its settings.
 #[derive(Debug, Clone, Copy)]
 pub struct TextMarkKind {
@@ -12,14 +17,14 @@ pub struct TextMarkKind {
     /// fill of the selection. Those below 10 are for the marks that the editor itself makes, which lie under those of features.
     pub order: u32,
     /// The theme token of the fill behind the text, such as [`ThemeColors::find_match`]. An empty mark is a line as thin as the caret.
-    pub fill: fn(&ThemeColors) -> ThemeColor,
+    pub fill: ColorToken,
     /// The theme token of a border of 1 px inside the edges of the fill, such as [`ThemeColors::symbol_reference_border`], or `None` when it has none.
-    pub border: Option<fn(&ThemeColors) -> ThemeColor>,
+    pub border: Option<MarkBorder<ColorToken>>,
     /// The theme token of its marks in the vertical scroll bar, such as [`ThemeColors::find_match_scroll_bar`], or `None` when it has none there.
-    pub scroll_bar: Option<fn(&ThemeColors) -> ThemeColor>,
+    pub scroll_bar: Option<ColorToken>,
     /// The theme token of the text over the fill, such as [`ThemeColors::next_statement_text`], for a fill on which the colors of code cannot be read; `None`
     /// when the text keeps its own colors. Where kinds with such a color cover each other, the text has that of the one drawn last.
-    pub text: Option<fn(&ThemeColors) -> ThemeColor>,
+    pub text: Option<ColorToken>,
     /// The name of the icon that stands in the margin beside the line in which a mark begins, such as the arrow of the next statement; `None` when it has
     /// none. Icons of several kinds in one line lie over each other in the order of the kinds. A view without such a margin shows none.
     pub margin_icon: Option<&'static str>,

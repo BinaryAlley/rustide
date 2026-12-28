@@ -249,6 +249,15 @@ const fn dark_colors() -> ThemeColors {
         rename_box_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                     // THEMEDARK-600
         rename_box_border: ThemeColor::rgb(0x39, 0x39, 0x39),                   // THEMEDARK-600
         rename_box_field_border: ThemeColor::rgb(0x7D, 0x7D, 0x7D),             // THEMEDARK-600
+        renamed_start: ThemeColor::rgb(0x81, 0xC1, 0xCD),                       // THEMEDARK-601
+        renamed_start_border: ThemeColor::rgb(0x5E, 0x96, 0xAD),                // THEMEDARK-601
+        renamed_place: ThemeColor::rgb(0x53, 0x5B, 0x57),                       // THEMEDARK-601
+        renamed_start_typing: ThemeColor::rgb(0xB6, 0xDC, 0xAC),                // THEMEDARK-601
+        renamed_place_typing: ThemeColor::rgb(0xAC, 0xD2, 0xBF),                // THEMEDARK-601
+        renamed_text: ThemeColor::rgb(0x01, 0x63, 0x01),                        // THEMEDARK-601
+        renamed_invalid: ThemeColor::rgb(0x2F, 0x2F, 0x2F),                     // THEMEDARK-601
+        renamed_invalid_border: ThemeColor::rgb(0xFF, 0x00, 0x00),              // THEMEDARK-601
+        renamed_conflict_border: ThemeColor::rgb(0xFF, 0x00, 0x00),             // THEMEDARK-601
         dialog_border: ThemeColor::rgb(0x70, 0x70, 0x70),                       // THEMEDARK-185
         dialog_title_bar_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),               // THEMEDARK-185
         dialog_fill: ThemeColor::rgb(0x24, 0x24, 0x24),                         // EDITOR-121

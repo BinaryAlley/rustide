@@ -1,7 +1,7 @@
 //! The [`MarkedText`] trait.
 
-use rustide_editor::{ColumnLayout, DisplayMap, EditorModel, TextMarks};
-use rustide_text::{Bias, ByteOffset, TextChange, TextSnapshot, TextVersion};
+use rustide_editor::{DisplayMap, EditorModel, LineLayout, TextMarks};
+use rustide_text::{Bias, ByteOffset, LineIndex, TextChange, TextSnapshot, TextVersion};
 
 /// A text that a [`crate::TextSurface`] draws marks on ([`crate::SurfaceMarks`]): that of an editor, or one without an editor, such as an output.
 pub trait MarkedText {
@@ -21,8 +21,8 @@ pub trait MarkedText {
     /// Returns how many columns a tab reaches at most.
     fn tab_size(&self) -> usize;
 
-    /// Returns how many columns each character takes. A text without an editor has no placeholders for characters that cannot be seen.
-    fn column_layout(&self) -> ColumnLayout {
+    /// Returns how `line` is drawn. A text without an editor has no placeholders for characters that cannot be seen.
+    fn line_layout(&self, _line: LineIndex) -> LineLayout<'_> {
         self.tab_size().into()
     }
 
@@ -67,8 +67,8 @@ impl MarkedText for EditorModel {
         self.settings().tab_size
     }
 
-    fn column_layout(&self) -> ColumnLayout {
-        self.settings().column_layout()
+    fn line_layout(&self, line: LineIndex) -> LineLayout<'_> {
+        Self::line_layout(self, line)
     }
 }
 
