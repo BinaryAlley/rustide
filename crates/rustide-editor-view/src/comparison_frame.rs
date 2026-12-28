@@ -158,7 +158,7 @@ impl ComparisonFrame {
         let left_of = |column: usize| geometry.x_of_column(to_float(column), viewport.scroll_left);
         let mut open: Option<f32> = None;
         let mut end_column = row.first_column;
-        let shown = shown_characters_from(characters, first_column, columns, model.settings().column_layout());
+        let shown = shown_characters_from(characters, first_column, columns, model.line_layout(LineIndex::new(row.number.saturating_sub(1))));
         for character in shown.take_while(|character| left_of(character.column) <= viewport.width) {
             if let Some(left) = open
                 && in_view.next_if(|word| word.end.get() <= character.offset).is_some()

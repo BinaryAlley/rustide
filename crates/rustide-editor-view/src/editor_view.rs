@@ -22,7 +22,7 @@ use rustide_commands::CommandArguments;
 use rustide_editor::{
     BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
     PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, TypingMode,
-    VirtualSpace, ZoomLevel, offset_at_visual_column, visual_column,
+    VirtualSpace, ZoomLevel,
 };
 use rustide_language::{DocumentDiagnostics, FormattingTrigger, LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::{PathDestination, with_own_separators};
@@ -69,6 +69,7 @@ use crate::{
     quick_actions::QuickActions,
     rename::RunningRename,
     rename_box::RenameBox,
+    rename_marks::RenameMarks,
     rich_copy::add_colors,
     scroll_arrows::HeldArrow,
     scrolled_rows::TopRow,
@@ -176,7 +177,7 @@ pub struct EditorView {
     /// Follows what the language services know, the edits of other documents, and the settings of the hints, of the marks, of the box about a symbol, of the
     /// inheritance margin and of the navigation bar, and those that the editor follows by itself. The last one ends a command that formats when the
     /// editor closes.
-    _subscriptions: [Subscription; 11],
+    _subscriptions: [Subscription; 12],
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// How the encoding of the file was found when it was opened, which goes on to count for this editor (ENCODING-006); `None` until then.
@@ -246,6 +247,8 @@ pub struct EditorView {
     pub(crate) rename_box: Option<RenameBox>,
     /// The field of a box that has closed, until the next drawing gives its keyboard back.
     pub(crate) left_rename_field: Option<FocusHandle>,
+    /// What is drawn of the open rename of the window (RENAME-011).
+    pub(crate) rename_marks: RenameMarks,
     /// The popup that shows the list open from an inheritance icon, while it has one.
     pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
     /// The request for the unnecessary code, which is faded, and the settings of that.
@@ -554,6 +557,7 @@ impl EditorView {
                 rename: None,
                 rename_box: None,
                 left_rename_field: None,
+                rename_marks: RenameMarks::default(),
                 inheritance_menu: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),
                 diagnostics: DiagnosticsRequests::default(),
@@ -972,7 +976,7 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 11] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 12] {
         [
             Self::follow_knowledge(context),
             Self::follow_host_stops(context),
@@ -984,6 +988,7 @@ impl EditorView {
             Self::follow_other_documents(context),
             Self::follow_navigation_setting(context),
             Self::follow_editor_settings(context),
+            Self::follow_open_rename(context),
             context.on_release(Self::let_go),
         ]
     }
@@ -1017,6 +1022,7 @@ impl EditorView {
         self.follow_formatting(context);
         self.count_edits(context);
         self.follow_rename_box(context);
+        self.follow_rename_preview(context);
         if self.coming_back.waits_to_be_shown {
             self.update_language_document();
             return;
@@ -1629,7 +1635,7 @@ impl EditorView {
         let snapshot = model.snapshot();
         let head = model.selection().head;
         let row = self.offset_of_row(model.outlining().display_map().row_of_line(snapshot.line_of(head)));
-        let column = to_float(visual_column(&snapshot, head, model.settings().column_layout()));
+        let column = to_float(model.visual_column(head));
         self.reveal(Span { start: row, end: row + 1.0 }, Span { start: column, end: column + 1.0 }, None);
     }
 
@@ -1641,7 +1647,7 @@ impl EditorView {
         let (snapshot, display) = (model.snapshot(), model.outlining().display_map());
         let (first_line, last_line) = (snapshot.line_of(start), snapshot.line_of(end));
         let (first_row, last_row) = (display.row_of_line(first_line), display.row_of_line(last_line));
-        let column_of = |offset: ByteOffset| to_float(visual_column(&snapshot, offset, model.settings().column_layout()));
+        let column_of = |offset: ByteOffset| to_float(model.visual_column(offset));
         let columns = if display.is_hidden(first_line) {
             Span { start: self.scroll_left, end: self.scroll_left + 1.0 }
         } else {
@@ -1703,7 +1709,7 @@ impl EditorView {
     pub(crate) fn cell_of(&self, offset: ByteOffset) -> Option<(LineIndex, usize)> {
         let model = self.model()?;
         let snapshot = model.snapshot();
-        Some((snapshot.line_of(offset), visual_column(&snapshot, offset, model.settings().column_layout())))
+        Some((snapshot.line_of(offset), model.visual_column(offset)))
     }
 
     /// Returns the line and the visual column at `position` in the window, the column past the line's end when the
@@ -1728,10 +1734,10 @@ impl EditorView {
             return snapshot.line_start(line);
         }
         let column = geometry.column_at(local_x, self.scroll_left);
-        let offset = offset_at_visual_column(&snapshot, line, column, model.settings().column_layout());
+        let offset = model.offset_at_visual_column(line, column);
         let line_end = snapshot.line_end(line).unwrap_or(offset);
         let collapsed = model.outlining().region_at_header(line, &snapshot).filter(|region| model.outlining().is_collapsed(region));
-        let past_text = column > visual_column(&snapshot, line_end, model.settings().column_layout());
+        let past_text = column > model.visual_column(line_end);
         Some(match collapsed {
             Some(region) if offset == line_end && past_text => rustide_editor::Outlining::collapsed_range(&region, &snapshot).end,
             _ => offset,
@@ -2332,6 +2338,10 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn is_dirty(&self) -> bool {
         self.model().is_some_and(EditorModel::is_modified)
+    }
+
+    fn shows_modified_marker(&self) -> bool {
+        self.is_dirty() || self.draws_other_name()
     }
 
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {

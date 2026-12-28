@@ -7,7 +7,9 @@ use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use rustide_commands::CommandOrigin;
 use rustide_editor::{EditorModel, TextMarks};
 use rustide_text::ComparedSide;
-use rustide_user_interface::{CommandDispatcher, DocumentView as _, DocumentVisibility, FileAccess, ModalDialog, StatePart, TextMarkKind, TextSurface as _};
+use rustide_user_interface::{
+    CommandDispatcher, DocumentView as _, DocumentVisibility, FileAccess, MarkBorder, ModalDialog, StatePart, TextMarkKind, TextSurface as _,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -31,7 +33,7 @@ static CHANGED_PLACE: TextMarkKind = TextMarkKind {
     id: "editor.previewed-change",
     order: 1,
     fill: |colors| colors.previewed_change_fill,
-    border: Some(|colors| colors.previewed_change_border),
+    border: Some(MarkBorder::Solid(|colors| colors.previewed_change_border)),
     scroll_bar: None,
     text: None,
     margin_icon: None,

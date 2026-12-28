@@ -15,7 +15,7 @@ use rustide_editor::TextMarks;
 use rustide_platform::is_same_path;
 use rustide_text::{ByteOffset, TextSnapshot};
 use rustide_user_interface::{
-    BreakpointService, ChangedBreakpoints, DocumentEntry, DocumentWell, HIGHLIGHT_STATEMENTS, SettingsRegistry, TextMarkKind, TextSurfaceHandle,
+    BreakpointService, ChangedBreakpoints, DocumentEntry, DocumentWell, HIGHLIGHT_STATEMENTS, MarkBorder, SettingsRegistry, TextMarkKind, TextSurfaceHandle,
 };
 use rustide_workspace::SourcePosition;
 
@@ -36,7 +36,8 @@ const ENABLED: TextMarkKind = TextMarkKind {
 const ENABLED_DOT: TextMarkKind = TextMarkKind { id: "debug.breakpoint-dot", fill: |colors| colors.breakpoint_no_fill, text: None, ..ENABLED };
 
 /// A breakpoint that is off.
-const DISABLED: TextMarkKind = TextMarkKind { id: "debug.breakpoint-disabled", border: Some(|colors| colors.breakpoint_disabled_border), ..ENABLED_DOT };
+const DISABLED: TextMarkKind =
+    TextMarkKind { id: "debug.breakpoint-disabled", border: Some(MarkBorder::Solid(|colors| colors.breakpoint_disabled_border)), ..ENABLED_DOT };
 
 /// A breakpoint that no code of the debugged program belongs to.
 const NOT_BOUND: TextMarkKind = TextMarkKind { id: "debug.breakpoint-not-bound", ..DISABLED };
@@ -50,7 +51,7 @@ static STATEMENT_KINDS: [TextMarkKind; STATEMENT_KIND_COUNT] = [
     TextMarkKind {
         id: "debug.breakpoint-at-caret",
         fill: |colors| colors.breakpoint_caret_fill,
-        border: Some(|colors| colors.breakpoint_caret_border),
+        border: Some(MarkBorder::Solid(|colors| colors.breakpoint_caret_border)),
         ..ENABLED
     },
     ENABLED_DOT,

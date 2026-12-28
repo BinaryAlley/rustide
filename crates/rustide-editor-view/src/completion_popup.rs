@@ -9,7 +9,7 @@ use gpui::{
     deferred, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
-use rustide_editor::{COMPLETION_PAGE_ROWS, CompletionSelection, CompletionSession, ShownItem, visual_column};
+use rustide_editor::{COMPLETION_PAGE_ROWS, CompletionSelection, CompletionSession, ShownItem};
 use rustide_language::{Accessibility, CompletionItem, CompletionItemKind};
 use rustide_text::ByteOffset;
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
@@ -67,7 +67,7 @@ impl EditorView {
         let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
         let snapshot = model.snapshot();
         let row = model.outlining().display_map().row_of_line(snapshot.line_of(word_start));
-        let column = to_float(visual_column(&snapshot, word_start, model.settings().column_layout()));
+        let column = to_float(model.visual_column(word_start));
         let line_top = bounds.origin.y + px(self.y_of_row(&geometry, row));
         Some(CompletedWordPlace {
             left: bounds.origin.x + px(geometry.x_of_column(column, self.scroll_left)),

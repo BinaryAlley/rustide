@@ -1,7 +1,11 @@
 //! Unit tests for the columns that characters take.
 
+use std::iter;
+
+use rustide_text::ByteOffset;
+
 use crate::{
-    ColumnLayout, InvisibleCharacters, ShownCharacter,
+    ColumnLayout, InvisibleCharacters, LineLayout, ShownCharacter,
     visual_columns::{next_column, offset_at_column, shown_characters, shown_characters_from, text_columns},
 };
 
@@ -92,5 +96,31 @@ fn shown_characters_from_when_the_line_begins_before_should_show_what_the_whole_
 
         // Assert
         assert_eq!(shown, shown_characters(text, columns, layout).collect::<Vec<_>>(), "{skipped} characters left out");
+    }
+}
+
+/// Covers RENAME-011: the letters of the new name stand at the byte of the old one, and what follows moves along, tabs too.
+#[test]
+fn shown_characters_when_another_name_is_drawn_should_show_its_letters() {
+    let text = "ab\tab;";
+    let places = [ByteOffset::new(0)..ByteOffset::new(2), ByteOffset::new(3)..ByteOffset::new(5)];
+    let cases = [
+        ("longer", 0..99, "longer  longer;", vec![0, 2, 3, 5]),
+        ("longer", 3..10, "ger  lo", vec![0, 2, 3]),
+        ("", 0..99, "    ;", vec![2, 5]),
+        ("x", 0..99, "x   x;", vec![0, 2, 3, 5]),
+    ];
+    for (name, columns, expected, expected_offsets) in cases {
+        // Arrange
+        let layout = LineLayout::with_names(ColumnLayout::from(4), ByteOffset::default(), &places, name, name.chars().count());
+
+        // Act
+        let shown: Vec<ShownCharacter> = shown_characters(text, columns, layout).collect();
+
+        // Assert
+        let drawn: String = shown.iter().flat_map(|character| iter::repeat_n(character.glyph, character.count)).collect();
+        let mut offsets: Vec<usize> = shown.iter().map(|character| character.offset).collect();
+        offsets.dedup();
+        assert_eq!((drawn.as_str(), offsets), (expected, expected_offsets), "{name}");
     }
 }

@@ -1,6 +1,10 @@
 //! The open rename as automation reads it (RENAME-023, RENAME-034 and RENAME-035).
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::{App, AppContext as _, Context, Task};
 use rustide_editor::EditorModel;
@@ -11,7 +15,7 @@ use rustide_user_interface::{FileAccess, StatePart};
 use rustide_workspace::{FileToChange, TextFile};
 use serde_json::{Value, json};
 
-use crate::{EditorView, editor_commands::document_editor, quick_action_application::file_edits, rename_box::NameVerdict};
+use crate::{EditorView, editor_commands::document_editor, quick_action_application::file_edits, rename_box::NameVerdict, rename_preview::DrawnPlaces};
 
 /// A file with places that a rename will change, with their lines.
 #[derive(Debug, Clone)]
@@ -71,6 +75,16 @@ impl EditorView {
             json!({ "path": path.to_string_lossy(), "line": line, "column": column })
         });
         let changes = open.known_changes();
+        let preview = open.preview();
+        let conflicts_in = |path: &Path| preview.as_ref().and_then(|preview| preview.conflicts.get(path)).map_or(0, Vec::len);
+        let may_read = |path: &Path| match open.listed.iter().flat_map(|listed| listed.iter()).find(|file| file.path == path) {
+            Some(file) => access.check(path, Some(&file.destination)).is_ok(),
+            // The file has conflicts alone, or the places are being asked for again: where its path leads was not looked up.
+            None => access.check_told_file(path, None).is_ok(),
+        };
+        let drawn = DrawnPlaces::counts(app).into_iter().filter(|(path, _)| may_read(path));
+        let drawn: Vec<Value> =
+            drawn.map(|(path, count)| json!({ "path": path.to_string_lossy(), "placeCount": count, "conflictCount": conflicts_in(path) })).collect();
         json!({
             "path": self.file_path().to_string_lossy(),
             "oldName": open.old_name,
@@ -85,6 +99,9 @@ impl EditorView {
             "arePlacesListed": open.listed.is_some(),
             "hasOmittedPlaces": !omitted.is_empty(),
             "placeCount": files.iter().map(|file| file.places.len()).sum::<usize>(),
+            "drawnName": preview.as_ref().and_then(|preview| preview.name.as_deref()),
+            "marks": preview.as_ref().map_or("none", |preview| preview.look.name()),
+            "drawnIn": drawn,
             "firstPlace": part.start(),
             "places": part.read_items(places),
         })

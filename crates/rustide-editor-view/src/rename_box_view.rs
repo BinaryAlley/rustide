@@ -4,7 +4,6 @@ use gpui::{
     AnyElement, AvailableSpace, Bounds, Context, Div, InteractiveElement as _, IntoElement as _, KeyDownEvent, ParentElement as _, Pixels, Size, Styled as _,
     Window, canvas, deferred, div, point, px,
 };
-use rustide_editor::visual_column;
 use rustide_theme::Theme;
 use rustide_user_interface::{icon_of_size, to_color, to_pixels};
 
@@ -47,7 +46,7 @@ impl EditorView {
         let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
         let row = model.outlining().display_map().row_of_line(open.snapshot.line_of(open.word.start));
         let left_of = |offset| {
-            let column = to_float(visual_column(&open.snapshot, offset, model.settings().column_layout()));
+            let column = to_float(model.visual_column(offset));
             bounds.origin.x + px(geometry.x_of_column(column, self.scroll_left))
         };
         let top = bounds.origin.y + px(self.y_of_row(&geometry, row));

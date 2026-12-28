@@ -88,6 +88,12 @@ pub trait DocumentView: Render + Focusable {
     /// closing the document or quitting asks first, with the save prompt, whether to save it (EDITOR-121).
     fn is_dirty(&self) -> bool;
 
+    /// Returns whether the names of the document in tabs and lists have the modified marker. This is so while it has unsaved changes, and also while a change
+    /// that is not made yet is drawn in it (RENAME-011). Nothing else goes by it: closing and saving ask [`Self::is_dirty`].
+    fn shows_modified_marker(&self) -> bool {
+        self.is_dirty()
+    }
+
     /// Returns whether a text that the view shows has unsaved changes, so that it is not a preview any more (DOCWELL-051). A view that shows the text of
     /// another document, whose changes are not its own, says so here. The document well asks while it changes, so the view must not read the well.
     fn shows_unsaved_text(&self) -> bool {

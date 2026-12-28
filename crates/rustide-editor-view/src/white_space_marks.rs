@@ -46,13 +46,15 @@ pub(crate) fn white_space_in(model: &EditorModel, frame: &EditorFrame, (geometry
         return Vec::new();
     }
     let snapshot = model.snapshot();
-    let layout = model.settings().column_layout();
     let column_count = geometry.columns_in(viewport.width).saturating_add(2);
     let mut marks = Vec::new();
     // The name of a collapsed region stands in the place of its line, whose text is not drawn then.
     for row in frame.rows.iter().filter(|row| !row.text.is_empty()) {
-        let text = snapshot.line_text(LineIndex::new(row.number.saturating_sub(1))).unwrap_or_default();
-        for shown in shown_characters(&text, row.first_column..row.first_column.saturating_add(column_count), layout) {
+        let line = LineIndex::new(row.number.saturating_sub(1));
+        let (text, layout) = (snapshot.line_text(line).unwrap_or_default(), model.line_layout(line));
+        for shown in shown_characters(&text, row.first_column..row.first_column.saturating_add(column_count), layout)
+            .filter(|shown| layout.name_at(shown.offset).is_none())
+        {
             let Some(kind) = text.get(shown.offset..).and_then(|rest| rest.chars().next()).and_then(WhiteSpaceKind::of) else { continue };
             // Of a tab that begins left of the view, only the part in view is shown.
             let first = if kind == WhiteSpaceKind::Tab && shown.column == row.first_column {

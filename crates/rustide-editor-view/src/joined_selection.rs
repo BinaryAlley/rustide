@@ -153,7 +153,11 @@ impl EditorView {
         let goal = goal.unwrap_or(column);
         // In the row for folded lines the caret is at the start (COMPARE-055).
         let column = if rows.clone().on_side(side).folded_at(line).is_some() { 0 } else { column };
-        let head = offset_at_visual_column(rows.comparison().text(side), line, column, model.settings().column_layout());
+        let head = if is_own {
+            model.offset_at_visual_column(line, column)
+        } else {
+            offset_at_visual_column(rows.comparison().text(side), line, column, model.settings().column_layout())
+        };
         if is_own {
             let selection = match mode {
                 SelectionMode::Move => Selection::caret(head),

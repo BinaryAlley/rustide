@@ -6,7 +6,7 @@ use gpui::{
     PathBuilder, Pixels, Point, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Window, canvas, deferred, div, point, px, size,
 };
 use rustide_commands::CommandArguments;
-use rustide_editor::{EditorModel, visual_column};
+use rustide_editor::EditorModel;
 use rustide_text::LineIndex;
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{CommandDispatcher, MarkNote, NoteWindow, TooltipView, icon_of_size, to_color, to_pixels};
@@ -36,7 +36,7 @@ impl EditorView {
     pub(crate) fn line_end_x(&self, model: &EditorModel, geometry: &EditorGeometry, number: usize) -> Option<f32> {
         let snapshot = model.snapshot();
         let line_end = snapshot.line_end(LineIndex::new(number.saturating_sub(1)))?;
-        let end_column = to_float(visual_column(&snapshot, line_end, model.settings().column_layout()));
+        let end_column = to_float(model.visual_column(line_end));
         Some(geometry.x_of_column(end_column, self.scroll_left))
     }
 

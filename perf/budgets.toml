@@ -486,3 +486,23 @@ target = 0
 unit = "frames"
 platforms = ["windows", "linux", "macos"]
 status = "measured"
+
+[[budget]]
+id = "rename.first_marks_100k"
+description = "The answer with 10,000 places of a name in a text of 100,000 lines, to the painted frame with their marks."
+source = "RENAME-012"
+measurement = "rename.first_marks_100k_ms"
+target = 500
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "rename.typing_100k"
+description = "Typing the new name of a symbol that stands at 10,000 places of a text of 100,000 lines: key to painted frame at the 99th percentile."
+source = "RENAME-011"
+measurement = "rename.typing_100k_p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"

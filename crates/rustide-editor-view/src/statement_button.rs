@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, InteractiveElement as _, IntoElement as _, MouseButton, MouseMoveEvent, ParentElement as _,
     Pixels, Point, StatefulInteractiveElement as _, Styled as _, Task, Window, div, point, px, size,
 };
-use rustide_editor::{EditorModel, visual_column};
+use rustide_editor::EditorModel;
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{StatementButton, TooltipView, icon_of_size};
@@ -145,7 +145,7 @@ impl EditorView {
         let (line_start, line_end) = (snapshot.line_start(line)?, snapshot.line_end(line)?);
         let first = starts.partition_point(|start| *start < line_start);
         let start = starts.get(first).copied().filter(|start| *start <= line_end)?;
-        let column = to_float(visual_column(&snapshot, start, model.settings().column_layout()));
+        let column = to_float(model.visual_column(start));
         Some((u32::try_from(row.number).ok()?, row.top, column))
     }
 }

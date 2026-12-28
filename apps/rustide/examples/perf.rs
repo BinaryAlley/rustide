@@ -1,7 +1,7 @@
 //! The measurement harness behind `cargo xtask perf`: it measures the editor typing and scrolling budgets (AGENTS.md rule 46), typing while the Task List
 //! follows the document (TASKLIST-024), typing above many breakpoints (BREAKPOINT-070), huge answers in the Immediate window (IMMEDIATE-005), the Git
 //! state budgets (GITBASE-021), those of the Memory Profiler (MEMPROF-131), finding and showing the differences between two texts (COMPARE-110) and a long text
-//! with a note beside each line (GITLINK-044) in a headless Rustide, and prints what it measured as JSON.
+//! with a note beside each line (GITLINK-044), and typing the new name of a symbol (RENAME-011) in a headless Rustide, and prints what it measured as JSON.
 //!
 //! Every mode runs the real views and services of Rustide in the test application context (a deterministic, headless platform), in a release build. What is
 //! timed in each mode is described in `perf/README.md`.
@@ -16,6 +16,8 @@ mod comparison_view;
 mod immediate_window;
 #[path = "perf/memory_profiler.rs"]
 mod memory_profiler;
+#[path = "perf/rename.rs"]
+mod rename;
 
 use std::{
     collections::BTreeMap,
@@ -64,6 +66,7 @@ use crate::{
     comparison_view::measure_comparison_view,
     immediate_window::measure_huge_answers,
     memory_profiler::{HeapShape, measure_snapshot},
+    rename::measure_rename,
 };
 
 /// How many positions on the large reference file each typing measurement types at.
@@ -126,7 +129,7 @@ const GIT_WAIT_STEP: Duration = Duration::from_millis(5);
 fn main() -> anyhow::Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let mode = arguments.first().ok_or_else(|| {
-        anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler, comparison, comparison-view or annotations")
+        anyhow!("no harness mode given: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler, comparison, comparison-view, annotations or rename")
     })?;
     let options = Options::parse(arguments.get(1..).unwrap_or_default())?;
     let output = match mode.as_str() {
@@ -141,9 +144,10 @@ fn main() -> anyhow::Result<()> {
         "comparison" => measure_comparison()?,
         "comparison-view" => measure_shown_comparison()?,
         "annotations" => measure_shown_annotations()?,
+        "rename" => measure_open_rename()?,
         unknown => {
             bail!(
-                "unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler, comparison, comparison-view or annotations"
+                "unknown harness mode `{unknown}`: editor, editor-host, task-list, breakpoints, immediate-window, git-real, git-state, memory-profiler, comparison, comparison-view, annotations or rename"
             )
         }
     };
@@ -459,6 +463,15 @@ fn measure_shown_comparison() -> anyhow::Result<MeasurementOutput> {
     output.set("comparison_view.next_difference_100k_ms", figures.next_difference);
     output.set("comparison_view.mode_change_100k_ms", figures.mode_change);
     output.set("comparison_view.undo_last_100k_ms", figures.undo_last);
+    Ok(output)
+}
+
+/// Measures typing a new name that is drawn at 10,000 places of a text of 100,000 lines (RENAME-011).
+fn measure_open_rename() -> anyhow::Result<MeasurementOutput> {
+    let figures = measure_rename()?;
+    let mut output = MeasurementOutput::default();
+    output.set("rename.first_marks_100k_ms", figures.first_marks);
+    output.set("rename.typing_100k_p99_ms", figures.typing_p99);
     Ok(output)
 }
 

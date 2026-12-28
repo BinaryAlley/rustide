@@ -224,6 +224,16 @@ before anything is timed.
   lines there with their notes. The budget is 16 ms.
 - **`annotations.dropped_frames`.** 120 wheel steps over the text. The budget is 0.
 
+### `rename` — `rename.*`
+
+An open rename in the main window, of a name that stands at 10,000 places of a text of 100,000 lines (RENAME-011, RENAME-012). A fake
+language service tells the places.
+
+- **`rename.first_marks_100k_ms`.** From the answer with the places to the end of the update that draws their marks. The places are
+  worked out in the background, so nobody waits; the budget of 500 ms keeps that short.
+- **`rename.typing_100k_p99_ms`.** 200 keys in the box, letters and Backspace, each to the end of the update that draws the new name at
+  the places in view. The budget is 16 ms.
+
 ## Not measured yet
 
 The budgets of MEMPROF-131 for 10 million objects, and those for snapshots in files, are in `budgets.toml` with the reason why they

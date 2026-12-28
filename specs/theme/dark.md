@@ -715,6 +715,9 @@ are there.
   #393939, text THEMEDARK-001. The field begins 6 px from the box's left and upper edge, is 18 px high and at least 168 px wide, and has a
   1 px border of #7D7D7D; its fill is that of the box, and its text begins 2 px behind the border. The rows below it are 16 px high and 3 px apart, and the last one, about the keys, has
   7 px above it. Below it are 3 px and the border. The marks of row 2 are 12 px large, and 4 px are before and behind them. The box is 1 px below the line of the name.
+- **THEMEDARK-601** — Places of a name that is being renamed (RENAME-011 to RENAME-016; measured in the captures of 2026-12-25). Before the first key: the place where the rename was started #81C1CD with a border of 1 px
+  #5E96AD, the others #535B57; while typing: #B6DCAC and #ACD2BF. The name on these is #016301. A name that is not valid: #2F2F2F with a border of 1 px #FF0000, and the name in its color as code. A place in conflict: a
+  dashed border of 1 px #FF0000 over what is there.
 - **THEMEDARK-335** — Navigation bar drop-down lists (DOCWELL-043 to DOCWELL-046): list fill THEMEDARK-020 (#2E2E2E),
   border THEMEDARK-021 (#424242), row text at rest #D6D6D6 (THEMEDARK-023), highlighted row fill #3D3D3D
   (THEMEDARK-048) with a 1 px #808080 border and #FAFAFA text (THEMEDARK-005); an open box is filled #3D3D3D with a

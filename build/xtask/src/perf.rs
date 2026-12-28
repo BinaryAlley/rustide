@@ -34,7 +34,7 @@ const HARNESS_PACKAGE: &str = "rustide";
 const HARNESS_EXAMPLE: &str = "perf";
 
 /// The harness modes, each named by the measurements it reports.
-const HARNESS_MODES: [(&str, &[&str]); 11] = [
+const HARNESS_MODES: [(&str, &[&str]); 12] = [
     ("editor", &["editor.typing.p99_ms", "editor.scrolling.dropped_frames"]),
     ("editor-host", &["editor.typing.unresponsive_host_p99_ms"]),
     ("task-list", &["task_list.typing_p99_ms"]),
@@ -67,6 +67,7 @@ const HARNESS_MODES: [(&str, &[&str]); 11] = [
         ],
     ),
     ("annotations", &["annotations.drawing_p99_ms", "annotations.dropped_frames"]),
+    ("rename", &["rename.first_marks_100k_ms", "rename.typing_100k_p99_ms"]),
 ];
 
 /// Runs the measurement for one harness mode.

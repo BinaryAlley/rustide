@@ -82,6 +82,8 @@ pub struct DocumentEntry {
     icon_name: DocumentReader<&'static str>,
     /// Reads whether there are unsaved changes.
     is_dirty: DocumentReader<bool>,
+    /// Reads [`DocumentView::shows_modified_marker`].
+    shows_modified_marker: DocumentReader<bool>,
     /// Reads whether a text that the view shows has unsaved changes.
     shows_unsaved_text: DocumentReader<bool>,
     /// Reads what would be lost with the document.
@@ -173,8 +175,7 @@ impl DocumentEntry {
         let written_view = view.clone();
         let renewed_view = view.clone();
         let followed_view = view.clone();
-        let line_view = view.clone();
-        let selection_view = view.clone();
+        let [line_view, selection_view] = [(); 2].map(|()| view.clone());
         let [counted_view, named_view, versioned_view, stepped_view, listed_view, missing_view, observed_view] = [(); 7].map(|()| view.clone());
         Self {
             path: view.read(app).path().to_path_buf(),
@@ -186,6 +187,7 @@ impl DocumentEntry {
             tooltip: reader(view, V::tooltip),
             icon_name: reader(view, V::icon_name),
             is_dirty: reader(view, V::is_dirty),
+            shows_modified_marker: reader(view, V::shows_modified_marker),
             shows_unsaved_text: reader(view, V::shows_unsaved_text),
             loss_on_closing: reader_in_app(view, V::loss_on_closing),
             state: reader_in_app(view, V::state),
@@ -331,9 +333,9 @@ impl DocumentEntry {
         self.marked(self.drawn_title(app), app)
     }
 
-    /// Returns `title`, followed by "*" when the document has unsaved changes.
+    /// Returns `title`, followed by "*" when the document has unsaved changes, or looks so ([`DocumentView::shows_modified_marker`]).
     fn marked(&self, title: SharedString, app: &App) -> SharedString {
-        if self.is_dirty(app) { format!("{title}*").into() } else { title }
+        if (self.shows_modified_marker)(app) { format!("{title}*").into() } else { title }
     }
 
     /// Returns whether a text that the view shows has unsaved changes ([`DocumentView::shows_unsaved_text`]).

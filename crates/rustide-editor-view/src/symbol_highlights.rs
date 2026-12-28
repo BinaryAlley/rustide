@@ -7,7 +7,7 @@ use rustide_commands::{CommandError, CommandId};
 use rustide_editor::TextMarks;
 use rustide_language::{LanguageServiceError, PendingHighlights, SymbolHighlight, SymbolHighlightKind};
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
-use rustide_user_interface::{DocumentVisibility, LanguageKnowledge, MarkedText, Setting, SettingsRegistry, TextMarkKind};
+use rustide_user_interface::{DocumentVisibility, LanguageKnowledge, MarkBorder, MarkedText, Setting, SettingsRegistry, TextMarkKind};
 use serde_json::{Value, json};
 
 use crate::{EditorView, selected_text::register_selected_text};
@@ -30,7 +30,7 @@ static DEFINITION: TextMarkKind = TextMarkKind {
     id: "editor.symbol-definition",
     order: 1,
     fill: |colors| colors.symbol_definition,
-    border: Some(|colors| colors.symbol_definition_border),
+    border: Some(MarkBorder::Solid(|colors| colors.symbol_definition_border)),
     scroll_bar: None,
     text: None,
     margin_icon: None,
@@ -41,7 +41,7 @@ static REFERENCE: TextMarkKind = TextMarkKind {
     id: "editor.symbol-reference",
     order: 2,
     fill: |colors| colors.symbol_reference,
-    border: Some(|colors| colors.symbol_reference_border),
+    border: Some(MarkBorder::Solid(|colors| colors.symbol_reference_border)),
     scroll_bar: None,
     text: None,
     margin_icon: None,
@@ -190,9 +190,9 @@ impl EditorView {
     }
 
     /// Returns what to ask for: the caret's place when it is in a name or directly behind it and nothing beyond that name is selected; `None` when nothing is
-    /// to be marked.
+    /// to be marked, as while the places of a rename are (RENAME-012).
     fn symbol_at_caret(&mut self, app: &App) -> Option<AskedSymbol> {
-        if !SettingsRegistry::get(app, &HIGHLIGHT_SYMBOL) {
+        if self.shows_rename() || !SettingsRegistry::get(app, &HIGHLIGHT_SYMBOL) {
             return None;
         }
         let model = self.model().filter(|model| model.selections().is_single())?;

@@ -437,3 +437,19 @@ fn needed_modes_when_the_annotations_budgets_are_measured_should_run_the_annotat
     let targets: Vec<Option<f64>> = of_notes.iter().map(Budget::target).collect();
     assert_eq!(targets, [Some(16.0), Some(0.0)]);
 }
+
+/// Covers RENAME-011 and RENAME-012: the budgets for an open rename are in the repository's file and are measured by one mode of their own.
+#[test]
+fn needed_modes_when_the_rename_budgets_are_measured_should_run_the_rename_mode_once() {
+    // Arrange
+    let budgets = parse_budgets(include_str!("../../../../perf/budgets.toml")).expect("perf/budgets.toml is valid");
+    let of_rename: Vec<Budget> = budgets.into_iter().filter(|budget| budget.measurement().starts_with("rename.")).collect();
+
+    // Act
+    let modes = needed_modes(&of_rename, Platform::Windows);
+
+    // Assert
+    assert_eq!(modes, ["rename"]);
+    let targets: Vec<Option<f64>> = of_rename.iter().map(Budget::target).collect();
+    assert_eq!(targets, [Some(500.0), Some(16.0)]);
+}

@@ -9,7 +9,7 @@ use gpui::{
 };
 use rustide_text::LineIndex;
 use rustide_theme::{ClassificationStyles, ThemeColor, ThemeColors, ThemeMetrics};
-use rustide_user_interface::{ChangeMarkKind, ColoredMarks, TypingReceiver, to_color};
+use rustide_user_interface::{ChangeMarkKind, ColoredMarks, MarkBorder, TypingReceiver, to_color};
 
 use crate::{
     EditorView,
@@ -261,22 +261,32 @@ fn paint_marks(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels
     for marks in &paint.marks {
         match marks.border {
             None => paint_fills(&marks.places, to_color(marks.color), at, paint.geometry.text_left, window),
-            Some(border) => paint_bordered(&marks.places, (to_color(marks.color), to_color(border)), at, window),
+            Some(border) => paint_bordered(&marks.places, to_color(marks.color), border, at, window),
         }
     }
 }
 
 /// Paints the part of the text that a search is limited to: a rectangle with a border of its own for each line (THEMEDARK-328).
 fn paint_searched_area(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
-    let colors = (to_color(paint.colors.searched_area), to_color(paint.colors.searched_area_border));
-    paint_bordered(&paint.searched_area, colors, at, window);
+    let border = MarkBorder::Solid(paint.colors.searched_area_border);
+    paint_bordered(&paint.searched_area, to_color(paint.colors.searched_area), border, at, window);
 }
 
-/// Paints `rectangles` in the first color with a border of 1 px in the second one inside their edges.
-fn paint_bordered(rectangles: &[FrameRectangle], (color, border): (Hsla, Hsla), at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
+/// Paints `rectangles` in `color` with a border of 1 px inside their edges.
+fn paint_bordered(
+    rectangles: &[FrameRectangle],
+    color: Hsla,
+    border: MarkBorder<ThemeColor>,
+    at: &impl Fn(f32, f32) -> gpui::Point<Pixels>,
+    window: &mut Window,
+) {
+    let style = match border {
+        MarkBorder::Solid(_) => BorderStyle::Solid,
+        MarkBorder::Dashed(_) => BorderStyle::Dashed,
+    };
     for rectangle in rectangles {
         let bounds = Bounds::new(at(rectangle.left, rectangle.top), size(px(rectangle.width), px(rectangle.height)));
-        window.paint_quad(quad(bounds, px(0.0), color, px(1.0), border, BorderStyle::Solid));
+        window.paint_quad(quad(bounds, px(0.0), color, px(1.0), to_color(border.color()), style));
     }
 }
 

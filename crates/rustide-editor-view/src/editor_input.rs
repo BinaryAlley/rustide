@@ -4,7 +4,7 @@ use std::{borrow::Cow, ops::Range};
 
 use gpui::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window, point, px, size};
 use rustide_commands::CommandArguments;
-use rustide_editor::{EditorModel, Selection, Selections, visual_column};
+use rustide_editor::{EditorModel, Selection, Selections};
 use rustide_text::ByteOffset;
 
 use crate::{
@@ -119,7 +119,7 @@ impl EntityInputHandler for EditorView {
         let snapshot = model.snapshot();
         let offset = snapshot.offset_of_utf16(range_utf16.start);
         let row = model.outlining().display_map().row_of_line(snapshot.line_of(offset));
-        let left = geometry.x_of_column(to_float(visual_column(&snapshot, offset, model.settings().column_layout())), self.scroll_left);
+        let left = geometry.x_of_column(to_float(model.visual_column(offset)), self.scroll_left);
         let top = self.y_of_row(&geometry, row);
         Some(Bounds::new(
             point(element_bounds.origin.x + px(left), element_bounds.origin.y + px(top)),

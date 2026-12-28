@@ -89,13 +89,26 @@ Each requirement names its source: **observed**, **documented** (public document
   In Rustide these changes are a preview (decision): they are drawn in place of the name, and the document's text, its
   history, its unsaved mark and what agents read as its text change only with Enter. A user sees the same, and giving up
   leaves no trace.
+
+  In detail (decisions, 2026-12-28):
+  - Every editor takes part that shows the text the places were found in: each open document, both panes of a split one, Peek Definition and the document's side of a comparison. A document that is opened meanwhile
+    follows, unless its text is another one than that searched.
+  - The new name is drawn as it is in the field, without the white space around it and without the sign of RENAME-014, which comes with Enter, as does what RENAME-017 writes in full. Of a text longer than a name may
+    be, the first 512 code units are drawn.
+  - The name at a place is one thing meanwhile: a click goes to its nearer end, and a caret inside the old name shows behind the new one. All that stands behind it on the line moves along: text, marks, wavy lines, selections and tabs.
+    The view can be scrolled as far right as the longer lines need. It is not made narrower for a shorter name.
+  - The tab gets its mark, and the lines with places get bars of changed lines that are not saved, in the margin and in the scroll bar, from the first key on and until the field has the old name again. Saving, closing and what
+    `isDirty` and `changeMarks` tell go by the document, which has not changed.
 - **RENAME-012** — **Marks** (observed; colors under Measurements). Every place that will change has a fill behind the name
   and the name in dark green: before the first key grey, and the place where the rename was started bright blue; after it
   light green, the first place a slightly different green than the others. Comments and strings are marked only while they
   are included. Before the first key the product also marks the same letters elsewhere, even inside longer words: that is
   its marking of text that equals the selection, no part of this feature (inferred).
+
+  In detail (decisions, 2026-12-28): the marks come with the answer about the places. The colors of "while typing" stay once something was typed, also when that is the old name again. The marks of the symbol at the caret
+  (SYMHIGH-001) are not shown in an editor that has these marks. An empty name has no mark, as it has no width.
 - **RENAME-013** — **Not a valid name** (observed). For a text that cannot be a name, such as `1a`, every place gets a red
-  frame, row 2 of the box says so, and Enter and Shift+Enter do nothing; the box stays open. White space before and behind
+  frame and keeps the color that it has as code, row 2 of the box says so, and Enter and Shift+Enter do nothing; the box stays open. White space before and behind
   the name is ignored (decision).
 - **RENAME-014** — **A keyword as the name** (observed) is allowed: it is written with the sign that makes it a name,
   `@class`. The user need not type the sign; the field shows `class`.
@@ -173,6 +186,8 @@ Each requirement names its source: **observed**, **documented** (public document
     in the box renames in spite of a conflict for a person only; an agent's `edit.apply-rename` fails as RENAME-034 says, and needs the same permissions. A box that an agent opens does not take the keyboard.
   - **State** `editor.rename`, a long state whose list is `places`: `path`, `oldName`, `newName`, `isSearching`, `isValid`, `isBeingMade`, `referenceCount` and `fileCount` as row 3 has them, `conflictCount` and `hasMoreConflicts`, `placeCount` and
     `firstPlace`, and `hasOmittedPlaces` for those in files the agent may not read. `arePlacesListed` is false until the lines were looked up, which is done before an agent reads. A place in a closed file that has another text by then has no line.
+    What is drawn is told by `drawnName`, the text in place of the name, or `null` while the text's own is drawn; `marks`, which is `none`, `start`, `typing` or `invalid`; and `drawnIn`, with `path`, `placeCount` and
+    `conflictCount` for each file whose places an editor shows now, without those that the agent may not read.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and
   Include strings. OPTCSHARP-004 has two rows about rename: "Rename asynchronously" is left out there, and "Where
   should the rename UI be shown?" has only its value "Show UI Inline", which is what this spec describes, so the row is not

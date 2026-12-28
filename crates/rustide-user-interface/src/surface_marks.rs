@@ -7,7 +7,7 @@ use rustide_editor::TextMarks;
 use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors};
 
-use crate::{MarkNote, MarkTrack, MarkWords, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
+use crate::{MarkBorder, MarkNote, MarkTrack, MarkWords, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
 
 /// What features have put on the text of a [`crate::TextSurface`]: the marks (QUICKFIND-014), where those of the scroll bar are, and the area that a search is
 /// limited to (QUICKFIND-038). The surface keeps one of these, hands on what features set, and asks for the columns to draw in the lines in view.
@@ -32,8 +32,8 @@ pub struct SurfaceMarks {
 pub struct ColoredMarks<Place> {
     /// The color.
     pub color: ThemeColor,
-    /// The color of the border inside their edges, if they have one.
-    pub border: Option<ThemeColor>,
+    /// The border inside their edges, if they have one.
+    pub border: Option<MarkBorder<ThemeColor>>,
     /// Where they are.
     pub places: Vec<Place>,
 }
@@ -116,7 +116,11 @@ impl SurfaceMarks {
         let known: Vec<_> = self.kinds.iter().filter(|(_, marks)| text.knows(marks)).map(|(kind, marks)| (kind, marks, text.map_from(marks))).collect();
         let mut drawn: Vec<ColoredMarks<(Row, Range<usize>)>> = known
             .iter()
-            .map(|(kind, ..)| ColoredMarks { color: (kind.fill)(colors), border: kind.border.map(|border| border(colors)), places: Vec::new() })
+            .map(|(kind, ..)| ColoredMarks {
+                color: (kind.fill)(colors),
+                border: kind.border.map(|border| border.map(|color| color(colors))),
+                places: Vec::new(),
+            })
             .collect();
         if known.is_empty() {
             return drawn;

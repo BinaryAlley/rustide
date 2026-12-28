@@ -295,6 +295,35 @@ fn render_when_a_document_changes_should_give_its_label_the_room_it_needs_now() 
     assert!(dirty > clean, "the label has a star more: {clean}, then {dirty}");
 }
 
+/// Covers RENAME-011: a document with a change that is only drawn has the star in its tab, and is no changed document.
+#[test]
+fn render_when_a_document_shows_a_preview_should_have_the_star_without_unsaved_changes() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (_solution, documents, created) = shell(&context, |_| true).expect("the commands are new");
+    choose(&context, NEW_TABS_TO_THE_RIGHT, json!(true));
+    for name in ["notes.txt", "other.txt"] {
+        run(&context, OPEN_FILE, Some(&file(name)));
+    }
+    let mut window = open_window(&mut context, &documents);
+    let clean = pitch(&mut window, "notes.txt", "other.txt");
+    let view = created.borrow().first().cloned().expect("the first document has a view");
+
+    // Act
+    context.update(|app| {
+        view.update(app, |fake, view_context| {
+            fake.has_preview = true;
+            view_context.notify();
+        });
+    });
+    window.run_until_parked();
+
+    // Assert
+    assert!(pitch(&mut window, "notes.txt", "other.txt") > clean, "the label has a star more");
+    let is_dirty = context.read(|app| documents.read(app).find(&file("notes.txt")).map(|entry| entry.is_dirty(app)));
+    assert_eq!(is_dirty, Some(false));
+}
+
 /// Returns the color's name in the state of the open document called `name`; `None` when the document or its color is missing from the state.
 fn color_of(context: &TestAppContext, name: &str) -> Option<Value> {
     color_at_path(context, &file(name))

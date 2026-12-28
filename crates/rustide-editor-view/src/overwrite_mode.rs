@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId};
-use rustide_editor::{EditorModel, Selection, Selections, TypingMode, visual_column};
+use rustide_editor::{EditorModel, Selection, Selections, TypingMode};
 use rustide_text::ByteOffset;
 use rustide_theme::Theme;
 use rustide_user_interface::{CommandDispatcher, Setting, TooltipView, text_width, to_color, to_pixels};
@@ -128,9 +128,7 @@ fn toggle(arguments: &CommandArguments, app: &mut App) {
 /// (OVERWRITE-020).
 pub(crate) fn columns_of_wide_caret(model: &EditorModel, selection: Selection) -> Option<usize> {
     let overwritten = model.overwritten_by_typing(selection)?;
-    let snapshot = model.snapshot();
-    let column = |offset: ByteOffset| visual_column(&snapshot, offset, model.settings().column_layout());
-    Some(column(overwritten.end).saturating_sub(column(overwritten.start)).max(1))
+    Some(model.visual_column(overwritten.end).saturating_sub(model.visual_column(overwritten.start)).max(1))
 }
 
 #[cfg(test)]
