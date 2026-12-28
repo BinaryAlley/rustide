@@ -84,6 +84,7 @@ The work comes in stages:
   - When a part of a piece is deleted, the rest keeps the line.
   - When all of a piece is deleted or replaced, its diagnostic goes at once.
   - An empty one moves behind text typed at it, since it says what is missing behind the text (observed 2026-12-28). It goes when text on both sides of it is deleted in one edit.
+    White space and line breaks typed there leave it at its place, because they are not the text that it is missing behind (decision; DIAG-027).
 - **DIAG-021** — When an answer comes, it replaces all diagnostics of the document in one frame. An answer for an older version is moved
   forward by the rule of DIAG-020 or dropped (AGENTS.md rule 25), and never takes the place of one for a newer version. Undo and Redo
   are edits like any other.
@@ -285,7 +286,6 @@ Observed 2026-12-28; sizes and colors under question 6.
 - Links in the box that fix the problem, the light bulb, and opening the help from the box.
 - Diagnostics of files that are not open, and those of other languages.
 - Analyzers and their settings "Run background code analysis for" and "Show compiler errors and warnings for" (OPTCSHARP-004): stage 5.
-- Moving from one diagnostic to the next in the text.
 
 ## Open questions
 
