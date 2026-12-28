@@ -369,7 +369,7 @@ impl GlobalShell {
     }
 
     /// Starts to change `files` as [`Self::start_change`] does, on behalf of `origin`.
-    fn start_change_for(&self, origin: CommandOrigin, title: &'static str, files: Vec<FileEdits>) -> StartedChange {
+    pub(crate) fn start_change_for(&self, origin: CommandOrigin, title: &'static str, files: Vec<FileEdits>) -> StartedChange {
         let outcome: Rc<RefCell<Option<Result<(), FileChangesError>>>> = Rc::default();
         let told = Rc::clone(&outcome);
         let waiting = self.context.update(|app| {

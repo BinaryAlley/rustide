@@ -6,7 +6,7 @@ use std::{fs, path::Path};
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_host_protocol::{DocumentChange, FileEdits, Utf16Offset};
 use rustide_testkit::link_folder;
-use rustide_user_interface::{FileChangesError, FilesInChange, OUTSIDE_REFUSAL, UndoDirection};
+use rustide_user_interface::{AgentConnections, AgentFolders, FileChangesError, FilesInChange, FolderPlace, OUTSIDE_REFUSAL, UndoDirection};
 
 use crate::global_shell::{GlobalShell, StartedChange, file_edits};
 
@@ -423,4 +423,39 @@ fn change_files_when_an_agent_may_not_use_a_file_should_say_so_first() {
         assert_eq!(outcome, Err(FileChangesError::Refused { refusal: OUTSIDE_REFUSAL.to_owned() }));
         assert_eq!(shell.open_names(), ["a.txt"]);
     }
+}
+
+/// Covers QUICKACT-030: whenever the connection of the agent ends before the change, the change is given up, also when the files are open for it already. None
+/// is changed then, and what was opened is closed again.
+#[test]
+fn change_files_when_the_connection_of_the_agent_ends_should_change_all_or_none() {
+    let connection = AgentConnectionId::new(7);
+    let (mut given_up_count, mut open_count) = (0, 0);
+    for step_count in 0..200 {
+        // Arrange
+        let shell = shell();
+        let folder = shell.path("a.txt").with_file_name("");
+        shell.context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(&folder).follow()]));
+        let started = shell.start_change_for(CommandOrigin::Agent(Some(connection)), TITLE, edits(&shell, &NAMES));
+        let has_more = (0..step_count).all(|_| shell.context.executor().tick());
+        let is_open = shell.open_names().len() > 1;
+
+        // Act
+        shell.context.update(|app| AgentConnections::end(app, connection));
+        shell.context.run_until_parked();
+
+        // Assert
+        if started.outcome() == Some(Ok(())) {
+            assert_eq!(shell.texts(NAMES), ALL_AFTER, "after {step_count} steps");
+        } else {
+            given_up_count += 1;
+            open_count += usize::from(is_open);
+            assert_eq!(started.outcome(), Some(Err(FileChangesError::GivenUp)), "after {step_count} steps");
+            assert_eq!((shell.texts(NAMES), shell.open_names()), (ALL_BEFORE.map(str::to_owned), vec!["a.txt".to_owned()]), "after {step_count} steps");
+        }
+        if !has_more {
+            break;
+        }
+    }
+    assert!(open_count > 0, "{given_up_count} were given up, none of them with open files");
 }

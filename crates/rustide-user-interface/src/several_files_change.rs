@@ -11,8 +11,8 @@ use rustide_text::{EncodingDetection, ReversibleEdits, TextSnapshot, TextVersion
 use rustide_workspace::{ExpectedText, FileToChange, TextFile};
 
 use crate::{
-    ChangedFile, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, FileHold, FilesInChange, GlobalActions, OpenFiles, ReadingTurns,
-    SystemEncoding, UndoDirection,
+    AgentConnections, ChangedFile, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, FileHold, FilesInChange, GlobalActions, OpenFiles,
+    ReadingTurns, SystemEncoding, UndoDirection,
     document_editors::{editor_for, main_document_well, open_documents},
     drop_in_background,
     files_in_change::{FileKey, file_key},
@@ -236,8 +236,13 @@ impl SeveralFilesChange {
     ///
     /// # Errors
     ///
-    /// Returns which document stands in the way, such as because it was edited meanwhile. None is changed then.
+    /// Returns which document stands in the way, such as because it was edited meanwhile, or that the agent that wants the change is gone. None is changed
+    /// then.
     fn go_on(&self, documents: &mut [DocumentToChange], app: &mut App) -> Result<Vec<ChangeToWorkOut>, FileChangesError> {
+        // Reading and opening takes time, in which the connection can end or MCP can be switched off (QUICKACT-030).
+        if AgentConnections::has_ended(app, self.origin) {
+            return Err(FileChangesError::GivenUp);
+        }
         let open_files = OpenFiles::now(app);
         let mut missing = Vec::new();
         for (place, document) in documents.iter_mut().enumerate() {
