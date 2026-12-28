@@ -14,7 +14,9 @@ use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, Subscri
 use rustide_commands::CommandOrigin;
 use rustide_language::DocumentDiagnostics;
 use rustide_text::TextSnapshot;
-use rustide_workspace::{EntryPlace, EntryProject, EntrySources, ErrorListEntryId, ListedEntry, LiveReport, Severity, SharedErrorList, SolutionTree};
+use rustide_workspace::{
+    EntryPlace, EntryProject, EntrySources, ErrorListEntryId, ErrorListSnapshot, ListedEntry, LiveReport, Severity, SharedErrorList, SolutionTree,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -335,7 +337,9 @@ impl ErrorListService {
     /// Empties the list, as closing the solution does (ERRORLIST-036), except for what is wrong in documents that stay open (DIAG-051).
     pub(crate) fn clear(app: &mut App) {
         Self::change(app, |this, context| {
-            drop_in_background((this.list.clear(), this.selection.clear(), this.arranged.take()), context);
+            // Until it is worked out what is shown of the entries that stay, none are: those that the user has hidden must not show in between.
+            let nothing = ErrorListRows::new(ErrorListSnapshot::default(), |severity| SettingsRegistry::get(context, shown_setting(severity)));
+            drop_in_background((this.list.clear(), this.selection.clear(), this.arranged.replace(nothing)), context);
             this.arrange_afresh(context);
             this.catch_up_at_once(context);
         });
@@ -621,11 +625,16 @@ impl ErrorListService {
         context.notify();
     }
 
-    /// Starts a round in the background that works out what is shown of the entries as they are now.
+    /// Starts a round in the background that works out what is shown of the entries.
+    ///
+    /// What the user chose to see is read once whoever runs this has ended: closing a solution does, while the solution cannot be read (ERRORLIST-036).
     fn start_round(&mut self, context: &mut Context<'_, Self>) {
-        self.is_round_outdated = false;
-        let (snapshot, mut chosen, changes) = (self.list.snapshot(), self.chosen_view(context), self.filter_changes.clone());
         self.round = Some(context.spawn(async move |service, task_context| {
+            let started = service.update(task_context, |this, update_context| {
+                this.is_round_outdated = false;
+                (this.list.snapshot(), this.chosen_view(update_context), this.filter_changes.clone())
+            });
+            let Ok((snapshot, mut chosen, changes)) = started else { return };
             let working = task_context.background_spawn(async move {
                 for change in changes {
                     chosen.showing.filters.apply(change, &snapshot);
