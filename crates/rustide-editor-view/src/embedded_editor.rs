@@ -233,6 +233,11 @@ impl Embedding {
         self.inside.as_ref().is_some_and(|inside| inside.compared.is_none())
     }
 
+    /// Returns whether this editor shows the text that a file would have after a change (QUICKACT-011).
+    pub(crate) fn is_after_change(&self) -> bool {
+        self.compared_role().is_some_and(|role| role.lone == Some(LoneText::AfterChange))
+    }
+
     /// Returns whether this editor is drawn between the lines of another one: an embedded editor, or one of a comparison there. It then has no navigation bar,
     /// zoom box and reference hints of its own (PEEK-005, COMPARE-087).
     pub(crate) fn is_between_lines(&self) -> bool {

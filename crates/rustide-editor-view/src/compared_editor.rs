@@ -415,7 +415,8 @@ impl EditorView {
     /// Lets the text have no regions that can be collapsed, when it is one of a comparison (COMPARE-038) and not alone in a
     /// dialog.
     pub(crate) fn stop_outlining_in_comparison(&mut self) {
-        if self.embedding.compared_role().is_some_and(|role| role.lone != Some(LoneText::AfterChange))
+        if self.compared_side().is_some()
+            && !self.embedding.is_after_change()
             && let Ok(model) = self.model_mut()
         {
             model.stop_outlining();

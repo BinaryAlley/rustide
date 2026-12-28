@@ -306,6 +306,19 @@ fn dialog_when_it_is_drawn_should_mark_the_changed_places() {
     assert!(second_width > first_width, "it has more characters: {places:?}");
 }
 
+/// Covers QUICKACT-011: below the code is where the caret is, and nothing else about the text.
+#[test]
+fn dialog_when_it_is_drawn_should_tell_only_the_place_of_the_caret() {
+    // Arrange
+    let (_shell, mut dialog) = shell_with_dialog().expect("the dialog opens");
+
+    // Act
+    let shown = ["editor-caret-position", "editor-indentation", "editor-line-ending", "editor-zoom-box"].map(|name| dialog.debug_bounds(name).is_some());
+
+    // Assert
+    assert_eq!(shown, [true, false, false, false]);
+}
+
 /// Covers QUICKACT-011: a place out of view comes into view when its row is selected, also in a long file with very many of them.
 #[test]
 fn select_previewed_change_when_the_place_is_far_away_should_show_it() {

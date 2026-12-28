@@ -566,7 +566,7 @@ impl EditorView {
     }
 
     /// Returns the items at the right end of the bottom bar that the settings ask for: the caret position, what typing does, the indentation and the line
-    /// ending (EDITOR-041).
+    /// ending (EDITOR-041). The dialog Preview Changes has only the caret position (QUICKACT-011).
     fn render_editing_context(&self, model: &EditorModel, theme: &Theme, window: &Window) -> Vec<AnyElement> {
         let shows = |item: EditorSwitch| self.followed_settings.shows_in_bottom_bar(item);
         let boxed = |selector: &'static str, text: &'static str| {
@@ -591,8 +591,10 @@ impl EditorView {
         });
         let selection_count = self.render_selection_count(model, theme, window);
         let typing_mode = self.render_typing_mode(theme, window);
-        let indentation = shows(EditorSwitch::ShowIndentation).then(|| boxed("editor-indentation", model.settings().indentation.short_name()));
-        let line_ending = shows(EditorSwitch::ShowLineEndings).then(|| boxed("editor-line-ending", model.line_ending().name()));
+        let tells_format = !self.embedding.is_after_change();
+        let indentation =
+            (tells_format && shows(EditorSwitch::ShowIndentation)).then(|| boxed("editor-indentation", model.settings().indentation.short_name()));
+        let line_ending = (tells_format && shows(EditorSwitch::ShowLineEndings)).then(|| boxed("editor-line-ending", model.line_ending().name()));
         selection_count.into_iter().chain(position).chain(typing_mode).chain(indentation).chain(line_ending).collect()
     }
 
