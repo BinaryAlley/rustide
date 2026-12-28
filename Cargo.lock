@@ -5471,6 +5471,7 @@ dependencies = [
  "rustide-debug-adapter",
  "rustide-editor",
  "rustide-editor-view",
+ "rustide-host-protocol",
  "rustide-text",
  "rustide-theme",
  "rustide-user-interface",

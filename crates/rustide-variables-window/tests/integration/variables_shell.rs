@@ -20,7 +20,7 @@ use rustide_user_interface::{
     register_shell_commands, register_shell_states,
 };
 use rustide_variables_window::register_variables_windows;
-use rustide_workspace::HostLaunchOptions;
+use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
 /// How long a test waits for the fake debugger, which answers on a thread of its own. It only guards against a test hanging.
@@ -219,6 +219,24 @@ impl VariablesShell {
     /// Returns the value of the setting `name` as the settings hold it, or null while the user has chosen nothing.
     pub(crate) fn setting(&self, name: &'static str) -> Value {
         self.context.read(|app| SettingsRegistry::get(app, &Setting { name, default: Value::Null, description: "" }))
+    }
+
+    /// Opens the solution `files` without waiting for anything.
+    pub(crate) fn begin_opening(&self, files: &SolutionOnDisk) {
+        let load = files.load();
+        self.context.update(|app| self.solution.update(app, |solution, context| solution.open_load(load, context)));
+    }
+
+    /// Opens the solution `files` and lets it load.
+    pub(crate) fn open_solution(&self, files: &SolutionOnDisk) {
+        self.begin_opening(files);
+        self.context.run_until_parked();
+    }
+
+    /// Closes the open solution and lets everything that follows come to its end.
+    pub(crate) fn close_solution(&self) {
+        self.context.update(|app| self.solution.update(app, SolutionService::close));
+        self.context.run_until_parked();
     }
 
     /// Returns the text on the clipboard.

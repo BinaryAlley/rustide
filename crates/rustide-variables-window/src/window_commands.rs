@@ -72,7 +72,7 @@ const RUNS_AND_READS_PROGRAM: AgentAccess =
 /// The argument that names a window.
 const WINDOW_PARAMETER: CommandParameter = CommandParameter {
     name: "window",
-    description: "The window: locals or autos. Without it, the one that was used last.",
+    description: "The window: locals, autos, or watch-1 to watch-4. Without it, the one that was used last.",
     kind: ParameterKind::Text,
     is_required: false,
 };
@@ -80,7 +80,7 @@ const WINDOW_PARAMETER: CommandParameter = CommandParameter {
 /// The argument that names a row.
 const ROW_PARAMETER: CommandParameter = CommandParameter {
     name: "row",
-    description: "The id of a row, as the state debug.locals, debug.autos or debug.value-at-pointer has it. It has to be given.",
+    description: "The id of a row, as the state of its window, such as debug.locals, or debug.value-at-pointer has it. It has to be given.",
     kind: ParameterKind::Text,
     is_required: false,
 };
@@ -88,7 +88,7 @@ const ROW_PARAMETER: CommandParameter = CommandParameter {
 /// The argument that names a window or the box, for the command that opens rows of both.
 const LIST_PARAMETER: CommandParameter = CommandParameter {
     name: "window",
-    description: "Where the row is: locals or autos, or value for the box with the value at the pointer. Without it, the window that was used last.",
+    description: "Where the row is: locals, autos, or watch-1 to watch-4, or value for the box with the value at the pointer. Without it, the window that was used last.",
     kind: ParameterKind::Text,
     is_required: false,
 };
@@ -160,7 +160,9 @@ fn acting(
     Rc::new(move |arguments, handler_app| {
         acted_on.update(handler_app, |this, context| {
             let kind = match arguments.get("window") {
-                Some(name) => VariablesWindowKind::from_name(name).ok_or_else(|| format!("window must be locals or autos, not \"{name}\"."))?,
+                Some(name) => {
+                    VariablesWindowKind::from_name(name).ok_or_else(|| format!("window must be locals or autos, or watch-1 to watch-4, not \"{name}\"."))?
+                }
                 None => this.last_used(),
             };
             work(this, kind, arguments, context)
@@ -183,7 +185,9 @@ fn register_row_commands(app: &mut App, service: &Entity<VariablesService>) -> R
     let toggle: CommandHandler = Rc::new(move |arguments, handler_app| {
         toggled.update(handler_app, |this, context| {
             let list = match arguments.get("window") {
-                Some(name) => VariablesList::from_name(name).ok_or_else(|| format!("window must be locals, autos or value, not \"{name}\"."))?,
+                Some(name) => {
+                    VariablesList::from_name(name).ok_or_else(|| format!("window must be locals, autos, watch-1 to watch-4, or value, not \"{name}\"."))?
+                }
                 None => this.last_used().into(),
             };
             this.toggle(list, row_argument(arguments)?, context)
@@ -244,6 +248,6 @@ pub(crate) fn context_menu(service: &VariablesService, kind: VariablesWindowKind
 /// # Errors
 ///
 /// Returns that none is given.
-fn row_argument(arguments: &CommandArguments) -> Result<&str, String> {
+pub(crate) fn row_argument(arguments: &CommandArguments) -> Result<&str, String> {
     arguments.get("row").ok_or_else(|| "The argument row is missing.".to_owned())
 }

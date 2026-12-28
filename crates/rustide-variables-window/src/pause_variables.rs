@@ -65,6 +65,11 @@ impl PauseVariables {
         list.failure = Some(reason);
     }
 
+    /// Adds `value` as `id`. It is in no list: a watch has its value here, which is no variable of the frame.
+    pub(crate) fn add_value(&mut self, id: NodeId, value: Arc<DebuggedVariable>) {
+        self.nodes.insert(id, value);
+    }
+
     /// Adds the next part of the members of `owner`, whose numbers are in `numbers`. No part has more than was asked for, and one without members is the last.
     pub(crate) fn add_members(&mut self, owner: NodeId, mut members: Vec<DebuggedVariable>, numbers: &mut NodeNumbers) {
         let part = usize::try_from(PART).unwrap_or(usize::MAX);

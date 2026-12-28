@@ -15,7 +15,7 @@ use rustide_user_interface::{DebugPhase, DebugService, DebuggedVariables, Docume
 use rustide_workspace::{PausedFrames, SourcePosition};
 
 use crate::{
-    member_list::{MemberList, PART},
+    member_list::{MemberList, MemberOwner, PART},
     node_numbers::{MethodNumbers, NodeId, NodeNumbers},
     pause_variables::PauseVariables,
     pointed_variable::{PointedVariable, WishedMembers},
@@ -26,6 +26,9 @@ use crate::{
     variables_list::VariablesList,
     variables_view::VariablesView,
     variables_window_kind::VariablesWindowKind,
+    watch::Watch,
+    watch_lists::{WatchLists, WatchPlace},
+    watch_number::PerWatch,
 };
 
 /// Whether whole numbers are shown in hexadecimal (VARIABLES-066).
@@ -50,11 +53,14 @@ const NO_STATEMENT: &str = "The variables of the statement are listed when its f
 /// Why a row cannot be opened while the program runs.
 const ONLY_WHILE_PAUSED: &str = "What is inside can be fetched only while the program is paused.";
 
+/// Why a row below a dimmed watch cannot be opened (VARIABLES-128).
+const OF_AN_EARLIER_MOMENT: &str = "This value is of an earlier moment. Evaluate the expression again to look inside.";
+
 /// The frame whose variables are shown, as the debugger told it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShownFrame {
     /// The number of the pause.
-    pause: u64,
+    pub(crate) pause: u64,
     /// The debugger's name for the frame.
     id: CallFrameId,
     /// The method.
@@ -64,12 +70,12 @@ pub(crate) struct ShownFrame {
     /// Where the statement begins that the frame is at.
     statement: SourcePosition,
     /// Whether it is the newest call of its thread, which is the current one of a pause until the user chooses another.
-    is_newest: bool,
+    pub(crate) is_newest: bool,
 }
 
 impl ShownFrame {
     /// Returns whether both frames are in the same method of the same file.
-    fn is_in_method_of(&self, other: &Self) -> bool {
+    pub(crate) fn is_in_method_of(&self, other: &Self) -> bool {
         self.method == other.method && self.path == other.path
     }
 }
@@ -115,7 +121,7 @@ struct AskedMembers {
     /// How many of the first ones are left out.
     first: u32,
     /// The value that they are inside of; `None` for the variables of the frame.
-    owner: Option<NodeId>,
+    owner: Option<MemberOwner>,
 }
 
 /// The variables of the frame while the debugger is asked for one group of them after the other. They are shown once all have come.
@@ -168,7 +174,7 @@ impl FrameVariables {
 #[derive(Debug)]
 pub(crate) struct VariablesService {
     /// The debugging session.
-    debug: Entity<DebugService>,
+    pub(crate) debug: Entity<DebugService>,
     /// The open documents, which have the text for Autos.
     pub(crate) documents: Entity<DocumentWell>,
     /// The frame that is shown, or was before the program ran on.
@@ -189,7 +195,7 @@ pub(crate) struct VariablesService {
     newest: Option<NewestCall>,
     /// The variables with which those of the frame are compared; `None` when nothing counts as changed.
     pub(crate) compared: Option<Arc<PauseVariables>>,
-    /// What the debugger is asked for.
+    /// What the debugger is asked for: variables of the frame, and members of them and of the watches.
     asked: Vec<AskedMembers>,
     /// The variables of the frame until all of them have come.
     coming: FrameVariables,
@@ -203,6 +209,10 @@ pub(crate) struct VariablesService {
     locals: VariablesView,
     /// What Autos shows.
     autos: VariablesView,
+    /// What Watch 1 to Watch 4 show.
+    pub(crate) watch_views: PerWatch<VariablesView>,
+    /// The expressions of Watch 1 to Watch 4 with their values.
+    pub(crate) watches: WatchLists,
     /// What the box with the value at the pointer shows.
     pub(crate) boxed: VariablesView,
     /// The value that the box is for, while it is there.
@@ -262,6 +272,8 @@ impl VariablesService {
             search: None,
             locals: VariablesView::default(),
             autos: VariablesView::default(),
+            watch_views: PerWatch::default(),
+            watches: WatchLists::default(),
             boxed: VariablesView::default(),
             pointed: None,
             wished: None,
@@ -279,6 +291,7 @@ impl VariablesService {
         match list.into() {
             VariablesList::Window(VariablesWindowKind::Locals) => &self.locals,
             VariablesList::Window(VariablesWindowKind::Autos) => &self.autos,
+            VariablesList::Window(VariablesWindowKind::Watch(number)) => self.watch_views.of(number),
             VariablesList::Value => &self.boxed,
         }
     }
@@ -288,6 +301,7 @@ impl VariablesService {
         match list.into() {
             VariablesList::Window(VariablesWindowKind::Locals) => &mut self.locals,
             VariablesList::Window(VariablesWindowKind::Autos) => &mut self.autos,
+            VariablesList::Window(VariablesWindowKind::Watch(number)) => self.watch_views.of_mut(number),
             VariablesList::Value => &mut self.boxed,
         }
     }
@@ -300,6 +314,9 @@ impl VariablesService {
     /// Notes that `kind` is the window that is used now.
     pub(crate) const fn use_window(&mut self, kind: VariablesWindowKind) {
         self.last_used = kind;
+        if let VariablesWindowKind::Watch(number) = kind {
+            self.watches.last_used = number;
+        }
     }
 
     /// Returns whether whole numbers are shown in hexadecimal.
@@ -307,7 +324,15 @@ impl VariablesService {
         self.is_hexadecimal
     }
 
-    /// Returns whether something is asked for whose answer changes the rows.
+    /// Returns whether something is asked for whose answer changes the rows of the window `kind`.
+    pub(crate) fn is_window_fetching(&self, kind: VariablesWindowKind) -> bool {
+        match kind {
+            VariablesWindowKind::Watch(number) => self.is_watch_fetching(number),
+            VariablesWindowKind::Locals | VariablesWindowKind::Autos => self.is_fetching(),
+        }
+    }
+
+    /// Returns whether something is asked for whose answer changes the variables of the frame.
     pub(crate) fn is_fetching(&self) -> bool {
         self.awaits_frames || (self.is_paused && (!self.shown.has_answer() || self.shown.is_fetching()))
     }
@@ -346,19 +371,24 @@ impl VariablesService {
             (VariableRowKey::Variable(id), Some(_)) | (VariableRowKey::More(id), _) => id,
             (VariableRowKey::Variable(_) | VariableRowKey::Note(_) | VariableRowKey::FrameNote, _) => return Err("This row has nothing inside.".to_owned()),
         };
-        self.check_can_change(is_dimmed)?;
-        let is_known = self.shown.list(Some(id)).is_some_and(|members| members.is_listed);
+        let watch = self.watch_with(list, key);
+        self.check_can_change(watch, is_dimmed)?;
+        let members = self.variables_with(watch).list(Some(id));
+        let is_known = members.is_some_and(|known| known.is_listed);
         let needs_debugger = matches!(key, VariableRowKey::More(_)) || (is_expanded == Some(false) && !is_known);
         if needs_debugger && !self.is_paused {
             return Err(ONLY_WHILE_PAUSED.to_owned());
         }
-        let given = self.shown.list(Some(id)).map_or(0, |members| members.parts);
+        if needs_debugger && watch.is_some_and(|place| self.is_out_of_date(place)) {
+            return Err(OF_AN_EARLIER_MOMENT.to_owned());
+        }
+        let given = members.map_or(0, |known| known.parts);
         if matches!(key, VariableRowKey::More(_)) && self.view(list).expanded.get(&id).is_some_and(|wanted| *wanted > given) {
             return Err("The next members are being fetched already.".to_owned());
         }
         // Closing the row in one window asks for nothing, also when it is open in the other one (VARIABLES-062).
         if is_expanded == Some(false) {
-            self.shown.forget_failure(id);
+            self.variables_with_mut(watch).forget_failure(id);
         }
         let expanded = &mut self.view_mut(list).expanded;
         match key {
@@ -374,23 +404,46 @@ impl VariablesService {
             }
         }
         if let VariablesList::Window(kind) = list {
-            self.last_used = kind;
+            self.use_window(kind);
         }
         self.rebuild(context);
         Ok(())
     }
 
+    /// Returns the watch that the row `key` of `list` belongs to, if it does to one.
+    fn watch_with(&self, list: VariablesList, key: VariableRowKey) -> Option<WatchPlace> {
+        let VariablesList::Window(VariablesWindowKind::Watch(window)) = list else { return None };
+        let VariableRowKey::Variable(id) = self.view(list).rows.root_of(key)?.key else { return None };
+        Some(WatchPlace { window, id })
+    }
+
+    /// Returns whether the value of the watch at `place` is of an earlier moment.
+    fn is_out_of_date(&self, place: WatchPlace) -> bool {
+        self.watches.watch(place).is_some_and(|watch| !watch.is_current())
+    }
+
+    /// Returns the variables that have the members of a value: those of `watch`, or those of the frame.
+    fn variables_with(&self, watch: Option<WatchPlace>) -> &PauseVariables {
+        watch.and_then(|place| self.watches.watch(place)).map_or(&self.shown, Watch::variables)
+    }
+
+    /// Returns the variables that take what is fetched of the members of a value: those of `watch`, or those of the frame.
+    fn variables_with_mut(&mut self, watch: Option<WatchPlace>) -> &mut PauseVariables {
+        watch.and_then(|place| self.watches.watch_mut(place)).map_or(&mut self.shown, |found| &mut found.shown)
+    }
+
     /// Checks whether a row, which `is_dimmed` or not, can be opened and closed. A row of the pause before cannot while the variables of the present one are
-    /// awaited: the change would show only once they have come, or never (VARIABLES-062).
+    /// awaited: the change would show only once they have come, or never (VARIABLES-062). A row below `watch` can when the value of the watch is an old one, of
+    /// which nothing is awaited (VARIABLES-128).
     ///
     /// # Errors
     ///
     /// Returns why not.
-    fn check_can_change(&self, is_dimmed: bool) -> Result<(), String> {
-        if self.is_paused && is_dimmed {
+    fn check_can_change(&self, watch: Option<WatchPlace>, is_dimmed: bool) -> Result<(), String> {
+        if self.is_paused && is_dimmed && !watch.is_some_and(|place| self.is_out_of_date(place)) {
             return Err("This row is of the pause before. The variables of this one are still being fetched.".to_owned());
         }
-        if !self.is_paused && !self.shown.has_answer() {
+        if watch.is_none() && !self.is_paused && !self.shown.has_answer() {
             return Err(ONLY_WHILE_PAUSED.to_owned());
         }
         Ok(())
@@ -405,7 +458,7 @@ impl VariablesService {
         let shown = self.view(kind);
         let selected = shown.selection.current_selected(&shown.rows).ok_or("No variable is selected.")?;
         let (parent, is_dimmed) = shown.rows.parent_of(selected).map(|row| (row.key, row.is_dimmed)).ok_or("The selected row is inside of no other.")?;
-        self.check_can_change(is_dimmed)?;
+        self.check_can_change(self.watch_with(kind.into(), parent), is_dimmed)?;
         let view = self.view_mut(kind);
         if let VariableRowKey::Variable(id) = parent {
             view.expanded.remove(&id);
@@ -429,7 +482,7 @@ impl VariablesService {
     /// Frees what a selection let go of, and shows the window `kind` as it is now.
     fn after_selecting(&mut self, kind: VariablesWindowKind, released: Option<VariableRows>, context: &mut Context<'_, Self>) {
         drop_in_background(released, context);
-        self.last_used = kind;
+        self.use_window(kind);
         context.notify();
     }
 }
@@ -492,11 +545,11 @@ impl VariablesService {
         self.newest = None;
         self.compared = None;
         self.begin_method(context);
-        for kind in VariablesWindowKind::ALL {
-            let view = self.view_mut(kind);
+        for view in [&mut self.locals, &mut self.autos] {
             view.rows = VariableRows::default();
             view.message = None;
         }
+        self.forget_watch_values();
         self.close_value();
         self.wake_waiting();
         context.notify();
@@ -524,8 +577,7 @@ impl VariablesService {
                 newest.numbers = Some(known);
             }
         }
-        for kind in VariablesWindowKind::ALL {
-            let view = self.view_mut(kind);
+        for view in [&mut self.locals, &mut self.autos] {
             view.expanded.clear();
             let released = view.selection.clear();
             drop_in_background(released, context);
@@ -550,6 +602,7 @@ impl VariablesService {
 
     /// Asks for the variables of `frame`, which is the current one now. The rows before stay, dimmed, until these are there (VARIABLES-062).
     fn show_frame(&mut self, frame: ShownFrame, context: &mut Context<'_, Self>) {
+        self.begin_watch_frame(&frame, context);
         self.leave_frame();
         if !self.frame.as_ref().is_some_and(|before| before.is_in_method_of(&frame)) {
             self.change = FrameChange::OtherMethod;
@@ -567,6 +620,7 @@ impl VariablesService {
         self.forget_asked(context);
         self.find_names(context);
         self.ask_for_frame(context);
+        self.evaluate_next(context);
         self.rebuild(context);
     }
 
@@ -584,6 +638,7 @@ impl VariablesService {
     fn ask_again(&mut self, context: &mut Context<'_, Self>) {
         self.forget_asked(context);
         self.shown.forget_asked();
+        self.watches.all_mut().for_each(|watch| watch.shown.forget_asked());
         if !self.shown.has_answer() {
             self.ask_for_frame(context);
         }
@@ -593,6 +648,7 @@ impl VariablesService {
     /// Asks for the variables of the frame again, because an expression can have changed them (IMMEDIATE-013). The rows stay as they are, dimmed, until the new
     /// ones are there, and the open ones stay open (VARIABLES-062). What counts as changed is still what differs from the pause before (VARIABLES-063).
     fn read_again(&mut self, context: &mut Context<'_, Self>) {
+        self.begin_watch_change(context);
         if self.shown.has_answer() {
             self.leave_frame();
         } else {
@@ -602,6 +658,7 @@ impl VariablesService {
         self.wished = None;
         self.forget_asked(context);
         self.ask_for_frame(context);
+        self.evaluate_next(context);
         self.rebuild(context);
     }
 
@@ -621,7 +678,8 @@ impl VariablesService {
                 if let Some(position) = self.asked.iter().position(|asked| asked.set == set && asked.first == first) {
                     let AskedMembers { owner, .. } = self.asked.remove(position);
                     match owner {
-                        Some(id) => self.take_members(id, variables, context),
+                        Some(MemberOwner { id, watch: None }) => self.take_members(id, variables, context),
+                        Some(MemberOwner { id, watch: Some(place) }) => self.take_watch_members((place, id), set, variables, context),
                         None => self.take_group(variables, context),
                     }
                 }
@@ -664,8 +722,8 @@ impl VariablesService {
     }
 
     /// Asks the debugger for members of `owner`, which are in `set`: after the first `first`, at most `count`.
-    fn ask(&mut self, owner: Option<NodeId>, set: VariableSetId, (first, count): (u32, u32), context: &mut Context<'_, Self>) {
-        self.shown.ask(owner);
+    fn ask(&mut self, owner: Option<MemberOwner>, set: VariableSetId, (first, count): (u32, u32), context: &mut Context<'_, Self>) {
+        self.variables_with_mut(owner.and_then(|value| value.watch)).ask(owner.map(|value| value.id));
         self.asked.push(AskedMembers { set, first, owner });
         if let Err(error) = self.debug.update(context, |debug, debug_context| debug.list_variables(set, first, count, debug_context)) {
             tracing::debug!(%error, "the program ran on before its variables were asked for");
@@ -693,27 +751,40 @@ impl VariablesService {
         self.rebuild(context);
     }
 
-    /// Makes the rows of the box and of both windows anew, and asks for the members that an open row or the pointer still needs, unless an answer is awaited:
+    /// Makes the rows of the box and of all windows anew, and asks for the members that an open row or the pointer still needs, unless an answer is awaited:
     /// one row comes after the other, so that no more than one request holds up what the user does next (DEBUGRUN-027). Each answer comes here again.
     pub(crate) fn rebuild(&mut self, context: &mut Context<'_, Self>) {
-        let mut missing = self.rebuild_value();
+        let of_frame = |id| MemberOwner { id, watch: None };
+        let mut missing: Vec<MemberOwner> = self.rebuild_value().into_iter().map(of_frame).collect();
         for kind in VariablesWindowKind::ALL {
             missing.extend(self.rebuild_view(kind));
         }
-        missing.extend(self.wished_members());
-        let next = missing.into_iter().find_map(|id| self.shown.node(id).and_then(|variable| variable.members).map(|set| (id, set)));
-        if let Some((id, set)) = next.filter(|_| self.asked.is_empty()) {
-            let first = self.shown.list(Some(id)).map_or(0, MemberList::fetched);
-            self.ask(Some(id), set, (first, PART), context);
-        }
+        missing.extend(self.wished_members().map(of_frame));
+        self.ask_for_missing(missing, context);
         self.wake_waiting();
         context.notify();
     }
 
+    /// Asks the debugger for members of the first of the values `missing`, unless an answer is awaited. The variables of the frame come before all members.
+    pub(crate) fn ask_for_missing(&mut self, missing: Vec<MemberOwner>, context: &mut Context<'_, Self>) {
+        if !self.asked.is_empty() || !self.shown.has_answer() {
+            return;
+        }
+        let next = missing.into_iter().find_map(|owner| {
+            let variables = self.variables_with(owner.watch);
+            let set = variables.node(owner.id)?.members?;
+            Some((owner, set, variables.list(Some(owner.id)).map_or(0, MemberList::fetched)))
+        });
+        if let Some((owner, set, first)) = next {
+            self.ask(Some(owner), set, (first, PART), context);
+        }
+    }
+
     /// Makes the rows of the window `kind` anew, and returns the open values of which members have to be fetched.
-    fn rebuild_view(&mut self, kind: VariablesWindowKind) -> Vec<NodeId> {
+    fn rebuild_view(&mut self, kind: VariablesWindowKind) -> Vec<MemberOwner> {
         let failure = self.refusal.clone().or_else(|| self.shown.list(None).and_then(|list| list.failure.clone()));
         let names = match (kind, &self.names) {
+            (VariablesWindowKind::Watch(number), _) => return self.rebuild_watches(number),
             (VariablesWindowKind::Locals, _) => None,
             (VariablesWindowKind::Autos, StatementNames::Known(names)) => Some(names),
             (VariablesWindowKind::Autos, StatementNames::Unknown) => {
@@ -746,7 +817,7 @@ impl VariablesService {
         let view = self.view_mut(kind);
         view.rows = rows;
         view.message = failure;
-        missing
+        missing.into_iter().map(|id| MemberOwner { id, watch: None }).collect()
     }
 
     /// Looks in the background for the names in the statement that the frame is at, in the text of the open document (VARIABLES-064).

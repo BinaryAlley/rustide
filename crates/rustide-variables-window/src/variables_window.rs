@@ -8,9 +8,9 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
-    ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, DocumentWell, GroupPlace, ListRows as _,
-    MenuPopup, MenuPopupEvent, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry, ToolWindowEntry, dim_headings_while_running,
-    follow_column_setting, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, ColumnListPointerEvent, CommandDispatcher, DefaultPlace, DockingService, DocumentWell,
+    GroupPlace, ListRows as _, MenuPopup, MenuPopupEvent, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry, ToolWindowEntry,
+    dim_headings_while_running, follow_column_setting, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Map, Value, json};
 
@@ -25,12 +25,15 @@ use crate::{
     variables_toolbar::toolbar_items,
     variables_view::VariablesView,
     variables_window_kind::VariablesWindowKind,
+    watch_commands::{EVALUATE, register_watch_commands},
+    watching::begin_watching,
     window_commands::{SELECT_ROW, TOGGLE_ROW, VARIABLES_KEY_CONTEXT, context_menu, register_commands},
 };
 
-/// Adds Locals and Autos to `app`: their settings, their commands, the states `debug.locals` and `debug.autos`, and the tool windows in `docking`, which
-/// Debug > Windows shows; and the box with the value at the pointer, with its state `debug.value-at-pointer`, which every text editor shows. From then on the
-/// variables of a paused program are fetched at each pause. The text of a statement comes from `documents`.
+/// Adds Locals, Autos and Watch 1 to Watch 4 to `app`: their settings, their commands, their states, such as `debug.locals` and `debug.watch-1`, and the tool
+/// windows in `docking`, which Debug > Windows shows; what keeps the watches with the open solution; and the box with the value at the pointer, with its state
+/// `debug.value-at-pointer`, which every text editor shows. From then on the variables of a paused program are fetched at each pause. The text of a statement
+/// comes from `documents`.
 ///
 /// # Errors
 ///
@@ -41,6 +44,7 @@ pub fn register_variables_windows(app: &mut App, documents: &Entity<DocumentWell
     let service = app.new(|context| VariablesService::new(documents, context));
     SettingsRegistry::register(app, &KEEP_EXPANDED_OPEN).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     register_commands(app, &service)?;
+    register_watch_commands(app, &service)?;
     register_values(app, &service)?;
     register_value_state(app, &service)?;
     for kind in VariablesWindowKind::ALL {
@@ -52,7 +56,7 @@ pub fn register_variables_windows(app: &mut App, documents: &Entity<DocumentWell
         let entry = tool_window(ToolWindowEntry::new(kind.title(), &window, app), DefaultPlace::BelowDocuments(GroupPlace::new(kind.place())));
         register_tool_window(app, docking, kind.tool_window(), entry.closed_at_first(), kind.show_command())?;
     }
-    Ok(())
+    begin_watching(app, &service, docking)
 }
 
 /// One of the windows: the toolbar and the tree. What is shown, open and selected belongs to the [`VariablesService`].
@@ -75,7 +79,7 @@ struct VariablesWindow {
     /// The focus handle of the window.
     focus_handle: FocusHandle,
     /// The subscriptions to the variables, the list control and what dims its headings.
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
     /// The subscriptions that keep the columns as the setting says.
     _column_subscriptions: [Subscription; 2],
 }
@@ -91,6 +95,14 @@ impl VariablesWindow {
         let subscriptions = [
             context.observe(service, |this, _, observer_context| this.refresh(observer_context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<VariableRowKey>, list_context| this.handle_list_event(*event, list_context)),
+            context.subscribe(&list, |this, _, event: &ColumnListPointerEvent<VariableRowKey>, list_context| match event {
+                ColumnListPointerEvent::ButtonClicked { key, .. } => this.run_on_row(EVALUATE, *key, &[], list_context),
+                // There are no groups and no links, and the list was not asked to tell the rest.
+                ColumnListPointerEvent::ExpanderClicked(_)
+                | ColumnListPointerEvent::LinkClicked { .. }
+                | ColumnListPointerEvent::SortingAdded(_)
+                | ColumnListPointerEvent::RowHovered(_) => {}
+            }),
             dim_headings_while_running(&list, context),
         ];
         let column_subscriptions = follow_column_setting(&list, COLUMNS_SETTING, context);
@@ -221,7 +233,7 @@ impl VariablesWindow {
         }
         let view = self.view(app);
         insert_rows(&mut state, view, part);
-        state.insert("isFetching".to_owned(), json!(service.is_fetching()));
+        state.insert("isFetching".to_owned(), json!(service.is_window_fetching(self.kind)));
         state.insert("contextMenu".to_owned(), menu_rows_state(&context_menu(service, self.kind), app));
         state.insert("isContextMenuOpen".to_owned(), json!(self.context_menu.is_some()));
         Value::Object(state)
@@ -278,6 +290,11 @@ fn row_state(view: &VariablesView, position: usize) -> Option<Value> {
     state.insert("isChanged".to_owned(), json!(row.is_changed));
     state.insert("isDimmed".to_owned(), json!(row.is_dimmed));
     state.insert("isSelected".to_owned(), json!(view.selection.contains(row.key)));
+    if let Some(mark) = row.watch {
+        state.insert("isError".to_owned(), json!(mark.is_error));
+        state.insert("isOutOfDate".to_owned(), json!(mark.is_out_of_date));
+        state.insert("hasEffects".to_owned(), json!(mark.has_effects));
+    }
     state.extend(row.is_expanded.map(|is_expanded| ("isExpanded".to_owned(), json!(is_expanded))));
     Some(Value::Object(state))
 }

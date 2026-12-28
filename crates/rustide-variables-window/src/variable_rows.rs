@@ -13,6 +13,7 @@ use crate::{
     node_numbers::NodeId,
     pause_variables::PauseVariables,
     variable_row::{RowContent, VariableRow, VariableRowKey},
+    watch::Watch,
 };
 
 /// The rows with their places.
@@ -45,6 +46,20 @@ pub(crate) struct RowSource<'source> {
     pub(crate) expanded: &'source HashMap<NodeId, u32>,
     /// The names of the variables of the frame that are listed; all of them for `None`.
     pub(crate) names: Option<&'source HashSet<String>>,
+    /// Whether whole numbers are shown in hexadecimal.
+    pub(crate) is_hexadecimal: bool,
+}
+
+/// What the rows of a window with watches are made of.
+pub(crate) struct WatchRows<'source> {
+    /// The watches, top down.
+    pub(crate) watches: &'source [Watch],
+    /// Tells whether the row of a watch says that it is being evaluated.
+    pub(crate) is_evaluating: &'source dyn Fn(&Watch) -> bool,
+    /// Whether the program is still in the pause that the current values are of.
+    pub(crate) is_paused: bool,
+    /// The rows that are open, with how many parts of their members are wanted.
+    pub(crate) expanded: &'source HashMap<NodeId, u32>,
     /// Whether whole numbers are shown in hexadecimal.
     pub(crate) is_hexadecimal: bool,
 }
@@ -85,6 +100,7 @@ impl RowBuilder<'_> {
             is_changed: before.is_some_and(|known| known.value != shown.value),
             is_dimmed: is_old || !self.source.is_paused,
             is_expanded: shown.members.map(|_| parts.is_some()),
+            watch: None,
         });
         if let Some(wanted) = parts.filter(|_| shown.members.is_some()) {
             self.add_members(variables, id, wanted, (level.saturating_add(1), is_old));
@@ -141,6 +157,39 @@ impl VariableRows {
             builder.add_variable(source.shown, (id, &called_so), is_member, (0, false));
         }
         (Self::placed(builder.rows, source.is_hexadecimal), builder.missing)
+    }
+
+    /// Returns the rows of the watches in `source` with what is open below them, and the open values among them of which members have to be fetched, each
+    /// behind the watch that it belongs to (VARIABLES-086, VARIABLES-128).
+    pub(crate) fn of_watches(source: &WatchRows<'_>) -> (Self, Vec<(NodeId, NodeId)>) {
+        let (mut rows, mut missing) = (Vec::with_capacity(source.watches.len()), Vec::new());
+        for watch in source.watches {
+            let is_evaluating = (source.is_evaluating)(watch);
+            let of_watch = RowSource {
+                shown: &watch.shown,
+                previous: watch.previous(),
+                compared: watch.compared(),
+                is_paused: source.is_paused,
+                expanded: source.expanded,
+                names: None,
+                is_hexadecimal: source.is_hexadecimal,
+            };
+            let root = rows.len();
+            let mut builder = RowBuilder { source: of_watch, rows, missing: Vec::new() };
+            let variable = if is_evaluating { watch.evaluating() } else { Arc::clone(watch.variable()) };
+            builder.add_variable(watch.variables(), (watch.id, &variable), false, (0, is_evaluating || !watch.is_current()));
+            rows = builder.rows;
+            missing.extend(builder.missing.into_iter().map(|id| (watch.id, id)));
+            if let Some(row) = rows.get_mut(root) {
+                row.watch = Some(watch.mark(source.is_paused, is_evaluating));
+            }
+        }
+        (Self::placed(rows, source.is_hexadecimal), missing)
+    }
+
+    /// Returns the row at the first level that the row `key` is, or is inside of.
+    pub(crate) fn root_of(&self, key: VariableRowKey) -> Option<&VariableRow> {
+        self.0.rows.get(..=self.position(key)?)?.iter().rev().find(|row| row.level == 0)
     }
 
     /// Returns whether `other` are these rows, and not only rows that look the same.

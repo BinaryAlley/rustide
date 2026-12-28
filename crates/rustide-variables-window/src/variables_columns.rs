@@ -68,7 +68,8 @@ fn cell(row: &VariableRow, column: VariableColumn, is_hexadecimal: bool) -> List
     };
     let shown = ListCell::text(&row.shown_text(column, is_hexadecimal, MOST_CHARACTERS_OF_A_CELL)).with_tone(tone);
     if column != VariableColumn::Name {
-        return shown;
+        let button = row.watch.filter(|_| is_value).and_then(|mark| mark.button);
+        return if let Some(icon) = button { shown.with_button(icon) } else { shown };
     }
     let expansion = match row.is_expanded {
         Some(true) => RowExpansion::Expanded,
@@ -76,6 +77,9 @@ fn cell(row: &VariableRow, column: VariableColumn, is_hexadecimal: bool) -> List
         None => RowExpansion::None,
     };
     let named = shown.in_tree(expansion).at_level(row.level);
+    if let Some(mark) = row.watch {
+        return named.with_leading_icon(mark.icon);
+    }
     match (is_sentence, row.is_member) {
         (true, _) => named,
         (false, false) => named.with_leading_icon("completion-local"),

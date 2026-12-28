@@ -7,3 +7,7 @@ mod variables_commands;
 mod variables_of_pauses;
 mod variables_shell;
 mod variables_window;
+mod watch_evaluation;
+mod watch_lists;
+mod watch_memory;
+mod watch_shell;

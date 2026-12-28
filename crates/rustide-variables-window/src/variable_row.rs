@@ -6,7 +6,7 @@ use rustide_debug_adapter::DebuggedVariable;
 use rustide_text::turns_direction;
 use rustide_workspace::characters_in_one_line;
 
-use crate::{hexadecimal::in_hexadecimal, node_numbers::NodeId, variable_column::VariableColumn};
+use crate::{hexadecimal::in_hexadecimal, node_numbers::NodeId, variable_column::VariableColumn, watch::WatchMark};
 
 /// What tells a row apart from every other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,6 +50,8 @@ pub(crate) struct VariableRow {
     pub(crate) is_dimmed: bool,
     /// Whether it is open; `None` when there is nothing inside.
     pub(crate) is_expanded: Option<bool>,
+    /// What the row of a watch shows beyond that; `None` for every other row.
+    pub(crate) watch: Option<WatchMark>,
 }
 
 impl VariableRowKey {
@@ -80,7 +82,7 @@ impl VariableRowKey {
 impl VariableRow {
     /// Returns the row below the value `owner` that says `sentence`, with the key that `key` makes of the value.
     pub(crate) const fn sentence(key: VariableRowKey, level: usize, sentence: String) -> Self {
-        Self { key, level, content: RowContent::Sentence(sentence), is_member: false, is_changed: false, is_dimmed: false, is_expanded: None }
+        Self { key, level, content: RowContent::Sentence(sentence), is_member: false, is_changed: false, is_dimmed: false, is_expanded: None, watch: None }
     }
 
     /// Returns whether there is something to do when the user opens or closes the row: it has something inside, or stands for further members.
