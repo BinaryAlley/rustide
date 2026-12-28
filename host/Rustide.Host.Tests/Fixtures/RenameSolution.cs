@@ -16,9 +16,12 @@ public sealed class RenameSolution : IAsyncLifetime
     internal static readonly MarkedRename Basket = MarkedRename.Parse(
         "namespace Models;\n\npublic class «Basket»\n{\n    public «Basket»()\n    {\n    }\n\n    public int Count { get; set; }\n\n    public «Basket» Next => new «Basket»();\n}\n");
 
-    /// <summary>A file of <c>App</c> that uses <c>Models.Basket</c>, with a signature, line ends of two characters, and characters of two units.</summary>
+    /// <summary>
+    /// A file of <c>App</c> that uses <c>Models.Basket</c>, with a signature, line ends of two characters, and characters of two units. It names
+    /// the namespace, because a <c>Basket</c> that a test declares in <c>App</c> or in no namespace comes before the one of <c>using Models;</c>.
+    /// </summary>
     internal static readonly MarkedRename Windows = MarkedRename.Parse(
-        "using Models;\r\n\r\nnamespace App;\r\n\r\ninternal static class Windows\r\n{\r\n    public const string Sign = \"é𝄞\"; public static «Basket» Make() => new «Basket» { Count = 1 };\r\n}\r\n");
+        "using Models;\r\n\r\nnamespace App;\r\n\r\ninternal static class Windows\r\n{\r\n    public const string Sign = \"é𝄞\"; public static Models.«Basket» Make() => new Models.«Basket» { Count = 1 };\r\n}\r\n");
 
     /// <summary>A file that two projects compile.</summary>
     internal static readonly MarkedRename Shared = MarkedRename.Parse(

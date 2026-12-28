@@ -12,6 +12,9 @@ public sealed class HostSessionRenamedFilesTests(RenameSolution solution) : ICla
 {
     private static readonly MarkedRename Use = MarkedRename.Parse("using Models;\n\nnamespace App;\n\ninternal sealed class Use\n{\n    private «Bas$ket» basket = new «Basket»();\n}\n");
 
+    // Imports Models, which has a Basket, but means the one in its own namespace or in none, when there is one.
+    private static readonly MarkedRename UseOfNearer = MarkedRename.Parse("using Models;\n\nnamespace App;\n\ninternal sealed class Other\n{\n    private «Basket» basket = new «Basket»();\n}\n");
+
     private static readonly UTF8Encoding WithoutSignature = new(encoderShouldEmitUTF8Identifier: false);
 
     private string BasketPath => solution.PathOf("Models/Basket.cs");
@@ -83,6 +86,68 @@ public sealed class HostSessionRenamedFilesTests(RenameSolution solution) : ICla
         RenameSolution.AssertIsOpen(edits[solution.OtherPath], otherVersion);
         RenameSolution.AssertRenames(testCase, use, places[solution.UsePath], edits[solution.UsePath], use.WithName("Zucchini"));
         RenameSolution.AssertRenames(testCase, other, places[solution.OtherPath], edits[solution.OtherPath], other.WithName("Zucchini"));
+    }
+
+    /// <summary>
+    /// Covers RENAME-027: a class in no namespace, or in the namespace of a file, comes before the class of the same name that the file's
+    /// <c>using</c> brings in. The file has places of the first class and none of the second.
+    /// </summary>
+    [Theory]
+    [InlineData("in no namespace", "class «Bas$ket» { }\n")]
+    [InlineData("in the namespace of the file", "namespace App;\n\nclass «Bas$ket» { }\n")]
+    public async Task RunAsync_WhenANearerClassHasTheNameOfAnImportedOne_ShouldTellThePlacesOfTheClassThatIsMeant(string testCase, string markedNearer)
+    {
+        // Arrange
+        MarkedRename nearer = MarkedRename.Parse(markedNearer);
+        ulong version = await solution.OpenAsync(solution.UsePath, nearer.Text);
+        await solution.OpenAsync(solution.OtherPath, UseOfNearer.Text);
+        ulong importedVersion = await solution.OpenAsync(BasketPath, RenameSolution.Basket.Text);
+
+        // Act
+        JsonNode ofNearer = await solution.AskForPlacesAsync(solution.UsePath, version, nearer.Position);
+        JsonNode ofImported = await solution.AskForPlacesAsync(BasketPath, importedVersion, RenameSolution.Basket.Places[0].Start);
+
+        // Assert
+        IReadOnlyDictionary<string, JsonNode> places = RenameSolution.FoundFilesOf(ofNearer);
+        AssertFiles(testCase, [solution.UsePath, solution.OtherPath], places);
+        Assert.Equal(nearer.Places, RenameSolution.PlacesOf(places[solution.UsePath]));
+        Assert.Equal(UseOfNearer.Places, RenameSolution.PlacesOf(places[solution.OtherPath]));
+        IReadOnlyDictionary<string, JsonNode> importedPlaces = RenameSolution.FoundFilesOf(ofImported);
+        AssertFiles(testCase, [BasketPath, WindowsPath], importedPlaces);
+        Assert.Equal(RenameSolution.Basket.Places, RenameSolution.PlacesOf(importedPlaces[BasketPath]));
+        Assert.Equal(RenameSolution.Windows.Places, RenameSolution.PlacesOf(importedPlaces[WindowsPath]));
+    }
+
+    /// <summary>
+    /// Covers RENAME-029: the edits of a class in no namespace, or in the namespace of a file, change that file too, though its <c>using</c>
+    /// brings in a class of the same name. The edits of the class that is brought in leave the file alone. Neither is a conflict.
+    /// </summary>
+    [Theory]
+    [InlineData("in no namespace", "class «Bas$ket» { }\n")]
+    [InlineData("in the namespace of the file", "namespace App;\n\nclass «Bas$ket» { }\n")]
+    public async Task RunAsync_WhenANearerClassHasTheNameOfAnImportedOne_ShouldTellTheEditsOfTheClassThatIsMeant(string testCase, string markedNearer)
+    {
+        // Arrange
+        MarkedRename nearer = MarkedRename.Parse(markedNearer);
+        ulong version = await solution.OpenAsync(solution.UsePath, nearer.Text);
+        await solution.OpenAsync(solution.OtherPath, UseOfNearer.Text);
+        ulong importedVersion = await solution.OpenAsync(BasketPath, RenameSolution.Basket.Text);
+
+        // Act
+        JsonNode ofNearer = await solution.AskForEditsAsync(solution.UsePath, version, nearer.Position, "Zucchini");
+        JsonNode ofImported = await solution.AskForEditsAsync(BasketPath, importedVersion, RenameSolution.Basket.Places[0].Start, "Zucchini");
+
+        // Assert
+        IReadOnlyDictionary<string, JsonNode> edits = RenameSolution.RenamedFilesOf(ofNearer);
+        AssertFiles(testCase, [solution.UsePath, solution.OtherPath], edits);
+        Assert.Equal(nearer.WithName("Zucchini"), OfferedActions.Apply(nearer.Text, edits[solution.UsePath]["edits"]!));
+        Assert.Equal(UseOfNearer.WithName("Zucchini"), OfferedActions.Apply(UseOfNearer.Text, edits[solution.OtherPath]["edits"]!));
+        Assert.Empty(RenameSolution.ConflictsOf(ofNearer));
+        IReadOnlyDictionary<string, JsonNode> importedEdits = RenameSolution.RenamedFilesOf(ofImported);
+        AssertFiles(testCase, [BasketPath, WindowsPath], importedEdits);
+        Assert.Equal(RenameSolution.Basket.WithName("Zucchini"), OfferedActions.Apply(RenameSolution.Basket.Text, importedEdits[BasketPath]["edits"]!));
+        Assert.Equal(RenameSolution.Windows.WithName("Zucchini"), OfferedActions.Apply(RenameSolution.Windows.Text, importedEdits[WindowsPath]["edits"]!));
+        Assert.Empty(RenameSolution.ConflictsOf(ofImported));
     }
 
     /// <summary>Covers RENAME-030: a document that was closed without saving counts with its file again, and not with the text that was thrown away.</summary>
@@ -216,4 +281,9 @@ public sealed class HostSessionRenamedFilesTests(RenameSolution solution) : ICla
         RenameSolution.AssertRenames("generated", code, places, edits, code.WithName("Zucchini"));
         Assert.Empty(RenameSolution.ConflictsOf(renamed));
     }
+
+    // Checks that an outcome tells just these files.
+    private static void AssertFiles(string testCase, string[] expected, IReadOnlyDictionary<string, JsonNode> files) => Assert.True(
+        expected.Order(StringComparer.Ordinal).SequenceEqual(files.Keys.Order(StringComparer.Ordinal)),
+        $"{testCase}: the files are {string.Join(", ", files.Keys)}");
 }
