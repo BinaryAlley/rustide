@@ -714,7 +714,8 @@ are there.
 - **THEMEDARK-600** — Box for the new name (RENAME-005, RENAME-006; measured in the captures of 2026-12-25): fill #1F1F1F, border 1 px
   #393939, text THEMEDARK-001. The field begins 6 px from the box's left and upper edge, is 18 px high and at least 168 px wide, and has a
   1 px border of #7D7D7D; its fill is that of the box, and its text begins 2 px behind the border. The rows below it are 16 px high and 3 px apart, and the last one, about the keys, has
-  7 px above it. Below it are 3 px and the border. The marks of row 2 are 12 px large, and 4 px are before and behind them. The box is 1 px below the line of the name.
+  7 px above it. The arrow has its middle 10 px behind the field. The check boxes are 14 px square with an outline of #666666 and 6 px before the label, in rows 20 px high, with 6 px above the first; below the last one are 2 px before the row about
+  the keys. Below that row are 3 px and the border. The marks of row 2 are 12 px large, and 4 px are before and behind them. The box is 1 px below the line of the name.
 - **THEMEDARK-601** — Places of a name that is being renamed (RENAME-011 to RENAME-016; measured in the captures of 2026-12-25). Before the first key: the place where the rename was started #81C1CD with a border of 1 px
   #5E96AD, the others #535B57; while typing: #B6DCAC and #ACD2BF. The name on these is #016301. A name that is not valid: #2F2F2F with a border of 1 px #FF0000, and the name in its color as code. A place in conflict: a
   dashed border of 1 px #FF0000 over what is there.

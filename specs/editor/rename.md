@@ -197,7 +197,7 @@ Each requirement names its source: **observed**, **documented** (public document
   - **State** `editor.rename` has `includeOverloads`, `includeComments`, `includeStrings`, `overloads` (`none`, `optional` or `always`, `null` while searching) and `areOptionsShown`.
   - Only what a person changes in the box or by a command is kept for the next rename. What an agent changes, and the arguments of `edit.rename`, count for that rename alone. An agent's rename starts with all three off.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and
-  Include strings. OPTCSHARP-004 has two rows about rename: "Rename asynchronously" is left out there, and "Where
+  Include strings, as `rename.show-options` (on), `rename.include-comments` (off) and `rename.include-strings` (off), which are on no page of the options window. OPTCSHARP-004 has two rows about rename: "Rename asynchronously" is left out there, and "Where
   should the rename UI be shown?" has only its value "Show UI Inline", which is what this spec describes, so the row is not
   shown.
 
@@ -339,7 +339,7 @@ By pixel runs in captures at 100% display scale, editor zoom 90% (rows of text 1
 | Border, fill | 1 px, #393939 above and below, #2E2E2E at the sides; #1F1F1F |
 | Text field | 168 × 18 px, 6 px from the box's left edge and from its upper edge; border 1 px #7D7D7D |
 | Selected text in the field | #337AB3 at the edge row, white text on the system's blue |
-| Arrow button | its middle 15 px right of the field's right edge |
+| Arrow button | its middle 10 px right of the field's right edge and 15 px left of the box's |
 | Rows of check boxes | 20 px apart; boxes 14 px square, labels 20 px right of the box's left edge |
 | Fill of the starting place before the first key | #81C1CD, name #016301, with a border #5E96AD |
 | Fill of the other places before the first key | #535B57, name #016301 |
