@@ -80,6 +80,11 @@ fn state_for(shell: &SurfaceShell, origin: CommandOrigin) -> Value {
     shell.fixture.context.update(read).unwrap_or_else(|| json!("missing"))
 }
 
+/// Returns whether the dialog is open.
+pub(crate) fn is_dialog_open(shell: &SurfaceShell) -> bool {
+    state(shell) != Value::Null
+}
+
 /// Returns the dialog as the user's automation reads it.
 fn state(shell: &SurfaceShell) -> Value {
     state_for(shell, CommandOrigin::User)
