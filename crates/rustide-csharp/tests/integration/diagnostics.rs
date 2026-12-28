@@ -4,7 +4,7 @@
 use std::{fs, ops::Range, slice};
 
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, OptionsEntry, StateRegistry, register_options_entry};
+use rustide_user_interface::{CommandDispatcher, LanguageKnowledge, OptionsEntry, StateRegistry, register_options_entry};
 use serde_json::{Value, json};
 
 use crate::{
@@ -327,6 +327,68 @@ fn insert_text_when_several_documents_are_hidden_should_ask_for_one_after_the_ot
     }
     shell.shell.settle();
     assert_eq!(asked_count(), after_the_edit + hidden.len(), "one was asked about twice");
+}
+
+/// Covers DIAG-011: a document whose answer never comes, on screen or not, holds up those that no tab shows only for a while.
+#[test]
+fn insert_text_when_an_answer_never_comes_should_ask_for_the_hidden_documents_all_the_same() {
+    // Arrange
+    let shell = DiagnosticsShell::open_with(USE, &[]).expect("nothing is wrong");
+    for name in ["Third.cs", "Other.cs"] {
+        fs::write(shell.shell.path_of(name), "class More;\n").expect("the folder of the test can be written to");
+        shell.show(name).expect("the file opens");
+        shell.request_about(name, 1).expect("the document is asked about");
+        answer_the_last(&shell, name);
+        shell.shell.settle();
+    }
+    let asked_again = || ["Use.cs", "Third.cs"].map(|name| shell.requests_about(name).len() - 1).iter().sum::<usize>();
+
+    // Act
+    shell.replace(&(0..0), "x");
+
+    // Assert
+    shell.request_about("Other.cs", 2).expect("the edited document is asked about");
+    shell.shell.settle();
+    assert_eq!(asked_again(), 0, "a hidden document did not wait for the one on screen");
+    for (number, silent) in [(1, "the document on screen"), (2, "the first hidden document")] {
+        // More than a minute passes, as the application sees it.
+        for _ in 0..20 {
+            if asked_again() < number {
+                shell.shell.settle();
+            }
+        }
+        assert_eq!(asked_again(), number, "{silent} holds up the next one for ever, or not at all");
+    }
+}
+
+/// Covers DIAG-010 and DIAG-011: while a solution loads, what the language services know changes many times. The documents that no tab shows are asked about
+/// once, after that.
+#[test]
+fn knowledge_changed_when_a_solution_is_loading_should_ask_for_hidden_documents_once_afterwards() {
+    // Arrange
+    let shell = DiagnosticsShell::open_with(USE, &[]).expect("nothing is wrong");
+    shell.show("Other.cs").expect("the other file opens");
+    shell.request_about("Other.cs", 1).expect("the document is asked about");
+    answer_the_last(&shell, "Other.cs");
+    shell.shell.context.update(|app| LanguageKnowledge::set_loading(app, true));
+    let mut while_loading = Vec::new();
+    for number in 2..5 {
+        shell.host.send(&json!({ "type": "languageKnowledgeChangedNotification", "body": {} })).expect("the application reads");
+        shell.request_about("Other.cs", number).expect("the document on screen is asked about");
+        answer_the_last(&shell, "Other.cs");
+        shell.shell.settle();
+        while_loading.push(shell.requests().len());
+    }
+
+    // Act
+    shell.shell.context.update(|app| LanguageKnowledge::set_loading(app, false));
+
+    // Assert
+    assert_eq!(while_loading, [1, 1, 1], "the hidden document was asked about while the solution was loading");
+    shell.request(2).expect("the hidden document is asked about after that");
+    answer_the_last(&shell, "Use.cs");
+    shell.shell.settle();
+    assert_eq!(shell.requests().len(), 2, "the hidden document was asked about once more");
 }
 
 /// Covers DIAG-013: a request that fails is repeated, three failures in a row are the last, and what was found before stays.

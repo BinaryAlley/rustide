@@ -114,7 +114,7 @@ impl EditorView {
         if is_edited {
             self.diagnostics.own_edits = self.diagnostics.own_edits.saturating_add(1);
             context.update_default_global::<DocumentEdits, _>(|edits, _| edits.count = edits.count.saturating_add(1));
-            HiddenDiagnostics::follow_edit(context);
+            HiddenDiagnostics::begin(context);
         }
     }
 
