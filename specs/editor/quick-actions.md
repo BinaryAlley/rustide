@@ -152,10 +152,10 @@ Each requirement names its source: **observed**, **documented** (public document
     first and last line; the selected `row`; and `code` with the `path` and the `text` of the file that is shown and the `line` of its caret. It is `null` while no dialog is
     open. When one of the files is closed to the agent that reads it, it has only the `title` and `isClosedToYou`, and that agent cannot select a row or apply (QUICKACT-030). It can cancel.
   - *Outlining* works in the code of the dialog as in an editor: a region can be collapsed there, and selecting a place in it opens it (decision, 2026-12-28).
-  - *When it cannot be shown* (decision, 2026-12-28): an agent for which one of the files is closed is told the same sentence whether the file is not there, has another text, cannot be read or does not fit, without its name,
-    and that is also what it is told when everything fits: the operation ends in the same way. A person is told the name and the reason.
-    Until that agent runs `edit.cancel-previewed-changes` it reads the `title` and `isClosedToYou` whether the dialog is open or not, and the other commands of the dialog refuse it in the same words. So
-    a dialog that has opened stays for the person, and the agent does not learn of it.
+  - *An agent and a closed file* (decision, 2026-12-28): when one of the files that would change is closed to the agent that asks for the dialog, no dialog opens. That is decided from the paths, links resolved, before any of the files is
+    read, so the refusal is the same whether the file is there or not: "The action changes a file that you may not use.", without its name. What the agent reads is then `null`, as without a dialog. A dialog that was opened by a
+    person, or before the limits of the agent changed, is closed to it as *State* says.
+  - *When it cannot be shown* (decision, 2026-12-28): a person is told the name and the reason. An agent that reads that later, and may not use the file, reads the sentence without the name.
   - *Another one* (decision, 2026-12-28): while the dialog is open, opening it for another action is refused with a reason, for a person and an agent, as FILEOP-032 has it. One whose
     changes were still asked for by then does not open either. So the dialog on the screen never changes under whoever is about to press Enter.
   - *Whose limits count* (decision, 2026-12-28): those of whoever reads, selects or applies, at that moment, never of whoever opened the dialog. A person can apply what an agent
