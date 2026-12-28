@@ -16,6 +16,7 @@ mod agent_save_answers;
 mod agent_turns;
 mod agent_turns_after_saving;
 mod agent_waiting_operations;
+mod agents_and_equal_names;
 mod annotated_lines;
 mod annotations_closed_to_agents;
 mod annotations_tab;

@@ -6,8 +6,8 @@ use std::{collections::BTreeSet, io};
 
 use gpui::{Modifiers, VisualTestContext};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_git::{GitOperation, fixtures::TestRepository};
-use rustide_user_interface::CommandDispatcher;
+use rustide_git::{CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER, GitOperation, fixtures::TestRepository};
+use rustide_user_interface::{CommandDispatcher, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::{
@@ -18,13 +18,13 @@ use crate::{
 };
 
 /// The name that both branches have.
-const NAME: &str = "origin/topic";
+pub(crate) const NAME: &str = "origin/topic";
 
 /// The whole name of the branch of this repository.
-const LOCAL: &str = "refs/heads/origin/topic";
+pub(crate) const LOCAL: &str = "refs/heads/origin/topic";
 
 /// The whole name of the branch of the server.
-const REMOTE: &str = "refs/remotes/origin/topic";
+pub(crate) const REMOTE: &str = "refs/remotes/origin/topic";
 
 /// The whole name of the tag that is called like both.
 const TAG: &str = "refs/tags/origin/topic";
@@ -38,7 +38,7 @@ const ROWS: [(&str, &str); 2] = [("remote:origin/topic", REMOTE), ("branch:origi
 /// # Errors
 ///
 /// Returns why Git could not make it.
-fn repository() -> io::Result<TestRepository> {
+pub(crate) fn repository() -> io::Result<TestRepository> {
     let repository = example_repository();
     add_bare_remote(&repository, "origin")?;
     repository.git(["push", "--quiet", "origin", "feature/cart-total:refs/heads/topic"])?;
@@ -63,7 +63,7 @@ fn open() -> Result<RepositoryWindow, String> {
 /// # Errors
 ///
 /// Returns why the window could not be set up.
-fn open_repository(repository: TestRepository) -> Result<RepositoryWindow, String> {
+pub(crate) fn open_repository(repository: TestRepository) -> Result<RepositoryWindow, String> {
     let mut window = RepositoryWindow::open(repository)?;
     window.run("git.toggle-branch-folder", &[("folder", "remotes/origin")]);
     window.run("git.toggle-branch-folder", &[("folder", "tags")]);
@@ -74,12 +74,12 @@ fn open_repository(repository: TestRepository) -> Result<RepositoryWindow, Strin
 }
 
 /// Returns the id of the commit at `name`, or an empty text when there is none.
-fn at(window: &RepositoryWindow, name: &str) -> String {
+pub(crate) fn at(window: &RepositoryWindow, name: &str) -> String {
     window.repo.git(["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).unwrap_or_default()
 }
 
 /// Returns the branches and tags of the server with their commits.
-fn on_server(window: &RepositoryWindow) -> String {
+pub(crate) fn on_server(window: &RepositoryWindow) -> String {
     window.repo.git(["ls-remote", "origin"]).unwrap_or_default()
 }
 
@@ -105,11 +105,16 @@ fn confirm(window: &mut RepositoryWindow, answer: &str) -> String {
 
 /// Presses Create in the New Branch dialog and waits until the branch is made. Returns whether the button is drawn.
 fn press_create(window: &mut RepositoryWindow) -> bool {
+    press_in_dialog(window, "git-branch-create")
+}
+
+/// Presses the button with the debug selector `selector` in the dialog that is open and waits until what follows is done. Returns whether it is drawn.
+fn press_in_dialog(window: &mut RepositoryWindow, selector: &'static str) -> bool {
     let main = window.git.window.update(|main_window, _| main_window.window_handle());
     let Some(handle) = window.git.shell.context.windows().into_iter().find(|handle| *handle != main) else { return false };
     let mut dialog = VisualTestContext::from_window(handle, &window.git.shell.context);
     dialog.run_until_parked();
-    let Some(bounds) = dialog.debug_bounds("git-branch-create") else { return false };
+    let Some(bounds) = dialog.debug_bounds(selector) else { return false };
     dialog.simulate_click(bounds.center(), Modifiers::none());
     dialog.run_until_parked();
     window.settle();
@@ -510,5 +515,270 @@ fn merge_and_rebase_when_a_whole_name_is_the_current_branch_or_unknown_should_be
         // Assert
         assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{command} {name}: {outcome:?}");
         assert_eq!(window.question().get("id").filter(|id| !id.is_null()), None::<&Value>, "{command} {name}: nothing is asked");
+    }
+}
+
+/// The `ROWS` with what is checked out once the branch of the row was: the branch, and the one that it follows.
+const CHECKED_OUT: [(&str, &str, &str, &str); 2] = [("remote:origin/topic", REMOTE, "refs/heads/topic", REMOTE), ("branch:origin/topic", LOCAL, LOCAL, "")];
+
+/// Returns the branch that is checked out, its commit and the branch that it follows.
+fn checked_out(window: &RepositoryWindow) -> (String, String, String) {
+    let head = window.repo.git(["symbolic-ref", "HEAD"]).unwrap_or_default();
+    let upstream = window.repo.git(["for-each-ref", "--format=%(upstream)", &head]).unwrap_or_default();
+    (head, at(window, "HEAD"), upstream)
+}
+
+/// Returns the branches and tags here and what was last seen of the server, each as its commit, its whole name and the branch that it follows.
+fn all_here(window: &RepositoryWindow) -> Vec<String> {
+    let listed = window.repo.git(["for-each-ref", "--format=%(objectname) %(refname) %(upstream)"]).unwrap_or_default();
+    listed.lines().map(|line| line.trim_end().to_owned()).collect()
+}
+
+/// Covers GITHISTORY-017 and GITBRANCH-073: with the setting on, a double click and Enter on a branch in the tree check out the branch of the row.
+#[test]
+fn branch_tree_when_a_branch_is_double_clicked_or_entered_should_check_out_the_one_of_the_row() {
+    for (key, whole, current, follows) in CHECKED_OUT {
+        for is_double_click in [true, false] {
+            // Arrange
+            let mut window = open().expect("the window opens");
+            window.git.shell.context.update(|app| SettingsRegistry::set(app, &CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER, true));
+            let (expected, local) = (at(&window, whole), at(&window, LOCAL));
+            let rows = window.state()["treeRows"].as_array().cloned().unwrap_or_default();
+            let row = rows.iter().position(|row| row["key"] == json!(key)).expect("the branch is shown");
+            let selector: &'static str = format!("git-branches-row-{row}").leak();
+
+            // Act
+            if is_double_click {
+                window.double_click(selector);
+            } else {
+                window.click_at(selector);
+                window.settle();
+                window.press("enter");
+            }
+            window.settle();
+
+            // Assert
+            let told = format!("{key}, double click: {is_double_click}: {}", window.repository_message());
+            assert_eq!(checked_out(&window), (current.to_owned(), expected, follows.to_owned()), "{told}");
+            assert_eq!(at(&window, LOCAL), local, "{told}: the local branch stays where it was");
+        }
+    }
+}
+
+/// Covers GITBRANCH-009, GITBRANCH-020, GITBRANCH-023 and GITBRANCH-073: Enter in the branch picker checks out the branch of the chosen row.
+#[test]
+fn branch_picker_when_enter_is_pressed_should_check_out_the_branch_of_the_row() {
+    for ((key, whole, current, follows), tab) in CHECKED_OUT.into_iter().zip(["remotes", "locals"]) {
+        // Arrange
+        let mut window = open().expect("the window opens");
+        let (expected, local) = (at(&window, whole), at(&window, LOCAL));
+        load_branches(&mut window.git.shell);
+        window.run("git.select-branch-tab", &[("tab", tab)]);
+        window.git.window.run_until_parked();
+        window.type_text("topic");
+
+        // Act
+        window.press("down");
+        window.press("enter");
+        window.settle();
+
+        // Assert
+        assert_eq!(checked_out(&window), (current.to_owned(), expected, follows.to_owned()), "{key}: {}", window.branches());
+        assert_eq!(at(&window, LOCAL), local, "{key}: the local branch stays where it was");
+    }
+}
+
+/// Covers GITBRANCH-040 and GITBRANCH-073: a new branch begins at the branch whose row was clicked in the "Based on:" list, which the dialog names as it is
+/// shown.
+#[test]
+fn branch_dialog_when_a_row_of_the_based_on_list_is_clicked_should_begin_at_that_branch() {
+    for ((key, whole), tab) in ROWS.into_iter().zip(["git-branch-base-tab-remotes", "git-branch-base-tab-locals"]) {
+        // Arrange
+        let repository = repository().expect("git works");
+        repository.git(["update-ref", TAG, "main~2"]).expect("git works");
+        let mut window = open_repository(repository).expect("the window opens");
+        let expected = at(&window, whole);
+        window.run("git.new-branch", &[]);
+        finish_branch_reading(&mut window.git.shell);
+        let main = window.git.window.update(|main_window, _| main_window.window_handle());
+        let handle = window.git.shell.context.windows().into_iter().find(|handle| *handle != main).expect("the dialog opens");
+        let mut dialog = VisualTestContext::from_window(handle, &window.git.shell.context);
+        dialog.run_until_parked();
+
+        // Act
+        for selector in ["git-branch-base-box", tab] {
+            let bounds = dialog.debug_bounds(selector).expect("the list is drawn");
+            dialog.simulate_click(bounds.center(), Modifiers::none());
+            dialog.run_until_parked();
+            if selector != tab {
+                dialog.simulate_keystrokes("tab");
+                dialog.simulate_input("topic");
+                dialog.run_until_parked();
+            }
+        }
+        let row = dialog.debug_bounds("git-branch-base-row-0").expect("the branch is listed");
+        dialog.simulate_click(row.center(), Modifiers::none());
+        dialog.run_until_parked();
+        let state = window.git.state("git.branch-dialog");
+        window.run("git.set-branch-dialog-name", &[("name", "made")]);
+        let is_pressed = press_create(&mut window);
+
+        // Assert
+        assert!(is_pressed, "{key}: the button is drawn");
+        assert_eq!((&state["basedOn"], &state["isBaseRemote"]), (&json!(NAME), &json!(whole == REMOTE)), "{key}: {state}");
+        assert_eq!(at(&window, "refs/heads/made"), expected, "{key}: {}", window.git.state("git.branch-dialog"));
+    }
+}
+
+/// Covers GITBRANCH-050 and GITBRANCH-073: Rename gives the local branch that is named a new name, and a branch of the server has none to give.
+#[test]
+fn rename_branch_when_the_name_is_whole_or_short_should_rename_only_the_local_branch() {
+    for (name, is_renamed) in [(LOCAL, true), (NAME, true), (REMOTE, false), (TAG, false)] {
+        // Arrange
+        let repository = repository().expect("git works");
+        repository.git(["update-ref", TAG, "main~2"]).expect("git works");
+        let mut window = open_repository(repository).expect("the window opens");
+        let (before, server) = (all_here(&window), on_server(&window));
+
+        // Act
+        let outcome = window.run("git.rename-branch", &[("branch", name), ("name", "renamed")]);
+        window.settle();
+
+        // Assert
+        let mut expected = before;
+        if is_renamed {
+            for line in &mut expected {
+                *line = line.replace(LOCAL, "refs/heads/renamed");
+            }
+        }
+        expected.sort();
+        let mut after = all_here(&window);
+        after.sort();
+        assert_eq!(after, expected, "{name}: {outcome:?}");
+        assert_eq!(on_server(&window), server, "{name}: {outcome:?}");
+        assert_eq!(!matches!(outcome, CommandOutcome::Failed { .. }), is_renamed, "{name}: {outcome:?}");
+    }
+}
+
+/// Covers GITHISTORY-013, GITBRANCH-050 and GITBRANCH-073: Rename in the menu of the local branch opens the dialog for that one, under the name that is shown.
+#[test]
+fn rename_branch_when_chosen_in_the_menu_should_open_the_dialog_with_the_shown_name() {
+    // Arrange
+    let mut window = open().expect("the window opens");
+    let (tip, remote) = (at(&window, LOCAL), at(&window, REMOTE));
+
+    // Act
+    let is_drawn = choose(&mut window, "branch:origin/topic", "git.rename-branch");
+    let dialog = window.git.state("git.branch-dialog");
+    window.run("git.set-branch-dialog-name", &[("name", "renamed")]);
+    let is_pressed = press_in_dialog(&mut window, "git-branch-rename");
+
+    // Assert
+    assert!(is_drawn && is_pressed, "the row and the button are drawn");
+    assert!(!dialog.to_string().contains("refs/") && dialog.to_string().contains(NAME), "{dialog}");
+    assert_eq!([at(&window, "refs/heads/renamed"), at(&window, LOCAL), at(&window, REMOTE)], [tip, String::new(), remote], "{dialog}");
+}
+
+/// Covers GITHISTORY-013 and GITBRANCH-073: Unset Upstream Branch makes the local branch that is named follow nothing, from its menu too, and every other
+/// branch goes on following its own. A branch of the server follows none.
+#[test]
+fn unset_upstream_branch_when_the_name_is_whole_or_short_should_change_only_the_local_branch() {
+    for (name, is_changed) in [(Some(LOCAL), true), (Some(NAME), true), (None, true), (Some(REMOTE), false)] {
+        // Arrange
+        let repository = repository().expect("git works");
+        repository.git(["branch", "--quiet", "--set-upstream-to", REMOTE, NAME]).expect("git works");
+        repository.git(["branch", "--quiet", "--track", "topic", REMOTE]).expect("git works");
+        let mut window = open_repository(repository).expect("the window opens");
+        let before = all_here(&window);
+
+        // Act
+        let told = match name {
+            Some(name) => format!("{:?}", window.run("git.unset-upstream-branch", &[("branch", name)])),
+            None => format!("the row is drawn: {}", choose(&mut window, "branch:origin/topic", "git.unset-upstream-branch")),
+        };
+        window.settle();
+
+        // Assert
+        let follows = format!("{LOCAL} {REMOTE}");
+        assert!(before.iter().any(|line| line.ends_with(&follows)), "the branch follows the server's at first: {before:?}");
+        let expected: Vec<String> = before.iter().map(|line| if is_changed { line.replace(&follows, LOCAL) } else { line.clone() }).collect();
+        assert_eq!(all_here(&window), expected, "{name:?}: {told}");
+    }
+}
+
+/// Returns `names` of local branches, each with the commit that it is at and the branch that it follows, or an empty text for one that is not there.
+fn local_branches(window: &RepositoryWindow, names: [&str; 2]) -> [String; 2] {
+    let listed = all_here(window);
+    names.map(|name| listed.iter().find(|line| line.split(' ').nth(1) == Some(name)).cloned().unwrap_or_default())
+}
+
+/// Covers GITBRANCH-050, GITHISTORY-013 and GITBRANCH-073: a local branch that is called like the whole name of another branch is the one that is renamed, by
+/// its row and by its whole name, and the branch whose whole name it has stays.
+#[test]
+fn rename_branch_when_a_local_branch_is_called_like_the_whole_name_of_another_should_rename_that_one() {
+    let mut wrong = Vec::new();
+    for other in [LOCAL, REMOTE] {
+        for is_from_menu in [true, false] {
+            // Arrange
+            let whole = format!("refs/heads/{other}");
+            let repository = repository().expect("git works");
+            repository.git(["update-ref", &whole, "main~2"]).expect("git works");
+            let mut window = open_repository(repository).expect("the window opens");
+            let (tip, kept) = (at(&window, &whole), at(&window, other));
+
+            // Act
+            let told = if is_from_menu {
+                let is_drawn = choose(&mut window, &format!("branch:{other}"), "git.rename-branch");
+                let dialog = window.git.state("git.branch-dialog");
+                window.run("git.set-branch-dialog-name", &[("name", "renamed")]);
+                let is_pressed = press_in_dialog(&mut window, "git-branch-rename");
+                format!("the row is drawn: {is_drawn}, the button is pressed: {is_pressed}, {dialog}")
+            } else {
+                format!("{:?}", window.run("git.rename-branch", &[("branch", &whole), ("name", "renamed")]))
+            };
+            window.settle();
+
+            // Assert
+            let after = [at(&window, "refs/heads/renamed"), at(&window, &whole), at(&window, other)];
+            if after != [tip, String::new(), kept] {
+                wrong.push(format!("{whole}, from the menu: {is_from_menu}: renamed, old and other branch are at {after:?}: {told}"));
+            }
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// Covers GITHISTORY-013 and GITBRANCH-073: beside a local branch that is called like the whole name of another branch, Unset Upstream Branch changes only the
+/// branch that the whole name names, and nothing for a branch of the server.
+#[test]
+fn unset_upstream_branch_when_a_local_branch_is_called_like_the_whole_name_of_another_should_change_the_named_one() {
+    for (nested, named, changed) in [
+        ("refs/heads/refs/heads/origin/topic", LOCAL, Some(1)),
+        ("refs/heads/refs/heads/origin/topic", "refs/heads/refs/heads/origin/topic", Some(0)),
+        ("refs/heads/refs/remotes/origin/topic", REMOTE, None),
+        ("refs/heads/refs/remotes/origin/topic", "refs/heads/refs/remotes/origin/topic", Some(0)),
+    ] {
+        // Arrange
+        let repository = repository().expect("git works");
+        repository.git(["update-ref", nested, "main~2"]).expect("git works");
+        for section in [NAME, nested.strip_prefix("refs/heads/").unwrap_or(nested)] {
+            repository.git(["config", &format!("branch.{section}.remote"), "origin"]).expect("git works");
+            repository.git(["config", &format!("branch.{section}.merge"), "refs/heads/topic"]).expect("git works");
+        }
+        let mut window = open_repository(repository).expect("the window opens");
+        let before = local_branches(&window, [nested, LOCAL]);
+
+        // Act
+        let outcome = window.run("git.unset-upstream-branch", &[("branch", named)]);
+        window.settle();
+
+        // Assert
+        let suffix = format!(" {REMOTE}");
+        assert!(before.iter().all(|line| line.ends_with(&suffix)), "both follow the server's at first: {before:?}");
+        let mut expected = before;
+        if let Some(line) = changed.and_then(|index| expected.get_mut(index)) {
+            *line = line.trim_end_matches(&suffix).to_owned();
+        }
+        assert_eq!(local_branches(&window, [nested, LOCAL]), expected, "{named}: {outcome:?}");
     }
 }
