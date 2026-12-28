@@ -1186,6 +1186,51 @@ internal sealed class LanguageWorkspace : IDisposable
             cancellationToken);
 
     /// <summary>
+    /// Reads an expression as if it stood in front of the statement where a program is paused (EXPREAD-010 to EXPREAD-026), in the text of the file as it is
+    /// when it is called. It changes no document.
+    /// </summary>
+    /// <param name="request">The place and the expression.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// What the expression is; or that the place is not known; or cancelled when the file is not open at the version, is open although no version was named, or
+    /// the request was cancelled; or failed when the expression or the value is too long.
+    /// </returns>
+    public async Task<ReadExpressionOutcome> ReadExpressionAsync(ReadExpressionRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Expression.Length > ReadExpressionRequest.MaximumTextLength || request.Value?.Length > ReadExpressionRequest.MaximumTextLength)
+        {
+            return new ReadExpressionOutcome.Failed($"The expression or the value has more than {ReadExpressionRequest.MaximumTextLength} code units.");
+        }
+        using IDisposable waiting = _backgroundWork.GiveWay();
+        Document? roslynDocument;
+        lock (_lock)
+        {
+            MirroredDocument? open = _documents.GetValueOrDefault(request.Path);
+            roslynDocument = open is null
+                ? _solution?.GetDocumentIdsWithFilePath(request.Path).Select(_solution.GetDocument).FirstOrDefault(document => document is not null)
+                : (open.IsLoose ? _looseSolution : _solution)?.GetDocument(open.Id);
+            if (roslynDocument is null)
+            {
+                return new ReadExpressionOutcome.UnknownPlace();
+            }
+            if (open?.Version != request.Version)
+            {
+                return new ReadExpressionOutcome.Cancelled();
+            }
+        }
+        // The document is read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return await new ExpressionReader(roslynDocument).ReadAsync(request.Line, request.Column, request.Expression, request.Value, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new ReadExpressionOutcome.Cancelled();
+        }
+    }
+
+    /// <summary>
     /// Finds the edits that format code of the open document at <paramref name="path"/> (FORMAT-019 to FORMAT-022), in the text as it is
     /// when it is called.
     /// </summary>

@@ -12,7 +12,7 @@ internal static class CompletionInputs
     private const int MaximumCharacters = 65_536;
 
     /// <summary>The most syntax nodes inside each other that an input can have: far more than anyone writes, and few enough for every part of Roslyn.</summary>
-    private const int MaximumDepth = 500;
+    public const int MaximumDepth = 500;
 
     /// <summary>The bytes of stack that the longest input can need, however it is nested. Only what is used takes memory.</summary>
     private const int LargeStack = 256 * 1024 * 1024;
@@ -37,8 +37,13 @@ internal static class CompletionInputs
         {
             return $"the input has more than {MaximumCharacters} characters";
         }
-        return text.Length > MaximumDepth && IsTooDeep(text) ? $"the input is nested more than {MaximumDepth} levels deep" : null;
+        return IsNestedTooDeeply(text) ? $"the input is nested more than {MaximumDepth} levels deep" : null;
     }
+
+    /// <summary>Returns whether <paramref name="text"/>, which someone has typed, is nested more than <see cref="MaximumDepth"/> levels deep, which Roslyn might not survive.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>Whether it is.</returns>
+    public static bool IsNestedTooDeeply(string text) => text.Length > MaximumDepth && IsTooDeep(text);
 
     /// <summary>
     /// Returns the protocol entry for <paramref name="item"/>, identified as <paramref name="id"/>, or <see langword="null"/> for
