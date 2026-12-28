@@ -126,6 +126,12 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case QuickActionChangesRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerQuickActionChangesAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case RenamePlacesRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerRenamePlacesAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case RenameRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerRenameAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case FormatRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerFormatAsync(request, cancellationToken), readsDocuments: true);
                 break;
@@ -373,6 +379,36 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new QuickActionChangesOutcome.Failed(exception.Message);
         }
         output.Write(new QuickActionChangesResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerRenamePlacesAsync(RenamePlacesRequest request, CancellationToken cancellationToken)
+    {
+        RenamePlacesOutcome outcome;
+        try
+        {
+            RenameScope scope = new(request.IncludeOverloads, request.IncludeComments, request.IncludeStrings);
+            outcome = await _workspace.FindRenamePlacesAsync(request.Path, request.Version, request.Position, scope, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new RenamePlacesOutcome.Failed(exception.Message);
+        }
+        output.Write(new RenamePlacesResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerRenameAsync(RenameRequest request, CancellationToken cancellationToken)
+    {
+        RenameOutcome outcome;
+        try
+        {
+            RenameScope scope = new(request.IncludeOverloads, request.IncludeComments, request.IncludeStrings);
+            outcome = await _workspace.WorkOutRenameAsync(request.Path, request.Version, request.Position, scope, request.NewName, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new RenameOutcome.Failed(exception.Message);
+        }
+        output.Write(new RenameResponse(request.RequestId, outcome));
     }
 
     private async Task AnswerFormatAsync(FormatRequest request, CancellationToken cancellationToken)

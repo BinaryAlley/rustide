@@ -1,0 +1,6 @@
+namespace Rustide.Host.Protocol;
+
+/// <summary>Answers a <see cref="RenameRequest"/>.</summary>
+/// <param name="RequestId">The request this response answers.</param>
+/// <param name="Outcome">How the request ended.</param>
+internal sealed record RenameResponse(ulong RequestId, RenameOutcome Outcome) : IMessageFromHost;

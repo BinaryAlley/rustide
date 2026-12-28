@@ -1101,7 +1101,7 @@ internal sealed class LanguageWorkspace : IDisposable
     {
         QuickActionList? known;
         CodeAction? chosen;
-        Dictionary<DocumentId, OpenDocument> open = [];
+        IReadOnlyDictionary<DocumentId, OpenDocument> open;
         lock (_lock)
         {
             if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
@@ -1114,13 +1114,7 @@ internal sealed class LanguageWorkspace : IDisposable
             {
                 return new QuickActionChangesOutcome.Expired();
             }
-            foreach ((string openPath, MirroredDocument each) in _documents)
-            {
-                foreach (DocumentId id in each.IsLoose ? [each.Id] : known.Solution.GetDocumentIdsWithFilePath(openPath))
-                {
-                    open[id] = new OpenDocument(openPath, each.Version);
-                }
-            }
+            open = OpenDocumentsLocked(known.Solution);
         }
         if (chosen is null)
         {
@@ -1145,6 +1139,51 @@ internal sealed class LanguageWorkspace : IDisposable
             return new QuickActionChangesOutcome.Cancelled();
         }
     }
+
+    /// <summary>
+    /// Finds what a rename of the symbol at <paramref name="position"/> of the open document at <paramref name="path"/> would change (RENAME-026,
+    /// RENAME-027). It reads the texts as they are when it is called, holds no lock while it searches, and gives way to other work
+    /// (<see cref="BackgroundWork"/>).
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text the position refers to.</param>
+    /// <param name="position">The position, in UTF-16 code units.</param>
+    /// <param name="scope">What is renamed besides the symbol.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The places, or why there are none; or cancelled when the document is not open at that version or the request was cancelled; or failed when the
+    /// position is not one of the text.
+    /// </returns>
+    public Task<RenamePlacesOutcome> FindRenamePlacesAsync(string path, ulong version, uint position, RenameScope scope, CancellationToken cancellationToken) =>
+        RenameAsync<RenamePlacesOutcome>(
+            path,
+            version,
+            position,
+            (rename, stopToken) => rename.FindPlacesAsync((int)position, scope, stopToken),
+            new RenamePlacesOutcome.Cancelled(),
+            message => new RenamePlacesOutcome.Failed(message),
+            cancellationToken);
+
+    /// <summary>
+    /// Works out the edits that give the symbol at <paramref name="position"/> of the open document at <paramref name="path"/> a new name (RENAME-028,
+    /// RENAME-029), as <see cref="FindRenamePlacesAsync"/> does. It changes nothing.
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text the position refers to.</param>
+    /// <param name="position">The position, in UTF-16 code units.</param>
+    /// <param name="scope">What is renamed besides the symbol.</param>
+    /// <param name="newName">The new name.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>The edits and the conflicts, or why there are none.</returns>
+    public Task<RenameOutcome> WorkOutRenameAsync(string path, ulong version, uint position, RenameScope scope, string newName, CancellationToken cancellationToken) =>
+        RenameAsync<RenameOutcome>(
+            path,
+            version,
+            position,
+            (rename, stopToken) => rename.WorkOutAsync((int)position, scope, newName, stopToken),
+            new RenameOutcome.Cancelled(),
+            message => new RenameOutcome.Failed(message),
+            cancellationToken);
 
     /// <summary>
     /// Finds the edits that format code of the open document at <paramref name="path"/> (FORMAT-019 to FORMAT-022), in the text as it is
@@ -1198,6 +1237,63 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             CloseSolutionLocked();
             _looseWorkspace.Dispose();
+        }
+    }
+
+    /// <summary>Returns the open documents that are in <paramref name="solution"/>, in every project that has them.</summary>
+    private Dictionary<DocumentId, OpenDocument> OpenDocumentsLocked(Solution solution)
+    {
+        Dictionary<DocumentId, OpenDocument> open = [];
+        foreach ((string path, MirroredDocument document) in _documents)
+        {
+            foreach (DocumentId id in document.IsLoose ? [document.Id] : solution.GetDocumentIdsWithFilePath(path))
+            {
+                open[id] = new OpenDocument(path, document.Version);
+            }
+        }
+        return open;
+    }
+
+    /// <summary>Does <paramref name="work"/> for a request about a rename at <paramref name="position"/> of the open document at <paramref name="path"/>.</summary>
+    private async Task<TOutcome> RenameAsync<TOutcome>(
+        string path,
+        ulong version,
+        uint position,
+        Func<SymbolRename, CancellationToken, Task<TOutcome>> work,
+        TOutcome cancelled,
+        Func<string, TOutcome> failed,
+        CancellationToken cancellationToken)
+    {
+        Document? roslynDocument;
+        bool isLoose;
+        IReadOnlyDictionary<DocumentId, OpenDocument> open;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return cancelled;
+            }
+            if (WhatIsWrong(document.Text, position, position) is { } wrong)
+            {
+                return failed(wrong);
+            }
+            isLoose = document.IsLoose;
+            roslynDocument = (isLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+            if (roslynDocument is null)
+            {
+                return cancelled;
+            }
+            open = OpenDocumentsLocked(roslynDocument.Project.Solution);
+        }
+        // The documents are read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return await _backgroundWork.RunAsync(stopToken => work(new SymbolRename(roslynDocument, isLoose, open), stopToken), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return cancelled;
         }
     }
 

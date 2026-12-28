@@ -17,4 +17,12 @@ impl UndoDirection {
             Self::Redo => "Redo",
         }
     }
+
+    /// Returns the other way to go.
+    pub(crate) const fn opposite(self) -> Self {
+        match self {
+            Self::Undo => Self::Redo,
+            Self::Redo => Self::Undo,
+        }
+    }
 }

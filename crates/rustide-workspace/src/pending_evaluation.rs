@@ -51,6 +51,8 @@ impl Future for PendingEvaluation {
             | MessageFromHost::DiagnosticsResponse(_)
             | MessageFromHost::QuickActionsResponse(_)
             | MessageFromHost::QuickActionChangesResponse(_)
+            | MessageFromHost::RenamePlacesResponse(_)
+            | MessageFromHost::RenameResponse(_)
             | MessageFromHost::FormatResponse(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)

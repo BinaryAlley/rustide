@@ -12,7 +12,8 @@ use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 use crate::{
     CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, EndedReferenceSearch, FormattedCode,
     FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError, QuickActionChanges, QuickActionId,
-    QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
+    QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch, RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight, SymbolInformation,
+    SymbolLocations, SymbolRelation, UnnecessaryCode,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -61,6 +62,12 @@ pub type PendingQuickActions = Pin<Box<dyn Future<Output = Result<QuickActionLis
 
 /// The answer to [`LanguageDocument::quick_action_changes`]. Dropping it before it is ready cancels the request.
 pub type PendingQuickActionChanges = Pin<Box<dyn Future<Output = Result<QuickActionChanges, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::find_rename_places`]. Dropping it before it is ready cancels the request.
+pub type PendingRenamePlaces = Pin<Box<dyn Future<Output = Result<RenamePlaces, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::rename`]. Dropping it before it is ready cancels the request.
+pub type PendingRename = Pin<Box<dyn Future<Output = Result<RenameChanges, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -249,6 +256,34 @@ pub trait LanguageDocument: Send {
         Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: NO_QUICK_ACTIONS.to_owned() })))
     }
 
+    /// Returns whether the language can rename symbols, so that the user can ask for it (RENAME-001). The editor asks each time that it shows whether the
+    /// command is enabled, so the answer comes from memory.
+    ///
+    /// A language that cannot leaves the default.
+    fn can_rename(&self) -> bool {
+        false
+    }
+
+    /// Asks where the name stands that a rename of the symbol at `target` in `snapshot`, the version last given, would change (RENAME-026). The place asked
+    /// about is among them, inside `snapshot` and never inside a character. A service has one such request at a time: a new one, for any of its documents,
+    /// makes the one before it fail as outdated.
+    ///
+    /// The default fails as unavailable, which only a language that cannot rename leaves.
+    fn find_rename_places(&mut self, snapshot: &TextSnapshot, target: RenameTarget) -> PendingRenamePlaces {
+        _ = (snapshot, target);
+        Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: NO_RENAME.to_owned() })))
+    }
+
+    /// Asks for the edits that give the symbol at `target` in `snapshot`, the version last given, the name `new_name`, which has no white space around it and
+    /// no sign that makes a keyword a name (RENAME-028). The edits are complete: they write that sign where it is needed. Nothing is changed by asking. A
+    /// service has one such request at a time too, beside the one for the places.
+    ///
+    /// The default fails as unavailable, which only a language that cannot rename leaves.
+    fn rename(&mut self, snapshot: &TextSnapshot, target: RenameTarget, new_name: &str) -> PendingRename {
+        _ = (snapshot, target, new_name);
+        Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: NO_RENAME.to_owned() })))
+    }
+
     /// Asks for the description of the item `item` of the latest completion list (COMPLETION-143 to COMPLETION-147).
     ///
     /// The default fails as unavailable, which only a language that offers no completion leaves.
@@ -271,6 +306,9 @@ pub trait LanguageDocument: Send {
 
 /// Why the default completion calls fail.
 const NO_COMPLETION: &str = "the language offers no completion";
+
+/// Why the default calls about a rename fail.
+const NO_RENAME: &str = "the language cannot rename symbols";
 
 /// Why the default calls about quick actions fail.
 const NO_QUICK_ACTIONS: &str = "the language offers no quick actions";

@@ -16,7 +16,8 @@ use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
     DocumentDiagnostics, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, InheritanceRelationship,
     LanguageDocument, LanguageService, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId,
-    ReferenceCount, ReferenceSearchStep, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation, SymbolLocations, SymbolRelation,
+    ReferenceCount, ReferenceSearchStep, RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation,
+    SymbolLocations, SymbolRelation,
     fixtures::{FakeLanguageDocument, fake_reference_search::FakeReferenceSearchCall},
 };
 
@@ -186,6 +187,45 @@ impl FakeLanguageService {
     /// Answers the call for the changes of a quick action numbered `call` with `answer`. A call whose future was dropped never gives it.
     pub fn answer_quick_action_changes_with(&self, call: usize, answer: Result<QuickActionChanges, LanguageServiceError>) {
         let waker = self.shared.lock().quick_action_changes_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
+    }
+
+    /// Lets the language rename symbols.
+    pub fn offer_rename(&self) {
+        self.shared.lock().can_rename = true;
+    }
+
+    /// Returns every call for the places of a rename, oldest first, as the text it was made for and its target. Each waits until
+    /// [`FakeLanguageService::answer_rename_places_with`] answers it.
+    pub fn rename_places_calls(&self) -> Vec<(TextSnapshot, RenameTarget)> {
+        self.shared.lock().rename_places_calls.iter().map(|call| (call.request.snapshot.clone(), call.request.target)).collect()
+    }
+
+    /// Returns whether the future of the call for places numbered `call` was dropped before it gave its answer, which cancels the call.
+    pub fn is_rename_places_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().rename_places_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the call for the places of a rename numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_rename_places_with(&self, call: usize, answer: Result<RenamePlaces, LanguageServiceError>) {
+        let waker = self.shared.lock().rename_places_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
+    }
+
+    /// Returns every call for the edits of a rename, oldest first, as the text it was made for, its target and the new name. Each waits until
+    /// [`FakeLanguageService::answer_rename_with`] answers it.
+    pub fn rename_calls(&self) -> Vec<(TextSnapshot, RenameTarget, String)> {
+        self.shared.lock().rename_calls.iter().map(|call| (call.request.snapshot.clone(), call.request.target, call.request.new_name.clone())).collect()
+    }
+
+    /// Returns whether the future of the call for edits numbered `call` was dropped before it gave its answer, which cancels the call.
+    pub fn is_rename_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().rename_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the call for the edits of a rename numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_rename_with(&self, call: usize, answer: Result<RenameChanges, LanguageServiceError>) {
+        let waker = self.shared.lock().rename_calls.get_mut(call).and_then(|found| found.give(answer));
         wake(waker);
     }
 
@@ -705,6 +745,12 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) quick_action_calls: Vec<FakeCall<FakeQuickActionsRequest, QuickActionList>>,
     /// Every call for the changes of a quick action, oldest first.
     pub(crate) quick_action_changes_calls: Vec<FakeCall<FakeQuickActionChangesRequest, QuickActionChanges>>,
+    /// Whether the language can rename symbols.
+    pub(crate) can_rename: bool,
+    /// Every call for the places of a rename, oldest first.
+    pub(crate) rename_places_calls: Vec<FakeCall<FakeRenamePlacesRequest, RenamePlaces>>,
+    /// Every call for the edits of a rename, oldest first.
+    pub(crate) rename_calls: Vec<FakeCall<FakeRenameRequest, RenameChanges>>,
     /// Every describe symbol call, oldest first.
     pub(crate) information_calls: Vec<FakeCall<FakeInformationRequest, Option<SymbolInformation>>>,
     /// The short name of the symbol that symbol location calls answer with.
@@ -797,6 +843,16 @@ impl FakeLanguageServiceShared {
     /// Returns the calls for the changes of a quick action, for the future of one of them.
     pub(crate) const fn quick_action_changes_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeQuickActionChangesRequest, QuickActionChanges>> {
         &mut self.quick_action_changes_calls
+    }
+
+    /// Returns the calls for the places of a rename, for the future of one of them.
+    pub(crate) const fn rename_places_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeRenamePlacesRequest, RenamePlaces>> {
+        &mut self.rename_places_calls
+    }
+
+    /// Returns the calls for the edits of a rename, for the future of one of them.
+    pub(crate) const fn rename_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeRenameRequest, RenameChanges>> {
+        &mut self.rename_calls
     }
 
     /// Returns the list of the actions told about for `snapshot`, with the number of the call `call`.
@@ -1062,6 +1118,26 @@ pub(crate) struct FakeFormatRequest {
     pub(crate) scope: FormattingScope,
     /// The white space that the editor uses.
     pub(crate) style: FormattingStyle,
+}
+
+/// What a call for the places of a rename asked.
+#[derive(Debug)]
+pub(crate) struct FakeRenamePlacesRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// What is renamed.
+    pub(crate) target: RenameTarget,
+}
+
+/// What a call for the edits of a rename asked.
+#[derive(Debug)]
+pub(crate) struct FakeRenameRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// What is renamed.
+    pub(crate) target: RenameTarget,
+    /// The new name.
+    pub(crate) new_name: String,
 }
 
 /// What a call for quick actions asked.

@@ -1101,6 +1101,8 @@ const DEPENDS_ON_STATE: &[&str] = &[
     "edit.redo",
     "edit.redo-last-global-action",
     "edit.redo-steps",
+    // Only a file that is not open needs Change Closed Files, which is known once the language service has answered (RENAME-034).
+    "edit.rename",
     "edit.undo",
     "edit.undo-last-global-action",
     "edit.undo-steps",
@@ -1297,7 +1299,6 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("edit.extract-interface", "it writes a new file and can change closed ones"),
     ("edit.insert-file-as-text", "it reads any file"),
     ("edit.remove-parameters", "it can change closed files"),
-    ("edit.rename", "it can change closed files"),
     ("edit.reorder-parameters", "it can change closed files"),
     ("editor.peek-open-containing-folder", "starts another program"),
     ("file.account-settings", "what accounts Rustide will have is open"),

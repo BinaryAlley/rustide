@@ -22,6 +22,7 @@ mod hostile_input;
 mod inheritance_margin;
 mod quick_actions;
 mod references_beside_edits;
+mod rename;
 mod scripted_host;
 mod told_of_saved_files;
 mod unnecessary_code;

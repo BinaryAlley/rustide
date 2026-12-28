@@ -9,8 +9,8 @@ use std::{
 
 use gpui::{App, AsyncApp, Global, SharedString};
 use rustide_commands::{
-    AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOrigin, CommandOutcome, CommandRegistry,
-    Guarded, MenuItem, ParameterKind, PermissionNeed,
+    AgentAccess, AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandOutcome, CommandRegistry, Guarded, MenuItem,
+    ParameterKind, PermissionNeed,
 };
 
 use crate::{
@@ -63,9 +63,10 @@ const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, s
 /// Runs commands by identifier. Every menu row, toolbar button, key binding and automation request goes through it.
 ///
 /// It is also the one place that says whether a command is implemented (AGENTS.md rule 30, NOTDONE-005): a command is
-/// implemented when it is registered as [`CommandAvailability::Available`] with a handler. A command registered as
-/// [`CommandAvailability::NotImplemented`], one registered as available with no handler, and an identifier that is not
-/// registered at all are not implemented, because running them does nothing. Every control that runs a command asks
+/// implemented when it is registered as available ([`CommandAvailability`](rustide_commands::CommandAvailability)) with a
+/// handler. A command registered as not implemented, one registered as available with no handler, and an identifier that is not
+/// registered at all are not implemented, because running them does nothing. One registered as implemented only with a certain argument is not either,
+/// because controls give none, but it runs with that argument. Every control that runs a command asks
 /// [`CommandDispatcher::is_implemented`] (or [`CommandDispatcher::is_menu_item_implemented`] for a menu row, and
 /// [`CommandDispatcher::is_menu_implemented`] for a whole menu) when it is drawn, and draws itself in the theme's not-implemented colors while the answer is
 /// no. A feature therefore removes the mark by registering the command as available with its handler; it never marks a control itself.
@@ -569,7 +570,7 @@ impl CommandDispatcher {
         };
         app.default_global::<Self>().guarded_reason = None;
         let handler = app.try_global::<Self>().and_then(|dispatcher| dispatcher.handlers.get(&id).map(Rc::clone));
-        let outcome = match handler.filter(|_| command.availability == CommandAvailability::Available) {
+        let outcome = match handler.filter(|_| command.is_implemented_with(arguments)) {
             Some(handler) => {
                 if let Err(message) = Self::check_can_run(app, &command, arguments) {
                     return CommandOutcome::Failed { message };

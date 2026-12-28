@@ -570,6 +570,33 @@ fn register_placeholder_when_no_feature_registers_the_id_should_list_the_command
     assert_eq!(outcome, CommandOutcome::NotImplemented { message: "Git Changes is not available in Rustide yet.".to_owned() });
 }
 
+/// Covers NOTDONE-005 and AGENTS.md rule 30: a command that works only with an argument so far runs with it. Without it, as from a key or a menu row, it says
+/// that it is not available, and its controls are marked.
+#[test]
+fn run_when_the_command_is_implemented_only_with_an_argument_should_do_nothing_without_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let id = CommandId::new("test.rename");
+    let runs = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&runs);
+    let command = Command::new(id, "Rename...").with_parameters(NODE_PARAMETERS).implemented_only_with("node");
+    let handler: CommandHandler = Rc::new(move |_, _| {
+        counted.set(counted.get() + 1);
+        Ok(())
+    });
+    context.update(|app| CommandDispatcher::register(app, command, Some(handler))).expect("the id is new");
+
+    // Act
+    let without = context.update(|app| CommandDispatcher::run(id, &CommandArguments::default(), app));
+    let runs_without = runs.get();
+    let with_it = context.update(|app| CommandDispatcher::run(id, &CommandArguments::default().with("node", "Hamper"), app));
+
+    // Assert
+    assert_eq!(without, CommandOutcome::NotImplemented { message: "Rename is not available in Rustide yet.".to_owned() });
+    assert_eq!((runs_without, with_it, runs.get()), (0, CommandOutcome::Completed, 1));
+    assert!(!context.read(|app| CommandDispatcher::is_implemented(app, id)), "the menu row stays marked");
+}
+
 /// One registration of the command `test.contested`, for the tests of placeholders.
 type Registration = fn(&mut App) -> Result<(), CommandError>;
 

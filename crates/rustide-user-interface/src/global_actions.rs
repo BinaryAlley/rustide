@@ -21,14 +21,15 @@ use crate::{
     global_action::{ChangePlace, GlobalAction},
     global_action_plan::{GlobalActionPlan, Steps},
     global_action_run::{register_questions, take},
-    several_files_change,
+    several_files_change::{self, ClosedFileHandling},
 };
 
 /// The actions that changed the text of several files at once, which Undo and Redo take back and make again in all of these (UNDOREDO-045 to UNDOREDO-057).
 ///
 /// This is the extension point for whatever changes several files at once, such as Replace All. Its contract:
 ///
-/// - What an answer of the language host changes, such as a quick action, goes to [`GlobalActions::change_files`], which does all of the following.
+/// - What an answer of the language host changes, such as a quick action or a rename, goes to [`GlobalActions::change_files`] or
+///   [`GlobalActions::change_and_write_files`], which do all of the following.
 /// - Any other feature changes open documents with [`DocumentEntry::change_text`], each with one step, and closed files on disk. It holds a closed file with
 ///   [`crate::FilesInChange`] from before it looks whether the file is open until it was written, so that no editor reads it halfway.
 /// - When all of it is done, it calls [`GlobalActions::record`] once, with every file that it changed and nothing else. It changes the open documents right
@@ -107,7 +108,28 @@ impl GlobalActions {
     ///
     /// The task returns why no document was changed. Those that were opened for the change are closed again then, unless the user has gone to them.
     pub fn change_files(app: &mut App, title: SharedString, files: Vec<FileEdits>) -> Task<Result<(), FileChangesError>> {
-        several_files_change::change_files(app, title, files)
+        several_files_change::change_files(app, title, files, ClosedFileHandling::Opened)
+    }
+
+    /// Changes `files`, which an answer of the language host tells, as one action called `title`, as [`Self::change_files`] does, but opens none: a file that
+    /// is open is changed in its document and stays unsaved, and every other one is written on disk (RENAME-019, RENAME-032). For what is expected to change
+    /// files everywhere, such as a rename. There can be as many as an answer may have (RENAME-027).
+    ///
+    /// All files are read and checked before the first is written, and all are written before the first document changes. When anything stands in the way then,
+    /// such as a file that another program holds or a document that was edited meanwhile, what was written is put back. Until the task ends nobody else in
+    /// Rustide reads or changes the closed files, and Rustide does not end. A file keeps its encoding, its signature and its line ends. The language host is
+    /// told of the files afterwards. Undo and Redo go through open and closed files together, also for a single closed file ([`Self::record`]).
+    ///
+    /// The checks are those of [`Self::change_files`] in the same order. An agent needs [`CHANGE_CLOSED_FILES`] besides as soon as one file is
+    /// not open (RENAME-034): that is asked once all files are known to be in its folders, and again right before the first is written.
+    ///
+    /// Dropping the task gives the change up as long as no document has changed. What was written is put back then too.
+    ///
+    /// # Errors
+    ///
+    /// The task returns why nothing was changed. With [`FileChangesError::NotPutBack`] some files on disk are not as they were, and it names them.
+    pub fn change_and_write_files(app: &mut App, title: SharedString, files: Vec<FileEdits>) -> Task<Result<(), FileChangesError>> {
+        several_files_change::change_files(app, title, files, ClosedFileHandling::Written)
     }
 
     /// Returns whether there is an action that `direction` can go through now: not while files are being written (UNDOREDO-055).

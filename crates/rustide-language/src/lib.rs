@@ -31,6 +31,7 @@ mod quick_action;
 mod quick_action_changes;
 mod reference_count;
 mod reference_search;
+mod rename;
 mod symbol_highlight;
 mod symbol_information;
 mod symbol_location;
@@ -55,8 +56,8 @@ pub use inheritance_relationship::InheritanceRelationship;
 pub use inheritance_target::InheritanceTarget;
 pub use language_document::{
     LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode,
-    SemanticClassification,
+    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingRename, PendingRenamePlaces,
+    PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
 };
 pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;
@@ -65,6 +66,7 @@ pub use quick_action::{QuickAction, QuickActionDiagnostic, QuickActionId, QuickA
 pub use quick_action_changes::{ChangedFile, ChangedPlace, ChangedText, QuickActionChanges, QuickActionObstacle, Utf16Place};
 pub use reference_count::ReferenceCount;
 pub use reference_search::{EndedReferenceSearch, PendingReferenceSearchStep, ReferenceSearch, ReferenceSearchStep};
+pub use rename::{RenameChanges, RenameConflict, RenameObstacle, RenamePlace, RenamePlaceKind, RenamePlaces, RenameTarget, RenamedFile, RenamedSymbol};
 pub use symbol_highlight::{SymbolHighlight, SymbolHighlightKind};
 pub use symbol_information::{InformationSection, InformationSectionKind, SymbolInformation};
 pub use symbol_location::{SymbolLocation, SymbolLocations, SymbolRelation};

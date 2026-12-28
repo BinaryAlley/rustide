@@ -8,8 +8,8 @@ use std::{
 };
 
 use rustide_language::{
-    CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument as _, LanguageService as _,
-    LanguageServiceError, QuickActionId, ReferenceSearchStep, SymbolRelation, fixtures::FakeLanguageService,
+    CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageService as _,
+    LanguageServiceError, QuickActionId, ReferenceSearchStep, RenameTarget, SymbolRelation, fixtures::FakeLanguageService,
 };
 use rustide_text::{ByteOffset, LineEnding, TextSnapshot, TextVersion};
 
@@ -296,6 +296,32 @@ fn format_when_owner_and_follower_ask_should_ask_the_document_for_the_owner_only
     assert_eq!(service.format_calls().len(), 1);
     assert_eq!((document.has_formatter(), follower.has_formatter()), (true, false));
     assert_eq!((document.formats_after(FormattingTrigger::Pasted), follower.formats_after(FormattingTrigger::Pasted)), (true, false));
+}
+
+/// Covers RENAME-001: a follower that only shows the text renames nothing. One that edits it asks through the owner, for the text that the owner gave.
+#[test]
+fn rename_when_owner_and_followers_ask_should_ask_the_document_for_those_that_edit() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.offer_rename();
+    let mut document = owner(&service);
+    let (mut showing, mut editing) = (document.follower(), document.follower().for_editing());
+    let target = RenameTarget { position: ByteOffset::new(2), ..RenameTarget::default() };
+
+    // Act
+    let offered = [&document, &showing, &editing].map(LanguageDocument::can_rename);
+    let refused = answer_now(showing.find_rename_places(&snapshot(TEXT, 9), target));
+    let refused_edits = answer_now(showing.rename(&snapshot(TEXT, 9), target, "Rack"));
+    let _places = (document.find_rename_places(&snapshot(TEXT, 1), target), editing.find_rename_places(&snapshot(TEXT, 9), target));
+    let _changes = (document.rename(&snapshot(TEXT, 1), target, "Rack"), editing.rename(&snapshot(TEXT, 9), target, "Shelf"));
+
+    // Assert
+    assert_eq!(offered, [true, false, true]);
+    assert_eq!((refused, refused_edits), (Some(Err(LanguageServiceError::Outdated)), Some(Err(LanguageServiceError::Outdated))));
+    let places: Vec<_> = service.rename_places_calls().into_iter().map(|(text, asked)| (text.version().get(), asked)).collect();
+    let changes: Vec<_> = service.rename_calls().into_iter().map(|(text, asked, name)| (text.version().get(), asked, name)).collect();
+    assert_eq!(places, [(1, target), (1, target)]);
+    assert_eq!(changes, [(1, target, "Rack".to_owned()), (1, target, "Shelf".to_owned())]);
 }
 
 /// Covers QUICKACT-020: only the editor that owns the document has quick actions, since a follower changes no text, and its list is for its own version.

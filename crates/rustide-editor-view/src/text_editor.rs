@@ -48,6 +48,7 @@ use crate::{
     reference_hints::register_reference_hints,
     reference_search_command::register_reference_search,
     register_language,
+    rename::register_rename,
     rich_copy::register_rich_copy,
     split_editor::register_split_editor,
     sticky_scroll::register_sticky_scroll,
@@ -160,6 +161,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_summary(app)?;
     register_modes(app)?;
     register_quick_actions(app)?;
+    register_rename(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
     register_reference_search(app)?;

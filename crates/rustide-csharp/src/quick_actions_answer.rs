@@ -1,23 +1,20 @@
 //! What the language host says about quick actions, checked and turned into what the editor works with. An answer is used as a whole or not at all, and the log
 //! has the reason (QUICKACT-028, RENAME-033).
 
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashSet, path::Path};
 
 use rustide_host_protocol::{
-    DocumentChange, FileEdits, QuickAction as ProtocolQuickAction, QuickActionChangesOutcome, QuickActionDiagnostic as ProtocolQuickActionDiagnostic,
+    QuickAction as ProtocolQuickAction, QuickActionChangesOutcome, QuickActionDiagnostic as ProtocolQuickActionDiagnostic,
     QuickActionKind as ProtocolQuickActionKind, QuickActionListId as ProtocolQuickActionListId, QuickActionNumber,
     QuickActionObstacle as ProtocolQuickActionObstacle, QuickActionsOutcome,
 };
 use rustide_language::{
-    ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionDiagnostic, QuickActionId, QuickActionKind,
-    QuickActionList, QuickActionListId, QuickActionObstacle, Utf16Place,
+    LanguageServiceError, QuickAction, QuickActionChanges, QuickActionDiagnostic, QuickActionId, QuickActionKind, QuickActionList, QuickActionListId,
+    QuickActionObstacle,
 };
-use rustide_text::{TextSnapshot, TextVersion};
+use rustide_text::TextSnapshot;
 
-use crate::csharp_language_service::exact_range;
+use crate::{answered_files::accepted_files, csharp_language_service::exact_range};
 
 /// How many actions a list has at most, those of submenus counted (QUICKACT-023).
 const MAX_ACTIONS: usize = 200;
@@ -30,15 +27,6 @@ const MAX_TITLE_LENGTH: usize = 1_000;
 
 /// How long the message of a diagnostic is at most, in UTF-16 code units (QUICKACT-023).
 const MAX_MESSAGE_LENGTH: usize = 10_000;
-
-/// How many files an action changes at most (QUICKACT-025).
-const MAX_FILES: usize = 10_000;
-
-/// How many edits an action makes at most, in all files together (QUICKACT-025).
-const MAX_EDITS: usize = 100_000;
-
-/// How many characters a SHA-256 has in hexadecimal.
-const HASH_LENGTH: usize = 64;
 
 /// Returns the list that `outcome` has for `snapshot`.
 ///
@@ -148,63 +136,6 @@ fn accepted_diagnostic(snapshot: &TextSnapshot, diagnostic: ProtocolQuickActionD
     }
     let range = exact_range(snapshot, start, end).ok_or_else(|| format!("the place {start}..{end} of a diagnostic does not fit the text"))?;
     Ok(QuickActionDiagnostic { id, message, range })
-}
-
-/// Returns `files` as changes, or why they are refused. The edits of the document at `path` are for `snapshot`.
-fn accepted_files(path: &Path, snapshot: &TextSnapshot, files: Vec<FileEdits>) -> Result<Vec<ChangedFile>, String> {
-    if files.len() > MAX_FILES {
-        return Err(format!("more than {MAX_FILES} files would change"));
-    }
-    if files.iter().fold(0_usize, |count, file| count.saturating_add(file.edits.len())) > MAX_EDITS {
-        return Err(format!("there are more than {MAX_EDITS} edits"));
-    }
-    let mut paths = HashSet::with_capacity(files.len());
-    files
-        .into_iter()
-        .map(|FileEdits { path: named, version, text_hash, edits }| {
-            let named = PathBuf::from(named);
-            if !named.is_absolute() {
-                return Err("a path is not absolute".to_owned());
-            }
-            if !paths.insert(named.clone()) {
-                return Err("a file comes twice".to_owned());
-            }
-            let text = match (version, text_hash) {
-                (Some(version), None) => ChangedText::Open(TextVersion::new(version)),
-                (None, Some(hash)) if is_hash(&hash) => ChangedText::Closed(hash),
-                (None, Some(_)) => return Err("a hash has another form than a SHA-256 in lower-case hexadecimal".to_owned()),
-                (Some(_), Some(_)) | (None, None) => return Err("a file has not one of a version and a hash".to_owned()),
-            };
-            let own_text = (named == path).then_some(snapshot);
-            if own_text.is_some() && text != ChangedText::Open(snapshot.version()) {
-                return Err("the edits of the document are for another text".to_owned());
-            }
-            Ok(ChangedFile { path: named, text, edits: accepted_edits(own_text, edits)? })
-        })
-        .collect()
-}
-
-/// Returns `edits`, which are for `snapshot` when that text is known, or why they are refused.
-fn accepted_edits(snapshot: Option<&TextSnapshot>, edits: Vec<DocumentChange>) -> Result<Vec<ChangedPlace>, String> {
-    let mut behind = 0_u32;
-    edits
-        .into_iter()
-        .map(|DocumentChange { start, end, text }| {
-            if start > end || start.get() < behind {
-                return Err(format!("the edit of {start}..{end} is out of order"));
-            }
-            if snapshot.is_some_and(|known| exact_range(known, start, end).is_none()) {
-                return Err(format!("the edit of {start}..{end} does not fit the text"));
-            }
-            behind = end.get();
-            Ok(ChangedPlace { range: Utf16Place::new(start.get())..Utf16Place::new(end.get()), text })
-        })
-        .collect()
-}
-
-/// Returns whether `hash` has the form of a SHA-256 in lower-case hexadecimal.
-fn is_hash(hash: &str) -> bool {
-    hash.len() == HASH_LENGTH && hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Returns whether `text` has more than `length` UTF-16 code units.

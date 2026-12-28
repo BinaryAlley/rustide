@@ -38,6 +38,9 @@ Each requirement names its source: **observed**, **documented** (public document
 - **RENAME-004** — **Finding the places does not block** (decision; AGENTS.md rules 24 to 26). The box opens at once with the
   name in it and says that places are being searched until the number is known. The request is cancelled by Esc, by a change
   of the text and by closing the document. Enter before the answer is there renames as soon as it is.
+  - **While the solution is loading** (decision, 2026-12-28) nothing is renamed, since uses in projects that are not there yet would be missed and the code would be broken without a word: no box opens, and the status bar, or
+    the answer to an agent, says "The solution is still loading. Rename when it is there." So it is until the language host has every project that can be loaded, also when the solution is loaded again in the middle of a
+    rename, which gives that up.
 
 ### The box
 
@@ -148,6 +151,10 @@ Each requirement names its source: **observed**, **documented** (public document
   box; with it, it renames at once, and fails without changing anything for a name that is not valid or that
   collides. An agent's rename is refused as a whole when it would change a file outside the folders the agent may use, or
   without the permissions of RENAME-034.
+  In detail (decisions, 2026-12-28): it renames at the caret. A single `@` before the name is not part of it, and an empty name is not valid here. A name that stays the same changes nothing and is no
+  failure. A collision says "Nothing was renamed: 'Hamper' is already used in 'Basket.cs' (line 3)." with at most ten places, for a person too. Text that is edited before the answer is there stops the
+  rename with the message of RENAME-032, and starting another rename gives up the one before, unless its files are being changed already. Until the box is there, the command without `newName` is not
+  implemented and is marked so (NOTDONE-005).
   An open rename is state: the old and the new name, the numbers, the check boxes, the error or conflict and the places with file,
   line and column.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and
@@ -189,6 +196,16 @@ refused, as in every message, and every request is answered exactly once, a canc
     "Too many places to rename at once.";
   - `cancelled`, also for a version that the host does not have and for a document that is not open;
   - `failed`, with a `message`: a position outside the text or inside a character, or a reason of RENAME-031.
+
+  In detail (decisions, 2026-12-28):
+  - `name` of `notRenamable` is always written, and `null` for `noName`. A `library` without a name can be read, and the frontend refuses it.
+  - A place is the whole name as it is written, with its `@`; `start` and `end` are always those of one of the places. At `[Mark]` the `name` is that of the class, `MarkAttribute`,
+    and the place is what is written there. For a namespace of several parts it is the part alone.
+  - Each word in a comment or a string is a place of its own. A name that a documentation comment refers to, as in `<see cref="Basket"/>`, is `code`: it changes in any case.
+  - With `always` the places are those of all overloads, whatever `includeOverloads` says. A method without overloads, and anything but a method, has `none`.
+  - A type parameter, an alias and a namespace are no types for `typeFile`; at a constructor or finalizer it is told for the type.
+  - `var` is a keyword, and so `noName`, as are `value` in a setter, a discard and code that `#if` leaves out.
+  - `tooMany` is decided by counting the uses before the language service works out a change. That takes seconds for 100,000 places, where the change takes many minutes.
 - **RENAME-028** — `renameRequest` asks for the edits. It has the fields of `renamePlacesRequest` and `newName`, without white space around it and
   without `@`, of at most 512 code units; a longer one is `failed`. It is sent 250 ms after the last key, to know the conflicts, and at Enter unless the answer for just
   this name, these check boxes and these versions is there already. It is never sent for an empty or unchanged name.
@@ -198,8 +215,12 @@ refused, as in every message, and every request is answered exactly once, a canc
   - `renamed`, with `files` (`path`, `version`, `textHash` and `edits`, in order and not overlapping; an edit has `start`, `end` and `text`), and
     `conflicts`: at most 1,000 places in the texts *before* the rename, each with `path`, `start` and `end`, and `hasMoreConflicts`. The edits are complete, with `@` before a keyword
     (RENAME-014), names written in full (RENAME-017) and the short form of an attribute's name, so the frontend makes none of its own.
+
+  In detail (decisions, 2026-12-28): there is one edit for each place of RENAME-027, which lies inside it, and beside them only those that write another name in full (RENAME-017). The changes that the language
+  service tells may span several places or half a declaration, so the host splits them. An empty new name, and one with white space around it or with `@`, is `invalidName`. The present
+  name gives `renamed` without files and conflicts.
 - **RENAME-030** — **Which text is meant.** For an open document `version` is the version that the host used and `textHash` is `null`. For any other file `version` is `null`
-  and `textHash` is the SHA-256, in lower-case hexadecimal, of the text in UTF-8 without a signature, with its line ends as they are. An entry with both or neither is refused.
+  and `textHash` is the SHA-256, in lower-case hexadecimal, of the text in UTF-8 without a signature, with its line ends as they are. An entry with both or neither can be read, and the frontend refuses the answer, as for quick actions (QUICKACT-025).
 
   So that the host knows closed files as they are:
   - `sourceFilesChangedNotification` has `paths`: files that are not open and whose content on disk changed, by Rustide (a rename, a replacement, an undo) or by
@@ -219,7 +240,10 @@ refused, as in every message, and every request is answered exactly once, a canc
     and those that already had the new name: a renamed place that no longer means the renamed symbol; a use of the new name that meant something else before and now means another thing;
     and an error of the compiler that was not there before. In the last case the place is that of the error, mapped back. This can miss a conflict in a document that has neither name; the compiler then reports it after the rename.
   - **One file in several projects** or for several target frameworks is told once. If its edits differ between them, the answer is `failed` with "This file means different things in two projects."
+    An edit that only some of the projects have is no difference where the others leave that code out by `#if`: the file then gets the edits of all of them (decision, 2026-12-28), so a
+    project for several target frameworks is renamed everywhere. The answer is `failed` only when code that is active in two of them is changed differently, or in one and not in the other.
   - Files made by source generators are never told: they are made anew from the changed code.
+  - The language service does not see a documentation comment directly below a `//` line, so names in it stay as they are (known, 2026-12-28).
   - The search runs in the background, gives way to completion and what else typing needs, and ends at once when it is cancelled.
 - **RENAME-032** — **How the frontend changes the files.** One mechanism, shared by rename and quick actions and built from the one that undoes global actions (UNDOREDO-052, UNDOREDO-057), makes a prepared change in
   all files or in none:
@@ -233,6 +257,15 @@ refused, as in every message, and every request is answered exactly once, a canc
 
   A rename that stops changes nothing, the box stays open with the new name, and the status bar names the file and the reason: "Nothing was renamed: 'Basket.cs' has changed since it was searched.", "... is
   write-protected.", "... cannot be written.". The places are then asked for again. If a file cannot be put back, the message names it too. An open document that is write-protected is changed like any other, since saving it asks (OUTSIDE-043).
+  In detail (decisions, 2026-12-28):
+  - Everything that can be known before is checked before the first file is written, in the open documents too: also that the file's encoding has every character of the new text, that the file is read as
+    that text afterwards, since it could not be put back otherwise, and that nothing keeps it from being opened for writing.
+  - Several files are written at the same time, on at most eight threads and at most half of the processors. Each is replaced as a whole and only while it holds the text that was read, so a file that another
+    program writes meanwhile keeps that program's text.
+  - Until it ends, an editor that opens one of the closed files waits, and Rustide does not end. A document that is closed meanwhile stops it, as one that is edited does.
+  - If Rustide is killed or the power fails in the middle, some files can have the change and others not. Each has its earlier text or the new one, never a part of it.
+  - A closed file whose text would stay the same is not written.
+  - A message names at most ten files that could not be put back, and says how many more there are.
 - **RENAME-033** — **What the frontend refuses.** An answer is used as a whole or not at all. It is refused, with the reason in the log, if a path is not absolute or
   comes twice, an entry has a version that was not sent, or a place or edit is outside its text, inside a character, out of order or overlapping another; for closed files the last is
   checked when they are read. So is one with more than the limits of RENAME-027, or whose file asked about does not have the name's own place. The status bar then says "The rename could not be worked out."

@@ -16,18 +16,19 @@ use rustide_host_protocol::{
     EntryAccessibility, FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
     InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
     InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
-    QuickActionChangesRequest, QuickActionsRequest, SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest,
-    SymbolRelation as ProtocolSymbolRelation, UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome, UnnecessaryCodeRequest,
-    UnnecessaryRange, Utf16Offset,
+    QuickActionChangesRequest, QuickActionsRequest, RenamePlacesRequest, RenameRequest, SymbolDescription, SymbolLocation, SymbolLocationOutcome,
+    SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation, UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome,
+    UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, DescriptionPart, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InformationSection, InformationSectionKind,
     InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService, LanguageServiceError,
     PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode,
-    QuickActionId, QuickActionListId, ReferenceCount, ReferenceSearch, SemanticClassification, SymbolHighlight, SymbolHighlightKind, SymbolInformation,
-    SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, UnnecessaryCode, UnnecessaryCodeKind, Utf16Column,
+    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingRename, PendingRenamePlaces,
+    PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId, QuickActionListId, ReferenceCount, ReferenceSearch, RenameTarget, SemanticClassification,
+    SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, UnnecessaryCode,
+    UnnecessaryCodeKind, Utf16Column,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, ChangedPlaces, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
@@ -41,6 +42,7 @@ use crate::{
     embedded_coloring::EmbeddedColoring,
     formatting_answer::{formatted_code, scope_of, style_of},
     quick_actions_answer::{action_changes, action_list, action_of_host, list_of_host},
+    rename_answer::{rename_changes, rename_places},
     single_request::{SingleAnswer, SingleRequest},
 };
 
@@ -62,6 +64,17 @@ pub struct CSharpLanguageService {
     edits: EditsSinceSearches,
     /// The requests about quick actions.
     quick_actions: QuickActionRequests,
+    /// The requests about a rename.
+    renames: RenameRequests,
+}
+
+/// The requests about a rename that are under way, for all documents together (RENAME-033).
+#[derive(Debug, Clone, Default)]
+struct RenameRequests {
+    /// The request for the places.
+    places: SingleRequest,
+    /// The request for the edits.
+    edits: SingleRequest,
 }
 
 /// The requests about quick actions that are under way, for all documents together (QUICKACT-026).
@@ -83,7 +96,14 @@ impl CSharpLanguageService {
     /// Creates the semantic pass, sending its requests to `host`, which color the languages inside of strings that `coloring` says at the time.
     /// Code is formatted without being asked after what `formatting` says at the time.
     pub(crate) fn with_settings(host: LanguageHostClient, coloring: Arc<EmbeddedColoring>, formatting: Arc<AutomaticFormatting>) -> Self {
-        Self { host, coloring, formatting, edits: EditsSinceSearches::default(), quick_actions: QuickActionRequests::default() }
+        Self {
+            host,
+            coloring,
+            formatting,
+            edits: EditsSinceSearches::default(),
+            quick_actions: QuickActionRequests::default(),
+            renames: RenameRequests::default(),
+        }
     }
 }
 
@@ -96,6 +116,7 @@ impl LanguageService for CSharpLanguageService {
             formatting: Arc::clone(&self.formatting),
             edits: self.edits.clone(),
             quick_actions: self.quick_actions.clone(),
+            renames: self.renames.clone(),
             path: path.to_owned(),
             previous: snapshot.clone(),
         })
@@ -115,6 +136,8 @@ struct CSharpLanguageDocument {
     edits: EditsSinceSearches,
     /// The requests about quick actions.
     quick_actions: QuickActionRequests,
+    /// The requests about a rename.
+    renames: RenameRequests,
     /// The document's file.
     path: PathBuf,
     /// The version of the text the host was last given.
@@ -359,6 +382,53 @@ impl LanguageDocument for CSharpLanguageDocument {
         single_answer(pending, move |answered| {
             let MessageFromHost::QuickActionChangesResponse(response) = answered else { return None };
             Some(action_changes(&own_path, &snapshot, response.outcome))
+        })
+    }
+
+    fn can_rename(&self) -> bool {
+        true
+    }
+
+    fn find_rename_places(&mut self, snapshot: &TextSnapshot, target: RenameTarget) -> PendingRenamePlaces {
+        let pending = self.renames.places.start(|| {
+            self.host.request(|request_id| {
+                MessageToHost::RenamePlacesRequest(RenamePlacesRequest {
+                    request_id,
+                    path: self.path.to_string_lossy().into_owned(),
+                    version: snapshot.version().get(),
+                    position: utf16_offset(snapshot, target.position),
+                    include_overloads: target.has_overloads,
+                    include_comments: target.has_comments,
+                    include_strings: target.has_strings,
+                })
+            })
+        });
+        let (snapshot, own_path) = (snapshot.clone(), self.path.clone());
+        single_answer(pending, move |answered| {
+            let MessageFromHost::RenamePlacesResponse(response) = answered else { return None };
+            Some(rename_places(&own_path, (&snapshot, target.position), response.outcome))
+        })
+    }
+
+    fn rename(&mut self, snapshot: &TextSnapshot, target: RenameTarget, new_name: &str) -> PendingRename {
+        let pending = self.renames.edits.start(|| {
+            self.host.request(|request_id| {
+                MessageToHost::RenameRequest(RenameRequest {
+                    request_id,
+                    path: self.path.to_string_lossy().into_owned(),
+                    version: snapshot.version().get(),
+                    position: utf16_offset(snapshot, target.position),
+                    include_overloads: target.has_overloads,
+                    include_comments: target.has_comments,
+                    include_strings: target.has_strings,
+                    new_name: new_name.to_owned(),
+                })
+            })
+        });
+        let (snapshot, own_path) = (snapshot.clone(), self.path.clone());
+        single_answer(pending, move |answered| {
+            let MessageFromHost::RenameResponse(response) = answered else { return None };
+            Some(rename_changes(&own_path, &snapshot, response.outcome))
         })
     }
 

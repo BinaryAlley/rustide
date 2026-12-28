@@ -7,6 +7,9 @@ use rustide_workspace::{DebugSessionError, FileEditsError};
 
 use crate::{DockTarget, QuestionId, global_action_plan::name_of};
 
+/// How many files that could not be put back a message names at most.
+const MAXIMUM_NAMED_COUNT: usize = 10;
+
 /// Why a debugging session did not begin, or did not do what it was asked. Those that speak of a session name its state by the word that the state
 /// `debug.session` has for it (DEBUGRUN-075).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -192,12 +195,40 @@ pub enum FileChangesError {
         /// Why, as the end of a sentence that begins with the name of the file.
         reason: String,
     },
+    /// The change was stopped after files had been written on disk, and some of these could not be put back.
+    #[error("{cause}; {}", not_put_back(.left))]
+    NotPutBack {
+        /// Why the change was stopped.
+        cause: Box<Self>,
+        /// The files that could not be put back, each with the reason. Their texts are whatever they hold now: the change, or what another program has
+        /// written.
+        left: Vec<LeftFile>,
+    },
     /// There is no window that documents could be opened in.
     #[error("no document well is open")]
     NoDocumentWell,
     /// Nobody waited for the change any more, or Rustide ends.
     #[error("the change was given up")]
     GivenUp,
+}
+
+/// A file that a change of several files has written and could not put back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftFile {
+    /// The file.
+    pub path: PathBuf,
+    /// Why, as a fragment.
+    pub reason: String,
+}
+
+/// Returns the words that name the files `left`, or the first of them when there are many.
+fn not_put_back(left: &[LeftFile]) -> String {
+    let named: Vec<String> = left.iter().take(MAXIMUM_NAMED_COUNT).map(|file| format!("'{}' ({})", name_of(&file.path), file.reason)).collect();
+    let others = match left.len().saturating_sub(named.len()) {
+        0 => String::new(),
+        count => format!(" and {count} more"),
+    };
+    format!("these files could not be put back: {}{others}", named.join(", "))
 }
 
 /// Why a kind of question cannot be registered, a question is not asked, or an answer does not reach one.

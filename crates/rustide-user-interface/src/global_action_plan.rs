@@ -13,7 +13,7 @@ use rustide_text::TextSnapshot;
 
 use crate::{
     ChangedFile, DocumentEntry, FileAccess, GlobalActions, OpenFiles, UndoDirection, document_editors::open_documents, files_in_change::FileKey,
-    global_action::GlobalAction,
+    files_on_disk::FileOnDisk, global_action::GlobalAction,
 };
 
 /// Which steps are to be taken back, or made again.
@@ -71,15 +71,6 @@ pub(crate) struct OpenedDocument {
     pub(crate) entry: DocumentEntry,
     /// Its text when the plan was made.
     pub(crate) text: TextSnapshot,
-    /// The changes to go through, in their order.
-    pub(crate) changes: Vec<PlannedChange>,
-}
-
-/// A file on disk.
-#[derive(Debug, Clone)]
-pub(crate) struct FileOnDisk {
-    /// The file, as the first action that is gone through knows it.
-    pub(crate) file: ChangedFile,
     /// The changes to go through, in their order.
     pub(crate) changes: Vec<PlannedChange>,
 }
@@ -210,15 +201,15 @@ fn files_of(actions: &[&GlobalAction], open_files: &OpenFiles, app: &App) -> Res
     let mut places: HashMap<&FileKey, usize> = HashMap::new();
     for action in actions {
         for file in action.files.iter().filter(|file| file.document().is_none_or(|document| open_files.with_view(document.view).is_none())) {
-            let change = PlannedChange { action: action.id, description: action.description.clone(), file: file.clone() };
             let Some(entry) = open_files.of_key(file.key()) else {
                 let place = *places.entry(file.key()).or_insert(files.len());
                 match files.get_mut(place) {
-                    Some(known) => known.changes.push(change),
-                    None => files.push(FileOnDisk { file: file.clone(), changes: vec![change] }),
+                    Some(known) => known.changes.push(file.clone()),
+                    None => files.push(FileOnDisk { file: file.clone(), changes: vec![file.clone()] }),
                 }
                 continue;
             };
+            let change = PlannedChange { action: action.id, description: action.description.clone(), file: file.clone() };
             let place = *places.entry(file.key()).or_insert(opened.len());
             if let Some(known) = opened.get_mut(place) {
                 known.changes.push(change);

@@ -517,6 +517,8 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         MessageFromHost::DiagnosticsResponse(response) => Some(response.request_id),
         MessageFromHost::QuickActionsResponse(response) => Some(response.request_id),
         MessageFromHost::QuickActionChangesResponse(response) => Some(response.request_id),
+        MessageFromHost::RenamePlacesResponse(response) => Some(response.request_id),
+        MessageFromHost::RenameResponse(response) => Some(response.request_id),
         MessageFromHost::FormatResponse(response) => Some(response.request_id),
         MessageFromHost::BuildSolutionResponse(response) => Some(response.request_id),
         MessageFromHost::DiscoverTestsResponse(response) => Some(response.request_id),
@@ -606,6 +608,8 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::DiagnosticsRequest(_)
         | MessageToHost::QuickActionsRequest(_)
         | MessageToHost::QuickActionChangesRequest(_)
+        | MessageToHost::RenamePlacesRequest(_)
+        | MessageToHost::RenameRequest(_)
         | MessageToHost::FormatRequest(_)
         | MessageToHost::ListProjectKindsRequest(_)
         | MessageToHost::CreateProjectRequest(_)
@@ -639,6 +643,8 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::DiagnosticsRequest(request) => request.request_id,
         MessageToHost::QuickActionsRequest(request) => request.request_id,
         MessageToHost::QuickActionChangesRequest(request) => request.request_id,
+        MessageToHost::RenamePlacesRequest(request) => request.request_id,
+        MessageToHost::RenameRequest(request) => request.request_id,
         MessageToHost::FormatRequest(request) => request.request_id,
         MessageToHost::BuildSolutionRequest(request) => request.request_id,
         MessageToHost::DiscoverTestsRequest(request) => request.request_id,

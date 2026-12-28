@@ -61,7 +61,7 @@ impl CommandRegistry {
         self.commands.get(&id)
     }
 
-    /// Returns whether the command `id` is registered as available. A command registered as not implemented, and an id
+    /// Returns whether the command `id` is registered as available. A command registered as not implemented, or as implemented only with an argument, and an id
     /// that is not registered at all, are not implemented: controls that run them are marked as such (NOTDONE-005).
     ///
     /// The registry knows only what was registered; whether something handles the command is up to whoever runs it.

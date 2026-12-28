@@ -148,7 +148,7 @@ impl CSharpShell {
     }
 
     /// Returns whether a type on the 1-based `line` has the color of `classification`.
-    fn has_classification(&self, line: u64, classification: &str) -> bool {
+    pub(crate) fn has_classification(&self, line: u64, classification: &str) -> bool {
         self.classifications_on(line).iter().any(|found| found == classification)
     }
 

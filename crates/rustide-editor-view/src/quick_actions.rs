@@ -147,7 +147,7 @@ impl WaitingCommand {
     }
 
     /// Tells an agent that it was given up for `reason`. A person has done that, and is not told.
-    fn give_up(self, reason: &str, app: &mut App) {
+    pub(crate) fn give_up(self, reason: &str, app: &mut App) {
         if let Some(operation) = self.operation {
             AgentOperations::end(app, operation, Err(reason.to_owned()));
         }
