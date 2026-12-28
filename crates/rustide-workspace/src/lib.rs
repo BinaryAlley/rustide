@@ -54,6 +54,7 @@ mod error_list_entry_id;
 mod error_list_snapshot;
 mod evaluation_cause;
 mod evaluation_gate;
+mod evaluation_queue;
 mod evaluation_refusal;
 mod evaluation_work;
 mod expression_answer;

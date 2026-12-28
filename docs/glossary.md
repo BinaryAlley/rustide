@@ -524,6 +524,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Value at the pointer**: the value of the variable or member that the text at the pointer or the caret names while the
   program is paused, in a box in the editor (`PointedValues`, `PointedValue`). The expression that names it is a
   `NamedValue`: the names from a variable, or from a member of `this`, on to the one that is pointed at.
+- **Plan**: the steps by which the debugger evaluates an expression, or sets something (`EvaluationStep`). The language
+  service makes it, and the session has it carried out (`DebugSession::evaluate_plan`). Plans and the user's expression run
+  one after the other, and each plan ends once, as a `FinishedPlan` with a `PlanAnswer`.
 - **Sheet**: the text of the Immediate window (`Sheet`): **inputs**, each a line that was run in the paused program, with
   the lines of its answer below it, and the **last line**, which a person types in. The **history** has the inputs of the
   person (`InputHistory`).

@@ -24,6 +24,7 @@ mod real_debugger_breakpoints;
 mod real_debugger_columns;
 mod real_debugger_exceptions;
 mod real_debugger_expressions;
+mod real_debugger_plans;
 mod real_debugger_running_to_a_place;
 mod real_debugger_variables;
 mod real_memory_profiler;

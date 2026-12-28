@@ -9,10 +9,6 @@ use crate::{EVALUATED_MEMBER_LIMIT, ExpressionAnswer, debugger_words::in_one_lin
 pub(crate) struct OpenExpression {
     /// The number that whoever asked gave the evaluation.
     pub(crate) number: u64,
-    /// Which evaluation of the session it is.
-    pub(crate) evaluation: u64,
-    /// The number of the request that waits for its answer.
-    pub(crate) sequence: u64,
     /// The value, while its members are asked for.
     pub(crate) value: Option<EvaluatedValue>,
 }

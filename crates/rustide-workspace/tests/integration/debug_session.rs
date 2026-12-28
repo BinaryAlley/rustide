@@ -14,8 +14,8 @@ use rustide_debug_adapter::{
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_workspace::{
-    BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, LateEnvironment, PausedFrames,
-    PendingDebugAnswer, SessionBreakpoint, fixtures::plain_breakpoints,
+    BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, FinishedPlan, LateEnvironment,
+    PausedFrames, PendingDebugAnswer, SessionBreakpoint, fixtures::plain_breakpoints,
 };
 use serde_json::json;
 
@@ -44,6 +44,8 @@ pub(crate) struct DrivenSession {
     pending: VecDeque<PendingDebugAnswer>,
     /// What happened in the session so far, in order.
     pub(crate) events: Vec<DebugSessionEvent>,
+    /// The plans that ended so far, in order.
+    pub(crate) finished_plans: Vec<FinishedPlan>,
     /// Whether the session wants somebody to look whether the program stands still.
     pub(crate) should_look: bool,
 }
@@ -54,7 +56,8 @@ impl DrivenSession {
     pub(crate) fn start(fake_adapter: FakeDebugAdapter, client: DebugAdapterClient, launch: LaunchRequest) -> Self {
         let (session, step) = DebugSession::start(client, launch);
         let adapter_events = session.adapter_events();
-        let mut driven = Self { fake_adapter, session, adapter_events, pending: VecDeque::new(), events: Vec::new(), should_look: false };
+        let mut driven =
+            Self { fake_adapter, session, adapter_events, pending: VecDeque::new(), events: Vec::new(), finished_plans: Vec::new(), should_look: false };
         driven.take(step);
         driven
     }
@@ -63,6 +66,7 @@ impl DrivenSession {
     pub(crate) fn take(&mut self, step: DebugSessionStep) {
         self.pending.extend(step.pending);
         self.events.extend(step.events);
+        self.finished_plans.extend(step.finished_plans);
         self.should_look |= step.should_look_for_standstill;
     }
 
@@ -99,7 +103,7 @@ impl DrivenSession {
 
     /// Brings the session the answers it waits for and the debugger's events until `is_met` holds, and returns whether it came to hold before the
     /// debugger had nothing more to say.
-    fn drive(&mut self, is_met: impl Fn(&Self) -> bool) -> bool {
+    pub(crate) fn drive(&mut self, is_met: impl Fn(&Self) -> bool) -> bool {
         loop {
             if is_met(self) {
                 return true;

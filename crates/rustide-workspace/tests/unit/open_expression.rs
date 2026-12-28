@@ -7,7 +7,7 @@ use crate::ExpressionAnswer;
 
 /// Returns an evaluation that waits for its first answer, or for the members of `value`.
 fn open(value: Option<EvaluatedValue>) -> OpenExpression {
-    OpenExpression { number: 1, evaluation: 1, sequence: 7, value }
+    OpenExpression { number: 1, value }
 }
 
 /// Returns a value called `gates` that says it has `named_count` members.

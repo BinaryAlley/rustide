@@ -146,10 +146,10 @@ impl PlanRunner {
                     self.awaited = Awaited::Value { may_be_exception: true };
                     Ok(Next::Asks(AdapterRequest::evaluate(target, self.frame_id)))
                 }
-                Err(error) => Err(match failure_of(&error, elapsed) {
-                    ExpressionFailure::NotEvaluable => ExpressionFailure::NotSet,
-                    other => other,
-                }),
+                Err(error) => {
+                    let failure = failure_of(&error, elapsed);
+                    Err(if failure == ExpressionFailure::NotEvaluable { ExpressionFailure::NotSet } else { failure })
+                }
             },
         };
         self.go_on(next)
@@ -183,7 +183,11 @@ impl PlanRunner {
             EvaluationStep::Choose { condition, when_true, when_false } => (WaitingStep::Choice { when_true: *when_true, when_false: *when_false }, condition),
             EvaluationStep::Set { target, value } if self.waiting.is_empty() => match *value {
                 EvaluationStep::Ask { parts, may_be_exception } => return self.write(OpenText::new(parts, may_be_exception, Some(target))),
-                other => (WaitingStep::Setting { target }, Box::new(other)),
+                other @ (EvaluationStep::Constant { .. }
+                | EvaluationStep::IsNull { .. }
+                | EvaluationStep::Length { .. }
+                | EvaluationStep::Choose { .. }
+                | EvaluationStep::Set { .. }) => (WaitingStep::Setting { target }, Box::new(other)),
             },
             EvaluationStep::Set { .. } => return Err(ExpressionFailure::NotEvaluable),
         };

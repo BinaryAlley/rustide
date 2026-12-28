@@ -10,8 +10,11 @@ use crate::{
     plan_runner::{PlanProgress, PlanRunner},
 };
 
+/// The frame in which the plans of these tests are carried out.
+const FRAME: CallFrameId = CallFrameId::new(3);
+
 /// What the debugger answers to one request.
-type Answered = Result<AdapterResponse, DebugAdapterError>;
+struct Answered(Result<AdapterResponse, DebugAdapterError>);
 
 /// Returns the step that asks for `text`, whose value is no exception.
 fn ask(text: &str) -> EvaluationStep {
@@ -56,12 +59,12 @@ fn object(type_name: &str, count: u64) -> EvaluatedValue {
 
 /// Returns the answer of the debugger that is `value`.
 fn value(value: EvaluatedValue) -> Answered {
-    Ok(AdapterResponse::Value(value))
+    Answered(Ok(AdapterResponse::Value(value)))
 }
 
 /// Returns the answer of the debugger that refuses with `words`.
 fn refused(words: &str) -> Answered {
-    Err(DebugAdapterError::RequestRefused { command: "evaluate".to_owned(), message: words.to_owned() })
+    Answered(Err(DebugAdapterError::RequestRefused { command: "evaluate".to_owned(), message: words.to_owned() }))
 }
 
 /// Returns the answer that lists members, each with its name, its value and its type.
@@ -74,7 +77,7 @@ fn members(told: &[(&str, &str, &str)]) -> Answered {
         members: None,
         named_count: None,
     };
-    Ok(AdapterResponse::Variables(told.iter().map(member).collect()))
+    Answered(Ok(AdapterResponse::Variables(told.iter().map(member).collect())))
 }
 
 /// Returns the last members of an exception with the message `message`, as the pinned debugger lists them.
@@ -90,27 +93,30 @@ fn exception_members(message: &str) -> Answered {
 
 /// Runs `plan` with `answers`, and returns what was asked, in short, and what came of it; `None` in its place when the plan asked more than there are answers.
 fn run(plan: EvaluationStep, answers: Vec<Answered>) -> (Vec<String>, Option<PlanAnswer>) {
-    let mut runner = PlanRunner::new(plan, CallFrameId::new(3));
+    let mut runner = PlanRunner::new(plan, FRAME);
     let (mut answers, mut asked) = (VecDeque::from(answers), Vec::new());
     let mut progress = runner.start();
     loop {
         match progress {
             PlanProgress::Done(answer) => return (asked, Some(answer)),
-            PlanProgress::Asks(request) => asked.push(match request {
-                AdapterRequest::Evaluate { expression, frame_id, .. } if frame_id == CallFrameId::new(3) => expression,
-                AdapterRequest::SetExpression { expression, value, frame_id } if frame_id == CallFrameId::new(3) => format!("{expression} := {value}"),
-                AdapterRequest::Variables { set, first, count } => format!("members {} from {first}, {count}", set.get()),
-                other => format!("{other:?}"),
+            PlanProgress::Asks(request) => asked.push(if let AdapterRequest::Variables { set, first, count } = request {
+                format!("members {} from {first}, {count}", set.get())
+            } else if let AdapterRequest::SetExpression { expression, value, frame_id: FRAME } = request {
+                format!("{expression} := {value}")
+            } else if let AdapterRequest::Evaluate { expression, frame_id: FRAME, .. } = request {
+                expression
+            } else {
+                format!("{request:?}")
             }),
         }
-        let Some(answer) = answers.pop_front() else { return (asked, None) };
+        let Some(Answered(answer)) = answers.pop_front() else { return (asked, None) };
         progress = runner.take(answer, Duration::ZERO);
     }
 }
 
 /// Returns the answer that is the value `text` of the type `type_name`.
-fn told(text: &str, type_name: &str) -> Option<PlanAnswer> {
-    Some(PlanAnswer::Value(plain(text, type_name)))
+fn told(text: &str, type_name: &str) -> PlanAnswer {
+    PlanAnswer::Value(plain(text, type_name))
 }
 
 #[test]
@@ -141,7 +147,7 @@ fn start_when_results_stand_in_a_text_should_put_them_there_as_literals() {
         let (asked, answer) = run(ask_around("Max(", ask("inner"), ", 1)"), vec![value(result), value(plain("9", "int"))]);
 
         // Assert
-        assert_eq!((asked, answer), (vec!["inner".to_owned(), expected.to_owned()], told("9", "int")));
+        assert_eq!((asked, answer), (vec!["inner".to_owned(), expected.to_owned()], Some(told("9", "int"))));
     }
 }
 
@@ -151,14 +157,14 @@ fn start_when_a_constant_stands_in_a_text_should_ask_nothing_for_it() {
     let (asked, answer) = run(ask_around("total - ", constant("-5L", Some("long")), ""), vec![value(plain("9", "long"))]);
 
     // Assert
-    assert_eq!((asked, answer), (vec!["total - (-5L)".to_owned()], told("9", "long")));
+    assert_eq!((asked, answer), (vec!["total - (-5L)".to_owned()], Some(told("9", "long"))));
 }
 
 #[test]
 fn start_when_the_plan_is_a_constant_should_ask_nothing() {
     // Arrange
     let cases = [
-        (constant("5L", Some("long")), told("5", "long")),
+        (constant("5L", Some("long")), Some(told("5", "long"))),
         (constant("null", None), Some(PlanAnswer::Value(EvaluatedValue { type_name: None, ..plain("null", "") }))),
     ];
 
@@ -186,7 +192,7 @@ fn start_when_something_is_looked_at_for_null_should_tell_a_truth_value() {
         let (_, answer) = run(is_null(ask("item")), vec![value(result)]);
 
         // Assert
-        assert_eq!(answer, told(expected, "bool"));
+        assert_eq!(answer, Some(told(expected, "bool")));
     }
 }
 
@@ -195,7 +201,7 @@ fn start_when_a_length_is_wanted_should_read_it_from_the_value() {
     // Arrange
     let null_reference = ExpressionFailure::Threw { type_name: "System.NullReferenceException".to_owned(), message: None };
     let cases = [
-        (object("int[4]", 4), told("4", "int")),
+        (object("int[4]", 4), Some(told("4", "int"))),
         (plain("null", "int[]"), Some(PlanAnswer::Failed(null_reference))),
         (object("Shop.App.Item", 2), Some(PlanAnswer::Failed(ExpressionFailure::NotEvaluable))),
         (plain("\"[4]\"", "string"), Some(PlanAnswer::Failed(ExpressionFailure::NotEvaluable))),
@@ -221,7 +227,7 @@ fn start_when_one_of_two_steps_is_chosen_should_ask_only_that_one() {
         let (asked, answer) = run(plan(), vec![value(plain(condition, "bool")), value(plain("1", "int"))]);
 
         // Assert
-        assert_eq!((asked, answer), (vec!["isOpen".to_owned(), chosen.to_owned()], told("1", "int")));
+        assert_eq!((asked, answer), (vec!["isOpen".to_owned(), chosen.to_owned()], Some(told("1", "int"))));
     }
 }
 
@@ -244,7 +250,7 @@ fn start_when_the_condition_is_no_truth_value_should_ask_no_side() {
 fn start_when_something_is_set_should_set_it_and_read_it_again() {
     // Arrange
     let set = |new_value| EvaluationStep::Set { target: "cart.Owner".to_owned(), value: Box::new(new_value) };
-    let done = || Ok(AdapterResponse::Done);
+    let done = || Answered(Ok(AdapterResponse::Done));
     let after = || value(plain("\"Ada\"", "string"));
     let cases = [
         (set(ask("other")), vec![done(), after()], vec!["cart.Owner := other", "cart.Owner"]),
@@ -266,7 +272,7 @@ fn start_when_something_is_set_should_set_it_and_read_it_again() {
         let (asked, answer) = run(plan, answers);
 
         // Assert
-        assert_eq!((asked, answer), (expected.into_iter().map(str::to_owned).collect(), told("\"Ada\"", "string")));
+        assert_eq!((asked, answer), (expected.into_iter().map(str::to_owned).collect(), Some(told("\"Ada\"", "string"))));
     }
 }
 
@@ -319,7 +325,7 @@ fn take_when_the_value_is_an_exception_that_was_thrown_should_fail_with_its_type
 #[test]
 fn take_when_the_members_of_an_exception_cannot_be_read_should_not_take_it_for_a_value() {
     // Arrange
-    let too_long = || Err(DebugAdapterError::MessageTooLarge { length: 17_000_000, maximum: 16_777_216 });
+    let too_long = || Answered(Err(DebugAdapterError::MessageTooLarge { length: 17_000_000, maximum: 16_777_216 }));
     let named_so = object("System.FormatException", 26);
     let other = object("Shop.App.Large", 40);
 
@@ -420,7 +426,7 @@ fn start_when_the_plan_is_deep_should_run_it_to_its_end() {
     let outcome = run(plan, vec![value(plain("true", "bool"))]);
 
     // Assert
-    assert_eq!(outcome, (vec!["isOpen".to_owned()], told("true", "bool")));
+    assert_eq!(outcome, (vec!["isOpen".to_owned()], Some(told("true", "bool"))));
 }
 
 #[test]

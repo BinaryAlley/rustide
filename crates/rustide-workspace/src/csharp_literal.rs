@@ -43,7 +43,7 @@ pub(crate) fn literal_of(text: &str, type_name: Option<&str>) -> Option<String> 
         "decimal" => is_decimal(text).then(|| signed(&format!("{text}M"))),
         "char" => {
             let code = text.split_once(' ')?.0.parse::<u16>().ok()?;
-            char::from_u32(u32::from(code)).map(|_| format!("'\\u{code:04x}'"))
+            char::from_u32(u32::from(code)).map(|character| format!("'{}'", escape_of(u32::from(character))))
         }
         "string" => text_of(text).map(|content| quoted(&content)),
         _ => None,
@@ -136,12 +136,17 @@ fn quoted(content: &str) -> String {
     for character in content.chars() {
         match character {
             '"' | '\\' => literal.extend(['\\', character]),
-            _ if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') => literal.push_str(&format!("\\u{:04x}", u32::from(character))),
+            _ if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') => literal.push_str(&escape_of(u32::from(character))),
             _ => literal.push(character),
         }
     }
     literal.push('"');
     literal
+}
+
+/// Returns the escape of C# for the character `code`, which is below 65,536.
+fn escape_of(code: u32) -> String {
+    format!("\\u{code:04x}")
 }
 
 /// Returns `number` in brackets when it has a sign, which could go together with what stands in front of it otherwise.
