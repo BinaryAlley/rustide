@@ -14,6 +14,7 @@ mod checked_question;
 mod chosen_settings;
 mod close_button;
 mod closed_actions;
+mod closed_file;
 mod closed_files;
 mod closing_solution;
 mod closing_solution_for_agents;

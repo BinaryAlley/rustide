@@ -178,3 +178,22 @@ fn try_new_when_the_change_cannot_be_shown_should_return_no_preview() {
     assert!(outdated.is_err() && missing.is_err(), "{outdated:?}, {missing:?}");
     assert_eq!(empty, Ok(None));
 }
+
+/// Covers QUICKACT-010 with RENAME-032: a file that is not open and is too large to be changed is not read for the preview either.
+#[test]
+fn try_new_when_a_closed_file_is_too_large_should_say_so() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let path = folder.path().join("Large.cs");
+    fs::File::create(&path).and_then(|file| file.set_len(64 * 1024 * 1024 + 1)).expect("the file can be made");
+    let mut large = changed_file(&path, "", &[("", "// New.\n")]);
+    large.open_text = None;
+    large.edits.version = None;
+    large.edits.text_hash = Some("0".repeat(64));
+
+    // Act
+    let preview = preview_of(vec![large]);
+
+    // Assert
+    assert!(preview.as_ref().is_err_and(|reason| reason.contains("64 MB")), "{preview:?}");
+}

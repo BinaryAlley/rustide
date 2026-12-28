@@ -1,6 +1,6 @@
 //! Changing several files as one action, in all of them or in none (RENAME-032, RENAME-033, QUICKACT-028).
 
-use std::{collections::HashMap, fs, mem, path::Path, sync::Arc};
+use std::{collections::HashMap, mem, path::Path, sync::Arc};
 
 use futures_channel::oneshot::{self, Sender};
 use gpui::{App, AppContext as _, AsyncApp, SharedString, Task};
@@ -8,11 +8,12 @@ use rustide_commands::CommandOrigin;
 use rustide_editor::{PreparedChange, TextToChange};
 use rustide_host_protocol::FileEdits;
 use rustide_text::{EncodingDetection, ReversibleEdits, TextSnapshot, TextVersion};
-use rustide_workspace::{ExpectedText, FileToChange, TextFile};
+use rustide_workspace::{ExpectedText, FileToChange};
 
 use crate::{
     AgentConnections, ChangedFile, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, FileHold, FilesInChange, GlobalActions, OpenFiles,
     ReadingTurns, SystemEncoding, UndoDirection,
+    closed_file::read_closed_file,
     document_editors::{editor_for, main_document_well, open_documents},
     drop_in_background,
     files_in_change::{FileKey, file_key},
@@ -22,9 +23,6 @@ use crate::{
 
 /// How many files are opened for one change at most (QUICKACT-028).
 const MAXIMUM_OPENED_COUNT: usize = 100;
-
-/// How many bytes a file that is not open can have at most to be changed (RENAME-032).
-const MAXIMUM_FILE_SIZE: u64 = 64 * 1024 * 1024;
 
 /// How a change of several files ended.
 type Outcome = Result<(), FileChangesError>;
@@ -137,12 +135,7 @@ impl WantedFile {
     ///
     /// Returns why they cannot.
     fn check_on_disk(&self, detection: EncodingDetection) -> Result<(), FileChangesError> {
-        let unreadable = |reason: String| self.in_the_way(format!("cannot be read: {reason}"));
-        let size = fs::metadata(self.path()).map_err(|error| unreadable(error.to_string()))?.len();
-        if size > MAXIMUM_FILE_SIZE {
-            return Err(self.in_the_way("is larger than 64 MB"));
-        }
-        let file = TextFile::read_as(self.path(), detection).map_err(|error| unreadable(error.reason()))?;
+        let file = read_closed_file(self.path(), detection).map_err(|reason| self.in_the_way(reason))?;
         self.edits_in(&TextSnapshot::new(&file.text, TextVersion::default())).map(drop)
     }
 }

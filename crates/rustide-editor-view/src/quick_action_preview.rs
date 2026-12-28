@@ -12,8 +12,8 @@ use rustide_host_protocol::FileEdits;
 use rustide_platform::PathDestination;
 use rustide_syntax::{Classification, ClassifiedSpan, Classifier};
 use rustide_text::{ByteOffset, ComparedSide, EncodingDetection, LineIndex, TextComparison, TextSnapshot, TextVersion, WhiteSpaceAtEnds, apply_edits};
-use rustide_user_interface::FileAccess;
-use rustide_workspace::{FileToChange, TextFile};
+use rustide_user_interface::{FileAccess, read_closed_file};
+use rustide_workspace::FileToChange;
 use serde_json::{Value, json};
 
 use crate::code_around::common_indentation;
@@ -197,13 +197,13 @@ fn name_of(path: &Path) -> String {
 ///
 /// # Errors
 ///
-/// Returns that the file cannot be read, or that the change is for another text.
+/// Returns that the file cannot be read or is too large, or that the change is for another text.
 fn texts_of(file: &FileToChange, open_text: Option<TextSnapshot>, detection: EncodingDetection) -> Result<(TextSnapshot, TextSnapshot), String> {
     let before = match open_text {
         Some(text) => text,
-        None => TextFile::read_as(file.path(), detection)
+        None => read_closed_file(file.path(), detection)
             .map(|read| TextSnapshot::new(&read.text, TextVersion::default()))
-            .map_err(|error| format!("a changed file cannot be read: {}", error.reason()))?,
+            .map_err(|reason| format!("a changed file {reason}"))?,
     };
     if !file.expected().is(&before) {
         return Err("a changed file has another text now".to_owned());
