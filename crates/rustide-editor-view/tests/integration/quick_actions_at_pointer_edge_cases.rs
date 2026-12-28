@@ -68,8 +68,7 @@ fn drawn(shell: &mut PointerShell) -> [bool; 3] {
     [BOX, GLYPH_AT_POINTER, LINK].map(|selector| shell.drawn(selector).is_some())
 }
 
-/// Covers QUICKACT-005, "with fixes for another part of the line, there is neither". Fails on purpose until it is repaired: the place of the fix is compared
-/// with the whole place that is marked at the pointer, so that a fix for something inside of it or right behind it, which is not at the pointer, counts too.
+/// Covers QUICKACT-005, "with fixes for another part of the line, there is neither".
 #[test]
 fn pointer_move_when_the_fix_is_for_what_is_marked_beside_the_pointer_should_show_only_the_box() {
     for (case, marked, fixed) in [("inside the mark at the pointer", (18, 27), (23, 27)), ("right behind it", (18, 22), (22, 27))] {
@@ -85,8 +84,7 @@ fn pointer_move_when_the_fix_is_for_what_is_marked_beside_the_pointer_should_sho
     }
 }
 
-/// Covers QUICKACT-005 with QUICKACT-026, "asked for again only when [...] the language services know more". Fails on purpose until it is repaired: an answer
-/// without a fix, and a failure too, is remembered for as long as the box is open, whatever the language services know by then.
+/// Covers QUICKACT-005 with QUICKACT-026, "asked for again only when [...] the language services know more".
 #[test]
 fn box_when_the_language_services_know_more_should_get_glyph_and_link() {
     for has_failed in [false, true] {

@@ -177,15 +177,25 @@ pub(crate) fn diagnostics_at(model: &EditorModel, offset: ByteOffset, is_end_inc
         return Vec::new();
     }
     let text = snapshot.line_text(line).unwrap_or_default();
-    let in_line = offset.get().saturating_sub(line_start.get());
-    let mut there: Vec<&Diagnostic> = on_line
-        .filter(|diagnostic| {
-            let part = DrawnPlace::new(&snapshot, &diagnostic.range).on_line(line_start, &text);
-            part.is_some_and(|part| part.contains(&in_line) || (part.end == in_line && (is_end_included || part.is_empty())))
-        })
-        .collect();
+    let mut there: Vec<&Diagnostic> =
+        on_line.filter(|diagnostic| is_drawn_at(&snapshot, &diagnostic.range, offset, (line_start, &text), is_end_included)).collect();
     there.sort_by_key(|diagnostic| diagnostic.severity);
     there
+}
+
+/// Returns whether the line of a diagnostic at `range` of `snapshot` runs under the character at `offset`, as [`diagnostics_at`] has it.
+pub(crate) fn is_marked_at(snapshot: &TextSnapshot, range: &Range<ByteOffset>, offset: ByteOffset) -> bool {
+    let line = snapshot.line_of(offset);
+    let on_line = snapshot.line_start(line).zip(snapshot.line_text(line));
+    on_line.is_some_and(|(line_start, text)| is_drawn_at(snapshot, range, offset, (line_start, &text), false))
+}
+
+/// Does what [`is_marked_at`] does on the line that begins at `line_start` and has the text `text`, also for the character before `offset` when
+/// `is_end_included`.
+fn is_drawn_at(snapshot: &TextSnapshot, range: &Range<ByteOffset>, offset: ByteOffset, (line_start, text): (ByteOffset, &str), is_end_included: bool) -> bool {
+    let in_line = offset.get().saturating_sub(line_start.get());
+    let part = DrawnPlace::new(snapshot, range).on_line(line_start, text);
+    part.is_some_and(|part| part.contains(&in_line) || (part.end == in_line && (is_end_included || part.is_empty())))
 }
 
 /// Paints the lines of `paint`, each directly under its text, which is in the middle of the row, however high that is (DIAG-022). `at` says where a place of

@@ -2,7 +2,9 @@
 //! that both open (specs/editor/quick-actions.md, QUICKACT-005).
 
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, point, px, size};
-use rustide_language::{Diagnostic, DiagnosticSeverity, DocumentDiagnostics, QuickAction, QuickActionChanges, QuickActionKind, fixtures::FakeLanguageService};
+use rustide_language::{
+    Diagnostic, DiagnosticSeverity, DocumentDiagnostics, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionKind, fixtures::FakeLanguageService,
+};
 use rustide_text::ByteOffset;
 use rustide_theme::Theme;
 use serde_json::{Value, json};
@@ -487,5 +489,108 @@ fn glyph_when_its_menu_is_open_should_have_no_tooltip() {
         // Assert
         assert!(before && shell.drawn("menu-0").is_some(), "glyph: {selector}");
         assert_eq!(shell.drawn("tooltip"), None, "glyph: {selector}");
+    }
+}
+
+/// Returns the window of [`shell_offering`] with `actions`, in which the menu was asked for while the answer for the pointer is on its way.
+fn shell_waiting_for(actions: Vec<QuickAction>) -> PointerShell {
+    let mut shell = shell_offering(actions);
+    shell.service.hold_quick_actions();
+    shell.rest_on(PLACE);
+    shell.shell.draw();
+    shell.press_keys("ctrl-.");
+    shell
+}
+
+/// Covers QUICKACT-005, "An answer without a fix for the pointer": the menu that was asked for before opens for the caret then, and the box stays until it
+/// does.
+#[test]
+fn quick_actions_when_the_answer_has_no_fix_for_the_pointer_should_open_the_menu_at_the_caret() {
+    let cases = [
+        ("a refactoring", vec![action(1, "Rename it", 1, QuickActionKind::Refactoring)]),
+        ("a fix for another place", vec![action_at(1, QuickActionKind::Error, (23, 27))]),
+    ];
+    for (case, actions) in cases {
+        // Arrange
+        let mut shell = shell_waiting_for(actions);
+        let while_waiting = shell.drawn(BOX).is_some();
+
+        // Act
+        shell.service.answer_quick_actions(1);
+        shell.shell.draw();
+        let asked = asked_places(&shell);
+        let before = (shell.drawn(BOX).is_some(), shell.drawn("menu-0"), shell.drawn(GLYPH_AT_POINTER), at_pointer(&shell));
+        shell.service.answer_quick_actions(2);
+        shell.shell.draw();
+
+        // Assert
+        assert!(while_waiting, "case: {case}");
+        assert_eq!(asked, [at(CARET), at(PLACE), at(CARET)], "case: {case}");
+        assert_eq!(before, (true, None, None, Value::Null), "case: {case}");
+        assert_eq!(shell.shell.fixture.state().pointer("/quickActions/isMenuOpen"), Some(&json!(true)), "case: {case}");
+        assert_eq!((shell.drawn("menu-0").is_some(), shell.drawn(BOX), at_pointer(&shell)), (true, None, Value::Null), "case: {case}");
+    }
+}
+
+/// Covers QUICKACT-005, "An answer without a fix for the pointer": that there is nothing is said only when the caret has nothing either, and the box stays.
+#[test]
+fn quick_actions_when_neither_the_pointer_nor_the_caret_has_any_should_say_so_and_keep_the_box() {
+    // Arrange
+    let mut shell = shell_waiting_for(Vec::new());
+
+    // Act
+    shell.service.answer_quick_actions(1);
+    shell.shell.draw();
+    let said_early = status_bar(&shell.shell.fixture);
+    shell.service.answer_quick_actions(2);
+    shell.shell.draw();
+
+    // Assert
+    assert!(!said_early.contains("No quick actions here"), "{said_early}");
+    assert!(status_bar(&shell.shell.fixture).contains("No quick actions here"), "{}", status_bar(&shell.shell.fixture));
+    assert_eq!((shell.drawn(BOX).is_some(), shell.drawn("menu-0")), (true, None));
+}
+
+/// Covers QUICKACT-005 and QUICKACT-026: Escape gives up the menu that waits for the caret after the pointer had no fix, and only the next one closes the box.
+#[test]
+fn quick_actions_when_escape_is_pressed_while_the_caret_is_asked_about_should_give_up_the_menu() {
+    // Arrange
+    let mut shell = shell_waiting_for(vec![action(1, "Rename it", 1, QuickActionKind::Refactoring)]);
+    shell.service.answer_quick_actions(1);
+    shell.shell.draw();
+
+    // Act
+    shell.press_keys("escape");
+    let is_cancelled = shell.service.is_quick_actions_cancelled(2);
+    let after_one = shell.drawn(BOX).is_some();
+    shell.press_keys("escape");
+
+    // Assert
+    assert_eq!((is_cancelled, after_one, shell.drawn(BOX), shell.drawn("menu-0")), (true, true, None, None));
+}
+
+/// Covers QUICKACT-005, "That there is no fix is known only for that answer": after a request that failed or was cancelled the command asks for the pointer
+/// again.
+#[test]
+fn quick_actions_when_the_request_for_the_pointer_failed_or_was_cancelled_should_ask_for_it_again() {
+    for has_failed in [true, false] {
+        // Arrange
+        let mut shell = shell_waiting_for(fix_and_refactoring());
+        if has_failed {
+            shell.service.answer_quick_actions_with(1, Err(LanguageServiceError::Outdated));
+            shell.shell.draw();
+        } else {
+            shell.press_keys("escape");
+        }
+
+        // Act
+        shell.press_keys("ctrl-.");
+        let asked = asked_places(&shell);
+        shell.service.answer_quick_actions(asked.len() - 1);
+        shell.shell.draw();
+
+        // Assert
+        assert_eq!(asked, [at(CARET), at(PLACE), at(PLACE)], "has failed: {has_failed}");
+        assert!(is_menu_open(&shell), "has failed: {has_failed}, status: {}", status_bar(&shell.shell.fixture));
     }
 }

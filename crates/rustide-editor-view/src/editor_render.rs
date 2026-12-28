@@ -364,14 +364,14 @@ impl EditorView {
         self.text_bounds.get().unwrap_or_else(window_area).size
     }
 
-    /// Returns `text` with the contexts that its keys are bound by. Those of the box about a symbol come before all others, because its context is the inner
-    /// one (SYMINFO-002). A quick action that is waited for comes next (QUICKACT-006), and the window of a note has that place when nothing else is open in the
-    /// text (DEBUGRUN-061).
+    /// Returns `text` with the contexts that its keys are bound by. Those of a quick action that is waited for come before all others, because its context is
+    /// the inner one (QUICKACT-006): the box at the pointer can still be open then (QUICKACT-005). That box comes next (SYMINFO-002), and the window of a note
+    /// has that place when nothing else is open in the text (DEBUGRUN-061).
     fn with_key_contexts(&self, text: Div) -> Div {
-        let inner = if self.information.is_open() {
-            Some(OPEN_INFORMATION_KEY_CONTEXT)
-        } else if self.quick_actions.is_waited_for() {
+        let inner = if self.quick_actions.is_waited_for() {
             Some(WAITING_KEY_CONTEXT)
+        } else if self.information.is_open() {
+            Some(OPEN_INFORMATION_KEY_CONTEXT)
         } else {
             self.note_key_context()
         };

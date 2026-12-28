@@ -3,7 +3,7 @@
 use std::{collections::HashMap, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, Subscription, Window, point, px};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, MenuCommandRow, MenuItem};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
 use rustide_language::{QuickAction, QuickActionId, QuickActionList, QuickActionListId};
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, PressBeside};
 
@@ -111,18 +111,21 @@ fn action_rows(actions: &[QuickAction], list: QuickActionListId, path: Option<&s
 
 impl EditorView {
     /// Opens the menu at the caret, or at the pointer while the box there tells something that can be fixed, now or once the answer is there (QUICKACT-005,
-    /// QUICKACT-006). The box closes. Returns the number of the operation that an agent reads the end of, when
-    /// one has started.
+    /// QUICKACT-006). That box closes when the menu opens. Returns the number of the operation that an agent reads the end of, when one has started.
     fn open_quick_actions(&mut self, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         self.check_quick_actions(context)?;
         self.close_completion(context);
         self.follow_quick_actions(context);
-        if self.pointed_place().is_none() {
+        if self.marked_place_of_pointer().is_none() {
             self.close_information(context);
+        }
+        if self.pointed_place().is_none() {
             self.reveal_caret();
         }
         let wanted = self.want_quick_action_menu(context);
-        self.close_information(context);
+        if self.quick_actions.menu.is_some() {
+            self.close_information(context);
+        }
         wanted
     }
 
@@ -138,15 +141,23 @@ impl EditorView {
 
     /// Does with a click on a glyph, or on the link in the box at the pointer, what the command does (QUICKACT-004).
     pub(crate) fn click_quick_action_glyph(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.run_for_press(QUICK_ACTIONS, CommandArguments::default(), window, context);
+    }
+
+    /// Runs `command` with `named` on this editor for a press of the mouse on something that stands over its text, and gives the keyboard to the text. The
+    /// status bar says why when the command does nothing.
+    pub(crate) fn run_for_press(&mut self, command: CommandId, named: CommandArguments, window: &mut Window, context: &mut Context<'_, Self>) {
         context.stop_propagation();
         window.focus(&self.focus_handle, context);
         self.take_keyboard(context);
-        let named = CommandArguments::default();
         let arguments = self.path_for_commands().map_or_else(|| named.clone(), |path| named.clone().with("path", path));
         // The command updates this editor, which is being updated while its mouse listener runs.
         context.defer(move |app| {
-            let outcome = CommandDispatcher::run(QUICK_ACTIONS, &arguments, app);
-            tracing::debug!(?outcome, "the glyph of the quick actions was clicked");
+            let outcome = CommandDispatcher::run(command, &arguments, app);
+            tracing::debug!(%command, ?outcome, "something over the text was clicked");
+            if let CommandOutcome::Failed { message } = outcome {
+                report(app, message);
+            }
         });
     }
 

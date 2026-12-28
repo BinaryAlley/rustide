@@ -269,7 +269,7 @@ impl EditorView {
         if self.visibility() != DocumentVisibility::Shown {
             return;
         }
-        self.follow_pointed_place();
+        self.follow_pointed_place(context);
         let (Some(asked), Some(line)) = (self.place_of_actions(context), self.model().map(EditorModel::caret_line)) else {
             self.forget_quick_actions(context);
             return;
@@ -436,7 +436,7 @@ impl EditorView {
     }
 
     /// Returns the place `pointed` under the pointer, or that of the caret for `None`, with all that is asked for with.
-    fn place_for(&self, pointed: Option<ByteOffset>, app: &App) -> Option<AskedActions> {
+    pub(crate) fn place_for(&self, pointed: Option<ByteOffset>, app: &App) -> Option<AskedActions> {
         self.check_quick_actions(app).ok()?;
         let model = self.model()?;
         Some(AskedActions {
@@ -486,7 +486,7 @@ impl EditorView {
 
     /// Takes the answer to the request for `asked`, shows the glyph for it, and opens the menu when a command waits for that and the keyboard has not gone
     /// elsewhere. The answer is dropped when the caret, the pointer or the text has moved on. At the pointer it is of use only with a fix for what is marked
-    /// there, unless a command waits (QUICKACT-005).
+    /// there; a command that waits then goes on with the caret (QUICKACT-005).
     fn finish_actions(&mut self, asked: AskedActions, answer: Result<QuickActionList, LanguageServiceError>, context: &mut Context<'_, Self>) {
         self.quick_actions.task = None;
         self.quick_actions.is_sent = false;
@@ -499,24 +499,48 @@ impl EditorView {
             Err(error) => Err(service_failure("No quick actions", error)),
         };
         let list = answer.inspect_err(|error| tracing::debug!(%error, "the quick actions were not found")).ok();
-        let (pointed, is_waited_for) = (asked.position_at_pointer(), self.quick_actions.wanted_menu.is_some());
-        let is_of_use =
-            |found: &QuickActionList| !found.actions.is_empty() && (is_waited_for || pointed.is_none_or(|position| self.has_fix_at(found, position)));
-        let offered = list.filter(is_of_use).map(|found| OfferedActions { asked, list: Rc::new(found), impossible: HashMap::new(), is_forgotten: false });
-        if pointed.is_some() && offered.is_none() {
-            self.note_missing_fix();
+        let pointed = asked.position_at_pointer();
+        if let (Some(position), Some(found)) = (pointed, &list)
+            && !self.has_fix_at(found, position)
+        {
+            self.quick_actions.offered_at_pointer = None;
+            self.note_missing_fix(asked);
+            self.go_on_at_caret(context);
+            return;
         }
+        let offered = list.filter(|found| !found.actions.is_empty()).map(|found| OfferedActions {
+            asked,
+            list: Rc::new(found),
+            impossible: HashMap::new(),
+            is_forgotten: false,
+        });
         let shown = offered.as_ref().map(|offered| Rc::clone(&offered.list));
         *self.quick_actions.last_offered(pointed.is_some()) = offered;
         if let Some(wanted) = self.quick_actions.wanted_menu.take() {
             if outcome.is_ok() && wanted.has_lost_keyboard(&self.focus_handle, context) {
                 wanted.command.give_up("The keyboard has gone to another place meanwhile.", context);
             } else {
+                if shown.is_some() {
+                    self.close_information(context);
+                }
                 self.quick_actions.menu = shown;
                 wanted.command.end(outcome, context);
             }
         }
         context.notify();
+    }
+
+    /// Lets the command that waits for a menu at the pointer, if there is one, wait for that at the caret, since nothing fixes what is marked at the pointer.
+    fn go_on_at_caret(&mut self, context: &mut Context<'_, Self>) {
+        context.notify();
+        if self.quick_actions.wanted_menu.is_none() {
+            return;
+        }
+        self.reveal_caret();
+        match self.place_of_actions(context) {
+            Some(asked) => self.ask_for_actions(asked, Duration::ZERO, context),
+            None => self.give_up_quick_actions("There are no quick actions for this file.", context),
+        }
     }
 
     /// Returns the line of the glyph in the margin, which it is and whether its menu is open, or `None` when there is none.
