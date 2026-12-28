@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use futures_channel::oneshot;
 use gpui::{App, AppContext as _, Global, PathPromptOptions, Task};
 
-use crate::{CommandDispatcher, StatusMessage, single_line};
+#[cfg(any(test, feature = "fixtures"))]
+use crate::StatusMessage;
+use crate::{CommandDispatcher, single_line};
 
 /// The operating system's dialog for one file or folder that exists. Everything in Rustide that asks for one does it with this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
