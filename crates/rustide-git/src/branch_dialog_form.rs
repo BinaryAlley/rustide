@@ -279,9 +279,9 @@ impl BranchDialogForm {
             .with("track", self.is_track_checked().to_string())
     }
 
-    /// Returns the arguments of `git.rename-branch` that press "Rename" (GITBRANCH-050).
+    /// Returns the arguments of `git.rename-branch` that press "Rename", with the whole name of the branch (GITBRANCH-050, GITBRANCH-073).
     pub(crate) fn rename_arguments(&self) -> CommandArguments {
-        let branch = self.renamed_branch().unwrap_or_default().to_owned();
+        let branch = self.renamed_branch().map_or_else(String::new, |branch| format!("{LOCAL_BRANCHES}{branch}"));
         CommandArguments::default().with("branch", branch).with("name", self.name.clone())
     }
 

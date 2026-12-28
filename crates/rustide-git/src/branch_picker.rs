@@ -134,7 +134,7 @@ pub(crate) fn context_menu_items(branch: &Branch, is_current: bool, is_ongoing: 
     // A branch of this repository can be called like one of the server, so both are named whole (COMPARE-106, GITBRANCH-073).
     let whole = branch.ref_name();
     let on_branch = |command: CommandId, label: Option<&'static str>, is_available: bool| {
-        let is_short = command == RENAME_BRANCH || (command == COMPARE_WITH_CURRENT_BRANCH && !branch.is_remote);
+        let is_short = command == COMPARE_WITH_CURRENT_BRANCH && !branch.is_remote;
         let named = if is_short { name } else { whole.as_str() };
         let mut row = MenuCommandRow::new(command).with_argument("branch", named).available_when(is_available);
         if let Some(label) = label {

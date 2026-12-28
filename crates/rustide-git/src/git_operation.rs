@@ -647,6 +647,16 @@ pub(crate) fn shown_name(name: &str) -> &str {
     [LOCAL_BRANCHES, REMOTE_BRANCHES, TAGS].into_iter().find_map(|start| name.strip_prefix(start)).unwrap_or(name)
 }
 
+/// Returns the short name of the branch of this repository that `name` names, whole or as the windows show it, or `None` when `name` is the whole name of
+/// something else (GITBRANCH-073).
+pub(crate) fn local_branch_argument(name: &str) -> Option<&str> {
+    match BranchReference::whole(name) {
+        Some(BranchReference::Local(_)) => name.strip_prefix(LOCAL_BRANCHES),
+        Some(BranchReference::Remote(_) | BranchReference::Revision(_)) => None,
+        None => Some(name),
+    }
+}
+
 impl BranchReference {
     /// Returns what the whole name `name` names, such as `refs/remotes/origin/main`, or `None` when `name` is a short one. A tag keeps its whole name, which
     /// tells it from a branch (GITBRANCH-073).

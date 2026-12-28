@@ -301,10 +301,10 @@ pub(crate) fn branch_context_menu(branch: &str, is_current: bool, is_remote: boo
         MenuItem::CommandRow(MenuCommandRow::new(CHERRY_PICK_COMMIT).with_label("Cherry-Pick").with_argument("commit", &exact).available_when(!is_current)),
     ];
     if !is_remote && follows_upstream {
-        rows.push(MenuItem::CommandRow(MenuCommandRow::new(UNSET_UPSTREAM_BRANCH).with_label("Unset Upstream Branch").with_argument("branch", branch)));
+        rows.push(MenuItem::CommandRow(MenuCommandRow::new(UNSET_UPSTREAM_BRANCH).with_label("Unset Upstream Branch").with_argument("branch", &exact)));
     }
     if !is_remote {
-        rows.push(MenuItem::CommandRow(MenuCommandRow::new(RENAME_BRANCH).with_label("Rename").with_argument("branch", branch).available_when(!is_current)));
+        rows.push(MenuItem::CommandRow(MenuCommandRow::new(RENAME_BRANCH).with_label("Rename").with_argument("branch", &exact).available_when(!is_current)));
     }
     rows.push(MenuItem::CommandRow(MenuCommandRow::new(DELETE_BRANCH).with_label("Delete").with_argument("branch", &exact).available_when(!is_current)));
     rows.push(MenuItem::Separator);

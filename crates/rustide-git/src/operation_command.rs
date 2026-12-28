@@ -14,8 +14,8 @@ use crate::{
     changes_selection::{SelectedPath, SelectedRows},
     commit_messages::committed_text,
     git_commands::NEEDS_COMMIT,
+    git_operation::local_branch_argument,
     history_questions::is_commit_id_or_prefix,
-    history_types::LOCAL_BRANCHES,
     identity_form::identity_text,
     ignore_rules::{extension_pattern, path_pattern},
     named_places::NamedPlaces,
@@ -1116,7 +1116,8 @@ impl OperationCommand {
             Self::PushTag => Ok(GitOperation::PushTag { tag: text_argument(arguments, "tag", "The tag")? }),
             Self::UnsetUpstream => {
                 let branch = text_argument(arguments, "branch", "The branch")?;
-                Ok(GitOperation::UnsetUpstream { branch: branch.strip_prefix(LOCAL_BRANCHES).unwrap_or(&branch).to_owned() })
+                let branch = local_branch_argument(&branch).ok_or_else(|| "Only a local branch follows a branch on the server.".to_owned())?;
+                Ok(GitOperation::UnsetUpstream { branch: branch.to_owned() })
             }
             Self::AmendMessage => {
                 let commit = commit_argument(arguments)?;

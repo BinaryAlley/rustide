@@ -163,7 +163,7 @@ fn rename_when_the_branch_follows_one_should_note_it_and_ignore_its_own_name() {
     assert_eq!(state.get("branch"), Some(&serde_json::json!("main")));
     assert_eq!(state.get("name"), Some(&serde_json::json!("trunk")));
     assert_eq!(state.get("isRenameEnabled"), Some(&serde_json::json!(true)));
-    assert_eq!(arguments.get("branch"), Some("main"));
+    assert_eq!(arguments.get("branch"), Some("refs/heads/main"));
     assert_eq!(arguments.get("name"), Some("trunk"));
     assert!(matches!(form.kind, BranchDialogKind::Rename { .. }));
 }

@@ -30,8 +30,8 @@ use crate::{
         RESTORE_DELETED_BRANCH, SELECT_BRANCH_DIALOG_TAB, SELECT_BRANCH_TAB, SET_BRANCH_DIALOG_BASE, SET_BRANCH_DIALOG_FILTER, SET_BRANCH_DIALOG_NAME,
         SET_BRANCH_FILTER, SHOW_BRANCH_PICKER, TOGGLE_BRANCH_DIALOG_BASE_LIST, TOGGLE_BRANCH_DIALOG_CHECKOUT, TOGGLE_BRANCH_DIALOG_TRACK,
     },
+    git_operation::local_branch_argument,
     git_service::{AfterLookUp, handler, set_check},
-    history_types::LOCAL_BRANCHES,
     operation_command::{
         BRANCH as BRANCH_ARGUMENTS, NEW_BRANCH as NEW_BRANCH_ARGUMENTS, OperationCommand, RENAME_BRANCH as RENAME_BRANCH_ARGUMENTS, delete_branch_agent_needs,
     },
@@ -622,7 +622,7 @@ impl GitService {
     pub(crate) fn rename_branch_command(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let Some(branch) = arguments.get("branch").filter(|value| !value.is_empty()) else { return Err("The branch is missing.".to_owned()) };
         check_branch_argument(branch)?;
-        let branch = branch.strip_prefix(LOCAL_BRANCHES).unwrap_or(branch);
+        let branch = local_branch_argument(branch).ok_or_else(|| NOT_A_LOCAL_BRANCH.to_owned())?;
         self.check_command(OperationCommand::RenameBranch, context)?;
         let Some(new_name) = arguments.get("name") else {
             let needs_read = {
@@ -1159,13 +1159,15 @@ fn checkout_target(snapshot: &RepositorySnapshot, listing: &BranchList, name: &s
     }
 }
 
-/// Returns why `branch` cannot be renamed in `listing`, when it cannot: it is not a local branch (GITBRANCH-050).
+/// What a rename says about a branch that is not one of this repository (GITBRANCH-050).
+const NOT_A_LOCAL_BRANCH: &str = "Only a local branch can be renamed.";
+
+/// Returns why the branch shown as `branch` cannot be renamed in `listing`, when it cannot: it is not a local branch (GITBRANCH-050).
 fn rename_target_problem(listing: &BranchList, branch: &str) -> Result<(), String> {
-    match listing.named(branch) {
-        Some(found) if found.is_remote => Err("Only a local branch can be renamed.".to_owned()),
-        Some(_) => Ok(()),
-        None => Err(format!("There is no branch named {branch}.")),
+    if listing.local_named(branch).is_some() {
+        return Ok(());
     }
+    Err(if listing.remote_named(branch).is_some() { NOT_A_LOCAL_BRANCH.to_owned() } else { format!("There is no branch named {branch}.") })
 }
 
 /// Returns the part of a remote branch's name after the remote's name: `main` for `origin/main`, and `feature/x` for `origin/feature/x`.
