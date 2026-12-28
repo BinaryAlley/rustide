@@ -141,7 +141,10 @@ fn open_help_when_the_agent_names_an_address_should_not_open_it() {
         assert!(pages_opened.iter().all(|page| page == HELP), "{name}: {pages_opened:?}, {outcome:?}");
     }
     for argument in ["path", "list", "action"] {
-        let outcome = shell.shell.run_as(&shell.agent, OPEN_HELP, &[(argument, named)]);
+        let (path, list) = (shell.cart().to_string_lossy().into_owned(), shell.list_of(&shell.cart()));
+        let fitting = [("path", path.as_str()), ("list", list.as_str()), ("action", "1")];
+        let replaced = fitting.map(|(name, value)| (name, if name == argument { named } else { value }));
+        let outcome = shell.shell.run_as(&shell.agent, OPEN_HELP, &replaced);
         shell.shell.settle();
         assert!(opened(&pages).iter().all(|page| page == HELP), "{argument}: {outcome:?}");
     }

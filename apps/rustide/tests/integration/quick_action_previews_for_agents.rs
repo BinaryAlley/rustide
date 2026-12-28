@@ -250,8 +250,15 @@ fn preview_when_a_person_opened_another_solution_should_tell_nothing_of_the_old_
         let is_allowed =
             |own: &McpShell| matches!(own.run_as(&shell.agent, "file.open-file", &[("path", &welcome.to_string_lossy())]), Some(RunOutcome::Completed { .. }));
         let has_changed = shell.shell.wait_until(is_allowed);
+        let mut has_gone_on = false;
         if !is_answered_before {
             shell.answer(0, vec![shell.cart_change(0), shell.shelf_change()]);
+            // The person goes on in the file of the old solution, which is outside now.
+            shell.open_as_a_person(&shell.cart()).expect("a person opens the old file");
+            let call = shell.calls();
+            shell.rest_on_the_first_row(false).expect("the changes are asked for");
+            shell.answer(call, vec![shell.cart_change(call), shell.shelf_change()]);
+            has_gone_on = names_in(&shell.preview_for(None)).contains(&"Shelf5524.cs".to_owned());
         }
 
         // Assert
@@ -259,6 +266,7 @@ fn preview_when_a_person_opened_another_solution_should_tell_nothing_of_the_old_
             shell.everything_read().into_iter().filter(|(_, value)| value.to_lowercase().contains("shelf5524")).map(|(state, _)| state).collect();
         assert_eq!(read_at_first.is_null(), !is_answered_before, "{read_at_first}");
         assert!(has_changed, "the agent may use the folder of the other solution");
+        assert_eq!(has_gone_on, !is_answered_before, "the person reads the preview in the old file");
         assert_eq!(naming, Vec::<String>::new(), "answered before: {is_answered_before}");
     }
 }
@@ -287,6 +295,31 @@ fn preview_when_its_link_leads_inside_afterwards_should_stay_closed_to_the_agent
     assert_eq!(shell.preview_for(Some(&shell.agent)), Value::Null);
 }
 
+/// Covers QUICKACT-030, "links resolved first": a link that led to a file inside when the changes were asked for, and leads out when the answer comes, gives
+/// the agent no preview.
+#[test]
+fn preview_when_its_link_leads_outside_meanwhile_should_be_closed_to_the_agent() {
+    for way in [Way::Outside, Way::InGitsFolder, Way::InTheSettingsFolder] {
+        // Arrange
+        let shell = ActionShell::new().expect("the app starts");
+        let target = shell.vault(way).expect("the file can be named").with_file_name("");
+        let (kept, link) = (shell.solution_folder().join("Kept"), shell.solution_folder().join("passage"));
+        fs::create_dir_all(&kept).expect("the folder can be made");
+        fs::write(kept.join(VAULT_NAME), VAULT).expect("the file can be written");
+        link_folder(&kept, &link).expect("the folder can be linked");
+        shell.rest_on_the_first_row(true).expect("the changes are asked for");
+        fs::remove_dir(&link).or_else(|_| fs::remove_file(&link)).expect("the link can be removed");
+        link_folder(&target, &link).expect("the link can lead elsewhere");
+
+        // Act
+        shell.answer(0, vec![shell.cart_change(0), vault_change(link.join(VAULT_NAME))]);
+
+        // Assert
+        assert!(!shell.preview_for(None).is_null(), "{way:?}: a person sees it");
+        assert_eq!(shell.preview_for(Some(&shell.agent)), Value::Null, "{way:?}");
+        assert_eq!(leaks_in(&shell.everything_read()), Vec::<(&str, &str)>::new(), "{way:?}");
+    }
+}
 /// Covers QUICKACT-030, "The answer names no such file": when the language service fails with words that name a closed file, neither the preview nor what the
 /// agent applies tells them to the agent.
 #[test]
