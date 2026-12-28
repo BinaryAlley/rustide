@@ -190,6 +190,8 @@ fn real_debugger_when_an_expression_cannot_be_evaluated_should_pause_and_say_why
         (with(ExpressionKind::HasChanged, "missing"), BreakpointPart::Condition, "missing"),
         (with(ExpressionKind::HasChanged, "Endless"), BreakpointPart::Condition, ""),
         (message("{missing}", true), BreakpointPart::Message, "missing"),
+        (with(ExpressionKind::IsTrue, "round == 😀"), BreakpointPart::Condition, "Not sent to the debugger"),
+        (message("{round + 😀}", true), BreakpointPart::Message, "Not sent to the debugger"),
     ];
 
     for (settings, part, expected) in cases {

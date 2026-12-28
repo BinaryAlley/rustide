@@ -289,13 +289,21 @@ impl DebugAdapterClient {
     }
 
     /// Sends `request` to the debugger and returns its pending response.
+    ///
+    /// Every request goes through here, so this is where a text that would end the debugger when it is evaluated is held back (DEBUGRUN-151): its request is
+    /// not sent and fails with [`DebugAdapterError::RequestRefused`], as if the debugger had refused it.
     pub fn request(&self, request: AdapterRequest) -> PendingAdapterResponse {
         let command = request.command();
+        let checked = request.check_evaluated_texts();
         let mut state = self.state.lock();
         let sequence = take_sequence(&mut state);
         let (pending, sender) = PendingAdapterResponse::new(sequence, self.cancellation(sequence));
         if let Some(reason) = &state.stop_reason {
             sender.fail(DebugAdapterError::AdapterStopped { reason: reason.clone() });
+            return pending;
+        }
+        if let Err(error) = checked {
+            sender.fail(DebugAdapterError::RequestRefused { command: command.to_owned(), message: format!("Not sent to the debugger: {error}.") });
             return pending;
         }
         state.waiting.insert(sequence, WaitingRequest { command, sender, deadline: None });

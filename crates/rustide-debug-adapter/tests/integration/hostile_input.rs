@@ -15,8 +15,9 @@ use std::{
 
 use async_channel::{Receiver, TryRecvError};
 use rustide_debug_adapter::{
-    ANSWER_TIME_LIMIT, AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebuggedThread,
-    DebuggedThreadId, MAXIMUM_MESSAGE_LENGTH, OutputCategory, decode_message, fixtures::FakeDebugAdapter, read_adapter_message,
+    ANSWER_TIME_LIMIT, AdapterConnection, AdapterRequest, AdapterResponse, BreakpointLine, CallFrameId, DebugAdapterClient, DebugAdapterError,
+    DebugAdapterEvent, DebuggedThread, DebuggedThreadId, MAXIMUM_MESSAGE_LENGTH, OutputCategory, SourceFile, decode_message, fixtures::FakeDebugAdapter,
+    read_adapter_message,
 };
 use rustide_platform::ProcessMeter;
 use serde_json::{Value, json};
@@ -824,4 +825,38 @@ fn request_when_its_answer_is_too_long_should_not_keep_the_answer_in_memory() {
     let growth = if let [Some(before), Some(behind)] = measured.as_slice() { Some(behind.saturating_sub(*before)) } else { None };
     assert!(growth.is_some_and(|bytes| bytes < MEASURED_TEXT_LENGTH / 2), "the memory grew by {growth:?} bytes, measured: {measured:?}");
     drop(keep_open);
+}
+
+#[test]
+fn request_when_a_text_to_evaluate_can_end_the_debugger_should_be_refused_without_being_sent() {
+    // Arrange
+    let evaluate = |text: &str| AdapterRequest::evaluate(text.to_owned(), CallFrameId::new(1));
+    let source = SourceFile { name: "Cart.cs".to_owned(), path: "shop/Cart.cs".to_owned() };
+    let breakpoints = vec![BreakpointLine { line: 1, condition: None }, BreakpointLine { line: 2, condition: Some("wombat == 😀".to_owned()) }];
+    let cases = [
+        ("an emoji", evaluate("wombat + 😀"), "evaluate"),
+        ("half of an emoji", evaluate("wombat + \"\\ud83d\""), "evaluate"),
+        ("many brackets", evaluate(&"(".repeat(2_000)), "evaluate"),
+        ("a very long name", evaluate(&"a".repeat(1_000_000)), "evaluate"),
+        ("a condition", AdapterRequest::SetBreakpoints { source, breakpoints }, "setBreakpoints"),
+    ];
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+    // A request whose answer nobody waits for any more would be cancelled at the debugger.
+    let mut markers = Vec::new();
+
+    for (case, request, expected_command) in cases {
+        // Act
+        let pending = client.request(request);
+
+        // Assert
+        let marker = client.request(AdapterRequest::Threads);
+        assert_eq!(process.receive_request(), Some((marker.sequence(), AdapterRequest::Threads)), "case: {case}");
+        markers.push(marker);
+        let result = fake_adapter.wait_for(pending);
+        let Some(Err(DebugAdapterError::RequestRefused { command, message })) = result else { panic!("case: {case}, result: {result:?}") };
+        assert_eq!(command, expected_command, "case: {case}");
+        assert!(message.starts_with("Not sent to the debugger") && !message.contains("wombat") && message.len() < 300, "case: {case}, message: {message}");
+    }
 }

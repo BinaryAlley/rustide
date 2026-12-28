@@ -528,3 +528,48 @@ fn handle_event_when_no_breakpoint_is_at_the_place_should_pause() {
     // Assert
     assert_eq!((has_paused, cart.messages()), (vec![true], Vec::new()));
 }
+
+/// Covers BREAKPOINT-083 and DEBUGRUN-151: what must not go to the debugger, in a condition or in a message, pauses the program with a reason and is not sent.
+/// The debugger is told such a breakpoint without its condition, and a breakpoint beside it stays bound.
+#[test]
+fn handle_event_when_an_expression_must_not_go_to_the_debugger_should_pause_and_say_why() {
+    // Arrange
+    let brackets = format!("{}true{}", "(".repeat(2_000), ")".repeat(2_000));
+    let cases = [
+        (expression(ExpressionKind::IsTrue, "wombat == 😀"), BreakpointPart::Condition),
+        (expression(ExpressionKind::IsTrue, "wombat == \"\\ud83d\""), BreakpointPart::Condition),
+        (expression(ExpressionKind::IsTrue, &brackets), BreakpointPart::Condition),
+        (expression(ExpressionKind::HasChanged, "wombat + 😀"), BreakpointPart::Condition),
+        (message("{wombat + 😀}", true), BreakpointPart::Message),
+    ];
+
+    for (settings, part) in cases {
+        let other = LineBreakpoint { id: SECOND, line: LINE + 1, settings: BreakpointSettings::default() };
+        let mut cart = DebuggedCart::start(vec![breakpoint(FIRST, settings.clone()), other], |_| {}).expect("the program runs");
+
+        // Act
+        let has_paused = cart.pass(1);
+
+        // Assert
+        let failures = cart.failures();
+        assert_eq!(has_paused, [true], "settings: {settings:?}");
+        assert!(
+            matches!(failures.as_slice(), [(failed, reason)] if *failed == part && reason.starts_with("Not sent to the debugger") && !reason.contains("wombat")),
+            "settings: {settings:?}, failures: {failures:?}"
+        );
+        assert_eq!(cart.told(), [[BreakpointLine { line: LINE, condition: None }, BreakpointLine { line: LINE + 1, condition: None }]]);
+        let has_evaluated = cart.program.requests().iter().any(|request| matches!(request, AdapterRequest::Evaluate { .. }));
+        assert!(!has_evaluated, "settings: {settings:?}");
+        assert!(cart.driven.session.breakpoints_of(CART).iter().all(|known| matches!(known.binding, BreakpointBinding::Bound { .. })));
+    }
+}
+
+/// Covers DEBUGRUN-151: an emoji inside of a text is harmless, so the debugger evaluates such a condition itself.
+#[test]
+fn set_breakpoints_when_a_condition_has_an_emoji_in_a_text_should_let_the_debugger_evaluate_it() {
+    // Act
+    let cart = DebuggedCart::start(vec![breakpoint(FIRST, expression(ExpressionKind::IsTrue, "name == \"😀\""))], |_| {}).expect("the program runs");
+
+    // Assert
+    assert_eq!(cart.told(), [[BreakpointLine { line: LINE, condition: Some("name == \"😀\"".to_owned()) }]]);
+}

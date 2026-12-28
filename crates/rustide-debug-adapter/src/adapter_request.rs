@@ -1,6 +1,9 @@
 //! The [`AdapterRequest`] type.
 
-use crate::{BreakpointLine, CallFrameId, DebuggedThreadId, ExceptionBreaks, ExceptionFilterOption, LaunchRequest, SourceFile, VariableSetId};
+use crate::{
+    BreakpointLine, CallFrameId, DebuggedThreadId, EvaluatedTextError, ExceptionBreaks, ExceptionFilterOption, LaunchRequest, SourceFile, VariableSetId,
+    check_evaluated_text,
+};
 
 /// A request of the Debug Adapter Protocol that Rustide sends to the debugger, with its arguments.
 ///
@@ -173,6 +176,37 @@ impl AdapterRequest {
             Self::SetExceptionBreakpoints { .. } => "setExceptionBreakpoints",
             Self::Disconnect { .. } => "disconnect",
             Self::Cancel { .. } => "cancel",
+        }
+    }
+
+    /// Checks every text of the request that the debugger evaluates, now or later. A new kind of request says here which of its texts these are.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the debugger must not get the first one that it must not get (DEBUGRUN-151).
+    pub(crate) fn check_evaluated_texts(&self) -> Result<(), EvaluatedTextError> {
+        match self {
+            Self::Evaluate { expression, .. } => check_evaluated_text(expression),
+            Self::SetBreakpoints { breakpoints, .. } => {
+                breakpoints.iter().filter_map(|breakpoint| breakpoint.condition.as_deref()).try_for_each(check_evaluated_text)
+            }
+            // The names of types that an exception filter has are compared, not evaluated.
+            Self::SetExceptionBreakpoints { .. }
+            | Self::Initialize { .. }
+            | Self::Launch(_)
+            | Self::ConfigurationDone
+            | Self::Threads
+            | Self::Resume { .. }
+            | Self::Pause { .. }
+            | Self::StepOver { .. }
+            | Self::StepInto { .. }
+            | Self::StepOut { .. }
+            | Self::StackTrace { .. }
+            | Self::ExceptionInfo { .. }
+            | Self::Scopes { .. }
+            | Self::Variables { .. }
+            | Self::Disconnect { .. }
+            | Self::Cancel { .. } => Ok(()),
         }
     }
 }

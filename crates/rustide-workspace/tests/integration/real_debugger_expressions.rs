@@ -95,3 +95,31 @@ fn evaluate_when_the_expression_ends_a_real_program_should_tell_that_the_session
     // Assert
     assert_eq!(answer, Some(ExpressionAnswer::SessionEnded), "{:?}", paused.driven.session.state());
 }
+
+/// Covers DEBUGRUN-151 with the debugger that Rustide ships: texts that would end it are refused by Rustide, and it goes on. What is just inside of the limits
+/// it takes itself, whatever it answers.
+#[test]
+fn evaluate_when_a_text_would_end_the_real_debugger_should_be_refused_and_the_program_stays_paused() {
+    // Arrange
+    let mut paused = PausedProgram::of(PROGRAM, PAUSE_LINE).expect("the program pauses");
+    let nested = |count: usize| format!("{}depth{}", "(".repeat(count), ")".repeat(count));
+    let plain = |text: &str| Some(ExpressionAnswer::Value { text: text.to_owned(), members: Ok(Vec::new()), other_count: 0 });
+    let refused = ["depth + 😀".to_owned(), "\"\\ud83d\"".to_owned(), "\"a\n😀\"".to_owned(), nested(2_000), "a<".repeat(2_000), "a".repeat(1_000_000)];
+    let at_the_limits = ["class A{".repeat(100), "a<".repeat(250), "!".repeat(500), format!("/// {}\ndepth", "<a>".repeat(166))];
+
+    for text in refused {
+        // Act
+        let answer = evaluate(&mut paused, &text);
+
+        // Assert
+        let start: String = text.chars().take(20).collect();
+        assert!(matches!(&answer, Some(ExpressionAnswer::Refused { words }) if words.starts_with("Not sent to the debugger")), "{start}: {answer:?}");
+    }
+    for text in at_the_limits {
+        let answer = evaluate(&mut paused, &text);
+        assert!(!matches!(&answer, Some(ExpressionAnswer::Refused { words }) if words.starts_with("Not sent to the debugger")), "{answer:?}");
+        assert_eq!(evaluate(&mut paused, "depth"), plain("4"));
+    }
+    assert_eq!(evaluate(&mut paused, &nested(100)), plain("4"));
+    assert_eq!(evaluate(&mut paused, "\"😀\""), plain("\"😀\""));
+}

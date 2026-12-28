@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use rustide_debug_adapter::{AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, SourceFile};
+use rustide_debug_adapter::{AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, SourceFile, check_evaluated_text};
 use rustide_platform::is_same_path;
 
 use crate::{
@@ -214,6 +214,9 @@ impl FileBreakpoints {
     /// of a line itself when the line has one breakpoint only and the expression has to be true, since that is faster than pausing to ask. It evaluates none on
     /// the line that the program is to run to, because the program pauses there whether or not the expression holds. While the breakpoints do nothing, that
     /// line is all it has to know.
+    ///
+    /// An expression that the debugger must not get (DEBUGRUN-151) is left out, whatever its kind. The debugger pauses there each time then, and the session,
+    /// which has to have the expression evaluated itself, is told why that is not done and pauses the program with the reason (BREAKPOINT-083).
     fn lines_to_tell(&self, progress: &ProgressByBreakpoint) -> Vec<BreakpointLine> {
         let is_free = |id: BreakpointId| progress.get(&id).is_some_and(|awaited| awaited.has_taken_effect);
         // The first breakpoint of each line that does not wait, and whether there is another one.
@@ -226,7 +229,8 @@ impl FileBreakpoints {
         for known in self.lines.iter().filter(|known| !self.is_muted && Some(known.line) != destination) {
             let Some((first, has_others)) = armed.get(&known.line) else { continue };
             let expression = first.settings.expression.as_ref().filter(|expression| expression.kind() == ExpressionKind::IsTrue && !has_others);
-            told.push(BreakpointLine { line: known.line, condition: expression.map(|expression| expression.text().to_owned()) });
+            let text = expression.map(BreakpointExpression::text).filter(|text| check_evaluated_text(text).is_ok());
+            told.push(BreakpointLine { line: known.line, condition: text.map(ToOwned::to_owned) });
         }
         told.extend(destination.map(|line| BreakpointLine { line, condition: None }));
         told

@@ -68,3 +68,25 @@ fn run_last_line_when_the_answer_is_unusual_should_keep_the_sheet_a_sheet_of_lin
     assert_eq!(list, [line("list", "input"), line("List", "answer"), line("    a: x", "answer"), line("y", "answer")]);
     assert!(matches!(huge.as_slice(), [_, (text, kind)] if text.contains("too long") && kind == "message"), "{huge:?}");
 }
+
+/// Covers IMMEDIATE-005 and DEBUGRUN-151: an input that would end the debugger is answered with a reason like any other that is refused, the debugger does not
+/// get it, and the next input runs.
+#[test]
+fn run_last_line_when_the_input_would_end_the_debugger_should_say_why_and_go_on() {
+    // Arrange
+    let (shell, program) = ImmediateShell::paused().expect("the program pauses");
+    let brackets = "(".repeat(2_000);
+
+    for text in ["wombat + 😀", "\"\\ud83d\"", &brackets] {
+        // Act
+        let written = shell.enter(text);
+
+        // Assert
+        assert!(
+            matches!(written.as_slice(), [(input, _), (answer, kind)] if input == text && answer.starts_with("Not sent to the debugger") && kind == "error"),
+            "{written:?}"
+        );
+    }
+    assert_eq!(shell.enter("depth"), [line("depth", "input"), line("4", "answer")]);
+    assert_eq!(evaluated(&program), ["depth"]);
+}

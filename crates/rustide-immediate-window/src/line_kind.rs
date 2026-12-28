@@ -7,7 +7,7 @@ pub(crate) enum LineKind {
     Input,
     /// What the program gave.
     Answer,
-    /// The debugger's words when it refused.
+    /// Why an input was refused: the debugger's words, or ours for what it must not get (DEBUGRUN-151).
     Error,
     /// A sentence of Rustide's own.
     Message,
