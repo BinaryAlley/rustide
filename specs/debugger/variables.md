@@ -104,7 +104,8 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
   | a call such as `basket.CountTwice()` | the method's icon, a cube | the result, and its type; the button that evaluates again |
   | a name that is not known here, or text that is no expression | a red disk with a white cross | the compiler's message with its number; no type; the button |
 
-  The button is a blue circular arrow at the right end of the Value column.
+  The button is a blue circular arrow at the right end of the Value column. The kind and the compiler's message come from the
+  language service, which reads each expression first ([reading-expressions.md](reading-expressions.md)), since the debugger tells neither (decision, 2026-12-28).
 - **VARIABLES-087** — **What is evaluated again, and when** (observed; it makes VARIABLES-023 exact). Variables, properties
   and calculations are evaluated at every pause and when the current frame changes. A call is evaluated when it is added;
   after that, any change in the program's state (a pause, a value that was set) and also a further watch that is added
@@ -116,7 +117,9 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
     again at every pause and change of frame when it contains no call or assignment, as the product did there, and when
     it contains one only by its button (decision);
   - an expression that had a value and whose variable is not in scope any more keeps its **last value**, dimmed, with the
-    button (`weight * 2` after the loop, 2026-12-25-03-17-25.png).
+    button (`weight * 2` after the loop, 2026-12-25-03-17-25.png);
+  - an expression whose evaluation took longer than the debugger allows, about 6 seconds, is evaluated again only by its button, or
+    each pause would wait for it again (decision, 2026-12-28).
 - **VARIABLES-088** — **From pause to pause** (observed). Open rows stay open, also in Watch, and changed values are red
   (2026-12-25-03-14-07.png). This confirms VARIABLES-008. In a new session the rows are closed (inferred).
 - **VARIABLES-089** — **While the program runs** (observed, 2026-12-25-03-17-00.png and 2026-12-25-03-17-02.png). Watch and
@@ -136,7 +139,7 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
   error mark, the compiler's message ("error CS0103: ...") and OK (2026-12-25-03-14-30.png), and so
   was `12` for a `string` in Locals (2026-12-25-03-39-34.png). After OK the text box is
   open again, with the old value selected, and Esc closes it; the variable has kept its value. Rustide shows the message
-  in the same way as a question dialog (decision).
+  in the same way as a question dialog (decision). When the value that is read again afterwards shows that nothing was set, the dialog says so (decision, 2026-12-28).
 - **VARIABLES-093** — **A value that cannot be set** (observed). A double click on the value of a property without a setter
   only selects the row; no box opens. When a setter throws an exception, the product shows the old value again and says
   nothing. Rustide shows the exception's type and message in the dialog of VARIABLES-092 (decision; AGENTS.md rule 30).
@@ -166,7 +169,7 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
 - **VARIABLES-114** — **Dropping** (observed): selected text of an editor, dropped on the list, is added at the end as VARIABLES-113 says, and the editor keeps
   the text, the selection and the focus. A row of Locals, Autos or another Watch adds its whole expression.
 - **VARIABLES-115** — **Expressions with effects.** Those with a call, an assignment, `++`, `--`, `await` or the creation of an object count as such; the
-  frontend finds that out from the syntax, and an expression that it cannot read counts too (decision). They are evaluated once when they are added or changed, and after that only by
+  language service tells it (EXPREAD-012); without that the frontend finds it out from the syntax, and an expression that it cannot read counts too (decision). They are evaluated once when they are added or changed, and after that only by
   the button (observed for calls and assignments). A call without a result shows a sentence in our own words that it ran and has no value, with the type `void`.
 - **VARIABLES-116** — **In a new session** an expression with effects is not evaluated by itself: in place of a value it has a sentence in our own words that says so, no
   type, the icon of a method and the button (observed). The same holds for one that was added without a session (decision). No row is red at the first pause (decision: VARIABLES-063 stays;
@@ -178,7 +181,7 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
 - **VARIABLES-119** — **Limits** (decision): 1,000 watches in a window and 4,096 characters in an expression. More are refused with the reason; what a stored
   state has beyond that is left out. An expression is one line; a line break in it becomes a space.
 - **VARIABLES-120** — **Speed** (decision; AGENTS.md rule 24). Watches are evaluated only while their window is in view, one after the other, each with the limit of time
-  of VARIABLES-050, and what is not needed any more is cancelled. A window that comes into view is filled then. Until a value is there its row is dimmed. An expression with effects is evaluated
+  of VARIABLES-050, and what is not needed any more is cancelled. One that runs already cannot be cancelled: its row says that it is being evaluated, and Continue, a step and Stop end it (decision, 2026-12-28). A window that comes into view is filled then. Until a value is there its row is dimmed. An expression with effects is evaluated
   at its first moment also when the window is hidden.
 - **VARIABLES-121** — **Agents** (decision). Adding, changing and evaluating a watch need Run Programs, since the evaluation runs code of the program; moving and
   removing need Read Program Output, as reading the list does. An agent that lacks it reads `withheld`. The states are `debug.watch-1` to `debug.watch-4`, with the fields of VARIABLES-070 and for each watch
