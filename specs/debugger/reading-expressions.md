@@ -80,7 +80,7 @@ typed first. It gives the compiler's own message for what is wrong, and for the 
   | `== null`, `is null`, `is not null` | `isNull`; `get_HasValue()` for a nullable value; a type's own operator is called instead where C# calls it |
   | comparison and calculation with enums | `value__`, and constants as numbers |
   | constants, `nameof`, `default` of a simple type | `constant` |
-  | casts between numbers | `+ 0L`, `* 1.0` and the like where nothing is lost; `CreateTruncating`, or `CreateChecked` in `checked`, otherwise |
+  | casts between numbers | `+ 0L`, `* 1.0` and the like where nothing is lost; `CreateTruncating`, or `CreateChecked` in `checked`, otherwise; for a `decimal` its own `op_Explicit`, which throws where C# does |
   | arguments left out or with names | written out, if this keeps the order in which those with effects run |
   | extension methods, type arguments that were left out | static call; written out |
   | text with `$` | texts joined with `+`, with `ToString` and its format |
@@ -95,8 +95,11 @@ typed first. It gives the compiler's own message for what is wrong, and for the 
 - **EXPREAD-025** — **Hidden members.** The debugger looks for a member in the type of the object, not of the variable (tried). Where a type of the solution that derives from that of the variable hides the member, or an interface's member is
   implemented explicitly, it is a `hiddenMember` that cannot be done.
 - **EXPREAD-026** — Reading takes place in the background, runs no code of the solution, not even analyzers, changes no document, and ends at once when it is cancelled. It takes less than 100 ms in a file of 10,000 lines once the file is known.
+  The first reading of a session takes about 2 seconds, most of it for the compilation. So that no user waits for it, the frontend sends one request without a use for its answer when the
+  program pauses for the first time in a session, before the first expression is needed, when a window with expressions is open (decision, 2026-12-28).
 
 ## Not possible with the pinned debugger
 
 Lambdas and LINQ; creating objects with arguments; `is` and `as` with a type; comparing two objects by reference; arguments for a
-parameter of an interface, a base class or `object`; calls of a structure's own methods inside of it. Each says so (EXPREAD-014).
+parameter of an interface, a base class or `object`; a member of an object that `?:` or `??` chose; `?.` and `??` behind a call that returns
+an object; calls of a structure's own methods inside of it. Each says so (EXPREAD-014).
