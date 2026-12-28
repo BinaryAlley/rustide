@@ -41,7 +41,7 @@ impl WebPageOpener for RecordedPages {
 }
 
 /// Presses `keys` and lets the row that is selected then rest long enough.
-fn press_and_rest(shell: &mut SurfaceShell, keys: &str) {
+pub(crate) fn press_and_rest(shell: &mut SurfaceShell, keys: &str) {
     shell.window.simulate_keystrokes(keys);
     shell.draw();
     wait(&shell.fixture, 200);

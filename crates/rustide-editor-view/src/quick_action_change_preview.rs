@@ -1,0 +1,107 @@
+//! Opening the dialog Preview Changes for a quick action (QUICKACT-011).
+
+use std::{
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use gpui::{App, AsyncApp, Context, WeakEntity};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId};
+use rustide_language::{ChangedFile, QuickActionChanges, QuickActionId, QuickActionListId};
+use rustide_user_interface::{CommandDispatcher, SystemEncoding, TextByReader};
+
+use crate::{
+    AGENT_OPERATION_NOTE, EditorView,
+    change_preview::PreviewedFile,
+    editor_commands::target_editor,
+    previewed_changes::PreviewedChanges,
+    quick_action_application::{APPLY_PARAMETERS, ChosenAction, does_not_fit, find_changed_files, nothing_message, number},
+};
+
+/// Opens the dialog Preview Changes for a quick action.
+pub(crate) const PREVIEW_QUICK_ACTION_CHANGES: CommandId = CommandId::new("edit.preview-quick-action-changes");
+
+/// Sets its flag when it is dropped, which ends the work in the background that nobody waits for any more.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Registers [`PREVIEW_QUICK_ACTION_CHANGES`]. It only shows something, and the dialog keeps its limits for whoever reads it, so agents need no permission.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when it is already registered.
+pub(crate) fn register_preview_quick_action_changes(app: &mut App) -> Result<(), CommandError> {
+    let preview =
+        Command::new(PREVIEW_QUICK_ACTION_CHANGES, "Preview Changes of Quick Action").with_parameters(APPLY_PARAMETERS).with_result_note(AGENT_OPERATION_NOTE);
+    let run = |arguments: &CommandArguments, run_app: &mut App| {
+        let list = QuickActionListId::new(number(arguments, "list")?);
+        let action = QuickActionId::new(number(arguments, "action")?);
+        let editor = target_editor(arguments.get("path"), run_app)?;
+        PreviewedChanges::check_can_open(run_app)?;
+        editor.update(run_app, |view, context| view.preview_changes(list, action, context))
+    };
+    CommandDispatcher::register_maybe_starting(app, preview, Rc::new(run))
+}
+
+impl EditorView {
+    /// Closes the menu and opens the dialog for `action` in `list`, once its changes are known. Returns the number of the operation that an agent reads the end
+    /// of, when one has started.
+    fn preview_changes(&mut self, list: QuickActionListId, action: QuickActionId, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        let (chosen, known) = self.choose_action(list, action, context)?;
+        self.quick_actions.close_menu();
+        Ok(self.wait_for_action(context, async move |view, task_context| open_preview(view, chosen, known, task_context).await))
+    }
+
+    /// Makes the changes to `files` that the dialog has shown for `chosen`, on behalf of whoever wants that now, as choosing the action does (QUICKACT-012).
+    fn apply_previewed(&mut self, chosen: ChosenAction, files: Vec<ChangedFile>, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        self.check_quick_actions(context)?;
+        self.check_not_changing()?;
+        self.give_up_quick_actions("Another quick action was chosen.", context);
+        let chosen = ChosenAction { origin: CommandDispatcher::origin(context), ..chosen };
+        Ok(self.apply_known_changes(chosen, QuickActionChanges::Files(files), context))
+    }
+}
+
+/// Finds out what `chosen` changes for the editor `view`, unless that is `known`, and opens the dialog with it.
+///
+/// # Errors
+///
+/// Returns why no dialog opens.
+async fn open_preview(
+    view: &WeakEntity<EditorView>,
+    chosen: ChosenAction,
+    known: Option<QuickActionChanges>,
+    context: &mut AsyncApp,
+) -> Result<(), TextByReader> {
+    let (chosen, files) = find_changed_files(view, chosen, known, context).await?;
+    let title = chosen.action.title.clone();
+    let prepared = view.update(context, |this, app| (this.files_to_preview(&files, app), SystemEncoding::detection(app)));
+    let (to_preview, detection) = prepared.map_err(|_| does_not_fit())?;
+    let is_stopped = Arc::new(AtomicBool::new(false));
+    // The task that waits here is dropped when the user gives this up.
+    let _stop = StopOnDrop(Arc::clone(&is_stopped));
+    let working = context.background_executor().spawn(async move { PreviewedFile::try_new_all(to_preview, detection, &is_stopped) });
+    let previewed = working.await.map_err(|reason| TextByReader::new(format!("\"{title}\" cannot be shown: {reason}.")))?.ok_or_else(does_not_fit)?;
+    if previewed.is_empty() {
+        return Err(TextByReader::new(nothing_message(&title)));
+    }
+    let has_same_text = view.read_with(context, |this, _| this.model().is_some_and(|model| model.version() == chosen.place.version()));
+    if !has_same_text.unwrap_or_default() {
+        return Err(does_not_fit());
+    }
+    let (applying, origin) = (view.clone(), chosen.origin);
+    let make = Box::new(move |app: &mut App| {
+        let applied = applying.update(app, |this, view_context| this.apply_previewed(chosen, files, view_context));
+        applied.map_err(|_| "The document of this change is not open any more.".to_owned())?
+    });
+    let opened = context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| PreviewedChanges::open(title.into(), previewed, make, origin_app)));
+    opened.map_err(TextByReader::new)
+}

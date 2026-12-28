@@ -105,6 +105,7 @@ mod peek_definition;
 mod peek_definition_for_agents;
 mod peeked_difference_shell;
 mod peeked_differences_for_agents;
+mod previewed_changes_for_agents;
 mod previews_for_agents;
 mod program_windows;
 mod quick_action_ends_of_connections;

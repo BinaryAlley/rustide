@@ -108,15 +108,15 @@ Each requirement names its source: **observed**, **documented** (public document
 
   In detail (observed 2026-12-28, question 6; decisions of 2026-12-28 where marked):
   - *Opening*: the link "Preview changes" stands at the bottom of the preview box and stays in view when the code scrolls. Right goes from the row to the first link of
-    the box and Down and Up from one link to the other, Left goes back to the row (decision for Down and Up); the link that the keys are at is underlined, and Enter or a
-    click opens the dialog. The menu closes. The dialog can also be opened for an action whose preview is not there: its changes are asked for first, and Esc gives that up
+    the box, which is the one to the help when there is one, and from there to the next; Left goes the same way back and then to the row (decision for the order). The link
+    that the keys are at is underlined, and Enter or a click opens the dialog. The menu closes. The dialog can also be opened for an action whose preview is not there: its changes are asked for first, and Esc gives that up
     (decision). When they turn out to be nothing or not possible, or the text has changed by then, no dialog opens and the status bar says why (decision).
   - *Tree*: "Changes", below it a row for each file, the active one first, and below that a row for each changed place with its first line of text without its
     indentation, cut after 1,000 characters, or "(empty lines)" when it has no text (decision for both). Lines that follow each other and are changed are one place. All is unfolded and the first row is selected; a row can be folded (decision). There are no
     check boxes here. A long row is not cut, and the tree scrolls to the side.
   - *Code*: the whole file as it would be, in an editor that cannot be changed. Every changed place is on dark blue in a thin gray frame, line by line, from the first
-    character that is no space to the end of the line; an empty line has no mark. A place where lines only go away has the first of them as its row, and no mark
-    in the code (decision).
+    character that is no space to the end of the line; an empty line has no mark. A place where text only goes away has the first line of that as its row, and no
+    mark in the code (decision).
   - *Going to a place*: the caret of the code goes to the start of the selected place, which scrolls to the middle when it is out of view and stays otherwise. "Changes"
     shows the first place of the first file, and the row of a file its first place (decision). Long lines are not wrapped, since the editor cannot do that yet; the code
     scrolls to the side (decision).

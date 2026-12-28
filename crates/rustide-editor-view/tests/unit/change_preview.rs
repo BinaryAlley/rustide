@@ -1,0 +1,131 @@
+//! Unit tests for the files of the dialog Preview Changes.
+
+use std::{path::Path, sync::atomic::AtomicBool};
+
+use rustide_host_protocol::{DocumentChange, FileEdits, Utf16Offset};
+use rustide_text::{EncodingDetection, TextSnapshot, TextVersion};
+
+use crate::{
+    change_preview::{EMPTY_LINES, MOST_CHARACTERS, PreviewedFile},
+    quick_action_preview::FileToPreview,
+};
+
+/// Returns `path` with the open text `before`, in which everything becomes `after`.
+fn changed_file(path: &Path, before: &str, after: &str) -> FileToPreview {
+    let end = Utf16Offset::new(before.encode_utf16().count().try_into().unwrap_or_default());
+    let edits = vec![DocumentChange { start: Utf16Offset::new(0), end, text: after.to_owned() }];
+    let edits = FileEdits { path: path.to_string_lossy().into_owned(), version: Some(0), text_hash: None, edits };
+    FileToPreview { edits, open_text: Some(TextSnapshot::new(before, TextVersion::new(0))), classifier: None }
+}
+
+/// Returns what `files` would be after their change.
+fn previewed(files: Vec<FileToPreview>) -> Result<Option<Vec<PreviewedFile>>, String> {
+    PreviewedFile::try_new_all(files, EncodingDetection::default(), &AtomicBool::new(false))
+}
+
+/// Returns what the places of `file` say, the text behind the start of each up to the end of its line, and the marked texts.
+fn written(file: &PreviewedFile) -> Vec<(String, String, Vec<String>)> {
+    let text = file.text().snapshot.to_text();
+    let place = |found: &super::PreviewedPlace| {
+        let marks = found.marks.iter().map(|mark| text.get(mark.start.get()..mark.end.get()).unwrap_or("outside").to_owned());
+        let behind = text.get(found.start.get()..).unwrap_or("outside").lines().next().unwrap_or_default();
+        (found.label.clone(), behind.to_owned(), marks.collect())
+    };
+    file.places().iter().map(place).collect()
+}
+
+/// Covers QUICKACT-011: a place has the first line with text as its row, and each of its lines is marked from its text to its end.
+#[test]
+fn try_new_all_when_lines_change_should_name_and_mark_the_places() {
+    type Case = (&'static str, &'static str, &'static str, &'static [(&'static str, &'static str, &'static [&'static str])]);
+    let cases: [Case; 6] = [
+        ("an added line", "one\ntwo\n", "one\n    new\ntwo\n", &[("new", "new", &["new"])]),
+        ("two places", "one\ntwo\nthree\n", "1\ntwo\n\t3\n", &[("1", "1", &["1"]), ("3", "3", &["3"])]),
+        ("lines that follow each other", "one\ntwo\n", "one\n\n  a\n  b\ntwo\n", &[("a", "a", &["a", "b"])]),
+        ("a removed line", "one\n  old\ntwo\n", "one\ntwo\n", &[("old", "two", &[])]),
+        ("removed at the end", "one\nold", "one\n", &[("old", "", &[])]),
+        ("only an empty line", "one\ntwo\n", "one\n\ntwo\n", &[(EMPTY_LINES, "", &[])]),
+    ];
+    for (case, before, after, expected) in cases {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a folder can be made");
+
+        // Act
+        let files = previewed(vec![changed_file(&folder.path().join("Cart.cs"), before, after)]);
+
+        // Assert
+        let files = files.expect("the change fits").expect("nobody stops it");
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(label, behind, marks)| ((*label).to_owned(), (*behind).to_owned(), marks.iter().map(|mark| (*mark).to_owned()).collect::<Vec<_>>()))
+            .collect();
+        assert_eq!(files.iter().map(written).collect::<Vec<_>>(), [expected], "case: {case}");
+    }
+}
+
+/// Covers QUICKACT-011: the text is the whole one after the change, and a file that stays as it is has no row.
+#[test]
+fn try_new_all_when_a_file_stays_as_it_is_should_leave_it_out() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let same = changed_file(&folder.path().join("Same.cs"), "one\n", "one\n");
+    let other = changed_file(&folder.path().join("Cart.cs"), "one\r\ntwo\r\n", "one\r\n2\r\n");
+
+    // Act
+    let files = previewed(vec![same, other]).expect("the change fits").expect("nobody stops it");
+
+    // Assert
+    let texts: Vec<_> = files.iter().map(|file| (file.name(), file.text().snapshot.to_text())).collect();
+    assert_eq!(texts, [("Cart.cs".to_owned(), "one\r\n2\r\n".to_owned())]);
+}
+
+/// Covers QUICKACT-011: the row of a very long line is cut, its mark is not.
+#[test]
+fn try_new_all_when_a_line_is_very_long_should_cut_its_row() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let long = "\u{e4}".repeat(MOST_CHARACTERS * 2);
+
+    // Act
+    let files = previewed(vec![changed_file(&folder.path().join("Cart.cs"), "one\n", &format!("{long}\n"))]).expect("the change fits");
+
+    // Assert
+    let places: Vec<_> = files.unwrap_or_default().iter().flat_map(written).collect();
+    let (label, _, marks) = places.first().expect("there is a place");
+    assert_eq!((label.chars().count(), marks.as_slice()), (MOST_CHARACTERS, [long].as_slice()));
+}
+
+/// Covers QUICKACT-011: a change for another text is refused, and one that nobody waits for any more ends without a result.
+#[test]
+fn try_new_all_when_the_change_cannot_be_shown_should_say_so() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let path = folder.path().join("Cart.cs");
+    let mut outdated = changed_file(&path, "one\n", "two\n");
+    outdated.edits.version = Some(7);
+
+    // Act
+    let refused = previewed(vec![outdated]);
+    let stopped = PreviewedFile::try_new_all(vec![changed_file(&path, "one\n", "two\n")], EncodingDetection::default(), &AtomicBool::new(true));
+
+    // Assert
+    assert!(refused.is_err_and(|reason| reason.contains("another text")));
+    assert!(stopped.is_ok_and(|files| files.is_none()));
+}
+
+/// Covers QUICKACT-011: a change in very many places has a row for each.
+#[test]
+fn try_new_all_when_very_many_places_change_should_have_all_of_them() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let lines = |name: &str| (0..20_000).map(|number| format!("same {number}\n{name} {number}\n")).collect::<String>();
+
+    // Act
+    let files = previewed(vec![changed_file(&folder.path().join("Cart.cs"), &lines("old"), &lines("new"))]).expect("the change fits");
+
+    // Assert
+    let files = files.unwrap_or_default();
+    let places = files.first().map(PreviewedFile::places).unwrap_or_default();
+    assert_eq!(places.len(), 20_000);
+    assert_eq!(places.last().map(|place| place.label.as_str()), Some("new 19999"));
+}

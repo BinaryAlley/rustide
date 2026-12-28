@@ -138,7 +138,7 @@ async fn apply_changed_files(
 }
 
 /// Returns [`DOES_NOT_FIT`] as everybody reads it.
-fn does_not_fit() -> TextByReader {
+pub(crate) fn does_not_fit() -> TextByReader {
     TextByReader::new(DOES_NOT_FIT)
 }
 
@@ -161,6 +161,39 @@ impl EditorView {
     /// Asks for the changes of `action` in `list`, in place of any earlier request, and applies them. Returns the number of the operation that an agent reads
     /// the end of, when one has started.
     fn apply_quick_action(&mut self, list: QuickActionListId, action: QuickActionId, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        let (chosen, known) = self.choose_action(list, action, context)?;
+        Ok(self.wait_for_action(context, async move |view, task_context| change_code(view, chosen, known, task_context).await))
+    }
+
+    /// Applies `chosen`, which makes the changes `known`. Returns the number of the operation that an agent reads the end of, if any.
+    pub(crate) fn apply_known_changes(&mut self, chosen: ChosenAction, known: QuickActionChanges, context: &mut Context<'_, Self>) -> Option<u64> {
+        self.wait_for_action(context, async move |view, task_context| change_code(view, chosen, Some(known), task_context).await)
+    }
+
+    /// Checks that no changes of an action are being made.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there are.
+    pub(crate) fn check_not_changing(&self) -> Result<(), String> {
+        if self.quick_actions.applied.as_ref().is_some_and(|applied| applied.is_changing) {
+            return Err("Another quick action is being applied.".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Returns `action` of `list` as chosen by whoever runs commands now, with its changes when its preview has got them. What was under way for another action
+    /// is given up.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it cannot be chosen.
+    pub(crate) fn choose_action(
+        &mut self,
+        list: QuickActionListId,
+        action: QuickActionId,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(ChosenAction, Option<QuickActionChanges>), String> {
         self.check_quick_actions(context)?;
         let (place, offered) = self.offered_actions(context).filter(|(_, offered)| offered.id == list).ok_or_else(|| DOES_NOT_FIT.to_owned())?;
         let action = offered.action(action).ok_or_else(|| "The list does not have this action.".to_owned())?.clone();
@@ -170,24 +203,31 @@ impl EditorView {
         if let Some(message) = self.impossible_actions().get(&action.id) {
             return Err(message.clone());
         }
-        if self.quick_actions.applied.as_ref().is_some_and(|applied| applied.is_changing) {
-            return Err("Another quick action is being applied.".to_owned());
-        }
+        self.check_not_changing()?;
         self.give_up_quick_actions("Another quick action was chosen.", context);
         // What its preview got is used, and the request for that of another one is given up.
         let known = self.quick_actions.selected.take().and_then(|mut selected| selected.take_changes(list, action.id, &place));
+        Ok((ChosenAction { list, action, place, origin: CommandDispatcher::origin(context) }, known))
+    }
+
+    /// Lets the command that runs now go on with `work` for the chosen action, until that is done or given up. Returns the number of the operation that an
+    /// agent reads the end of, if any.
+    pub(crate) fn wait_for_action(
+        &mut self,
+        context: &mut Context<'_, Self>,
+        work: impl AsyncFnOnce(&WeakEntity<Self>, &mut AsyncApp) -> Result<(), TextByReader> + 'static,
+    ) -> Option<u64> {
         let command = WaitingCommand::start(context);
         let operation = command.operation();
-        let chosen = ChosenAction { list, action, place, origin: CommandDispatcher::origin(context) };
         let task = context.spawn(async move |view, task_context| {
-            let outcome = change_code(&view, chosen, known, task_context).await;
+            let outcome = work(&view, task_context).await;
             if let Err(error) = view.update(task_context, |this, update_context| this.end_application(outcome, update_context)) {
                 tracing::debug!(%error, "an editor closed before its quick action was applied");
             }
         });
         self.quick_actions.applied = Some(AppliedAction { command, is_changing: false, _task: task });
         context.notify();
-        Ok(operation)
+        operation
     }
 
     /// Tells how the chosen action ended, and asks for the actions of the code as it is now.
@@ -200,14 +240,29 @@ impl EditorView {
     }
 }
 
-/// Asks for the changes of `chosen` in the editor `view`, unless they are `known`, and makes them. When the language service has forgotten its list, it is
-/// asked for another one, once, and for the same action in there (QUICKACT-028).
+/// Asks for the changes of `chosen` in the editor `view`, unless they are `known`, and makes them.
 async fn change_code(
     view: &WeakEntity<EditorView>,
     chosen: ChosenAction,
     known: Option<QuickActionChanges>,
     context: &mut AsyncApp,
 ) -> Result<(), TextByReader> {
+    let (chosen, files) = find_changed_files(view, chosen, known, context).await?;
+    apply_changed_files(view, &chosen, files, context).await
+}
+
+/// Returns what `chosen` changes in the editor `view`, after asking for it unless that is `known`, with the action as the language service knows it now. When
+/// the service has forgotten its list, it is asked for another one, once, and for the same action in there (QUICKACT-028).
+///
+/// # Errors
+///
+/// Returns why there is nothing that can be changed.
+pub(crate) async fn find_changed_files(
+    view: &WeakEntity<EditorView>,
+    chosen: ChosenAction,
+    known: Option<QuickActionChanges>,
+    context: &mut AsyncApp,
+) -> Result<(ChosenAction, Vec<ChangedFile>), TextByReader> {
     let (title, offered_list, offered_action) = (chosen.action.title.clone(), chosen.list, chosen.action.id);
     let mut chosen = chosen;
     let mut changes = match known {
@@ -222,7 +277,7 @@ async fn change_code(
         changes = ask_for_changes(view, &chosen, context).await?;
     }
     match changes {
-        QuickActionChanges::Files(files) => apply_changed_files(view, &chosen, files, context).await,
+        QuickActionChanges::Files(files) => Ok((chosen, files)),
         QuickActionChanges::Nothing => Err(TextByReader::new(nothing_message(&title))),
         QuickActionChanges::NotPossible(obstacle) => {
             let message = obstacle_message(&title, obstacle);

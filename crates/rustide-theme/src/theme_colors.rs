@@ -95,6 +95,10 @@ pub struct ThemeColors {
     pub quick_action_arrow_border: ThemeColor,
     /// The line below the heading of that preview.
     pub quick_action_heading_line: ThemeColor,
+    /// The ground of a changed place in the code of the dialog Preview Changes (QUICKACT-011).
+    pub previewed_change_fill: ThemeColor,
+    /// The frame around that ground.
+    pub previewed_change_border: ThemeColor,
     /// The fill of a heading row in the list that opens from an inheritance margin icon (THEMEDARK-334).
     pub inheritance_menu_heading_fill: ThemeColor,
     /// The arrows of that list's scroll bar (THEMEDARK-334).

@@ -5,7 +5,7 @@ use std::{ops::Range, rc::Rc};
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, Div, Font, HighlightStyle, InteractiveElement as _, InteractiveText, IntoElement, MouseButton,
     ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledText, TextAlign, TextRun,
-    UnderlineStyle, Window, canvas, div, point, px, size,
+    UnderlineStyle, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use rustide_editor::{EditorSettings, ZoomLevel};
 use rustide_text::ComparedSide;
@@ -40,15 +40,24 @@ pub(crate) struct PreviewHeading {
     pub(crate) has_help: bool,
 }
 
-/// What is called when the id in the heading is clicked.
-type OpenHelp = Rc<dyn Fn(&mut App)>;
+/// What is called when a link is clicked.
+pub(crate) type OpenLink = Rc<dyn Fn(&mut App)>;
+
+/// What the links of the box open.
+#[derive(Clone)]
+pub(crate) struct PreviewLinks {
+    /// Opens the help about the id in the heading.
+    pub(crate) open_help: OpenLink,
+    /// Opens the dialog Preview Changes (QUICKACT-011).
+    pub(crate) open_changes: OpenLink,
+}
 
 /// The box with the preview.
 pub(crate) struct QuickActionPreviewBox {
     /// What stands above the code.
     heading: Option<PreviewHeading>,
-    /// Opens the help about the id in there.
-    open_help: OpenHelp,
+    /// What its links open.
+    links: PreviewLinks,
     /// The rows with the code.
     rows: Rc<[PreviewRow]>,
     /// How many columns the widest row has.
@@ -57,8 +66,8 @@ pub(crate) struct QuickActionPreviewBox {
     zoom: ZoomLevel,
     /// How large the box may be.
     largest: Size<Pixels>,
-    /// Whether the keys are at the link.
-    is_at_link: bool,
+    /// The number of the link that the keys are at, from the top.
+    link: Option<usize>,
     /// Whether all lines of a long message show.
     is_unfolded: bool,
     /// How far the code is scrolled.
@@ -85,17 +94,17 @@ struct CodeStyle {
 }
 
 impl QuickActionPreviewBox {
-    /// Creates the box with `preview` below `heading`, whose code is drawn at `zoom`. A click on the id in the heading calls `open_help`.
-    pub(crate) fn new(preview: &QuickActionPreview, heading: Option<PreviewHeading>, zoom: ZoomLevel, open_help: impl Fn(&mut App) + 'static) -> Self {
+    /// Creates the box with `preview` below `heading`, whose code is drawn at `zoom` and whose links open `links`.
+    pub(crate) fn new(preview: &QuickActionPreview, heading: Option<PreviewHeading>, zoom: ZoomLevel, links: PreviewLinks) -> Self {
         let rows = preview.rows();
         Self {
             heading,
-            open_help: Rc::new(open_help),
+            links,
             column_count: rows.iter().map(column_count).max().unwrap_or_default(),
             rows: rows.into(),
             zoom,
             largest: Size::default(),
-            is_at_link: false,
+            link: None,
             is_unfolded: false,
             scroll: ScrollHandle::new(),
             vertical_bar: ListScrollBar::default(),
@@ -103,12 +112,32 @@ impl QuickActionPreviewBox {
         }
     }
 
-    /// Takes over how large the box may be and whether the keys are at its link.
-    pub(crate) fn set_place(&mut self, largest: Size<Pixels>, is_at_link: bool, context: &mut Context<'_, Self>) {
-        if self.largest != largest || self.is_at_link != is_at_link {
-            (self.largest, self.is_at_link) = (largest, is_at_link);
+    /// Takes over how large the box may be and the number of the link that the keys are at.
+    pub(crate) fn set_place(&mut self, largest: Size<Pixels>, link: Option<usize>, context: &mut Context<'_, Self>) {
+        if self.largest != largest || self.link != link {
+            (self.largest, self.link) = (largest, link);
             context.notify();
         }
+    }
+
+    /// Returns whether the id in the heading is a link, the first one.
+    fn has_help(&self) -> bool {
+        self.heading.as_ref().is_some_and(|heading| heading.has_help)
+    }
+
+    /// Returns the link that opens the dialog Preview Changes, the last one.
+    fn render_changes_link(&self, theme: &Theme) -> Div {
+        let open_changes = Rc::clone(&self.links.open_changes);
+        let link = div()
+            .id("quick-action-preview-changes")
+            .debug_selector(|| "quick-action-preview-changes".to_owned())
+            .text_color(to_color(theme.colors.link_text))
+            .cursor_pointer()
+            .when(self.link == Some(usize::from(self.has_help())), |link| link.underline())
+            .child("Preview changes")
+            .on_click(move |_, _, app| open_changes(app));
+        let inset = to_pixels(theme.metrics.quick_action_preview_heading_inset);
+        div().flex_none().flex().px(inset).pb(inset).child(link)
     }
 
     /// Returns how the code is drawn.
@@ -134,12 +163,13 @@ impl QuickActionPreviewBox {
         let text = SharedString::from(format!("{before}{}{}{}", heading.id, FIXED_SPACE.repeat(2), heading.message));
         let width = (room - inset * 2.0).max(px(0.0));
         let line_count = line_count(&text, width, font_size, theme, window);
-        let underline = self.is_at_link.then(|| UnderlineStyle { thickness: px(1.0), color: Some(to_color(colors.link_text)), wavy: false });
+        let underline =
+            (heading.has_help && self.link == Some(0)).then(|| UnderlineStyle { thickness: px(1.0), color: Some(to_color(colors.link_text)), wavy: false });
         let link = HighlightStyle { color: Some(to_color(colors.link_text)), underline, ..HighlightStyle::default() };
         let highlights = heading.has_help.then(|| (id.clone(), link));
         let mut message = InteractiveText::new("quick-action-preview-message", StyledText::new(text).with_highlights(highlights));
         if heading.has_help {
-            let open_help = Rc::clone(&self.open_help);
+            let open_help = Rc::clone(&self.links.open_help);
             message = message.on_click(vec![id], move |_, _, app| open_help(app));
         }
         let is_long = line_count > FOLDED_LINES;
@@ -236,6 +266,7 @@ impl Render for QuickActionPreviewBox {
             .on_mouse_down(MouseButton::Right, |_, _, app| app.stop_propagation())
             .children(heading)
             .child(code)
+            .child(self.render_changes_link(&theme))
     }
 }
 
@@ -351,8 +382,8 @@ fn paint_text(row: &PreviewRow, origin: Point<Pixels>, style: &CodeStyle, theme:
     }
 }
 
-/// Returns `preview` as an element that is at most as large as `largest`, whose link is marked when `is_at_link`.
-pub(crate) fn preview_element(preview: &gpui::Entity<QuickActionPreviewBox>, largest: Size<Pixels>, is_at_link: bool, app: &mut App) -> AnyElement {
-    preview.update(app, |shown, context| shown.set_place(largest, is_at_link, context));
+/// Returns `preview` as an element that is at most as large as `largest`, whose link number `link` is marked.
+pub(crate) fn preview_element(preview: &gpui::Entity<QuickActionPreviewBox>, largest: Size<Pixels>, link: Option<usize>, app: &mut App) -> AnyElement {
+    preview.update(app, |shown, context| shown.set_place(largest, link, context));
     preview.clone().into_any_element()
 }
