@@ -54,6 +54,8 @@ pub(crate) fn run_host_session(
             | MessageFromHost::DiagnosticsResponse(_)
             | MessageFromHost::QuickActionsResponse(_)
             | MessageFromHost::QuickActionChangesResponse(_)
+            | MessageFromHost::RenamePlacesResponse(_)
+            | MessageFromHost::RenameResponse(_)
             | MessageFromHost::FormatResponse(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
