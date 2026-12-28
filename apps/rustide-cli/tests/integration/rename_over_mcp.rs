@@ -103,3 +103,27 @@ fn serve_mcp_when_an_agent_gives_no_name_should_open_the_box() {
     assert!(!is_without_error, "{without}");
     assert!(!is_state_error && state.to_string().contains("oldName"), "{state}");
 }
+
+/// Covers RENAME-023, RENAME-034 and RENAME-035 for hostile input: a name that is no text, or none at all, is refused, and the open box, its places and the
+/// text stay as they are.
+#[test]
+fn serve_mcp_when_the_name_for_the_box_is_no_text_should_refuse_it_and_leave_the_box() {
+    // Arrange
+    let agent = Agent::new().expect("the workbench is created");
+    let service = serve_csharp(&agent.context);
+    service.offer_rename();
+    let path = agent.open("Cart.cs", CART).expect("the file can be written");
+    agent.call("command_editor_set-selection", &json!({ "anchor": "8", "head": "8" }));
+    agent.call(RENAME, &json!({}));
+    let before = agent.read("state_editor_rename");
+
+    for arguments in [json!({}), json!({ "name": 5 }), json!({ "name": null }), json!({ "name": true }), json!({ "name": ["Hamper"] }), json!({ "name": {} })] {
+        // Act
+        let (told, is_error) = agent.call("command_edit_set-new-name", &arguments);
+
+        // Assert
+        assert!(is_error, "{arguments}: {told}");
+        assert_eq!(agent.read("state_editor_rename"), before, "{arguments}");
+    }
+    assert_eq!((before.get("newName"), text_of(&agent, &path)), (Some(&json!("Cart")), json!(CART)));
+}
