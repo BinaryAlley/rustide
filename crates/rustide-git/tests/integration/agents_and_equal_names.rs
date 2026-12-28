@@ -317,8 +317,8 @@ fn delete_branch_when_an_agent_has_only_push_and_the_branches_changed_unread_sho
     assert_eq!(harmful, Vec::<String>::new());
 }
 
-/// Covers GITBRANCH-073, GITBASE-087 and GITBASE-030: the agent names the branch while a person's Fetch runs that brings it, and deletes nothing on the server
-/// with Commit alone and nothing here with Push alone.
+/// Covers GITBRANCH-073, GITBASE-087 and GITBASE-030: the agent names the branch while a person's Fetch runs that brings it, and again when it
+/// has ended. It deletes nothing on the server with Commit alone and nothing here with Push alone.
 #[test]
 fn delete_branch_when_a_fetch_that_brings_the_branch_runs_should_keep_to_the_permission() {
     for (permission, changes) in [(COMMIT, [&["branch", "-D", NAME][..]].as_slice()), (PUSH, &[])] {
@@ -332,12 +332,12 @@ fn delete_branch_when_a_fetch_that_brings_the_branch_runs_should_keep_to_the_per
             window.run("git.fetch", &[]);
 
             // Act
-            let told = delete_as_agent(&mut window, permission, name);
+            let told = [(); 2].map(|()| delete_as_agent(&mut window, permission, name));
 
             // Assert
-            assert!(permission == PUSH || !at(&window, REMOTE).is_empty(), "{name}: the fetch brought the branch: {told}");
+            assert!(permission == PUSH || !at(&window, REMOTE).is_empty(), "{name}: the fetch brought the branch: {told:?}");
             let (kept, expected) = if permission == COMMIT { (on_server(&window), server) } else { (here(&window), local) };
-            assert_eq!(kept, expected, "{name} with {permission}: {told}");
+            assert_eq!(kept, expected, "{name} with {permission}: {told:?}");
         }
     }
 }
