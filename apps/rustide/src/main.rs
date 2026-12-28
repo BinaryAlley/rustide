@@ -17,7 +17,9 @@ use rustide_containers_window::{ContainerEngineClient, EngineLimits, use_contain
 use rustide_editor_view::{SystemRichClipboard, use_rich_clipboard};
 use rustide_git::GitServiceOptions;
 use rustide_platform::{DesktopEntry, configuration_folder, local_state_folder};
-use rustide_user_interface::{AssetFolderSource, RecentSolutions, SettingsRegistry, SolutionState, WindowLayout, keep_application_menu_entry};
+use rustide_user_interface::{
+    AssetFolderSource, RecentSolutions, SettingsRegistry, SolutionState, SystemWebPageOpener, WebPages, WindowLayout, keep_application_menu_entry,
+};
 
 fn main() {
     let solution_path = env::args_os().nth(1).map(PathBuf::from);
@@ -31,6 +33,7 @@ fn main() {
         use_container_engine_clients(app, ContainerEngineClient::from_environment(), EngineLimits::default());
         use_real_console_windows(app);
         use_rich_clipboard(app, Arc::new(SystemRichClipboard));
+        WebPages::use_opener(app, Arc::new(SystemWebPageOpener));
         start_desktop_or_exit(app, solution_path, &AutomationEndpoint::default_file(), bounds, git_options);
         keep_application_menu_entry(app, DesktopEntry::of_this_program(&assets_folder()));
     });

@@ -91,6 +91,10 @@ pub struct ThemeColors {
     pub menu_shadow: ThemeColor,
     /// The frame of the glyph of the quick actions while the pointer is on it or its menu is open. Its fill is that of menus.
     pub quick_action_border: ThemeColor,
+    /// The frame of the arrow in the row of the quick actions that has a preview beside it.
+    pub quick_action_arrow_border: ThemeColor,
+    /// The line below the heading of that preview.
+    pub quick_action_heading_line: ThemeColor,
     /// The fill of a heading row in the list that opens from an inheritance margin icon (THEMEDARK-334).
     pub inheritance_menu_heading_fill: ThemeColor,
     /// The arrows of that list's scroll bar (THEMEDARK-334).

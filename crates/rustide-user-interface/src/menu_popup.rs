@@ -4,18 +4,18 @@
 use std::{cmp::Reverse, fmt, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollHandle, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored,
-    deferred, div, point, px, size, transparent_black, uniform_list,
+    AnyElement, App, AvailableSpace, Bounds, Context, Div, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Pixels, Point, Render, ScrollHandle, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
+    anchored, canvas, deferred, div, point, px, size, transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, MenuItem};
 use rustide_editor::ZoomLevel;
 use rustide_theme::Theme;
 
 use crate::{
-    ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, RowHighlight, TooltipView, icon_of_size,
+    ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, MenuSide, RowHighlight, TooltipView, icon_of_size,
     menu_group::{submenu_icon, visible_rows},
-    menu_place::{menu_place, place_beside_line, submenu_place},
+    menu_place::{menu_place, place_beside_line, place_beside_menu, room_beside, submenu_place},
     popup_layer::{Popup, PopupFocus, PressBeside, popup_backdrop, popup_panel},
     text_measure::text_width,
     to_color, to_pixels,
@@ -88,6 +88,10 @@ pub struct MenuPopup {
     panel_scrolls: Vec<ScrollHandle>,
     /// The text in which the menu has opened at the caret, if it has.
     over_text: Option<TextUnderMenu>,
+    /// What stands beside the selected row.
+    side: Option<MenuSide>,
+    /// Whether the keys have gone to the link in there.
+    is_at_link: bool,
 }
 
 /// The text in which a menu has opened at the caret (QUICKACT-009).
@@ -201,6 +205,8 @@ impl MenuPopup {
             press_beside: None,
             panel_scrolls: vec![ScrollHandle::new()],
             over_text: None,
+            side: None,
+            is_at_link: false,
         }
     }
 
@@ -256,6 +262,8 @@ impl MenuPopup {
             press_beside: None,
             panel_scrolls: vec![ScrollHandle::new()],
             over_text: None,
+            side: None,
+            is_at_link: false,
         }
     }
 
@@ -285,6 +293,41 @@ impl MenuPopup {
         self.over_text = Some(TextUnderMenu { line_top, type_text: Rc::new(type_text) });
         self.mark_first_row(app);
         self
+    }
+
+    /// Shows `items` in the place of the rows that the menu has. The same row stays selected, also when it does nothing any more.
+    pub fn set_items(&mut self, items: Vec<MenuItem>, context: &mut Context<'_, Self>) {
+        self.content = MenuContent::Items(visible_rows(items, context));
+        context.notify();
+    }
+
+    /// Puts `side` beside the selected row of a menu over a text, or takes away what is there. It also goes when another row is selected.
+    pub fn set_side(&mut self, side: Option<MenuSide>, context: &mut Context<'_, Self>) {
+        self.side = side;
+        self.is_at_link = false;
+        context.notify();
+    }
+
+    /// Returns the arguments of the selected row, or `None` when none is, or one that runs no command. An owner that observes the menu hears of every change.
+    pub fn selected_arguments(&self) -> Option<&CommandArguments> {
+        let row = self.highlight.row()?;
+        match self.items_at_depth(self.open_path.len())?.get(row)? {
+            MenuItem::CommandRow(found) if found.is_available && found.children.is_empty() => Some(&found.arguments),
+            MenuItem::CommandRow(_) | MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::Separator => None,
+        }
+    }
+
+    /// Takes away what stands beside the row that was selected, when another one is than `before`: the open submenus and the row in the last one.
+    fn follow_selection(&mut self, before: &(Vec<usize>, Option<usize>)) {
+        if *before != self.selection() {
+            self.side = None;
+            self.is_at_link = false;
+        }
+    }
+
+    /// Returns the rows whose submenus are open, and the one that is selected in the last one.
+    fn selection(&self) -> (Vec<usize>, Option<usize>) {
+        (self.open_path.clone(), self.highlight.row())
     }
 
     /// Highlights the first row of the menu opened last that does something.
@@ -365,6 +408,7 @@ impl MenuPopup {
 
     /// Follows the pointer to the row `index` of the menu at `depth`, closing the submenus of others. Its own opens when it `opens_submenu`.
     fn hover_row(&mut self, depth: usize, index: usize, opens_submenu: bool, context: &mut Context<'_, Self>) {
+        let before = self.selection();
         self.open_path.truncate(depth);
         self.panel_scrolls.truncate(depth + 1);
         if opens_submenu {
@@ -372,12 +416,14 @@ impl MenuPopup {
         } else {
             self.highlight.point_to(index, true);
         }
+        self.follow_selection(&before);
         context.notify();
     }
 
-    /// Takes note that the pointer left the row `index` of the menu at `depth`, which matters only in the menu opened last.
+    /// Takes note that the pointer left the row `index` of the menu at `depth`, which matters only in the menu opened last. In a menu over a text the row stays
+    /// selected, so that the pointer can go to what is beside it (QUICKACT-010).
     fn leave_row(&mut self, depth: usize, index: usize) {
-        if depth == self.open_path.len() {
+        if depth == self.open_path.len() && self.over_text.is_none() {
             self.highlight.point_to(index, false);
         }
     }
@@ -459,6 +505,7 @@ impl MenuPopup {
         let actions = self.row_actions(context);
         let does_something = |row: usize| actions.get(row).is_some_and(|action| action.does_something());
         let marked = self.highlight.row();
+        let before = self.selection();
         match event.keystroke.key.as_str() {
             key @ ("down" | "up") => {
                 self.highlight.press(key, actions.len(), does_something);
@@ -471,6 +518,13 @@ impl MenuPopup {
                 self.open_submenu(marked.unwrap_or_default());
                 self.mark_first_row(context);
             }
+            "right" if self.side.as_ref().is_some_and(MenuSide::has_link) => self.is_at_link = true,
+            "enter" if self.is_at_link => {
+                if let Some(side) = self.side.clone() {
+                    side.open_link(context);
+                }
+            }
+            "left" if self.is_at_link => self.is_at_link = false,
             "left" => {
                 self.close_submenu();
             }
@@ -482,6 +536,7 @@ impl MenuPopup {
                 return true;
             }
         }
+        self.follow_selection(&before);
         if let (Some(row), Some(scroll)) = (self.highlight.row(), self.panel_scrolls.last()) {
             scroll.scroll_to_item(row);
         }
@@ -531,11 +586,17 @@ impl MenuPopup {
         for (index, (row, top)) in rows.iter().zip(geometry.row_tops.iter().copied()).enumerate() {
             let placement = RowPlacement { depth, index, top, look: self.row_look(depth, index, open_index) };
             let row_element = if row.action == RowAction::Separator {
-                render_separator(top, &geometry, theme)
+                // The line of a menu over a text begins where the text of its rows does.
+                let line_left = geometry.label_left - if self.over_text.is_some() { 0.0 } else { 4.0 };
+                render_separator((depth, index), (line_left, top), &geometry, theme)
             } else {
                 Self::render_row(&placement, row, &geometry, theme, window, context)
             };
             row_elements.push(row_element);
+        }
+        let marked = self.highlight.row().filter(|_| self.side.is_some() && depth == self.open_path.len());
+        if let Some(top) = marked.and_then(|row| geometry.row_tops.get(row)) {
+            row_elements.push(render_side_arrow(*top, theme, window));
         }
         let frame = render_panel_frame(depth, geometry.width, place.size.height.into(), theme);
         let panel = if let Some(scroll) = scroll {
@@ -545,15 +606,17 @@ impl MenuPopup {
         } else {
             frame.children(row_elements)
         };
-        Some(PlacedMenu { panel: panel.into_any_element(), place, open_row_top })
+        let first_row_top = px(geometry.row_tops.first().copied().unwrap_or_default());
+        Some(PlacedMenu { panel: panel.into_any_element(), place, open_row_top, first_row_top })
     }
 
     /// Returns how the row `index` of the menu at `depth` is highlighted, in which the submenu of the row `open_index` is open.
     fn row_look(&self, depth: usize, index: usize, open_index: Option<usize>) -> RowLook {
         let is_last = depth == self.open_path.len();
-        if open_index == Some(index) || (is_last && self.highlight.is_of_keys(index)) {
+        let is_selected = if self.over_text.is_some() { self.highlight.row() == Some(index) } else { self.highlight.is_of_keys(index) };
+        if open_index == Some(index) || (is_last && is_selected) {
             RowLook::Highlighted
-        } else if is_last && !self.highlight.follows_pointer() {
+        } else if is_last && (self.over_text.is_some() || !self.highlight.follows_pointer()) {
             RowLook::Plain
         } else {
             RowLook::FollowsPointer
@@ -651,7 +714,7 @@ impl MenuPopup {
             .border_1()
             .border_color(transparent_black())
             .text_color(to_color(text_color));
-        element = element.children(render_row_content(row, inner_left, geometry, theme, window));
+        element = element.children(render_row_content(row, placement, geometry, theme, window));
         if let Some(tooltip) = &row.tooltip {
             element = element.tooltip(TooltipView::builder(tooltip.clone()));
         }
@@ -696,6 +759,8 @@ struct PlacedMenu {
     place: Bounds<Pixels>,
     /// The top of the row whose submenu is open, from the top of the panel.
     open_row_top: Option<Pixels>,
+    /// The top of its first row, from the top of the panel.
+    first_row_top: Pixels,
 }
 
 /// Where a row goes and how it is drawn.
@@ -722,10 +787,11 @@ enum RowLook {
     Plain,
 }
 
-/// Returns what `row` shows, for its highlight box, which starts at `inner_left`: its icon, its label, its shortcut and the arrow of a submenu.
-fn render_row_content(row: &ResolvedRow, inner_left: f32, geometry: &MenuGeometry, theme: &Theme, window: &Window) -> Vec<Div> {
+/// Returns what `row`, which is placed as `placement` says, shows in its highlight box: its icon, its label, its shortcut and the arrow of a submenu.
+fn render_row_content(row: &ResolvedRow, placement: &RowPlacement, geometry: &MenuGeometry, theme: &Theme, window: &Window) -> Vec<Div> {
+    let (inner_left, RowPlacement { depth, index, .. }) = (HIGHLIGHT_INSET - 1.0, *placement);
     let factor = theme.metrics.zoom_factor;
-    let top = px(2.0 * factor);
+    let top = px(theme.metrics.menu_row_text_top.get());
     let text_at = |left: f32, text: SharedString| div().absolute().left(px(left - inner_left - 2.0)).top(top).whitespace_nowrap().child(text);
     let is_enabled = row.action != RowAction::Disabled;
     let icon = row
@@ -734,7 +800,11 @@ fn render_row_content(row: &ResolvedRow, inner_left: f32, geometry: &MenuGeometr
     let shortcut = row.shortcut.clone().map(|shortcut| text_at(geometry.shortcut_left, shortcut));
     let arrow = (row.action == RowAction::OpenSubmenu)
         .then(|| render_submenu_arrow(row.is_implemented, theme, window).right(px((ARROW_RIGHT - 8.0) * factor - HIGHLIGHT_INSET)).top(top));
-    icon.into_iter().chain([text_at(geometry.label_left, row.label.clone())]).chain(shortcut).chain(arrow).collect()
+    icon.into_iter()
+        .chain([text_at(geometry.label_left, row.label.clone()).debug_selector(move || format!("menu-{depth}-label-{index}"))])
+        .chain(shortcut)
+        .chain(arrow)
+        .collect()
 }
 
 /// Returns the box of the menu panel at `depth`, `width` by `height` with its border included.
@@ -742,10 +812,32 @@ fn render_panel_frame(depth: usize, width: f32, height: f32, theme: &Theme) -> S
     popup_panel(theme).id(ElementId::Name(format!("menu-{depth}").into())).debug_selector(move || format!("menu-{depth}")).relative().w(px(width)).h(px(height))
 }
 
-/// Returns a separator whose slot starts at `top`: a line from the label column to just before the right border.
-fn render_separator(top: f32, geometry: &MenuGeometry, theme: &Theme) -> AnyElement {
-    let line_left = geometry.label_left - 4.0 - 1.0;
+/// Returns the framed arrow at the end of the row whose top is `top`, which points at what stands beside the menu (QUICKACT-010).
+fn render_side_arrow(top: f32, theme: &Theme, window: &Window) -> AnyElement {
+    let metrics = &theme.metrics;
+    let side = metrics.quick_action_arrow_size.get() * metrics.zoom_factor;
     div()
+        .debug_selector(|| "menu-side-arrow".to_owned())
+        .absolute()
+        .top(px(top - 1.0 - (side - metrics.menu_row_height.get()) / 2.0))
+        .right_0()
+        .size(px(side))
+        .border_1()
+        .border_color(to_color(theme.colors.quick_action_arrow_border))
+        .bg(to_color(theme.colors.menu_fill))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon_of_size("submenu-arrow", metrics.icon_size, window))
+        .into_any_element()
+}
+
+/// Returns the separator `index` of the menu at `depth`, whose slot starts at `top`: a line from `left`, counted from the menu's outer edge, to just before the
+/// right border.
+fn render_separator((depth, index): (usize, usize), (left, top): (f32, f32), geometry: &MenuGeometry, theme: &Theme) -> AnyElement {
+    let line_left = left - 1.0;
+    div()
+        .debug_selector(move || format!("menu-{depth}-line-{index}"))
         .absolute()
         .top(px(top - 1.0 + (theme.metrics.menu_separator_height.get() / 2.0).floor()))
         .left(px(line_left))
@@ -851,13 +943,35 @@ impl Render for MenuPopup {
         }
         let mut parent = None;
         let mut depth = 0;
-        while let Some(PlacedMenu { panel, place, open_row_top }) = self.render_panel(depth, parent, &theme, window, context) {
+        let mut last_menu = None;
+        while let Some(PlacedMenu { panel, place, open_row_top, first_row_top }) = self.render_panel(depth, parent, &theme, window, context) {
             // The place is inside the window already, so there is nothing left to snap; without it, gpui may turn a panel over that ends at the window's edge.
             root = root.child(deferred(anchored().position(place.origin).snap_to_window().child(panel)).with_priority(2 + depth));
+            last_menu = Some((place, first_row_top));
             let Some(row_top) = open_row_top else { break };
             parent = Some((place, row_top));
             depth += 1;
         }
+        if let (Some(side), Some(menu)) = (self.side.clone(), last_menu) {
+            root = root.child(deferred(render_side(&side, menu, self.is_at_link, window, context)).with_priority(3 + depth));
+        }
         root
     }
+}
+
+/// Returns `side`, whose link is marked when `is_at_link`, beside a menu: its place, and the top of its first row in there.
+fn render_side(side: &MenuSide, (menu, first_row_top): (Bounds<Pixels>, Pixels), is_at_link: bool, window: &mut Window, app: &mut App) -> AnyElement {
+    let (room, upper_edge) = (window.viewport_size(), to_pixels(ActiveTheme::of(app).metrics.menu_strip_height));
+    // The box takes the presses, which would close the menu beneath it.
+    let mut content = div().occlude().child(side.render(room_beside(menu, upper_edge, room), is_at_link, window, app)).into_any_element();
+    let placed = canvas(
+        move |_, prepaint_window, prepaint_app| {
+            let taken = content.layout_as_root(size(AvailableSpace::MaxContent, AvailableSpace::MaxContent), prepaint_window, prepaint_app);
+            let origin = place_beside_menu(menu, menu.top() + first_row_top, upper_edge, taken, room);
+            content.prepaint_at(origin, prepaint_window, prepaint_app);
+            content
+        },
+        |_, mut drawn, paint_window, paint_app| drawn.paint(paint_window, paint_app),
+    );
+    placed.absolute().size_0().into_any_element()
 }

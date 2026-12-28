@@ -73,6 +73,8 @@ const fn dark_colors() -> ThemeColors {
         menu_border: ThemeColor::rgb(0x42, 0x42, 0x42),
         menu_shadow: ThemeColor::rgb(0x16, 0x16, 0x16),
         quick_action_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),           // QUICKACT-004
+        quick_action_arrow_border: ThemeColor::rgb(0x64, 0x56, 0xBF),     // QUICKACT-010
+        quick_action_heading_line: ThemeColor::rgb(0xA0, 0xA0, 0xA0),     // QUICKACT-010
         inheritance_menu_heading_fill: ThemeColor::rgb(0x33, 0x33, 0x33), // THEMEDARK-334
         inheritance_menu_scroll_arrow: ThemeColor::rgb(0x99, 0x99, 0x99), // THEMEDARK-334
         scroll_bar_track: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
@@ -512,6 +514,7 @@ const fn dark_metrics() -> ThemeMetrics {
         tree_status_glyph_size: LogicalPixels::new(8.0),
         icon_size: LogicalPixels::new(16.0),
         menu_row_height: LogicalPixels::new(22.0),
+        menu_row_text_top: LogicalPixels::new(2.0),
         menu_icon_column: LogicalPixels::new(30.0),
         menu_shortcut_gap: LogicalPixels::new(38.0),
         menu_trailing_space: LogicalPixels::new(20.0),
@@ -564,9 +567,17 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_quick_action_box_height: LogicalPixels::new(20.0),
         editor_quick_action_border: LogicalPixels::new(1.0),
         quick_action_menu_row_height: LogicalPixels::new(19.0),
+        quick_action_menu_row_text_top: LogicalPixels::new(-1.0),
         quick_action_menu_separator_height: LogicalPixels::new(3.0),
         quick_action_menu_icon_column: LogicalPixels::new(1.0),
         quick_action_menu_label_gap: LogicalPixels::new(5.0),
+        quick_action_arrow_size: LogicalPixels::new(20.0),
+        quick_action_preview_least_width: LogicalPixels::new(410.0),
+        quick_action_preview_inset: LogicalPixels::new(2.0),
+        quick_action_preview_code_inset: LogicalPixels::new(3.0),
+        quick_action_preview_code_left: LogicalPixels::new(22.0),
+        quick_action_preview_heading_inset: LogicalPixels::new(4.0),
+        quick_action_preview_heading_gap: LogicalPixels::new(6.0),
         editor_line_number_gap: LogicalPixels::new(37.0),
         editor_change_mark_width: LogicalPixels::new(5.0),
         editor_change_mark_border: LogicalPixels::new(1.0),

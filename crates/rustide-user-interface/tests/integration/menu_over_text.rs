@@ -2,9 +2,9 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gpui::{App, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px};
+use gpui::{App, Entity, InteractiveElement as _, IntoElement as _, Modifiers, Pixels, Styled as _, TestAppContext, VisualTestContext, div, point, px};
 use rustide_commands::{Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, MenuPopup, menu_rows_state};
+use rustide_user_interface::{CommandDispatcher, MenuPopup, MenuSide, menu_rows_state};
 use serde_json::{Value, json};
 
 /// The command of the rows.
@@ -42,16 +42,22 @@ fn register(happened: &Happened, app: &mut App) {
 
 /// Opens a menu with `items` below a line that begins at `line_top`, and returns the window with what happens in it.
 fn open(context: &mut TestAppContext, items: Vec<MenuItem>, line_top: Pixels) -> (VisualTestContext, Happened) {
+    let (_, window, happened) = open_popup(context, items, line_top);
+    (window, happened)
+}
+
+/// Does what [`open`] does and returns the popup too.
+fn open_popup(context: &mut TestAppContext, items: Vec<MenuItem>, line_top: Pixels) -> (Entity<MenuPopup>, VisualTestContext, Happened) {
     let happened = Happened::default();
     context.update(|app| register(&happened, app));
     let typed = Rc::clone(&happened);
-    let (_, window) = context.add_window_view(move |window, popup_context| {
+    let (popup, window) = context.add_window_view(move |window, popup_context| {
         let below = point(px(10.0), line_top + px(20.0));
         let type_text = move |text: &str, _: &mut gpui::Window, _: &mut App| typed.borrow_mut().push(format!("typed {text}"));
         MenuPopup::new(items, below, window, popup_context).over_text(line_top, type_text, popup_context)
     });
     window.run_until_parked();
-    (window.clone(), happened)
+    (popup, window.clone(), happened)
 }
 
 /// Covers QUICKACT-007 and QUICKACT-009: the first row is selected, the keys go round at the ends, and Right, Left, Enter and Esc open and close a submenu.
@@ -143,6 +149,20 @@ fn over_text_when_drawn_should_be_smaller_than_another_menu() {
     assert!(row.height < other_row.height && other_menu.height - menu.height > (other_row.height - row.height) * 3.0, "{menu:?} beside {other_menu:?}");
 }
 
+/// Covers the measurements of QUICKACT-007: the text of a row stands in the middle of it, so that the ground of the next one does not cut its lower end off.
+#[test]
+fn over_text_when_drawn_should_have_its_text_in_the_middle_of_the_row() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (mut window, _) = open(&mut context, rows(), px(100.0));
+
+    // Act
+    let [row, label] = ["menu-0-row-0", "menu-0-label-0"].map(|name| window.debug_bounds(name).unwrap_or_default());
+
+    // Assert
+    assert!(row.size.height > px(0.0) && (row.center().y - label.center().y).abs() <= px(1.0), "{label:?} in {row:?}");
+}
+
 /// Covers the edge case of a menu that is taller than the room below it: it opens above the line when all of it fits there, and scrolls when it fits nowhere.
 #[test]
 fn over_text_when_there_is_no_room_below_should_open_above_or_scroll() {
@@ -193,4 +213,214 @@ fn menu_rows_state_when_a_row_has_a_submenu_should_list_its_rows() {
     assert_eq!(labels(""), [json!("first"), Value::Null, json!("more"), json!("last")]);
     assert_eq!(labels("/2/rows"), [json!("inner first"), json!("inner last")]);
     assert_eq!(state.pointer("/0/rows"), None);
+}
+
+/// Returns the argument of the selected row of `popup`.
+fn selected(popup: &Entity<MenuPopup>, window: &mut VisualTestContext) -> Option<String> {
+    popup.read_with(window, |menu, _| menu.selected_arguments().and_then(|arguments| arguments.get("row")).map(str::to_owned))
+}
+
+/// What the tests find the box beside the menu by.
+const SIDE: &str = "test-side";
+
+/// Puts a box beside the selected row of `popup`, whose link records itself in `happened` and which records whether the keys are at its link.
+fn put_side(popup: &Entity<MenuPopup>, window: &mut VisualTestContext, happened: &Happened) -> Rc<RefCell<bool>> {
+    let (opened, is_at_link) = (Rc::clone(happened), Rc::new(RefCell::new(false)));
+    let marked = Rc::clone(&is_at_link);
+    let side = MenuSide::new(move |_, is_marked, _, _| {
+        marked.replace(is_marked);
+        div().w(px(200.0)).h(px(90.0)).debug_selector(|| SIDE.to_owned()).into_any_element()
+    });
+    let side = side.with_link(move |_| opened.borrow_mut().push("link".to_owned()));
+    popup.update(window, |menu, context| menu.set_side(Some(side), context));
+    window.run_until_parked();
+    is_at_link
+}
+
+/// Lets `window` draw everything again.
+fn draw(window: &mut VisualTestContext) {
+    window.run_until_parked();
+    window.update(|drawn, _| drawn.refresh());
+    window.run_until_parked();
+}
+
+/// Covers QUICKACT-010: which row is selected is known, none for one that opens a submenu.
+#[test]
+fn selected_arguments_when_the_keys_go_through_the_menu_should_be_those_of_the_row() {
+    let cases = [("", Some("first")), ("down", None), ("down down", Some("last")), ("down right", Some("inner first")), ("down right left", None)];
+    for (keys, expected) in cases {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (popup, mut window, _) = open_popup(&mut context, rows(), px(100.0));
+
+        // Act
+        if !keys.is_empty() {
+            window.simulate_keystrokes(keys);
+        }
+
+        // Assert
+        assert_eq!(selected(&popup, &mut window).as_deref(), expected, "keys: {keys}");
+    }
+}
+
+/// Covers QUICKACT-010: the row stays selected when the pointer leaves it, so that the pointer can go to what is beside it.
+#[test]
+fn selected_arguments_when_the_pointer_leaves_the_row_should_stay() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (popup, mut window, _) = open_popup(&mut context, rows(), px(100.0));
+    let row = window.debug_bounds("menu-0-row-3").unwrap_or_default().center();
+
+    // Act
+    window.simulate_mouse_move(row, None, Modifiers::none());
+    draw(&mut window);
+    let under_pointer = selected(&popup, &mut window);
+    window.simulate_mouse_move(row + point(px(400.0), px(200.0)), None, Modifiers::none());
+    draw(&mut window);
+
+    // Assert
+    assert_eq!((under_pointer.as_deref(), selected(&popup, &mut window).as_deref()), (Some("last"), Some("last")));
+}
+
+/// Covers QUICKACT-010: the box begins at the right edge of the menu, or of the submenu, and at the height of its first row, whichever row is selected, and
+/// moves up as far as it has to. The row has an arrow.
+#[test]
+fn set_side_when_a_row_is_selected_should_draw_the_box_beside_its_menu() {
+    let mut context = TestAppContext::single();
+    let height = context.add_empty_window().update(|window, _| window.viewport_size().height);
+    let low = height - px(95.0);
+    let cases: [(&str, &str, &'static str, &'static str, Pixels); 4] = [
+        ("the first row", "", "menu-0", "menu-0-row-0", px(100.0)),
+        ("another row", "up", "menu-0", "menu-0-row-0", px(100.0)),
+        ("a submenu", "down right", "menu-1", "menu-1-row-0", px(100.0)),
+        ("low in the window", "", "menu-0", "menu-0-row-0", low),
+    ];
+    for (case, keys, menu, first_row, line_top) in cases {
+        // Arrange
+        let mut case_context = TestAppContext::single();
+        let (popup, mut window, happened) = open_popup(&mut case_context, rows(), line_top);
+        if !keys.is_empty() {
+            window.simulate_keystrokes(keys);
+        }
+        let had_arrow = window.debug_bounds("menu-side-arrow").is_some();
+
+        // Act
+        put_side(&popup, &mut window, &happened);
+        draw(&mut window);
+
+        // Assert
+        let side = window.debug_bounds(SIDE).unwrap_or_default();
+        let [menu, first_row] = [menu, first_row].map(|name| window.debug_bounds(name).unwrap_or_default());
+        assert!((side.left() - menu.right()).abs() <= px(1.0), "case: {case}, {side:?} beside {menu:?}");
+        assert!(side.bottom() <= height, "case: {case}, {side:?}");
+        assert_eq!((side.top() - first_row.top()).abs() <= px(1.0), line_top != low, "case: {case}, {side:?} at {first_row:?}");
+        assert!(!had_arrow, "case: {case}");
+        let arrow = window.debug_bounds("menu-side-arrow").unwrap_or_default();
+        assert!(arrow.size.width > px(0.0) && arrow.right() <= menu.right(), "case: {case}, {arrow:?} in {menu:?}");
+    }
+}
+
+/// Covers QUICKACT-009 and QUICKACT-010: Right goes to the link and Left back, Enter opens the link or runs the row, and the box goes with another row.
+#[test]
+fn simulate_keystrokes_when_a_box_is_beside_the_row_should_reach_its_link() {
+    let cases: [(&str, bool, bool, &[&str]); 6] = [
+        ("right", true, true, &[]),
+        ("right right", true, true, &[]),
+        ("right left", true, false, &[]),
+        ("down", false, false, &[]),
+        ("right down", false, true, &[]),
+        ("right left enter", true, false, &["first"]),
+    ];
+    for (keys, has_side, is_at_link, expected) in cases {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (popup, mut window, happened) = open_popup(&mut context, rows(), px(100.0));
+        let marked = put_side(&popup, &mut window, &happened);
+
+        // Act
+        window.simulate_keystrokes(keys);
+        draw(&mut window);
+
+        // Assert
+        assert_eq!(window.debug_bounds(SIDE).is_some(), has_side, "keys: {keys}");
+        assert_eq!(*marked.borrow(), is_at_link, "keys: {keys}");
+        assert_eq!(happened.borrow().as_slice(), expected, "keys: {keys}");
+    }
+}
+
+/// Covers QUICKACT-009: Enter at the link opens it and does not run the row. Without a link Right stays where it is.
+#[test]
+fn simulate_keystrokes_when_enter_is_pressed_at_the_link_should_open_it() {
+    for has_link in [true, false] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (popup, mut window, happened) = open_popup(&mut context, rows(), px(100.0));
+        if has_link {
+            put_side(&popup, &mut window, &happened);
+        } else {
+            let plain = MenuSide::new(|_, _, _, _| div().into_any_element());
+            popup.update(&mut window, |menu, popup_context| menu.set_side(Some(plain), popup_context));
+        }
+
+        // Act
+        window.simulate_keystrokes("right enter");
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!(happened.borrow().as_slice(), [if has_link { "link" } else { "first" }], "has a link: {has_link}");
+    }
+}
+
+/// Covers QUICKACT-010: a press in the box beside the menu does not close the menu.
+#[test]
+fn simulate_click_when_it_is_in_the_box_beside_the_menu_should_leave_the_menu_open() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (popup, mut window, happened) = open_popup(&mut context, rows(), px(100.0));
+    put_side(&popup, &mut window, &happened);
+    let dismissed = Rc::new(RefCell::new(0));
+    let counted = Rc::clone(&dismissed);
+    let _subscription = window.update(|_, app| app.subscribe(&popup, move |_, _: &rustide_user_interface::MenuPopupEvent, _| *counted.borrow_mut() += 1));
+    let inside = window.debug_bounds(SIDE).unwrap_or_default().center();
+
+    // Act
+    window.simulate_click(inside, Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(*dismissed.borrow(), 0);
+}
+
+/// Covers QUICKACT-010 and QUICKACT-027: other rows can take the place of those that show, as when one turns out not to be possible, and what is selected
+/// stays.
+#[test]
+fn set_items_when_the_selected_row_is_not_available_any_more_should_not_run_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (popup, mut window, happened) = open_popup(&mut context, rows(), px(100.0));
+    let unavailable = MenuCommandRow::new(CHOOSE).with_own_label("first".to_owned()).with_argument("row", "first").available_when(false);
+    let mut items = rows();
+    items[0] = MenuItem::CommandRow(unavailable);
+
+    // Act
+    popup.update(&mut window, |menu, popup_context| menu.set_items(items, popup_context));
+    window.simulate_keystrokes("enter down down enter");
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(happened.borrow().as_slice(), ["last"]);
+}
+
+/// Covers QUICKACT-007: the line between two groups begins where the text of the rows does.
+#[test]
+fn over_text_when_it_has_groups_should_begin_their_line_at_the_text() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (mut window, _) = open(&mut context, rows(), px(100.0));
+
+    // Act
+    let [line, label] = ["menu-0-line-1", "menu-0-label-0"].map(|name| window.debug_bounds(name).unwrap_or_default());
+
+    // Assert
+    assert!(line.size.width > px(0.0) && (line.left() - label.left()).abs() < px(0.5), "{line:?} and {label:?}");
 }

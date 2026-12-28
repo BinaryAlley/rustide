@@ -133,6 +133,8 @@ pub struct ThemeMetrics {
     pub icon_size: LogicalPixels,
     /// A row of a drop-down or context menu.
     pub menu_row_height: LogicalPixels,
+    /// How far below the top of its row the text of one is, inside the frame of the row.
+    pub menu_row_text_top: LogicalPixels,
     /// The icon column of a menu.
     pub menu_icon_column: LogicalPixels,
     /// The space between the longest label and the shortcut column of a menu.
@@ -237,12 +239,28 @@ pub struct ThemeMetrics {
     pub editor_quick_action_border: LogicalPixels,
     /// The height of a row in the menu of the quick actions (QUICKACT-007).
     pub quick_action_menu_row_height: LogicalPixels,
+    /// How far below the top of its row the text of one is, which puts it in the middle (QUICKACT-007).
+    pub quick_action_menu_row_text_top: LogicalPixels,
     /// The height of the slot with the line between two groups of that menu.
     pub quick_action_menu_separator_height: LogicalPixels,
     /// The room left of the labels of that menu, which has no icons.
     pub quick_action_menu_icon_column: LogicalPixels,
     /// The room behind its longest label, in front of the arrow of a submenu.
     pub quick_action_menu_label_gap: LogicalPixels,
+    /// The side of the framed arrow in the row that has a preview beside it (QUICKACT-010).
+    pub quick_action_arrow_size: LogicalPixels,
+    /// How wide the preview of a quick action is at least.
+    pub quick_action_preview_least_width: LogicalPixels,
+    /// How far the ground of the code in the preview is from its frame.
+    pub quick_action_preview_inset: LogicalPixels,
+    /// How far the fill of a changed line in the preview is from the end of that ground, and how much room is above and below the code.
+    pub quick_action_preview_code_inset: LogicalPixels,
+    /// How far the code in the preview is from the left end of its ground. The signs stand before it.
+    pub quick_action_preview_code_left: LogicalPixels,
+    /// The room around the heading of the preview.
+    pub quick_action_preview_heading_inset: LogicalPixels,
+    /// The room between the parts of that heading.
+    pub quick_action_preview_heading_gap: LogicalPixels,
     /// The selection margin between the line numbers and the change mark column (EDITOR-002, EDITOR-009).
     pub editor_line_number_gap: LogicalPixels,
     /// The width of the change mark column.
@@ -1574,6 +1592,7 @@ impl ThemeMetrics {
     /// Returns the metrics with those of the menu of the quick actions in the place of those of other menus (QUICKACT-007).
     pub(crate) const fn of_quick_action_menu(mut self) -> Self {
         self.menu_row_height = self.quick_action_menu_row_height;
+        self.menu_row_text_top = self.quick_action_menu_row_text_top;
         self.menu_separator_height = self.quick_action_menu_separator_height;
         self.menu_icon_column = self.quick_action_menu_icon_column;
         self.menu_shortcut_gap = self.quick_action_menu_label_gap;
@@ -1609,6 +1628,7 @@ impl ThemeMetrics {
             &mut self.toolbar_button_width,
             &mut self.icon_size,
             &mut self.menu_row_height,
+            &mut self.menu_row_text_top,
             &mut self.menu_shortcut_gap,
             &mut self.menu_icon_column,
             &mut self.menu_trailing_space,

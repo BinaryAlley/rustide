@@ -194,3 +194,4 @@ mod window_layout;
 mod window_menu;
 
 mod main_window_overlay;
+mod web_pages;

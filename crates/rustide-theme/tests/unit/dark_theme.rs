@@ -1447,3 +1447,18 @@ fn dark_theme_when_called_should_give_the_quick_actions_their_glyph_beside_the_o
     assert!(metrics.editor_quick_action_distance.get() > metrics.editor_outlining_margin.get(), "the glyph is left of the outlining");
     assert!(colors.quick_action_border.brightness() > colors.menu_fill.brightness());
 }
+
+/// Covers QUICKACT-010: the arrow fits into a row of the menu, its frame is seen on the selected row, and the code of a preview has room for its signs.
+#[test]
+fn dark_theme_when_called_should_give_the_preview_of_a_quick_action_its_room() {
+    // Act
+    let theme = dark_theme();
+    let (metrics, colors) = (theme.metrics, theme.colors);
+
+    // Assert
+    assert!(metrics.quick_action_arrow_size.get() < metrics.quick_action_menu_row_height.get() + metrics.icon_size.get(), "the arrow belongs to one row");
+    assert!(metrics.quick_action_preview_code_left.get() > metrics.quick_action_preview_code_inset.get(), "the signs are left of the code");
+    assert!(metrics.quick_action_preview_least_width.get() > metrics.quick_action_preview_code_left.get());
+    assert!(colors.quick_action_arrow_border.brightness() > colors.menu_fill.brightness());
+    assert!(colors.quick_action_heading_line.brightness() > colors.menu_fill.brightness());
+}

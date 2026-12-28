@@ -5,6 +5,9 @@ use gpui::{Bounds, Pixels, Point, Size, point, px, size};
 /// How far a submenu overlaps the border of its parent menu.
 const SUBMENU_OVERLAP: Pixels = px(2.0);
 
+/// How far the box beside a menu overlaps it: by the frame that they share.
+const SIDE_OVERLAP: Pixels = px(1.0);
+
 /// Returns the place of a menu of the size `panel` that was asked to open with its top left corner at `origin`: there, or as far to the left and up as it takes
 /// to be inside a window of the size `window`. A menu that is larger than the window starts at the window's edge.
 pub(crate) fn menu_place(origin: Point<Pixels>, panel: Size<Pixels>, window: Size<Pixels>) -> Bounds<Pixels> {
@@ -29,4 +32,20 @@ pub(crate) fn place_beside_line(below: Point<Pixels>, line_top: Pixels, panel: S
     let height = panel.height.min(room_below.max(room_above));
     let top = if is_below { below.y } else { line_top - height };
     menu_place(point(below.x, top), size(panel.width, height), window)
+}
+
+/// Returns the size that a box beside the menu at `menu` may have at most (QUICKACT-010): as wide as the larger side beside the menu and as high as the window,
+/// whose size is `window`, below `upper_edge`.
+pub(crate) fn room_beside(menu: Bounds<Pixels>, upper_edge: Pixels, window: Size<Pixels>) -> Size<Pixels> {
+    size((window.width - menu.right()).max(menu.left()) + SIDE_OVERLAP, (window.height - upper_edge).max(px(0.0)))
+}
+
+/// Returns where a box of the size `panel` goes that belongs to the menu at `menu` (QUICKACT-010): at the right of it, or at the left when it has room only
+/// there, sharing its frame, and with its upper edge at `top`, or as much higher as it takes to be inside a window of the size `window`, but not above
+/// `upper_edge`.
+pub(crate) fn place_beside_menu(menu: Bounds<Pixels>, top: Pixels, upper_edge: Pixels, panel: Size<Pixels>, window: Size<Pixels>) -> Point<Pixels> {
+    let at_right = menu.right() - SIDE_OVERLAP;
+    let has_only_left = at_right + panel.width > window.width && menu.left() + SIDE_OVERLAP >= panel.width;
+    let left = if has_only_left { menu.left() + SIDE_OVERLAP - panel.width } else { at_right };
+    point(left, top.min(window.height - panel.height).max(upper_edge))
 }
