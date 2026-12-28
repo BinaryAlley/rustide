@@ -120,8 +120,8 @@ impl GlobalActions {
     /// Rustide reads or changes the closed files, and Rustide does not end. A file keeps its encoding, its signature and its line ends. The language host is
     /// told of the files afterwards. Undo and Redo go through open and closed files together, also for a single closed file ([`Self::record`]).
     ///
-    /// The checks are those of [`Self::change_files`] in the same order. This does not ask for [`CHANGE_CLOSED_FILES`]: whoever calls it on behalf of an agent
-    /// does so before (RENAME-034).
+    /// The checks are those of [`Self::change_files`] in the same order. An agent needs [`CHANGE_CLOSED_FILES`] besides as soon as one file is
+    /// not open (RENAME-034): that is asked once all files are known to be in its folders, and again right before the first is written.
     ///
     /// Dropping the task gives the change up as long as no document has changed. What was written is put back then too.
     ///

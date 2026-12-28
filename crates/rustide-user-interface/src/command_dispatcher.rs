@@ -63,9 +63,9 @@ const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, s
 /// Runs commands by identifier. Every menu row, toolbar button, key binding and automation request goes through it.
 ///
 /// It is also the one place that says whether a command is implemented (AGENTS.md rule 30, NOTDONE-005): a command is
-/// implemented when it is registered as [`CommandAvailability::Available`](rustide_commands::CommandAvailability::Available) with a handler. A command registered as
-/// [`CommandAvailability::NotImplemented`](rustide_commands::CommandAvailability::NotImplemented), one registered as available with no handler, and an identifier that is not
-/// registered at all are not implemented, because running them does nothing. One registered as [`CommandAvailability::OnlyWith`](rustide_commands::CommandAvailability::OnlyWith) an argument is not either,
+/// implemented when it is registered as available ([`CommandAvailability`](rustide_commands::CommandAvailability)) with a
+/// handler. A command registered as not implemented, one registered as available with no handler, and an identifier that is not
+/// registered at all are not implemented, because running them does nothing. One registered as implemented only with a certain argument is not either,
 /// because controls give none, but it runs with that argument. Every control that runs a command asks
 /// [`CommandDispatcher::is_implemented`] (or [`CommandDispatcher::is_menu_item_implemented`] for a menu row, and
 /// [`CommandDispatcher::is_menu_implemented`] for a whole menu) when it is drawn, and draws itself in the theme's not-implemented colors while the answer is

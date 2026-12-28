@@ -20,8 +20,8 @@ use rustide_text::{EncodingDetection, ReversibleEdits, TextSnapshot, TextVersion
 use rustide_workspace::{ExpectedText, FileToChange, KnownText, TextFileError};
 
 use crate::{
-    AgentConnections, ChangedFile, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, FileHold, FilesInChange, GlobalActions, LeftFile, OpenFiles,
-    OpenSolutionSaves, ReadingTurns, SystemEncoding, UndoDirection,
+    AgentConnections, AgentPermissions, CHANGE_CLOSED_FILES, ChangedFile, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, FileHold,
+    FilesInChange, GlobalActions, LeftFile, OpenFiles, OpenSolutionSaves, ReadingTurns, SystemEncoding, UndoDirection,
     closed_file::{check_new_text, read_closed_file},
     document_editors::{editor_for, main_document_well, open_documents},
     drop_in_background,
@@ -262,8 +262,8 @@ impl SeveralFilesChange {
     ///
     /// # Errors
     ///
-    /// Returns that there are too many to open, which one stands in the way because somebody else changes it or no editor opens it, or which document has
-    /// another version than the one that the edits are for.
+    /// Returns that an agent may not write those that are not open, that there are too many to open, which one stands in the way because somebody else changes
+    /// it or no editor opens it, or which document has another version than the one that the edits are for.
     fn sort(&self, wanted: &[Arc<WantedFile>], app: &mut App) -> Result<SortedFiles, FileChangesError> {
         let (open_files, beside) = (OpenFiles::now(app), OpenFiles::shown_beside(app));
         let (mut open, mut closed) = (Vec::new(), Vec::new());
@@ -275,6 +275,9 @@ impl SeveralFilesChange {
                 }
                 None => closed.push(Arc::clone(file)),
             }
+        }
+        if self.handling == ClosedFileHandling::Written && !closed.is_empty() {
+            self.check_may_write(app)?;
         }
         if self.handling == ClosedFileHandling::Opened && closed.len() > MAXIMUM_OPENED_COUNT {
             return Err(FileChangesError::TooManyToOpen { count: closed.len() });
@@ -293,6 +296,16 @@ impl SeveralFilesChange {
         let keys = closed.iter().map(|file| FileKey::clone(&file.key)).collect();
         let hold = files_in_change.try_hold_keys(keys).map_err(|_| FileChangesError::GivenUp)?;
         Ok(SortedFiles { open, closed, hold, detection: SystemEncoding::detection(app) })
+    }
+
+    /// Checks that files on disk may be written for whoever wants the change, which an agent needs a permission for (RENAME-034).
+    ///
+    /// # Errors
+    ///
+    /// Returns that it is off.
+    fn check_may_write(&self, app: &mut App) -> Outcome {
+        CommandDispatcher::run_for(app, self.origin, |origin_app| AgentPermissions::check_going_on(origin_app, &[&CHANGE_CLOSED_FILES]))
+            .map_err(|refusal| FileChangesError::Refused { refusal })
     }
 
     /// Returns the documents of the files `wanted`, and those among them that had no tab and get one now, behind the others: they were not open, or only shown
@@ -340,11 +353,13 @@ impl SeveralFilesChange {
             return self.change(documents, Some(&[]), app).await;
         }
         self.change(documents, None, app).await?;
-        // Rustide does not end in the middle of it.
         let (saves, _under_way) = app.update(|ways_app| {
+            // Reading took time, in which the user can have switched the permission off.
+            self.check_may_write(ways_app)?;
+            // Rustide does not end in the middle of it.
             let under_way = DocumentEntry::saves(ways_app).begin();
-            (CommandDispatcher::run_for(ways_app, self.origin, OpenSolutionSaves::now), under_way)
-        });
+            Ok::<_, FileChangesError>((CommandDispatcher::run_for(ways_app, self.origin, OpenSolutionSaves::now), under_way))
+        })?;
         let on_disk = FilesOnDisk { files: files.into(), direction: UndoDirection::Redo, saves, is_given_up: Arc::clone(&self.is_given_up) };
         let changed = self.write_and_change(documents, &on_disk, app).await;
         // It is told in any case, since it can have read the files in between.

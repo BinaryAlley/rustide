@@ -9,8 +9,10 @@ use rustide_host_protocol::{DocumentChange, FileEdits, Utf16Offset};
 use rustide_testkit::link_folder;
 use rustide_text::TextEncoding;
 use rustide_user_interface::{
-    AgentConnections, AgentFolders, FileChangesError, FilesInChange, FolderPlace, LanguageHost, OUTSIDE_REFUSAL, SystemEncoding, UndoDirection,
-    fixtures::expect_other_threads,
+    AgentConnections, AgentFolders, CHANGE_CLOSED_FILES, FileChangesError, FilesInChange, FolderPlace, LanguageHost, OUTSIDE_REFUSAL, SystemEncoding,
+    UndoDirection,
+    fixtures::{expect_other_threads, switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
+    permission_refusal,
 };
 use rustide_workspace::fixtures::FakeLanguageHost;
 
@@ -493,6 +495,77 @@ fn change_and_write_files_when_some_are_closed_should_write_them_and_open_none()
     assert_eq!((texts_on_disk(&shell), shell.on_disk("d.bin")), ([BEFORE, AFTER, AFTER].map(str::to_owned), AFTER.to_owned()));
     assert!(shell.entry("a.txt").is_some_and(|entry| shell.context.read(|app| entry.is_dirty(app))), "the document was saved");
     assert_eq!(shell.open_names(), ["a.txt"]);
+}
+
+/// Covers RENAME-034: files that are not open are written for an agent only with the permission Change Closed Files. Without it, or once MCP is off, nothing
+/// changes at all. Open documents alone need none.
+#[test]
+fn change_and_write_files_when_an_agent_wants_it_should_need_the_permission_for_closed_files() {
+    let connection = AgentConnectionId::new(7);
+    let without = permission_refusal(&CHANGE_CLOSED_FILES);
+    let off = "This did not run. MCP was switched off meanwhile.".to_owned();
+    let cases = [
+        ("a closed file without the permission", true, false, &NAMES[..], Some(without)),
+        ("a closed file with the permission", true, true, &NAMES[..], None),
+        ("an open file without the permission", true, false, &NAMES[..1], None),
+        ("a closed file while MCP is off", false, true, &NAMES[..], Some(off)),
+    ];
+    for (case, is_mcp_on, is_permitted, names, refusal) in cases {
+        // Arrange
+        let shell = shell();
+        let folder = shell.path("a.txt").with_file_name("");
+        shell.context.update(|app| {
+            AgentFolders::give(app, connection, vec![FolderPlace::new(&folder).follow()]);
+            switch_mcp(app, is_mcp_on);
+            switch_agent_permissions_on(app, if is_permitted { &[CHANGE_CLOSED_FILES.name] } else { &[] });
+        });
+
+        // Act
+        let started = shell.start_writing_for(CommandOrigin::Agent(Some(connection)), RENAME, edits(&shell, names));
+        shell.context.run_until_parked();
+
+        // Assert
+        let changed = NAMES.map(|name| if refusal.is_none() && names.contains(&name) { AFTER } else { BEFORE }.to_owned());
+        assert_eq!(started.outcome(), Some(refusal.map_or(Ok(()), |refusal| Err(FileChangesError::Refused { refusal }))), "case: {case}");
+        assert_eq!(shell.texts(NAMES), changed, "case: {case}");
+    }
+}
+
+/// Covers RENAME-034: a permission that the user switches off while the files are read holds for the files too: whenever it goes, all is changed or nothing.
+#[test]
+fn change_and_write_files_when_the_permission_goes_meanwhile_should_change_all_or_none() {
+    let connection = AgentConnectionId::new(7);
+    let mut refused_count = 0;
+    for step_count in 0..200 {
+        // Arrange
+        let shell = shell();
+        let folder = shell.path("a.txt").with_file_name("");
+        shell.context.update(|app| {
+            AgentFolders::give(app, connection, vec![FolderPlace::new(&folder).follow()]);
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &[CHANGE_CLOSED_FILES.name]);
+        });
+        let started = shell.start_writing_for(CommandOrigin::Agent(Some(connection)), RENAME, edits(&shell, &NAMES));
+        let has_more = (0..step_count).all(|_| shell.context.executor().tick());
+
+        // Act
+        shell.context.update(|app| switch_agent_permissions_off(app, &[CHANGE_CLOSED_FILES.name]));
+        shell.context.run_until_parked();
+
+        // Assert
+        if started.outcome() == Some(Ok(())) {
+            assert_eq!(shell.texts(NAMES), ALL_AFTER, "after {step_count} steps");
+        } else {
+            refused_count += 1;
+            let refusal = permission_refusal(&CHANGE_CLOSED_FILES);
+            assert_eq!(started.outcome(), Some(Err(FileChangesError::Refused { refusal })), "after {step_count} steps");
+            assert_eq!((shell.texts(NAMES), texts_on_disk(&shell)), (ALL_BEFORE.map(str::to_owned), ALL_BEFORE.map(str::to_owned)), "after {step_count} steps");
+        }
+        if !has_more {
+            break;
+        }
+    }
+    assert!(refused_count > 1, "it was never refused after the work had begun");
 }
 
 /// Covers RENAME-022, UNDOREDO-046 and UNDOREDO-048: one undo or redo goes through open and closed files at once, from the document or from anywhere.
