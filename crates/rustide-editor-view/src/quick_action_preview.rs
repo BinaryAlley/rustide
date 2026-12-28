@@ -235,10 +235,10 @@ fn texts_of(file: &FileToChange, open_text: Option<TextSnapshot>, detection: Enc
         Some(text) => text,
         None => read_closed_file(file.path(), detection)
             .map(|read| TextSnapshot::new(&read.text, TextVersion::default()))
-            .map_err(|reason| format!("a changed file {reason}"))?,
+            .map_err(|reason| format!("{} {reason}", name_of(file.path())))?,
     };
     if !file.expected().is(&before) {
-        return Err("a changed file has another text now".to_owned());
+        return Err(format!("{} has another text now", name_of(file.path())));
     }
     let edits = file.edits_in(&before).map_err(|error| error.to_string())?;
     let after = apply_edits(&before.to_text(), edits.edits()).map_err(|error| error.to_string())?;

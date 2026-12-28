@@ -154,6 +154,8 @@ Each requirement names its source: **observed**, **documented** (public document
   - *Outlining* works in the code of the dialog as in an editor: a region can be collapsed there, and selecting a place in it opens it (decision, 2026-12-28).
   - *When it cannot be shown* (decision, 2026-12-28): an agent for which one of the files is closed is told the same sentence whether the file is not there, has another text, cannot be read or does not fit, without its name,
     and that is also what it is told when everything fits: the operation ends in the same way. A person is told the name and the reason.
+    Until that agent runs `edit.cancel-previewed-changes` it reads the `title` and `isClosedToYou` whether the dialog is open or not, and the other commands of the dialog refuse it in the same words. So
+    a dialog that has opened stays for the person, and the agent does not learn of it.
   - *Another one* (decision, 2026-12-28): while the dialog is open, opening it for another action is refused with a reason, for a person and an agent, as FILEOP-032 has it. One whose
     changes were still asked for by then does not open either. So the dialog on the screen never changes under whoever is about to press Enter.
   - *Whose limits count* (decision, 2026-12-28): those of whoever reads, selects or applies, at that moment, never of whoever opened the dialog. A person can apply what an agent

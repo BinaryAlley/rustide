@@ -1,13 +1,15 @@
 //! The [`PreviewedChanges`] type: the dialog Preview Changes while it is open (QUICKACT-011). It takes what it shows as plain data, so that whatever changes
 //! several files at once can use it. Its window draws it, and without a main window it is the whole dialog.
 
-use std::{cell::Cell, mem, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashSet, mem, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use rustide_commands::CommandOrigin;
 use rustide_editor::{EditorModel, TextMarks};
 use rustide_text::ComparedSide;
-use rustide_user_interface::{CommandDispatcher, DocumentView as _, DocumentVisibility, FileAccess, ModalDialog, StatePart, TextMarkKind, TextSurface as _};
+use rustide_user_interface::{
+    AgentConnections, CommandDispatcher, DocumentView as _, DocumentVisibility, FileAccess, ModalDialog, StatePart, TextMarkKind, TextSurface as _,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -25,6 +27,9 @@ const NO_DIALOG: &str = "The dialog Preview Changes is not open.";
 
 /// What an agent is told that may not see all of the files.
 const CLOSED_TO_YOU: &str = "The change is in files that you may not use, so its preview is closed to you.";
+
+/// What an agent is told that wants the dialog while it has not let go of the one that is withheld from it.
+const CANCEL_FIRST: &str = "The preview that you asked for last is closed to you. Cancel it first.";
 
 /// A changed place in the code.
 static CHANGED_PLACE: TextMarkKind = TextMarkKind {
@@ -65,13 +70,23 @@ struct OpenPreview(Option<Entity<PreviewedChanges>>);
 
 impl Global for OpenPreview {}
 
+/// The agents that have asked for a dialog with a file that they may not use, and have not cancelled it since. Everything about the dialog is the same for
+/// them whether it has opened or not and whether a person has closed it: otherwise they would learn whether the file is there and has the expected text.
+#[derive(Default)]
+struct WithheldPreviews(HashSet<CommandOrigin>);
+
+impl Global for WithheldPreviews {}
+
 impl PreviewedChanges {
     /// Checks that the dialog can open now.
     ///
     /// # Errors
     ///
-    /// Returns why not: it is open already, or another window does not allow it.
+    /// Returns why not: it is open already, another window does not allow it, or an agent has to let go of the one before.
     pub(crate) fn check_can_open(app: &App) -> Result<(), String> {
+        if is_withheld(app) {
+            return Err(CANCEL_FIRST.to_owned());
+        }
         if find(app).is_some() {
             return Err("The dialog Preview Changes is open already. Close it first.".to_owned());
         }
@@ -94,13 +109,24 @@ impl PreviewedChanges {
         Ok(())
     }
 
+    /// Keeps from the agent on whose behalf something happens now whether the dialog that it asked for has opened, until it cancels that.
+    pub(crate) fn withhold(app: &mut App) {
+        let origin = CommandDispatcher::origin(app);
+        let mut agents = mem::take(&mut app.default_global::<WithheldPreviews>().0);
+        agents.insert(origin);
+        agents.retain(|agent| !AgentConnections::has_ended(app, *agent));
+        app.default_global::<WithheldPreviews>().0 = agents;
+    }
+
     /// Closes the dialog and changes nothing.
     ///
     /// # Errors
     ///
-    /// Returns that it is not open.
+    /// Returns that it is not open. An agent from which that is withheld is not told.
     pub(crate) fn cancel(app: &mut App) -> Result<(), String> {
-        Self::close(app).map(drop)
+        let origin = CommandDispatcher::origin(app);
+        let was_withheld = app.default_global::<WithheldPreviews>().0.remove(&origin);
+        Self::close(app).map(drop).or_else(|reason| if was_withheld { Ok(()) } else { Err(reason) })
     }
 
     /// Closes the dialog and makes the changes. Returns the number of the operation that has started, if any.
@@ -151,12 +177,13 @@ impl PreviewedChanges {
     }
 
     /// Returns the dialog for automation, with the rows of `part`, or `null` while it is not open. An agent reads only that it is open when it may not see all
-    /// of the files (QUICKACT-030).
+    /// of the files (QUICKACT-030), and the same when whether it is open is withheld from it.
     pub(crate) fn state(app: &App, part: StatePart) -> Value {
-        let Some(open) = find(app) else { return Value::Null };
+        let closed = || json!({ "title": TITLE, "isClosedToYou": true });
+        let Some(open) = find(app) else { return if is_withheld(app) { closed() } else { Value::Null } };
         let shown = open.read(app);
         if !shown.is_told(app) {
-            return json!({ "title": TITLE, "isClosedToYou": true });
+            return closed();
         }
         let code = shown.code.as_ref().and_then(|(file, editor)| {
             let model = editor.read(app).model()?;
@@ -250,13 +277,18 @@ fn find(app: &App) -> Option<Entity<PreviewedChanges>> {
     app.try_global::<OpenPreview>()?.0.clone()
 }
 
+/// Returns whether it is withheld from whoever asks now whether the dialog is open.
+fn is_withheld(app: &App) -> bool {
+    app.try_global::<WithheldPreviews>().is_some_and(|withheld| withheld.0.contains(&CommandDispatcher::origin(app)))
+}
+
 /// Returns the open dialog for whoever wants something of it now.
 ///
 /// # Errors
 ///
 /// Returns that it is not open, or that it is closed to the agent.
 fn open_for_reader(app: &App) -> Result<Entity<PreviewedChanges>, String> {
-    let open = find(app).ok_or_else(|| NO_DIALOG.to_owned())?;
+    let open = find(app).ok_or_else(|| if is_withheld(app) { CLOSED_TO_YOU } else { NO_DIALOG }.to_owned())?;
     if open.read(app).is_told(app) { Ok(open) } else { Err(CLOSED_TO_YOU.to_owned()) }
 }
 

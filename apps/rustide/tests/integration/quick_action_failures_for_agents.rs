@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     mcp_shell::Agent,
-    previewed_changes_shell::PreviewedChanges as _,
+    previewed_changes_shell::{APPLY, CANCEL, PREVIEW, PreviewedChanges as _, SELECT, STATE, TOGGLE},
     quick_action_shell::{ActionShell, Way, document_in, has_failed_with_a_reason, leaks_in, vault_change},
 };
 
@@ -26,8 +26,7 @@ fn change_beyond_the_end(path: PathBuf) -> ChangedFile {
     ChangedFile { edits, ..vault_change(path) }
 }
 
-/// Covers QUICKACT-030, "What went wrong with an action can name a closed file [...]: an agent then reads, everywhere, a sentence without its name". Fails on
-/// purpose until it is repaired: when the changes cannot be shown, the reason names the file, and everybody reads it in the same words.
+/// Covers QUICKACT-030, "What went wrong with an action can name a closed file [...]: an agent then reads, everywhere, a sentence without its name".
 #[test]
 fn preview_when_the_change_of_a_closed_file_does_not_fit_should_not_name_it() {
     for way in [Way::Outside, Way::InGitsFolder, Way::InTheSettingsFolder] {
@@ -50,7 +49,7 @@ fn preview_when_the_change_of_a_closed_file_does_not_fit_should_not_name_it() {
 }
 
 /// Covers QUICKACT-011, "it has only the `title` and `isClosedToYou`", with QUICKACT-030: how the dialog for a closed file ends does not tell the agent that
-/// asked whether that file is there and has the expected text. Fails on purpose until it is repaired: the dialog opens only when it is and has.
+/// asked whether that file is there and has the expected text.
 #[test]
 fn preview_when_an_agent_asks_about_a_closed_file_should_not_tell_whether_it_is_there() {
     for way in [Way::Outside, Way::InGitsFolder] {
@@ -147,5 +146,62 @@ fn quick_actions_at_the_pointer_when_the_change_has_a_closed_file_should_tell_th
         told.extend(told_before);
         told.push(("the ending".to_owned(), ending.to_string()));
         assert_eq!(leaks_in(&told), [], "{way:?}");
+    }
+}
+
+/// Covers QUICKACT-011, "the operation ends in the same way": after an agent has asked for a dialog with a closed file, each command for the dialog answers it
+/// in the same words whether that has opened, and also after a person has closed it, until the agent cancels.
+#[test]
+fn commands_when_an_agent_asked_for_a_closed_file_should_not_tell_whether_the_dialog_is_open() {
+    // Arrange
+    let answers_after = |is_there: bool, is_closed_by_a_person: bool| {
+        let shell = ActionShell::new().expect("the app starts");
+        let path = shell.vault(Way::Outside).expect("the file can be named");
+        if !is_there {
+            fs::remove_file(&path).expect("the file can be removed");
+        }
+        shell.ask_for_dialog(true);
+        shell.answer(0, vec![shell.cart_change(0), vault_change(path)]);
+        let was_open = !shell.dialog().is_null();
+        if is_closed_by_a_person {
+            shell.press("escape");
+        }
+        let (cart, list) = (shell.cart().to_string_lossy().into_owned(), shell.list_of(&shell.cart()));
+        let again = [("path", cart.as_str()), ("list", list.as_str()), ("action", "1")];
+        let commands: [(&str, &[(&str, &str)]); 5] = [(SELECT, &[("row", "1")]), (TOGGLE, &[("row", "1")]), (APPLY, &[]), (PREVIEW, &again), (CANCEL, &[])];
+        let answers = commands.map(|(id, arguments)| (format!("{:?}", shell.run_by_agent(id, arguments)), shell.read(STATE)));
+        (was_open, answers, format!("{:?}", shell.run_by_agent(CANCEL, &[])))
+    };
+
+    // Act
+    let open = answers_after(true, false);
+    let closed_by_a_person = answers_after(true, true);
+    let missing = answers_after(false, false);
+
+    // Assert
+    assert_eq!((open.0, closed_by_a_person.0, missing.0), (true, true, false));
+    assert_eq!((&closed_by_a_person.1, &missing.1), (&open.1, &open.1));
+    let last = open.1.last().map(|(_, state)| state.clone());
+    assert_eq!(last, Some(Value::Null), "it is told again once it has cancelled");
+    assert!([&open.2, &closed_by_a_person.2, &missing.2].iter().all(|answer| answer.starts_with("Some(Failed")), "{}", missing.2);
+}
+
+/// Covers QUICKACT-011, "A person is told the name and the reason", also of what an agent has started.
+#[test]
+fn preview_when_the_change_of_a_closed_file_cannot_be_shown_should_tell_a_person_why() {
+    for (is_there, reason) in [(true, "another text"), (false, "cannot be read")] {
+        // Arrange
+        let shell = ActionShell::new().expect("the app starts");
+        let path = shell.vault(Way::Outside).expect("the file can be named");
+        if is_there { fs::write(&path, "class Other { }\n") } else { fs::remove_file(&path) }.expect("the file can be prepared");
+        shell.ask_for_dialog(false);
+
+        // Act
+        shell.answer(0, vec![shell.cart_change(0), vault_change(path)]);
+
+        // Assert
+        let told = shell.shell.state("shell.status-bar").to_string();
+        assert!(told.contains("Vault7391.cs") && told.contains(reason), "{told}");
+        assert_eq!(leaks_in(&shell.everything_read()), [], "{reason}");
     }
 }
