@@ -29,6 +29,7 @@ mod comparison_sweep;
 mod completion_list_view;
 mod corner_box;
 mod csharp_options;
+mod diagnostic_help;
 mod difference_actions;
 mod earlier_text;
 mod editing_context;

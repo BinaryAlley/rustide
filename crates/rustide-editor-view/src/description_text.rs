@@ -38,6 +38,12 @@ impl DescriptionLine {
         lines
     }
 
+    /// Returns the line, which has no colors yet, with its first `length` bytes in the color of links.
+    pub(crate) fn with_link(mut self, length: usize, theme: &Theme) -> Self {
+        self.colors = vec![(0..length, HighlightStyle { color: Some(to_color(theme.colors.link_text)), ..HighlightStyle::default() })];
+        self
+    }
+
     /// Returns how wide the line is in the font of the user interface when it does not wrap.
     pub(crate) fn width(&self, theme: &Theme, window: &Window) -> Pixels {
         text_width(window, theme, &self.text)

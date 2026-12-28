@@ -182,7 +182,7 @@ All of it is a decision of 2026-12-25.
   character of DIAG-023. The box shows at most the first 1,000 characters of a message, then "…", and at most ten
   diagnostics (decision).
 - **DIAG-064** — **The id is a link** (observed in 2026-12-25-02-58-02.png). In the box, the id of a diagnostic that has a help address (the one of QUICKACT-010) is drawn in
-  the color of links, without the colon behind it. A click opens that page through a command of its own, which needs the same permission of an agent as `edit.open-quick-action-help`, and
+  the color of links, without the colon behind it. A click opens that page through a command of its own, `edit.open-diagnostic-help` with the `id`, which needs the same permission of an agent as `edit.open-quick-action-help`, and
   closes the box. Without an address that can be opened the id is plain text. The message wraps as it does without the link.
 
 ### Setting and state (stage 1)

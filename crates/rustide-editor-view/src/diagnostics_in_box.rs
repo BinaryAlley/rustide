@@ -18,6 +18,8 @@ impl EditorView {
     /// Puts the diagnostics at the place asked about into the box, which opens it when there are any (DIAG-031).
     pub(crate) fn show_diagnostics_in_box(&mut self, context: &mut Context<'_, Self>) {
         let there = self.diagnostics_asked_for();
+        let ids = there.iter().flat_map(|found| &found.sections).filter_map(id_of);
+        self.information.linked_ids = ids.filter(|id| self.help_address(id).is_some()).map(ToOwned::to_owned).collect();
         if self.information.diagnostics != there {
             self.information.diagnostics = there;
             context.notify();
@@ -66,10 +68,18 @@ impl EditorView {
     }
 }
 
-/// Returns the section of the box about `diagnostic`: its id and its message, which is cut when it is long.
+/// Returns the id of the diagnostic that `section` is about, which is its first part, or `None` for a section about something else.
+pub(crate) fn id_of(section: &InformationSection) -> Option<&str> {
+    section.parts.first().filter(|_| section.kind == InformationSectionKind::Diagnostic).map(|part| part.text.as_str())
+}
+
+/// Returns the section of the box about `diagnostic`: its id and, as another part, its message, which is cut when it is long.
 fn section_of(diagnostic: &Diagnostic) -> InformationSection {
     let message = &diagnostic.message;
     let (shown, cut) = message.char_indices().nth(MAX_MESSAGE_LENGTH).map_or((&**message, ""), |(end, _)| (message.get(..end).unwrap_or_default(), "…"));
-    let text = format!("{}: {shown}{cut}", diagnostic.id);
-    InformationSection { kind: InformationSectionKind::Diagnostic, parts: vec![DescriptionPart { text, classification: None }] }
+    let parts = [diagnostic.id.to_string(), format!(": {shown}{cut}")];
+    InformationSection {
+        kind: InformationSectionKind::Diagnostic,
+        parts: parts.into_iter().map(|text| DescriptionPart { text, classification: None }).collect(),
+    }
 }

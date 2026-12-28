@@ -1,17 +1,15 @@
 //! Opening the help about what a quick action fixes, the link in the heading of its preview (QUICKACT-009, QUICKACT-010).
 
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use gpui::{App, Context};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, PermissionNeed};
-use rustide_editor::EditorModel;
-use rustide_language::{QuickActionDiagnostic, QuickActionId, QuickActionListId};
-use rustide_user_interface::{CommandDispatcher, RUN_PROGRAMS, WebPages};
+use rustide_language::{QuickActionId, QuickActionListId};
+use rustide_user_interface::{CommandDispatcher, RUN_PROGRAMS};
 
 use crate::{
     EditorView,
     editor_commands::target_editor,
-    editor_view::report,
     quick_action_application::{APPLY_PARAMETERS, DOES_NOT_FIT, number},
 };
 
@@ -40,26 +38,8 @@ impl EditorView {
     fn open_quick_action_help(&self, list: QuickActionListId, action: QuickActionId, context: &mut Context<'_, Self>) -> Result<(), String> {
         let (_, offered) = self.offered_actions(list, context).ok_or_else(|| DOES_NOT_FIT.to_owned())?;
         let action = offered.action(action).ok_or_else(|| "The list does not have this action.".to_owned())?;
-        let address = action.diagnostic.as_ref().and_then(|diagnostic| self.help_address(diagnostic));
+        let address = action.diagnostic.as_ref().and_then(|diagnostic| self.help_address(&diagnostic.id));
         let address = address.ok_or_else(|| format!("There is no help for \"{}\".", action.title))?;
-        let opening = WebPages::open(context, &address)?;
-        context
-            .spawn(async move |_, task_context| {
-                if let Err(error) = opening.await {
-                    task_context.update(|app| report(app, format!("The page cannot be opened: {error}.")));
-                }
-            })
-            .detach();
-        Ok(())
-    }
-
-    /// Returns the address of the help about `diagnostic`, which the diagnostics of the document have, or `None` when it has none that can be opened.
-    pub(crate) fn help_address(&self, diagnostic: &QuickActionDiagnostic) -> Option<Arc<str>> {
-        let found = self.model().and_then(EditorModel::diagnostics)?;
-        found
-            .diagnostics
-            .iter()
-            .filter(|known| *known.id == *diagnostic.id)
-            .find_map(|known| known.help_address.clone().filter(|address| WebPages::is_address(address)))
+        Self::open_help_page(&address, context)
     }
 }

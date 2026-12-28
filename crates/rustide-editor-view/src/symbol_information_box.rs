@@ -8,12 +8,13 @@ use gpui::{
 };
 use rustide_language::{Accessibility, InformationSection, InformationSectionKind, SymbolInformation};
 use rustide_theme::Theme;
-use rustide_user_interface::{to_color, to_pixels};
+use rustide_user_interface::{text_width, to_color, to_pixels};
 
 use crate::{
     EditorView,
     completion_popup::{POPUP_PRIORITY, icon_name, symbol_icon},
     description_text::DescriptionLine,
+    diagnostics_in_box::id_of,
     pointed_value::value_box,
 };
 
@@ -43,7 +44,10 @@ impl EditorView {
         let largest = size((room.width - beside).max(px(0.0)).min(to_pixels(metrics.symbol_information_maximum_width)), room_below.max(bottom_above));
         let mut glyph = self.render_glyph_at_pointer(theme, window, context);
         let link = glyph.is_some().then(|| self.render_link_to_fixes(theme, context));
-        let described = information.map(|(symbol, sections)| information_box((symbol, &sections), link, largest, theme, window));
+        let described = information.map(|(symbol, sections)| {
+            let help_links = sections.iter().map(|section| self.render_link_to_help(section, theme, window, context)).collect();
+            information_box((symbol, &sections), (help_links, link), largest, theme, window)
+        });
         let glyph_place = Rc::clone(&self.quick_actions.bounds_at_pointer);
         let box_theme = theme.clone();
         let recorded = Rc::clone(&self.information.bounds);
@@ -80,6 +84,16 @@ impl EditorView {
         Some(deferred(placed.absolute().size_0()).with_priority(POPUP_PRIORITY).into_any_element())
     }
 
+    /// Returns what lies over the id in `section` and opens its help when it is pressed, or `None` when the section has no such id (DIAG-064).
+    fn render_link_to_help(&self, section: &InformationSection, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Option<AnyElement> {
+        let id = id_of(section).filter(|id| self.information.linked_ids.iter().any(|linked| linked == id))?.to_owned();
+        let width = text_width(window, theme, &id);
+        let press = context.listener(move |this, _, press_window, press_context| this.click_diagnostic_help(&id, press_window, press_context));
+        let link = div().debug_selector(|| "symbol-information-help".to_owned()).absolute().top_0().left_0().w(width);
+        let link = link.h(to_pixels(theme.metrics.symbol_information_line_height)).cursor_pointer().on_mouse_down(MouseButton::Left, press);
+        Some(link.into_any_element())
+    }
+
     /// Returns the line below the messages with the link that opens the menu of the quick actions, and its keys (QUICKACT-005).
     fn render_link_to_fixes(&self, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let recorded = Rc::clone(&self.quick_actions.link_bounds);
@@ -100,10 +114,11 @@ impl EditorView {
     }
 }
 
-/// Returns the box with the sections of the information and `link` below them, at most as large as `largest`.
+/// Returns the box with the sections of the information and `link` below them, at most as large as `largest`. `help_links` has what lies over the id of each
+/// section that is a link.
 fn information_box(
     (information, sections): (&SymbolInformation, &[&InformationSection]),
-    link: Option<AnyElement>,
+    (help_links, link): (Vec<Option<AnyElement>>, Option<AnyElement>),
     largest: Size<Pixels>,
     theme: &Theme,
     window: &Window,
@@ -129,13 +144,14 @@ fn information_box(
         .font_family(theme.fonts.user_interface_family)
         .text_size(to_pixels(theme.fonts.user_interface_size))
         .line_height(to_pixels(metrics.symbol_information_line_height))
-        .children(sections.iter().enumerate().map(|(index, section)| {
+        .children(sections.iter().zip(help_links).enumerate().map(|(index, (section, help_link))| {
             let has_gap =
                 index > 0 && matches!(section.kind, InformationSectionKind::Remarks | InformationSectionKind::More | InformationSectionKind::Diagnostic);
             let element = if section.kind == InformationSectionKind::Signature {
                 signature(information, section, text_room, theme, window)
             } else {
-                section_text(section, text_room, theme, window)
+                let linked_length = help_link.as_ref().and_then(|_| id_of(section)).map_or(0, str::len);
+                section_text(section, linked_length, text_room, theme, window).relative().children(help_link)
             };
             let gap = if has_gap { to_pixels(metrics.symbol_information_section_gap) } else { px(0.0) };
             element.flex_none().mt(gap).debug_selector(|| format!("symbol-information-{}", section_name(section.kind)))
@@ -153,15 +169,16 @@ fn signature(information: &SymbolInformation, section: &InformationSection, room
         let place = div().debug_selector(|| "symbol-information-icon".to_owned());
         place.flex_none().w(column).h(to_pixels(theme.metrics.symbol_information_line_height)).child(drawn)
     });
-    let text = section_text(section, (room - column).max(px(0.0)), theme, window).flex_none();
+    let text = section_text(section, 0, (room - column).max(px(0.0)), theme, window).flex_none();
     div().flex().items_start().children(icon).child(text.debug_selector(|| "symbol-information-signature-text".to_owned()))
 }
 
-/// Returns the lines of `section` below each other, wrapped where they are longer than `room`.
-fn section_text(section: &InformationSection, room: Pixels, theme: &Theme, window: &Window) -> Div {
+/// Returns the lines of `section` below each other, wrapped where they are longer than `room`. The first `linked_length` bytes have the color of links.
+fn section_text(section: &InformationSection, linked_length: usize, room: Pixels, theme: &Theme, window: &Window) -> Div {
     let line_height = to_pixels(theme.metrics.symbol_information_line_height);
-    let lines = DescriptionLine::all_of(&section.parts, theme);
-    div().flex().flex_col().children(lines.into_iter().map(|line| {
+    let lines = DescriptionLine::all_of(&section.parts, theme).into_iter().enumerate();
+    div().flex().flex_col().children(lines.map(|(index, line)| {
+        let line = if index == 0 && linked_length > 0 { line.with_link(linked_length, theme) } else { line };
         // A pixel more than the measured width, so that rounding wraps nothing that fits.
         let width = (line.width(theme, window).ceil() + px(1.0)).min(room);
         div().flex_none().w(width).min_h(line_height).child(line.styled_text())

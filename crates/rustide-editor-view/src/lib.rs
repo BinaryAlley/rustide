@@ -43,6 +43,7 @@ mod completion_settings;
 mod completion_words;
 mod csharp_options;
 mod description_text;
+mod diagnostic_help;
 mod diagnostic_lines;
 mod diagnostic_marks;
 mod diagnostics;

@@ -74,6 +74,8 @@ pub(crate) struct InformationBox {
     shown: Option<SymbolInformation>,
     /// The diagnostics that the box shows behind that, or alone (DIAG-030, DIAG-031).
     pub(crate) diagnostics: Option<SymbolInformation>,
+    /// The ids among them that are links, since their help can be opened (DIAG-064).
+    pub(crate) linked_ids: Vec<String>,
     /// Whether diagnostics that are found at the place asked about open the box: the pointer has rested there, and the name has no value (DIAG-031).
     pub(crate) waits_for_diagnostics: bool,
     /// The value that the box shows in place of all that (VARIABLES-100).
@@ -254,6 +256,7 @@ impl EditorView {
         let was_open = self.information.is_open();
         self.information.shown = None;
         self.information.diagnostics = None;
+        self.information.linked_ids = Vec::new();
         self.information.waits_for_diagnostics = false;
         self.information.value = None;
         if was_open {

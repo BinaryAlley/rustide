@@ -32,7 +32,7 @@ const HELP: &str = "https://example.com/help";
 
 /// An opener that only writes down what it is told to open.
 #[derive(Debug, Default)]
-struct RecordedPages(Mutex<Vec<String>>);
+pub(crate) struct RecordedPages(pub(crate) Mutex<Vec<String>>);
 
 impl WebPageOpener for RecordedPages {
     fn open(&self, address: &str) -> io::Result<()> {

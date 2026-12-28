@@ -26,6 +26,7 @@ use crate::{
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
     csharp_options::register_csharp_options,
+    diagnostic_help::register_diagnostic_help,
     editor_advanced_options::register_editor_advanced_options,
     editor_commands::register_editor_commands,
     editor_context_menu::register_editor_context_menu,
@@ -144,6 +145,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_reference_hints(app)?;
     register_highlights(app)?;
     register_symbol_information(app)?;
+    register_diagnostic_help(app)?;
     register_show_value(app)?;
     register_inheritance_margin(app)?;
     register_unnecessary_code(app)?;

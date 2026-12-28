@@ -175,7 +175,7 @@ impl EditorView {
             QuickActionKind::Suggestion | QuickActionKind::Refactoring => return None,
         };
         let diagnostic = action.diagnostic.as_ref()?;
-        let has_help = self.help_address(diagnostic).is_some();
+        let has_help = self.help_address(&diagnostic.id).is_some();
         Some(PreviewHeading { severity, id: diagnostic.id.clone(), message: diagnostic.message.clone(), has_help })
     }
 }
