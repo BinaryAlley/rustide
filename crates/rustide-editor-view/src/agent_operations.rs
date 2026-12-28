@@ -43,8 +43,8 @@ struct AgentOperation {
 }
 
 /// The last commands of agents that began with a look at the disk, oldest first. Whoever runs such a command calls [`Self::start`] and answers with the number,
-/// and calls [Self::end] once it is over. The reason of a failure is told to that agent alone, so it is the one that the agent would get as an answer. One that
-/// can name a file goes to [Self::end_by_reader].
+/// and calls [`Self::end`] once it is over. The reason of a failure is told to that agent alone, so it is the one that the agent would get as an answer. One
+/// that can name a file goes to [`Self::end_by_reader`].
 #[derive(Debug, Default)]
 pub struct AgentOperations {
     /// The number of the last one.
