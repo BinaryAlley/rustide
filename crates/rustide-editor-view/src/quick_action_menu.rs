@@ -141,12 +141,12 @@ impl EditorView {
 
     /// Does with a click on a glyph, or on the link in the box at the pointer, what the command does (QUICKACT-004).
     pub(crate) fn click_quick_action_glyph(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        self.run_for_press(QUICK_ACTIONS, CommandArguments::default(), window, context);
+        self.run_for_press(QUICK_ACTIONS, &CommandArguments::default(), window, context);
     }
 
     /// Runs `command` with `named` on this editor for a press of the mouse on something that stands over its text, and gives the keyboard to the text. The
     /// status bar says why when the command does nothing.
-    pub(crate) fn run_for_press(&mut self, command: CommandId, named: CommandArguments, window: &mut Window, context: &mut Context<'_, Self>) {
+    pub(crate) fn run_for_press(&mut self, command: CommandId, named: &CommandArguments, window: &mut Window, context: &mut Context<'_, Self>) {
         context.stop_propagation();
         window.focus(&self.focus_handle, context);
         self.take_keyboard(context);

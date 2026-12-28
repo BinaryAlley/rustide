@@ -69,6 +69,6 @@ impl EditorView {
     /// Does with a click on the id of a diagnostic in the box what the command does, and closes the box.
     pub(crate) fn click_diagnostic_help(&mut self, id: &str, window: &mut Window, context: &mut Context<'_, Self>) {
         self.close_information(context);
-        self.run_for_press(OPEN_DIAGNOSTIC_HELP, CommandArguments::default().with("id", id), window, context);
+        self.run_for_press(OPEN_DIAGNOSTIC_HELP, &CommandArguments::default().with("id", id), window, context);
     }
 }
