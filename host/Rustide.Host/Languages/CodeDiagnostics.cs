@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
 using Rustide.Host.Protocol;
 
@@ -37,8 +38,9 @@ internal static class CodeDiagnostics
         foreach (DocumentId id in linkedIds.Prepend(document.Id))
         {
             if (document.Project.Solution.GetDocument(id) is { } linked
-                && await linked.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false) is { } model)
+                && await linked.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false) is { } edited)
             {
+                SemanticModel model = ParsedAgain(edited, cancellationToken);
                 bool hasMeaning = !isLoose && KnowsCoreLibrary(model.Compilation);
                 isSyntaxOnly &= !hasMeaning;
                 found.UnionWith(FindIn(model, hasMeaning, cancellationToken));
@@ -47,6 +49,19 @@ internal static class CodeDiagnostics
         // Sorting keeps the order of equals, so this takes the worst, and of the same severity the first in the text.
         IEnumerable<CodeDiagnostic> kept = InOrder(found).OrderBy(RankOf).Take(MaximumCount);
         return new DiagnosticsOutcome.Completed([.. InOrder(kept)], (uint)Math.Max(found.Count - MaximumCount, 0), isSyntaxOnly);
+    }
+
+    /// <summary>
+    /// Returns the meaning of the document of <paramref name="model"/> with its text parsed as a whole, so that what is found depends only on
+    /// the text. After an edit Roslyn parses only what it must, and what it keeps from before can have its errors at other places than a parse
+    /// of the whole text gives them, such as a missing <c>;</c> at the next line (known for its version 5.12). Only diagnostics pay for this:
+    /// they are found in the background, while what somebody waits for goes on with the quick tree.
+    /// </summary>
+    private static SemanticModel ParsedAgain(SemanticModel model, CancellationToken cancellationToken)
+    {
+        SyntaxTree edited = model.SyntaxTree;
+        SyntaxTree whole = CSharpSyntaxTree.ParseText(edited.GetText(cancellationToken), (CSharpParseOptions)edited.Options, edited.FilePath, cancellationToken);
+        return model.Compilation.ReplaceSyntaxTree(edited, whole).GetSemanticModel(whole);
     }
 
     private static IEnumerable<CodeDiagnostic> FindIn(SemanticModel model, bool hasMeaning, CancellationToken cancellationToken)
