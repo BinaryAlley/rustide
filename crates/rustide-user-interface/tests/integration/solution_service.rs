@@ -12,15 +12,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{AppContext as _, Entity, Subscription, TestAppContext, TestDispatcher};
+use gpui::{App, AppContext as _, Entity, Subscription, TestAppContext, TestDispatcher};
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_host_protocol::{EvaluationCompletion, MessageFromHost, MessageToHost, OpenWorkspaceResponse, WorkspaceClosedNotification};
 use rustide_user_interface::{
-    CommandDispatcher, LanguageHost, LanguageKnowledge, OPEN_SOLUTIONS, SolutionService, StatusMessage,
+    CommandDispatcher, Evaluations, LanguageHost, LanguageKnowledge, OPEN_SOLUTIONS, SolutionService, StatusMessage,
     fixtures::{expect_other_threads, switch_agent_permissions_on, switch_mcp},
 };
 use rustide_workspace::{
-    HostLaunchOptions, NodeKind, ProjectState, SolutionTree,
+    AgentChange, HostLaunchOptions, NodeKind, ProjectState, SolutionTree,
     fixtures::{FakeLanguageHost, FakeSolutionLoad},
 };
 
@@ -998,6 +998,67 @@ fn open_when_a_language_host_is_set_should_say_that_it_is_loading_until_the_host
             thread::park_timeout(Duration::from_millis(5));
         }
         assert!(!context.read(LanguageKnowledge::is_loading), "closed: {is_closed}");
+    }
+}
+
+/// Lets `context` work until `is_done` holds, and returns whether it does.
+fn wait_until(context: &TestAppContext, is_done: impl Fn(&App) -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !context.read(|app| is_done(app)) && Instant::now() < deadline {
+        context.run_until_parked();
+        thread::park_timeout(Duration::from_millis(5));
+    }
+    context.read(|app| is_done(app))
+}
+
+/// Covers RENAME-004: the solution is missing while it is loaded again for another configuration, though what is known from before is still shown, and also
+/// while it waits for a person.
+#[test]
+fn lacks_solution_when_it_is_loaded_again_or_waits_should_say_so_until_the_host_has_it() {
+    for waits in [false, true] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let fake_host = FakeLanguageHost::default();
+        expect_other_threads(&context);
+        context.update(|app| LanguageHost::set(app, fake_host.client()));
+        let service = service(&context);
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join("Empty.slnx");
+        fs::write(&path, "<Solution />").expect("the solution file can be written");
+        open_and_wait(&mut context, &service, path, |service| service.session().is_some() && !service.is_loading());
+        let mut host = fake_host.next_start().expect("opening the solution sends the host its first message");
+        host.send_ready().expect("the client reads the host's messages");
+        let mut answer_load = || {
+            let Some(MessageToHost::OpenWorkspaceRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_)))
+            else {
+                panic!("the service opens the workspace");
+            };
+            let response = OpenWorkspaceResponse { request_id: request.request_id, completion: EvaluationCompletion::Completed };
+            host.send(&MessageFromHost::OpenWorkspaceResponse(response)).expect("the client reads the host's messages");
+        };
+        answer_load();
+        assert!(wait_until(&context, |app| !LanguageKnowledge::lacks_solution(app)), "the host has the solution");
+        let gate = context.update(Evaluations::gate);
+        if waits {
+            drop(gate.begin_writing(AgentChange::of_files([folder.path().join("Directory.Build.props")])));
+        }
+
+        // Act
+        if waits {
+            service.update(&mut context, SolutionService::load_language_services_again);
+        } else {
+            service.update(&mut context, |loading, loading_context| loading.set_configuration_pair("Release", "Any CPU", loading_context));
+        }
+
+        // Assert
+        let now = context.read(|app| (LanguageKnowledge::is_loading(app), LanguageKnowledge::lacks_solution(app), LanguageKnowledge::waits_for_person(app)));
+        assert_eq!(now, (false, !waits, waits));
+        if waits {
+            service.update(&mut context, SolutionService::close);
+        } else {
+            answer_load();
+        }
+        assert!(wait_until(&context, |app| !LanguageKnowledge::lacks_solution(app) && !LanguageKnowledge::waits_for_person(app)), "waits: {waits}");
     }
 }
 

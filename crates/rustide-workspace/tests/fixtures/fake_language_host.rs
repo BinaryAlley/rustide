@@ -91,7 +91,7 @@ impl FakeLanguageHost {
             loop {
                 match events.recv().await {
                     Ok(event @ LanguageHostEvent::Stopped { .. }) => break Some(event),
-                    Ok(LanguageHostEvent::Started | LanguageHostEvent::KnowledgeChanged | LanguageHostEvent::WorkspaceWaits) => {}
+                    Ok(_) => {}
                     Err(_) => break None,
                 }
             }

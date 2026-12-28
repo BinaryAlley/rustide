@@ -14,7 +14,7 @@ use gpui::{App, AsyncApp, Task};
 use rustide_host_protocol::MessageFromHost;
 use rustide_workspace::{EvaluationClearance, LanguageHostClient, PendingResponse, WorkspaceError};
 
-use crate::LanguageKnowledge;
+use crate::{LanguageKnowledge, language_knowledge::SolutionGap};
 
 /// The request to the language host to load a solution for its language services, shared with the task that waits for its answer.
 type SharedRequest = Rc<RefCell<Option<PendingResponse>>>;
@@ -42,7 +42,10 @@ impl WorkspaceLoad {
                 Ok(response) => tracing::debug!(?response, "the language host loaded the solution"),
                 Err(error) => tracing::warn!(%error, "the language host could not load the solution"),
             }
-            task_context.update(|told_app| LanguageKnowledge::set_loading(told_app, false));
+            task_context.update(|told_app| {
+                LanguageKnowledge::set_loading(told_app, false);
+                LanguageKnowledge::forget_gap(told_app, SolutionGap::Loading);
+            });
         });
         Self { request, start, _following: following }
     }

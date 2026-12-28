@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use gpui::{App, AppContext as _, Global};
 use rustide_workspace::{LanguageHostClient, LanguageHostEvent};
 
-use crate::{LanguageHostStops, LanguageKnowledge, SolutionService, StatusMessage};
+use crate::{LanguageHostStops, LanguageKnowledge, SolutionService, StatusMessage, language_knowledge::SolutionGap};
 
 /// The application's language host, which language services send their requests to. The shell sets it at start;
 /// [`crate::SolutionService`] opens and closes the host's workspace with the solution, and the status bar shows when the
@@ -31,6 +31,14 @@ impl LanguageHost {
                         task_app.update(LanguageKnowledge::mark_changed);
                         continue;
                     }
+                    LanguageHostEvent::WorkspaceRepeating => {
+                        task_app.update(|loading_app| LanguageKnowledge::note_gap(loading_app, SolutionGap::NewHost));
+                        continue;
+                    }
+                    LanguageHostEvent::WorkspaceRepeated => {
+                        task_app.update(|loaded_app| LanguageKnowledge::forget_gap(loaded_app, SolutionGap::NewHost));
+                        continue;
+                    }
                     LanguageHostEvent::WorkspaceWaits => {
                         task_app.update(|waiting_app| {
                             if let Some(solution) = SolutionService::main(waiting_app) {
@@ -41,13 +49,17 @@ impl LanguageHost {
                     }
                     LanguageHostEvent::Stopped { reason, is_given_up } => (reason, is_given_up),
                 };
-                task_app.update(LanguageHostStops::mark_stopped);
                 let text = if is_given_up {
                     format!("The language host stopped too often and is no longer started; code coloring by meaning is off. {reason}")
                 } else {
                     format!("The language host stopped and will be started again when it is needed. {reason}")
                 };
-                task_app.update(|status_app| StatusMessage::set(status_app, text));
+                task_app.update(|status_app| {
+                    StatusMessage::set(status_app, text);
+                    LanguageKnowledge::forget_gap(status_app, SolutionGap::NewHost);
+                    // Whoever gives something up over the stop can say so in place of that text.
+                    LanguageHostStops::mark_stopped(status_app);
+                });
             }
         })
         .detach();

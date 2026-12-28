@@ -530,6 +530,46 @@ fn request_when_host_stopped_should_start_a_new_host_that_first_gets_the_workspa
     assert!(!received.iter().any(|message| matches!(message, MessageToHost::DocumentChangedNotification(_))), "nothing is sent twice: {received:?}");
 }
 
+/// Covers RENAME-004: whoever needs the whole solution learns when a new host starts to load it, before anything else is answered, and when that has ended.
+/// The load that somebody asked for has an answer of its own and tells neither.
+#[test]
+fn events_when_a_new_host_loads_the_workspace_again_should_tell_the_start_and_the_end() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let shelf_path = env::temp_dir().join("Shelf.cs");
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
+    let loaded = |request_id| MessageFromHost::OpenWorkspaceResponse(OpenWorkspaceResponse { request_id, completion: EvaluationCompletion::Completed });
+    let mut first_host = fake_host.next_start().expect("the first message starts a host");
+    first_host.send_ready().expect("the client reads the host's messages");
+    let request_of = |message: Option<MessageToHost>| match message {
+        Some(MessageToHost::OpenWorkspaceRequest(request)) => request.request_id,
+        other => panic!("the workspace comes first: {other:?}"),
+    };
+    let first_request = request_of(first_host.receive());
+    first_host.send(&loaded(first_request)).expect("the client reads the host's messages");
+    first_host.exit();
+    let next_event = || fake_host.wait_for(events.recv()).and_then(Result::ok);
+    let first_events: Vec<_> = iter::from_fn(next_event).take(2).collect();
+
+    // Act
+    client.open_document(&shelf_path, &TextSnapshot::new("class Shelf { }", TextVersion::new(1)));
+    let mut second_host = fake_host.next_start().expect("the next message starts a new host");
+    let second_start = next_event();
+    second_host.send_ready().expect("the client reads the host's messages");
+    let second_request = request_of(second_host.receive());
+    let started = next_event();
+    second_host.send(&loaded(second_request)).expect("the client reads the host's messages");
+    let ended = next_event();
+
+    // Assert
+    assert!(matches!(&first_events[..], [LanguageHostEvent::Started, LanguageHostEvent::Stopped { .. }]), "{first_events:?}");
+    assert_eq!(second_start, Some(LanguageHostEvent::WorkspaceRepeating));
+    assert_eq!(started, Some(LanguageHostEvent::Started));
+    assert_eq!(ended, Some(LanguageHostEvent::WorkspaceRepeated));
+}
+
 #[test]
 fn change_document_when_it_starts_a_new_host_should_not_send_the_change_after_the_latest_text() {
     // Arrange
@@ -674,7 +714,7 @@ fn events_when_host_stops_three_times_without_answering_should_say_the_client_ga
         .iter()
         .map(|stop| match stop {
             Some(LanguageHostEvent::Stopped { is_given_up, .. }) => Some(*is_given_up),
-            Some(LanguageHostEvent::Started | LanguageHostEvent::KnowledgeChanged | LanguageHostEvent::WorkspaceWaits) | None => None,
+            _ => None,
         })
         .collect();
     assert_eq!(given_up, [Some(false), Some(false), Some(true)]);

@@ -21,7 +21,8 @@ use rustide_workspace::{
 use crate::{
     AgentFolders, AgentPermissions, CommandDispatcher, DebugService, ErrorListService, Evaluations, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge,
     NavigationService, OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage, TextByReader,
-    UnfinishedSaves, check_no_program_is_debugged, drop_in_background, recent_solution_places::RecentSolutionPlaces, workspace_load::WorkspaceLoad,
+    UnfinishedSaves, check_no_program_is_debugged, drop_in_background, language_knowledge::SolutionGap, recent_solution_places::RecentSolutionPlaces,
+    workspace_load::WorkspaceLoad,
 };
 
 /// What an agent reads in place of why a solution that it is not told of cannot be loaded (RECENTSLN-013).
@@ -273,6 +274,7 @@ impl SolutionService {
         }
         self.is_load_put_off = true;
         LanguageKnowledge::set_loading(context, false);
+        LanguageKnowledge::note_gap(context, SolutionGap::Waiting);
         StatusMessage::set(context, Evaluations::refusal_text(EvaluationRefusal::Waits));
     }
 
@@ -457,6 +459,8 @@ impl SolutionService {
         // The host is told of the end of the load before it is asked for the next one, so that two never run at once (RESTORE-012).
         self.workspace_load = None;
         self.workspace_load = Some(WorkspaceLoad::start(client, path, clearance, context));
+        LanguageKnowledge::forget_gap(context, SolutionGap::Waiting);
+        LanguageKnowledge::note_gap(context, SolutionGap::Loading);
     }
 
     /// Has the language host load the open solution again, because its packages have changed (RESTORE-012). What it knew before stays in use until then. A load
@@ -528,6 +532,9 @@ impl SolutionService {
         self.platform = None;
         self.opener = CommandOrigin::Rustide;
         LanguageKnowledge::set_loading(context, false);
+        for gap in [SolutionGap::Loading, SolutionGap::NewHost, SolutionGap::Waiting] {
+            LanguageKnowledge::forget_gap(context, gap);
+        }
         AgentFolders::set_solution(context, None);
         OpenSolutionSaves::set_solution(context, None);
         SolutionDocuments::solution_closes(context);

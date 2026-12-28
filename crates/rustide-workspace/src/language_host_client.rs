@@ -24,6 +24,10 @@ use crate::{
     WorkspaceError, host_connection::end_host, pending_response::ResponseSender, read_host_message, read_host_ready, write_host_message,
 };
 
+/// The identifier of the request that gives a new host the workspace of the one before. Its answer has no listener: the client's own request for it was
+/// answered by an earlier host.
+const REPEATED_LOAD: RequestId = RequestId::new(0);
+
 /// How many stops in a row, without a response in between, make the client give up starting the host.
 const STOPS_BEFORE_GIVING_UP: u32 = 3;
 
@@ -372,7 +376,7 @@ fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, c
         let Some((connection, stream)) = writer.as_mut() else { continue };
         if let Err(refusal) = outgoing.check_clearance() {
             if matches!(outgoing, Outgoing::Workspace(..)) {
-                tell_that_the_workspace_waits(state);
+                tell_listeners(state, LanguageHostEvent::WorkspaceWaits);
             }
             fail_request(state, message, || refusal.into());
             continue;
@@ -438,13 +442,12 @@ fn replay(mirror: &Mirror, writer: &mut Box<dyn Write + Send>, trigger: &Outgoin
     let mut messages = Vec::new();
     let repeated = mirror.workspace.as_ref().filter(|_| !matches!(trigger, Outgoing::Workspace(Some(_), _)));
     if repeated.is_some_and(|(_, clearance)| clearance.for_repeating().is_err()) {
-        tell_that_the_workspace_waits(state);
+        tell_listeners(state, LanguageHostEvent::WorkspaceWaits);
     } else if let Some((workspace, _)) = repeated {
-        // The replayed request's answer has no listener: the client's own request for it was answered by an earlier host.
-        let request_id = RequestId::new(0);
+        tell_listeners(state, LanguageHostEvent::WorkspaceRepeating);
         let (configuration, platform) = state.lock().pair.clone().unzip();
         messages.push(MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
-            request_id,
+            request_id: REPEATED_LOAD,
             solution_path: workspace.to_string_lossy().into_owned(),
             configuration,
             platform,
@@ -487,6 +490,9 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
             continue;
         }
         let Some(request_id) = answered_request(&message) else { continue };
+        if request_id == REPEATED_LOAD {
+            tell_listeners(state, LanguageHostEvent::WorkspaceRepeated);
+        }
         let sender = {
             let mut current = state.lock();
             current.stops_without_response = 0;
@@ -578,9 +584,9 @@ fn record_stop(state: &mut ClientState, reason: &str) {
     }
 }
 
-/// Tells the listeners that the host does not load the open solution until somebody asks for it.
-fn tell_that_the_workspace_waits(state: &Mutex<ClientState>) {
-    if state.lock().events.try_send(LanguageHostEvent::WorkspaceWaits).is_err() {
+/// Tells the listeners what `event` says.
+fn tell_listeners(state: &Mutex<ClientState>, event: LanguageHostEvent) {
+    if state.lock().events.try_send(event).is_err() {
         tracing::debug!("nobody listens to the language host's events");
     }
 }
