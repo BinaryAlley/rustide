@@ -7,4 +7,6 @@ mod hostile_input;
 mod project_messages;
 mod quick_action_changes;
 mod quick_actions;
+mod rename_edits;
+mod rename_places;
 mod unnecessary_code;
