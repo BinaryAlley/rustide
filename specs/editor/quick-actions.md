@@ -224,7 +224,8 @@ request is answered exactly once, a cancelled one too.
   name as it stands now, and `oldName`. The host puts the old name back in a copy of the solution and renames there. `renameTypedResponse` has the outcomes of RENAME-029, with all edits in the offsets of the version that was sent and
   none for the typed name itself. It is asked for with the other actions of the place, and the row is shown for `renamed` with at least one edit.
 - **QUICKACT-030** — **Agents** (decision, 2026-12-25). `edit.apply-quick-action` needs no permission (QUICKACT-018), since every change is unsaved in an open document. It is refused as a whole, before a file is opened or changed, when one lies outside the agent's
-  folders, links resolved first, or is closed to agents (FINDFILES-064); so is the preview, which would show its text. The answer names no such file. An action of stage 5 needs **Rename and Move Files** when it moves or renames a file; making a new one is
+  folders, links resolved first, or is closed to agents (FINDFILES-064); so is the preview, which would show its text. The answer names no such file. When MCP is switched off, or the
+  agent's connection ends, before the change is made, the action is given up and nothing changes: it has not started to change anything, so nothing is left halfway (MCPOPTIONS-041; decision, 2026-12-28). An action of stage 5 needs **Rename and Move Files** when it moves or renames a file; making a new one is
   harmless (FILEOP-211). A name typed over writes closed files as a rename does and needs what RENAME-034 says.
 
 ## Measurements
