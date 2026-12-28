@@ -168,7 +168,7 @@ impl RenameBox {
 
     /// Has the places drawn that are in conflict with the name, and no others while none are known (RENAME-016).
     fn draw_conflicts(&mut self) {
-        let conflicts = self.known_changes().map(|known| Arc::new(by_file(&known.conflicts))).unwrap_or_default();
+        let conflicts = self.known_changes().map_or_default(|known| Arc::new(by_file(&known.conflicts)));
         if let Some(drawn) = self.drawn.as_mut() {
             drawn.conflicts = conflicts;
         }

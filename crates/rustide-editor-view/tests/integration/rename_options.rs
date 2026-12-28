@@ -1,6 +1,8 @@
 //! Tests of the check boxes in the box for the new name of a symbol, and of the arrow that folds them away (specs/editor/rename.md, RENAME-006 to RENAME-010,
 //! RENAME-024 and RENAME-036).
 
+use std::fs;
+
 use gpui::Modifiers;
 use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_language::{RenameConflict, RenameOverloads, RenameTarget, Utf16Place};
@@ -34,6 +36,9 @@ const SET_OPTIONS: &str = "edit.set-rename-options";
 
 /// The command that is the arrow.
 const TOGGLE_OPTIONS: &str = "edit.toggle-rename-options";
+
+/// The arguments of a command.
+type Arguments = &'static [(&'static str, &'static str)];
 
 /// What the state says about overloads, comments, strings and whether the check boxes are shown.
 const SWITCHES: [&str; 4] = ["includeOverloads", "includeComments", "includeStrings", "areOptionsShown"];
@@ -349,7 +354,7 @@ fn set_rename_options_when_an_agent_runs_it_should_not_be_kept() {
 /// Covers RENAME-023 and RENAME-036: the command says what is wrong and changes nothing then.
 #[test]
 fn set_rename_options_when_it_cannot_be_done_should_say_why_and_change_nothing() {
-    let cases: [(RenameOverloads, &[(&str, &str)], &str); 5] = [
+    let cases: [(RenameOverloads, Arguments, &str); 5] = [
         (RenameOverloads::Optional, &[], "Say which check box to change: includeOverloads, includeComments or includeStrings."),
         (RenameOverloads::Optional, &[("includeComments", "true"), ("includeStrings", "yes")], "includeStrings must be true or false, not \"yes\"."),
         (RenameOverloads::None, &[("includeComments", "true"), ("includeOverloads", "true")], "The name has no overloads."),
@@ -400,5 +405,5 @@ fn rename_when_no_check_box_changes_should_not_ask_again() {
     // Assert
     assert_eq!((outcome, shell.asked().len()), (CommandOutcome::Completed, 1));
     assert_eq!(shell.switches(), switched([true, false, false, true]));
-    assert_eq!(std::fs::read_to_string(&shell.renaming.shelf).ok().as_deref(), Some(SHELF));
+    assert_eq!(fs::read_to_string(&shell.renaming.shelf).ok().as_deref(), Some(SHELF));
 }
