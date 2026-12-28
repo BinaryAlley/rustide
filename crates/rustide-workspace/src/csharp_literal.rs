@@ -21,7 +21,10 @@ pub(crate) fn literal_of(text: &str, type_name: Option<&str>) -> Option<String> 
     }
     match type_name? {
         "bool" => matches!(text, "true" | "false").then(|| text.to_owned()),
-        "int" => text.parse::<i32>().ok().map(|number| signed(&number.to_string())),
+        // The debugger takes the digits of the lowest number for a `uint`, and so the whole for a `long`.
+        "int" => {
+            text.parse().ok().map(|number: i32| if number == i32::MIN { format!("({}-1)", number.saturating_add(1)) } else { signed(&number.to_string()) })
+        }
         "uint" => text.parse::<u32>().ok().map(|number| format!("{number}U")),
         // The debugger takes the digits of the lowest number for a `ulong`, to which it applies no sign.
         "long" => {

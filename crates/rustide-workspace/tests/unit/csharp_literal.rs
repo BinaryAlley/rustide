@@ -15,7 +15,8 @@ fn literal_of_when_a_literal_has_exactly_the_value_should_write_it() {
         ("true", "bool", "true"),
         ("5", "int", "5"),
         ("-5", "int", "(-5)"),
-        ("-2147483648", "int", "(-2147483648)"),
+        // The debugger takes the lowest one, as it is written in C#, for a `long`.
+        ("-2147483648", "int", "(-2147483647-1)"),
         ("5", "uint", "5U"),
         ("-5", "long", "(-5L)"),
         // The debugger refuses the lowest one as it is written in C#.

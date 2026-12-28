@@ -263,13 +263,13 @@ internal static class Program
 {
     private static string Show(float value) { return \"float \" + value.ToString(\"R\", System.Globalization.CultureInfo.InvariantCulture); }
     private static string Show(double value) { return \"double \" + value.ToString(\"R\", System.Globalization.CultureInfo.InvariantCulture); }
-    private static string Show(byte value) { return \"byte \" + value; }
+    private static string Show(byte value) { return \"byte \" + value; } private static string Show(int value) { return \"int \" + value; }
     private static string Show(sbyte value) { return \"sbyte \" + value; }
     private static string Show(short value) { return \"short \" + value; }
     private static string Show(ushort value) { return \"ushort \" + value; }
     private static void Main()
     {
-        float light = -0.1f;
+        int lowest = int.MinValue; float light = -0.1f;
         double tenth = 0.1;
         float zero = -0f;
         double none = -0.0;
@@ -278,7 +278,7 @@ internal static class Program
         short low = -3;
         ushort high = 65000;
         Load load = Load.Full;
-        System.Console.WriteLine(Show(light) + Show(tenth) + Show(zero) + Show(none) + Show(small) + Show(smallest) + Show(low) + Show(high) + load);
+        System.Console.WriteLine(Show(light) + Show(tenth) + Show(zero) + Show(none) + Show(small) + Show(smallest) + Show(low) + Show(high) + load + Show(lowest));
     }
 }
 ";
@@ -308,6 +308,8 @@ fn evaluate_plan_when_a_real_value_has_no_literal_should_hand_it_over_exactly() 
         ("sbyte", around(&back("SByte"), "smallest + 0", "))"), "\"sbyte -100\""),
         ("short", around(&back("Int16"), "low + 0", "))"), "\"short -3\""),
         ("ushort", around(&back("UInt16"), "high + 0", "))"), "\"ushort 65000\""),
+        ("lowest int in a sum", around("", "lowest", " + 1"), "-2147483647"),
+        ("lowest int as an argument", around("Show(", "lowest", ")"), "\"int -2147483648\""),
         ("enum number", around("System.Runtime.CompilerServices.Unsafe.BitCast<int, River.Gate.Load>(", "load.value__", ").value__"), "-7"),
         ("enum text", around("System.Runtime.CompilerServices.Unsafe.BitCast<int, River.Gate.Load>(", "load.value__", ").ToString()"), "\"Full\""),
     ];
