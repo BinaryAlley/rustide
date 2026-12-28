@@ -252,11 +252,13 @@ fn go_beside(documents: &Entity<DocumentWell>, is_forward: bool, app: &mut App) 
 ///
 /// Returns [`CommandError::DuplicateId`] when one of the commands is already registered.
 fn register_entry_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+    // The keys of the last two mean something else in a comparison and in other views, which come first unless the list has the focus.
+    let shared = |command: Command| command.with_preferred_context(ERROR_LIST_KEY_CONTEXT);
     for (command, is_forward) in [
         (Command::new(NEXT_ENTRY, "Next Error").with_shortcut("Ctrl+Shift+F12"), true),
         (Command::new(PREVIOUS_ENTRY, "Previous Error"), false),
-        (Command::new(NEXT_LOCATION, "Next Location in Error List").with_shortcut("F8"), true),
-        (Command::new(PREVIOUS_LOCATION, "Previous Location in Error List").with_shortcut("Shift+F8"), false),
+        (shared(Command::new(NEXT_LOCATION, "Next Location in Error List").with_shortcut("F8")), true),
+        (shared(Command::new(PREVIOUS_LOCATION, "Previous Location in Error List").with_shortcut("Shift+F8")), false),
     ] {
         let opened_in = documents.clone();
         CommandDispatcher::register(app, command, Some(Rc::new(move |_, handler_app| go_beside(&opened_in, is_forward, handler_app))))?;

@@ -307,7 +307,8 @@ pub(crate) fn register_moving(app: &mut App) -> Result<(), CommandError> {
         (PREVIOUS_DIFFERENCE, "Previous Difference", "Shift+F8", PREVIOUS_DIFFERENCE_ICON, StepDirection::Previous),
     ];
     for (id, label, shortcut, icon, direction) in steps {
-        let command = in_comparison(Command::new(id, label).with_shortcut(shortcut).with_icon(icon));
+        // Lists have these keys too, so a comparison with the focus comes first.
+        let command = in_comparison(Command::new(id, label).with_shortcut(shortcut).with_icon(icon)).with_preferred_context(COMPARISON_KEY_CONTEXT);
         let step = after_look_until_done(
             shown_comparison,
             |_, _| Ok(()),
