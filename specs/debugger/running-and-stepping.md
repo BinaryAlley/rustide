@@ -197,6 +197,26 @@ The stages are shared by the three specs of this folder.
   - **Start Without Debugging** (STARTBAR-022) looks for the file in the same way before it starts anything, and says the
     same sentence in the status bar. It writes nothing to the Output source "Debug", which belongs to sessions.
   - An agent reads the same reason in `debug.starts`. The path is told as that of the project is there.
+- **DEBUGRUN-151** (stage 1) — **What the debugger is never given to evaluate** (decision, 2026-12-28; measured with the
+  pinned debugger on Windows). Some texts end the debugger, and the user's program with it, before anything of them has
+  run. Every text that the debugger would evaluate, whoever typed it and wherever it was kept, is therefore looked at
+  where it leaves for the debugger. That holds for the Immediate window, conditions and messages of breakpoints, agents,
+  and whatever has something evaluated later, such as watches and new values of variables. It is not sent, and the user
+  is told why in our own words, without the text, when it has one of these:
+  - a character beyond U+FFFF, such as an emoji, outside of texts, character literals and comments, where it is harmless;
+  - an escape for half of such a character, `"\ud83d"`, without the other half beside it;
+  - more than 100 brackets (round, square or curly) open at once, or more than 500 names, numbers, texts and signs in
+    all. The debugger ended from about 550 levels of the worst kind and 1,100 round brackets on, and refused by itself, in
+    most forms, what has more than 300 to 500 parts. Signs in a documentation comment count too, since it reads what is in them;
+  - more than 65,536 characters, the most that the Immediate window takes. It ended at a name of 1,000,000 letters;
+  - a text with `$` in front, or a line that begins with `#`. The debugger evaluates no text with `$`, but looks for
+    expressions in it, and nobody needs a directive in an expression;
+  - a line break inside of a text or a character literal that is not verbatim: what follows it is no text any more;
+  - the character NUL, at which the debugger stops reading: it would answer for a part as if that were all.
+
+  Everything else goes to the debugger as it was typed, also what it will refuse. What a value holds cannot be seen
+  beforehand: a method that returns half of an emoji still ends the debugger. The names of
+  the types of exceptions to pause at are not evaluated, so they are not looked at.
 - **DEBUGRUN-021** (stage 1) — **Step Into without a session** starts it and pauses at the program's first statement
   (observed). **Step Over without a session** does the same (decision, 2026-12-24; the operator's capture shows its row
   enabled then): it builds, starts and pauses as Step Into does, under the same conditions, and an agent needs the same

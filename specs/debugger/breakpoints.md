@@ -265,6 +265,10 @@ those of [running-and-stepping.md](running-and-stepping.md).
   that a condition or a message could not be evaluated and that the output "Debug" tells why, without the expression, and the
   output "Debug" has the reason of the debugger, once: what the debugger writes about it on the error stream besides is left out. A program that writes
   such words itself keeps its text (decision, 2026-12-25).
+  - A condition or an expression in a message that must not go to the debugger (DEBUGRUN-151) counts as one that fails, also
+    when it was read from the file of BREAKPOINT-017: the program pauses where it is first needed, and the output "Debug" has
+    our own reason. The debugger is told such a breakpoint without its condition, so that it stops there and Rustide
+    decides; the breakpoint is never treated as one that has no condition (decision, 2026-12-28).
 - **BREAKPOINT-084** (stage 2) — **What a message holds** (documentation for the names and the braces; decision for the
   rest). `{expression}` becomes the value as the debugger writes it; `{{` and `}}` are a brace. `$FUNCTION` is the function,
   `$CALLER` the one that called it, `$CALLSTACK` the functions from the newest on, with " < " between them, `$TID` and `$TNAME`

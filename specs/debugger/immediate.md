@@ -46,7 +46,7 @@ In the examples the program is paused with `depth` 4, `name` "Tamsel" and a list
   deep (inferred from the exception), and at most 100 of them, then a line with the number of the others, or, when 100
   came and the debugger does not say how many there are, that there can be more (decision). If
   the pinned debugger cannot do something, such as declaring a variable, its message stands there (decision, AGENTS.md
-  rule 30). Of a line with more than 10,000 characters the sheet has the first 10,000, and a line below says how many
+  rule 30). What the debugger must not get (DEBUGRUN-151) is answered with our own reason in the same way. Of a line with more than 10,000 characters the sheet has the first 10,000, and a line below says how many
   more there are, as other views do with very long lines (decision, 2026-12-26). An answer is made ready away from the
   UI thread, and its input counts as awaited until it is written (IMMEDIATE-012). No answer, however long, holds the UI
   thread up for more than a frame (16 ms), and no key does with the caret in it.
@@ -129,7 +129,7 @@ They need no new permission: the descriptions of those named here cover them (MC
   run.
 - **IMMEDIATE-021** (stage 1) — **State** `debug.immediate`, a long one (LONGSTATE-001) with the list `lines`. Always:
   `isShown`. The rest is as sensitive as the rows of VARIABLES-070:
-  - `lines`, each with `text`; `kind`, which is `input`, `answer`, `error` (the debugger's words when it refused) or
+  - `lines`, each with `text`; `kind`, which is `input`, `answer`, `error` (why the input was refused: the debugger's words, or ours by DEBUGRUN-151) or
     `message` (a sentence of Rustide's own); `input`, the number of the input that the line belongs to; and
     `isFromAgent`, whether that input came from an agent;
   - `lineCount` and `firstLine` (LONGSTATE-020), and `removedLineCount`, how many older lines are not kept any more;
