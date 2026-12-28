@@ -50,7 +50,8 @@ Each requirement names its source: **observed**, **documented** (public document
   row of the context menu (EDCTX-001), or the glyph. It appears below the glyph; when the box of QUICKACT-005 is open, below
   the glyph at the pointer, for that place. When there is nothing to offer nothing opens (observed); Rustide then says "No quick
   actions here" in the status bar (decision, AGENTS.md rule 30). While the answer is on its way the editor stays
-  usable, and moving the caret or Esc gives the request up (decision).
+  usable, and moving the caret or Esc gives the request up (decision). When the keyboard has gone to another place than it had when the
+  menu was asked for, such as another box or tab, the answer opens nothing and leaves the keyboard where it is (decision, 2026-12-28).
 - **QUICKACT-007** — **Rows** (observed). One row for each action, in groups with thin lines between them. A group holds actions of
   one kind, such as "Generate Equals(object)" and "Generate Equals and GetHashCode". Order: fixes for errors and warnings,
   refactorings, fixes for suggestions, "Suppress or configure issues". A row whose action has variants has an arrow and opens
@@ -210,7 +211,8 @@ request is answered exactly once, a cancelled one too.
   document with `expired`. A file in `files` that has both `version` and `textHash`, or neither, or a hash of another form, can be read, and the frontend refuses the answer (QUICKACT-028).
   `group` and the number of an action have 32 bits, that of a list 64. Rename has no messages yet; its `files` will be of the same type.
 - **QUICKACT-026** — **Cancelling and order.** At most one `quickActionsRequest` and one `quickActionChangesRequest` are under way in the window; a new one cancels the one before it. Moving the caret,
-  changing the text and Esc cancel both. Enter on a row uses the answer of its preview if it is there. The host works on them in the background and gives way to
+  changing the text and Esc cancel both. The host is told at once, also when the request of the glyph is the one that is waited for; after Esc the glyph is asked for again only when the caret moves, the
+  text changes or the language services know more (decision, 2026-12-28). Enter on a row uses the answer of its preview if it is there. The host works on them in the background and gives way to
   completion, classification and diagnostics. When the host stops, glyph and menu go.
 - **QUICKACT-027** — **How the host does it**, with the public interface of Roslyn 5.12 and nothing of an IDE above it:
   - Roslyn's fixes and refactorings are not public classes, but they are exported as the public `CodeFixProvider` and `CodeRefactoringProvider`. The host builds one container of
@@ -237,7 +239,8 @@ request is answered exactly once, a cancelled one too.
   none for the typed name itself. It is asked for with the other actions of the place, and the row is shown for `renamed` with at least one edit.
 - **QUICKACT-030** — **Agents** (decision, 2026-12-25). `edit.apply-quick-action` needs no permission (QUICKACT-018), since every change is unsaved in an open document. It is refused as a whole, before a file is opened or changed, when one lies outside the agent's
   folders, links resolved first, or is closed to agents (FINDFILES-064); so is the preview, which would show its text. The answer names no such file. When MCP is switched off, or the
-  agent's connection ends, before the change is made, the action is given up and nothing changes: it has not started to change anything, so nothing is left halfway (MCPOPTIONS-041; decision, 2026-12-28). An action of stage 5 needs **Rename and Move Files** when it moves or renames a file; making a new one is
+  agent's connection ends, before the change is made, the action is given up and nothing changes: it has not started to change anything, so nothing is left halfway (MCPOPTIONS-041; decision, 2026-12-28). This is looked at
+  a last time right before the first document changes, after all files have been read and opened; those opened for the action are closed again. An action of stage 5 needs **Rename and Move Files** when it moves or renames a file; making a new one is
   harmless (FILEOP-211). What went wrong with an action can name a closed file, in words of ours or of the language service: an agent then reads,
   everywhere, a sentence without its name, judged when it reads, as FILECMD-053 has it, and also when a person had started the action (decision, 2026-12-28). A name typed over writes closed files as a rename does and needs what RENAME-034 says.
 
@@ -271,6 +274,8 @@ changed), 2026-12-25-02-59-52.png (interface implemented), 2026-12-25-03-00-07.p
 - Several errors on one line: the fixes of all are offered, those at the caret first (inferred).
 - A read-only document: no glyph, and the command is disabled (decision).
 - Several carets: the actions are those of the main caret (decision).
+- The right side of a comparison is the document itself (COMPARE-049): actions are offered and applied there as in its tab. The first change gives a document without a
+  tab its own tab behind the comparison, and the keyboard stays in the comparison (decision, 2026-12-28).
 - A menu taller than the room below opens upward, and scrolls when neither side is enough (inferred).
 - What the language services know can change while the menu is open, as when a solution has loaded. The menu stays with the actions that it has, and they are asked
   for again when it has closed (decision).
