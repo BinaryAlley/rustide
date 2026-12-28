@@ -188,6 +188,37 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   `isError`, `isOutOfDate` and `hasEffects`.
 - **VARIABLES-122** — **Copy** stays as VARIABLES-067 says, also in Watch, and copies a watch by its expression (decision; the product puts a mark and two tabs before each
   name, which only gets in the way where the text is pasted).
+- **VARIABLES-124** — **The commands of the watches** (decision). They work without a window. `window` is `watch-1` to `watch-4`, or left out for the Watch that was used last, at
+  first `watch-1`. The commands of VARIABLES-069 take these names too.
+
+  | Id | Arguments | What it does | An agent needs |
+  |---|---|---|---|
+  | `view.watch-1` to `view.watch-4` | | shows the window | nothing |
+  | `watch.add` | `expression`, `before`, `window` | adds a watch before the row `before`, or at the end, and selects it | Run Programs |
+  | `watch.change` | `row`, `expression`, `window` | gives the watch another expression; an empty one removes it (VARIABLES-083) | Run Programs |
+  | `watch.evaluate` | `row`, `window` | evaluates the watch again, as its button does | Run Programs |
+  | `watch.move` | `row`, `before`, `window` | moves the watch before the row `before`, or to the end | Read Program Output |
+  | `watch.remove` | `row`, `window` | removes the watch, or without `row` all that are selected (VARIABLES-084) | Read Program Output |
+
+  - While the program runs, all of them but the first refuse and say so (VARIABLES-089). `watch.evaluate` also refuses without a pause, and while the watch is being evaluated on request.
+  - A row that is no watch, but a member below one, is refused. A changed expression makes another watch of the row: its value, what was open below it and its `id` are gone.
+- **VARIABLES-125** — **What is out of date, exactly** (decision). A value belongs to one moment: a pause, a current frame, and what the program holds then. When one of the three
+  changes, every value is dimmed until it is evaluated for the new moment. Watches with effects, and those that took too long, stay dimmed and have their button. The watch whose own
+  evaluation changed the program stays bright. Adding or changing a watch dims those with effects in the same window (VARIABLES-087).
+  - Whether a wrong expression has effects is found out from its syntax (VARIABLES-115). When a watch with a message or an old value turns out to have effects, it keeps what it shows.
+  - The last value stays (VARIABLES-087) when the compiler finds an expression wrong that had a value in this session, and when the debugger does not find something in it. Any other failure is shown in
+    its place, and so is every one after the button.
+  - An answer for a watch that was changed or removed meanwhile is dropped. A watch that was added but not yet evaluated when the program runs on counts as one that was added without a pause (VARIABLES-116).
+- **VARIABLES-126** — **While a watch is evaluated** (decision) its value is "Evaluating..." when it has none yet, and in place of an old one after 300 ms, so that quick answers do not flicker.
+  Those that the user asked for go first, also in a hidden window; then come those of the windows in view, top down.
+- **VARIABLES-127** — **Without the language service** (EXPREAD-004) a watch that needs it says so and is evaluated as soon as it answers, one that was just added with its effects. A watch that was
+  evaluated without it is read again then, so that it gets its icon.
+- **VARIABLES-128** — **Members below a watch** (decision) are those of VARIABLES-061 and VARIABLES-062. They are asked for after the variables of the frame, one row after the other. Below a dimmed watch only what
+  was fetched before can be opened. Rows are closed when the current frame is in another method (VARIABLES-063).
+- **VARIABLES-129** — **What is kept** (decision): the expressions of the four windows in their order, in `watches.json` in the solution's state folder (SOLSTATE-011), after each change. Without a solution, and where
+  nothing can be remembered, they last until a solution is opened or closed. What is added while the stored ones are still being read comes after them.
+- **VARIABLES-130** — **Expressions as text** (decision). The 4,096 characters of VARIABLES-119 are counted as the language service counts them, in UTF-16 units. Spaces around an expression are left out. An empty one is refused.
+  The names of watches show marks that turn the direction of writing as nothing (VARIABLES-067).
 
 ### Quick look
 

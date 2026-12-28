@@ -281,6 +281,7 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`OptionsSetting::harmless_for_agents`). All others are for the user only.
 - **Configuration folder**: the folder of the user's account that holds the settings file and the window layout
   (`configuration_folder`).
+- **Watch**: an expression that the user keeps in one of the windows Watch 1 to Watch 4 (`WatchNumber`), whose value is shown at every pause (`Watch`). A folder watch is something else.
 - **Folder watch**: what reports changes on disk to all of Rustide, whichever program makes them (`FolderWatch`). The
   folders it watches are **followed**, each as deep as its **depth** says (`FolderDepth`): alone or with its subfolders.
 - **Lost changes**: changes on disk that could not be reported one by one, because there were too many at once
