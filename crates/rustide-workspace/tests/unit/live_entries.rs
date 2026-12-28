@@ -90,6 +90,28 @@ fn is_live_when_an_entry_is_of_a_build_or_of_an_answer_should_hold_for_the_answe
     assert!(by_source.iter().all(|(source, is_live)| *is_live == (*source != BUILD)), "{by_source:?}");
 }
 
+/// Covers DIAG-051: a document tells its diagnostics after each edit, and when its entries are right already, no other list has to be made.
+#[test]
+fn report_live_when_the_entries_are_there_already_should_say_that_nothing_changed() {
+    // Arrange
+    let path = Path::new(FILE);
+    let wrong = || vec![found("CS0103", "first", 0, 5)];
+    let mut list = ErrorList::new();
+
+    // Act
+    let is_new = list.report_live(path, &report(wrong()));
+    let is_changed_again = list.report_live(path, &report(wrong()));
+    let has_grown = list.report_live(path, &report(vec![found("CS0103", "first", 0, 6)]));
+    let is_only_syntax = LiveReport {
+        found: Arc::new(DocumentDiagnostics { diagnostics: vec![found("CS0103", "first", 0, 6)], omitted_count: 0, is_syntax_only: true }),
+        ..report(Vec::new())
+    };
+    let shows_build_again = list.report_live(path, &is_only_syntax);
+
+    // Assert
+    assert_eq!([is_new, is_changed_again, has_grown, shows_build_again], [true, false, true, true]);
+}
+
 /// Covers DIAG-051 and DIAG-054: closing the document takes its entries away and shows those of the build again.
 #[test]
 fn close_live_when_the_document_is_closed_should_show_the_entries_of_the_build_again() {

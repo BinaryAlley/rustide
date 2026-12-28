@@ -110,7 +110,7 @@ fn follow_changed_files_when_lines_above_and_below_an_error_changed_should_leave
 }
 
 /// Covers DIAG-020 and DIAG-051: the entries begin and end where the lines do after each edit, also when no diagnostic of the document is an empty place.
-/// It fails: an entry grows with text typed directly behind its piece, and begins before text that replaced the beginning of the piece.
+/// By itself the list would let an entry grow with text typed directly behind its piece, so it is told the places after each edit.
 #[test]
 fn insert_text_when_no_diagnostic_is_empty_should_keep_the_entries_where_the_lines_are() {
     let name = place_of(FRAMED, "Missing");

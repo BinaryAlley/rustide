@@ -236,14 +236,15 @@ impl ErrorList {
         *self = Self { next_id: self.next_id, sources: self.sources, live, ..Self::with_limit(self.limit) };
     }
 
-    /// Puts what `report` says in the place of all entries found while typing about the document at `path` (DIAG-051).
-    pub fn report_live(&mut self, path: &Path, report: &LiveReport) {
+    /// Puts what `report` says in the place of all entries found while typing about the document at `path` (DIAG-051), and returns whether that
+    /// changed any.
+    pub fn report_live(&mut self, path: &Path, report: &LiveReport) -> bool {
         let next_id = &mut self.next_id;
         self.live.replace(path, report, || {
             let id = ErrorListEntryId::new(*next_id);
             *next_id = next_id.saturating_add(1);
             id
-        });
+        })
     }
 
     /// Removes the entries found while typing about the document at `path`, which was closed (DIAG-051), and returns whether anything was known of it.

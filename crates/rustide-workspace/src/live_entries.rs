@@ -47,12 +47,19 @@ type Words = (Severity, Option<String>, String);
 
 impl LiveEntries {
     /// Puts the entries of `report` in the place of all of the document at `path` (DIAG-051). An entry that is there again keeps its id, so that it stays
-    /// selected (DIAG-056); `next_id` returns the id of any other.
-    pub(crate) fn replace(&mut self, path: &Path, report: &LiveReport, mut next_id: impl FnMut() -> ErrorListEntryId) {
+    /// selected (DIAG-056); `next_id` returns the id of any other. Returns whether that changed anything: a document reports after each edit, and mostly its
+    /// entries have followed that already.
+    pub(crate) fn replace(&mut self, path: &Path, report: &LiveReport, mut next_id: impl FnMut() -> ErrorListEntryId) -> bool {
+        let reported: Vec<ErrorListEntry> = report.entries(path).collect();
+        let is_known =
+            |document: &LiveDocument| document.replaces_build == report.replaces_build() && document.entries.iter().map(|live| &*live.entry).eq(&reported);
+        if self.documents.get(path).is_some_and(is_known) {
+            return false;
+        }
         let mut known = KnownIds::new(self.documents.remove(path).map_or_else(Vec::new, |document| document.entries));
         let file = file_order(path);
-        let found: Vec<(ErrorListEntry, Option<ErrorListEntryId>)> = report
-            .entries(path)
+        let found: Vec<(ErrorListEntry, Option<ErrorListEntryId>)> = reported
+            .into_iter()
             .map(|entry| {
                 let id = known.take_at_place(&entry);
                 (entry, id)
@@ -64,6 +71,7 @@ impl LiveEntries {
         });
         let document = LiveDocument { entries: entries.collect(), replaces_build: report.replaces_build() };
         self.documents.insert(path, document);
+        true
     }
 
     /// Removes all entries of the document at `path`, which was closed, and returns whether it was known.

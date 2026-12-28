@@ -39,12 +39,23 @@ pub(crate) struct DiagnosticsRequests {
     counted: Option<TextVersion>,
     /// How many of the edits in [`DocumentEdits`] are this document's own.
     own_edits: u64,
-    /// The file and the number of the diagnostics that the Error List was told last, while it shows them.
-    listed: Option<(PathBuf, usize)>,
+    /// The diagnostics that the Error List was told last, while it shows them.
+    listed: Option<ListedDiagnostics>,
     /// The marks in the vertical scroll bar.
     pub(crate) marks: DiagnosticMarks,
     /// The error or warning that a command went to last.
     pub(crate) reached: Option<ReachedIssue>,
+}
+
+/// The diagnostics of a document as the Error List was told them.
+#[derive(Debug)]
+struct ListedDiagnostics {
+    /// The file.
+    path: PathBuf,
+    /// How many there were.
+    count: usize,
+    /// The version of the text in which they were at these places.
+    version: TextVersion,
 }
 
 impl DiagnosticsRequests {
@@ -124,28 +135,29 @@ impl EditorView {
         let Some(found) = model.shared_diagnostics() else { return };
         let snapshot = model.snapshot();
         let path = self.file_path().to_path_buf();
-        let listed = Some((path.clone(), found.diagnostics.len()));
+        let listed = Some(ListedDiagnostics { path: path.clone(), count: found.diagnostics.len(), version: snapshot.version() });
         ErrorListService::report_document(context, &path, snapshot, found);
         self.diagnostics.listed = listed;
     }
 
-    /// Brings the Error List up to date after something else than an answer (DIAG-051): an edit that has deleted the text of a diagnostic takes its entry away,
-    /// and a document that is another one now, or whose text was read anew, has no entries until its next answer. The list moves the places by itself, except
-    /// empty ones, which it cannot tell from the beginning of a word (DIAG-020).
+    /// Brings the Error List up to date after something else than an answer (DIAG-051): after an edit it is told where the diagnostics are now, and a document
+    /// that is another one now, or whose text was read anew, has no entries until its next answer. The list moves the places by itself, but as those of a
+    /// build, so what text belongs to an entry is decided here, by the same rule as for the wavy lines (DIAG-020).
     fn follow_in_error_list(&mut self, context: &mut Context<'_, Self>) {
-        let Some((path, count)) = &self.diagnostics.listed else { return };
-        let found = self.model().and_then(EditorModel::diagnostics).filter(|_| path == self.file_path() && self.owns_language_document());
-        match found.map(|now| now.diagnostics.len() == *count && !now.diagnostics.iter().any(|diagnostic| diagnostic.range.is_empty())) {
-            Some(true) => {}
-            Some(false) => self.show_in_error_list(context),
+        let Some(listed) = &self.diagnostics.listed else { return };
+        let open = self.model().filter(|_| listed.path == self.file_path() && self.owns_language_document());
+        let now = open.and_then(|model| Some((model.diagnostics()?.diagnostics.len(), model.version())));
+        match now {
+            Some((count, version)) if count == listed.count && (count == 0 || version == listed.version) => {}
+            Some(_) => self.show_in_error_list(context),
             None => self.take_from_error_list(context),
         }
     }
 
     /// Takes what the Error List shows of this document away, because it was closed (DIAG-051).
     pub(crate) fn take_from_error_list(&mut self, app: &mut App) {
-        if let Some((path, _)) = self.diagnostics.listed.take() {
-            ErrorListService::close_document(app, &path);
+        if let Some(listed) = self.diagnostics.listed.take() {
+            ErrorListService::close_document(app, &listed.path);
         }
     }
 

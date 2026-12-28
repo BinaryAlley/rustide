@@ -250,10 +250,7 @@ impl SharedErrorList {
                     }
                     back.is_changed |= back.list.map_through_edits(&path, &edits);
                 }
-                PendingChange::Live(path, Some(report)) => {
-                    back.list.report_live(&path, &report);
-                    back.is_changed = true;
-                }
+                PendingChange::Live(path, Some(report)) => back.is_changed |= back.list.report_live(&path, &report),
                 PendingChange::Live(path, None) => back.is_changed |= back.list.close_live(&path),
                 PendingChange::ShowSources(sources) => {
                     back.list.show_sources(sources);
