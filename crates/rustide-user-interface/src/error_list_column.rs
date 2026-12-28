@@ -2,9 +2,9 @@
 
 use std::borrow::Cow;
 
-use rustide_workspace::{EntryPlace, ListedEntry};
+use rustide_workspace::{EntryPlace, ListedEntry, Severity};
 
-use crate::{ColumnArrangement, Setting, severity_name};
+use crate::{ColumnArrangement, Setting, SortValue, severity_name};
 
 /// How the user arranged the columns (ERRORLIST-018).
 pub const ERROR_COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
@@ -101,6 +101,23 @@ impl ErrorColumn {
             Self::Project => Cow::Borrowed(entry.project.as_ref().map_or("", |project| project.name.as_str())),
             Self::File => place.map_or(Cow::Borrowed(""), file_name),
             Self::Line => line_of(listed).map_or(Cow::Borrowed(""), |line| Cow::Owned(line.to_string())),
+        }
+    }
+
+    /// Returns what `listed` is sorted by in the column (ERRORLIST-016): the severity from errors to messages, the line as a number, the others as their texts.
+    pub(crate) fn sort_value(self, listed: &ListedEntry) -> SortValue<'_> {
+        match self {
+            Self::Severity => SortValue::Number(match listed.entry.severity {
+                Severity::Error => 0,
+                Severity::Warning => 1,
+                Severity::Message => 2,
+            }),
+            Self::Line => SortValue::Number(line_of(listed).map_or(0, u64::from)),
+            Self::Code | Self::Description | Self::Project | Self::File => SortValue::Text(match self.text(listed) {
+                Cow::Borrowed(text) => text,
+                // Only a name that is no Unicode has to be written anew, and those come first.
+                Cow::Owned(_) => "",
+            }),
         }
     }
 }

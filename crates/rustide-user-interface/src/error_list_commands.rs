@@ -7,7 +7,7 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_workspace::{EntrySources, ErrorListEntryId};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentWell, ErrorListService, ListScope, SelectionChange, SettingsRegistry,
+    CommandDispatcher, CommandHandler, DocumentWell, ErrorColumn, ErrorListService, ListScope, SelectionChange, SettingsRegistry, SortDirection,
     error_list_service::{SHOW_ERRORS, SHOW_MESSAGES, SHOW_WARNINGS},
     message_place::open_at_place,
 };
@@ -34,6 +34,10 @@ pub const SEARCH_ERRORS: CommandId = CommandId::new("error-list.search");
 pub const CLEAR_ERROR_SEARCH: CommandId = CommandId::new("error-list.clear-search");
 /// Takes back everything that narrows the list (ERRORLIST-020).
 pub const CLEAR_ERROR_FILTERS: CommandId = CommandId::new("error-list.clear-all-filters");
+/// Sorts the entries by a column: a click on its heading (ERRORLIST-016).
+pub const SORT_ERRORS: CommandId = CommandId::new("error-list.sort");
+/// What the command that sorts calls no direction, which gives back the order of the list.
+pub const UNSORTED_ERRORS: &str = "none";
 /// The key context of the Error List's window, where the shortcuts for its entries work.
 pub const ERROR_LIST_KEY_CONTEXT: &str = "ErrorList";
 
@@ -84,6 +88,28 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     kind: ParameterKind::Text,
     is_required: true,
 }];
+
+/// The inputs of the command that sorts.
+const SORT_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "column",
+        description: "The id of the column that the entries are sorted by, as the state error-list.window lists the columns.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "direction",
+        description: "up for the beginning of the alphabet, the smallest number or the errors first, down for the other end first, or none to no longer sort by the column.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "isAdded",
+        description: "true to keep the columns that the entries are sorted by already, before this one, as a click with Shift held does. It is false when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
 
 /// Registers the commands of the Error List and the settings behind its severity buttons. Entries are opened in `documents`.
 ///
@@ -158,10 +184,31 @@ fn register_view_commands(app: &mut App) -> Result<(), CommandError> {
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(CLEAR_ERROR_FILTERS, "Clear All Filters").with_icon("clear-all-filters"), Some(clear))?;
+    let sort: CommandHandler = Rc::new(|arguments, handler_app| {
+        let column = ErrorColumn::from_argument(arguments.get("column").unwrap_or_default())?;
+        let direction = sort_direction(arguments.get("direction").unwrap_or_default())?;
+        ErrorListService::sort(handler_app, column, direction, flag(arguments, "isAdded")?.unwrap_or(false));
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SORT_ERRORS, "Sort Error List").with_parameters(SORT_PARAMETERS), Some(sort))?;
     let service = ErrorListService::global(app);
     CommandDispatcher::set_enablement(app, CLEAR_ERROR_FILTERS, Rc::new(move |enabled_app| service.read(enabled_app).has_filters_to_clear(enabled_app)));
     Ok(())
 }
+
+/// Returns the direction that `name` is, or `None` for no longer sorting.
+fn sort_direction(name: &str) -> Result<Option<SortDirection>, String> {
+    if name == UNSORTED_ERRORS {
+        return Ok(None);
+    }
+    SortDirection::from_name(name).map(Some).ok_or_else(|| format!("direction must be up, down or none, not \"{name}\""))
+}
+
+/// Returns what the argument `name` answers, or `None` when it is left out.
+fn flag(arguments: &CommandArguments, name: &str) -> Result<Option<bool>, String> {
+    arguments.get(name).map(|text| text.parse().map_err(|_| format!("{name} must be true or false, not \"{text}\""))).transpose()
+}
+
 /// Returns the id in the argument `entry`.
 fn entry_id(arguments: &CommandArguments) -> Result<ErrorListEntryId, String> {
     let text = arguments.get("entry").unwrap_or_default();

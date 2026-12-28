@@ -486,7 +486,7 @@ pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, Fil
 pub use error_list_column::{ERROR_COLUMNS_SETTING, ErrorColumn};
 pub use error_list_commands::{
     CLEAR_ERROR_FILTERS, CLEAR_ERROR_SEARCH, ERROR_LIST_KEY_CONTEXT, OPEN_ENTRY, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES,
-    SET_ERROR_SCOPE, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS,
+    SET_ERROR_SCOPE, SORT_ERRORS, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS, UNSORTED_ERRORS,
 };
 pub use error_list_rows::ErrorListRows;
 pub use error_list_service::{ErrorListService, severity_name};

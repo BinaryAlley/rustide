@@ -8,12 +8,12 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
-    ActiveTheme, CLEAR_ERROR_SEARCH, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, ERROR_COLUMNS_SETTING,
-    ERROR_LIST_KEY_CONTEXT, ErrorColumn, ErrorListRows, ErrorListService, GroupPlace, ListScope, MenuChoice, MenuPopup, MenuPopupEvent, NavigationService,
-    OPEN_ENTRY, RegistrationError, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, SelectionChange, SettingsRegistry,
-    SolutionService, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds,
-    follow_column_setting, menu_rows_state, register_column_commands, register_tool_window, to_color, to_pixels, tool_window, tool_window_toolbar,
-    toolbar_state,
+    ActiveTheme, CLEAR_ERROR_SEARCH, ColumnList, ColumnListEvent, ColumnListPointerEvent, ColumnSorting, CommandDispatcher, DefaultPlace, DockingService,
+    ERROR_COLUMNS_SETTING, ERROR_LIST_KEY_CONTEXT, ErrorColumn, ErrorListRows, ErrorListService, GroupPlace, ListScope, MenuChoice, MenuPopup, MenuPopupEvent,
+    NavigationService, OPEN_ENTRY, RegistrationError, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, SORT_ERRORS,
+    SelectionChange, SettingsRegistry, SolutionService, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowEntry, ToolWindowId,
+    ToolWindowNavigation, ToolbarButtonBounds, UNSORTED_ERRORS, follow_column_setting, menu_rows_state, register_column_commands, register_tool_window,
+    to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{EntrySources, ErrorListEntryId};
 use serde_json::{Value, json};
@@ -59,7 +59,7 @@ pub fn register_error_list_window(app: &mut App, solution: &Entity<SolutionServi
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Error List's window: its title, its toolbar, the text of its search box, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. isScopeListOpen says whether the list of the scopes is open. The state error-list.entries holds all entries.",
+        "The Error List's window: its title, its toolbar, the text of its search box, the columns that the rows are sorted by, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. isScopeListOpen says whether the list of the scopes is open. The state error-list.entries holds all entries.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -135,12 +135,19 @@ impl ErrorListWindow {
         let list = context.new(|_| {
             let list = ColumnList::new("error-list", columns, rows, move |app| selecting.read(app).selection(), list_focus);
             // The column of the glyph is narrower than a column can be dragged elsewhere (ERRORLIST-017).
-            list.with_minimum_width(ErrorColumn::Severity.id(), severity_width)
+            list.with_minimum_width(ErrorColumn::Severity.id(), severity_width).with_added_sortings()
         });
         let mut subscriptions = vec![
             context.observe(&service, |this, _, context| this.refresh(context)),
             context.observe(solution, |this, _, context| this.refresh(context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<ErrorListEntryId>, context| this.handle_list_event(*event, context)),
+            context.subscribe(&list, |this, _, event: &ColumnListPointerEvent<ErrorListEntryId>, list_context| match event {
+                ColumnListPointerEvent::SortingAdded(column) => {
+                    let current = this.service.read(list_context).sortings().into_iter().find(|sorting| sorting.column == *column);
+                    Self::sort(column, ColumnSorting::after_click(current, column), true, list_context);
+                }
+                ColumnListPointerEvent::ExpanderClicked(_) | ColumnListPointerEvent::LinkClicked { .. } | ColumnListPointerEvent::RowHovered(_) => {}
+            }),
             context.subscribe(&search_field, |this, field, event: &TextFieldEvent, field_context| match event {
                 TextFieldEvent::Changed => this.search(field.read(field_context).text().to_owned(), field_context),
                 // What is typed is searched for at once, and the window handles Esc itself.
@@ -183,7 +190,11 @@ impl ErrorListWindow {
         }
         let rows = self.service.read(context).rows(context);
         let message = self.message(&rows, context).map(SharedString::from);
-        self.list.update(context, |list, list_context| list.set_rows(rows, message, list_context));
+        let sortings = self.service.read(context).sortings();
+        self.list.update(context, |list, list_context| {
+            list.set_sortings(sortings, list_context);
+            list.set_rows(rows, message, list_context);
+        });
         context.notify();
     }
 
@@ -244,13 +255,26 @@ impl ErrorListWindow {
                 self.pending_context_menu = Some(position);
                 context.notify();
             }
-            // Its headings cannot be clicked, and its columns have no filters. What the user does with the columns goes into their setting.
-            ColumnListEvent::CheckClicked(_)
-            | ColumnListEvent::HeadingClicked(_)
-            | ColumnListEvent::FilterRequested(_)
-            | ColumnListEvent::WidthsChanged
-            | ColumnListEvent::ColumnMoved => {}
+            ColumnListEvent::HeadingClicked(column) => {
+                // A click ends the sorting by several columns, and begins anew with this one.
+                let sortings = self.service.read(context).sortings();
+                let current = sortings.first().copied().filter(|_| sortings.len() == 1);
+                Self::sort(column, ColumnSorting::after_click(current, column), false, context);
+            }
+            // Its columns have no filters. What the user does with the columns goes into their setting.
+            ColumnListEvent::CheckClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
         }
+    }
+
+    /// Sorts by `column` as `sorting` says, or no longer by it, by the command for it. `is_added` keeps the columns before it. It runs after the current
+    /// update.
+    fn sort(column: &'static str, sorting: Option<ColumnSorting>, is_added: bool, context: &mut Context<'_, Self>) {
+        context.defer(move |app| {
+            let direction = sorting.map_or(UNSORTED_ERRORS, |next| next.direction.name());
+            let arguments = CommandArguments::default().with("column", column).with("direction", direction).with("isAdded", is_added.to_string());
+            let outcome = CommandDispatcher::run(SORT_ERRORS, &arguments, app);
+            tracing::debug!(column, ?outcome, "a heading of the Error List was clicked");
+        });
     }
 
     /// Opens the context menu at `position` in the window (ERRORLIST-046).
@@ -381,6 +405,7 @@ impl ErrorListWindow {
             "title": docking.tool_window(ERROR_LIST_WINDOW).map(|registered| registered.entry.title().as_ref()),
             "toolbar": toolbar_state(&items, app),
             "search": service.search(),
+            "sorting": service.sorting_state(),
             "columns": list.columns_state(),
             "columnWidths": list.column_widths_state(app),
             "rows": rows,

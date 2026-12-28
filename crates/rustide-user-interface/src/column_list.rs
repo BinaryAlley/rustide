@@ -3,10 +3,10 @@
 use std::{cell::RefCell, collections::BTreeMap, fmt, mem, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point, prelude::FluentBuilder as _, px,
-    relative, uniform_list,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme};
@@ -97,6 +97,17 @@ pub enum ColumnListEvent<K> {
     ColumnMoved,
 }
 
+/// What a click on a heading means to the owner of a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeadingClicks {
+    /// Nothing.
+    Nothing,
+    /// The rows are sorted by the column.
+    Sort,
+    /// The rows are sorted by the column, and with Shift held by it behind the columns before.
+    SortBySeveral,
+}
+
 /// The line behind a heading while the user drags it.
 #[derive(Debug, Clone, Copy)]
 struct LineDrag {
@@ -171,7 +182,8 @@ struct FrameColumns {
 ///   focus afterwards ([`Self::focus_heading`]), from which a key goes back to the rows.
 /// - An owner whose command for a click on a heading is not built yet names it ([`Self::with_heading_command`]), so that the headings are marked.
 /// - An owner that sorts its rows gets a click on a heading ([`Self::with_sortable_headings`]), finds out with [`ColumnSorting::after_click`] what it means,
-///   and says by which column the rows are sorted then ([`Self::set_sorting`]).
+///   and says by which column the rows are sorted then ([`Self::set_sorting`]). One that sorts by several columns ([`Self::with_added_sortings`]) also hears of
+///   a click with Shift held, and says by which ([`Self::set_sortings`]).
 /// - An owner whose rows are not up to date for a while dims the headings ([`Self::set_heading_tone`]). They work as before.
 /// - As text ([`ColumnListLook::Text`]) it scrolls to the side as far as its widest line goes ([`ListRows::widest_row`]).
 /// - It can show a tree: the owner gives it the rows that are unfolded, each with its level, and marks the cells of one column as those of a tree
@@ -203,12 +215,12 @@ pub struct ColumnList<R: ListRows> {
     with_filters: &'static [&'static str],
     /// The ids of those that are filtered.
     filtered: Vec<&'static str>,
-    /// Whether a click on a heading means something to the owner.
-    has_sortable_headings: bool,
     /// The command that the owner runs for a click on a heading, when the names in the headings show whether it is implemented.
     heading_command: Option<CommandId>,
-    /// The column that the rows are sorted by.
-    sorting: Option<ColumnSorting>,
+    /// What a click on a heading means to the owner.
+    heading_clicks: HeadingClicks,
+    /// The columns that the rows are sorted by, the one that decides first at the front.
+    sortings: Vec<ColumnSorting>,
     /// The color of the names in the headings.
     heading_tone: HeadingTone,
     /// The id of the column whose heading the pointer is over.
@@ -291,9 +303,9 @@ impl<R: ListRows> ColumnList<R> {
             own_minimum_widths: BTreeMap::new(),
             with_filters: &[],
             filtered: Vec::new(),
-            has_sortable_headings: false,
             heading_command: None,
-            sorting: None,
+            heading_clicks: HeadingClicks::Nothing,
+            sortings: Vec::new(),
             heading_tone: HeadingTone::default(),
             hovered_heading: None,
             focused_heading: None,
@@ -383,7 +395,7 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns the list with headings that the user clicks to sort the rows.
     #[must_use]
     pub const fn with_sortable_headings(mut self) -> Self {
-        self.has_sortable_headings = true;
+        self.heading_clicks = HeadingClicks::Sort;
         self
     }
 
@@ -397,8 +409,20 @@ impl<R: ListRows> ColumnList<R> {
 
     /// Shows with a triangle in the heading which column the rows are sorted by, or that they are not with `None`. The rows stay as their owner gave them.
     pub fn set_sorting(&mut self, sorting: Option<ColumnSorting>, context: &mut Context<'_, Self>) {
-        if self.sorting != sorting {
-            self.sorting = sorting;
+        self.set_sortings(sorting.into_iter().collect(), context);
+    }
+
+    /// Returns the list with headings that the user can also click with Shift held, to sort by several columns ([`ColumnListPointerEvent::SortingAdded`]).
+    #[must_use]
+    pub const fn with_added_sortings(mut self) -> Self {
+        self.heading_clicks = HeadingClicks::SortBySeveral;
+        self
+    }
+
+    /// Does what [`Self::set_sorting`] does for rows that are sorted by several columns, the one that decides first at the front.
+    pub fn set_sortings(&mut self, sortings: Vec<ColumnSorting>, context: &mut Context<'_, Self>) {
+        if self.sortings != sortings {
+            self.sortings = sortings;
             context.notify();
         }
     }
@@ -961,7 +985,7 @@ impl<R: ListRows> ColumnList<R> {
         let (colors, metrics, name, id) = (&theme.colors, &theme.metrics, self.name, column.id);
         let is_draggable = self.arrangement.as_ref().is_some_and(|arrangement| !arrangement.are_widths_locked());
         // A heading that does nothing when it is clicked does not light up.
-        let is_hovered = self.hovered_heading == Some(id) && (self.has_sortable_headings || !self.with_filters.is_empty());
+        let is_hovered = self.hovered_heading == Some(id) && (self.heading_clicks != HeadingClicks::Nothing || !self.with_filters.is_empty());
         let is_marked = self.heading_command.is_some_and(|command| !CommandDispatcher::is_implemented(context, command));
         let reach = px(metrics.column_line_reach.get());
         let drawn = Rc::clone(&self.heading_bounds);
@@ -989,10 +1013,16 @@ impl<R: ListRows> ColumnList<R> {
                 hover_context.notify();
             }))
             .child(div().debug_selector(move || format!("{name}-heading-{id}-text")).min_w_0().truncate().child(column.heading))
-            .children(self.sorting.filter(|sorting| sorting.column == id).map(|sorting| self.render_sort_mark(sorting, theme)))
+            .children(self.sortings.iter().find(|sorting| sorting.column == id).map(|sorting| self.render_sort_mark(*sorting, theme)))
             .child(div().flex_1())
-            .when(self.has_sortable_headings, |heading| {
-                heading.on_click(context.listener(move |_, _, _, click_context| click_context.emit(ColumnListEvent::HeadingClicked(id))))
+            .when(self.heading_clicks != HeadingClicks::Nothing, |heading| {
+                heading.on_click(context.listener(move |this, event: &ClickEvent, _, click_context| {
+                    if this.heading_clicks == HeadingClicks::SortBySeveral && event.modifiers().shift {
+                        click_context.emit(ColumnListPointerEvent::SortingAdded(id));
+                    } else {
+                        click_context.emit(ColumnListEvent::HeadingClicked(id));
+                    }
+                }))
             })
             // Around the line on the right, which belongs to the heading.
             .child(recorder.absolute().top_0().left_0().right(px(-1.0)).h_full())

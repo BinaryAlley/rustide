@@ -16,9 +16,9 @@ use rustide_workspace::{EntryPlace, EntryProject, EntrySources, ErrorListEntryId
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, ERROR_COLUMNS_SETTING, ErrorColumn, ErrorListRows, ErrorListSource,
-    FileAccess, ListRows as _, ListScope, ListSelection, ProjectUsedLast, ScopeDocument, SelectionChange, Setting, SettingsRegistry, SolutionService,
-    StatePart, StateRegistry, drop_in_background,
+    ColumnSorting, CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, ERROR_COLUMNS_SETTING, ErrorColumn, ErrorListRows,
+    ErrorListSource, FileAccess, ListRows as _, ListScope, ListSelection, ProjectUsedLast, ScopeDocument, SelectionChange, Setting, SettingsRegistry,
+    SolutionService, SortDirection, StatePart, StateRegistry, drop_in_background,
     error_list_arrangement::ErrorListArrangement,
     error_list_rows::shown_severities,
     error_list_view::{ChosenErrorView, ErrorListShowing, WINDOW_TITLE},
@@ -85,6 +85,8 @@ pub struct ErrorListService {
     search: String,
     /// On whose behalf it was searched for.
     searched_by: CommandOrigin,
+    /// The columns that the entries are sorted by, the one that decides first at the front (ERRORLIST-016).
+    sortings: Vec<(ErrorColumn, SortDirection)>,
     /// The open documents, once the shell has them.
     documents: Option<Entity<DocumentWell>>,
     /// The file of the active document when the documents were looked at last.
@@ -160,7 +162,7 @@ impl ErrorListService {
 
     /// Returns whether Clear All Filters has something to take back: a scope, a search or a hidden severity (ERRORLIST-020).
     pub fn has_filters_to_clear(&self, app: &App) -> bool {
-        !self.is_plain() || shown_now(app).contains(&None)
+        self.scope != ListScope::EntireSolution || !self.search.is_empty() || shown_now(app).contains(&None)
     }
 
     /// Shows only the entries with `text` in a column shown, on behalf of whoever runs this. An empty one shows all.
@@ -170,6 +172,40 @@ impl ErrorListService {
             if this.search != text || this.searched_by != origin {
                 text.clone_into(&mut this.search);
                 this.searched_by = origin;
+                this.arrange_afresh(context);
+            }
+        });
+    }
+
+    /// Returns the columns that the entries are sorted by, the one that decides first at the front (ERRORLIST-016).
+    pub fn sortings(&self) -> Vec<ColumnSorting> {
+        self.sortings.iter().map(|(column, direction)| ColumnSorting { column: column.id(), direction: *direction }).collect()
+    }
+
+    /// Returns the columns that the entries are sorted by, as automation shows them.
+    pub fn sorting_state(&self) -> Value {
+        self.sortings.iter().map(|(column, direction)| json!({ "column": column.id(), "direction": direction.name() })).collect()
+    }
+
+    /// Sorts the entries by `column`, or no longer by it when `direction` is `None`. `is_added` keeps the other columns that they are sorted by, before it.
+    pub(crate) fn sort(app: &mut App, column: ErrorColumn, direction: Option<SortDirection>, is_added: bool) {
+        Self::global(app).update(app, |this, context| {
+            let mut sortings = if is_added { this.sortings.clone() } else { Vec::new() };
+            let known = sortings.iter().position(|(sorted, _)| *sorted == column);
+            match (known, direction) {
+                (Some(index), Some(next)) => {
+                    if let Some((_, current)) = sortings.get_mut(index) {
+                        *current = next;
+                    }
+                }
+                (Some(index), None) => {
+                    sortings.remove(index);
+                }
+                (None, Some(next)) => sortings.push((column, next)),
+                (None, None) => {}
+            }
+            if this.sortings != sortings {
+                this.sortings = sortings;
                 this.arrange_afresh(context);
             }
         });
@@ -290,7 +326,7 @@ impl ErrorListService {
         StateRegistry::register_long(
             app,
             "error-list.entries",
-            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; the text of the search box; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
+            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; the text of the search box; the columns that the entries are sorted by with their directions (sorting), the one that decides first at the front; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
             Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
@@ -317,6 +353,7 @@ impl ErrorListService {
             scope: ListScope::default(),
             search: String::new(),
             searched_by: CommandOrigin::User,
+            sortings: Vec::new(),
             documents: None,
             active_path: None,
             open: Vec::new(),
@@ -332,7 +369,7 @@ impl ErrorListService {
 
     /// Returns whether the severities alone decide what is shown, for which nothing has to be worked out.
     fn is_plain(&self) -> bool {
-        self.scope == ListScope::EntireSolution && self.search.is_empty()
+        self.scope == ListScope::EntireSolution && self.search.is_empty() && self.sortings.is_empty()
     }
 
     /// Shows the entries that were published.
@@ -432,6 +469,7 @@ impl ErrorListService {
             search: self.search.to_lowercase(),
             is_told: Box::new(move |path| check(path).is_ok()),
             columns: columns_now(context),
+            sortings: self.sortings.clone(),
         };
         ChosenErrorView { scope: self.scope, documents, tree, selected_project, showing }
     }
@@ -486,6 +524,7 @@ impl ErrorListService {
             "shownSources": self.shown_sources.name(),
             "scope": self.scope.name(),
             "search": self.search,
+            "sorting": self.sorting_state(),
             "isArranging": self.round.is_some(),
             "buildNumber": snapshot.run_number(),
             "hasLeftOutEntries": snapshot.left_out_count() > 0,

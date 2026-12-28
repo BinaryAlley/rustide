@@ -4,7 +4,7 @@ use std::{collections::HashMap, path::Path};
 
 use rustide_workspace::{ErrorListEntryId, ErrorListSnapshot, ListedEntry, Severity};
 
-use crate::{ErrorColumn, FileKey, contains_ignoring_capitals, error_list_view::ErrorListView};
+use crate::{ErrorColumn, FileKey, SortValue, contains_ignoring_capitals, error_list_view::ErrorListView};
 
 /// Which entries of a snapshot are shown while the user has narrowed the list, and in which order. Working it out looks at every entry, so it is work for the
 /// background (ERRORLIST-040).
@@ -34,13 +34,25 @@ impl ErrorListArrangement {
             if !view.showing.shown.contains(&Some(severity)) || !is_in_scope(listed, view, &mut keys) || !is_found(listed, view) {
                 continue;
             }
-            arrangement.positions.insert(listed.id, arrangement.rows.len());
             arrangement.rows.push(position);
+
             if let Some(count) = arrangement.counts.get_mut(severity_index(severity)) {
                 *count = count.saturating_add(1);
             }
         }
+        arrangement.sort(snapshot, view);
+        let ids = arrangement.rows.iter().enumerate().filter_map(|(row, position)| Some((snapshot.entries().get(*position)?.id, row)));
+        arrangement.positions = ids.collect();
         arrangement
+    }
+
+    /// Sorts the rows by the columns that `view` names. What is equal in all of them keeps the order of the list (ERRORLIST-016).
+    fn sort(&mut self, snapshot: &ErrorListSnapshot, view: &ErrorListView) {
+        // The column that decides first is sorted by last, since equal ones keep their order.
+        for (column, direction) in view.showing.sortings.iter().rev() {
+            let values: Vec<SortValue<'_>> = snapshot.entries().iter().map(|listed| column.sort_value(listed)).collect();
+            direction.sort_by_key(&mut self.rows, |position| values.get(*position).copied().unwrap_or(SortValue::Number(0)));
+        }
     }
 
     /// Returns the text that was searched for, in small letters.

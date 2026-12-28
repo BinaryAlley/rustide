@@ -13,4 +13,5 @@ mod scope;
 mod search;
 mod selecting_entries;
 mod severity_buttons;
+mod sorting;
 mod toolbar;

@@ -13,6 +13,9 @@ pub enum ColumnListPointerEvent<K> {
         /// The identifier of the column.
         column: &'static str,
     },
+    /// The user clicked the heading of the column with this id with Shift held, to sort by it behind the columns before. Only a list that was asked to tells it
+    /// ([`crate::ColumnList::with_added_sortings`]).
+    SortingAdded(&'static str),
     /// The pointer came onto a row, or left the last one with `None`. Only a list that was asked to tells it ([`crate::ColumnList::with_hovered_rows`]).
     RowHovered(Option<K>),
 }

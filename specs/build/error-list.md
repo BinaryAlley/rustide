@@ -91,7 +91,9 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 - **ERRORLIST-016** (stage 2) — Clicking a heading sorts by that column, clicking it again turns the order around; with
   Shift held, the column is added as a further one (public documentation). A small arrow in the heading shows the
   direction (observed). Lines sort as numbers, text ignoring case, and what is equal keeps the order of ERRORLIST-015
-  (decision). The glyph column sorts by severity.
+  (decision). The glyph column sorts by severity. A third click gives back the order of ERRORLIST-015, as in the Task
+  List, and with Shift held it takes the column out again. The order is no filter: Clear All Filters leaves it, and it is
+  not kept when Rustide ends (decision, 2026-12-28).
 - **ERRORLIST-017** (stage 2) — Dragging the line between two headings changes a column's width (inferred), and dragging
   a heading moves its column (public documentation; both asked for by the operator, 2026-12-24). Both work as
   [../shell/list-columns.md](../shell/list-columns.md) says (LISTCOL-001 to LISTCOL-012). The column of the glyph can be
