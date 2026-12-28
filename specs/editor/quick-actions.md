@@ -94,7 +94,8 @@ Each requirement names its source: **observed**, **documented** (public document
   - A change of several files shows each file's name above its lines, the active file first (decision). At most 2,000 lines are shown, then a line
     says how many are left out (decision). A line is cut after 1,000 columns (decision).
   - The indentation that all shown lines of a file have in common is left out (observed), and the code has the zoom of the editor (observed).
-  - The id is a link when the diagnostic has an address of help, and a plain text otherwise (decision). The link runs `edit.open-quick-action-help`, which
+  - The id is a link when the diagnostic has an address of help, and a plain text otherwise (decision). Only a whole address that begins with
+    `https://` or `http://`, names a computer and has no space, quotation mark or control character counts as one (decision, 2026-12-28). The link runs `edit.open-quick-action-help`, which
     opens the page in the browser and leaves the menu open. It starts a program, so an agent needs the permission **Run Programs** (decision).
   - The button that unfolds a long message is called "Show more", and "Show less" afterwards (decision).
   - What the preview got is used when the row is chosen, so nothing is worked out twice (QUICKACT-026).
@@ -154,7 +155,8 @@ Each requirement names its source: **observed**, **documented** (public document
   one as a list of changes by file; and applies it by `edit.apply-quick-action`, which takes the numbers of the list and of the action from the state (decision), with the same outcomes and undo. No
   permission is needed, since undo takes it back and nothing is saved; QUICKACT-030 has the exceptions. While a preview is on the screen, `preview` in the
   state of the document has the `action`, its `files` with `path` and `lines` (`change`: `same`, `removed`, `added` or `gap`, and `text`), and
-  `omittedLineCount` (decision).
+  `omittedLineCount` (decision). `edit.select-quick-action` (stage 2) takes the same numbers and selects that row of the open menu, a submenu's row
+  too, which shows its preview; it needs no permission (decision, 2026-12-28).
 - **QUICKACT-019** — **Settings** (decision). "Show preview for rename tracking" (OPTCSHARP-004, on as seen) shows the preview of
   QUICKACT-015's row; its stage is with this feature. No other setting of `specs/options/` belongs to the glyph or the menu.
 - **QUICKACT-020** — **Files without a language service** have no glyph, and the command is disabled (decision).
@@ -234,7 +236,8 @@ request is answered exactly once, a cancelled one too.
 - **QUICKACT-030** — **Agents** (decision, 2026-12-25). `edit.apply-quick-action` needs no permission (QUICKACT-018), since every change is unsaved in an open document. It is refused as a whole, before a file is opened or changed, when one lies outside the agent's
   folders, links resolved first, or is closed to agents (FINDFILES-064); so is the preview, which would show its text. The answer names no such file. When MCP is switched off, or the
   agent's connection ends, before the change is made, the action is given up and nothing changes: it has not started to change anything, so nothing is left halfway (MCPOPTIONS-041; decision, 2026-12-28). An action of stage 5 needs **Rename and Move Files** when it moves or renames a file; making a new one is
-  harmless (FILEOP-211). A name typed over writes closed files as a rename does and needs what RENAME-034 says.
+  harmless (FILEOP-211). What went wrong with an action can name a closed file, in words of ours or of the language service: an agent then reads,
+  everywhere, a sentence without its name, judged when it reads, as FILECMD-053 has it, and also when a person had started the action (decision, 2026-12-28). A name typed over writes closed files as a rename does and needs what RENAME-034 says.
 
 ## Measurements
 
