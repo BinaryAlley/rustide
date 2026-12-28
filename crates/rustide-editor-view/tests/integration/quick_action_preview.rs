@@ -12,6 +12,7 @@ use rustide_user_interface::{CommandDispatcher, StateRegistry, WebPageOpener, We
 use serde_json::{Value, json};
 
 use crate::{
+    previewed_changes::is_dialog_open,
     quick_action_menu::{ADDED, AgentInFolder, HASH_OF_NOTHING, actions, active_file, change_at_start, open_document, status_bar, text_of_call},
     quick_actions::{SAMPLE, action, shell_with_actions, wait},
     text_surface_shell::{SurfaceShell, offsets},
@@ -40,8 +41,19 @@ impl WebPageOpener for RecordedPages {
     }
 }
 
+/// What Enter does after some keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chosen {
+    /// It opens the help of the id.
+    Help,
+    /// It applies the row.
+    Row,
+    /// It opens the dialog Preview Changes.
+    Dialog,
+}
+
 /// Presses `keys` and lets the row that is selected then rest long enough.
-fn press_and_rest(shell: &mut SurfaceShell, keys: &str) {
+pub(crate) fn press_and_rest(shell: &mut SurfaceShell, keys: &str) {
     shell.window.simulate_keystrokes(keys);
     shell.draw();
     wait(&shell.fixture, 200);
@@ -298,18 +310,18 @@ fn shell_with_help(help: Option<&str>) -> Option<(SurfaceShell, Arc<FakeLanguage
     Some((shell, service, pages))
 }
 
-/// Covers QUICKACT-009 and QUICKACT-010: Right goes to the id in the heading, where Enter opens its help, Left goes back to the row, and without help there is
-/// no link.
+/// Covers QUICKACT-009 to QUICKACT-011: Right goes to the id in the heading, where Enter opens its help, and Left goes back to the row, which Enter applies.
+/// Without help the id is no link, so Right goes to the one that opens the dialog Preview Changes.
 #[test]
 fn menu_when_the_keys_go_to_the_id_should_open_its_help() {
     let cases = [
-        ("right enter", Some(HELP), true),
-        ("right left enter", Some(HELP), false),
-        ("right enter", None, false),
+        ("right enter", Some(HELP), Chosen::Help),
+        ("right left enter", Some(HELP), Chosen::Row),
+        ("right enter", None, Chosen::Dialog),
         // What is no whole address of a web page would not be opened, so there is no link either.
-        ("right enter", Some("https://example.com/a b"), false),
+        ("right enter", Some("https://example.com/a b"), Chosen::Dialog),
     ];
-    for (keys, help, is_opened) in cases {
+    for (keys, help, chosen) in cases {
         // Arrange
         let (mut shell, _, pages) = shell_with_help(help).expect("the file opens");
 
@@ -318,8 +330,9 @@ fn menu_when_the_keys_go_to_the_id_should_open_its_help() {
         shell.draw();
 
         // Assert
-        assert_eq!(pages.0.lock().as_slice(), if is_opened { [HELP].as_slice() } else { &[] }, "keys: {keys}, help: {help:?}");
-        assert_eq!(shell.fixture.text() == SAMPLE, is_opened, "keys: {keys}, help: {help:?}: Enter on the row applies it");
+        assert_eq!(pages.0.lock().as_slice(), if chosen == Chosen::Help { [HELP].as_slice() } else { &[] }, "keys: {keys}, help: {help:?}");
+        assert_eq!(shell.fixture.text() != SAMPLE, chosen == Chosen::Row, "keys: {keys}, help: {help:?}: Enter on the row applies it");
+        assert_eq!(is_dialog_open(&shell), chosen == Chosen::Dialog, "keys: {keys}, help: {help:?}: Enter on the link below opens the dialog");
     }
 }
 

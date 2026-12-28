@@ -106,6 +106,37 @@ Each requirement names its source: **observed**, **documented** (public document
   view "Preview Code Changes:" with the file as it would be, and the buttons Apply (default) and Cancel. Selecting a change
   shows its place. The product draws it white; Rustide draws it in the theme (decision).
 
+  In detail (observed 2026-12-28, question 6; decisions of 2026-12-28 where marked):
+  - *Opening*: the link "Preview changes" stands at the bottom of the preview box and stays in view when the code scrolls. Right goes from the row to the first link of
+    the box, which is the one to the help when there is one, and from there to the next; Left goes the same way back and then to the row (decision for the order). The link
+    that the keys are at is underlined, and Enter or a click opens the dialog. The menu closes. The dialog can also be opened for an action whose preview is not there: its changes are asked for first, and Esc gives that up
+    (decision). When they turn out to be nothing or not possible, or the text has changed by then, no dialog opens and the status bar says why (decision).
+  - *Tree*: "Changes", below it a row for each file, the active one first, and below that a row for each changed place with its first line of text without its
+    indentation, cut after 1,000 characters, or "(empty lines)" when it has no text (decision for both). Lines that follow each other and are changed are one place. All is unfolded and the first row is selected; a row can be folded (decision). There are no
+    check boxes here. A long row is not cut, and the tree scrolls to the side.
+  - *Code*: the whole file as it would be, in an editor that cannot be changed. Every changed place is on dark blue in a thin gray frame, line by line, from the first
+    character that is no space to the end of the line; an empty line has no mark. A place where text only goes away has the first line of that as its row, and no
+    mark in the code (decision).
+  - *Going to a place*: the caret of the code goes to the start of the selected place, which scrolls to the middle when it is out of view and stays otherwise. "Changes"
+    shows the first place of the first file, and the row of a file its first place (decision). Long lines are not wrapped, since the editor cannot do that yet; the code
+    scrolls to the side (decision).
+  - *Keys*: the focus begins in the tree. Tab goes to the code, Apply, Cancel and back to the tree, Shift+Tab the other way. Enter applies from the tree and from the code (decision
+    for the code), Esc cancels and goes back to the text, not to the menu.
+  - *Window*: 544 x 404 px at first, resizable. Space that is added goes to the code (decision). It has no help button, since there is no help to open (decision).
+  - *Apply* does what choosing the action does (QUICKACT-012) and closes the dialog. When a file has changed while the dialog was open, nothing is changed and the status bar says
+    why, as for any other action whose text has moved on (decision). The dialog closes then too, since what it shows is not true any more.
+  - *Commands* (decision): `edit.preview-quick-action-changes` opens it, with the numbers that `edit.apply-quick-action` takes; `edit.select-previewed-change` selects the row with
+    the number `row`; `edit.toggle-previewed-change` folds or unfolds it; `edit.apply-previewed-changes` and `edit.cancel-previewed-changes` are the buttons. None needs a
+    permission (QUICKACT-018). One dialog is open at a time.
+  - *State* (decision): `editor.previewed-changes` has the `title`, the `heading`, the `rows` of the tree with their number, depth, kind, text, whether they are folded and, for a place, its
+    first and last line; the selected `row`; and `code` with the `path` and the `text` of the file that is shown and the `line` of its caret. It is `null` while no dialog is
+    open. When one of the files is closed to the agent that reads it, it has only the `title` and `isClosedToYou`, and that agent cannot select a row or apply (QUICKACT-030). It can cancel.
+  - *Another one* (decision, 2026-12-28): while the dialog is open, opening it for another action is refused with a reason, for a person and an agent, as FILEOP-032 has it. One whose
+    changes were still asked for by then does not open either. So the dialog on the screen never changes under whoever is about to press Enter.
+  - *Whose limits count* (decision, 2026-12-28): those of whoever reads, selects or applies, at that moment, never of whoever opened the dialog. A person can apply what an agent
+    has opened. A dialog that an agent has asked for does not open any more when MCP is switched off or the connection of the agent ends before its changes are there; one that is open
+    stays, since it belongs to the screen. Links are resolved anew at Apply; what the dialog shows is judged by where its text was read from. What a closed dialog refuses is told in the same words whichever row is named, so that an agent does not learn how many there are.
+
 ### Applying
 
 - **QUICKACT-012** — **Applying** (observed) closes the menu, changes the code at once and leaves the caret at its place in the code.
@@ -260,7 +291,8 @@ At 100% scale and the dark theme. A color stands for a theme token (AGENTS.md ru
 | Link | `#83beeb` |
 | Whole line removed or added | `#3c0000`, `#265e4d` |
 | Line changed in part, removed or added | `#2d0000`, `#15352c`; its changed words `#3c0000` framed `#ff6666`, and `#265e4d` framed `#76923c` |
-| Preview Changes dialog | 544 x 404 px at first, can be resized |
+| Preview Changes dialog | 544 x 404 px at first, can be resized; tree 523 x 105 px, code 523 x 170 px, both 10 px from the edges; buttons 86 x 24 px, 7 px apart |
+| Changed place in its code | dark blue ground `#1a1a3a`, frame 1 px `#646464` |
 
 Captures: 2026-12-25-02-55-13.png and 2026-12-25-02-55-15.png (missing using, previews), 2026-12-25-02-55-35.png (applied),
 2026-12-25-02-55-41.png (unused using), 2026-12-25-02-55-57.png (interface), 2026-12-25-02-56-26.png (method),

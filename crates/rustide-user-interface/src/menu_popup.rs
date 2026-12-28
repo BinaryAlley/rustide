@@ -90,8 +90,8 @@ pub struct MenuPopup {
     over_text: Option<TextUnderMenu>,
     /// What stands beside the selected row.
     side: Option<MenuSide>,
-    /// Whether the keys have gone to the link in there.
-    is_at_link: bool,
+    /// The number of the link in there that the keys are at, if they have gone to one.
+    link: Option<usize>,
 }
 
 /// The text in which a menu has opened at the caret (QUICKACT-009).
@@ -206,7 +206,7 @@ impl MenuPopup {
             panel_scrolls: vec![ScrollHandle::new()],
             over_text: None,
             side: None,
-            is_at_link: false,
+            link: None,
         }
     }
 
@@ -263,7 +263,7 @@ impl MenuPopup {
             panel_scrolls: vec![ScrollHandle::new()],
             over_text: None,
             side: None,
-            is_at_link: false,
+            link: None,
         }
     }
 
@@ -304,7 +304,7 @@ impl MenuPopup {
     /// Puts `side` beside the selected row of a menu over a text, or takes away what is there. It also goes when another row is selected.
     pub fn set_side(&mut self, side: Option<MenuSide>, context: &mut Context<'_, Self>) {
         self.side = side;
-        self.is_at_link = false;
+        self.link = None;
         context.notify();
     }
 
@@ -340,7 +340,7 @@ impl MenuPopup {
     fn follow_selection(&mut self, before: &(Vec<usize>, Option<usize>)) {
         if *before != self.selection() {
             self.side = None;
-            self.is_at_link = false;
+            self.link = None;
         }
     }
 
@@ -518,6 +518,11 @@ impl MenuPopup {
         true
     }
 
+    /// Returns the link of the box beside the menu that Right goes to, or `None` when it has none.
+    fn link_after(&self) -> Option<usize> {
+        self.side.as_ref()?.link_after(self.link)
+    }
+
     /// Handles a key that a menu over a text takes in its own way (QUICKACT-009), and returns whether it did.
     fn press_key_over_text(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) -> bool {
         let Some(text) = self.over_text.clone() else { return false };
@@ -537,13 +542,13 @@ impl MenuPopup {
                 self.open_submenu(marked.unwrap_or_default());
                 self.mark_first_row(context);
             }
-            "right" if self.side.as_ref().is_some_and(MenuSide::has_link) => self.is_at_link = true,
-            "enter" if self.is_at_link => {
-                if let Some(side) = self.side.clone() {
-                    side.open_link(context);
+            "right" if self.link_after().is_some() => self.link = self.link_after(),
+            "enter" if self.link.is_some() => {
+                if let Some((side, link)) = self.side.clone().zip(self.link) {
+                    side.open_link(link, context);
                 }
             }
-            "left" if self.is_at_link => self.is_at_link = false,
+            "left" if self.link.is_some() => self.link = self.link.and_then(|link| link.checked_sub(1)),
             "left" => {
                 self.close_submenu();
             }
@@ -985,17 +990,17 @@ impl Render for MenuPopup {
             depth += 1;
         }
         if let (Some(side), Some(menu)) = (self.side.clone(), last_menu) {
-            root = root.child(deferred(render_side(&side, menu, self.is_at_link, window, context)).with_priority(3 + depth));
+            root = root.child(deferred(render_side(&side, menu, self.link, window, context)).with_priority(3 + depth));
         }
         root
     }
 }
 
-/// Returns `side`, whose link is marked when `is_at_link`, beside a menu: its place, and the top of its first row in there.
-fn render_side(side: &MenuSide, (menu, first_row_top): (Bounds<Pixels>, Pixels), is_at_link: bool, window: &mut Window, app: &mut App) -> AnyElement {
+/// Returns `side`, whose link number `link` is marked, beside a menu: its place, and the top of its first row in there.
+fn render_side(side: &MenuSide, (menu, first_row_top): (Bounds<Pixels>, Pixels), link: Option<usize>, window: &mut Window, app: &mut App) -> AnyElement {
     let (room, upper_edge) = (window.viewport_size(), to_pixels(ActiveTheme::of(app).metrics.menu_strip_height));
     // The box takes the presses, which would close the menu beneath it.
-    let mut content = div().occlude().child(side.render(room_beside(menu, upper_edge, room), is_at_link, window, app)).into_any_element();
+    let mut content = div().occlude().child(side.render(room_beside(menu, upper_edge, room), link, window, app)).into_any_element();
     let placed = canvas(
         move |_, prepaint_window, prepaint_app| {
             let taken = content.layout_as_root(size(AvailableSpace::MaxContent, AvailableSpace::MaxContent), prepaint_window, prepaint_app);

@@ -19,7 +19,7 @@ use rustide_workspace::SourcePosition;
 
 use crate::{
     EditorView,
-    compared_editor::ComparedRole,
+    compared_editor::{ComparedRole, LoneText},
     editor_geometry::{EditorGeometry, RowSize, rows_to_hold, to_float},
     editor_view::{STRUCTURE_DELAY, TextSource},
     embedded_drag::EmbeddedEdges,
@@ -233,6 +233,11 @@ impl Embedding {
         self.inside.as_ref().is_some_and(|inside| inside.compared.is_none())
     }
 
+    /// Returns whether this editor shows the text that a file would have after a change (QUICKACT-011).
+    pub(crate) fn is_after_change(&self) -> bool {
+        self.compared_role().is_some_and(|role| role.lone == Some(LoneText::AfterChange))
+    }
+
     /// Returns whether this editor is drawn between the lines of another one: an embedded editor, or one of a comparison there. It then has no navigation bar,
     /// zoom box and reference hints of its own (PEEK-005, COMPARE-087).
     pub(crate) fn is_between_lines(&self) -> bool {
@@ -281,9 +286,14 @@ impl Embedding {
             return Ok(());
         }
         let file = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
-        let is_beside_notes = inside.compared.as_ref().is_some_and(|role| role.is_beside_notes);
+        let lone = inside.compared.as_ref().and_then(|role| role.lone);
         Err(match side {
-            Some(_) if is_beside_notes => format!("This tab shows {file} read-only, with notes beside its lines. Open the file to edit it."),
+            Some(_) if lone == Some(LoneText::BesideNotes) => {
+                format!("This tab shows {file} read-only, with notes beside its lines. Open the file to edit it.")
+            }
+            Some(_) if lone == Some(LoneText::AfterChange) => {
+                format!("This shows {file} as it would be after the change. It cannot be edited here.")
+            }
             Some(_) => format!("This is an earlier version of {file}, which cannot be changed. Edit the text at the right."),
             None => format!("The peek view shows {file} read-only. Promote it to a document to edit it."),
         })

@@ -15,6 +15,7 @@ use crate::{
     comparison_access::{ViewFinder, after_look},
     embedded_editor::editor_with_keyboard,
     focused_commands::FocusedAction,
+    previewed_changes::PreviewedChanges,
 };
 
 /// The key context of the editor: its commands' shortcuts work only while an editor holds the focus.
@@ -534,9 +535,27 @@ pub(crate) fn text_with_notes(entry: &DocumentEntry, app: &App) -> Option<Entity
 /// Returns the editor of the open document at `path`, or the part of the active document that has the keyboard when `path` is `None`, or why there is
 /// none.
 pub(crate) fn target_editor(path: Option<&str>, app: &App) -> Result<Entity<EditorView>, String> {
+    if path.is_none()
+        && let Some(code) = previewed_code(app)?
+    {
+        return Ok(code);
+    }
     let editor = document_editor(path, app)?;
     // A command that names no document acts on the part of the active one that has the keyboard (PEEK-013).
     if path.is_none() { editor_with_keyboard(editor, app) } else { Ok(editor) }
+}
+
+/// Returns the editor in the dialog Preview Changes while that has the keyboard, which then takes the place of the active document (QUICKACT-011).
+///
+/// # Errors
+///
+/// Returns that its text is closed to the agent that wants it.
+pub(crate) fn previewed_code(app: &App) -> Result<Option<Entity<EditorView>>, String> {
+    let code = PreviewedChanges::code_with_keyboard(app);
+    if let Some(editor) = &code {
+        editor.read(app).check_text_may_be_taken(app)?;
+    }
+    Ok(code)
 }
 
 /// Returns the editor of the open document at `path`, or of the active document when `path` is `None`, or why there is none. It is never an editor

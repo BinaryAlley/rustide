@@ -11,7 +11,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_language::{ChangedFile, QuickAction, QuickActionChanges, QuickActionId, QuickActionKind, QuickActionListId};
 use rustide_platform::is_same_path;
 use rustide_user_interface::{CommandDispatcher, FileAccess, MenuPopup, MenuSide, SystemEncoding, main_document_well};
@@ -21,11 +21,13 @@ use serde_json::{Value, json};
 use crate::{
     EditorView,
     editor_commands::target_editor,
+    editor_view::report,
     language_support::classifier_for,
     quick_action_application::{APPLY_PARAMETERS, ChosenAction, DOES_NOT_FIT, ask_for_changes, file_edits, nothing_message, number, obstacle_message},
+    quick_action_change_preview::PREVIEW_QUICK_ACTION_CHANGES,
     quick_action_help::OPEN_QUICK_ACTION_HELP,
     quick_action_preview::{FileToPreview, QuickActionPreview},
-    quick_action_preview_box::{PreviewHeading, QuickActionPreviewBox, preview_element},
+    quick_action_preview_box::{OpenLink, PreviewHeading, PreviewLinks, QuickActionPreviewBox, preview_element},
     quick_actions::AskedActions,
 };
 
@@ -149,7 +151,7 @@ impl EditorView {
     }
 
     /// Returns `files` with what their preview needs: the texts of those that are open and what gives them colors, the one of this editor first.
-    fn files_to_preview(&self, files: &[ChangedFile], app: &App) -> Vec<FileToPreview> {
+    pub(crate) fn files_to_preview(&self, files: &[ChangedFile], app: &App) -> Vec<FileToPreview> {
         let own_path = self.file_path();
         let open_text = |path: &Path| {
             if is_same_path(path, own_path) {
@@ -223,9 +225,9 @@ async fn show_changes(
             return;
         }
     };
-    let help = CommandArguments::default().with("list", chosen.list.get().to_string()).with("action", chosen.action.id.get().to_string());
-    let help = path.map_or_else(|| help.clone(), |path| help.clone().with("path", path));
-    let side = side_of(&preview, heading, zoom, help, context);
+    let named = CommandArguments::default().with("list", chosen.list.get().to_string()).with("action", chosen.action.id.get().to_string());
+    let named = path.map_or_else(|| named.clone(), |path| named.clone().with("path", path));
+    let side = side_of(&preview, heading, zoom, named, context);
     let kept = view.update(context, |this, _| {
         if let Some(selected) = &mut this.quick_actions.selected {
             selected.shown = Some(preview);
@@ -238,25 +240,35 @@ async fn show_changes(
     }
 }
 
-/// Returns `preview` below `heading` as what stands beside the menu. Its link runs the command that opens the help, with the arguments `help`.
+/// Returns `preview` below `heading` as what stands beside the menu. Its links run the commands that open the help and
+/// the dialog Preview Changes, with the arguments `named`.
 fn side_of(
     preview: &QuickActionPreview,
     heading: Option<PreviewHeading>,
     zoom: rustide_editor::ZoomLevel,
-    help: CommandArguments,
+    named: CommandArguments,
     context: &mut AsyncApp,
 ) -> MenuSide {
-    let open_help = move |app: &mut App| {
-        let arguments = help.clone();
+    let links = PreviewLinks { open_help: opener(OPEN_QUICK_ACTION_HELP, named.clone()), open_changes: opener(PREVIEW_QUICK_ACTION_CHANGES, named) };
+    let has_help = heading.as_ref().is_some_and(|shown| shown.has_help);
+    let PreviewLinks { open_help, open_changes } = links.clone();
+    let shown = context.new(|_| QuickActionPreviewBox::new(preview, heading, zoom, links));
+    let side = MenuSide::of_links(move |largest, link, _, app| preview_element(&shown, largest, link, app));
+    let side = if has_help { side.with_link(move |app| open_help(app)) } else { side };
+    side.with_link(move |app| open_changes(app))
+}
+
+/// Returns what runs `command` with `arguments` for a link.
+fn opener(command: CommandId, arguments: CommandArguments) -> OpenLink {
+    Rc::new(move |app| {
+        let arguments = arguments.clone();
         // The menu is being updated, and the command reads the editor to which it belongs.
         app.defer(move |later_app| {
-            let outcome = CommandDispatcher::run(OPEN_QUICK_ACTION_HELP, &arguments, later_app);
-            tracing::debug!(?outcome, "the help about what a quick action fixes was asked for");
+            let outcome = CommandDispatcher::run(command, &arguments, later_app);
+            tracing::debug!(%command, ?outcome, "a link beside the menu of the quick actions was chosen");
+            if let CommandOutcome::Failed { message } = outcome {
+                report(later_app, message);
+            }
         });
-    };
-    let has_link = heading.as_ref().is_some_and(|shown| shown.has_help);
-    let clicked = open_help.clone();
-    let shown = context.new(|_| QuickActionPreviewBox::new(preview, heading, zoom, clicked));
-    let side = MenuSide::new(move |largest, is_at_link, _, app| preview_element(&shown, largest, is_at_link, app));
-    if has_link { side.with_link(open_help) } else { side }
+    })
 }

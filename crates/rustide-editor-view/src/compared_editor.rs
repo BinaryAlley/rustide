@@ -31,16 +31,25 @@ use crate::{
 /// Which side of a comparison has the keyboard, shared by the comparison and its two editors.
 pub(crate) type KeyboardSide = Rc<Cell<ComparedSide>>;
 
+/// Why there is no other text beside one that is shown as in a comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoneText {
+    /// A margin with notes is there instead (GITLINK-041).
+    BesideNotes,
+    /// It is the text that a file would have after a change (QUICKACT-011).
+    AfterChange,
+}
+
 /// What an editor knows about the comparison that it is in.
 pub(crate) struct ComparedRole {
     /// Which of the texts it shows.
     pub(crate) side: ComparedSide,
     /// Whether the text is a version that no document has, such as one from Git, and not that of an open document.
     is_version: bool,
-    /// Whether the comparison is between the lines of a document, and not in a tab.
+    /// Whether the comparison is between the lines of a document or in a dialog, and not in a tab.
     pub(crate) is_between_lines: bool,
-    /// Whether there is no other text, but a margin with notes (GITLINK-041).
-    pub(crate) is_beside_notes: bool,
+    /// Why there is no other text, or `None` in a comparison of two.
+    pub(crate) lone: Option<LoneText>,
     /// How often it was looked up for a command where the path leads, while the text is beside a margin with notes.
     pub(crate) look_count: u64,
     /// The number of the newest of those looks that has ended.
@@ -66,7 +75,7 @@ impl ComparedRole {
             side,
             is_version: false,
             is_between_lines: false,
-            is_beside_notes: false,
+            lone: None,
             look_count: 0,
             newest_look: 0,
             keyboard,
@@ -80,7 +89,13 @@ impl ComparedRole {
 
     /// Returns the role of an editor that is alone beside a margin with notes. `keyboard` says that its side has the keyboard, and never changes.
     pub(crate) fn beside_notes(keyboard: KeyboardSide) -> Self {
-        Self { is_beside_notes: true, ..Self::new(ComparedSide::Left, keyboard) }
+        Self { lone: Some(LoneText::BesideNotes), ..Self::new(ComparedSide::Left, keyboard) }
+    }
+
+    /// Returns the role of an editor that is alone with the text that a file would have after a change. `keyboard` says that its side has the keyboard, and
+    /// never changes.
+    pub(crate) fn changed_text(keyboard: KeyboardSide) -> Self {
+        Self { lone: Some(LoneText::AfterChange), is_between_lines: true, ..Self::new(ComparedSide::Left, keyboard) }
     }
 }
 
@@ -397,9 +412,11 @@ impl EditorView {
         outcome
     }
 
-    /// Lets the text have no regions that can be collapsed, when it is one of a comparison (COMPARE-038).
+    /// Lets the text have no regions that can be collapsed, when it is one of a comparison (COMPARE-038) and not alone in a
+    /// dialog.
     pub(crate) fn stop_outlining_in_comparison(&mut self) {
         if self.compared_side().is_some()
+            && !self.embedding.is_after_change()
             && let Ok(model) = self.model_mut()
         {
             model.stop_outlining();

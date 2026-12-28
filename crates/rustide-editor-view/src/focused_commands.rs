@@ -6,7 +6,7 @@ use rustide_user_interface::{EditTarget, TextField};
 
 use crate::{
     EditorView,
-    editor_commands::{CaretAction, EditAction, EditorAction, editor_in_use, text_with_notes},
+    editor_commands::{CaretAction, EditAction, EditorAction, editor_in_use, previewed_code, text_with_notes},
     embedded_editor::editor_with_keyboard,
 };
 
@@ -62,6 +62,9 @@ impl FocusedAction {
     /// Returns whether it, the command `id`, can do something where the user works right now. An agent that may not read the text field there learns only when
     /// it runs the command that it cannot, and never whether anything is selected (DEBUGRUN-082).
     pub(crate) fn is_enabled(self, id: CommandId, app: &App) -> bool {
+        if let Ok(Some(_)) = previewed_code(app) {
+            return matches!(self, Self::Copy | Self::SelectAll);
+        }
         let is_ready = match EditTarget::current(app) {
             Some(EditTarget::TextField(field)) => {
                 let field = field.read(app);
@@ -107,6 +110,9 @@ impl FocusedAction {
     ///
     /// Returns why it does nothing: nothing it could change has the focus.
     pub(crate) fn run_or_editor(self, id: CommandId, app: &mut App) -> Result<Option<Entity<EditorView>>, String> {
+        if let Some(code) = previewed_code(app)? {
+            return Ok(Some(code));
+        }
         match EditTarget::current(app) {
             Some(EditTarget::TextField(field)) => self.run_on_field(&field, app).map(|()| None),
             Some(EditTarget::Document(entry)) => editor_in_use(&entry, app).and_then(|editor| editor_with_keyboard(editor, app)).map(Some),

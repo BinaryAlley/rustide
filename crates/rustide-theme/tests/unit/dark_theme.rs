@@ -1462,3 +1462,20 @@ fn dark_theme_when_called_should_give_the_preview_of_a_quick_action_its_room() {
     assert!(colors.quick_action_arrow_border.brightness() > colors.menu_fill.brightness());
     assert!(colors.quick_action_heading_line.brightness() > colors.menu_fill.brightness());
 }
+
+/// Covers QUICKACT-011: a changed place stands out from the text around it by its ground and its frame, and the parts fit into the smallest dialog.
+#[test]
+fn dark_theme_when_changes_are_previewed_should_tell_the_changed_places_apart() {
+    // Act
+    let theme = dark_theme();
+    let (metrics, colors) = (theme.metrics, theme.colors);
+
+    // Assert
+    assert_ne!(colors.previewed_change_fill, colors.editor_surface);
+    assert!(colors.previewed_change_border.brightness() > colors.previewed_change_fill.brightness());
+    let buttons = metrics.previewed_changes_button_width.get() * 2.0 + metrics.previewed_changes_button_gap.get() + metrics.previewed_changes_inset.get() * 2.0;
+    assert!(buttons < metrics.previewed_changes_minimum_width.get());
+    assert!(metrics.previewed_changes_minimum_width.get() < metrics.previewed_changes_width.get());
+    assert!(metrics.previewed_changes_tree_height.get() < metrics.previewed_changes_minimum_height.get());
+    assert!(metrics.previewed_changes_minimum_height.get() < metrics.previewed_changes_height.get());
+}

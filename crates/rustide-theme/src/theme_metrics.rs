@@ -539,6 +539,24 @@ pub struct ThemeMetrics {
     pub go_to_line_dialog_width: LogicalPixels,
     /// The width of the dialog for a new item (FILEOP-021).
     pub new_item_dialog_width: LogicalPixels,
+    /// The width at which the dialog Preview Changes opens (QUICKACT-011).
+    pub previewed_changes_width: LogicalPixels,
+    /// The height at which that dialog opens.
+    pub previewed_changes_height: LogicalPixels,
+    /// The width down to which that dialog can be made narrower.
+    pub previewed_changes_minimum_width: LogicalPixels,
+    /// The height down to which that dialog can be made lower.
+    pub previewed_changes_minimum_height: LogicalPixels,
+    /// The space between the parts of that dialog and its edges.
+    pub previewed_changes_inset: LogicalPixels,
+    /// The height of the tree with the changed places in that dialog.
+    pub previewed_changes_tree_height: LogicalPixels,
+    /// The width of the buttons of that dialog.
+    pub previewed_changes_button_width: LogicalPixels,
+    /// The height of the buttons of that dialog.
+    pub previewed_changes_button_height: LogicalPixels,
+    /// The space between those buttons.
+    pub previewed_changes_button_gap: LogicalPixels,
     /// The width at which the dialog for references to projects opens (REFS-001).
     pub reference_dialog_width: LogicalPixels,
     /// The height at which that dialog opens.

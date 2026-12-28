@@ -87,13 +87,20 @@ pub(crate) struct AppliedAction {
 pub(crate) struct WaitingCommand {
     /// The number of the operation, for an agent.
     operation: Option<u64>,
+    /// Whether the status bar says why it failed also when it was an agent's, since something on the screen went with it.
+    is_seen: bool,
 }
 
 impl WaitingCommand {
     /// Starts one on behalf of whoever runs commands now.
     pub(crate) fn start(app: &mut App) -> Self {
         let is_of_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
-        Self { operation: is_of_agent.then(|| AgentOperations::start(app)) }
+        Self { operation: is_of_agent.then(|| AgentOperations::start(app)), is_seen: false }
+    }
+
+    /// Lets the status bar say why it failed also when it is an agent's.
+    pub(crate) const fn mark_seen(&mut self) {
+        self.is_seen = true;
     }
 
     /// Returns the number of its operation, if it has one.
@@ -103,6 +110,9 @@ impl WaitingCommand {
 
     /// Tells how it ended. What an agent reads of the reason is decided when it reads, in the status bar too (QUICKACT-030).
     pub(crate) fn end(self, outcome: Result<(), TextByReader>, app: &mut App) {
+        if let (Some(_), true, Err(message)) = (self.operation, self.is_seen, &outcome) {
+            StatusMessage::set_by_reader(app, message.clone());
+        }
         match (self.operation, outcome) {
             (Some(operation), outcome) => AgentOperations::end_by_reader(app, operation, outcome),
             (None, Err(message)) => StatusMessage::set_by_reader(app, message),

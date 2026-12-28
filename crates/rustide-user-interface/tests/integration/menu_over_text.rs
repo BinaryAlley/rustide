@@ -371,6 +371,42 @@ fn simulate_keystrokes_when_enter_is_pressed_at_the_link_should_open_it() {
     }
 }
 
+/// Covers QUICKACT-009 and QUICKACT-011: Right goes through the links of the box in order and stays at the last, Left goes back, and Enter opens the one that
+/// the keys are at.
+#[test]
+fn simulate_keystrokes_when_the_box_has_several_links_should_go_through_them_in_order() {
+    let cases: [(&str, Option<usize>, &[&str]); 6] = [
+        ("right", Some(0), &[]),
+        ("right right", Some(1), &[]),
+        ("right right right", Some(1), &[]),
+        ("right right left", Some(0), &[]),
+        ("right right left left", None, &[]),
+        ("right right enter", Some(1), &["second link"]),
+    ];
+    for (keys, expected_link, expected) in cases {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (popup, mut window, happened) = open_popup(&mut context, rows(), px(100.0));
+        let marked = Rc::new(RefCell::new(None));
+        let (shown, first, second) = (Rc::clone(&marked), Rc::clone(&happened), Rc::clone(&happened));
+        let side = MenuSide::of_links(move |_, link, _, _| {
+            shown.replace(link);
+            div().w(px(200.0)).h(px(90.0)).into_any_element()
+        });
+        let side = side.with_link(move |_| first.borrow_mut().push("first link".to_owned()));
+        let side = side.with_link(move |_| second.borrow_mut().push("second link".to_owned()));
+        popup.update(&mut window, |menu, popup_context| menu.set_side(Some(side), popup_context));
+
+        // Act
+        window.simulate_keystrokes(keys);
+        draw(&mut window);
+
+        // Assert
+        assert_eq!(*marked.borrow(), expected_link, "keys: {keys}");
+        assert_eq!(happened.borrow().as_slice(), expected, "keys: {keys}");
+    }
+}
+
 /// Covers QUICKACT-010: a press in the box beside the menu does not close the menu.
 #[test]
 fn simulate_click_when_it_is_in_the_box_beside_the_menu_should_leave_the_menu_open() {

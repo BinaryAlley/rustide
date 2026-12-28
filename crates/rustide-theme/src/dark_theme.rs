@@ -75,6 +75,8 @@ const fn dark_colors() -> ThemeColors {
         quick_action_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),           // QUICKACT-004
         quick_action_arrow_border: ThemeColor::rgb(0x64, 0x56, 0xBF),     // QUICKACT-010
         quick_action_heading_line: ThemeColor::rgb(0xA0, 0xA0, 0xA0),     // QUICKACT-010
+        previewed_change_fill: ThemeColor::rgb(0x1A, 0x1A, 0x3A),         // QUICKACT-011
+        previewed_change_border: ThemeColor::rgb(0x64, 0x64, 0x64),       // QUICKACT-011
         inheritance_menu_heading_fill: ThemeColor::rgb(0x33, 0x33, 0x33), // THEMEDARK-334
         inheritance_menu_scroll_arrow: ThemeColor::rgb(0x99, 0x99, 0x99), // THEMEDARK-334
         scroll_bar_track: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
@@ -717,6 +719,15 @@ const fn dark_metrics() -> ThemeMetrics {
         dialog_text_box_text_inset: LogicalPixels::new(5.0),
         go_to_line_dialog_width: LogicalPixels::new(300.0),
         new_item_dialog_width: LogicalPixels::new(460.0),
+        previewed_changes_width: LogicalPixels::new(544.0),
+        previewed_changes_height: LogicalPixels::new(404.0),
+        previewed_changes_minimum_width: LogicalPixels::new(320.0),
+        previewed_changes_minimum_height: LogicalPixels::new(300.0),
+        previewed_changes_inset: LogicalPixels::new(10.0),
+        previewed_changes_tree_height: LogicalPixels::new(105.0),
+        previewed_changes_button_width: LogicalPixels::new(86.0),
+        previewed_changes_button_height: LogicalPixels::new(24.0),
+        previewed_changes_button_gap: LogicalPixels::new(7.0),
         reference_dialog_width: LogicalPixels::new(784.0),
         reference_dialog_height: LogicalPixels::new(542.0),
         reference_dialog_minimum_width: LogicalPixels::new(480.0),

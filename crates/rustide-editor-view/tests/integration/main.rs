@@ -74,6 +74,7 @@ mod peek_definition_shared_with_agents;
 mod peek_definition_tab_menu;
 mod pointed_value;
 mod prepared_changes;
+mod previewed_changes;
 mod quick_action_edge_cases;
 mod quick_action_menu;
 mod quick_action_preview;

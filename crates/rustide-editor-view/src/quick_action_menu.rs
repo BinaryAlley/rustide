@@ -13,7 +13,9 @@ use crate::{
     editor_commands::{KEY_CONTEXT, target_editor},
     editor_geometry::EditorArea,
     editor_view::report,
+    previewed_change_commands::register_previewed_changes,
     quick_action_application::{APPLY_QUICK_ACTION, register_apply_quick_action},
+    quick_action_change_preview::register_preview_quick_action_changes,
     quick_action_glyph::GlyphPlace,
     quick_action_help::register_quick_action_help,
     selected_quick_action::register_select_quick_action,
@@ -75,7 +77,9 @@ pub(crate) fn register_quick_actions(app: &mut App) -> Result<(), CommandError> 
     CommandDispatcher::register(app, cancel, Some(Rc::new(run_cancel)))?;
     register_quick_action_help(app)?;
     register_select_quick_action(app)?;
-    register_apply_quick_action(app)
+    register_apply_quick_action(app)?;
+    register_preview_quick_action_changes(app)?;
+    register_previewed_changes(app)
 }
 
 /// Returns the rows for `actions` of the list `list`, with a line between two groups (QUICKACT-007). They name the document at `path`, or none for an editor

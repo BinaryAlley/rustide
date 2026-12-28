@@ -37,6 +37,18 @@ pub(crate) struct FileToPreview {
     pub(crate) classifier: Option<Arc<dyn Classifier>>,
 }
 
+/// A file that a change was compared with.
+pub(crate) struct ComparedFile {
+    /// Its path.
+    pub(crate) path: PathBuf,
+    /// Where the path leads.
+    pub(crate) destination: PathDestination,
+    /// Its text before the change at the left, and after it at the right.
+    pub(crate) comparison: TextComparison,
+    /// What gives its code the colors.
+    classifier: Option<Arc<dyn Classifier>>,
+}
+
 /// What a quick action would change: the changed lines of each file with one line around them, without the indentation that they have in common.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct QuickActionPreview {
@@ -96,26 +108,17 @@ impl QuickActionPreview {
         detection: EncodingDetection,
         is_stopped: &AtomicBool,
     ) -> Result<Option<Self>, String> {
-        let (edits, sources): (Vec<_>, Vec<_>) = files.into_iter().map(|file| (file.edits, (file.open_text, file.classifier))).unzip();
-        let checked = FileToChange::check_all(edits).map_err(|error| error.to_string())?;
         let mut preview = Self { files: Vec::new(), omitted_count: 0 };
         let mut room = MOST_LINES;
-        for (file, (open_text, classifier)) in checked.iter().zip(sources) {
-            let destination = PathDestination::of(file.path());
-            // The same file can be in a change by two paths that lead to it.
-            if file.is_empty() || preview.files.iter().any(|known| known.destination == destination) {
-                continue;
-            }
-            let (before, after) = texts_of(file, open_text, detection)?;
-            let Some(comparison) = TextComparison::try_new(&before, &after, WhiteSpaceAtEnds::Counted, is_stopped) else { return Ok(None) };
-            let (rows, omitted) = rows_of(&comparison, classifier.as_ref(), layout, room);
+        let is_done = compare_files(files, detection, is_stopped, |compared| {
+            let (rows, omitted) = rows_of(&compared.comparison, compared.classifier.as_ref(), layout, room);
             room = room.saturating_sub(rows.iter().filter(|row| matches!(row, PreviewRow::Code(_))).count());
             preview.omitted_count = preview.omitted_count.saturating_add(omitted);
             if !rows.is_empty() || omitted > 0 {
-                preview.files.push(PreviewFile { path: file.path().to_path_buf(), destination, rows });
+                preview.files.push(PreviewFile { path: compared.path, destination: compared.destination, rows });
             }
-        }
-        Ok((!preview.files.is_empty()).then_some(preview))
+        })?;
+        Ok((is_done && !preview.files.is_empty()).then_some(preview))
     }
 
     /// Returns the rows to draw: those of all files, below the names of these when there are several.
@@ -188,8 +191,37 @@ impl PreviewLine {
     }
 }
 
+/// Compares each of `files` with what its change makes of it and hands it to `take`, except for one that stays as it is. A file that is not open is read as
+/// `detection` says. Returns whether that was done for all of them, and `false` when `is_stopped` was set before.
+///
+/// # Errors
+///
+/// Returns why the changes cannot be shown, such as a file that has another text than the one they are for.
+pub(crate) fn compare_files(
+    files: Vec<FileToPreview>,
+    detection: EncodingDetection,
+    is_stopped: &AtomicBool,
+    mut take: impl FnMut(ComparedFile),
+) -> Result<bool, String> {
+    let (edits, sources): (Vec<_>, Vec<_>) = files.into_iter().map(|file| (file.edits, (file.open_text, file.classifier))).unzip();
+    let checked = FileToChange::check_all(edits).map_err(|error| error.to_string())?;
+    let mut known: Vec<PathDestination> = Vec::new();
+    for (file, (open_text, classifier)) in checked.iter().zip(sources) {
+        let destination = PathDestination::of(file.path());
+        // The same file can be in a change by two paths that lead to it.
+        if file.is_empty() || known.contains(&destination) {
+            continue;
+        }
+        known.push(destination.clone());
+        let (before, after) = texts_of(file, open_text, detection)?;
+        let Some(comparison) = TextComparison::try_new(&before, &after, WhiteSpaceAtEnds::Counted, is_stopped) else { return Ok(false) };
+        take(ComparedFile { path: file.path().to_path_buf(), destination, comparison, classifier });
+    }
+    Ok(true)
+}
+
 /// Returns the name of the file at `path`.
-fn name_of(path: &Path) -> String {
+pub(crate) fn name_of(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
