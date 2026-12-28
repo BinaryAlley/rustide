@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.Text;
@@ -15,10 +13,10 @@ namespace Rustide.Host.Languages;
 internal static class QuickActionChanges
 {
     /// <summary>The largest number of files that change.</summary>
-    internal const int MaximumFileCount = 10_000;
+    internal const int MaximumFileCount = ChangedFile.MaximumFileCount;
 
     /// <summary>The largest number of edits in all files together.</summary>
-    internal const int MaximumEditCount = 100_000;
+    internal const int MaximumEditCount = ChangedFile.MaximumEditCount;
 
     /// <summary>The largest number of warnings.</summary>
     internal const int MaximumWarningCount = 20;
@@ -138,17 +136,16 @@ internal static class QuickActionChanges
                 {
                     continue;
                 }
-                OpenDocument? opened = open.GetValueOrDefault(id);
-                if ((opened?.Path ?? before.FilePath) is not { } path)
+                if (ChangedFile.Of(before, text, open) is not { } file)
                 {
                     // It has no file, so nobody could apply the edits.
                     return new QuickActionChangesOutcome.NotPossible(QuickActionObstacle.Other);
                 }
-                if (files.TryGetValue(path, out FileEdits? known))
+                if (files.TryGetValue(file.Path, out FileEdits? known))
                 {
                     if (!known.Edits.SequenceEqual(edits))
                     {
-                        return new QuickActionChangesOutcome.Failed("This file means different things in two projects.");
+                        return new QuickActionChangesOutcome.Failed(ChangedFile.MeansDifferentThings);
                     }
                     continue;
                 }
@@ -157,7 +154,7 @@ internal static class QuickActionChanges
                 {
                     return new QuickActionChangesOutcome.NotPossible(QuickActionObstacle.TooMany);
                 }
-                files.Add(path, new FileEdits(path, opened?.Version, opened is null ? HashOf(text) : null, edits));
+                files.Add(file.Path, new FileEdits(file.Path, file.Version, file.TextHash, edits));
                 warnings.UnionWith(await WarningsInAsync(after, cancellationToken).ConfigureAwait(false));
             }
         }
@@ -183,12 +180,4 @@ internal static class QuickActionChanges
                 .Select(WarningAnnotation.GetDescription)
                 .OfType<string>();
     }
-
-    /// <summary>Returns the SHA-256 of <paramref name="text"/> as RENAME-030 asks for it.</summary>
-    private static string HashOf(SourceText text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
 }
-
-/// <summary>A document that the frontend has open.</summary>
-/// <param name="Path">Its path, as the frontend writes it.</param>
-/// <param name="Version">The version of its text.</param>
-internal sealed record OpenDocument(string Path, ulong Version);

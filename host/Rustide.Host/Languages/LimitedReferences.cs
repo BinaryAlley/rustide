@@ -76,7 +76,7 @@ internal abstract class LimitedReferences<TPlace>(uint limit, IEqualityComparer<
     }
 
     /// <inheritdoc/>
-    public void OnDefinitionFound(ISymbol symbol)
+    public virtual void OnDefinitionFound(ISymbol symbol)
     {
     }
 

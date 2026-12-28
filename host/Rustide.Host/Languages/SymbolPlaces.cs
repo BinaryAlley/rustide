@@ -74,7 +74,7 @@ internal static class SymbolPlaces
     /// Returns the name that <paramref name="position"/> is in, at its beginning or directly behind it, also in a
     /// documentation comment. Where one name ends and another begins, it is the one that begins.
     /// </summary>
-    private static SyntaxToken? NameAt(SyntaxNode root, int position)
+    internal static SyntaxToken? NameAt(SyntaxNode root, int position)
     {
         SyntaxToken token = root.FindToken(position, findInsideTrivia: true);
         if (token.IsKind(SyntaxKind.IdentifierToken) && token.Span.Contains(position))
