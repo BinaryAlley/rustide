@@ -5,6 +5,7 @@ mod column_filters;
 mod context_menu;
 mod copying;
 mod entries_from_builds;
+mod entries_while_narrowed;
 mod error_list_shell;
 mod error_list_window;
 mod grouping;
