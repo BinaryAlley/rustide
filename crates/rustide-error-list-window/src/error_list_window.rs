@@ -299,7 +299,7 @@ impl ErrorListWindow {
                 let group = *key;
                 context.defer(move |app| run_on_row(TOGGLE_ERROR_GROUP, group, SelectionChange::Only, app));
             }
-            ColumnListPointerEvent::RowHovered(_) => {}
+            ColumnListPointerEvent::ButtonClicked { .. } | ColumnListPointerEvent::RowHovered(_) => {}
         }
     }
 

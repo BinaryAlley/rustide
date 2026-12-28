@@ -84,7 +84,7 @@ impl ExpressionEnd {
     }
 
     /// Returns whether the debugger has carried out something of it, which can have changed the program.
-    pub(crate) const fn has_run(&self) -> bool {
+    pub const fn has_run(&self) -> bool {
         matches!(self, Self::Value(_) | Self::NoValue | Self::Failed(_))
     }
 }

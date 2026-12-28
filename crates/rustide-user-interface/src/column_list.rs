@@ -1193,7 +1193,8 @@ impl<R: ListRows> ColumnList<R> {
                 let gap = px(metrics.list_leading_icon_gap.get());
                 div().debug_selector(move || format!("{name}-row-{position}-{id}-icon")).flex_none().mr(gap).child(icon(icon_name, window))
             });
-            let contents = contents.children(expander).children(fold_slot).children(check).children(leading_icon).child(content);
+            let button = cell.button().map(|icon_name| self.render_cell_button(entity, (position, key), id, icon_name, (theme, window)));
+            let contents = contents.children(expander).children(fold_slot).children(check).children(leading_icon).child(content).children(button);
             place.relative().children(guide).child(contents).into_any_element()
         });
         self.render_room_for_levels(theme).into_iter().chain(cells).collect()
@@ -1260,6 +1261,29 @@ impl<R: ListRows> ColumnList<R> {
                 });
             },
         )
+    }
+
+    /// Returns the button with the icon `icon_name` at the end of the cell of the row `key` at `position` in `column`. A click on it tells the owner, and the
+    /// row around it does not hear of it.
+    fn render_cell_button(
+        &self,
+        entity: &Entity<Self>,
+        (position, key): (usize, R::Key),
+        column: &'static str,
+        icon_name: &'static str,
+        (theme, window): (&Theme, &Window),
+    ) -> Div {
+        let (name, clicked) = (self.name, entity.clone());
+        let hover_fill = to_color(theme.colors.highlight_fill);
+        let place =
+            div().debug_selector(move || format!("{name}-row-{position}-{column}-button")).flex_none().ml(px(theme.metrics.list_leading_icon_gap.get()));
+        place.hover(move |style| style.bg(hover_fill)).child(icon(icon_name, window)).on_mouse_down(MouseButton::Left, move |_, _, app| {
+            app.stop_propagation();
+            clicked.update(app, |list, context| {
+                list.focus_heading(None, context);
+                context.emit(ColumnListPointerEvent::ButtonClicked { key, column });
+            });
+        })
     }
 
     /// Returns the check box of the row `key` at `position`, which says `state`. A click on it tells the owner, and the row around it does not hear of it.

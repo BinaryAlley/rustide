@@ -64,6 +64,8 @@ pub struct ListCell {
     check: Option<CheckState>,
     /// The icon before the text, if any.
     leading_icon: Option<&'static str>,
+    /// The icon of the button behind the text, if there is one.
+    button: Option<&'static str>,
     /// Whether the text stands at the right of its column.
     is_aligned_right: bool,
     /// The color of the text.
@@ -92,6 +94,7 @@ impl ListCell {
             tree_expansion: None,
             check: None,
             leading_icon: None,
+            button: None,
             is_aligned_right: false,
             tone: CellTone::Usual,
             text_click: TextClick::Row,
@@ -227,6 +230,14 @@ impl ListCell {
     #[must_use]
     pub const fn with_leading_icon(mut self, icon: &'static str) -> Self {
         self.leading_icon = Some(icon);
+        self
+    }
+
+    /// Returns the cell with a button that shows `icon` at its right end. A click on it is told as [`crate::ColumnListPointerEvent::ButtonClicked`] and selects
+    /// nothing. The text has the rest of the room (VARIABLES-087).
+    #[must_use]
+    pub const fn with_button(mut self, icon: &'static str) -> Self {
+        self.button = Some(icon);
         self
     }
 
@@ -376,6 +387,11 @@ impl ListCell {
     /// Returns the name of the icon before the text.
     pub(crate) const fn leading_icon(&self) -> Option<&'static str> {
         self.leading_icon
+    }
+
+    /// Returns the name of the icon of the button behind the text.
+    pub(crate) const fn button(&self) -> Option<&'static str> {
+        self.button
     }
 
     /// Returns whether the text stands at the right of its column.

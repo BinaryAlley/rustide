@@ -13,6 +13,13 @@ pub enum ColumnListPointerEvent<K> {
         /// The identifier of the column.
         column: &'static str,
     },
+    /// The user clicked the button at the end of a cell ([`crate::ListCell::with_button`]). The click selects nothing.
+    ButtonClicked {
+        /// The row.
+        key: K,
+        /// The identifier of the column.
+        column: &'static str,
+    },
     /// The user clicked the heading of the column with this id with Shift held, to sort by it behind the columns before. Only a list that was asked to tells it
     /// ([`crate::ColumnList::with_added_sortings`]).
     SortingAdded(&'static str),

@@ -68,7 +68,10 @@ impl TableView {
                     run_later(OPEN_TYPE, CommandArguments::default().with("row", key.text()).with("side", side.name()), list_context);
                 }
                 // The table has no groups, and nothing follows the pointer.
-                ColumnListPointerEvent::ExpanderClicked(_) | ColumnListPointerEvent::RowHovered(_) | ColumnListPointerEvent::SortingAdded(_) => {}
+                ColumnListPointerEvent::ExpanderClicked(_)
+                | ColumnListPointerEvent::ButtonClicked { .. }
+                | ColumnListPointerEvent::RowHovered(_)
+                | ColumnListPointerEvent::SortingAdded(_) => {}
             }),
             context.subscribe(&filter_field, |this, field, event: &TextFieldEvent, field_context| match event {
                 TextFieldEvent::Changed => this.filter(field.read(field_context).text().to_owned(), field_context),

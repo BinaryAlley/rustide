@@ -200,6 +200,15 @@ impl ExpressionService {
         }
     }
 
+    /// Returns what the syntax of `expression` shows in the language of `call`, without the language service, and [`PlainSyntax::Other`] where no language
+    /// reads expressions or the pause of `call` is over. That is how to tell whether one that the compiler finds wrong could change the program
+    /// (VARIABLES-115).
+    pub fn plain_syntax(&self, call: PausedCall, expression: &str, app: &App) -> PlainSyntax {
+        let statement = self.debug.read(app).statement_of(call).ok().flatten();
+        let reader = statement.and_then(|(path, ..)| ExpressionReaders::reader_for(app, &path));
+        reader.map_or(PlainSyntax::Other, |known| known.plain_syntax(expression))
+    }
+
     /// Says that a window with expressions is open, as long as what this returns is kept: at the first pause of each session the language service is made ready
     /// then, before the first expression comes (EXPREAD-026).
     pub fn keep_ready(&mut self, context: &mut Context<'_, Self>) -> ExpressionNeed {
