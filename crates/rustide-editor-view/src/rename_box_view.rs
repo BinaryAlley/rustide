@@ -22,14 +22,14 @@ impl EditorView {
         let open = self.rename_box.as_ref()?;
         let (name, text_area) = (self.place_of_renamed_word(open)?, self.text_bounds.get()?);
         let gap = to_pixels(theme.metrics.rename_box_line_gap);
-        let mut content = rename_box(open, theme, window, context);
+        let mut drawn_box = rename_box(open, theme, window, context);
         let placed = canvas(
             move |_, prepaint_window, app| {
-                let taken = content.layout_as_root(Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent), prepaint_window, app);
+                let taken = drawn_box.layout_as_root(Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent), prepaint_window, app);
                 let left = name.left().min(text_area.right() - taken.width).max(text_area.left());
                 let top = (name.bottom() + gap).min(text_area.bottom() - taken.height).max(text_area.top());
-                content.prepaint_at(point(left, top), prepaint_window, app);
-                content
+                drawn_box.prepaint_at(point(left, top), prepaint_window, app);
+                drawn_box
             },
             |_, mut drawn, paint_window, app| drawn.paint(paint_window, app),
         );

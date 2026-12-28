@@ -94,7 +94,7 @@ fn serve_mcp_when_an_agent_gives_no_name_should_open_the_box() {
     // Act
     let (empty, is_empty_error) = agent.call(RENAME, &json!({ "newName": " " }));
     let calls_for_empty = service.rename_places_calls().len();
-    let (without, is_without_error) = agent.call(RENAME, &json!({ "path": agent.path_of("Cart.cs") }));
+    let (without, is_without_error) = agent.call(RENAME, &json!({}));
     let (state, is_state_error) = agent.call("state_editor_rename", &json!({}));
 
     // Assert

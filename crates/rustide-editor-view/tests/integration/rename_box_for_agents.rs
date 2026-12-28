@@ -14,6 +14,11 @@ use crate::{
 };
 
 /// Opens the box as the agent and lets the language find all places. Returns the shell and what the command answered.
+///
+/// # Panics
+///
+/// Panics when the file cannot be opened, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a file that does not open must fail the test that needs it")]
 fn opened_by_agent() -> (RenameShell, CommandOutcome) {
     let mut shell = RenameShell::new().expect("the file opens");
     let_agent_in(&shell.renaming);
@@ -98,8 +103,8 @@ fn state_when_a_rename_is_open_should_have_the_places() {
 
     // Assert
     let place = |path: &Path, line: u32, column: u32| json!({ "path": path.to_string_lossy(), "line": line, "column": column });
-    let (cart, shelf) = (shell.renaming.cart.clone(), shell.renaming.shelf.clone());
-    assert_eq!(state.get("places"), Some(&json!([place(&cart, 1, 7), place(&cart, 3, 5), place(&shelf, 1, 15)])));
+    let (open, closed) = (shell.renaming.cart.clone(), shell.renaming.shelf.clone());
+    assert_eq!(state.get("places"), Some(&json!([place(&open, 1, 7), place(&open, 3, 5), place(&closed, 1, 15)])));
     assert_eq!([state.get("placeCount"), state.get("hasOmittedPlaces")], [Some(&json!(3)), Some(&json!(false))]);
     assert_eq!((cancelled, shell.state()), (CommandOutcome::Completed, Value::Null));
 }

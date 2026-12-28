@@ -418,9 +418,9 @@ impl EditorView {
     /// has open in another one (RENAME-035).
     pub(crate) fn make_way_for_menus(&mut self, window: &Window, context: &mut Context<'_, Self>) {
         let has_keyboard = self.focus_handle.is_focused(window);
-        let had_keyboard = mem::replace(&mut self.completion.had_keyboard, has_keyboard);
-        let has_lost_keyboard = had_keyboard && !has_keyboard;
-        if has_keyboard && !had_keyboard {
+        let was_in_use = mem::replace(&mut self.completion.had_keyboard, has_keyboard);
+        let has_lost_keyboard = was_in_use && !has_keyboard;
+        if has_keyboard && !was_in_use {
             give_up_rename_elsewhere(context);
         }
         let is_menu_open = window.focused(context).is_some_and(|focus| PopupFocus::is_popup(&focus, context));

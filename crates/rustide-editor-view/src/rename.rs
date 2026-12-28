@@ -212,8 +212,8 @@ impl EditorView {
             let outcome = work(view.clone(), task_context).await;
             let ended = view.update(task_context, |this, update_context| {
                 let is_done = outcome.is_ok();
-                if let Some(command) = this.take_running_rename() {
-                    command.end(outcome, update_context);
+                if let Some(running) = this.take_running_rename() {
+                    running.end(outcome, update_context);
                 }
                 this.rename_ended(is_done, update_context);
             });

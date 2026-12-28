@@ -359,6 +359,13 @@ impl EditorView {
         pane
     }
 
+    /// Follows where the keyboard is: in the text, in the box of an open rename, or in a menu.
+    fn follow_keyboard(&mut self, window: &Window, context: &mut Context<'_, Self>) {
+        self.follow_rename_focus(window, context);
+        self.follow_focus(self.focus_handle.is_focused(window), context);
+        self.make_way_for_menus(window, context);
+    }
+
     /// Returns the size of the text area as it was drawn last, or what it will be about before that.
     fn text_area_size(&self, theme: &Theme, window: &Window) -> Size<Pixels> {
         let window_area = || text_area(Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()), theme.metrics.editor_scroll_bar_width.get());
@@ -657,9 +664,7 @@ impl Render for EditorView {
                 .text_size(to_pixels(theme.fonts.user_interface_size))
                 .child(message);
         }
-        self.follow_rename_focus(window, context);
-        self.follow_focus(self.focus_handle.is_focused(window), context);
-        self.make_way_for_menus(window, context);
+        self.follow_keyboard(window, context);
         if !self.zoom_field.0.focus_handle(context).is_focused(window) {
             self.show_zoom(context);
         }
@@ -675,7 +680,6 @@ impl Render for EditorView {
         let navigation_popup = self.render_navigation_popup(&theme, window, context);
         let completion_list = self.render_completion_list(&theme, window, context);
         let information = self.render_information(&theme, window, context);
-        let rename_box = self.render_rename_box(&theme, window, context);
         let note_window = self.render_note_window(&theme, window);
         let inheritance_menu = self.inheritance_menu.as_ref().map(|(popup, _)| popup.clone());
         let text_drag = self.render_text_drag(&theme, window, context);
@@ -691,7 +695,7 @@ impl Render for EditorView {
             .children(note_window)
             .children(completion_list)
             .children(information)
-            .children(rename_box)
+            .children(self.render_rename_box(&theme, window, context))
             .children(inheritance_menu)
             .children(self.quick_action_popup.as_ref().map(|open| open.popup.clone()))
     }

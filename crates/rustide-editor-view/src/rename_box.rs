@@ -341,10 +341,10 @@ impl EditorView {
     /// Notes that the request for the edits is sent now.
     fn note_rename_changes_asked(&mut self) {
         let Some(open) = self.rename_box.as_mut() else { return };
-        open.changes = match mem::replace(&mut open.changes, BoxChanges::Unknown) {
-            BoxChanges::Waiting(task) => BoxChanges::Asked { _task: task },
-            other => other,
-        };
+        // Only a task that waits calls this.
+        if let BoxChanges::Waiting(task) = mem::replace(&mut open.changes, BoxChanges::Unknown) {
+            open.changes = BoxChanges::Asked { _task: task };
+        }
     }
 
     /// Takes over what the language service says about the name in the field. A failure is told only when Enter waits for the answer; it is asked again then.
