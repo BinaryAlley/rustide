@@ -17,6 +17,7 @@ internal sealed class ExpressionReader(Document document)
 {
     // An expression can start with a sign, and be a cast in front of a bracket: in brackets of its own it cannot run together with what is around it.
     private const string Before = "(\n";
+    private const string Between = "\n) = (\n";
     private const string Behind = "\n);";
 
     /// <summary>
@@ -58,26 +59,26 @@ internal sealed class ExpressionReader(Document document)
         TextLine paused = text.Lines[(int)line];
         int place = (int)Math.Min((long)paused.Start + column, paused.End);
         SyntaxNode root = await tree.GetRootAsync(cancellationToken).ConfigureAwait(false);
-        if (PausedPlace.WithInput(root, text, place, Before + expression + Behind) is not { } copy)
+        if (PausedPlace.WithInput(root, text, place, Before + expression + (value is null ? "" : Between + value) + Behind) is not { } copy)
         {
             return new ReadExpressionOutcome.UnknownPlace();
         }
         SyntaxTree copyTree = tree.WithChangedText(copy.Text);
         TextSpan span = new(copy.InputStart + Before.Length, expression.Length);
-        if (ExpressionAt(await copyTree.GetRootAsync(cancellationToken).ConfigureAwait(false), copy.InputStart, span) is not { } syntax)
+        TextSpan? valueSpan = value is null ? null : new TextSpan(span.End + Between.Length, value.Length);
+        if (ExpressionAt(await copyTree.GetRootAsync(cancellationToken).ConfigureAwait(false), copy.InputStart, span, valueSpan) is not { } syntax)
         {
             return new ReadExpressionOutcome.Failed("The expression cannot be read at this place.");
         }
         SemanticModel model = compilation.ReplaceSyntaxTree(tree, copyTree).GetSemanticModel(copyTree, ignoreAccessibility: true);
-        ReadExpressionOutcome read = await ReadAsync(model, syntax, span, cancellationToken).ConfigureAwait(false);
-        // Nothing sets a value yet, and a plan that only reads the expression would look as if it had been set.
-        return value is not null && read is ReadExpressionOutcome.Readable facts
-            ? new ReadExpressionOutcome.NotEvaluable(facts.Symbol, facts.Type, facts.HasEffects, facts.CanBeSet, ExpressionConstruct.Assignment)
-            : read;
+        return await ReadAsync(model, syntax, span, valueSpan, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<ReadExpressionOutcome> ReadAsync(SemanticModel model, ExpressionSyntax syntax, TextSpan span, CancellationToken cancellationToken)
+    /// <summary>Reads the expression at <paramref name="span"/>, which an assignment around it sets when there is a <paramref name="value"/>.</summary>
+    private async Task<ReadExpressionOutcome> ReadAsync(SemanticModel model, ExpressionSyntax syntax, TextSpan span, TextSpan? value, CancellationToken cancellationToken)
     {
+        AssignmentExpressionSyntax? setting = value is null ? null : (AssignmentExpressionSyntax)syntax.FirstAncestorOrSelf<ExpressionStatementSyntax>()!.Expression;
+        TextSpan whole = setting?.Span ?? span;
         // For the compiler the name of a type is no value, so that it stands among the candidates.
         SymbolInfo meant = model.GetSymbolInfo(syntax, cancellationToken);
         if ((meant.Symbol ?? (meant.CandidateReason == CandidateReason.NotAValue ? meant.CandidateSymbols.FirstOrDefault() : null)) is ITypeSymbol { TypeKind: not TypeKind.Error } type)
@@ -86,22 +87,23 @@ internal sealed class ExpressionReader(Document document)
         }
         Diagnostic[] errors =
         [
-            .. model.GetMethodBodyDiagnostics(span, cancellationToken)
+            .. model.GetMethodBodyDiagnostics(whole, cancellationToken)
                 .Where(diagnostic => diagnostic is { DefaultSeverity: DiagnosticSeverity.Error, Severity: DiagnosticSeverity.Error }
-                    && span.Contains(diagnostic.Location.SourceSpan)
+                    && whole.Contains(diagnostic.Location.SourceSpan)
                     && !AssignmentErrors.Contains(diagnostic.Id))
                 .OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start),
         ];
         if (errors.FirstOrDefault(diagnostic => !AccessErrors.Contains(diagnostic.Id)) is { } error)
         {
-            return WrongBecauseOf(error, span.Start, span.Length, false);
+            return WrongBecauseOf(error, span, value);
         }
-        IOperation? operation = model.GetOperation(syntax, cancellationToken);
-        if (operation is null || operation.DescendantsAndSelf().Any(inner => inner is IInvalidOperation))
+        IOperation? operation = model.GetOperation(setting ?? syntax, cancellationToken);
+        IOperation? read = setting is null ? operation : (operation as IAssignmentOperation)?.Target;
+        if (operation is null || read is null || operation.DescendantsAndSelf().Any(inner => inner is IInvalidOperation))
         {
             // Behind an error of access the compiler looks no further, so that what else is wrong has no message of its own.
             return errors.Length > 0
-                ? WrongBecauseOf(errors[0], span.Start, span.Length, false)
+                ? WrongBecauseOf(errors[0], span, value)
                 : new ReadExpressionOutcome.Failed("The compiler does not say what the expression means.");
         }
         INamedTypeSymbol? place = model.GetEnclosingSymbol(span.Start, cancellationToken) switch
@@ -110,9 +112,13 @@ internal sealed class ExpressionReader(Document document)
             { } member => member.ContainingType,
             null => null,
         };
-        ExpressionFacts facts = ExpressionFacts.Of(operation, model.Compilation, place);
+        ExpressionFacts facts = ExpressionFacts.Of(read, model.Compilation, place);
+        if (setting is not null && !facts.CanBeSet)
+        {
+            return new ReadExpressionOutcome.NotEvaluable(facts.Symbol, facts.Type, facts.HasEffects, facts.CanBeSet, ExpressionConstruct.Assignment);
+        }
         IReadOnlySet<IOperation> hidden = await new HiddenMembers(document).FindAsync(operation, cancellationToken).ConfigureAwait(false);
-        (EvaluationStep? plan, string construct) = new EvaluationPlanner(hidden).PlanFor(operation);
+        (EvaluationStep? plan, string construct) = new EvaluationPlanner(hidden, new ProgramFramework(model.Compilation)).PlanFor(operation);
         return plan is null
             ? new ReadExpressionOutcome.NotEvaluable(facts.Symbol, facts.Type, facts.HasEffects, facts.CanBeSet, construct)
             : new ReadExpressionOutcome.Readable(facts.Symbol, facts.Type, facts.HasEffects, facts.CanBeSet, plan);
@@ -128,21 +134,38 @@ internal sealed class ExpressionReader(Document document)
             .GetDiagnostics()
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .MinBy(diagnostic => diagnostic.Location.SourceSpan.Start);
-        return error is null ? null : WrongBecauseOf(error, 0, text.Length, isInValue);
+        return error is null ? null : WrongBecauseOf(error, new TextSpan(0, text.Length), isInValue);
     }
 
-    private static ReadExpressionOutcome.Wrong WrongBecauseOf(Diagnostic error, int start, int length, bool isInValue)
+    /// <summary>Returns <paramref name="error"/> in the expression, or in the value when it is not in the expression.</summary>
+    private static ReadExpressionOutcome.Wrong WrongBecauseOf(Diagnostic error, TextSpan expression, TextSpan? value) =>
+        value is { } other && !expression.Contains(error.Location.SourceSpan) ? WrongBecauseOf(error, other, true) : WrongBecauseOf(error, expression, false);
+
+    private static ReadExpressionOutcome.Wrong WrongBecauseOf(Diagnostic error, TextSpan text, bool isInValue)
     {
         TextSpan span = error.Location.SourceSpan;
-        return new ReadExpressionOutcome.Wrong(error.GetMessage(), error.Id, (uint)Math.Clamp(span.Start - start, 0, length), (uint)Math.Clamp(span.End - start, 0, length), isInValue);
+        return new ReadExpressionOutcome.Wrong(
+            error.GetMessage(),
+            error.Id,
+            (uint)Math.Clamp(span.Start - text.Start, 0, text.Length),
+            (uint)Math.Clamp(span.End - text.Start, 0, text.Length),
+            isInValue);
     }
 
-    /// <summary>Returns the expression in the brackets at <paramref name="start"/>, without brackets and <c>checked</c> of its own, if it fills all of <paramref name="span"/>.</summary>
-    private static ExpressionSyntax? ExpressionAt(SyntaxNode root, int start, TextSpan span)
+    /// <summary>
+    /// Returns the expression in the brackets at <paramref name="start"/>, without brackets and <c>checked</c> of its own, if it fills all of
+    /// <paramref name="span"/>, and what it is set to all of <paramref name="value"/>.
+    /// </summary>
+    private static ExpressionSyntax? ExpressionAt(SyntaxNode root, int start, TextSpan span, TextSpan? value)
     {
-        if (root.FindToken(start).Parent is not ParenthesizedExpressionSyntax { Parent: ExpressionStatementSyntax } around
-            || around.OpenParenToken.SpanStart != start
-            || around.CloseParenToken.SpanStart != span.End + 1)
+        if (root.FindToken(start).Parent is not ParenthesizedExpressionSyntax around || around.OpenParenToken.SpanStart != start || around.CloseParenToken.SpanStart != span.End + 1)
+        {
+            return null;
+        }
+        bool isWhole = value is not { } expected
+            ? around.Parent is ExpressionStatementSyntax
+            : around.Parent is AssignmentExpressionSyntax { Parent: ExpressionStatementSyntax, Right: ParenthesizedExpressionSyntax set } && set.Expression.FullSpan.End <= expected.End + 1 && set.CloseParenToken.SpanStart == expected.End + 1;
+        if (!isWhole)
         {
             return null;
         }

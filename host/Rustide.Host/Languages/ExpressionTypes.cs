@@ -42,6 +42,17 @@ internal static class ExpressionTypes
         or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
         or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal or SpecialType.System_Char;
 
+    /// <summary>Returns the type of the numbers of an enum, or <see langword="null"/> when <paramref name="type"/> is none.</summary>
+    /// <param name="type">The type.</param>
+    /// <returns>The type of its numbers.</returns>
+    public static INamedTypeSymbol? NumberOfEnum(ITypeSymbol? type) => (type as INamedTypeSymbol)?.EnumUnderlyingType;
+
+    /// <summary>Returns the type of the value of a nullable value, or <see langword="null"/> when <paramref name="type"/> is none.</summary>
+    /// <param name="type">The type.</param>
+    /// <returns>The type of its value.</returns>
+    public static ITypeSymbol? ValueOfNullable(ITypeSymbol? type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : null;
+
     /// <summary>Returns whether C# has literals that are of exactly <paramref name="type"/>.</summary>
     /// <param name="type">The type.</param>
     /// <returns>Whether it has.</returns>
