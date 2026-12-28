@@ -3,6 +3,7 @@
 
 use std::{collections::BTreeMap, fs, sync::Arc};
 
+use gpui::TestAppContext;
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_editor_view::{LanguageSupport, register_language};
 use rustide_language::{DescriptionPart, LanguageService, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
@@ -22,8 +23,13 @@ pub(crate) fn read_state(shell: &EditShell, state: &str) -> Value {
 
 /// Registers `service` as the language service of C# files, after the workbench's own registrations.
 pub(crate) fn use_language_service(shell: &EditShell, service: &Arc<FakeLanguageService>) {
+    register_language_service(&shell.context, service);
+}
+
+/// Registers `service` as the language service of C# files in the application `context`, after its own registrations.
+pub(crate) fn register_language_service(context: &TestAppContext, service: &Arc<FakeLanguageService>) {
     let registered: Arc<dyn LanguageService> = Arc::<FakeLanguageService>::clone(service);
-    shell.context.update(|app| {
+    context.update(|app| {
         register_language(
             app,
             LanguageSupport {
