@@ -1,12 +1,12 @@
 //! Unit tests for [`DocumentEdit`].
 
-use std::{ops::Range, sync::Arc};
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use proptest::{collection, prelude::*};
 use rustide_text::{ByteOffset, TextBuffer, TextEdit, TextSnapshot, TextVersion};
 
 use crate::{
-    SourcePosition,
+    Breakpoint, SourcePosition,
     document_edit::{DocumentEdit, EditedPlace, EditedPlaces, MANY_PLACES, ManyPlaces},
 };
 
@@ -155,5 +155,56 @@ proptest! {
         }
         prop_assert_eq!(&many, &few);
         prop_assert_eq!(many.opposite(), few.opposite());
+    }
+}
+
+/// Returns a strategy for a text with line breaks of Windows and edits of it as [`text_with_edits`] has them, and for two positions in order, of which the first
+/// may have no column and both may be behind the end of their line or of the text.
+fn windows_text_with_edits_and_range() -> impl Strategy<Value = (String, Vec<(Range<usize>, String)>, Range<SourcePosition>)> {
+    let position = || (1..=12_u32, 1..=12_u32);
+    (text_with_edits(), position(), position(), any::<bool>()).prop_map(|((text, edits), first, second, has_column)| {
+        let breaks_before = |offset: usize| text.bytes().take(offset).filter(|byte| *byte == b'\n').count();
+        let widened = |offset: usize| offset + breaks_before(offset);
+        let edits = edits.into_iter().map(|(range, new)| (widened(range.start)..widened(range.end), new.replace('\n', "\r\n"))).collect();
+        let [(line, column), (end_line, end_column)] = if first <= second { [first, second] } else { [second, first] };
+        let start = SourcePosition { line, column: has_column.then_some(column) };
+        (text.replace('\n', "\r\n"), edits, start..at(end_line, end_column.saturating_add(1)))
+    })
+}
+
+proptest! {
+    /// Covers BREAKPOINT-018 and ERRORLIST-033: an edit of several places does to a statement what the edits of each place do one after the other, from the last
+    /// to the first, and very many places do the same as few, also taken back and for positions that the text does not have.
+    #[test]
+    fn places_around_when_places_were_edited_should_be_as_edits_one_after_the_other((text, edits, range) in windows_text_with_edits_and_range()) {
+        // Arrange
+        let edits: Vec<(Range<usize>, &str)> = edits.iter().map(|(range, new)| (range.clone(), new.as_str())).collect();
+        let (buffer, few) = edited(&text, &edits);
+        let (before, after) = (TextSnapshot::new(&text, TextVersion::default()), buffer.snapshot());
+        let changes = buffer.changed_places_since(before.version()).expect("the version is known").expect("there were edits");
+        let places = changes.places;
+        let many = DocumentEdit {
+            places: EditedPlaces::Many(ManyPlaces { before, after: after.clone(), places: Arc::clone(&places), is_opposite: false }),
+        };
+        let new_text = after.to_text();
+        let one_by_one = places.iter().rev().try_fold(range.clone(), |statement, place| {
+            let new = new_text.get(place.new.start.get()..place.new.end.get()).expect("the place is in the new text");
+            let (_, single) = edited(&text, &[(place.old.start.get()..place.old.end.get(), new)]);
+            Breakpoint::new(PathBuf::from("Cart.cs"), statement).statement_after(&single)
+        });
+        let statement_after = |edit: &DocumentEdit| Breakpoint::new(PathBuf::from("Cart.cs"), range.clone()).statement_after(edit);
+
+        // Act
+        let followed = statement_after(&few);
+
+        // Assert
+        prop_assert_eq!(&followed, &one_by_one);
+        prop_assert_eq!(statement_after(&many), followed);
+        prop_assert_eq!(statement_after(&many.opposite()), statement_after(&few.opposite()));
+        for position in [range.start, range.end] {
+            prop_assert_eq!(many.map(position), few.map(position));
+            prop_assert_eq!(many.place_deleting(position), few.place_deleting(position));
+            prop_assert_eq!(many.opposite().map(position), few.opposite().map(position));
+        }
     }
 }
