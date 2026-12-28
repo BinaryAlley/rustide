@@ -3,7 +3,7 @@
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
 use crate::{
-    ColumnLayout,
+    LineLayout,
     caret_steps::{character_length_after, character_length_before, indentation_length, word_deletion_length_after, word_step_after, word_step_before},
     completion_matching::word_starts,
     visual_columns::{offset_at_column, text_columns},
@@ -66,15 +66,15 @@ pub(crate) fn first_non_space(snapshot: &TextSnapshot, line: LineIndex) -> ByteO
     ByteOffset::new(start.get().saturating_add(snapshot.line_text(line).map_or(0, |text| indentation_length(text.chars()))))
 }
 
-/// Returns the visual column of `offset` on its line: characters before it, with tabs reaching the next tab stop.
-pub fn visual_column(snapshot: &TextSnapshot, offset: ByteOffset, layout: impl Into<ColumnLayout>) -> usize {
+/// Returns the visual column of `offset` on its line: characters before it, with tabs reaching the next tab stop. `layout` is that of the line.
+pub fn visual_column<'names>(snapshot: &TextSnapshot, offset: ByteOffset, layout: impl Into<LineLayout<'names>>) -> usize {
     let line = snapshot.line_of(offset);
     let start = snapshot.line_start(line).unwrap_or_default();
     snapshot.text_in(start..snapshot.floor_to_character(offset).max(start)).map_or(0, |before| text_columns(&before, layout))
 }
 
-/// Returns the offset on `line` closest to visual column `column`, not past the line's end.
-pub fn offset_at_visual_column(snapshot: &TextSnapshot, line: LineIndex, column: usize, layout: impl Into<ColumnLayout>) -> ByteOffset {
+/// Returns the offset on `line` closest to visual column `column`, not past the line's end. `layout` is that of the line.
+pub fn offset_at_visual_column<'names>(snapshot: &TextSnapshot, line: LineIndex, column: usize, layout: impl Into<LineLayout<'names>>) -> ByteOffset {
     let start = snapshot.line_start(line).unwrap_or_default();
     let Some(text) = snapshot.line_text(line) else { return start };
     ByteOffset::new(start.get().saturating_add(offset_at_column(&text, column, layout)))
