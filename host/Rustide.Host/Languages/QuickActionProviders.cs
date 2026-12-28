@@ -39,6 +39,18 @@ internal sealed record QuickActionProviders(IReadOnlyList<QuickActionProvider<Co
         "Wrapping Code Action Provider",
     };
 
+    /// <summary>
+    /// The providers of refactorings whose place in the menu was observed to be another one than they ask for, each with those that it comes after instead
+    /// (QUICKACT-007). Neither what they export nor the priority of their actions gives that order.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> ObservedAfter = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+    {
+        ["Use Implicit Type Code Action Provider"] = ["IntroduceParameter"],
+        ["Use Explicit Type Code Action Provider"] = ["IntroduceParameter"],
+        ["Move Declaration Near Reference Code Action Provider"] = ["Use Implicit Type Code Action Provider", "Use Explicit Type Code Action Provider"],
+        ["Inline Temporary Code Action Provider"] = ["Move Declaration Near Reference Code Action Provider"],
+    };
+
     /// <summary>Returns whether the actions of the provider <paramref name="name"/> are worked out before they are listed.</summary>
     /// <param name="name">The provider's name, as exported.</param>
     /// <returns>Whether some of them may do more than change the texts of C# files.</returns>
@@ -47,11 +59,13 @@ internal sealed record QuickActionProviders(IReadOnlyList<QuickActionProvider<Co
     /// <summary>Looks the providers for C# source files up in <paramref name="container"/>. None is created yet.</summary>
     /// <param name="container">The container with Roslyn's exports.</param>
     /// <returns>The providers.</returns>
-    public static QuickActionProviders From(CompositionContext container) => new(Exported<CodeFixProvider>(container), Exported<CodeRefactoringProvider>(container));
+    public static QuickActionProviders From(CompositionContext container) => new(
+        InOrder(Exported<CodeFixProvider>(container)),
+        InOrder([.. Exported<CodeRefactoringProvider>(container).Select(provider => ObservedAfter.TryGetValue(provider.Name, out IReadOnlyList<string>? after) ? provider with { After = after } : provider)]));
 
     private static IReadOnlyList<QuickActionProvider<TProvider>> Exported<TProvider>(CompositionContext container)
         where TProvider : class =>
-        InOrder([
+        [
             .. container.GetExports<Lazy<TProvider, IDictionary<string, object?>>>()
                 .Where(export => NamesIn(export.Metadata, nameof(ExportCodeFixProviderAttribute.Languages)).Contains(LanguageNames.CSharp)
                     && NamesIn(export.Metadata, nameof(ExportCodeFixProviderAttribute.DocumentKinds)).Contains(nameof(TextDocumentKind.Document)))
@@ -60,7 +74,7 @@ internal sealed record QuickActionProviders(IReadOnlyList<QuickActionProvider<Co
                     export,
                     NamesIn(export.Metadata, "After"),
                     NamesIn(export.Metadata, "Before"))),
-        ]);
+        ];
 
     /// <summary>
     /// Returns <paramref name="providers"/> so that each comes after those that it names in <see cref="QuickActionProvider{T}.After"/> and before those

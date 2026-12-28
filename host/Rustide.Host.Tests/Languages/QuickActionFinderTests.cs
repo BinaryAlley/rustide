@@ -207,6 +207,20 @@ public sealed class QuickActionFinderTests
         Assert.Empty(QuickActionProviders.NotOnlyTexts.Except(names));
     }
 
+    /// <summary>Covers QUICKACT-007: each provider whose place was observed is one that Roslyn has, so a rename in a new version is noticed.</summary>
+    [Fact]
+    public void From_WhenRoslynsProvidersAreLookedUp_ShouldHaveThoseWhosePlaceWasObserved()
+    {
+        // Act
+        string[] names = [.. RoslynServices.QuickActions.Refactorings.Select(provider => provider.Name)];
+
+        // Assert
+        Assert.Empty(QuickActionProviders.ObservedAfter.Keys.Concat(QuickActionProviders.ObservedAfter.Values.SelectMany(earlier => earlier)).Except(names));
+        Assert.All(
+            QuickActionProviders.ObservedAfter,
+            observed => Assert.All(observed.Value, earlier => Assert.True(Array.IndexOf(names, earlier) < Array.IndexOf(names, observed.Key), $"{observed.Key} is before {earlier}")));
+    }
+
     private async Task<IReadOnlyList<FoundQuickAction>> FindAsync(QuickActionProviders providers, string code = Code)
     {
         using AdhocWorkspace workspace = new();

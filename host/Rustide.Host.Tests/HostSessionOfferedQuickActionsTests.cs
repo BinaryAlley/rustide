@@ -190,6 +190,49 @@ public sealed class HostSessionOfferedQuickActionsTests(QuickActionsSolution sol
         Assert.Equal(2, kinds.Zip(kinds.Skip(1)).Count(pair => pair.First != pair.Second));
     }
 
+    /// <summary>Covers QUICKACT-007: the refactorings of one place come in the order that was observed, whatever else lies between them.</summary>
+    [Theory]
+    [InlineData(
+        "a declaration that is used later",
+        "namespace App;\n\ninternal sealed class Use\n{\n    public int Run()\n    {\n        int other = 3;\n        Sy$stem.Text.StringBuilder names = new System.Text.StringBuilder();\n        System.Console.WriteLine(other);\n        return names.Length;\n    }\n}\n",
+        new[] { "Use implicit type", "Move declaration near reference", "Inline temporary variable" })]
+    [InlineData(
+        "a local with a number",
+        "namespace App;\n\ninternal sealed class Use\n{\n    private void Run()\n    {\n        int late = 1$;\n    }\n}\n",
+        new[] { "Remove unused variable", "Introduce constant", "Introduce parameter for '1'", "Use implicit type", "Convert number" })]
+    [InlineData(
+        "a field",
+        "namespace App;\n\ninternal class Use\n{\n    private int limit$ = 5;\n    public int Run() => limit;\n}\n",
+        new[] { "Introduce constant", "Generate constructor 'Use(int limit)'", "Generate Equals and GetHashCode", "Encapsulate field: 'limit' (and use property)", "Convert number" })]
+    [InlineData(
+        "a type of several namespaces",
+        "namespace App\n{\n    internal sealed class Use\n    {\n        private void Run()\n        {\n            $ZipFile? file = null;\n        }\n    }\n    namespace Wet { internal class ZipFile; }\n    namespace Dry { internal class ZipFile; }\n}\n",
+        new[] { "using System.IO.Compression;", "using App.Dry;", "using App.Wet;", "Fully qualify 'ZipFile'", "Generate type 'ZipFile'", "Remove unused variable" })]
+    public async Task RunAsync_WhenSeveralActionsAreForOnePlace_ShouldListThemInTheObservedOrder(string testCase, string code, string[] expected)
+    {
+        // Act
+        OfferedActions offered = await OfferedActions.AtAsync(solution, code);
+
+        // Assert
+        string[] titles = [.. offered.Actions.Select(OfferedActions.TitleOf)];
+        Assert.True(expected.SequenceEqual(titles.Where(expected.Contains)), $"{testCase}: {string.Join("; ", titles)}");
+    }
+
+    /// <summary>Covers QUICKACT-007: the full names of a type of several namespaces are in a submenu, in the order of the namespaces.</summary>
+    [Fact]
+    public async Task RunAsync_WhenATypeIsInSeveralNamespaces_ShouldOfferTheFullNamesInASubmenu()
+    {
+        // Arrange
+        const string Code = "namespace App\n{\n    internal sealed class Use\n    {\n        private readonly $ZipFile? file = null;\n    }\n    namespace Wet { internal class ZipFile; }\n    namespace Dry { internal class ZipFile; }\n}\n";
+
+        // Act
+        OfferedActions offered = await OfferedActions.AtAsync(solution, Code);
+
+        // Assert
+        JsonNode qualify = offered.Find("Fully qualify 'ZipFile'");
+        Assert.Equal(["System.IO.Compression.ZipFile", "Dry.ZipFile", "Wet.ZipFile"], qualify["children"]!.AsArray().Select(child => OfferedActions.TitleOf(child!)));
+    }
+
     /// <summary>Covers QUICKACT-008: fixes are for the whole line, those at the caret first, and refactorings for the code at the caret.</summary>
     [Fact]
     public async Task RunAsync_WhenTheCaretIsElsewhereOnTheLine_ShouldOfferTheFixesOfTheLineAndOtherRefactorings()
