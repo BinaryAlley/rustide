@@ -1373,7 +1373,7 @@ impl EditorView {
                 return Ok(());
             }
         }
-        if self.compared_side().is_some() && matches!(action, EditorAction::Outlining(_)) {
+        if self.compared_side().is_some() && !self.embedding.is_after_change() && matches!(action, EditorAction::Outlining(_)) {
             return Err("Parts of the text cannot be collapsed in a comparison.".to_owned());
         }
         if self.changes_document() && action.changes_text() {

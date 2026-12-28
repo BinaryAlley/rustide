@@ -56,8 +56,7 @@ fn marked_count(dialog: &mut VisualTestContext) -> usize {
 }
 
 /// Covers QUICKACT-011, *Keys*: Esc cancels, Enter applies and Tab goes on from the code, also after a command, such as an agent's, has selected a place in
-/// another file while the code had the keyboard. Fails on purpose until it is repaired: the other file gets a new editor, and the keyboard stays with the one
-/// that is gone, so that no key does anything any more.
+/// another file while the code had the keyboard.
 #[test]
 fn dialog_when_another_file_is_selected_while_the_code_has_the_keyboard_should_keep_its_keys() {
     // The row 3 is a place in the file that is shown already, and 5 one in the other file.
@@ -82,8 +81,7 @@ fn dialog_when_another_file_is_selected_while_the_code_has_the_keyboard_should_k
     }
 }
 
-/// Covers QUICKACT-011, *Going to a place*: a place in a region that was collapsed in the code is unfolded when its row is selected. Fails on purpose until it
-/// is repaired: the keys for outlining go to the code, but the commands refuse it as a text of a comparison, although it has its regions.
+/// Covers QUICKACT-011, *Going to a place*: a place in a region that was collapsed in the code is unfolded when its row is selected.
 #[test]
 fn select_previewed_change_when_its_region_is_collapsed_should_unfold_it() {
     // Arrange

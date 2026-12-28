@@ -42,6 +42,8 @@ pub(crate) struct PreviewedChangesDialog {
     apply_focus: FocusHandle,
     /// The focus of Cancel.
     cancel_focus: FocusHandle,
+    /// The focus of the code that was shown last. Another file has an editor of its own, which takes the keyboard over from the one before.
+    code_focus: Option<FocusHandle>,
     /// The row that was selected when the tree was refreshed last, to scroll to another one once it is.
     selected: Option<usize>,
     /// The subscriptions to the changes, the tree and the theme.
@@ -78,11 +80,15 @@ impl PreviewedChangesDialog {
         let focus = tree_focus.clone();
         let tree = context.new(|_| TreeView::new().with_name("previewed-changes").without_status_slot().with_side_scrolling().with_focus_handle(focus));
         let subscriptions = [
-            context.observe(&changes, |this, _, observer_context| this.refresh(observer_context)),
+            context.observe_in(&changes, window, |this, _, observer_window, observer_context| {
+                this.keep_keyboard_in_code(observer_window, observer_context);
+                this.refresh(observer_context);
+            }),
             context.subscribe(&tree, |this, _, event: &TreeViewEvent, tree_context| this.handle_tree_event(*event, tree_context)),
             context.observe_global::<ActiveTheme>(|_, theme_context| theme_context.notify()),
         ];
-        let mut dialog = Self { changes, tree, tree_focus, apply_focus, cancel_focus, selected: None, _subscriptions: subscriptions };
+        let mut dialog = Self { changes, tree, tree_focus, apply_focus, cancel_focus, code_focus: None, selected: None, _subscriptions: subscriptions };
+        dialog.code_focus = dialog.focus_of_code(context);
         dialog.refresh(context);
         dialog
     }
@@ -124,8 +130,21 @@ impl PreviewedChangesDialog {
         }
     }
 
+    /// Gives the keyboard to the editor with the code when that is another one than before, which had it (QUICKACT-011).
+    fn keep_keyboard_in_code(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let now = self.focus_of_code(context);
+        if now == self.code_focus {
+            return;
+        }
+        let had_keyboard = self.code_focus.as_ref().is_some_and(|before| before.is_focused(window));
+        if let Some(focus) = now.as_ref().filter(|_| had_keyboard) {
+            window.focus(focus, context);
+        }
+        self.code_focus = now;
+    }
+
     /// Returns the focus of the code.
-    fn code_focus(&self, app: &App) -> Option<FocusHandle> {
+    fn focus_of_code(&self, app: &App) -> Option<FocusHandle> {
         Some(self.changes.read(app).code_editor()?.focus_handle(app))
     }
 
@@ -143,7 +162,7 @@ impl PreviewedChangesDialog {
             },
             Some(direction @ (DialogKey::NextControl | DialogKey::PreviousControl)) => {
                 let last = [self.apply_focus.clone(), self.cancel_focus.clone()];
-                let controls: Vec<FocusHandle> = [self.tree_focus.clone()].into_iter().chain(self.code_focus(context)).chain(last).collect();
+                let controls: Vec<FocusHandle> = [self.tree_focus.clone()].into_iter().chain(self.focus_of_code(context)).chain(last).collect();
                 move_focus(&controls, direction == DialogKey::NextControl, window, context);
             }
             None if self.tree_focus.is_focused(window) => {
@@ -167,7 +186,7 @@ impl PreviewedChangesDialog {
     fn run_key_in_code(&self, action: &RunCommandAction, window: &Window, context: &mut Context<'_, Self>) {
         let id = action.command.as_str();
         let is_for_code = COMMANDS_OF_CODE.contains(&id) || KEYS_OF_CODE.iter().any(|start| id.starts_with(start));
-        if is_for_code && self.code_focus(context).is_some_and(|focus| focus.is_focused(window)) {
+        if is_for_code && self.focus_of_code(context).is_some_and(|focus| focus.is_focused(window)) {
             run_later(action.command, context);
         } else {
             context.propagate();
@@ -201,7 +220,7 @@ impl Render for PreviewedChangesDialog {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
-        let has_code_focus = self.code_focus(context).is_some_and(|focus| focus.is_focused(window));
+        let has_code_focus = self.focus_of_code(context).is_some_and(|focus| focus.is_focused(window));
         self.changes.update(context, |changes, _| changes.set_code_keyboard(has_code_focus));
         let changes = self.changes.read(context);
         let (heading, editor) = (changes.heading(), changes.code_editor().cloned());
