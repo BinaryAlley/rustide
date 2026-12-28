@@ -913,6 +913,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("debug.terminate-all", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("diagnostic-tools.record-cpu-profile", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("diagnostic-tools.take-snapshot", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("edit.open-quick-action-help", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("edit.paste", &[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
     ("edit.show-clipboard-history", &[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
     ("editor.debug-tests", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
