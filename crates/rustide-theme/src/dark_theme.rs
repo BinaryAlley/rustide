@@ -246,6 +246,9 @@ const fn dark_colors() -> ThemeColors {
         completion_description_fill: ThemeColor::rgb(0x42, 0x42, 0x42),         // THEMEDARK-099
         completion_description_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),       // THEMEDARK-100
         completion_description_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),         // THEMEDARK-101
+        rename_box_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                     // THEMEDARK-600
+        rename_box_border: ThemeColor::rgb(0x39, 0x39, 0x39),                   // THEMEDARK-600
+        rename_box_field_border: ThemeColor::rgb(0x7D, 0x7D, 0x7D),             // THEMEDARK-600
         dialog_border: ThemeColor::rgb(0x70, 0x70, 0x70),                       // THEMEDARK-185
         dialog_title_bar_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),               // THEMEDARK-185
         dialog_fill: ThemeColor::rgb(0x24, 0x24, 0x24),                         // EDITOR-121
@@ -692,6 +695,17 @@ const fn dark_metrics() -> ThemeMetrics {
         symbol_information_section_gap: LogicalPixels::new(8.0),
         symbol_information_maximum_width: LogicalPixels::new(1_250.0),
         symbol_information_line_gap: LogicalPixels::new(1.0),
+        rename_box_border_width: LogicalPixels::new(1.0),
+        rename_box_inset: LogicalPixels::new(5.0),
+        rename_box_bottom_inset: LogicalPixels::new(3.0),
+        rename_box_field_height: LogicalPixels::new(18.0),
+        rename_box_field_minimum_width: LogicalPixels::new(168.0),
+        rename_box_row_height: LogicalPixels::new(16.0),
+        rename_box_row_gap: LogicalPixels::new(3.0),
+        rename_box_keys_gap: LogicalPixels::new(7.0),
+        rename_box_mark_size: LogicalPixels::new(12.0),
+        rename_box_mark_gap: LogicalPixels::new(4.0),
+        rename_box_line_gap: LogicalPixels::new(1.0),
         question_minimum_width: LogicalPixels::new(336.0),
         question_maximum_width: LogicalPixels::new(560.0),
         recovery_dialog_width: LogicalPixels::new(700.0),

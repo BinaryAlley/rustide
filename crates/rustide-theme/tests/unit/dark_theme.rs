@@ -283,7 +283,7 @@ fn dark_theme_when_called_should_underline_links_only() {
 #[test]
 fn dark_theme_when_called_should_color_the_completion_list_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 16] = [
+    let cases: [(&str, ColorToken, ThemeColor); 19] = [
         ("THEMEDARK-092 list background", |colors| colors.completion_list_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
         ("THEMEDARK-093 list border", |colors| colors.completion_list_border, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
         ("THEMEDARK-093 filter bar line", |colors| colors.completion_filter_bar_line, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
@@ -300,6 +300,9 @@ fn dark_theme_when_called_should_color_the_completion_list_with_its_measured_val
         ("THEMEDARK-099 description fill", |colors| colors.completion_description_fill, ThemeColor::rgb(0x42, 0x42, 0x42)),
         ("THEMEDARK-100 description border", |colors| colors.completion_description_border, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
         ("THEMEDARK-101 description text", |colors| colors.completion_description_text, ThemeColor::rgb(0xF1, 0xF1, 0xF1)),
+        ("THEMEDARK-600 rename box fill", |colors| colors.rename_box_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
+        ("THEMEDARK-600 rename box border", |colors| colors.rename_box_border, ThemeColor::rgb(0x39, 0x39, 0x39)),
+        ("THEMEDARK-600 rename box field border", |colors| colors.rename_box_field_border, ThemeColor::rgb(0x7D, 0x7D, 0x7D)),
     ];
 
     // Act
@@ -337,7 +340,7 @@ fn dark_theme_when_called_should_set_completion_text_and_glyphs_apart_from_the_l
 #[test]
 fn dark_theme_when_called_should_size_the_completion_list_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, SizeToken, LogicalPixels); 23] = [
+    let cases: [(&str, SizeToken, LogicalPixels); 34] = [
         ("COMPLETION-103 row height", |metrics| metrics.completion_row_height, LogicalPixels::new(20.0)),
         ("COMPLETION-107 border", |metrics| metrics.completion_border_width, LogicalPixels::new(1.0)),
         ("COMPLETION-105 icon column", |metrics| metrics.completion_icon_column_width, LogicalPixels::new(19.0)),
@@ -361,6 +364,17 @@ fn dark_theme_when_called_should_size_the_completion_list_with_its_measured_valu
         ("THEMEDARK-333 symbol information section gap", |metrics| metrics.symbol_information_section_gap, LogicalPixels::new(8.0)),
         ("THEMEDARK-333 symbol information maximum width", |metrics| metrics.symbol_information_maximum_width, LogicalPixels::new(1_250.0)),
         ("THEMEDARK-333 symbol information line gap", |metrics| metrics.symbol_information_line_gap, LogicalPixels::new(1.0)),
+        ("THEMEDARK-600 rename box border width", |metrics| metrics.rename_box_border_width, LogicalPixels::new(1.0)),
+        ("THEMEDARK-600 rename box inset", |metrics| metrics.rename_box_inset, LogicalPixels::new(5.0)),
+        ("THEMEDARK-600 rename box bottom inset", |metrics| metrics.rename_box_bottom_inset, LogicalPixels::new(3.0)),
+        ("THEMEDARK-600 rename box field height", |metrics| metrics.rename_box_field_height, LogicalPixels::new(18.0)),
+        ("THEMEDARK-600 rename box field width", |metrics| metrics.rename_box_field_minimum_width, LogicalPixels::new(168.0)),
+        ("THEMEDARK-600 rename box row height", |metrics| metrics.rename_box_row_height, LogicalPixels::new(16.0)),
+        ("THEMEDARK-600 rename box row gap", |metrics| metrics.rename_box_row_gap, LogicalPixels::new(3.0)),
+        ("THEMEDARK-600 rename box keys gap", |metrics| metrics.rename_box_keys_gap, LogicalPixels::new(7.0)),
+        ("THEMEDARK-600 rename box mark size", |metrics| metrics.rename_box_mark_size, LogicalPixels::new(12.0)),
+        ("THEMEDARK-600 rename box mark gap", |metrics| metrics.rename_box_mark_gap, LogicalPixels::new(4.0)),
+        ("THEMEDARK-600 rename box line gap", |metrics| metrics.rename_box_line_gap, LogicalPixels::new(1.0)),
     ];
 
     // Act

@@ -68,6 +68,7 @@ use crate::{
     quick_action_menu::QuickActionPopup,
     quick_actions::QuickActions,
     rename::RunningRename,
+    rename_box::RenameBox,
     rich_copy::add_colors,
     scroll_arrows::HeldArrow,
     scrolled_rows::TopRow,
@@ -241,6 +242,10 @@ pub struct EditorView {
     pub(crate) quick_action_popup: Option<QuickActionPopup>,
     /// The rename that is under way.
     pub(crate) rename: Option<RunningRename>,
+    /// The open rename, whose new name is typed into its box.
+    pub(crate) rename_box: Option<RenameBox>,
+    /// The field of a box that has closed, until the next drawing gives its keyboard back.
+    pub(crate) left_rename_field: Option<FocusHandle>,
     /// The popup that shows the list open from an inheritance icon, while it has one.
     pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
     /// The request for the unnecessary code, which is faded, and the settings of that.
@@ -547,6 +552,8 @@ impl EditorView {
                 quick_actions: QuickActions::default(),
                 quick_action_popup: None,
                 rename: None,
+                rename_box: None,
+                left_rename_field: None,
                 inheritance_menu: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),
                 diagnostics: DiagnosticsRequests::default(),
@@ -1009,6 +1016,7 @@ impl EditorView {
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.follow_formatting(context);
         self.count_edits(context);
+        self.follow_rename_box(context);
         if self.coming_back.waits_to_be_shown {
             self.update_language_document();
             return;
@@ -2370,6 +2378,7 @@ impl rustide_user_interface::DocumentView for EditorView {
                 self.pause_inheritance();
                 self.pause_symbol();
                 self.forget_quick_actions(context);
+                self.close_rename_box("The document is not on the screen any more.", context);
                 self.close_information(context);
                 self.wait_for_owner(false);
                 // A request that waits to be repeated after a failure can wait until the document is shown.

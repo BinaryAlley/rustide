@@ -3,8 +3,9 @@
 
 use std::fs;
 
+use gpui::{AppContext as _, VisualTestContext, px, size};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, StateRegistry, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, DockingService, MainWindow, StateRegistry, StatusMessage, install_key_bindings};
 use serde_json::{Value, json};
 
 use crate::colors_after_loading::{CSharpShell, real_host, restore};
@@ -66,6 +67,54 @@ fn rename(shell: &CSharpShell, place: &str, arguments: &[(&str, &str)]) -> Comma
     let outcome = run_with(shell, "edit.rename", arguments);
     shell.wait_until(|waiting| waiting.active_state("text").as_str() != Some(text.as_str()) || waiting.context.read(StatusMessage::text) != status);
     outcome
+}
+
+/// Opens the main window of `shell`, with the shortcuts and the keyboard.
+fn open_window(shell: &mut CSharpShell) -> VisualTestContext {
+    let (solution, documents) = (shell.solution.clone(), shell.documents.clone());
+    let docking = shell.context.update(|app| {
+        install_key_bindings(app);
+        app.new(|_| DockingService::new(0.25))
+    });
+    let (_, opened) = shell.context.add_window_view(move |window, context| MainWindow::new(solution, docking, documents, window, context));
+    opened.simulate_resize(size(px(1_600.0), px(1_000.0)));
+    let mut window = opened.clone();
+    window.update(|activated, _| activated.activate_window());
+    window
+}
+
+/// Covers RENAME-001, RENAME-004, RENAME-006, RENAME-019 and RENAME-022 with the real host: F2, the new name and Enter rename in both projects, and one Undo
+/// takes that back.
+#[test]
+fn rename_in_the_box_with_the_real_host_should_change_both_projects_and_be_undone_at_once() {
+    // Arrange
+    let mut shell = sample_shell().expect("the sample opens");
+    let mut window = open_window(&mut shell);
+    shell.open_file("Till/Counter.cs");
+    assert!(shell.wait_until(|waiting| waiting.has_classification(6, "type.class")), "{}", shell.active_state("text"));
+    let basket = || fs::read_to_string(shell.path_of("Shop/Basket.cs")).unwrap_or_default();
+    let caret = COUNTER.find("Shop.Basket").map_or(0, |start| start + "Shop.Ba".len()).to_string();
+    run_with(&shell, "editor.set-selection", &[("anchor", &caret), ("head", &caret)]);
+    let rename_state = |waiting: &CSharpShell| waiting.context.read(|app| StateRegistry::read(app, "editor.rename")).unwrap_or_default();
+
+    // Act
+    window.simulate_keystrokes("f2");
+    let is_found = shell.wait_until(|waiting| rename_state(waiting).get("isSearching") == Some(&json!(false)));
+    let state = rename_state(&shell);
+    window.simulate_input("Hamper");
+    window.simulate_keystrokes("enter");
+    let is_renamed = shell.wait_until(|waiting| waiting.active_state("text") != json!(COUNTER) && basket() != BASKET);
+    let renamed = (shell.active_state("text"), basket());
+    window.simulate_keystrokes("ctrl-z");
+    let is_back = shell.wait_until(|waiting| waiting.active_state("text") == json!(COUNTER) && basket() == BASKET);
+
+    // Assert
+    assert!(is_found, "{state} {}", shell.context.read(StatusMessage::text));
+    assert_eq!([state.get("oldName"), state.get("referenceCount"), state.get("fileCount")], [Some(&json!("Basket")), Some(&json!(5)), Some(&json!(2))]);
+    assert!(is_renamed, "{}", shell.context.read(StatusMessage::text));
+    let expected = COUNTER.replace("Shop.Basket", "Shop.Hamper");
+    assert_eq!(renamed, (json!(expected), BASKET.replace("Basket", "Hamper")));
+    assert!(is_back, "{} {:?}", shell.active_state("text"), basket());
 }
 
 /// Covers RENAME-013, RENAME-019, RENAME-022 and RENAME-023 with the real host: a class that two projects use is renamed in the open file, which stays

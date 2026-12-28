@@ -47,7 +47,7 @@ const EDIT_ROWS: [Row; 29] = [
     Row::Submenu("Outlining", true),
     Row::Submenu("Completion List", true),
     Row::Submenu("Multiple Carets", true),
-    Row::Submenu("Refactor", false),
+    Row::Submenu("Refactor", true),
     Row::Submenu("Repeated Edit Suggestions", false),
     Row::Line,
     Row::Red("edit.next-method", "Next Method", None, None),
@@ -178,7 +178,7 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
     (
         "Refactor",
         &[
-            Row::Red("edit.rename", "Rename...", Some("F2"), Some("rename")),
+            Row::Runs("edit.rename", "Rename...", Some("F2"), Some("rename")),
             Row::Line,
             Row::Red("edit.encapsulate-field", "Encapsulate Field...", Some("Ctrl+R, E"), None),
             Row::Red("edit.extract-interface", "Extract Interface...", Some("Ctrl+R, I"), None),
@@ -189,7 +189,7 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
 ];
 
 /// The submenus with working rows that are left out while no document is active (MENUBAR-030).
-const SUBMENUS_OF_A_DOCUMENT: [&str; 3] = ["Outlining", "Completion List", "Multiple Carets"];
+const SUBMENUS_OF_A_DOCUMENT: [&str; 4] = ["Outlining", "Completion List", "Multiple Carets", "Refactor"];
 
 /// The first row of Outlining while something is selected (MENUBAR-031).
 const HIDE_SELECTION: Row = Row::Red("edit.hide-selection", "Hide Selection", None, None);

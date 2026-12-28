@@ -483,6 +483,28 @@ pub struct ThemeMetrics {
     pub symbol_information_maximum_width: LogicalPixels,
     /// The gap between the line of a name and the box about it (SYMINFO-020).
     pub symbol_information_line_gap: LogicalPixels,
+    /// How thick the border of the box for a new name and that of its field are (THEMEDARK-600).
+    pub rename_box_border_width: LogicalPixels,
+    /// The space between that border and the rows, at the left, the right and above (THEMEDARK-600).
+    pub rename_box_inset: LogicalPixels,
+    /// The space below the last row (THEMEDARK-600).
+    pub rename_box_bottom_inset: LogicalPixels,
+    /// How high the field for the new name is (THEMEDARK-600).
+    pub rename_box_field_height: LogicalPixels,
+    /// How wide the field is at least (THEMEDARK-600).
+    pub rename_box_field_minimum_width: LogicalPixels,
+    /// How high each row of text below the field is (THEMEDARK-600).
+    pub rename_box_row_height: LogicalPixels,
+    /// The space above such a row (THEMEDARK-600).
+    pub rename_box_row_gap: LogicalPixels,
+    /// The space above the row about the keys (THEMEDARK-600).
+    pub rename_box_keys_gap: LogicalPixels,
+    /// The size of the mark of a name that is not valid or taken (THEMEDARK-600).
+    pub rename_box_mark_size: LogicalPixels,
+    /// The space before and behind that mark (THEMEDARK-600).
+    pub rename_box_mark_gap: LogicalPixels,
+    /// The space between the line of the name and the box (THEMEDARK-600).
+    pub rename_box_line_gap: LogicalPixels,
     /// The width of the question dialog, as long as its buttons and the longest row of its list fit (QUESTION-030).
     pub question_minimum_width: LogicalPixels,
     /// The width up to which the question dialog grows for its buttons and the longest row of its list (QUESTION-030).

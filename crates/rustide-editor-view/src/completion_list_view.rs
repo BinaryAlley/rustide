@@ -25,6 +25,7 @@ use crate::{
     completion_words::{CompletedWords, WordStart, is_name_character, opens_after_deleting, opens_after_typing, word_start_before},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction},
     editor_view::report,
+    rename::give_up_rename_elsewhere,
     shown_completion_list::{ShownCompletionList, answered_completion_list, open_completion_session},
 };
 
@@ -413,10 +414,15 @@ impl EditorView {
 
     /// Closes the list when the editor has lost the keyboard since it was drawn last. While a menu or another popup is open in window, neither the list nor
     /// the box about a symbol is open or on its way, so that none of them lies above it (COMPLETION-070, SYMINFO-002). This runs before they are drawn. A list
-    /// in an editor that never had the keyboard, such as one that an agent asked for, stays.
+    /// in an editor that never had the keyboard, such as one that an agent asked for, stays. An editor that gets the keyboard gives up the rename that a person
+    /// has open in another one (RENAME-035).
     pub(crate) fn make_way_for_menus(&mut self, window: &Window, context: &mut Context<'_, Self>) {
         let has_keyboard = self.focus_handle.is_focused(window);
-        let has_lost_keyboard = mem::replace(&mut self.completion.had_keyboard, has_keyboard) && !has_keyboard;
+        let had_keyboard = mem::replace(&mut self.completion.had_keyboard, has_keyboard);
+        let has_lost_keyboard = had_keyboard && !has_keyboard;
+        if has_keyboard && !had_keyboard {
+            give_up_rename_elsewhere(context);
+        }
         let is_menu_open = window.focused(context).is_some_and(|focus| PopupFocus::is_popup(&focus, context));
         if has_lost_keyboard || is_menu_open {
             self.close_completion(context);

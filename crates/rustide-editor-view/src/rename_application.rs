@@ -21,7 +21,7 @@ use crate::{
     editor_commands::document_editor,
     quick_action_application::file_edits,
     quick_action_failures::{change_failure, service_failure},
-    rename::NOT_A_VALID_NAME,
+    rename::{NOT_A_VALID_NAME, check_solution},
 };
 
 /// The beginning of what is said about a rename that failed, before the reason.
@@ -36,6 +36,15 @@ const TOO_MANY: &str = "Too many places to rename at once.";
 /// The most places of conflicts that are named (RENAME-034).
 const MAXIMUM_NAMED_COUNT: usize = 10;
 
+/// What a rename does when the new name is taken (RENAME-016, RENAME-023).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AtConflicts {
+    /// It changes nothing and says where.
+    Stop,
+    /// It renames all the same, for a person who was told in the box.
+    GoOn,
+}
+
 /// A rename that somebody wants.
 #[derive(Debug, Clone)]
 pub(crate) struct WantedRename {
@@ -47,12 +56,11 @@ pub(crate) struct WantedRename {
     pub(crate) new_name: String,
     /// Who wants it, on whose behalf the files are changed whenever the changes are known (RENAME-034).
     pub(crate) origin: CommandOrigin,
+    /// What happens when the new name is taken.
+    pub(crate) at_conflicts: AtConflicts,
 }
 
 /// Renames what `wanted` says in the editor `view`: in every file of the solution, as one step (RENAME-019, RENAME-022). The old name changes nothing.
-///
-/// The limits of an agent are looked at before the conflicts, so that a conflict tells it nothing about files that it may not use (RENAME-034). No file is
-/// changed before everything has passed.
 ///
 /// # Errors
 ///
@@ -62,22 +70,44 @@ pub(crate) async fn rename_symbol(view: &WeakEntity<EditorView>, wanted: WantedR
     if symbol.name.trim_start_matches('@') == wanted.new_name {
         return Ok(());
     }
-    let answer = ask_for_changes(view, &wanted, context).await?;
+    let answer = request_changes(view, &wanted, context).await.and_then(usable_changes)?;
+    apply_changes(view, &wanted, &symbol, answer, context).await
+}
+
+/// Makes the changes of `answer`, which rename `symbol` as `wanted` says.
+///
+/// The limits of an agent are looked at before the conflicts, so that a conflict tells it nothing about files that it may not use (RENAME-034). No file is
+/// changed before everything has passed.
+///
+/// # Errors
+///
+/// Returns why nothing was renamed.
+pub(crate) async fn apply_changes(
+    view: &WeakEntity<EditorView>,
+    wanted: &WantedRename,
+    symbol: &RenamedSymbol,
+    answer: AnsweredChanges,
+    context: &mut AsyncApp,
+) -> Result<(), TextByReader> {
     let access = check_limits(&answer.files, wanted.origin, context).await?;
-    if !answer.conflicts.is_empty() {
+    if wanted.at_conflicts == AtConflicts::Stop && !answer.conflicts.is_empty() {
         return Err(conflict_failure(&wanted.new_name, answer, access, context).await);
     }
-    change_files(view, &wanted, &symbol, answer.files, context).await
+    if answer.files.is_empty() {
+        return Err(not_worked_out());
+    }
+    change_files(view, wanted, symbol, answer.files, context).await
 }
 
 /// The changes of a rename, and what is in its way.
-struct AnsweredChanges {
+#[derive(Debug, Clone)]
+pub(crate) struct AnsweredChanges {
     /// The changes by file.
-    files: Vec<ChangedFile>,
+    pub(crate) files: Vec<ChangedFile>,
     /// The places where the new name collides with another symbol.
-    conflicts: Vec<RenameConflict>,
+    pub(crate) conflicts: Vec<RenameConflict>,
     /// Whether there are more of these.
-    has_more_conflicts: bool,
+    pub(crate) has_more_conflicts: bool,
 }
 
 /// Returns the symbol that `wanted` is about.
@@ -85,7 +115,7 @@ struct AnsweredChanges {
 /// # Errors
 ///
 /// Returns why there is none.
-async fn ask_for_symbol(view: &WeakEntity<EditorView>, wanted: &WantedRename, context: &mut AsyncApp) -> Result<RenamedSymbol, TextByReader> {
+pub(crate) async fn ask_for_symbol(view: &WeakEntity<EditorView>, wanted: &WantedRename, context: &mut AsyncApp) -> Result<RenamedSymbol, TextByReader> {
     let request = view.update(context, |this, _| Some(this.language_document()?.find_rename_places(&wanted.snapshot, wanted.target)));
     let request = request.ok().flatten().ok_or_else(not_worked_out)?;
     let answer = request.await;
@@ -97,17 +127,26 @@ async fn ask_for_symbol(view: &WeakEntity<EditorView>, wanted: &WantedRename, co
     }
 }
 
-/// Returns the changes that make `wanted`, at least one.
+/// Returns what the language service answers about the changes that make `wanted`.
 ///
 /// # Errors
 ///
-/// Returns why there are none.
-async fn ask_for_changes(view: &WeakEntity<EditorView>, wanted: &WantedRename, context: &mut AsyncApp) -> Result<AnsweredChanges, TextByReader> {
+/// Returns why there is no answer.
+pub(crate) async fn request_changes(view: &WeakEntity<EditorView>, wanted: &WantedRename, context: &mut AsyncApp) -> Result<RenameChanges, TextByReader> {
     let request = view.update(context, |this, _| Some(this.language_document()?.rename(&wanted.snapshot, wanted.target, &wanted.new_name)));
     let request = request.ok().flatten().ok_or_else(not_worked_out)?;
     let answer = request.await;
     check_text(view, wanted, context).await?;
-    match answer.map_err(|error| request_failure(&error))? {
+    answer.map_err(|error| request_failure(&error))
+}
+
+/// Returns the changes that `answer` has, at least one, or a conflict.
+///
+/// # Errors
+///
+/// Returns why there are none.
+pub(crate) fn usable_changes(answer: RenameChanges) -> Result<AnsweredChanges, TextByReader> {
+    match answer {
         RenameChanges::Renamed { files, conflicts, has_more_conflicts } if !files.is_empty() || !conflicts.is_empty() => {
             Ok(AnsweredChanges { files, conflicts, has_more_conflicts })
         }
@@ -121,12 +160,13 @@ async fn ask_for_changes(view: &WeakEntity<EditorView>, wanted: &WantedRename, c
     }
 }
 
-/// Checks that the editor `view` still has the text that `wanted` is for.
+/// Checks that the editor `view` still has the text that `wanted` is for, and the language services the whole solution.
 ///
 /// # Errors
 ///
-/// Returns that the file has changed (RENAME-032).
+/// Returns that the file has changed (RENAME-032), or that the solution is being loaded (RENAME-004).
 async fn check_text(view: &WeakEntity<EditorView>, wanted: &WantedRename, context: &mut AsyncApp) -> Result<(), TextByReader> {
+    context.update(|app| check_solution(app)).map_err(TextByReader::new)?;
     let changed = view.update(context, |this, _| {
         let version = this.model().map(|model| model.snapshot().version());
         (version != Some(wanted.snapshot.version())).then(|| this.file_path().to_path_buf())
