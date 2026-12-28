@@ -189,6 +189,16 @@ refused, as in every message, and every request is answered exactly once, a canc
     "Too many places to rename at once.";
   - `cancelled`, also for a version that the host does not have and for a document that is not open;
   - `failed`, with a `message`: a position outside the text or inside a character, or a reason of RENAME-031.
+
+  In detail (decisions, 2026-12-28):
+  - `name` of `notRenamable` is always written, and `null` for `noName`. A `library` without a name can be read, and the frontend refuses it.
+  - A place is the whole name as it is written, with its `@`; `start` and `end` are always those of one of the places. At `[Mark]` the `name` is that of the class, `MarkAttribute`,
+    and the place is what is written there. For a namespace of several parts it is the part alone.
+  - Each word in a comment or a string is a place of its own. A name that a documentation comment refers to, as in `<see cref="Basket"/>`, is `code`: it changes in any case.
+  - With `always` the places are those of all overloads, whatever `includeOverloads` says. A method without overloads, and anything but a method, has `none`.
+  - A type parameter, an alias and a namespace are no types for `typeFile`; at a constructor or finalizer it is told for the type.
+  - `var` is a keyword, and so `noName`, as are `value` in a setter, a discard and code that `#if` leaves out.
+  - `tooMany` is decided by counting the uses before the language service works out a change. That takes seconds for 100,000 places, where the change takes many minutes.
 - **RENAME-028** — `renameRequest` asks for the edits. It has the fields of `renamePlacesRequest` and `newName`, without white space around it and
   without `@`, of at most 512 code units; a longer one is `failed`. It is sent 250 ms after the last key, to know the conflicts, and at Enter unless the answer for just
   this name, these check boxes and these versions is there already. It is never sent for an empty or unchanged name.
@@ -198,8 +208,12 @@ refused, as in every message, and every request is answered exactly once, a canc
   - `renamed`, with `files` (`path`, `version`, `textHash` and `edits`, in order and not overlapping; an edit has `start`, `end` and `text`), and
     `conflicts`: at most 1,000 places in the texts *before* the rename, each with `path`, `start` and `end`, and `hasMoreConflicts`. The edits are complete, with `@` before a keyword
     (RENAME-014), names written in full (RENAME-017) and the short form of an attribute's name, so the frontend makes none of its own.
+
+  In detail (decisions, 2026-12-28): there is one edit for each place of RENAME-027, which lies inside it, and beside them only those that write another name in full (RENAME-017). The changes that the language
+  service tells may span several places or half a declaration, so the host splits them. An empty new name, and one with white space around it or with `@`, is `invalidName`. The present
+  name gives `renamed` without files and conflicts.
 - **RENAME-030** — **Which text is meant.** For an open document `version` is the version that the host used and `textHash` is `null`. For any other file `version` is `null`
-  and `textHash` is the SHA-256, in lower-case hexadecimal, of the text in UTF-8 without a signature, with its line ends as they are. An entry with both or neither is refused.
+  and `textHash` is the SHA-256, in lower-case hexadecimal, of the text in UTF-8 without a signature, with its line ends as they are. An entry with both or neither can be read, and the frontend refuses the answer, as for quick actions (QUICKACT-025).
 
   So that the host knows closed files as they are:
   - `sourceFilesChangedNotification` has `paths`: files that are not open and whose content on disk changed, by Rustide (a rename, a replacement, an undo) or by
