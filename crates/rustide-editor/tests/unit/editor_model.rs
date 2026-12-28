@@ -2353,7 +2353,7 @@ fn changed_since_when_the_version_is_newer_than_the_text_should_fail() {
 }
 
 #[test]
-fn changed_places_since_when_two_carets_typed_should_return_each_place_or_fail_for_a_newer_version() {
+fn changed_places_since_when_two_carets_typed_should_return_each_place() {
     // Arrange
     let mut editor = model("abc\ndef\nghi");
     let before = editor.version();
@@ -2367,7 +2367,21 @@ fn changed_places_since_when_two_carets_typed_should_return_each_place_or_fail_f
     // Assert
     let places: Vec<_> = changes.places.iter().map(|place| (place.old.start.get(), place.new.end.get())).collect();
     assert_eq!(places, [(0, 1), (8, 10)]);
-    assert!(editor.changed_places_since(TextVersion::new(4)).is_err());
+}
+
+#[test]
+fn changed_places_since_when_the_version_is_newer_than_the_text_should_fail() {
+    // Arrange
+    let editor = model("abc");
+
+    // Act
+    let changes = editor.changed_places_since(TextVersion::new(4));
+
+    // Assert
+    assert_eq!(
+        changes,
+        Err(crate::EditorError::EditRejected { source: TextError::UnknownVersion { version: TextVersion::new(4), current: editor.version() } })
+    );
 }
 
 #[test]

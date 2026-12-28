@@ -107,7 +107,7 @@ impl DocumentEdit {
 
     /// Returns the place in whose replaced text the code at `position` is, so that it is gone afterwards, as if the edit had changed nothing else.
     pub fn place_deleting(&self, position: SourcePosition) -> Option<EditedPlace> {
-        self.place_before(position).filter(|place| place_of(position) < place_of(place.replaced.end)).map(|place| place.alone())
+        self.place_before(position).filter(|place| place_of(position) < place_of(place.replaced.end)).map(EditedPlace::alone)
     }
 
     /// Returns where the code at `position` is after the edit: code behind a place moves with it, and code that was deleted leaves its place where it was.
@@ -124,7 +124,7 @@ impl DocumentEdit {
         let behind = self.count_starting_up_to(range.end);
         let before = first.checked_sub(1).and_then(|last| self.place(last)).zip(self.start());
         let as_one = before.map(|(last, start)| EditedPlace { replaced: start..last.replaced.end, new: start..last.new.end });
-        (first..behind).rev().filter_map(|index| self.place(index)).map(|place| place.alone()).chain(as_one)
+        (first..behind).rev().filter_map(|index| self.place(index)).map(EditedPlace::alone).chain(as_one)
     }
 
     /// Returns the last place that starts at `position` or before it.

@@ -1,6 +1,6 @@
 //! Unit tests for [`DocumentEdit`].
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use proptest::{collection, prelude::*};
 use rustide_text::{ByteOffset, TextBuffer, TextEdit, TextSnapshot, TextVersion};
@@ -136,7 +136,7 @@ proptest! {
         let changes = buffer.changed_places_since(before.version()).expect("the version is known").expect("there were edits");
         let places = changes.places;
         let many = DocumentEdit {
-            places: EditedPlaces::Many(ManyPlaces { before: before.clone(), after: after.clone(), places: places.clone(), is_opposite: false }),
+            places: EditedPlaces::Many(ManyPlaces { before: before.clone(), after: after.clone(), places: Arc::clone(&places), is_opposite: false }),
         };
 
         for offset in text.char_indices().map(|(index, _)| index).chain([text.len()]).map(ByteOffset::new) {
@@ -145,13 +145,11 @@ proptest! {
 
             // Assert
             let replaced = places.iter().find(|place| place.old.start <= offset && offset < place.old.end);
-            let expected = match replaced {
-                Some(place) => place.new.start,
-                None => {
-                    let last = places.iter().rfind(|place| place.old.end <= offset);
-                    last.map_or(offset, |place| ByteOffset::new(place.new.end.get() + offset.get() - place.old.end.get()))
-                }
+            let moved = || {
+                let last = places.iter().rfind(|place| place.old.end <= offset);
+                last.map_or(offset, |place| ByteOffset::new(place.new.end.get() + offset.get() - place.old.end.get()))
             };
+            let expected = replaced.map_or_else(moved, |place| place.new.start);
             prop_assert_eq!(mapped, SourcePosition::of(expected, &after), "offset {}", offset);
             prop_assert_eq!(many.map(SourcePosition::of(offset, &before)), mapped, "offset {} of many", offset);
         }
