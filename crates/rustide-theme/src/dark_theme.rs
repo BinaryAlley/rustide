@@ -249,6 +249,7 @@ const fn dark_colors() -> ThemeColors {
         rename_box_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                     // THEMEDARK-600
         rename_box_border: ThemeColor::rgb(0x39, 0x39, 0x39),                   // THEMEDARK-600
         rename_box_field_border: ThemeColor::rgb(0x7D, 0x7D, 0x7D),             // THEMEDARK-600
+        rename_box_check_box_outline: ThemeColor::rgb(0x66, 0x66, 0x66),        // THEMEDARK-600
         renamed_start: ThemeColor::rgb(0x81, 0xC1, 0xCD),                       // THEMEDARK-601
         renamed_start_border: ThemeColor::rgb(0x5E, 0x96, 0xAD),                // THEMEDARK-601
         renamed_place: ThemeColor::rgb(0x53, 0x5B, 0x57),                       // THEMEDARK-601
@@ -715,6 +716,12 @@ const fn dark_metrics() -> ThemeMetrics {
         rename_box_row_height: LogicalPixels::new(16.0),
         rename_box_row_gap: LogicalPixels::new(3.0),
         rename_box_keys_gap: LogicalPixels::new(7.0),
+        rename_box_arrow_width: LogicalPixels::new(20.0),
+        rename_box_check_box_size: LogicalPixels::new(14.0),
+        rename_box_check_box_label_gap: LogicalPixels::new(6.0),
+        rename_box_check_row_height: LogicalPixels::new(20.0),
+        rename_box_check_rows_gap: LogicalPixels::new(6.0),
+        rename_box_check_rows_keys_gap: LogicalPixels::new(2.0),
         rename_box_mark_size: LogicalPixels::new(12.0),
         rename_box_mark_gap: LogicalPixels::new(4.0),
         rename_box_line_gap: LogicalPixels::new(1.0),

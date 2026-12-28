@@ -50,6 +50,7 @@ use crate::{
     register_language,
     rename::register_rename,
     rename_box_commands::register_rename_box,
+    rename_options::register_rename_options,
     rich_copy::register_rich_copy,
     split_editor::register_split_editor,
     sticky_scroll::register_sticky_scroll,
@@ -164,6 +165,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_quick_actions(app)?;
     register_rename(app)?;
     register_rename_box(app)?;
+    register_rename_options(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
     register_reference_search(app)?;

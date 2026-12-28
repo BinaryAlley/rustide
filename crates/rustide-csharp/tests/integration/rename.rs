@@ -129,11 +129,14 @@ fn rename_with_the_real_host_should_change_both_projects_and_undo_should_take_it
     let basket = || fs::read_to_string(shell.path_of("Shop/Basket.cs")).unwrap_or_default();
 
     // Act
-    let invalid = rename(&shell, "Shop.Basket", &[("newName", "1a")]);
+    let refused = rename(&shell, "Shop.Basket", &[("newName", "1a")]);
+    // Only the language knows that this sign cannot be in a name.
+    let invalid = rename(&shell, "Shop.Basket", &[("newName", "Basket€")]);
     let told_invalid = (invalid, shell.context.read(StatusMessage::text), shell.active_state("text"), basket());
     let outcome = rename(&shell, "Shop.Basket", &[("newName", "Hamper"), ("includeComments", "true")]);
 
     // Assert
+    assert_eq!(refused, CommandOutcome::Failed { message: "The new name is not a valid name.".to_owned() });
     assert_eq!(told_invalid, (CommandOutcome::Completed, "The new name is not a valid name.".into(), json!(COUNTER), BASKET.to_owned()));
     assert_eq!(outcome, CommandOutcome::Completed);
     let expected = COUNTER.replace("Basket", "Hamper");

@@ -168,8 +168,6 @@ fn apply_rename_when_a_person_ends_the_rename_should_change_nothing_afterwards()
 }
 
 /// Covers RENAME-018 and RENAME-035, "The first Undo in the editor only gives up the rename": so it does also in a document that has nothing to take back.
-///
-/// This fails on purpose (2026-12-28): Undo is disabled there, so that the rename and the drawn name stay.
 #[test]
 fn undo_when_the_document_has_nothing_to_take_back_should_give_up_the_rename() {
     // Arrange

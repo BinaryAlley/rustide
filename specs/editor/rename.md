@@ -164,7 +164,7 @@ Each requirement names its source: **observed**, **documented** (public document
   box; with it, it renames at once, and fails without changing anything for a name that is not valid or that
   collides. An agent's rename is refused as a whole when it would change a file outside the folders the agent may use, or
   without the permissions of RENAME-034.
-  In detail (decisions, 2026-12-28): it renames at the caret. A single `@` before the name is not part of it, and an empty name is not valid here. A name that stays the same changes nothing and is no
+  In detail (decisions, 2026-12-28): it renames at the caret. A single `@` before the name is not part of it, and an empty name is not valid here. What is surely no name (RENAME-035) is refused at once, and an open rename stays. A name that stays the same changes nothing and is no
   failure. A collision says "Nothing was renamed: 'Hamper' is already used in 'Basket.cs' (line 3)." with at most ten places, for a person too. Text that is edited before the answer is there stops the
   rename with the message of RENAME-032, and starting another rename gives up the one before, unless its files are being changed already.
   An open rename is state: the old and the new name, the numbers, the check boxes, the error or conflict and the places with file,
@@ -180,16 +180,24 @@ Each requirement names its source: **observed**, **documented** (public document
   - **Enter** asks at once for what is not known yet. If the rename then stops (RENAME-032), the box stays with the new name. Shift+Enter does nothing until the preview is there, and row 5 is "Enter to rename".
   - **Row 2** has a warning mark for a name that is taken, and an error mark for one that is not valid.
   - **What gives it up**, besides RENAME-018: the keyboard going to another editor, the document being saved under another name, the solution being loaded again (RENAME-004) and the end of the language host (RENAME-033).
-    The first Undo in the editor only gives up the rename, and takes nothing back. When another document changes, or the language services know more, the places are asked for again.
+    The first Undo in the editor only gives up the rename, and takes nothing back; its keys do so also in a document that has nothing to take back. When another document changes, or the language services know more, the places are asked for again.
   - **Place.** Where the view scrolls away from the name, the box stays at the edge of the text area that is nearest to it.
-  - **Commands.** `edit.set-new-name` with `name` types into the box, `edit.apply-rename` is Enter and `edit.cancel-rename` is Esc. They act on the open rename of the window and fail with "No rename is open." without one. Enter
-    in the box renames in spite of a conflict for a person only; an agent's `edit.apply-rename` fails as RENAME-034 says, and needs the same permissions. A box that an agent opens does not take the keyboard.
-  - **State** `editor.rename`, a long state whose list is `places`: `path`, `oldName`, `newName`, `isSearching`, `isValid`, `isBeingMade`, `referenceCount` and `fileCount` as row 3 has them, `conflictCount` and `hasMoreConflicts`, `placeCount` and
-    `firstPlace`, and `hasOmittedPlaces` for those in files the agent may not read. `arePlacesListed` is false until the lines were looked up, which is done before an agent reads. A place in a closed file that has another text by then has no line.
+  - **Commands.** `edit.set-new-name` with `name` types into the box, or fails and leaves what is there when that has more than 512 code units, `edit.apply-rename` is Enter and `edit.cancel-rename` is Esc. They act on the open rename of the window and fail with "No rename is open." without one. Enter
+    in the box renames in spite of a conflict for a person only; an agent's `edit.apply-rename` fails as RENAME-034 says, and needs the same permissions. A box that an agent opens does not take the keyboard,
+    and Enter in the text is a line break then, which gives the rename up: nobody confirms an agent's rename without having asked for it. Esc and Undo give it up as they do one's own.
+  - **State** `editor.rename`, a long state whose list is `places`: `path`, `oldName`, `newName`, `isSearching`, `isValid`, `isBeingMade`, `referenceCount` and `fileCount` as row 3 has them, `conflictCount` and `hasMoreConflicts` (`null` and false until the conflicts are known), `placeCount` and
+    `firstPlace`, and `hasOmittedPlaces` for places and conflicts in files the agent may not read, which no number counts for it. `arePlacesListed` is false until the lines were looked up, which is done before an agent reads. A place in a closed file that has another text by then has no line.
     What is drawn is told by `drawnName`, the text in place of the name, or `null` while the text's own is drawn; `marks`, which is `none`, `start`, `typing` or `invalid`; and `drawnIn`, with `path`, `placeCount` and
     `conflictCount` for each file whose places an editor shows now, without those that the agent may not read.
+- **RENAME-036** — **The check boxes in detail** (stage 2; decisions, 2026-12-28).
+  - Include overload(s) is shown once the answer says that there are overloads (RENAME-027); with `always` it is on and disabled. Until the answer is there, only the other two are shown.
+  - A change of a box asks for the places again at once. Until they are there, row 3 says that places are being searched, what is drawn stays, and an Enter waits for the new answer. The new name, its marks and the keyboard stay.
+  - **Commands.** `edit.set-rename-options` has the optional `includeOverloads`, `includeComments` and `includeStrings`, each `true` or `false`, and changes those that are given; without any it fails. `edit.toggle-rename-options` is the arrow. Like
+    `edit.set-new-name` they act on the open rename and need no permission. Include overload(s) fails with the reason where its box is not shown or is disabled.
+  - **State** `editor.rename` has `includeOverloads`, `includeComments`, `includeStrings`, `overloads` (`none`, `optional` or `always`, `null` while searching) and `areOptionsShown`.
+  - Only what a person changes in the box or by a command is kept for the next rename. What an agent changes, and the arguments of `edit.rename`, count for that rename alone. An agent's rename starts with all three off.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and
-  Include strings. OPTCSHARP-004 has two rows about rename: "Rename asynchronously" is left out there, and "Where
+  Include strings, as `rename.show-options` (on), `rename.include-comments` (off) and `rename.include-strings` (off), which are on no page of the options window. OPTCSHARP-004 has two rows about rename: "Rename asynchronously" is left out there, and "Where
   should the rename UI be shown?" has only its value "Show UI Inline", which is what this spec describes, so the row is not
   shown.
 
@@ -331,7 +339,7 @@ By pixel runs in captures at 100% display scale, editor zoom 90% (rows of text 1
 | Border, fill | 1 px, #393939 above and below, #2E2E2E at the sides; #1F1F1F |
 | Text field | 168 × 18 px, 6 px from the box's left edge and from its upper edge; border 1 px #7D7D7D |
 | Selected text in the field | #337AB3 at the edge row, white text on the system's blue |
-| Arrow button | its middle 15 px right of the field's right edge |
+| Arrow button | its middle 10 px right of the field's right edge and 15 px left of the box's |
 | Rows of check boxes | 20 px apart; boxes 14 px square, labels 20 px right of the box's left edge |
 | Fill of the starting place before the first key | #81C1CD, name #016301, with a border #5E96AD |
 | Fill of the other places before the first key | #535B57, name #016301 |

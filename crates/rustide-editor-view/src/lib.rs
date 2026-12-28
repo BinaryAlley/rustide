@@ -125,6 +125,7 @@ mod rename_box_commands;
 mod rename_box_state;
 mod rename_box_view;
 mod rename_marks;
+mod rename_options;
 mod rename_preview;
 mod rich_copy;
 mod scroll_arrows;

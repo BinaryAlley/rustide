@@ -66,7 +66,9 @@ pub use quick_action::{QuickAction, QuickActionDiagnostic, QuickActionId, QuickA
 pub use quick_action_changes::{ChangedFile, ChangedPlace, ChangedText, QuickActionChanges, QuickActionObstacle, Utf16Place};
 pub use reference_count::ReferenceCount;
 pub use reference_search::{EndedReferenceSearch, PendingReferenceSearchStep, ReferenceSearch, ReferenceSearchStep};
-pub use rename::{RenameChanges, RenameConflict, RenameObstacle, RenamePlace, RenamePlaceKind, RenamePlaces, RenameTarget, RenamedFile, RenamedSymbol};
+pub use rename::{
+    RenameChanges, RenameConflict, RenameObstacle, RenameOverloads, RenamePlace, RenamePlaceKind, RenamePlaces, RenameTarget, RenamedFile, RenamedSymbol,
+};
 pub use symbol_highlight::{SymbolHighlight, SymbolHighlightKind};
 pub use symbol_information::{InformationSection, InformationSectionKind, SymbolInformation};
 pub use symbol_location::{SymbolLocation, SymbolLocations, SymbolRelation};

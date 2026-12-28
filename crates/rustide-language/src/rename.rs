@@ -37,8 +37,21 @@ pub struct RenamedSymbol {
     pub name: String,
     /// Where the name stands at the position asked about, with that sign if it has one. It is one of the places in `files`.
     pub range: Range<ByteOffset>,
+    /// Whether other methods with the same name can be renamed too.
+    pub overloads: RenameOverloads,
     /// The files that would change, each named once.
     pub files: Vec<RenamedFile>,
+}
+
+/// What is known about the other methods of the same name in the type (RENAME-009).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RenameOverloads {
+    /// There are none.
+    None,
+    /// They are renamed too when [`RenameTarget::has_overloads`] says so.
+    Optional,
+    /// The name stands for all of them, so they are always renamed too.
+    Always,
 }
 
 /// The places of a symbol's name in one file.

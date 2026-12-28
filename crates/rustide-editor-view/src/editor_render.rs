@@ -33,7 +33,7 @@ use crate::{
     followed_settings::EditorSwitch,
     invisible_characters::InvisibleCharacterMarks,
     quick_action_menu::WAITING_KEY_CONTEXT,
-    rename_box_commands::OPEN_RENAME_KEY_CONTEXT,
+    rename_box_commands::{OPEN_RENAME_KEY_CONTEXT, RENAME_OF_AGENT_KEY_CONTEXT},
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
 
@@ -380,8 +380,8 @@ impl EditorView {
             Some(WAITING_KEY_CONTEXT)
         } else if self.information.is_open() {
             Some(OPEN_INFORMATION_KEY_CONTEXT)
-        } else if self.is_rename_in_use() && !self.completion.is_open() {
-            Some(OPEN_RENAME_KEY_CONTEXT)
+        } else if self.rename_box.is_some() && !self.completion.is_open() {
+            Some(if self.is_rename_in_use() { OPEN_RENAME_KEY_CONTEXT } else { RENAME_OF_AGENT_KEY_CONTEXT })
         } else {
             self.note_key_context()
         };

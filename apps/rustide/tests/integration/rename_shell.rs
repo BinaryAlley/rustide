@@ -5,8 +5,8 @@ use std::{error::Error, fs, io, path::Path};
 use rustide_automation::RunOutcome;
 use rustide_commands::CommandOutcome;
 use rustide_language::{
-    ChangedFile, ChangedPlace, ChangedText, DocumentDiagnostics, QuickAction, QuickActionId, QuickActionKind, RenameChanges, RenameConflict, RenamePlace,
-    RenamePlaceKind, RenamePlaces, RenamedFile, RenamedSymbol, Utf16Place,
+    ChangedFile, ChangedPlace, ChangedText, DocumentDiagnostics, QuickAction, QuickActionId, QuickActionKind, RenameChanges, RenameConflict, RenameOverloads,
+    RenamePlace, RenamePlaceKind, RenamePlaces, RenamedFile, RenamedSymbol, Utf16Place,
 };
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{
@@ -159,7 +159,8 @@ impl Renames for ActionShell {
     }
 
     fn find_places(&self) {
-        let symbol = RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), files: Vec::new() };
+        let symbol =
+            RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), overloads: RenameOverloads::None, files: Vec::new() };
         let newest = self.service.rename_places_calls().len().saturating_sub(1);
         self.service.answer_rename_places_with(newest, Ok(RenamePlaces::Found(symbol)));
         self.shell.settle();
@@ -308,7 +309,7 @@ impl RenameBox for ActionShell {
         };
         let mut files = vec![place_in(&self.cart(), &ChangedText::Open(version), 10)];
         files.extend(others.iter().map(|other| place_in(&other.path, &other.text, 15)));
-        let symbol = RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), files };
+        let symbol = RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), overloads: RenameOverloads::None, files };
         self.service.answer_rename_places_with(calls.len().saturating_sub(1), Ok(RenamePlaces::Found(symbol)));
         self.shell.settle();
     }

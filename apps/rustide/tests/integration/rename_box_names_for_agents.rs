@@ -1,14 +1,14 @@
 //! Hostile-input tests for the names that an agent types into the box in which a symbol gets another name (specs/editor/rename.md: RENAME-011, RENAME-013,
-//! RENAME-015, RENAME-028, RENAME-034 and RENAME-035).
+//! RENAME-015, RENAME-018, RENAME-023, RENAME-028, RENAME-034 and RENAME-035).
 
 use rustide_language::RenameChanges;
 use serde_json::{Value, json};
 
 use crate::{
     mcp_shell::text,
-    previewed_changes_shell::is_refused,
+    previewed_changes_shell::{is_refused, is_refused_to_a_person},
     quick_action_shell::{ActionShell, has_failed_with_a_reason},
-    rename_shell::{APPLY, BOX, CLOSED_FILES, RenameBox as _, Renames as _, SET_NAME, start_renaming},
+    rename_shell::{APPLY, BOX, CLOSED_FILES, RENAME, RenameBox as _, Renames as _, SET_NAME, start_renaming},
 };
 
 /// The most code units that a name may have, and that are drawn of a longer text.
@@ -119,6 +119,70 @@ fn apply_rename_when_the_name_has_characters_that_hide_should_leave_the_last_wor
         assert!(has_failed_with_a_reason(&ending), "{name:?}: {ending}");
         assert!(!asked.iter().any(|own| own.chars().any(|character| character.is_ascii_control())), "{name:?}: {asked:?}");
         assert_eq!(shell.now(), before, "{name:?}");
+    }
+}
+
+/// Covers RENAME-023, "What is surely no name (RENAME-035) is refused at once, and an open rename stays": the language service is asked nothing, nothing
+/// changes, and the box of a person stays with its name and the keyboard, whoever tried it.
+#[test]
+fn rename_when_the_new_name_is_surely_none_should_be_refused_and_leave_the_open_box() {
+    let cases = [
+        ("a digit first", "1a".to_owned()),
+        ("white space in it", "a b".to_owned()),
+        ("a sign in it", "a-b".to_owned()),
+        ("one code unit too long", "a".repeat(LONGEST_NAME + 1)),
+        ("too long in code units, not in characters", "\u{20000}".repeat(LONGEST_NAME / 2 + 1)),
+        ("empty", String::new()),
+        ("the sign before a name alone", "@".to_owned()),
+        ("two signs before the name", "@@a".to_owned()),
+    ];
+    for is_by_the_agent in [true, false] {
+        for (case, name) in &cases {
+            // Arrange
+            let shell = start_renaming(&[CLOSED_FILES]).expect("the app starts");
+            shell.open_answered_box(false, &[shell.shelf_change()], Vec::new()).expect("the box opens");
+            let calls = || (shell.service.rename_places_calls().len(), shell.service.rename_calls().len());
+            let (before, names, calls_before, path) = (shell.now(), shell.names_in_box(), calls(), shell.cart().to_string_lossy().into_owned());
+            let arguments = [("path", path.as_str()), ("newName", name.as_str())];
+
+            // Act
+            let is_refused_at_once = if is_by_the_agent {
+                is_refused(shell.shell.run_as(&shell.agent, RENAME, &arguments).as_ref())
+            } else {
+                is_refused_to_a_person(&shell.shell.run_only(RENAME, &arguments))
+            };
+            shell.shell.settle();
+
+            // Assert
+            let told = format!("{case}, by the agent: {is_by_the_agent}");
+            assert!(is_refused_at_once, "{told}");
+            assert_eq!((shell.now(), shell.names_in_box(), calls()), (before, names, calls_before), "{told}");
+            shell.press("end s");
+            assert_eq!(shell.names_in_box()[1], json!("Hampers"), "{told}: the keyboard is in the field");
+        }
+    }
+}
+
+/// Covers RENAME-018 and RENAME-023, "starting another rename gives up the one before": a new name that can be one gives up the box of a person, the longest
+/// one too.
+#[test]
+fn rename_when_the_new_name_can_be_one_should_give_up_the_open_box() {
+    for is_by_the_agent in [true, false] {
+        for name in ["Crate".to_owned(), "@Crate".to_owned(), "a".repeat(LONGEST_NAME)] {
+            // Arrange
+            let shell = start_renaming(&[CLOSED_FILES]).expect("the app starts");
+            shell.open_answered_box(false, &[shell.shelf_change()], Vec::new()).expect("the box opens");
+            let (before, calls) = (shell.now(), shell.service.rename_places_calls().len());
+
+            // Act
+            let outcome = shell.run_for(is_by_the_agent, RENAME, &[("path", &shell.cart().to_string_lossy()), ("newName", &name)]);
+
+            // Assert
+            let case = format!("{} characters, by the agent: {is_by_the_agent}: {outcome:?}", name.len());
+            assert_ne!(shell.names_in_box()[1], json!("Hamper"), "{case}");
+            assert!(shell.service.rename_places_calls().len() > calls, "{case}: the places are asked for");
+            assert_eq!(shell.now(), before, "{case}: nothing changes before the answer");
+        }
     }
 }
 

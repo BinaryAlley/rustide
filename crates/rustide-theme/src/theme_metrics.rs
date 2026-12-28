@@ -505,6 +505,18 @@ pub struct ThemeMetrics {
     pub rename_box_row_gap: LogicalPixels,
     /// The space above the row about the keys (THEMEDARK-600).
     pub rename_box_keys_gap: LogicalPixels,
+    /// How wide the place of the arrow behind the field is (THEMEDARK-600).
+    pub rename_box_arrow_width: LogicalPixels,
+    /// How wide and high a check box is (THEMEDARK-600).
+    pub rename_box_check_box_size: LogicalPixels,
+    /// The space between a check box and its label (THEMEDARK-600).
+    pub rename_box_check_box_label_gap: LogicalPixels,
+    /// How high the row of a check box is (THEMEDARK-600).
+    pub rename_box_check_row_height: LogicalPixels,
+    /// The space above the first of these rows (THEMEDARK-600).
+    pub rename_box_check_rows_gap: LogicalPixels,
+    /// The space between the last of these rows and the row about the keys (THEMEDARK-600).
+    pub rename_box_check_rows_keys_gap: LogicalPixels,
     /// The size of the mark of a name that is not valid or taken (THEMEDARK-600).
     pub rename_box_mark_size: LogicalPixels,
     /// The space before and behind that mark (THEMEDARK-600).

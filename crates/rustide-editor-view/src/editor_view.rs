@@ -245,8 +245,8 @@ pub struct EditorView {
     pub(crate) rename: Option<RunningRename>,
     /// The open rename, whose new name is typed into its box.
     pub(crate) rename_box: Option<RenameBox>,
-    /// The field of a box that has closed, until the next drawing gives its keyboard back.
-    pub(crate) left_rename_field: Option<FocusHandle>,
+    /// The field, the arrow and the check boxes of a box that has closed, until the next drawing gives their keyboard back.
+    pub(crate) left_rename_controls: Vec<FocusHandle>,
     /// What is drawn of the open rename of the window (RENAME-011).
     pub(crate) rename_marks: RenameMarks,
     /// The popup that shows the list open from an inheritance icon, while it has one.
@@ -556,7 +556,7 @@ impl EditorView {
                 quick_action_popup: None,
                 rename: None,
                 rename_box: None,
-                left_rename_field: None,
+                left_rename_controls: Vec::new(),
                 rename_marks: RenameMarks::default(),
                 inheritance_menu: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),

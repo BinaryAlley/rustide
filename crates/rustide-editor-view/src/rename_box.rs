@@ -1,5 +1,5 @@
 //! The open rename of an editor: the name that is typed into the box, what the language service says about it, and what gives it up (specs/editor/rename.md,
-//! RENAME-004 to RENAME-019 and RENAME-035). `rename_box_view` draws the box and `rename_box_state` tells it to automation.
+//! RENAME-004 to RENAME-019 and RENAME-035). `rename_options` has its check boxes, `rename_box_view` draws it and `rename_box_state` tells it to automation.
 
 use std::{mem, ops::Range, sync::Arc, time::Duration};
 
@@ -20,6 +20,7 @@ use crate::{
     rename_application::{AnsweredChanges, AtConflicts, WantedRename, apply_changes, ask_for_symbol, request_changes, usable_changes},
     rename_box_commands::{APPLY_RENAME, CANCEL_RENAME},
     rename_box_state::ListedFile,
+    rename_options::RenameOptions,
     rename_preview::{ConflictsByFile, FilesToRename, OpenRenamePreview, RenameLook, RenamePreview, by_file, drawn_part},
 };
 
@@ -33,7 +34,7 @@ pub(crate) const NO_NAME: &str = "There is no name to rename here.";
 const HOST_STOPPED: &str = "Nothing was renamed: the language host has stopped.";
 
 /// What is said while the files are being changed.
-const BEING_MADE: &str = "The rename is being made already.";
+pub(crate) const BEING_MADE: &str = "The rename is being made already.";
 
 /// The most bytes of a word that is looked at: those of a name with as many code units as one may have.
 const MAXIMUM_WORD_LENGTH: usize = 3 * MAXIMUM_NAME_LENGTH;
@@ -103,8 +104,8 @@ pub(crate) struct RenameBox {
     pub(crate) snapshot: TextSnapshot,
     /// The word at the caret, below which the box lies.
     pub(crate) word: Range<ByteOffset>,
-    /// What is renamed.
-    target: RenameTarget,
+    /// What is renamed, and what else is included.
+    pub(crate) options: RenameOptions,
     /// The present name, without the sign before a keyword.
     pub(crate) old_name: String,
     /// The field with the new name.
@@ -165,12 +166,23 @@ impl RenameBox {
         Some(RenamePreview { files: Arc::clone(&drawn.files), name, look, conflicts: Arc::clone(&drawn.conflicts) })
     }
 
-    /// Has the places drawn that are in conflict with the name, as far as they are known (RENAME-016).
+    /// Has the places drawn that are in conflict with the name, and no others while none are known (RENAME-016).
     fn draw_conflicts(&mut self) {
-        let conflicts = self.known_changes().map(|known| Arc::new(by_file(&known.conflicts)));
-        if let (Some(drawn), Some(conflicts)) = (self.drawn.as_mut(), conflicts) {
+        let conflicts = self.known_changes().map_or_default(|known| Arc::new(by_file(&known.conflicts)));
+        if let Some(drawn) = self.drawn.as_mut() {
             drawn.conflicts = conflicts;
         }
+    }
+
+    /// Forgets what was known about the new name.
+    fn forget_changes(&mut self) {
+        self.changes = BoxChanges::Unknown;
+        self.draw_conflicts();
+    }
+
+    /// Returns the focus of everything in the box, also of what is not shown.
+    fn all_focus(&self, app: &App) -> Vec<FocusHandle> {
+        [self.field.focus_handle(app)].into_iter().chain(self.options.all_focus().cloned()).collect()
     }
 
     /// Returns whether a person works with it, so that keys in the text act on it too (RENAME-018).
@@ -186,7 +198,7 @@ impl RenameBox {
     /// Returns the rename to the name in the field, for `origin`.
     fn wanted(&self, origin: CommandOrigin) -> WantedRename {
         let at_conflicts = if matches!(origin, CommandOrigin::Agent(_)) { AtConflicts::Stop } else { AtConflicts::GoOn };
-        WantedRename { snapshot: self.snapshot.clone(), target: self.target, new_name: self.new_name.clone(), origin, at_conflicts }
+        WantedRename { snapshot: self.snapshot.clone(), target: self.options.target(), new_name: self.new_name.clone(), origin, at_conflicts }
     }
 
     /// Returns the commands that wait for something.
@@ -196,16 +208,16 @@ impl RenameBox {
 }
 
 /// Returns whether `name` may be a name, as far as its characters tell (RENAME-035). The language has the last word.
-fn can_be_name(name: &str) -> bool {
+pub(crate) fn can_be_name(name: &str) -> bool {
     let is_no_sign = |character: char| !character.is_whitespace() && (!character.is_ascii() || character.is_ascii_alphanumeric() || character == '_');
     !name.starts_with(|first: char| first.is_ascii_digit()) && name.chars().all(is_no_sign) && name.encode_utf16().count() <= MAXIMUM_NAME_LENGTH
 }
 
-/// Runs the command `id` once whoever is at work now has finished.
-fn run_later(id: CommandId, app: &mut App) {
+/// Runs the command `id` with `arguments` once whoever is at work now has finished.
+pub(crate) fn run_later(id: CommandId, arguments: CommandArguments, app: &mut App) {
     app.defer(move |later| {
         // The dispatcher tells why a command failed.
-        CommandDispatcher::run(id, &CommandArguments::default(), later);
+        CommandDispatcher::run(id, &arguments, later);
     });
 }
 
@@ -232,8 +244,8 @@ impl EditorView {
             field
         });
         let subscription = context.subscribe(&field, |this, _, event: &TextFieldEvent, event_context| match event {
-            TextFieldEvent::Submitted(_) => run_later(APPLY_RENAME, event_context),
-            TextFieldEvent::Cancelled => run_later(CANCEL_RENAME, event_context),
+            TextFieldEvent::Submitted(_) => run_later(APPLY_RENAME, CommandArguments::default(), event_context),
+            TextFieldEvent::Cancelled => run_later(CANCEL_RENAME, CommandArguments::default(), event_context),
             TextFieldEvent::Changed => this.rename_typed(event_context),
         });
         let mut opening = WaitingCommand::start(context);
@@ -242,7 +254,7 @@ impl EditorView {
         self.rename_box = Some(RenameBox {
             snapshot,
             word,
-            target,
+            options: RenameOptions::new(target, context),
             new_name: old_name.clone(),
             old_name,
             field,
@@ -321,6 +333,7 @@ impl EditorView {
         }
         name.clone_into(&mut open.old_name);
         open.drawn = Some(DrawnRename { files: Arc::new(FilesToRename::new(&symbol, &path, &open.snapshot)), conflicts: Arc::default() });
+        open.options.note_overloads(symbol.overloads);
         open.places = Some(symbol);
         // The edits can have come first.
         open.draw_conflicts();
@@ -346,7 +359,7 @@ impl EditorView {
         }
         open.new_name = name;
         open.is_typed = true;
-        open.changes = BoxChanges::Unknown;
+        open.forget_changes();
         let confirmed = open.confirmed.take().map(|(command, _)| command);
         for command in confirmed.into_iter().chain(self.take_running_rename()) {
             command.give_up("Another name was typed.", context);
@@ -361,13 +374,11 @@ impl EditorView {
         OpenRenamePreview::show(preview, context);
     }
 
-    /// Asks after `delay` for the edits that write the name in the field, in place of an earlier request, unless that name renames nothing.
+    /// Asks after `delay` for the edits that write the name in the field, in place of an earlier request, unless that name renames nothing. The conflicts that
+    /// are drawn stay.
     fn ask_for_rename_changes(&mut self, delay: Duration, context: &mut Context<'_, Self>) {
         let Some(open) = self.rename_box.as_mut() else { return };
         open.changes = BoxChanges::Unknown;
-        if let Some(drawn) = open.drawn.as_mut().filter(|drawn| !drawn.conflicts.is_empty()) {
-            drawn.conflicts = Arc::default();
-        }
         let asked = (!open.renames_nothing() && can_be_name(&open.new_name)).then(|| open.wanted(CommandOrigin::User));
         self.show_rename(context);
         let Some(wanted) = asked else { return };
@@ -408,10 +419,7 @@ impl EditorView {
             other => other.and_then(usable_changes).map(BoxChanges::Known),
         };
         match known {
-            Ok(changes) => {
-                open.changes = changes;
-                open.draw_conflicts();
-            }
+            Ok(changes) => open.changes = changes,
             Err(message) => {
                 open.changes = BoxChanges::Unknown;
                 if let Some((command, _)) = open.confirmed.take() {
@@ -419,6 +427,7 @@ impl EditorView {
                 }
             }
         }
+        open.draw_conflicts();
         self.show_rename(context);
         self.go_on_with_rename(context);
         context.notify();
@@ -529,9 +538,19 @@ impl EditorView {
         let surroundings = self.surroundings_of_rename(context);
         let Some(open) = self.rename_box.as_mut() else { return };
         open.surroundings = surroundings;
+        open.forget_changes();
+        self.ask_with_changed_options(context);
+    }
+
+    /// Asks for the places at once and for the edits soon, while what is drawn stays (RENAME-036). No check box makes a name valid that is not.
+    pub(crate) fn ask_with_changed_options(&mut self, context: &mut Context<'_, Self>) {
+        let Some(open) = self.rename_box.as_ref() else { return };
         let delay = if open.confirmed.is_some() { Duration::ZERO } else { REST_TIME };
+        let is_invalid = matches!(open.changes, BoxChanges::Invalid);
         self.ask_for_rename_places(context);
-        self.ask_for_rename_changes(delay, context);
+        if !is_invalid {
+            self.ask_for_rename_changes(delay, context);
+        }
         context.notify();
     }
 
@@ -575,28 +594,30 @@ impl EditorView {
         }
     }
 
-    /// Takes the box away with what is drawn of the rename, and notes its field, whose keyboard goes back to the text with the next drawing.
+    /// Takes the box away with what is drawn of the rename, and notes its controls, whose keyboard goes back to the text with the next drawing.
     fn take_rename_box(&mut self, app: &mut App) -> Option<RenameBox> {
         let open = self.rename_box.take()?;
         OpenRenamePreview::show(None, app);
-        self.left_rename_field = Some(open.field.focus_handle(app));
+        self.left_rename_controls = open.all_focus(app);
         Some(open)
     }
 
-    /// Gives the keyboard to the field of a box that a person has just opened, and back to the text when the box has closed. This runs while the editor is
-    /// drawn.
+    /// Gives the keyboard to the field of a box that a person has just opened, or whose check box with the keyboard is not there any more, and back to the text
+    /// when the box has closed. This runs while the editor is drawn.
     pub(crate) fn follow_rename_focus(&mut self, window: &Window, context: &mut Context<'_, Self>) {
         let focused = window.focused(context);
-        let left = self.left_rename_field.take();
-        if left.is_some() && left == focused {
+        let left = mem::take(&mut self.left_rename_controls);
+        if focused.as_ref().is_some_and(|handle| left.contains(handle)) {
             give_focus(self.focus_handle.clone(), window, context);
         }
         let Some(open) = self.rename_box.as_mut() else { return };
         let field = open.field.focus_handle(context);
         // The menu that the command was chosen from gives the keyboard back when it has closed.
         let is_in_popup = focused.as_ref().is_some_and(|handle| PopupFocus::is_popup(handle, context));
-        if focused.as_ref() == Some(&field) {
+        if focused.as_ref().is_some_and(|handle| *handle == field || open.options.control_with(handle).is_some()) {
             open.used_by = BoxUse::Person;
+        } else if focused.as_ref().is_some_and(|handle| open.options.all_focus().any(|hidden| hidden == handle)) {
+            give_focus(field, window, context);
         } else if open.used_by == BoxUse::WantsKeyboard && !is_in_popup {
             open.used_by = BoxUse::Person;
             give_focus(field, window, context);

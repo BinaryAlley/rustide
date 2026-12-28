@@ -4,7 +4,7 @@ use std::{fs, path::PathBuf};
 
 use gpui::{Bounds, Modifiers, Pixels, VisualTestContext, point, px};
 use rustide_commands::{CommandArguments, CommandAvailability, CommandId, CommandOrigin, CommandOutcome};
-use rustide_language::{LanguageServiceError, RenameChanges, RenameConflict, RenameObstacle, RenamePlaces, RenamedSymbol, Utf16Place};
+use rustide_language::{LanguageServiceError, RenameChanges, RenameConflict, RenameObstacle, RenameOverloads, RenamePlaces, RenamedSymbol, Utf16Place};
 use rustide_text::ByteOffset;
 use rustide_user_interface::{CommandDispatcher, LanguageHostStops, LanguageKnowledge, StateRegistry};
 use serde_json::{Value, json};
@@ -469,7 +469,12 @@ fn rename_when_the_language_names_it_otherwise_should_take_that_unless_typed() {
         shell.type_text(typed);
 
         // Act
-        let symbol = RenamedSymbol { name: "CartAttribute".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), files: Vec::new() };
+        let symbol = RenamedSymbol {
+            name: "CartAttribute".to_owned(),
+            range: ByteOffset::new(6)..ByteOffset::new(10),
+            overloads: RenameOverloads::None,
+            files: Vec::new(),
+        };
         shell.renaming.service.answer_rename_places_with(0, Ok(RenamePlaces::Found(symbol)));
         shell.draw();
 

@@ -1,11 +1,11 @@
-//! Drawing the box for the new name (RENAME-005, RENAME-006, THEMEDARK-600).
+//! Drawing the box for the new name (RENAME-005 to RENAME-008, THEMEDARK-600).
 
 use gpui::{
-    AnyElement, AvailableSpace, Bounds, Context, Div, InteractiveElement as _, IntoElement as _, KeyDownEvent, ParentElement as _, Pixels, Size, Styled as _,
-    Window, canvas, deferred, div, point, px,
+    AnyElement, AvailableSpace, Bounds, Context, Div, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Pixels, Size,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, deferred, div, point, prelude::FluentBuilder as _, px, transparent_black,
 };
 use rustide_theme::Theme;
-use rustide_user_interface::{icon_of_size, to_color, to_pixels};
+use rustide_user_interface::{icon_of_size, outlined_check_box, to_color, to_pixels};
 
 use crate::{
     EditorView,
@@ -13,6 +13,7 @@ use crate::{
     editor_geometry::to_float,
     rename::NOT_A_VALID_NAME,
     rename_box::{NameVerdict, RenameBox},
+    rename_options::{RenameControl, RenameOption},
 };
 
 impl EditorView {
@@ -60,6 +61,7 @@ fn rename_box(open: &RenameBox, theme: &Theme, window: &Window, context: &Contex
     let border = to_pixels(metrics.rename_box_border_width);
     let field = div()
         .debug_selector(|| "rename-box-field".to_owned())
+        .flex_1()
         .min_w(to_pixels(metrics.rename_box_field_minimum_width))
         .h(to_pixels(metrics.rename_box_field_height))
         .px(to_pixels(metrics.rename_box_field_text_inset))
@@ -69,12 +71,7 @@ fn rename_box(open: &RenameBox, theme: &Theme, window: &Window, context: &Contex
     div()
         .debug_selector(|| "rename-box".to_owned())
         .occlude()
-        .capture_key_down(context.listener(|_, event: &KeyDownEvent, _, key_context| {
-            // Enter with another key is for the preview, which is not there yet (RENAME-020).
-            if event.keystroke.key == "enter" && event.keystroke.modifiers.modified() {
-                key_context.stop_propagation();
-            }
-        }))
+        .capture_key_down(context.listener(EditorView::press_rename_key))
         .flex()
         .flex_col()
         .px(to_pixels(metrics.rename_box_inset))
@@ -88,11 +85,92 @@ fn rename_box(open: &RenameBox, theme: &Theme, window: &Window, context: &Contex
         .text_size(to_pixels(theme.fonts.user_interface_size))
         .line_height(to_pixels(metrics.rename_box_row_height))
         .whitespace_nowrap()
-        .child(field)
+        .child(div().flex().child(field).child(arrow(open, theme, window, context)))
         .children(verdict_row(open.verdict(), theme, window))
         .child(row(theme).debug_selector(|| "rename-box-count".to_owned()).child(count_text(open)))
-        .child(row(theme).mt(to_pixels(metrics.rename_box_keys_gap)).justify_center().italic().child("Enter to rename"))
+        .children(check_boxes(open, theme, window, context))
+        .child(keys_row(open, theme))
         .into_any_element()
+}
+
+/// Returns the element of `control` around `inside`, with an outline while it has the keyboard. A click does what it is for, unless it is not `is_enabled`, and
+/// leaves the keyboard where it is (RENAME-036).
+fn control(
+    open: &RenameBox,
+    (control, selector, is_enabled): (RenameControl, &'static str, bool),
+    inside: Div,
+    theme: &Theme,
+    window: &Window,
+    context: &Context<'_, EditorView>,
+) -> Div {
+    let focus = open.options.focus_of(control);
+    let outline = if focus.is_focused(window) { to_color(theme.colors.focus_outline) } else { transparent_black() };
+    // gpui clicks the focused element itself when Space is released, so the click is on the element inside it.
+    let pressed = inside
+        .id(selector)
+        .debug_selector(move || selector.to_owned())
+        .border(to_pixels(theme.metrics.rename_box_border_width))
+        .border_color(outline)
+        .on_mouse_down(MouseButton::Left, |_, pressed_window, _| pressed_window.prevent_default())
+        .when(is_enabled, |enabled| {
+            enabled.on_click(context.listener(move |this, _, _, click_context| {
+                if let Some(clicked) = this.rename_box.as_ref() {
+                    clicked.options.press(control, click_context);
+                }
+            }))
+        });
+    div().flex_none().track_focus(focus).child(pressed)
+}
+
+/// Returns the arrow beside the field, which points to where the check boxes go (RENAME-006, RENAME-007).
+fn arrow(open: &RenameBox, theme: &Theme, window: &Window, context: &Context<'_, EditorView>) -> Div {
+    let metrics = &theme.metrics;
+    let name = if open.options.are_shown() { "chevron-up" } else { "chevron-down" };
+    let inside = div()
+        .w(to_pixels(metrics.rename_box_arrow_width))
+        .h(to_pixels(metrics.rename_box_field_height))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon_of_size(name, metrics.icon_size, window));
+    control(open, (RenameControl::Arrow, "rename-box-arrow", true), inside, theme, window, context)
+}
+
+/// Returns the check boxes, if they are shown (RENAME-008).
+fn check_boxes(open: &RenameBox, theme: &Theme, window: &Window, context: &Context<'_, EditorView>) -> Option<Div> {
+    let mut rows = open.options.shown().map(|option| check_box(open, option, theme, window, context)).peekable();
+    rows.peek()?;
+    Some(div().flex_none().mt(to_pixels(theme.metrics.rename_box_check_rows_gap)).flex().flex_col().children(rows))
+}
+
+/// Returns the row with the check box of `option`.
+fn check_box(open: &RenameBox, option: RenameOption, theme: &Theme, window: &Window, context: &Context<'_, EditorView>) -> Div {
+    let (metrics, colors) = (&theme.metrics, &theme.colors);
+    let is_enabled = open.options.check_changeable(option).is_ok();
+    let (outline, mark, text) = if is_enabled {
+        (colors.rename_box_check_box_outline, colors.dialog_check_box_mark, colors.text_primary)
+    } else {
+        (colors.dialog_check_box_disabled, colors.dialog_check_box_disabled, colors.text_disabled)
+    };
+    let size = metrics.rename_box_check_box_size;
+    let inside = div()
+        .h(to_pixels(metrics.rename_box_row_height))
+        .ml(-to_pixels(metrics.rename_box_border_width))
+        .flex()
+        .items_center()
+        .gap(to_pixels(metrics.rename_box_check_box_label_gap))
+        .text_color(to_color(text))
+        .child(outlined_check_box(open.options.is_on(option), option.selector(), (size, size), outline, mark))
+        .child(option.label());
+    let drawn = control(open, (RenameControl::Option(option), option.selector(), is_enabled), inside, theme, window, context);
+    div().flex_none().h(to_pixels(metrics.rename_box_check_row_height)).flex().items_center().child(drawn)
+}
+
+/// Returns the last row, about the keys. It is closer to check boxes than to the number.
+fn keys_row(open: &RenameBox, theme: &Theme) -> Div {
+    let metrics = &theme.metrics;
+    let gap = if open.options.are_shown() { metrics.rename_box_check_rows_keys_gap } else { metrics.rename_box_keys_gap };
+    row(theme).debug_selector(|| "rename-box-keys".to_owned()).mt(to_pixels(gap)).justify_center().italic().child("Enter to rename")
 }
 
 /// Returns an empty row of text below the field.
