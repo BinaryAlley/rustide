@@ -1,40 +1,63 @@
 //! Changing several files as one action, in all of them or in none (RENAME-032, RENAME-033, QUICKACT-028).
 
-use std::{collections::HashMap, mem, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    mem,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
-use futures_channel::oneshot::{self, Sender};
+use futures_channel::oneshot;
 use gpui::{App, AppContext as _, AsyncApp, SharedString, Task};
 use rustide_commands::CommandOrigin;
 use rustide_editor::{PreparedChange, TextToChange};
 use rustide_host_protocol::FileEdits;
-use rustide_text::{EncodingDetection, ReversibleEdits, TextSnapshot, TextVersion};
-use rustide_workspace::{ExpectedText, FileToChange};
+use rustide_platform::PathDestination;
+use rustide_text::{EncodingDetection, ReversibleEdits, TextSnapshot, TextVersion, apply_edits};
+use rustide_workspace::{ExpectedText, FileToChange, KnownText, TextFileError};
 
 use crate::{
-    AgentConnections, ChangedFile, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, FileHold, FilesInChange, GlobalActions, OpenFiles,
-    ReadingTurns, SystemEncoding, UndoDirection,
-    closed_file::read_closed_file,
+    AgentConnections, ChangedFile, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, FileHold, FilesInChange, GlobalActions, LeftFile, OpenFiles,
+    OpenSolutionSaves, ReadingTurns, SystemEncoding, UndoDirection,
+    closed_file::{check_new_text, read_closed_file},
     document_editors::{editor_for, main_document_well, open_documents},
     drop_in_background,
     files_in_change::{FileKey, file_key},
-    global_action_run::take_back,
+    files_on_disk::{FileOnDisk, FilesOnDisk, UnchangedFiles},
+    global_action_run::{take_back, tell_of},
     loading_from_disk::opened,
 };
 
 /// How many files are opened for one change at most (QUICKACT-028).
 const MAXIMUM_OPENED_COUNT: usize = 100;
 
+/// Says of a file that it has another text than the one that was searched, to follow its name (RENAME-032).
+const CHANGED_SINCE_SEARCHED: &str = "has changed since it was searched";
+
 /// How a change of several files ended.
 type Outcome = Result<(), FileChangesError>;
 
-/// Changes `files` as one action called `title`, as [`GlobalActions::change_files`] says.
-pub(crate) fn change_files(app: &mut App, title: SharedString, files: Vec<FileEdits>) -> Task<Outcome> {
-    let change = SeveralFilesChange { title, origin: CommandDispatcher::origin(app) };
+/// What becomes of the files that are not open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClosedFileHandling {
+    /// They are opened and stay unsaved, as [`GlobalActions::change_files`] says.
+    Opened,
+    /// They are written on disk, as [`GlobalActions::change_and_write_files`] says.
+    Written,
+}
+
+/// Changes `files` as one action called `title`, as [`GlobalActions`] says for each `handling`.
+pub(crate) fn change_files(app: &mut App, title: SharedString, files: Vec<FileEdits>, handling: ClosedFileHandling) -> Task<Outcome> {
+    let change = SeveralFilesChange { title, origin: CommandDispatcher::origin(app), handling, is_given_up: Arc::default() };
+    let waiting = GivesUp(Arc::clone(&change.is_given_up));
     let access = FileAccess::now(app);
     let (sender, outcome) = oneshot::channel();
     // This task goes on when nobody waits any more, because it has to close what it has opened.
     app.spawn(async move |task_app| {
-        let ended = change.run(files, access, &sender, task_app).await;
+        let ended = change.run(files, access, task_app).await;
         if let Err(FileChangesError::Unusable(error)) = &ended {
             tracing::warn!(%error, "an answer of the language host that changes files was refused");
         }
@@ -43,7 +66,10 @@ pub(crate) fn change_files(app: &mut App, title: SharedString, files: Vec<FileEd
         }
     })
     .detach();
-    app.spawn(async move |_| outcome.await.unwrap_or(Err(FileChangesError::GivenUp)))
+    app.spawn(async move |_| {
+        let _waiting = waiting;
+        outcome.await.unwrap_or(Err(FileChangesError::GivenUp))
+    })
 }
 
 /// A change of several files that is being made.
@@ -52,6 +78,19 @@ struct SeveralFilesChange {
     title: SharedString,
     /// Who wants it.
     origin: CommandOrigin,
+    /// What becomes of the files that are not open.
+    handling: ClosedFileHandling,
+    /// Whether nobody waits for the outcome any more.
+    is_given_up: Arc<AtomicBool>,
+}
+
+/// Gives a change up when it is dropped, which does nothing once that has ended.
+struct GivesUp(Arc<AtomicBool>);
+
+impl Drop for GivesUp {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 /// A file to change, once it is known where its path leads.
@@ -61,8 +100,25 @@ struct WantedFile {
     file: FileToChange,
     /// The texts that its content has to be: several when several paths lead to the file.
     expected: Vec<ExpectedText>,
+    /// Where its path leads.
+    destination: PathDestination,
     /// What tells it from others.
     key: FileKey,
+    /// What becomes of it when it is not open.
+    handling: ClosedFileHandling,
+}
+
+/// The files to change, by whether they are open.
+#[derive(Debug)]
+struct SortedFiles {
+    /// Those that are open.
+    open: Vec<Arc<WantedFile>>,
+    /// Those that are not.
+    closed: Vec<Arc<WantedFile>>,
+    /// Keeps others from the closed ones.
+    hold: FileHold,
+    /// How the encodings of the closed ones are found.
+    detection: EncodingDetection,
 }
 
 /// A document to change.
@@ -126,7 +182,10 @@ impl WantedFile {
 
     /// Returns the error that says that the file has another text than the one that the edits are for.
     fn is_another_text(&self) -> FileChangesError {
-        self.in_the_way("has changed since the change was worked out")
+        self.in_the_way(match self.handling {
+            ClosedFileHandling::Opened => "has changed since the change was worked out",
+            ClosedFileHandling::Written => CHANGED_SINCE_SEARCHED,
+        })
     }
 
     /// Reads the file, which is not open, and checks that its edits can be made in it.
@@ -138,36 +197,102 @@ impl WantedFile {
         let file = read_closed_file(self.path(), detection).map_err(|reason| self.in_the_way(reason))?;
         self.edits_in(&TextSnapshot::new(&file.text, TextVersion::default())).map(drop)
     }
+
+    /// Reads the file, which is not open, and returns what is written into it, or `None` when its text stays the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns why its edits cannot be made, or that the new text cannot be written as far as that is known before.
+    fn on_disk(&self, detection: EncodingDetection) -> Result<Option<FileOnDisk>, FileChangesError> {
+        let real_path = self.destination.path().unwrap_or_else(|| self.path());
+        let file = read_closed_file(real_path, detection).map_err(|reason| self.in_the_way(reason))?;
+        let change = self.edits_in(&TextSnapshot::new(&file.text, TextVersion::default()))?;
+        let after = apply_edits(&file.text, change.edits()).map_err(|error| self.in_the_way(format!("refused the change: {error}")))?;
+        if after == file.text {
+            return Ok(None);
+        }
+        check_new_text(real_path, (&after, file.encoding), detection).map_err(|reason| self.in_the_way(reason))?;
+        let texts = (KnownText::of(&file.text), KnownText::of(&after));
+        let changed = ChangedFile::on_disk(self.path().to_path_buf(), self.destination.clone(), change, texts);
+        Ok(Some(FileOnDisk { file: changed.clone(), changes: vec![changed] }))
+    }
 }
 
 impl SeveralFilesChange {
-    /// Makes the change of `files`, which `access` allows or not, unless nobody waits for the outcome at the other end of `sender` any more.
+    /// Makes the change of `files`, which `access` allows or not, unless it is given up.
     ///
     /// # Errors
     ///
     /// Returns why no document was changed.
-    async fn run(&self, files: Vec<FileEdits>, access: FileAccess, sender: &Sender<Outcome>, app: &mut AsyncApp) -> Outcome {
-        let wanted: Arc<[Arc<WantedFile>]> = app.background_spawn(async move { check(files, &access) }).await?.into();
+    async fn run(&self, files: Vec<FileEdits>, access: FileAccess, app: &mut AsyncApp) -> Outcome {
+        let handling = self.handling;
+        let wanted: Arc<[Arc<WantedFile>]> = app.background_spawn(async move { check(files, &access, handling) }).await?.into();
         if wanted.is_empty() {
             return Ok(());
         }
         wait_for_unknown_documents(app).await;
-        let (closed, hold, detection) = app.update(|hold_app| hold_closed(&wanted, hold_app))?;
-        let reading = async move {
-            // Nobody else changes the files until all of them were read.
-            let _hold = hold;
-            closed.iter().try_for_each(|file| file.check_on_disk(detection))
+        let SortedFiles { open, closed, hold, detection } = app.update(|hold_app| self.sort(&wanted, hold_app))?;
+        let (in_documents, on_disk, _hold) = match self.handling {
+            ClosedFileHandling::Opened => {
+                let reading = async move {
+                    // Nobody else changes the files until all of them were read.
+                    let _hold = hold;
+                    closed.iter().try_for_each(|file| file.check_on_disk(detection))
+                };
+                app.background_spawn(reading).await?;
+                // An editor that somebody has opened meanwhile waited for that.
+                wait_for_unknown_documents(app).await;
+                (wanted.to_vec(), Vec::new(), None)
+            }
+            ClosedFileHandling::Written => {
+                let reading = async move { closed.iter().filter_map(|file| file.on_disk(detection).transpose()).collect::<Result<Vec<_>, _>>() };
+                (open, app.background_spawn(reading).await?, Some(hold))
+            }
         };
-        app.background_spawn(reading).await?;
-        // An editor that somebody has opened meanwhile waited for that.
-        wait_for_unknown_documents(app).await;
-        let (mut documents, opened_for_it) = app.update(|open_app| self.open(&wanted, open_app))?;
-        let outcome = self.change(&mut documents, sender, app).await;
+        let (mut documents, opened_for_it) = app.update(|open_app| self.open(&in_documents, open_app))?;
+        let outcome = self.change_all(&mut documents, on_disk, app).await;
         app.update(|close_app| {
             close_unused(&opened_for_it, close_app);
             drop_in_background(documents.into_iter().map(|document| document.ready).collect::<Vec<_>>(), close_app);
         });
         outcome
+    }
+
+    /// Sorts the files `wanted` by whether they are open, and holds those that are not, so that nobody else changes them.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there are too many to open, which one stands in the way because somebody else changes it or no editor opens it, or which document has
+    /// another version than the one that the edits are for.
+    fn sort(&self, wanted: &[Arc<WantedFile>], app: &mut App) -> Result<SortedFiles, FileChangesError> {
+        let (open_files, beside) = (OpenFiles::now(app), OpenFiles::shown_beside(app));
+        let (mut open, mut closed) = (Vec::new(), Vec::new());
+        for file in wanted {
+            match open_files.of_key(&file.key).or_else(|| beside.of_key(&file.key)) {
+                Some(entry) => {
+                    entry.text_snapshot(app).map_or(Ok(()), |text| file.check_version(&text))?;
+                    open.push(Arc::clone(file));
+                }
+                None => closed.push(Arc::clone(file)),
+            }
+        }
+        if self.handling == ClosedFileHandling::Opened && closed.len() > MAXIMUM_OPENED_COUNT {
+            return Err(FileChangesError::TooManyToOpen { count: closed.len() });
+        }
+        for file in &closed {
+            file.check_closed()?;
+            if self.handling == ClosedFileHandling::Opened && editor_for(app, file.path()).is_none() {
+                return Err(file.in_the_way("has no editor that opens it"));
+            }
+        }
+        let files_in_change = FilesInChange::of(app);
+        let is_busy = |file: &&Arc<WantedFile>| files_in_change.try_hold_keys(vec![FileKey::clone(&file.key)]).is_err();
+        if let Some(busy) = closed.iter().find(is_busy) {
+            return Err(busy.in_the_way("is being changed by something else in Rustide right now"));
+        }
+        let keys = closed.iter().map(|file| FileKey::clone(&file.key)).collect();
+        let hold = files_in_change.try_hold_keys(keys).map_err(|_| FileChangesError::GivenUp)?;
+        Ok(SortedFiles { open, closed, hold, detection: SystemEncoding::detection(app) })
     }
 
     /// Returns the documents of the files `wanted`, and those among them that had no tab and get one now, behind the others: they were not open, or only shown
@@ -186,6 +311,8 @@ impl SeveralFilesChange {
             } else if let Some(entry) = beside.of_key(&file.key) {
                 opened_for_it.push(entry.clone());
                 entry.clone()
+            } else if self.handling == ClosedFileHandling::Written {
+                return Err(file.in_the_way("was closed meanwhile"));
             } else {
                 file.check_closed()?;
                 let editor = editor_for(open_app, file.path()).ok_or_else(|| file.in_the_way("has no editor that opens it"))?;
@@ -202,20 +329,56 @@ impl SeveralFilesChange {
         Ok((documents, opened_for_it))
     }
 
-    /// Changes `documents` once all of them are read and their changes are worked out, in one turn.
+    /// Writes `files` on disk and then changes `documents`, all or none. What stands in the way in a document is found before anything is written, unless
+    /// it comes up later. Then the files are put back.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed, and which files could not be put back, if there are any.
+    async fn change_all(&self, documents: &mut [DocumentToChange], files: Vec<FileOnDisk>, app: &mut AsyncApp) -> Outcome {
+        if files.is_empty() {
+            return self.change(documents, Some(&[]), app).await;
+        }
+        self.change(documents, None, app).await?;
+        // Rustide does not end in the middle of it.
+        let (saves, _under_way) = app.update(|ways_app| {
+            let under_way = DocumentEntry::saves(ways_app).begin();
+            (CommandDispatcher::run_for(ways_app, self.origin, OpenSolutionSaves::now), under_way)
+        });
+        let on_disk = FilesOnDisk { files: files.into(), direction: UndoDirection::Redo, saves, is_given_up: Arc::clone(&self.is_given_up) };
+        let changed = self.write_and_change(documents, &on_disk, app).await;
+        // It is told in any case, since it can have read the files in between.
+        tell_of(&on_disk, app).await;
+        changed
+    }
+
+    /// Writes `on_disk` and changes `documents`, or puts back what was written.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::change_all`] does.
+    async fn write_and_change(&self, documents: &mut [DocumentToChange], on_disk: &FilesOnDisk, app: &mut AsyncApp) -> Outcome {
+        let executor = app.background_executor().clone();
+        on_disk.write(&executor).await.map_err(not_written)?;
+        let Err(cause) = self.change(documents, Some(&on_disk.files), app).await else { return Ok(()) };
+        Err(with_left(cause, on_disk.put_back(&executor).await))
+    }
+
+    /// Changes `documents` once all of them are read and their changes are worked out, in one turn, and makes that one action with the files `written`. While
+    /// nothing was `written` yet, it stops right before.
     ///
     /// # Errors
     ///
     /// Returns why none was changed.
-    async fn change(&self, documents: &mut [DocumentToChange], sender: &Sender<Outcome>, app: &mut AsyncApp) -> Outcome {
+    async fn change(&self, documents: &mut [DocumentToChange], written: Option<&[FileOnDisk]>, app: &mut AsyncApp) -> Outcome {
         for document in documents.iter() {
             opened(&document.entry, app).await;
         }
         loop {
-            if sender.is_canceled() {
+            if self.is_given_up.load(Ordering::Relaxed) {
                 return Err(FileChangesError::GivenUp);
             }
-            let missing = app.update(|turn_app| CommandDispatcher::run_for(turn_app, self.origin, |origin_app| self.go_on(documents, origin_app)))?;
+            let missing = app.update(|turn_app| CommandDispatcher::run_for(turn_app, self.origin, |origin_app| self.go_on(documents, written, origin_app)))?;
             if missing.is_empty() {
                 return Ok(());
             }
@@ -228,14 +391,14 @@ impl SeveralFilesChange {
         }
     }
 
-    /// Changes `documents` if the changes of all of them are worked out and still fit, and returns none then. Otherwise it returns those that have to be worked
-    /// out before: for the first time, or again because a region was collapsed meanwhile.
+    /// Changes `documents`, once the files on disk are `written`, if the changes of all of them are worked out and still fit, and returns none then. Otherwise
+    /// it returns those that have to be worked out before: for the first time, or again because a region was collapsed meanwhile.
     ///
     /// # Errors
     ///
     /// Returns which document stands in the way, such as because it was edited meanwhile, or that the agent that wants the change is gone. None is changed
     /// then.
-    fn go_on(&self, documents: &mut [DocumentToChange], app: &mut App) -> Result<Vec<ChangeToWorkOut>, FileChangesError> {
+    fn go_on(&self, documents: &mut [DocumentToChange], written: Option<&[FileOnDisk]>, app: &mut App) -> Result<Vec<ChangeToWorkOut>, FileChangesError> {
         // Reading and opening takes time, in which the connection can end or MCP can be switched off (QUICKACT-030).
         if AgentConnections::has_ended(app, self.origin) {
             return Err(FileChangesError::GivenUp);
@@ -260,18 +423,21 @@ impl SeveralFilesChange {
                 missing.push((place, text, Arc::clone(wanted)));
             }
         }
-        if missing.is_empty() {
-            self.put(documents, app)?;
+        if missing.is_empty()
+            && let Some(files) = written
+        {
+            self.put(documents, files, app)?;
         }
         Ok(missing)
     }
 
-    /// Puts the changes of `documents` in place, each as one step, and makes them one action. When a document refuses, those before it are put back.
+    /// Puts the changes of `documents` in place, each as one step, and makes them one action with the files `written`. When a document refuses, those before it
+    /// are put back.
     ///
     /// # Errors
     ///
     /// Returns which document refused, and why.
-    fn put(&self, documents: &mut [DocumentToChange], app: &mut App) -> Outcome {
+    fn put(&self, documents: &mut [DocumentToChange], written: &[FileOnDisk], app: &mut App) -> Outcome {
         let (mut changed, mut entries) = (Vec::new(), Vec::new());
         for DocumentToChange { entry, wanted, ready, .. } in documents {
             let Some((prepared, edits)) = ready.take() else { continue };
@@ -289,6 +455,7 @@ impl SeveralFilesChange {
                 }
             }
         }
+        changed.extend(written.iter().map(|file| file.file.clone()));
         GlobalActions::record(app, self.title.clone(), changed);
         Ok(())
     }
@@ -300,7 +467,7 @@ impl SeveralFilesChange {
 /// # Errors
 ///
 /// Returns that `access` does not allow a file, that the answer cannot be used, or which file has different edits by two paths.
-fn check(files: Vec<FileEdits>, access: &FileAccess) -> Result<Vec<Arc<WantedFile>>, FileChangesError> {
+fn check(files: Vec<FileEdits>, access: &FileAccess, handling: ClosedFileHandling) -> Result<Vec<Arc<WantedFile>>, FileChangesError> {
     let refused = |refusal| FileChangesError::Refused { refusal };
     files.iter().try_for_each(|file| access.check(Path::new(&file.path), None)).map_err(refused)?;
     let checked = FileToChange::check_all(files)?;
@@ -314,7 +481,7 @@ fn check(files: Vec<FileEdits>, access: &FileAccess) -> Result<Vec<Arc<WantedFil
         match wanted.get_mut(place) {
             Some(same) if same.file.has_edits_of(&file) => same.expected.push(file.expected().clone()),
             Some(other) => return Err(other.in_the_way("is changed in different ways by two paths that lead to it")),
-            None => wanted.push(WantedFile { expected: vec![file.expected().clone()], file, key }),
+            None => wanted.push(WantedFile { expected: vec![file.expected().clone()], file, destination, key, handling }),
         }
     }
     Ok(wanted.into_iter().map(Arc::new).collect())
@@ -328,38 +495,21 @@ async fn wait_for_unknown_documents(app: &mut AsyncApp) {
     }
 }
 
-/// Returns those of the files `wanted` that are not open, held so that nobody else changes them, and how their encodings are found.
-///
-/// # Errors
-///
-/// Returns that there are too many, which one stands in the way because somebody else changes it or no editor opens it, or which document has another version
-/// than the one that the edits are for.
-fn hold_closed(wanted: &[Arc<WantedFile>], app: &mut App) -> Result<(Vec<Arc<WantedFile>>, FileHold, EncodingDetection), FileChangesError> {
-    let (open_files, beside) = (OpenFiles::now(app), OpenFiles::shown_beside(app));
-    let mut closed = Vec::new();
-    for file in wanted {
-        match open_files.of_key(&file.key).or_else(|| beside.of_key(&file.key)) {
-            Some(entry) => entry.text_snapshot(app).map_or(Ok(()), |text| file.check_version(&text))?,
-            None => closed.push(Arc::clone(file)),
-        }
-    }
-    if closed.len() > MAXIMUM_OPENED_COUNT {
-        return Err(FileChangesError::TooManyToOpen { count: closed.len() });
-    }
-    for file in &closed {
-        file.check_closed()?;
-        if editor_for(app, file.path()).is_none() {
-            return Err(file.in_the_way("has no editor that opens it"));
-        }
-    }
-    let files_in_change = FilesInChange::of(app);
-    let is_busy = |file: &&Arc<WantedFile>| files_in_change.try_hold_keys(vec![FileKey::clone(&file.key)]).is_err();
-    if let Some(busy) = closed.iter().find(is_busy) {
-        return Err(busy.in_the_way("is being changed by something else in Rustide right now"));
-    }
-    let keys = closed.iter().map(|file| FileKey::clone(&file.key)).collect();
-    let hold = files_in_change.try_hold_keys(keys).map_err(|_| FileChangesError::GivenUp)?;
-    Ok((closed, hold, SystemEncoding::detection(app)))
+/// Returns the error that says why files on disk were not written.
+fn not_written(UnchangedFiles { cause, left }: UnchangedFiles) -> FileChangesError {
+    let error = cause.map_or(FileChangesError::GivenUp, |(path, error)| {
+        let reason = match error {
+            TextFileError::Changed { .. } => CHANGED_SINCE_SEARCHED.to_owned(),
+            TextFileError::Unreadable { .. } | TextFileError::NotText { .. } => format!("cannot be read: {}", error.reason()),
+            TextFileError::Unwritable { .. } => format!("cannot be written: {}", error.reason()),
+        };
+        FileChangesError::File { path, reason }
+    });
+    with_left(error, left)
+}
+/// Returns `cause`, with the files `left` that could not be put back, if there are any.
+fn with_left(cause: FileChangesError, left: Vec<LeftFile>) -> FileChangesError {
+    if left.is_empty() { cause } else { FileChangesError::NotPutBack { cause: Box::new(cause), left } }
 }
 
 /// Works out the change of a document, with its place among the others.

@@ -1,21 +1,22 @@
 //! Taking global actions back and making them again: the question when files were edited since, and the change of every file or of none (UNDOREDO-048 to
 //! UNDOREDO-053, UNDOREDO-057).
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use gpui::{App, AppContext as _, AsyncApp};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_editor::StepId;
 use rustide_text::TextSnapshot;
-use rustide_workspace::{FileChange, LanguageHostClient, SolutionSaves, TextFileError};
+use rustide_workspace::SolutionSaves;
 
 use crate::{
-    CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, LanguageHost, OpenFiles,
-    OpenSolutionSaves, PreparedQuestion, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, Setting, SettingsRegistry, StatusMessage,
-    TextStep, UndoDirection, WorkGuard,
+    CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, LanguageHost, LeftFile,
+    OpenFiles, OpenSolutionSaves, PreparedQuestion, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, Setting, SettingsRegistry,
+    StatusMessage, TextStep, UndoDirection, WorkGuard,
     files_in_change::FileKey,
+    files_on_disk::{FilesOnDisk, UnchangedFiles},
     global_action::{ChangePlace, ChangedDocument},
-    global_action_plan::{FileOnDisk, GlobalActionPlan, OpenedDocument, PlannedChange, Steps, name_of},
+    global_action_plan::{GlobalActionPlan, OpenedDocument, PlannedChange, Steps, name_of},
 };
 
 /// The answer that goes through the action in every file, and through the steps that are in the way.
@@ -184,17 +185,20 @@ async fn write_and_change(
     origin: CommandOrigin,
     task_app: &mut AsyncApp,
 ) -> Result<(), String> {
-    let (direction, files) = (plan.direction, Arc::clone(&plan.files));
+    let direction = plan.direction;
+    let on_disk = FilesOnDisk { files: Arc::clone(&plan.files), direction, saves, is_given_up: Arc::default() };
     let opened: Vec<OpenedText> = plan.opened.iter().filter_map(OpenedText::of).collect();
-    let own_saves = saves.clone();
-    let host = task_app.update(|app| LanguageHost::client(app));
-    let own_host = host.clone();
+    let checked = on_disk.clone();
     task_app
         .background_spawn(async move {
             opened.iter().try_for_each(|text| text.check(direction))?;
-            write_files(&files, direction, &access, (&own_saves, own_host.as_ref()))
+            check_files(&checked, &access)
         })
         .await?;
+    let executor = task_app.background_executor().clone();
+    let written = on_disk.write(&executor).await;
+    tell_of(&on_disk, task_app).await;
+    written.map_err(|unchanged| about_unchanged(&unchanged))?;
     let changed = task_app.update(|app| {
         CommandDispatcher::run_for(app, origin, |origin_app| {
             plan.check_unchanged(origin_app)?;
@@ -202,11 +206,17 @@ async fn write_and_change(
         })
     });
     let Err(message) = changed else { return Ok(()) };
-    let written = Arc::clone(&plan.files);
-    let left = task_app.background_spawn(async move { put_back(&written, direction, (&saves, host.as_ref())) }).await;
-    Err(format!("{message}{left}"))
+    let left = on_disk.put_back(&executor).await;
+    tell_of(&on_disk, task_app).await;
+    Err(format!("{message}{}", about_left(&left)))
 }
 
+/// Tells the language host that `on_disk` were written, whatever they hold now (DIAG-016).
+pub(crate) async fn tell_of(on_disk: &FilesOnDisk, app: &mut AsyncApp) {
+    let told = on_disk.clone();
+    let paths = app.background_spawn(async move { told.paths() }).await;
+    app.update(|tell_app| LanguageHost::tell_of_changed_files(tell_app, paths));
+}
 /// Says in the status bar and in the state how `plan` ended, and lets others have its files.
 fn finish(plan: &GlobalActionPlan, outcome: Result<(), String>, (hold, under_way): (FileHold, WorkGuard), app: &mut App) {
     drop(hold);
@@ -250,71 +260,35 @@ impl OpenedText {
     }
 }
 
-/// Checks that each of `files` holds what is to be changed in `direction`, and then writes them and tells `host` of them. When one cannot be written, those
-/// before it are put back.
+/// Checks that `access` allows every one of `on_disk` and that each holds what is to be changed.
 ///
 /// # Errors
 ///
 /// Returns which file prevents it, and why.
-fn write_files(
-    files: &[FileOnDisk],
-    direction: UndoDirection,
-    access: &FileAccess,
-    (saves, host): (&SolutionSaves, Option<&LanguageHostClient>),
-) -> Result<(), String> {
-    for file in files {
+fn check_files(on_disk: &FilesOnDisk, access: &FileAccess) -> Result<(), String> {
+    for file in on_disk.files.iter() {
         let Some(first) = file.changes.first() else { continue };
         access.check_on_disk(file.file.path())?;
-        saves.check(file.file.real_path(), first.file.on_disk_change(direction).expected).map_err(|error| refusal(file, &error))?;
+        let expected = first.on_disk_change(on_disk.direction).expected;
+        on_disk.saves.check(file.file.real_path(), expected).map_err(|error| sentence(file.file.path(), &error.reason()))?;
     }
-    for (place, file) in files.iter().enumerate() {
-        if let Err(message) = change_file(file, direction, direction, saves) {
-            return Err(format!("{message}{}", put_back(files.get(..place).unwrap_or_default(), direction, (saves, host))));
-        }
-    }
-    tell_of(files, host);
     Ok(())
 }
 
-/// Tells `host` that `files` were written (DIAG-016).
-fn tell_of(files: &[FileOnDisk], host: Option<&LanguageHostClient>) {
-    if let Some(client) = host {
-        client.tell_of_changed_files(&files.iter().map(|file| file.file.path().to_path_buf()).collect::<Vec<_>>());
-    }
+/// Returns what is said when files were not changed because of `unchanged`.
+fn about_unchanged(unchanged: &UnchangedFiles) -> String {
+    let cause = unchanged.cause.as_ref().map_or_default(|(path, error)| sentence(path, &error.reason()));
+    format!("{cause}{}", about_left(&unchanged.left))
+}
+/// Returns what there is to add to a message when the files `left` could not be put back, or nothing.
+fn about_left(left: &[LeftFile]) -> String {
+    let sentences: Vec<String> = left.iter().map(|file| sentence(&file.path, &file.reason)).collect();
+    if left.is_empty() { String::new() } else { format!(" These files could not be put back: {}", sentences.join(" ")) }
 }
 
-/// Puts `files` back, which were written for going in `direction`, and tells `host` of them, whatever they hold then. Returns what there is to add to the
-/// message when one cannot be put back, such as because another program has written it since, which is never lost.
-fn put_back(files: &[FileOnDisk], direction: UndoDirection, (saves, host): (&SolutionSaves, Option<&LanguageHostClient>)) -> String {
-    let left: Vec<String> = files.iter().filter_map(|file| change_file(file, direction, opposite(direction), saves).err()).collect();
-    tell_of(files, host);
-    if left.is_empty() { String::new() } else { format!(" These files could not be put back: {}", left.join(" ")) }
-}
-
-/// Goes through the changes of `file`, which are in the order of `direction`, as `now` says: in that order, or the other way round to put it back.
-///
-/// # Errors
-///
-/// Returns why the file could not be written. Then it is as it was.
-fn change_file(file: &FileOnDisk, direction: UndoDirection, now: UndoDirection, saves: &SolutionSaves) -> Result<(), String> {
-    let mut changes: Vec<FileChange<'_>> = file.changes.iter().map(|change| change.file.on_disk_change(now)).collect();
-    if now != direction {
-        changes.reverse();
-    }
-    saves.change(file.file.real_path(), &changes).map_err(|error| refusal(file, &error))
-}
-
-/// Returns the sentence that names `file` and says why it is in the way.
-fn refusal(file: &FileOnDisk, error: &TextFileError) -> String {
-    format!("{}: {}.", name_of(file.file.path()), error.reason())
-}
-
-/// Returns the other way to go.
-const fn opposite(direction: UndoDirection) -> UndoDirection {
-    match direction {
-        UndoDirection::Undo => UndoDirection::Redo,
-        UndoDirection::Redo => UndoDirection::Undo,
-    }
+/// Returns the sentence that names the file at `path` and says why it is in the way.
+fn sentence(path: &Path, reason: &str) -> String {
+    format!("{}: {reason}.", name_of(path))
 }
 
 /// The documents that were changed so far, each with the number of steps gone through in it, and the new steps in those opened since, by the numbers of the
@@ -337,7 +311,7 @@ fn change_documents(plan: &GlobalActionPlan, app: &mut App) -> Result<(), String
     let direction = plan.direction;
     let mut changed = ChangedDocuments::default();
     if let Err(message) = go_through_documents(plan, &mut changed, app) {
-        take_back(changed.entries, opposite(direction), app);
+        take_back(changed.entries, direction.opposite(), app);
         return Err(message);
     }
     let open_files = OpenFiles::now(app);

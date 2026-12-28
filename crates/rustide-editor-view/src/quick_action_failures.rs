@@ -28,6 +28,8 @@ pub(crate) async fn change_failure(title: &str, error: FileChangesError, context
     match error {
         FileChangesError::Refused { refusal } => TextByReader::new(refusal),
         FileChangesError::TooManyToOpen { count } => TextByReader::new(format!("This would open {count} files. Choose a smaller scope.")),
+        // Quick actions write no files, but it names those that a change has left.
+        FileChangesError::NotPutBack { .. } => text.or_for_agents(format!("{beginning}, and some files could not be put back.")),
         // It can name any file of an answer that is wrong as a whole.
         FileChangesError::Unusable(_) => text.or_for_agents(format!("{beginning}: the answer of the language service cannot be used.")),
         FileChangesError::File { path, .. } => {

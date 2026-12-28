@@ -120,6 +120,7 @@ mod file_key;
 mod file_searches;
 mod file_sentences;
 mod files_in_change;
+mod files_on_disk;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
@@ -490,7 +491,7 @@ pub use edit_menu::outlining_menu_items;
 pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};
 pub use environment_general_page::register_environment_general_page;
-pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, QuestionError, RegistrationError};
+pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, LeftFile, QuestionError, RegistrationError};
 pub use error_grouping::{ErrorGroup, ErrorGrouping};
 pub use error_list_column::{ERROR_COLUMNS_SETTING, ErrorColumn};
 pub use error_list_commands::{

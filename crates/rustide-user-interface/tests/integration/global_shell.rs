@@ -370,10 +370,32 @@ impl GlobalShell {
 
     /// Starts to change `files` as [`Self::start_change`] does, on behalf of `origin`.
     pub(crate) fn start_change_for(&self, origin: CommandOrigin, title: &'static str, files: Vec<FileEdits>) -> StartedChange {
+        self.start(origin, |run_app| GlobalActions::change_files(run_app, title.into(), files))
+    }
+
+    /// Changes `files` as one action called `title` for the user, to its end, and writes those on disk that are not open.
+    ///
+    /// # Panics
+    ///
+    /// Panics when there is no outcome in the end, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a change that never ends must fail the test that waits for it")]
+    pub(crate) fn change_and_write_files(&self, title: &'static str, files: Vec<FileEdits>) -> Result<(), FileChangesError> {
+        let started = self.start_writing_for(CommandOrigin::User, title, files);
+        self.context.run_until_parked();
+        started.outcome().expect("the change has ended")
+    }
+
+    /// Starts to change `files` as [`Self::change_and_write_files`] does, on behalf of `origin`. What that does in the background has not run yet.
+    pub(crate) fn start_writing_for(&self, origin: CommandOrigin, title: &'static str, files: Vec<FileEdits>) -> StartedChange {
+        self.start(origin, |run_app| GlobalActions::change_and_write_files(run_app, title.into(), files))
+    }
+
+    /// Starts the change that `change` begins, on behalf of `origin`.
+    fn start(&self, origin: CommandOrigin, change: impl FnOnce(&mut App) -> Task<Result<(), FileChangesError>>) -> StartedChange {
         let outcome: Rc<RefCell<Option<Result<(), FileChangesError>>>> = Rc::default();
         let told = Rc::clone(&outcome);
         let waiting = self.context.update(|app| {
-            let changing = CommandDispatcher::run_for(app, origin, |run_app| GlobalActions::change_files(run_app, title.into(), files));
+            let changing = CommandDispatcher::run_for(app, origin, change);
             app.spawn(async move |_| {
                 let ended = changing.await;
                 *told.borrow_mut() = Some(ended);
