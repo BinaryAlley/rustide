@@ -73,8 +73,8 @@ fn chosen(command: &'static str, arguments: &[(&str, &str)]) -> Result<ErrorList
     Ok(shell)
 }
 
-/// Covers ERRORLIST-022 with ERRORLIST-036: closing the solution empties a list that is searched. It fails: the application
-/// crashes, since the Error List reads the solution while that is being closed.
+/// Covers ERRORLIST-022 with ERRORLIST-036: closing the solution empties a list that is searched. The application crashed,
+/// since the Error List read the solution while that was being closed.
 #[test]
 fn close_solution_when_the_list_is_searched_should_empty_it() {
     // Arrange
@@ -90,8 +90,8 @@ fn close_solution_when_the_list_is_searched_should_empty_it() {
     assert!(shell.descriptions().is_empty(), "entries are left: {:?}", shell.descriptions());
 }
 
-/// Covers ERRORLIST-016 with ERRORLIST-036: closing the solution empties a list that is sorted. It fails: the application
-/// crashes, since the Error List reads the solution while that is being closed.
+/// Covers ERRORLIST-016 with ERRORLIST-036: closing the solution empties a list that is sorted. The application crashed,
+/// since the Error List read the solution while that was being closed.
 #[test]
 fn close_solution_when_the_list_is_sorted_should_empty_it() {
     // Arrange
@@ -107,8 +107,8 @@ fn close_solution_when_the_list_is_sorted_should_empty_it() {
     assert!(shell.descriptions().is_empty(), "entries are left: {:?}", shell.descriptions());
 }
 
-/// Covers ERRORLIST-021 with ERRORLIST-036: opening another solution empties a list that is in groups. It fails: the application
-/// crashes, since the Error List reads the solution while that is being closed.
+/// Covers ERRORLIST-021 with ERRORLIST-036: opening another solution empties a list that is in groups. The application crashed,
+/// since the Error List read the solution while that was being closed.
 #[test]
 fn open_solution_when_the_list_is_grouped_should_empty_it() {
     // Arrange
