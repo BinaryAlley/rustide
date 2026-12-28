@@ -79,6 +79,7 @@ const STATES: &[&str] = &[
     "editor.agent-commands",
     "editor.formatting",
     "editor.previewed-changes",
+    "editor.rename",
     "error-list.entries",
     "error-list.window",
     "exception-settings.window",
