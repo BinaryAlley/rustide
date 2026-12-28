@@ -10,7 +10,8 @@ autotests = false
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
+# `unbounded_depth`: the plan of an expression is deeper than the parser's own limit; `src/message_codec.rs` has another one.
+serde_json = { workspace = true, features = ["unbounded_depth"] }
 thiserror.workspace = true
 
 [dev-dependencies]

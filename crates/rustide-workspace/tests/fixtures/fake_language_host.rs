@@ -285,6 +285,7 @@ impl FakeHostProcess {
                 | MessageToHost::QuickActionChangesRequest(_)
                 | MessageToHost::RenamePlacesRequest(_)
                 | MessageToHost::RenameRequest(_)
+                | MessageToHost::ReadExpressionRequest(_)
                 | MessageToHost::FormatRequest(_)
                 | MessageToHost::CompletionRequest(_)
                 | MessageToHost::CompletionDescriptionRequest(_)

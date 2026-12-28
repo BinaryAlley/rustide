@@ -198,6 +198,7 @@ impl BuildRun {
             | MessageFromHost::QuickActionChangesResponse(_)
             | MessageFromHost::RenamePlacesResponse(_)
             | MessageFromHost::RenameResponse(_)
+            | MessageFromHost::ReadExpressionResponse(_)
             | MessageFromHost::FormatResponse(_)
             | MessageFromHost::TestsDiscoveredNotification(_)
             | MessageFromHost::TestRunStartedNotification(_)

@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::{HostReadyNotification, MessageFromHost, ProtocolError, decode_message_from_host, encode_message_line};
+use crate::{
+    HostReadyNotification, MessageFromHost, ProtocolError, decode_message_from_host, encode_message_line,
+    message_codec::{MAXIMUM_NESTING, is_nested_too_deeply},
+};
 
 #[test]
 fn encode_message_line_when_called_should_produce_one_line_ending_with_a_line_feed() {
@@ -58,4 +61,29 @@ fn encode_message_line_when_value_cannot_be_json_should_return_encoding_failed()
 
     // Assert
     assert!(matches!(result, Err(ProtocolError::EncodingFailed { .. })), "unexpected result: {result:?}");
+}
+
+/// Covers EXPREAD-013: levels are counted without what stands in texts, and a line that is too deep is refused before the parser calls itself for each level.
+#[test]
+fn is_nested_too_deeply_when_levels_are_counted_should_leave_out_texts() {
+    // Arrange
+    let lists = |count: usize| format!("{}{}", "[".repeat(count), "]".repeat(count));
+    let cases = [
+        ("nothing", String::new(), false),
+        ("as many as are taken", lists(MAXIMUM_NESTING), false),
+        ("one more", lists(MAXIMUM_NESTING + 1), true),
+        ("lists that never end", "[".repeat(1_000_000), true),
+        ("lists beside each other", format!("[{}[]]", "[],".repeat(10_000)), false),
+        ("brackets in a text", format!(r#"{{"a":"{}"}}"#, r#"[{\"\\"#.repeat(1_000)), false),
+        ("brackets behind a text that ends with a backslash", format!(r#"["\\",{}]"#, lists(MAXIMUM_NESTING)), true),
+        ("more ends than beginnings", format!("{}{}", "]".repeat(5), lists(MAXIMUM_NESTING)), false),
+    ];
+
+    for (case, line, expected) in cases {
+        // Act
+        let is_too_deep = is_nested_too_deeply(&line);
+
+        // Assert
+        assert_eq!(is_too_deep, expected, "case: {case}");
+    }
 }

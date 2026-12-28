@@ -36,6 +36,7 @@ pub fn read_host_ready(reader: &mut dyn BufRead) -> Result<(), HostMessageError>
         | MessageFromHost::QuickActionChangesResponse(_)
         | MessageFromHost::RenamePlacesResponse(_)
         | MessageFromHost::RenameResponse(_)
+        | MessageFromHost::ReadExpressionResponse(_)
         | MessageFromHost::FormatResponse(_)
         | MessageFromHost::BuildStartedNotification(_)
         | MessageFromHost::ProjectBuildStartedNotification(_)
