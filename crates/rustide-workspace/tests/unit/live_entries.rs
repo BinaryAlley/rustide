@@ -252,3 +252,43 @@ fn add_when_the_text_was_edited_during_the_build_should_hide_the_same_error() {
     // Assert
     assert_eq!(shown(&list.snapshot()), [("Live Analysis", "live", 4)]);
 }
+
+/// Covers DIAG-052, DIAG-053 and ERRORLIST-033: where capitals do not count, a document that is spelled in another way than in the build is the same file.
+/// The entries of the build follow its edits, give way to its answer, and are there again when it is closed.
+#[cfg(windows)]
+#[test]
+fn map_through_edit_when_the_document_is_spelled_with_other_capitals_should_move_and_hide_the_entries_of_the_build() {
+    // Arrange
+    let document = Path::new("/Shop/PROGRAM.cs");
+    let mut list = ErrorList::new();
+    list.add(BUILD, built("CA1822", FILE, 2));
+    list.add(BUILD, built("CS0246", FILE, 1));
+    list.report_live(Path::new(FILE), &report(vec![found("CS1002", "older", 0, 5)]));
+    list.report_live(document, &report(vec![found("CA1822", "live", 6, 12)]));
+    let start = SourcePosition { line: 1, column: Some(1) };
+
+    // Act
+    list.map_through_edit(document, start..start, SourcePosition { line: 3, column: Some(1) });
+
+    // Assert
+    assert_eq!(shown(&list.snapshot()), [("Live Analysis", "live", 4)]);
+    assert!(list.close_live(Path::new(FILE)), "the document is not known by its other spelling");
+    assert_eq!(shown(&list.snapshot()), [("Build", "CS0246 of the build", 3), ("Build", "CA1822 of the build", 4)]);
+}
+
+/// Covers DIAG-051 and ERRORLIST-036: closing the solution takes away what builds have found, and leaves what is known of the documents that stay open.
+#[test]
+fn clear_when_a_document_stays_open_should_keep_its_entries_only() {
+    // Arrange
+    let mut list = ErrorList::new();
+    list.add(BUILD, built("CS0103", "/shop/Other.cs", 1));
+    list.report_live(Path::new(FILE), &report(vec![found("CS0103", "live", 0, 5)]));
+
+    // Act
+    list.clear();
+
+    // Assert
+    let snapshot = list.snapshot();
+    assert_eq!(shown(&snapshot), [("Live Analysis", "live", 1)]);
+    assert!(!snapshot.has_reports(), "the list still knows of a build");
+}

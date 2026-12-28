@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     hash::{Hash, Hasher},
+    mem,
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
@@ -10,11 +11,7 @@ use std::{
 
 use crate::{
     EarlierEntries, EntryPlace, EntrySources, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, ListedEntry, LiveReport, Severity, SourcePosition,
-    document_edit::DocumentEdit,
-    edit_log::EditLog,
-    entries_by_file::EntriesByFile,
-    entry_order::EntryOrder,
-    error_list_snapshot::SeverityCounts,
+    document_edit::DocumentEdit, edit_log::EditLog, entries_by_file::EntriesByFile, entry_order::EntryOrder, error_list_snapshot::SeverityCounts,
     live_entries::LiveEntries,
 };
 
@@ -232,9 +229,11 @@ impl ErrorList {
         self.has_reports = true;
     }
 
-    /// Removes all entries of all sources, and forgets their runs (ERRORLIST-036).
+    /// Removes the entries of all sources, and forgets their runs (ERRORLIST-036). Those about open documents, found while typing, stay until
+    /// [`Self::close_live`] (DIAG-051).
     pub fn clear(&mut self) {
-        *self = Self { next_id: self.next_id, sources: self.sources, ..Self::with_limit(self.limit) };
+        let live = mem::take(&mut self.live);
+        *self = Self { next_id: self.next_id, sources: self.sources, live, ..Self::with_limit(self.limit) };
     }
 
     /// Puts what `report` says in the place of all entries found while typing about the document at `path` (DIAG-051).
@@ -322,8 +321,7 @@ impl ErrorList {
 
     /// Shows each entry of the file at `path` as `moved` returns it, and those for which it returns `None` as before. Returns whether there were others.
     fn move_entries(&mut self, path: &Path, moved: impl Fn(&KeptEntry) -> Option<Arc<ErrorListEntry>>) -> bool {
-        let changed: Vec<(ErrorListEntryId, Arc<ErrorListEntry>)> =
-            self.files.ids(path).filter_map(|id| Some((id, moved(self.entries.get(&id)?)?))).collect();
+        let changed: Vec<(ErrorListEntryId, Arc<ErrorListEntry>)> = self.files.ids(path).filter_map(|id| Some((id, moved(self.entries.get(&id)?)?))).collect();
         let has_changed = !changed.is_empty();
         for (id, entry) in changed {
             self.show(id, entry);

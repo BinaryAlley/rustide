@@ -206,11 +206,9 @@ impl SharedErrorList {
     }
 
     /// Empties the list, which is readable at once (ERRORLIST-036), and returns what was there. When that may be much, drop it off the user interface thread.
+    /// What is known of open documents comes back with the next [`Self::publish_pending_changes`] (DIAG-051).
     pub fn clear(&self) -> ErrorListSnapshot {
         let mut front = self.shared.front.lock();
-        front.taken_count = 0;
-        // Which sources are shown is no entry, so it outlives them. Choosing the same once more changes nothing.
-        front.pending.retain(|change| matches!(change, PendingChange::ShowSources(_)));
         front.pending.push(PendingChange::Clear);
         front.is_cleared = true;
         mem::take(&mut front.snapshot)

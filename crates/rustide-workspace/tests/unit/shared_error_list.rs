@@ -249,3 +249,51 @@ fn clear_when_a_choice_of_sources_waits_should_keep_it() {
     list.publish();
     assert_eq!(lines(&list.snapshot()), Vec::<u32>::new());
 }
+
+/// Covers DIAG-051: what is known of documents that stay open comes back after the list was emptied, whether the list had heard of it by then or not, with
+/// each edit counted once; and a document that was closed before stays away.
+#[test]
+fn clear_when_documents_are_open_should_keep_what_was_found_while_typing_in_them() {
+    let (keep, close): (fn(&SharedErrorList), fn(&SharedErrorList)) = (|_| {}, |list| list.report_live(Path::new(FILE), None));
+    for (case, has_heard, before_clearing, expected) in
+        [("heard of", true, keep, vec![2]), ("not heard of", false, keep, vec![2]), ("closed", true, close, vec![])]
+    {
+        // Arrange
+        let list = SharedErrorList::new();
+        list.add(SOURCE, entry(5));
+        list.report_live(Path::new(FILE), Some(live_report()));
+        insert_lines(&list, FILE, 1);
+        if has_heard {
+            // The list knows the edit, but nothing was published yet.
+            list.take_over(&mut list.shared.back.lock());
+        }
+        before_clearing(&list);
+
+        // Act
+        list.clear();
+
+        // Assert
+        assert!(lines(&list.snapshot()).is_empty(), "case: {case}: the list is not empty at once");
+        list.publish_pending_changes();
+        assert_eq!(lines(&list.snapshot()), expected, "case: {case}");
+        assert!(!list.has_pending_changes(), "case: {case}");
+    }
+}
+
+/// Covers DIAG-052: the place of an entry follows the edits of its document at once, also where capitals do not count and the document has others.
+#[cfg(windows)]
+#[test]
+fn current_place_when_the_document_is_spelled_with_other_capitals_should_follow_its_edits() {
+    // Arrange
+    let list = SharedErrorList::new();
+    list.add(SOURCE, entry(5));
+    list.publish();
+    let id = list.snapshot().entries().first().map(|listed| listed.id).expect("the entry is listed");
+    insert_lines(&list, "/SHOP/customer.cs", 2);
+
+    // Act
+    let place = list.current_place(id);
+
+    // Assert
+    assert_eq!(place.and_then(|known| known.start).map(|start| start.line), Some(7));
+}

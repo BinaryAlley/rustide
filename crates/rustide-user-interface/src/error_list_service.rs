@@ -62,7 +62,8 @@ impl Global for MainErrorList {}
 ///   DIAG-053).
 /// - What a source publishes can be read at once. The window and the state `error-list.entries` show it in the order of ERRORLIST-015.
 /// - Places follow the edits of open documents by themselves. The list does that in the background, a moment after the edit.
-/// - Closing the solution empties the list and ends all runs. A feature stops its work before that; what it adds later is shown.
+/// - Closing the solution takes away what the sources added and ends all runs. A feature stops its work before that; what it adds later is shown. What was told
+///   of documents that stay open stays (DIAG-051).
 ///
 /// A view of the list observes the service ([`ErrorListService::global`]), which notifies when entries were published, when a severity is shown or hidden and
 /// when others are selected, and draws [`ErrorListService::rows`] with [`ErrorListService::selection`]. It changes both with commands only.
@@ -326,18 +327,17 @@ impl ErrorListService {
         Self::global(app).update(app, |this, context| {
             this.shown_sources = sources;
             this.list.show_sources(sources);
-            // The user waits for it, unlike for places that follow an edit.
-            this.catching_up = None;
-            this.catch_up(Duration::ZERO, context);
+            this.catch_up_at_once(context);
             context.notify();
         });
     }
 
-    /// Empties the list, as closing the solution does (ERRORLIST-036).
+    /// Empties the list, as closing the solution does (ERRORLIST-036), except for what is wrong in documents that stay open (DIAG-051).
     pub(crate) fn clear(app: &mut App) {
         Self::change(app, |this, context| {
             drop_in_background((this.list.clear(), this.selection.clear(), this.arranged.take()), context);
             this.arrange_afresh(context);
+            this.catch_up_at_once(context);
         });
     }
 
@@ -682,6 +682,12 @@ impl ErrorListService {
             change(this, context);
             this.catch_up(FOLLOW_DELAY, context);
         });
+    }
+
+    /// Makes the entries follow what is pending now, because the user waits for it, unlike for places that follow an edit.
+    fn catch_up_at_once(&mut self, context: &mut Context<'_, Self>) {
+        self.catching_up = None;
+        self.catch_up(Duration::ZERO, context);
     }
 
     /// Makes the entries follow what is pending after `delay`, unless that is under way.
