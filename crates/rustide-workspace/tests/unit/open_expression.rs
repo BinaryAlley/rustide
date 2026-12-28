@@ -12,7 +12,7 @@ fn open(value: Option<EvaluatedValue>) -> OpenExpression {
 
 /// Returns a value called `gates` that says it has `named_count` members.
 fn gates(named_count: Option<u64>) -> EvaluatedValue {
-    EvaluatedValue { text: "Count = 3".to_owned(), members: VariableSetId::from_reference(4), named_count }
+    EvaluatedValue { text: "Count = 3".to_owned(), type_name: None, members: VariableSetId::from_reference(4), named_count }
 }
 
 /// Returns `count` members.
@@ -37,7 +37,7 @@ fn refusal(message: &str) -> DebugAdapterError {
 #[test]
 fn take_when_the_first_answer_comes_should_end_the_evaluation_or_need_the_members() {
     // Arrange
-    let plain = EvaluatedValue { text: "4".to_owned(), members: None, named_count: None };
+    let plain = EvaluatedValue { text: "4".to_owned(), type_name: None, members: None, named_count: None };
     let words = "error CS0103: The name 'x'\r\n\tdoes not exist";
     let unreadable = |reason: &str| ExpressionProgress::Done(ExpressionAnswer::Unreadable { reason: reason.to_owned() });
     let cases = [

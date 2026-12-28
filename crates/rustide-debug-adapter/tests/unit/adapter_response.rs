@@ -260,8 +260,13 @@ fn decode_when_the_command_is_evaluate_should_return_the_value_with_the_set_of_i
     let decoded = [number, item].map(|body| AdapterResponse::decode("evaluate", Some(body)));
 
     // Assert
-    let expected_number = EvaluatedValue { text: "3".to_owned(), members: None, named_count: None };
-    let expected_item = EvaluatedValue { text: "{Shop.App.Item}".to_owned(), members: VariableSetId::from_reference(4), named_count: Some(2) };
+    let expected_number = EvaluatedValue { text: "3".to_owned(), type_name: Some("int".to_owned()), members: None, named_count: None };
+    let expected_item = EvaluatedValue {
+        text: "{Shop.App.Item}".to_owned(),
+        type_name: Some("Shop.App.Item".to_owned()),
+        members: VariableSetId::from_reference(4),
+        named_count: Some(2),
+    };
     assert_eq!(decoded, [Ok(AdapterResponse::Value(expected_number)), Ok(AdapterResponse::Value(expected_item))]);
 }
 
@@ -283,6 +288,19 @@ fn decode_when_the_value_is_not_as_the_protocol_gives_it_should_return_malformed
         // Assert
         assert!(matches!(response, Err(DebugAdapterError::MalformedMessage { .. })), "case: {case}, unexpected response: {response:?}");
     }
+}
+
+/// Covers EXPREAD-013: what the debugger answers to a setting is never shown, because it can be the old value, so nothing of it is kept.
+#[test]
+fn decode_when_the_command_is_set_expression_should_keep_nothing_of_the_answer() {
+    // Arrange
+    let body = json!({"value": "4"});
+
+    // Act
+    let response = AdapterResponse::decode("setExpression", Some(body));
+
+    // Assert
+    assert_eq!(response, Ok(AdapterResponse::Done));
 }
 
 /// The body is what netcoredbg 3.2.0 answered for a small program of our own that had thrown an exception which nothing handled.

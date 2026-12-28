@@ -87,9 +87,9 @@ struct VariableFields {
 struct EvaluateBody {
     /// The value, as text.
     result: String,
-    /// The name of the value's type; not used.
-    #[serde(rename = "type", default)]
-    _type_name: IgnoredAny,
+    /// The name of the value's type.
+    #[serde(rename = "type")]
+    type_name: Option<String>,
     /// The debugger's number of the set that holds the value's members; zero when it has none.
     variables_reference: u32,
     /// How many members the set holds.
@@ -146,7 +146,8 @@ impl AdapterResponse {
             "evaluate" => {
                 let evaluated: EvaluateBody = read_body(command, body)?;
                 let members = VariableSetId::from_reference(evaluated.variables_reference);
-                Ok(Self::Value(EvaluatedValue { text: evaluated.result, members, named_count: evaluated.named_variables }))
+                let value = EvaluatedValue { text: evaluated.result, type_name: evaluated.type_name, members, named_count: evaluated.named_variables };
+                Ok(Self::Value(value))
             }
             "exceptionInfo" => Ok(Self::Exception(Box::new(read_body(command, body)?))),
             "scopes" => {
@@ -170,6 +171,7 @@ impl AdapterResponse {
                 });
                 Ok(Self::Variables(variables.collect()))
             }
+            // What comes for `setExpression` can be the old value, or say that something was set that was not, so it is not kept (EXPREAD-013).
             _ => Ok(Self::Done),
         }
     }
