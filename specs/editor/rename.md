@@ -189,6 +189,13 @@ Each requirement names its source: **observed**, **documented** (public document
     `firstPlace`, and `hasOmittedPlaces` for places and conflicts in files the agent may not read, which no number counts for it. `arePlacesListed` is false until the lines were looked up, which is done before an agent reads. A place in a closed file that has another text by then has no line.
     What is drawn is told by `drawnName`, the text in place of the name, or `null` while the text's own is drawn; `marks`, which is `none`, `start`, `typing` or `invalid`; and `drawnIn`, with `path`, `placeCount` and
     `conflictCount` for each file whose places an editor shows now, without those that the agent may not read.
+- **RENAME-036** — **The check boxes in detail** (stage 2; decisions, 2026-12-28).
+  - Include overload(s) is shown once the answer says that there are overloads (RENAME-027); with `always` it is on and disabled. Until the answer is there, only the other two are shown.
+  - A change of a box asks for the places again at once. Until they are there, row 3 says that places are being searched, what is drawn stays, and an Enter waits for the new answer. The new name, its marks and the keyboard stay.
+  - **Commands.** `edit.set-rename-options` has the optional `includeOverloads`, `includeComments` and `includeStrings`, each `true` or `false`, and changes those that are given; without any it fails. `edit.toggle-rename-options` is the arrow. Like
+    `edit.set-new-name` they act on the open rename and need no permission. Include overload(s) fails with the reason where its box is not shown or is disabled.
+  - **State** `editor.rename` has `includeOverloads`, `includeComments`, `includeStrings`, `overloads` (`none`, `optional` or `always`, `null` while searching) and `areOptionsShown`.
+  - Only what a person changes in the box or by a command is kept for the next rename. What an agent changes, and the arguments of `edit.rename`, count for that rename alone. An agent's rename starts with all three off.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and
   Include strings. OPTCSHARP-004 has two rows about rename: "Rename asynchronously" is left out there, and "Where
   should the rename UI be shown?" has only its value "Show UI Inline", which is what this spec describes, so the row is not
