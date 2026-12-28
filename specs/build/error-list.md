@@ -115,7 +115,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   changes. An item of no project, such as the solution, leaves the active document as what counts. The scope is the
   entire solution each time Rustide starts, and the tab keeps the plain title, both as in the Task List (TASKLIST-006,
   TASKLIST-035). Entries without a file are in the entire solution, and in the current project when they name it
-  (decision, 2026-12-28).
+  (decision, 2026-12-28). A live entry whose file is in several projects names none (DIAG-052) and is in the current
+  project when that is one of them (decision, 2026-12-28).
 - **ERRORLIST-020** (stage 3) — **Column filters** (observed on Code): with the pointer over a heading of Code, Project,
   File, Category or Tool, the heading gets a lighter fill and a small funnel of three lines at its right. The funnel
   opens a list: "Clear Filter", dimmed while nothing is filtered, a line, "(Select All)" with a check box, and a check
@@ -188,7 +189,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   place, unless the view is at the very top (decision).
 - **ERRORLIST-033** (stage 1) — **After an edit**, an entry keeps pointing at its code: its place follows the edits made
   in the document since the file was read by the build, and the Line column shows the line it is at now (AGENTS.md rule
-  25; inferred for the column). When its text was deleted, it points to where that was. Editing never removes an entry
+  25; inferred for the column). An edit that changes several places at once, such as one of several carets, of Replace
+  All, or a file read again from the disk, moves what lies between them as the text there moves (decision, 2026-12-28). When its text was deleted, it points to where that was. Editing never removes an entry
   of a build; only the next build does (decision). When a document is closed without saving, its edits are gone, so the
   entries point to where the build had them. Columns count UTF-16 units, as the build reports them (decision,
   2026-12-18).
