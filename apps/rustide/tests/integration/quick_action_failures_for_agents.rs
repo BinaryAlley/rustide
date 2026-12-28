@@ -1,0 +1,151 @@
+//! Hostile-input tests for what an agent reads of the quick actions at the pointer and of a dialog Preview Changes that cannot open
+//! (specs/editor/quick-actions.md: QUICKACT-005, QUICKACT-011, QUICKACT-018 and QUICKACT-030). The agent may use the solution's folder only.
+
+use std::{fs, io, ops::Range, path::PathBuf};
+
+use gpui::{Modifiers, point, px};
+use rustide_language::{
+    ChangedFile, ChangedPlace, Diagnostic, DiagnosticSeverity, DocumentDiagnostics, QuickAction, QuickActionDiagnostic, QuickActionId, QuickActionKind,
+    Utf16Place,
+};
+use rustide_text::ByteOffset;
+use serde_json::{Value, json};
+
+use crate::{
+    mcp_shell::Agent,
+    previewed_changes_shell::PreviewedChanges as _,
+    quick_action_shell::{ActionShell, Way, document_in, has_failed_with_a_reason, leaks_in, vault_change},
+};
+
+/// The first line of `Cart.cs`, where the caret and the pointer are.
+const LINE: Range<ByteOffset> = ByteOffset::new(0)..ByteOffset::new(14);
+
+/// Returns a change of the closed file at `path` with a place that no file of that size has.
+fn change_beyond_the_end(path: PathBuf) -> ChangedFile {
+    let edits = vec![ChangedPlace { range: Utf16Place::new(90_000)..Utf16Place::new(90_001), text: "x".to_owned() }];
+    ChangedFile { edits, ..vault_change(path) }
+}
+
+/// Covers QUICKACT-030, "What went wrong with an action can name a closed file [...]: an agent then reads, everywhere, a sentence without its name". Fails on
+/// purpose until it is repaired: when the changes cannot be shown, the reason names the file, and everybody reads it in the same words.
+#[test]
+fn preview_when_the_change_of_a_closed_file_does_not_fit_should_not_name_it() {
+    for way in [Way::Outside, Way::InGitsFolder, Way::InTheSettingsFolder] {
+        for is_by_the_agent in [true, false] {
+            // Arrange
+            let shell = ActionShell::new().expect("the app starts");
+            let change = change_beyond_the_end(shell.vault(way).expect("the file can be named"));
+            let outcome = shell.ask_for_dialog(is_by_the_agent);
+
+            // Act
+            shell.answer(0, vec![shell.cart_change(0), change]);
+
+            // Assert
+            let case = format!("{way:?}, by the agent: {is_by_the_agent}");
+            assert_eq!(shell.dialog(), Value::Null, "{case}");
+            assert!(!is_by_the_agent || has_failed_with_a_reason(&shell.ending(outcome.as_ref())), "{case}: {outcome:?}");
+            assert_eq!(leaks_in(&shell.everything_read()), [], "{case}");
+        }
+    }
+}
+
+/// Covers QUICKACT-011, "it has only the `title` and `isClosedToYou`", with QUICKACT-030: how the dialog for a closed file ends does not tell the agent that
+/// asked whether that file is there and has the expected text. Fails on purpose until it is repaired: the dialog opens only when it is and has.
+#[test]
+fn preview_when_an_agent_asks_about_a_closed_file_should_not_tell_whether_it_is_there() {
+    for way in [Way::Outside, Way::InGitsFolder] {
+        // Arrange
+        let told_after = |prepare: &dyn Fn(&PathBuf) -> io::Result<()>| {
+            let shell = ActionShell::new().expect("the app starts");
+            let path = shell.vault(way).expect("the file can be named");
+            prepare(&path).expect("the file can be prepared");
+            let outcome = shell.ask_for_dialog(true);
+            shell.answer(0, vec![shell.cart_change(0), vault_change(path)]);
+            let ending = shell.ending(outcome.as_ref());
+            [ending.get("status").cloned(), ending.get("message").cloned(), Some(shell.read("editor.previewed-changes"))]
+        };
+
+        // Act
+        let fitting = told_after(&|_| Ok(()));
+        let changed = told_after(&|path| fs::write(path, "class Other { }\n"));
+        let missing = told_after(&|path| fs::remove_file(path));
+
+        // Assert
+        assert_eq!((&changed, &missing), (&fitting, &fitting), "{way:?}");
+    }
+}
+
+/// Returns the app in which something with a fix is wrong in the whole first line of `Cart.cs`, and the pointer rests there until its glyph has come.
+///
+/// # Errors
+///
+/// Returns that the app could not be started, or that the glyph has not come.
+fn shell_with_glyph_at_pointer() -> Result<ActionShell, String> {
+    let message = "Nothing is called so.".to_owned();
+    let diagnostic = QuickActionDiagnostic { id: "CS0246".to_owned(), message: message.clone(), range: LINE };
+    let fix = QuickAction {
+        id: QuickActionId::new(1),
+        title: "Tidy up".to_owned(),
+        group: 0,
+        kind: QuickActionKind::Error,
+        diagnostic: Some(diagnostic),
+        children: Vec::new(),
+    };
+    let wrong = Diagnostic { range: LINE, severity: DiagnosticSeverity::Error, id: "CS0246".into(), message: message.into(), help_address: None };
+    let found = DocumentDiagnostics { diagnostics: vec![wrong], ..DocumentDiagnostics::default() };
+    let shell = ActionShell::with(&[], vec![fix], found).map_err(|error| error.to_string())?;
+    let has_come = shell.shell.wait_until(|own| {
+        let Some(mut window) = own.newest_window() else { return false };
+        let Some(glyph) = window.debug_bounds("editor-quick-actions-glyph") else { return false };
+        // The text begins right of the glyph in the margin, and a movement of a pixel keeps the pointer in the same character.
+        for step in [0.0, 1.0] {
+            window.simulate_mouse_move(point(glyph.right() + px(60.0 + step), glyph.center().y), None, Modifiers::none());
+        }
+        own.settle();
+        !document_in(&own.state("shell.documents"), &shell.cart()).pointer("/state/quickActionsAtPointer").is_none_or(Value::is_null)
+    });
+    if has_come { Ok(shell) } else { Err(format!("no glyph at the pointer: {}", shell.shell.state("shell.documents"))) }
+}
+
+/// Returns `field` of the actions at the pointer as `agent` reads it, or as a person does without one.
+fn at_pointer(shell: &ActionShell, agent: Option<&Agent>, field: &str) -> Value {
+    let documents = agent.map_or_else(|| shell.shell.state("shell.documents"), |reader| shell.read_as(reader, "shell.documents"));
+    document_in(&documents, &shell.cart()).pointer(&format!("/state/quickActionsAtPointer/{field}")).cloned().unwrap_or_default()
+}
+
+/// Covers QUICKACT-005, QUICKACT-018 and QUICKACT-030: an agent reads the actions at a person's pointer, but nothing of a preview there with a closed file, and
+/// cannot apply such an action with the numbers of that list.
+#[test]
+fn quick_actions_at_the_pointer_when_the_change_has_a_closed_file_should_tell_the_agent_nothing_of_it() {
+    for way in [Way::Outside, Way::ThroughALink, Way::InGitsFolder, Way::InTheSettingsFolder] {
+        // Arrange
+        let shell = shell_with_glyph_at_pointer().expect("the glyph at the pointer comes");
+        let closed = vault_change(shell.vault(way).expect("the file can be named"));
+        let before = shell.standing().expect("the files can be read");
+        let title = at_pointer(&shell, Some(&shell.agent), "actions/0/title");
+        let list = at_pointer(&shell, Some(&shell.agent), "list").as_str().unwrap_or_default().to_owned();
+        shell.shell.run("edit.quick-actions", &[]);
+        shell.shell.settle();
+
+        // Act
+        shell.answer(0, vec![shell.cart_change(0), closed.clone()]);
+        let (of_a_person, of_the_agent) = (at_pointer(&shell, None, "preview"), at_pointer(&shell, Some(&shell.agent), "preview"));
+        let told_before = shell.everything_read();
+        let outcome = shell.apply(&shell.cart(), &list, "1");
+        if shell.calls() > 1 {
+            shell.answer(1, vec![shell.cart_change(1), closed]);
+        }
+
+        // Assert
+        let ending = shell.ending(outcome.as_ref());
+        assert_eq!(title, json!("Tidy up"), "{way:?}");
+        assert!(of_a_person.to_string().contains("cellar7391"), "{way:?}: {of_a_person}");
+        assert_eq!(of_the_agent, Value::Null, "{way:?}");
+        assert!(has_failed_with_a_reason(&ending), "{way:?}: {ending}");
+        assert_eq!(shell.standing().expect("the files can be read"), before, "{way:?}");
+        let mut told = shell.everything_read();
+        told.extend(told_before);
+        told.push(("the ending".to_owned(), ending.to_string()));
+        assert_eq!(leaks_in(&told), [], "{way:?}");
+    }
+}
