@@ -158,6 +158,7 @@ mod remembered_document;
 mod remembered_documents;
 mod remembered_list;
 mod remembered_tabs;
+mod remembered_watches;
 mod replaced_calls;
 mod repository_finder;
 mod run_destination;
@@ -336,6 +337,7 @@ pub use remembered_configurations::{RememberedConfiguration, RememberedConfigura
 pub use remembered_document::RememberedDocument;
 pub use remembered_documents::RememberedDocuments;
 pub use remembered_tabs::{RememberedTab, RememberedTabs};
+pub use remembered_watches::{LONGEST_WATCH, MOST_WATCHES, RememberedWatches};
 pub use repository_finder::RepositoryFinder;
 pub use run_destination::RunDestination;
 pub use search_query::SearchQuery;
