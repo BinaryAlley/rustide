@@ -250,6 +250,15 @@ refused, as in every message, and every request is answered exactly once, a canc
 
   A rename that stops changes nothing, the box stays open with the new name, and the status bar names the file and the reason: "Nothing was renamed: 'Basket.cs' has changed since it was searched.", "... is
   write-protected.", "... cannot be written.". The places are then asked for again. If a file cannot be put back, the message names it too. An open document that is write-protected is changed like any other, since saving it asks (OUTSIDE-043).
+  In detail (decisions, 2026-12-28):
+  - Everything that can be known before is checked before the first file is written, in the open documents too: also that the file's encoding has every character of the new text, that the file is read as
+    that text afterwards, since it could not be put back otherwise, and that nothing keeps it from being opened for writing.
+  - Several files are written at the same time, on at most eight threads and at most half of the processors. Each is replaced as a whole and only while it holds the text that was read, so a file that another
+    program writes meanwhile keeps that program's text.
+  - Until it ends, an editor that opens one of the closed files waits, and Rustide does not end. A document that is closed meanwhile stops it, as one that is edited does.
+  - If Rustide is killed or the power fails in the middle, some files can have the change and others not. Each has its earlier text or the new one, never a part of it.
+  - A closed file whose text would stay the same is not written.
+  - A message names at most ten files that could not be put back, and says how many more there are.
 - **RENAME-033** — **What the frontend refuses.** An answer is used as a whole or not at all. It is refused, with the reason in the log, if a path is not absolute or
   comes twice, an entry has a version that was not sent, or a place or edit is outside its text, inside a character, out of order or overlapping another; for closed files the last is
   checked when they are read. So is one with more than the limits of RENAME-027, or whose file asked about does not have the name's own place. The status bar then says "The rename could not be worked out."

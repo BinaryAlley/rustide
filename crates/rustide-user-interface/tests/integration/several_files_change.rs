@@ -634,6 +634,28 @@ fn change_and_write_files_when_a_program_holds_a_file_should_put_the_others_back
     }
 }
 
+/// Covers UNDOREDO-052: when a program holds a file so that it cannot be replaced, undo takes the change back in no file, and can be tried again.
+#[cfg(windows)]
+#[test]
+fn change_and_write_files_when_a_program_holds_a_file_at_undo_should_be_undone_nowhere() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    // Arrange
+    let shell = shell();
+    assert_eq!(write(&shell, &NAMES), Ok(()));
+    let held = fs::File::options().read(true).share_mode(3).open(shell.path("c.txt")).expect("the file can be opened");
+
+    // Act
+    shell.run(UNDO_GLOBAL, &[]);
+    let (status, refused) = (shell.status(), shell.texts(NAMES));
+    drop(held);
+    shell.run(UNDO_GLOBAL, &[]);
+
+    // Assert
+    assert!(status.contains("c.txt") && !status.contains("put back"), "{status}");
+    assert_eq!((refused, shell.texts(NAMES)), (ALL_AFTER.map(str::to_owned), ALL_BEFORE.map(str::to_owned)));
+}
+
 /// Covers RENAME-032: whenever another program writes one of the files meanwhile, its text is never lost, and the others are changed all or none.
 #[test]
 fn change_and_write_files_when_another_program_writes_a_file_meanwhile_should_keep_its_text() {

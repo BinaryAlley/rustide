@@ -43,6 +43,7 @@ mod document_view;
 mod document_well;
 mod documents_page;
 mod environment_general_page;
+mod error;
 mod error_list_commands;
 mod error_list_service;
 mod escape_in_tool_windows;

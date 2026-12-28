@@ -106,7 +106,8 @@ impl FilesOnDisk {
     /// Goes through the changes of the files at `places` as `now` says. Returns the places of those that were written, and of those that could not be. Going
     /// forward ends with the first of these; going back never does.
     async fn go_through(&self, places: Vec<usize>, now: UndoDirection, executor: &BackgroundExecutor) -> (Vec<usize>, Vec<(usize, TextFileError)>) {
-        let writer_count = places.len().min(executor.num_cpus()).min(MAXIMUM_WRITER_COUNT);
+        // Half of the processors stay free for typing and everything else.
+        let writer_count = places.len().min(executor.num_cpus().div_euclid(2).clamp(1, MAXIMUM_WRITER_COUNT));
         let work =
             Arc::new(FileWork { on_disk: self.clone(), places, now, taken_count: AtomicUsize::new(0), written: Mutex::default(), failed: Mutex::default() });
         let writers: Vec<_> = (0..writer_count).map(|_| executor.spawn(Arc::clone(&work).write_files(executor.clone()))).collect();
