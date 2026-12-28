@@ -5,8 +5,8 @@ use serde_json::json;
 
 use crate::find_references_shell::{ReferencesShell, USE, batch, completed, definition, name_before, shown_at};
 
-/// Covers FINDREF-029: typing with a caret above and one below the names changes none of them, so the search still lists both. The search is told of one edit
-/// that replaced everything between the carets, so that it leaves out every name there.
+/// Covers FINDREF-029: typing with a caret above and one below the names changes none of them, so the search still lists both. One edit that
+/// replaced everything between the carets would leave out every name there.
 #[test]
 fn references_found_when_carets_typed_above_and_below_should_map_the_places() {
     // Arrange

@@ -89,7 +89,7 @@ impl RunningSearch {
     fn change(&mut self, before: &str, (start, old_end): (usize, usize), new: &str) -> String {
         let after = [before.get(..start), Some(new), before.get(old_end..)].into_iter().flatten().collect::<String>();
         let change = TextChange { start: ByteOffset::new(start), old_end: ByteOffset::new(old_end), new_end: ByteOffset::new(start + new.len()) };
-        self.document.update(&TextSnapshot::new(&after, TextVersion::new(4)), Some(change));
+        self.document.update(&TextSnapshot::new(&after, TextVersion::new(4)), Some(change.into()));
         after
     }
 }
@@ -422,7 +422,7 @@ fn next_when_files_were_opened_or_closed_since_should_go_by_the_open_ones() {
     let other_path = env::temp_dir().join("Use.cs");
     let mut other = running.service.open_document(&other_path, &TextSnapshot::new(TEXT, TextVersion::new(1)));
     let change = TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(1) };
-    other.update(&TextSnapshot::new(&format!("\n{TEXT}"), TextVersion::new(2)), Some(change));
+    other.update(&TextSnapshot::new(&format!("\n{TEXT}"), TextVersion::new(2)), Some(change.into()));
     running.tell(vec![definition(0)], vec![place_in(&other_path)]);
     let while_open = running.next_found();
     drop(other);

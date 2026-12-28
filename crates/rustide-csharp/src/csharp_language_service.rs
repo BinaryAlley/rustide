@@ -30,7 +30,7 @@ use rustide_language::{
     SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, UnnecessaryCode, UnnecessaryCodeKind, Utf16Column,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
+use rustide_text::{ByteOffset, ChangedPlaces, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
 use rustide_workspace::{LanguageHostClient, PendingResponse, WorkspaceError};
 
 use crate::{
@@ -122,11 +122,11 @@ struct CSharpLanguageDocument {
 }
 
 impl LanguageDocument for CSharpLanguageDocument {
-    fn update(&mut self, snapshot: &TextSnapshot, change: Option<TextChange>) {
-        let known = change.and_then(|change| Some((change, self.document_change(snapshot, change)?)));
-        self.edits.record(&self.path, &self.previous, snapshot, known.as_ref().map(|(known_change, _)| *known_change));
-        match known {
-            Some((_, document_change)) => self.host.change_document(&self.path, snapshot, vec![document_change]),
+    fn update(&mut self, snapshot: &TextSnapshot, changes: Option<ChangedPlaces>) {
+        let whole = changes.as_ref().and_then(|known| self.document_change(snapshot, known.whole));
+        self.edits.record(&self.path, &self.previous, snapshot, changes.filter(|_| whole.is_some()));
+        match whole {
+            Some(document_change) => self.host.change_document(&self.path, snapshot, vec![document_change]),
             None => self.host.open_document(&self.path, snapshot),
         }
         self.previous = snapshot.clone();

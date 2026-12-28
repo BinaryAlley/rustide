@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc};
 
 use parking_lot::Mutex;
 use rustide_platform::is_same_path;
-use rustide_text::{ByteOffset, TextChange, TextSnapshot};
+use rustide_text::{ByteOffset, ChangedPlaces, TextChange, TextSnapshot};
 use rustide_workspace::{DocumentEdit, EditLog};
 
 /// The edits made to the open documents while searches run, so that places found in the texts from before them can be mapped forward (FINDREF-029).
@@ -35,15 +35,16 @@ impl EditsSinceSearches {
         EditsSinceSearch { first_edit: state.log.next_number(), edits: self.clone() }
     }
 
-    /// Takes note that the document at `path` was changed from `before` to `after`, by `change` or, when that is `None`, by edits that are not known.
-    pub(crate) fn record(&self, path: &Path, before: &TextSnapshot, after: &TextSnapshot, change: Option<TextChange>) {
+    /// Takes note that the document at `path` was changed from `before` to `after`, by `changes` or, when that is `None`, by edits that are not known.
+    /// What lies between the places that changed keeps its names.
+    pub(crate) fn record(&self, path: &Path, before: &TextSnapshot, after: &TextSnapshot, changes: Option<ChangedPlaces>) {
         let mut state = self.state.lock();
         if state.search_count == 0 {
             return;
         }
         // Nobody can say where a name went by unknown edits, so they count as if they had replaced the whole text.
-        let change = change.unwrap_or_else(|| TextChange { start: ByteOffset::new(0), old_end: before.length(), new_end: after.length() });
-        state.log.record(path, &[DocumentEdit::new(before, after, change)]);
+        let changes = changes.unwrap_or_else(|| TextChange { start: ByteOffset::new(0), old_end: before.length(), new_end: after.length() }.into());
+        state.log.record(path, &[DocumentEdit::new(before, after, changes)]);
         if !state.edited_paths.iter().any(|edited| **edited == *path) {
             state.edited_paths.push(Arc::from(path));
         }

@@ -3,7 +3,7 @@
 use std::{future::ready, ops::Range};
 
 use rustide_syntax::ClassificationUpdate;
-use rustide_text::{ByteOffset, TextChange, TextSnapshot};
+use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 
 use crate::{LanguageDocument, SemanticClassification};
 
@@ -13,8 +13,9 @@ use crate::{LanguageDocument, SemanticClassification};
 pub struct FakeLanguageDocumentWithoutCompletion;
 
 impl LanguageDocument for FakeLanguageDocumentWithoutCompletion {
-    fn update(&mut self, snapshot: &TextSnapshot, change: Option<TextChange>) {
-        _ = (snapshot, change);
+    fn update(&mut self, snapshot: &TextSnapshot, changes: Option<ChangedPlaces>) {
+        _ = snapshot;
+        drop(changes);
     }
 
     fn classify(&mut self, snapshot: &TextSnapshot, range: Range<ByteOffset>) -> SemanticClassification {

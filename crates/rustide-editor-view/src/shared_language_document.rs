@@ -13,7 +13,7 @@ use rustide_language::{
     PendingQuickActionChanges, PendingQuickActions, PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId, QuickActionList, QuickActionListId,
     ReferenceSearch, SemanticClassification, SymbolRelation,
 };
-use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
+use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot, TextVersion};
 
 /// A language service's view of a document, which the editor of the document owns and through which editors embedded elsewhere ask about the same file
 /// (PEEK-006), so that the language service sees one document per file.
@@ -129,10 +129,10 @@ impl SharedLanguageDocument {
 }
 
 impl LanguageDocument for SharedLanguageDocument {
-    fn update(&mut self, snapshot: &TextSnapshot, change: Option<TextChange>) {
+    fn update(&mut self, snapshot: &TextSnapshot, changes: Option<ChangedPlaces>) {
         if let DocumentRole::Owner(shared) = &self.role {
             let mut shared = shared.lock();
-            shared.document.update(snapshot, change);
+            shared.document.update(snapshot, changes);
             shared.given = snapshot.clone();
         }
     }

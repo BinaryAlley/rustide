@@ -886,13 +886,35 @@ fn insert_text_when_a_language_service_serves_the_file_should_give_its_document_
 
     // Assert
     let updates = semantic.updates(0);
-    let versions: Vec<(u64, Option<TextChange>)> = updates.iter().map(|(snapshot, change)| (snapshot.version().get(), *change)).collect();
+    let versions: Vec<(u64, Option<TextChange>)> =
+        updates.iter().map(|(snapshot, changes)| (snapshot.version().get(), changes.as_ref().map(|known| known.whole))).collect();
     let first_change = TextChange { start: ByteOffset::new(offset), old_end: ByteOffset::new(offset), new_end: ByteOffset::new(offset + 1) };
     let second_change = TextChange { start: ByteOffset::new(offset + 1), old_end: ByteOffset::new(offset + 1), new_end: ByteOffset::new(offset + 2) };
     assert_eq!(versions, [(first_version, Some(first_change)), (version_of(&fixture), Some(second_change))]);
     assert_eq!(updates.last().map(|(snapshot, _)| snapshot.to_text()), Some(fixture.text()), "the document was given the current text");
 }
 
+/// Covers FINDREF-029: the language service learns of each place, so that it can tell what lies between them from what was replaced.
+#[test]
+fn insert_text_when_there_are_two_carets_should_give_the_language_document_both_places() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_language_service();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    let end = CLASSIFIED_SAMPLE.len();
+    fixture.run("editor.set-selection", &[("anchor", "0")]);
+    fixture.run("edit.insert-caret", &[("anchor", &end.to_string())]);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "x")]);
+
+    // Assert
+    let changes = semantic.updates(0).pop().and_then(|(_, changes)| changes).expect("the document is told what changed");
+    let replaced: Vec<_> = changes.places.iter().map(|place| place.old.clone()).collect();
+    assert_eq!(replaced, [0, end].map(|offset| ByteOffset::new(offset)..ByteOffset::new(offset)));
+    assert_eq!((changes.whole.start, changes.whole.old_end), (ByteOffset::new(0), ByteOffset::new(end)));
+}
 #[test]
 fn close_document_when_a_language_service_serves_the_file_should_drop_its_document() {
     // Arrange

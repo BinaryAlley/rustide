@@ -1170,12 +1170,12 @@ impl EditorView {
         if given_version == version {
             return;
         }
-        let change = model.changed_since(given_version).ok().flatten();
+        let changes = model.changed_places_since(given_version).ok().flatten();
         // Their answers would be for a text that is gone and could only be dropped, so the language service need not go on searching.
         self.symbol_navigation_task = None;
         self.peek_definition_task = None;
         if let Some(semantics) = self.semantics.as_mut() {
-            semantics.document.update(&snapshot, change);
+            semantics.document.update(&snapshot, changes);
             semantics.given_version = version;
         }
     }

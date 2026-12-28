@@ -10,7 +10,7 @@ use std::{
 
 use parking_lot::Mutex;
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
+use rustide_text::{ByteOffset, ChangedPlaces, TextEdit, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
@@ -418,9 +418,9 @@ impl FakeLanguageService {
         self.shared.lock().documents.iter().map(|document| (document.path.clone(), document.opened.clone())).collect()
     }
 
-    /// Returns every text the document numbered `document` was given after it was opened, with the change each came
+    /// Returns every text the document numbered `document` was given after it was opened, with the changes each came
     /// with, oldest first; none for a document that was not opened.
-    pub fn updates(&self, document: usize) -> Vec<(TextSnapshot, Option<TextChange>)> {
+    pub fn updates(&self, document: usize) -> Vec<(TextSnapshot, Option<ChangedPlaces>)> {
         self.shared.lock().documents.get(document).map_or_else(Vec::new, |found| found.updates.clone())
     }
 
@@ -983,8 +983,8 @@ pub(crate) struct FakeOpenedDocument {
     pub(crate) path: PathBuf,
     /// The text the document was opened with.
     pub(crate) opened: TextSnapshot,
-    /// Every later text, with the change it came with, oldest first.
-    pub(crate) updates: Vec<(TextSnapshot, Option<TextChange>)>,
+    /// Every later text, with the changes it came with, oldest first.
+    pub(crate) updates: Vec<(TextSnapshot, Option<ChangedPlaces>)>,
     /// The list answered last for the document, which describe and commit calls refer to.
     pub(crate) latest_list: Option<CompletionList>,
     /// The list answered last for an input at a place of the document, which describe calls refer to as well.

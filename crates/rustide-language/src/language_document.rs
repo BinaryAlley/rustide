@@ -7,7 +7,7 @@ use std::{
 };
 
 use rustide_syntax::ClassificationUpdate;
-use rustide_text::{ByteOffset, TextChange, TextSnapshot};
+use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, EndedReferenceSearch, FormattedCode,
@@ -65,10 +65,10 @@ pub type PendingQuickActionChanges = Pin<Box<dyn Future<Output = Result<QuickAct
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
 pub trait LanguageDocument: Send {
-    /// Tells that the document's text is now `snapshot`, made by `change` from the version given before (to
-    /// [`crate::LanguageService::open_document`] or to the last call), or by edits that are not known when `change`
-    /// is `None`. Versions are given in order, each once.
-    fn update(&mut self, snapshot: &TextSnapshot, change: Option<TextChange>);
+    /// Tells that the document's text is now `snapshot`, made by `changes` from the version given before (to [`crate::LanguageService::open_document`] or to
+    /// the last call), or by edits that are not known when `changes` is `None`. They name each place that changed by itself, as typing with several carets
+    /// does, and the one range around all of them. Versions are given in order, each once.
+    fn update(&mut self, snapshot: &TextSnapshot, changes: Option<ChangedPlaces>);
 
     /// Classifies `range` of `snapshot`, the version last given. The update the answer brings is for that version: its
     /// range covers `range`, and its spans are in order, do not overlap, and lie inside it. Text no span covers has no

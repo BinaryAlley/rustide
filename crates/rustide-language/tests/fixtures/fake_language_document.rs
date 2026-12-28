@@ -9,7 +9,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustide_text::{ByteOffset, TextChange, TextSnapshot};
+use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 
 use crate::{
     CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError,
@@ -52,9 +52,9 @@ impl Drop for FakeLanguageDocument {
 }
 
 impl LanguageDocument for FakeLanguageDocument {
-    fn update(&mut self, snapshot: &TextSnapshot, change: Option<TextChange>) {
+    fn update(&mut self, snapshot: &TextSnapshot, changes: Option<ChangedPlaces>) {
         if let Some(found) = self.shared.lock().documents.get_mut(self.document) {
-            found.updates.push((snapshot.clone(), change));
+            found.updates.push((snapshot.clone(), changes));
         }
     }
 

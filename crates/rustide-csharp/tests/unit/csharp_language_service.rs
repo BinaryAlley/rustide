@@ -69,7 +69,7 @@ fn update_when_change_follows_multi_byte_characters_should_send_its_utf16_range_
     let changed = TextSnapshot::new("// é𝄞\nclass Bé { }", TextVersion::new(2));
 
     // Act
-    document.update(&changed, Some(TextChange { start: ByteOffset::new(16), old_end: ByteOffset::new(17), new_end: ByteOffset::new(19) }));
+    document.update(&changed, Some(TextChange { start: ByteOffset::new(16), old_end: ByteOffset::new(17), new_end: ByteOffset::new(19) }.into()));
 
     // Assert
     let message = host.receive();
@@ -97,7 +97,7 @@ fn update_when_change_inserts_at_offset_zero_should_send_an_empty_range_at_the_s
     let changed = TextSnapshot::new("// é\nclass A { }", TextVersion::new(2));
 
     // Act
-    document.update(&changed, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(6) }));
+    document.update(&changed, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(6) }.into()));
 
     // Assert
     let message = host.receive();
@@ -126,7 +126,7 @@ fn update_when_document_was_empty_should_send_the_inserted_text() {
     // Act
     document.update(
         &TextSnapshot::new("é𝄞", TextVersion::new(2)),
-        Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(6) }),
+        Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(6) }.into()),
     );
 
     // Assert
@@ -149,7 +149,7 @@ fn update_when_change_deletes_up_to_the_end_should_send_a_range_that_ends_at_the
     // Act
     document.update(
         &TextSnapshot::new("a", TextVersion::new(2)),
-        Some(TextChange { start: ByteOffset::new(1), old_end: ByteOffset::new(6), new_end: ByteOffset::new(1) }),
+        Some(TextChange { start: ByteOffset::new(1), old_end: ByteOffset::new(6), new_end: ByteOffset::new(1) }.into()),
     );
 
     // Assert
@@ -184,7 +184,7 @@ fn update_when_one_version_holds_several_edits_should_bring_the_host_to_the_new_
             TextEdit::insert(ByteOffset::new(21), "x"),
         ])
         .expect("the edits are in order and on character boundaries");
-    let change = buffer.changed_since(opened_version).expect("the opened version is not newer than the buffer");
+    let change = buffer.changed_places_since(opened_version).expect("the opened version is not newer than the buffer");
 
     // Act
     document.update(&changed, change);
@@ -227,13 +227,13 @@ fn update_when_called_for_successive_versions_should_send_each_relative_to_the_o
     host.receive().expect("the classifier opens the document");
     document.update(
         &TextSnapshot::new("a𝄞b", TextVersion::new(2)),
-        Some(TextChange { start: ByteOffset::new(1), old_end: ByteOffset::new(1), new_end: ByteOffset::new(5) }),
+        Some(TextChange { start: ByteOffset::new(1), old_end: ByteOffset::new(1), new_end: ByteOffset::new(5) }.into()),
     );
 
     // Act
     document.update(
         &TextSnapshot::new("a𝄞bé", TextVersion::new(3)),
-        Some(TextChange { start: ByteOffset::new(6), old_end: ByteOffset::new(6), new_end: ByteOffset::new(8) }),
+        Some(TextChange { start: ByteOffset::new(6), old_end: ByteOffset::new(6), new_end: ByteOffset::new(8) }.into()),
     );
 
     // Assert
@@ -295,7 +295,7 @@ fn classify_when_called_after_an_update_should_ask_about_the_updated_version() {
     let path = env::temp_dir().join("Shelf.cs");
     let mut document = classifier.open_document(&path, &TextSnapshot::new("class A { }", TextVersion::new(1)));
     let updated = TextSnapshot::new("class AB { }", TextVersion::new(2));
-    document.update(&updated, Some(TextChange { start: ByteOffset::new(7), old_end: ByteOffset::new(7), new_end: ByteOffset::new(8) }));
+    document.update(&updated, Some(TextChange { start: ByteOffset::new(7), old_end: ByteOffset::new(7), new_end: ByteOffset::new(8) }.into()));
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
     host.send_ready().expect("the client reads the host's messages");
 
@@ -579,7 +579,7 @@ fn count_references_when_called_after_an_update_should_ask_about_the_updated_ver
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
     host.send_ready().expect("the client reads the host's messages");
     let updated = TextSnapshot::new("é class Shelf { }", TextVersion::new(2));
-    document.update(&updated, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(3) }));
+    document.update(&updated, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(3) }.into()));
 
     // Act
     let mut counting = document.count_references(&updated, ByteOffset::new(9), 0);
@@ -731,7 +731,7 @@ fn highlight_symbol_when_host_completes_should_ask_in_utf16_and_return_byte_rang
     let mut document = service.open_document(&path, &opened);
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
     host.send_ready().expect("the client reads the host's messages");
-    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }));
+    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }.into()));
     let definition = HighlightedRange { start: Utf16Offset::new(16), end: Utf16Offset::new(21), kind: HighlightKind::Definition };
     let reference = HighlightedRange { start: Utf16Offset::new(23), end: Utf16Offset::new(28), kind: HighlightKind::Reference };
     let cases = [
@@ -953,7 +953,7 @@ fn describe_symbol_when_host_answers_should_ask_in_utf16_and_return_the_matching
     let mut document = service.open_document(&path, &opened);
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
     host.send_ready().expect("the client reads the host's messages");
-    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }));
+    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }.into()));
     let (description, information) = described_shelf();
     let cases = [
         ("a description", DescribeSymbolOutcome::Described { description: Some(description) }, Ok(Some(information))),
@@ -1217,7 +1217,7 @@ fn complete_when_called_after_an_update_should_ask_about_the_updated_version() {
     let path = env::temp_dir().join("Shelf.cs");
     let mut document = service.open_document(&path, &TextSnapshot::new("shelf", TextVersion::new(1)));
     let updated = TextSnapshot::new("shelf.", TextVersion::new(2));
-    document.update(&updated, Some(TextChange { start: ByteOffset::new(5), old_end: ByteOffset::new(5), new_end: ByteOffset::new(6) }));
+    document.update(&updated, Some(TextChange { start: ByteOffset::new(5), old_end: ByteOffset::new(5), new_end: ByteOffset::new(6) }.into()));
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
     host.send_ready().expect("the client reads the host's messages");
 
@@ -2511,7 +2511,7 @@ fn find_symbol_locations_when_host_answers_should_ask_with_the_relation_and_retu
     let mut document = service.open_document(&path, &opened);
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
     host.send_ready().expect("the client reads the host's messages");
-    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }));
+    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }.into()));
     let sent = SymbolLocation {
         path: "C:/Sample/Models/Shelf.cs".to_owned(),
         start_line: 3,
