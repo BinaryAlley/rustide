@@ -15,6 +15,7 @@ use crate::{
     editor_commands::{KEY_CONTEXT, target_editor},
     quick_actions::WaitingCommand,
     rename_application::{AtConflicts, WantedRename, rename_symbol},
+    rename_box::can_be_name,
 };
 
 /// Renames the symbol at the caret (RENAME-001).
@@ -149,7 +150,7 @@ pub(crate) fn bare_name(text: &str) -> &str {
 /// Returns that it is no name. Whether another one is valid only the language knows.
 fn new_name(given: &str) -> Result<String, String> {
     let name = bare_name(given);
-    if name.is_empty() || name.encode_utf16().count() > MAXIMUM_NAME_LENGTH {
+    if name.is_empty() || !can_be_name(name) {
         return Err(NOT_A_VALID_NAME.to_owned());
     }
     Ok(name.to_owned())

@@ -22,7 +22,7 @@ impl EditorView {
         self.close_completion(context);
         self.check_access(context)?;
         self.drop_awaited_commits();
-        if direction == UndoDirection::Undo && self.is_rename_in_use() && !self.is_rename_changing() {
+        if direction == UndoDirection::Undo && self.rename_box.is_some() && !self.is_rename_changing() {
             self.give_up_rename("It was undone.", context);
             context.notify();
             return Ok(());

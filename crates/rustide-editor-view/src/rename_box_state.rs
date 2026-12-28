@@ -75,13 +75,21 @@ impl EditorView {
             json!({ "path": path.to_string_lossy(), "line": line, "column": column })
         });
         let changes = open.known_changes();
+        let symbol = open.places.as_ref();
         let preview = open.preview();
         let conflicts_in = |path: &Path| preview.as_ref().and_then(|preview| preview.conflicts.get(path)).map_or(0, Vec::len);
-        let may_read = |path: &Path| match open.listed.iter().flat_map(|listed| listed.iter()).find(|file| file.path == path) {
-            Some(file) => access.check(path, Some(&file.destination)).is_ok(),
+        let destinations: HashMap<&Path, &PathDestination> =
+            open.listed.iter().flat_map(|listed| listed.iter()).map(|file| (file.path.as_path(), &file.destination)).collect();
+        let may_read = |path: &Path| match destinations.get(path) {
+            Some(destination) => access.check(path, Some(destination)).is_ok(),
             // The file has conflicts alone, or the places are being asked for again: where its path leads was not looked up.
             None => access.check_told_file(path, None).is_ok(),
         };
+        // An agent does not learn from a number how much there is in files that are closed to it.
+        let counted = symbol.map(|known| known.files.iter().filter(|file| may_read(&file.path)).collect::<Vec<_>>());
+        let conflicts_by_file = changes.and(preview.as_ref()).map(|shown| &shown.conflicts);
+        let conflict_count = conflicts_by_file.map(|known| known.iter().filter(|(path, _)| may_read(path)).map(|(_, ranges)| ranges.len()).sum::<usize>());
+        let has_omitted_conflicts = conflicts_by_file.is_some_and(|known| known.keys().any(|path| !may_read(path)));
         let drawn = DrawnPlaces::counts(app).into_iter().filter(|(path, _)| may_read(path));
         let drawn: Vec<Value> =
             drawn.map(|(path, count)| json!({ "path": path.to_string_lossy(), "placeCount": count, "conflictCount": conflicts_in(path) })).collect();
@@ -89,15 +97,15 @@ impl EditorView {
             "path": self.file_path().to_string_lossy(),
             "oldName": open.old_name,
             "newName": open.new_name,
-            "isSearching": open.places.is_none(),
+            "isSearching": symbol.is_none(),
             "isValid": open.verdict() != NameVerdict::Invalid,
             "isBeingMade": self.rename.is_some(),
-            "referenceCount": open.places.as_ref().map(|symbol| symbol.files.iter().map(|file| file.places.len()).sum::<usize>()),
-            "fileCount": open.places.as_ref().map(|symbol| symbol.files.len()),
-            "conflictCount": changes.map(|known| known.conflicts.len()),
+            "referenceCount": counted.as_ref().map(|told| told.iter().map(|file| file.places.len()).sum::<usize>()),
+            "fileCount": counted.as_ref().map(Vec::len),
+            "conflictCount": conflict_count,
             "hasMoreConflicts": changes.is_some_and(|known| known.has_more_conflicts),
             "arePlacesListed": open.listed.is_some(),
-            "hasOmittedPlaces": !omitted.is_empty(),
+            "hasOmittedPlaces": !omitted.is_empty() || has_omitted_conflicts,
             "placeCount": files.iter().map(|file| file.places.len()).sum::<usize>(),
             "drawnName": preview.as_ref().and_then(|preview| preview.name.as_deref()),
             "marks": preview.as_ref().map_or("none", |preview| preview.look.name()),

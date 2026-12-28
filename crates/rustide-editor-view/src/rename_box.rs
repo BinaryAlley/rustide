@@ -196,7 +196,7 @@ impl RenameBox {
 }
 
 /// Returns whether `name` may be a name, as far as its characters tell (RENAME-035). The language has the last word.
-fn can_be_name(name: &str) -> bool {
+pub(crate) fn can_be_name(name: &str) -> bool {
     let is_no_sign = |character: char| !character.is_whitespace() && (!character.is_ascii() || character.is_ascii_alphanumeric() || character == '_');
     !name.starts_with(|first: char| first.is_ascii_digit()) && name.chars().all(is_no_sign) && name.encode_utf16().count() <= MAXIMUM_NAME_LENGTH
 }

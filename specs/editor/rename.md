@@ -164,7 +164,7 @@ Each requirement names its source: **observed**, **documented** (public document
   box; with it, it renames at once, and fails without changing anything for a name that is not valid or that
   collides. An agent's rename is refused as a whole when it would change a file outside the folders the agent may use, or
   without the permissions of RENAME-034.
-  In detail (decisions, 2026-12-28): it renames at the caret. A single `@` before the name is not part of it, and an empty name is not valid here. A name that stays the same changes nothing and is no
+  In detail (decisions, 2026-12-28): it renames at the caret. A single `@` before the name is not part of it, and an empty name is not valid here. What is surely no name (RENAME-035) is refused at once, and an open rename stays. A name that stays the same changes nothing and is no
   failure. A collision says "Nothing was renamed: 'Hamper' is already used in 'Basket.cs' (line 3)." with at most ten places, for a person too. Text that is edited before the answer is there stops the
   rename with the message of RENAME-032, and starting another rename gives up the one before, unless its files are being changed already.
   An open rename is state: the old and the new name, the numbers, the check boxes, the error or conflict and the places with file,
@@ -180,12 +180,13 @@ Each requirement names its source: **observed**, **documented** (public document
   - **Enter** asks at once for what is not known yet. If the rename then stops (RENAME-032), the box stays with the new name. Shift+Enter does nothing until the preview is there, and row 5 is "Enter to rename".
   - **Row 2** has a warning mark for a name that is taken, and an error mark for one that is not valid.
   - **What gives it up**, besides RENAME-018: the keyboard going to another editor, the document being saved under another name, the solution being loaded again (RENAME-004) and the end of the language host (RENAME-033).
-    The first Undo in the editor only gives up the rename, and takes nothing back. When another document changes, or the language services know more, the places are asked for again.
+    The first Undo in the editor only gives up the rename, and takes nothing back; its keys do so also in a document that has nothing to take back. When another document changes, or the language services know more, the places are asked for again.
   - **Place.** Where the view scrolls away from the name, the box stays at the edge of the text area that is nearest to it.
-  - **Commands.** `edit.set-new-name` with `name` types into the box, `edit.apply-rename` is Enter and `edit.cancel-rename` is Esc. They act on the open rename of the window and fail with "No rename is open." without one. Enter
-    in the box renames in spite of a conflict for a person only; an agent's `edit.apply-rename` fails as RENAME-034 says, and needs the same permissions. A box that an agent opens does not take the keyboard.
+  - **Commands.** `edit.set-new-name` with `name` types into the box, or fails and leaves what is there when that has more than 512 code units, `edit.apply-rename` is Enter and `edit.cancel-rename` is Esc. They act on the open rename of the window and fail with "No rename is open." without one. Enter
+    in the box renames in spite of a conflict for a person only; an agent's `edit.apply-rename` fails as RENAME-034 says, and needs the same permissions. A box that an agent opens does not take the keyboard,
+    and Enter in the text is a line break then, which gives the rename up: nobody confirms an agent's rename without having asked for it. Esc and Undo give it up as they do one's own.
   - **State** `editor.rename`, a long state whose list is `places`: `path`, `oldName`, `newName`, `isSearching`, `isValid`, `isBeingMade`, `referenceCount` and `fileCount` as row 3 has them, `conflictCount` and `hasMoreConflicts`, `placeCount` and
-    `firstPlace`, and `hasOmittedPlaces` for those in files the agent may not read. `arePlacesListed` is false until the lines were looked up, which is done before an agent reads. A place in a closed file that has another text by then has no line.
+    `firstPlace`, and `hasOmittedPlaces` for places and conflicts in files the agent may not read, which no number counts for it. `arePlacesListed` is false until the lines were looked up, which is done before an agent reads. A place in a closed file that has another text by then has no line.
     What is drawn is told by `drawnName`, the text in place of the name, or `null` while the text's own is drawn; `marks`, which is `none`, `start`, `typing` or `invalid`; and `drawnIn`, with `path`, `placeCount` and
     `conflictCount` for each file whose places an editor shows now, without those that the agent may not read.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and
