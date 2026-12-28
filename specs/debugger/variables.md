@@ -148,11 +148,58 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
   whether the value is an error and whether it is out of date (dimmed). Commands add, change, move and remove a watch and
   evaluate one again, also headless and through MCP, with the permission of VARIABLES-052, because a watch can run code of
   the program.
+
+These settle what the observations of 2026-12-28 answered (open questions 3 to 8). All of it is stage 2.
+
+- **VARIABLES-110** — **Watch 1 to Watch 4** (observed) are four windows with a list of expressions each, below Debug > Windows >
+  Watch: Watch 1 with Ctrl+D, W, and Watch 2 to 4 with Ctrl+Alt+W and the digit. Each keeps its own expressions. A window that opens for the first
+  time becomes a tab of the group with Locals and Autos (decision; the product opened Watch 2 beside that group). Add Watch in the editor,
+  in Locals and Autos and in Quick Watch adds to Watch 1; in a Watch it adds to the same window (decision).
+- **VARIABLES-111** — **Without a session** the windows can be opened, and expressions can be added, changed, moved and removed; their values are empty until
+  the program pauses (decision: the product shows no Watch then, which keeps the user from preparing one). While the program runs the
+  last row is empty and nothing can be changed (observed, VARIABLES-089).
+- **VARIABLES-112** — **Keys** (observed): F2 opens the text box of the name on a watch, and that of the value on a member below one, with everything selected.
+  Del on a member does nothing. Esc in the text box leaves everything as it was; while the completion list is open, it closes only that list.
+  Enter and a double click on a watch's name open its text box, and Right and Left open and close the row (decision).
+- **VARIABLES-113** — **Paste** adds a watch for each line of the clipboard that is not empty, at the end and in their order, and selects the first of them
+  (observed for two lines). Of a text with more than 100 such lines nothing is added, and the status bar says so (decision).
+- **VARIABLES-114** — **Dropping** (observed): selected text of an editor, dropped on the list, is added at the end as VARIABLES-113 says, and the editor keeps
+  the text, the selection and the focus. A row of Locals, Autos or another Watch adds its whole expression.
+- **VARIABLES-115** — **Expressions with effects.** Those with a call, an assignment, `++`, `--`, `await` or the creation of an object count as such; the
+  frontend finds that out from the syntax, and an expression that it cannot read counts too (decision). They are evaluated once when they are added or changed, and after that only by
+  the button (observed for calls and assignments). A call without a result shows a sentence in our own words that it ran and has no value, with the type `void`.
+- **VARIABLES-116** — **In a new session** an expression with effects is not evaluated by itself: in place of a value it has a sentence in our own words that says so, no
+  type, the icon of a method and the button (observed). The same holds for one that was added without a session (decision). No row is red at the first pause (decision: VARIABLES-063 stays;
+  the product compared with the session before).
+- **VARIABLES-117** — **Tooltips** (observed, in our own words): a dimmed row says that its value is of an earlier moment and that the button evaluates it again;
+  the button says what it does and that it can change the program.
+- **VARIABLES-118** — **Edit Value** is dimmed for what cannot be set as far as the syntax tells: everything but a name, a member and an element (observed for a
+  calculation).
+- **VARIABLES-119** — **Limits** (decision): 1,000 watches in a window and 4,096 characters in an expression. More are refused with the reason; what a stored
+  state has beyond that is left out. An expression is one line; a line break in it becomes a space.
+- **VARIABLES-120** — **Speed** (decision; AGENTS.md rule 24). Watches are evaluated only while their window is in view, one after the other, each with the limit of time
+  of VARIABLES-050, and what is not needed any more is cancelled. A window that comes into view is filled then. Until a value is there its row is dimmed. An expression with effects is evaluated
+  at its first moment also when the window is hidden.
+- **VARIABLES-121** — **Agents** (decision). Adding, changing and evaluating a watch need Run Programs, since the evaluation runs code of the program; moving and
+  removing need Read Program Output, as reading the list does. An agent that lacks it reads `withheld`. The states are `debug.watch-1` to `debug.watch-4`, with the fields of VARIABLES-070 and for each watch
+  `isError`, `isOutOfDate` and `hasEffects`.
+- **VARIABLES-122** — **Copy** stays as VARIABLES-067 says, also in Watch, and copies a watch by its expression (decision; the product puts a mark and two tabs before each
+  name, which only gets in the way where the text is pasted).
+
 ### Quick look
 
 - **VARIABLES-040** (stage 2; stage 1 for the details of an exception) — **Quick Watch** (Ctrl+D, Q) is a dialog with a
   box for an expression, the list of this spec for its value, and the buttons Reevaluate, Add Watch and Close
   (observed). It starts with the selected expression or the one at the caret (inferred).
+- **VARIABLES-123** (stage 2) — **Quick Watch in detail** (observed, 2026-12-28, except where marked). It is a dialog, 988 × 595 px, drawn by Rustide, and the rest of the window waits. "Expression:" has the box with an
+  arrow at its right end; below it "Value:" has a list with one watch and the columns Name, Value and Type, without toolbar. At the right are Reevaluate (Alt+R) and Add Watch (Alt+W), one below the other, and
+  Close is in the lower right corner.
+  - It starts with the selected text, or else with the expression that ends with the word at the caret, such as `list.Length` on `Length` (decision, as VARIABLES-081; the product takes the word alone). On an operator the
+    box is empty. What it starts with is evaluated at once, except for an expression with effects (decision), and stands selected in the box, which has the focus.
+  - Enter evaluates, and the dialog stays open; Enter again evaluates again. Esc closes the completion list when it is open, and else the dialog (decision; the product closes the dialog at once).
+  - Add Watch adds the expression to Watch 1 and brings that into view behind the dialog, which stays open. An expression with effects is not evaluated a second time for it (decision): it waits for its button.
+  - The arrow opens the expressions evaluated before in this session, the newest first, each once, at most 20 (decision for the number).
+  - Values can be opened and changed as in Watch. The dialog is there only while the program is paused; when it goes on or ends, the dialog closes (decision).
 - **VARIABLES-041** (stage 1) — **With the pointer on a name** in the editor, while paused, a small box shows the row of
   this spec for it: triangle, icon, name and value (observed). The triangle opens the members below it (inferred). It
   takes the place of the usual tooltip (observed). Keeping it open with a pin is stage 3. VARIABLES-100 to
@@ -353,7 +400,7 @@ Sizes are screen pixels at 100%, measured on captures.
 2. What do the windows show while the program runs?
    **Observed 2026-12-25:** the last rows, dimmed; see VARIABLES-089. Captures 2026-12-25-03-17-00.png and
    2026-12-25-03-17-02.png.
-3. Which text do Copy and Hexadecimal Display of the product give (VARIABLES-066, VARIABLES-067)?
+3. Which text do Copy and Hexadecimal Display of the product give (VARIABLES-066, VARIABLES-067)? *Settled by VARIABLES-122.*
    **Observed 2026-12-28,** pasted into an empty text file (captures of Watch: 2026-12-28-01-22-33.png,
    2026-12-28-01-23-26.png):
    - **Copy** gives a line for each selected row, each with a line end, also after the last. A line is: `-` for an open
@@ -371,7 +418,7 @@ Sizes are screen pixels at 100%, measured on captures.
      out of date (dimmed, with the button) stay decimal until they are evaluated again. Copy gives what is shown.
      *Agrees with VARIABLES-066* for numbers; that says nothing about counts in the text of a value, nor about the
      character behind the number.
-4. Which keys and which mouse work in the list of Watch, beyond VARIABLES-080 to 085?
+4. Which keys and which mouse work in the list of Watch, beyond VARIABLES-080 to 085? *Settled by VARIABLES-112 to VARIABLES-114.*
    **Observed 2026-12-28:**
    - **Esc** while typing a new expression adds nothing and selects the empty row again; while changing one it leaves
      the old expression (2026-12-28-01-20-19.png, 2026-12-28-01-20-23.png). A new expression once needed Esc twice; the
@@ -391,7 +438,7 @@ Sizes are screen pixels at 100%, measured on captures.
      either.
    - **The completion list** has the usual filter row and the box with the signature beside it, and also offers snippets
      such as `for` (2026-12-28-01-19-45.png, 2026-12-28-01-19-52.png).
-5. What does the product show for expressions with side effects (VARIABLES-023, VARIABLES-087)?
+5. What does the product show for expressions with side effects (VARIABLES-023, VARIABLES-087)? *Settled by VARIABLES-115 to VARIABLES-118.*
    **Observed 2026-12-28:**
    - **When added,** a call without a result such as `hold.Add(7)` runs at once; its value is a sentence that it was
      evaluated and has no value, its type `void`. An assignment `total = 50` runs too and shows 50; `total * 2` in the
@@ -408,18 +455,18 @@ Sizes are screen pixels at 100%, measured on captures.
      `total` were red, `far` was not (2026-12-28-01-29-28.png). *Differs from VARIABLES-063,* where a row not known
      before is not red. Rows that were open are closed, as VARIABLES-088 infers.
    - **Edit Value** is dimmed for a calculation such as `total * 2` (2026-12-28-01-23-53.png).
-6. What can be done while the program runs and without a session?
+6. What can be done while the program runs and without a session? *Settled by VARIABLES-111.*
    **Observed 2026-12-28:** while it runs, the last row is empty, without "Add item to watch"; a double click and typing
    do nothing and a right click opens no menu; changed values stay red, dimmed (2026-12-28-01-28-06.png,
    2026-12-28-01-28-10.png). Agrees with VARIABLES-089, which does not name the menu. Without a session Ctrl+D, W does
    nothing, and no Watch is shown (2026-12-28-01-29-03.png), so watches cannot be prepared before a start.
-7. How do Watch 1 to Watch 4 work together?
+7. How do Watch 1 to Watch 4 work together? *Settled by VARIABLES-110.*
    **Observed 2026-12-28:** Debug > Windows > Watch has Watch 1 (Ctrl+D, W), Watch 2, 3 and 4 (Ctrl+Alt+W, then the
    digit; 2026-12-28-01-25-54.png). Watch 2 opened at the left of the group that Watch 1 is in, beside it, not as a tab
    of it (2026-12-28-01-26-12.png). Each has its own expressions, and both were back in the next session
    (2026-12-28-01-29-28.png). Add Watch of the editor and of Quick Watch adds to **Watch 1**, also when an expression
    was typed in Watch 2 last (2026-12-28-01-27-00.png, 2026-12-28-01-25-01.png). Watch 3 and 4 were not opened.
-8. How does Quick Watch work (VARIABLES-040, VARIABLES-041)?
+8. How does Quick Watch work (VARIABLES-040, VARIABLES-041)? *Settled by VARIABLES-123.*
    **Observed 2026-12-28.** It is titled "QuickWatch", and the editor's menu has it below Add Watch.
    - **What it starts with:** the selected text, else **only the word** at the caret: `Length` in `list.Length`, which
      then gives an error (2026-12-28-01-25-19.png, 2026-12-28-01-25-29.png). On an operator the box is empty. *Differs
