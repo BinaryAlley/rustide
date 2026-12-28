@@ -35,6 +35,8 @@ pub const SEARCH_ERRORS: CommandId = CommandId::new("error-list.search");
 pub const CLEAR_ERROR_SEARCH: CommandId = CommandId::new("error-list.clear-search");
 /// Takes back everything that narrows the list (ERRORLIST-020).
 pub const CLEAR_ERROR_FILTERS: CommandId = CommandId::new("error-list.clear-all-filters");
+/// Shows or hides the entries with a value in a column: the list below its heading (ERRORLIST-020).
+pub const SET_ERROR_COLUMN_FILTER: CommandId = CommandId::new("error-list.set-column-filter");
 /// Sorts the entries by a column: a click on its heading (ERRORLIST-016).
 pub const SORT_ERRORS: CommandId = CommandId::new("error-list.sort");
 /// What the command that sorts calls no direction, which gives back the order of the list.
@@ -113,6 +115,18 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     kind: ParameterKind::Text,
     is_required: true,
 }];
+
+/// The inputs of the command that filters by a column.
+const COLUMN_FILTER_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter { name: "column", description: "The column whose values are meant: code, project or file.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter {
+        name: "value",
+        description: "The value whose entries are meant, as the entries have it, which can be empty. All values that there are now are meant when it is left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter { name: "isShown", description: "Whether these entries are shown: true or false.", kind: ParameterKind::Text, is_required: true },
+];
 
 /// The inputs of the command that sorts.
 const SORT_PARAMETERS: &[CommandParameter] = &[
@@ -279,6 +293,16 @@ fn register_view_commands(app: &mut App) -> Result<(), CommandError> {
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(CLEAR_ERROR_FILTERS, "Clear All Filters").with_icon("clear-all-filters"), Some(clear))?;
+    let filter: CommandHandler = Rc::new(|arguments, handler_app| {
+        let column = ErrorColumn::from_argument(arguments.get("column").unwrap_or_default())?;
+        if !ErrorColumn::FILTERED.contains(&column) {
+            return Err(format!("The column \"{}\" has no filter.", column.id()));
+        }
+        let is_shown = flag(arguments, "isShown")?.ok_or_else(|| "The argument isShown is missing.".to_owned())?;
+        ErrorListService::set_column_filter(handler_app, column, arguments.get("value").map(str::to_owned), is_shown)
+    });
+    let filter_command = Command::new(SET_ERROR_COLUMN_FILTER, "Filter Error List by Column").with_parameters(COLUMN_FILTER_PARAMETERS);
+    CommandDispatcher::register(app, filter_command, Some(filter))?;
     let sort: CommandHandler = Rc::new(|arguments, handler_app| {
         let column = ErrorColumn::from_argument(arguments.get("column").unwrap_or_default())?;
         let direction = sort_direction(arguments.get("direction").unwrap_or_default())?;

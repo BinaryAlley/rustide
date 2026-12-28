@@ -9,7 +9,7 @@ use std::{
 
 use rustide_workspace::{Severity, SolutionTree};
 
-use crate::{ErrorColumn, FileKey, ListScope, ScopeDocument, ScopeFiles, SortDirection};
+use crate::{ErrorColumn, FileKey, ListScope, ScopeDocument, ScopeFiles, SortDirection, error_filters::ErrorFilters};
 
 /// What the window and its tab are called. The title goes on with the scope unless that is the entire solution (ERRORLIST-019).
 pub(crate) const WINDOW_TITLE: &str = "Error List";
@@ -42,6 +42,8 @@ pub(crate) struct ErrorListShowing {
     pub(crate) is_told: IsTold,
     /// The columns shown, left to right.
     pub(crate) columns: Vec<ErrorColumn>,
+    /// The values of the columns that are hidden.
+    pub(crate) filters: ErrorFilters,
     /// The columns that they are sorted by, the one that decides first at the front.
     pub(crate) sortings: Vec<(ErrorColumn, SortDirection)>,
 }
@@ -57,12 +59,13 @@ pub(crate) struct ErrorListView {
 
 impl Debug for ErrorListShowing {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        let Self { shown, search, columns, sortings, .. } = self;
+        let Self { shown, search, columns, filters, sortings, .. } = self;
         formatter
             .debug_struct("ErrorListShowing")
             .field("shown", shown)
             .field("search", search)
             .field("columns", columns)
+            .field("filters", filters)
             .field("sortings", sortings)
             .finish_non_exhaustive()
     }

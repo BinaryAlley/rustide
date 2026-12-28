@@ -1,14 +1,9 @@
 //! The [`ColumnFilters`] type: which values of the columns are not shown (FINDFILES-086, FINDFILES-089).
 
-use std::{
-    collections::{HashMap, HashSet},
-    mem,
-    path::Path,
-    sync::Arc,
-};
+use std::{collections::HashMap, mem, path::Path};
 
 use rustide_commands::CommandArguments;
-use rustide_user_interface::FilterValue;
+use rustide_user_interface::{FilterValue, HiddenValues};
 
 use crate::{
     group_tree::GroupValue,
@@ -33,58 +28,11 @@ pub(crate) enum FilteredColumn {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ColumnFilters {
     /// Those of [`FilteredColumn::File`].
-    files: HiddenValues,
+    files: HiddenValues<GroupValue>,
     /// Those of [`FilteredColumn::Path`].
-    folders: HiddenValues,
+    folders: HiddenValues<GroupValue>,
     /// Those of [`FilteredColumn::Extension`].
-    extensions: HiddenValues,
-}
-
-/// The hidden values of a column. Hiding or showing one costs the same after very many were hidden together, because these are never copied for it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct HiddenValues {
-    /// Those that were hidden together with all others that there were.
-    together: Arc<HashSet<GroupValue>>,
-    /// Those of them that were shown again since.
-    shown_again: Arc<HashSet<GroupValue>>,
-    /// Those that were hidden one by one, and are in neither of the others.
-    single: Arc<HashSet<GroupValue>>,
-}
-
-impl HiddenValues {
-    /// Returns whether no value is hidden.
-    fn is_empty(&self) -> bool {
-        self.single.is_empty() && self.together.len() == self.shown_again.len()
-    }
-
-    /// Returns whether `value` is hidden.
-    fn contains(&self, value: &GroupValue) -> bool {
-        self.single.contains(value) || (self.together.contains(value) && !self.shown_again.contains(value))
-    }
-
-    /// Hides `value`.
-    fn hide(&mut self, value: GroupValue) {
-        if self.together.contains(&value) {
-            Arc::make_mut(&mut self.shown_again).remove(&value);
-        } else {
-            Arc::make_mut(&mut self.single).insert(value);
-        }
-    }
-
-    /// Shows `value`.
-    fn show(&mut self, value: GroupValue) {
-        Arc::make_mut(&mut self.single).remove(&value);
-        if self.together.contains(&value) {
-            Arc::make_mut(&mut self.shown_again).insert(value);
-        }
-    }
-
-    /// Hides `values`, which are all that there are, and leaves those hidden that are.
-    fn hide_all(&mut self, values: impl Iterator<Item = GroupValue>) {
-        let mut all: HashSet<GroupValue> = values.collect();
-        all.extend(self.single.iter().chain(self.together.difference(&self.shown_again)).cloned());
-        *self = Self { together: Arc::new(all), ..Self::default() };
-    }
+    extensions: HiddenValues<GroupValue>,
 }
 
 impl FilteredColumn {
@@ -227,7 +175,7 @@ impl ColumnFilters {
     }
 
     /// Returns the hidden values of `column`.
-    const fn hidden(&self, column: FilteredColumn) -> &HiddenValues {
+    const fn hidden(&self, column: FilteredColumn) -> &HiddenValues<GroupValue> {
         match column {
             FilteredColumn::File => &self.files,
             FilteredColumn::Path => &self.folders,
@@ -236,7 +184,7 @@ impl ColumnFilters {
     }
 
     /// Returns the hidden values of `column` to change them.
-    const fn hidden_mut(&mut self, column: FilteredColumn) -> &mut HiddenValues {
+    const fn hidden_mut(&mut self, column: FilteredColumn) -> &mut HiddenValues<GroupValue> {
         match column {
             FilteredColumn::File => &mut self.files,
             FilteredColumn::Path => &mut self.folders,

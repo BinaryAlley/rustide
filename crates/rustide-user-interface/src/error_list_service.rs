@@ -3,6 +3,7 @@
 use std::{
     borrow::Cow,
     collections::BTreeSet,
+    mem,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Weak},
@@ -18,8 +19,9 @@ use serde_json::{Value, json};
 
 use crate::{
     ColumnSorting, CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, ERROR_COLUMNS_SETTING, ErrorColumn, ErrorListRows,
-    ErrorListSource, FileAccess, ListRows as _, ListScope, ListSelection, ProjectUsedLast, ScopeDocument, SelectionChange, Setting, SettingsRegistry,
-    SolutionService, SortDirection, StatePart, StateRegistry, drop_in_background,
+    ErrorListSource, FileAccess, FilterValue, ListRows as _, ListScope, ListSelection, ProjectUsedLast, ScopeDocument, SelectionChange, Setting,
+    SettingsRegistry, SolutionService, SortDirection, StatePart, StateRegistry, drop_in_background,
+    error_filters::{ErrorFilters, FilterChange},
     error_list_arrangement::ErrorListArrangement,
     error_list_column::all_fields,
     error_list_help::help_address,
@@ -90,6 +92,10 @@ pub struct ErrorListService {
     searched_by: CommandOrigin,
     /// The columns that the entries are sorted by, the one that decides first at the front (ERRORLIST-016).
     sortings: Vec<(ErrorColumn, SortDirection)>,
+    /// The values of the columns that are hidden (ERRORLIST-020), as the last round had them.
+    filters: ErrorFilters,
+    /// What the user did to them since, in its order. The next round does it.
+    filter_changes: Vec<FilterChange>,
     /// The open documents, once the shell has them.
     documents: Option<Entity<DocumentWell>>,
     /// The file of the active document when the documents were looked at last.
@@ -163,9 +169,9 @@ impl ErrorListService {
         &self.search
     }
 
-    /// Returns whether Clear All Filters has something to take back: a scope, a search or a hidden severity (ERRORLIST-020).
+    /// Returns whether Clear All Filters has something to take back: a scope, a search, the filter of a column or a hidden severity (ERRORLIST-020).
     pub fn has_filters_to_clear(&self, app: &App) -> bool {
-        self.scope != ListScope::EntireSolution || !self.search.is_empty() || shown_now(app).contains(&None)
+        !self.is_unfiltered() || shown_now(app).contains(&None)
     }
 
     /// Shows only the entries with `text` in a column shown, on behalf of whoever runs this. An empty one shows all.
@@ -221,6 +227,47 @@ impl ErrorListService {
         }
         Self::set_scope(app, ListScope::EntireSolution);
         Self::set_search(app, "");
+        Self::global(app).update(app, |this, context| {
+            this.filter_changes.clear();
+            if !mem::take(&mut this.filters).is_empty() || this.round.is_some() {
+                this.arrange_afresh(context);
+            }
+        });
+    }
+
+    /// Shows or hides the entries with `value` in `column`, or all that there are when it is `None` (ERRORLIST-020).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no entry has the value.
+    pub(crate) fn set_column_filter(app: &mut App, column: ErrorColumn, value: Option<String>, is_shown: bool) -> Result<(), String> {
+        Self::global(app).update(app, |this, context| {
+            if let Some(text) = &value {
+                let is_known = |entries: &[ListedEntry]| entries.iter().any(|listed| column.text(listed) == text.as_str());
+                if !this.filters.hides_value(column, text) && !is_known(this.list.snapshot().entries()) {
+                    return Err(format!("No entry has the value \"{text}\" in the column \"{}\".", column.id()));
+                }
+            }
+            this.filter_changes.push(FilterChange { column, value, is_shown });
+            this.arrange_afresh(context);
+            Ok(())
+        })
+    }
+
+    /// Returns the ids of the columns of which something is hidden, left to right (ERRORLIST-020).
+    pub fn filtered_columns(&self) -> Vec<&'static str> {
+        self.filters.columns().map(ErrorColumn::id).collect()
+    }
+
+    /// Returns whether something of `column` is hidden.
+    pub fn is_filtered(&self, column: ErrorColumn) -> bool {
+        self.filters.columns().any(|filtered| filtered == column)
+    }
+
+    /// Works out in the background which values the entries have in `column`, for the list in which the user hides them (ERRORLIST-020).
+    pub fn filter_values(&self, column: ErrorColumn, app: &App) -> Task<Vec<FilterValue>> {
+        let (snapshot, filters) = (self.list.snapshot(), self.filters.clone());
+        app.background_executor().spawn(async move { filters.values(column, &snapshot) })
     }
 
     /// Makes the scope follow `documents`, the open solution and where the user works.
@@ -413,7 +460,7 @@ impl ErrorListService {
         StateRegistry::register_long(
             app,
             "error-list.entries",
-            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; the text of the search box; the columns that the entries are sorted by with their directions (sorting), the one that decides first at the front; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
+            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; the text of the search box; the columns of which some values are hidden (filters); the columns that the entries are sorted by with their directions (sorting), the one that decides first at the front; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
             Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
@@ -441,6 +488,8 @@ impl ErrorListService {
             search: String::new(),
             searched_by: CommandOrigin::User,
             sortings: Vec::new(),
+            filters: ErrorFilters::default(),
+            filter_changes: Vec::new(),
             documents: None,
             active_path: None,
             open: Vec::new(),
@@ -456,7 +505,12 @@ impl ErrorListService {
 
     /// Returns whether the severities alone decide what is shown, for which nothing has to be worked out.
     fn is_plain(&self) -> bool {
-        self.scope == ListScope::EntireSolution && self.search.is_empty() && self.sortings.is_empty()
+        self.is_unfiltered() && self.sortings.is_empty()
+    }
+
+    /// Returns whether nothing but the severities narrows the list.
+    fn is_unfiltered(&self) -> bool {
+        self.scope == ListScope::EntireSolution && self.search.is_empty() && self.filters.is_empty() && self.filter_changes.is_empty()
     }
 
     /// Shows the entries that were published.
@@ -520,18 +574,25 @@ impl ErrorListService {
     /// Starts a round in the background that works out what is shown of the entries as they are now.
     fn start_round(&mut self, context: &mut Context<'_, Self>) {
         self.is_round_outdated = false;
-        let (snapshot, chosen) = (self.list.snapshot(), self.chosen_view(context));
+        let (snapshot, mut chosen, changes) = (self.list.snapshot(), self.chosen_view(context), self.filter_changes.clone());
         self.round = Some(context.spawn(async move |service, task_context| {
             let working = task_context.background_spawn(async move {
+                for change in changes {
+                    chosen.showing.filters.apply(change, &snapshot);
+                }
                 let (title, shown, view) = (chosen.title(), chosen.showing.shown, chosen.resolve());
                 let arrangement = Arc::new(ErrorListArrangement::new(&snapshot, &view));
-                (title, ErrorListRows::arranged(snapshot, shown, arrangement))
+                (title, ErrorListRows::arranged(snapshot, shown, arrangement), view.showing.filters)
             });
-            let (title, rows) = working.await;
+            let (title, rows, filters) = working.await;
             let applied = service.update(task_context, |this, update_context| {
                 this.round = None;
+                // Another choice would have dropped this round, so these are the changes that it has made.
+                this.filter_changes.clear();
+                this.filters = filters;
                 this.title = title;
-                drop_in_background(this.arranged.replace(rows), update_context);
+                let shown = (!this.is_plain()).then_some(rows);
+                drop_in_background(mem::replace(&mut this.arranged, shown), update_context);
                 if this.is_round_outdated {
                     this.start_round(update_context);
                 }
@@ -556,6 +617,7 @@ impl ErrorListService {
             search: self.search.to_lowercase(),
             is_told: Box::new(move |path| check(path).is_ok()),
             columns: columns_now(context),
+            filters: self.filters.clone(),
             sortings: self.sortings.clone(),
         };
         ChosenErrorView { scope: self.scope, documents, tree, selected_project, showing }
@@ -611,6 +673,7 @@ impl ErrorListService {
             "shownSources": self.shown_sources.name(),
             "scope": self.scope.name(),
             "search": self.search,
+            "filters": self.filtered_columns(),
             "sorting": self.sorting_state(),
             "isArranging": self.round.is_some(),
             "buildNumber": snapshot.run_number(),

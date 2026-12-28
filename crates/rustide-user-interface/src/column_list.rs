@@ -458,7 +458,7 @@ impl<R: ListRows> ColumnList<R> {
         }
     }
 
-    /// Says that the columns `ids` are filtered, whose icons can be seen all the time then.
+    /// Says that the columns `ids` are filtered, whose icons can be seen all the time then. One without a filter of its own is marked with the icon too.
     pub fn set_filtered_columns(&mut self, ids: Vec<&'static str>, context: &mut Context<'_, Self>) {
         if self.filtered != ids {
             self.filtered = ids;
@@ -1034,14 +1034,17 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns the icon in the heading of the column `id` that opens the list of its values, while it can be seen.
     fn render_filter_icon(&self, id: &'static str, window: &Window, context: &Context<'_, Self>) -> Option<Stateful<Div>> {
         let (name, is_seen) = (self.name, self.hovered_heading == Some(id) || self.filtered.contains(&id));
-        (is_seen && self.with_filters.contains(&id)).then(|| {
-            div().id("filter").debug_selector(move || format!("{name}-heading-{id}-filter")).flex_none().child(icon(FILTER_ICON, window)).on_click(
-                context.listener(move |_, _, _, click_context| {
+        let has_list = self.with_filters.contains(&id);
+        // A column that something else filters has the icon as a mark only.
+        (is_seen && (has_list || self.filtered.contains(&id))).then(|| {
+            let mark = div().id("filter").debug_selector(move || format!("{name}-heading-{id}-filter")).flex_none().child(icon(FILTER_ICON, window));
+            mark.when(has_list, |opening| {
+                opening.on_click(context.listener(move |_, _, _, click_context| {
                     // The heading around it means something else.
                     click_context.stop_propagation();
                     click_context.emit(ColumnListEvent::FilterRequested(id));
-                }),
-            )
+                }))
+            })
         })
     }
 

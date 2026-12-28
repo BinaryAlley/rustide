@@ -7,6 +7,7 @@ use gpui::{
     ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored, deferred, div,
     prelude::FluentBuilder as _, px, transparent_black, uniform_list,
 };
+use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
@@ -94,6 +95,32 @@ pub struct ValueFilterList {
     highlight: RowHighlight,
     /// How far the values are scrolled.
     scroll: UniformListScrollHandle,
+}
+
+impl ValueFilterEvent {
+    /// Returns whether the list closes.
+    pub const fn is_closing(&self) -> bool {
+        match self {
+            Self::Cleared | Self::Dismissed => true,
+            Self::AllSwitched { .. } | Self::ValueSwitched { .. } => false,
+        }
+    }
+
+    /// Returns the arguments of the command that filters the column `column` for this: `column`, `isShown`, and `value` unless all values are meant. `None`
+    /// means that nothing is to be filtered.
+    pub fn arguments(&self, column: &str) -> Option<CommandArguments> {
+        let (value, is_shown) = match self {
+            Self::Cleared => (None, true),
+            Self::AllSwitched { is_shown } => (None, *is_shown),
+            Self::ValueSwitched { value, is_shown } => (Some(value), *is_shown),
+            Self::Dismissed => return None,
+        };
+        let arguments = CommandArguments::default().with("column", column).with("isShown", is_shown.to_string());
+        Some(match value {
+            Some(text) => arguments.with("value", text.to_string()),
+            None => arguments,
+        })
+    }
 }
 
 impl EventEmitter<ValueFilterEvent> for ValueFilterList {}

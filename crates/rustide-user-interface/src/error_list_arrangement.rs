@@ -30,8 +30,8 @@ impl ErrorListArrangement {
         let mut keys = FileKeys::default();
         let mut arrangement = Self { search: view.showing.search.clone(), ..Self::default() };
         for (position, listed) in snapshot.entries().iter().enumerate() {
-            let severity = listed.entry.severity;
-            if !view.showing.shown.contains(&Some(severity)) || !is_in_scope(listed, view, &mut keys) || !is_found(listed, view) {
+            let (severity, showing) = (listed.entry.severity, &view.showing);
+            if !showing.shown.contains(&Some(severity)) || showing.filters.hides(listed) || !is_in_scope(listed, view, &mut keys) || !is_found(listed, view) {
                 continue;
             }
             arrangement.rows.push(position);

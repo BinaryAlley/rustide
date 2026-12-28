@@ -15,10 +15,11 @@ use rustide_user_interface::{
     ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, UNSORTED_ERRORS, follow_column_setting, menu_rows_state,
     register_column_commands, register_tool_window, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
-use rustide_workspace::{EntrySources, ErrorListEntryId};
+use rustide_workspace::{EntrySources, ErrorListEntryId, Severity};
 use serde_json::{Value, json};
 
 use crate::{
+    column_filter_list::ColumnFilterList,
     error_list_columns::{ARRANGED_COLUMNS, error_list_content},
     error_list_toolbar::{ToolbarBoxes, notice, toolbar_items},
     window_commands::{context_menu, show_command},
@@ -55,7 +56,7 @@ pub fn register_error_list_window(app: &mut App, solution: &Entity<SolutionServi
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Error List's window: its title, its toolbar, the text of its search box, the columns that the rows are sorted by, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. isScopeListOpen says whether the list of the scopes is open. The state error-list.entries holds all entries.",
+        "The Error List's window: its title, its toolbar, the text of its search box, the columns that the rows are sorted by, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. isScopeListOpen says whether the list of the scopes is open, and columnFilter is the open list of the values of a column with its rows on the screen, or null. The state error-list.entries holds all entries.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -83,19 +84,21 @@ fn navigation(window: &Entity<ErrorListWindow>) -> ToolWindowNavigation {
 /// The window of the Error List: the toolbar, the line about entries that were left out, and the entries. The entries, what is selected and what is shown of
 /// them belong to the [`ErrorListService`].
 #[derive(Debug)]
-struct ErrorListWindow {
+pub(crate) struct ErrorListWindow {
     /// The entries.
-    service: Entity<ErrorListService>,
+    pub(crate) service: Entity<ErrorListService>,
     /// The open solution.
     solution: Entity<SolutionService>,
     /// The tool windows, which know whether this one can be seen.
     docking: Entity<DockingService>,
     /// The list control.
-    list: Entity<ColumnList<ErrorListRows>>,
+    pub(crate) list: Entity<ColumnList<ErrorListRows>>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The open list of one of the boxes in the toolbar, with the command of that box and the subscription to the events of the list.
     box_list: Option<(CommandId, Entity<MenuPopup>, Subscription)>,
+    /// The open list of the values of a column (ERRORLIST-020).
+    pub(crate) column_filter: Option<ColumnFilterList>,
     /// Where the box with the sources was drawn last.
     source_box: ToolbarButtonBounds,
     /// Where the box with the scope was drawn last.
@@ -111,7 +114,7 @@ struct ErrorListWindow {
     /// Where a context menu was asked for by a right-click. It is opened at the next render, where a window is at hand.
     pending_context_menu: Option<Point<Pixels>>,
     /// The focus handle of the whole window.
-    focus_handle: FocusHandle,
+    pub(crate) focus_handle: FocusHandle,
     /// The subscriptions to the entries, the solution and the list control.
     _subscriptions: Vec<Subscription>,
 }
@@ -133,7 +136,7 @@ impl ErrorListWindow {
         let list = context.new(|_| {
             let list = ColumnList::new("error-list", columns, rows, move |app| selecting.read(app).selection(), list_focus);
             // The column of the glyph is narrower than a column can be dragged elsewhere (ERRORLIST-017).
-            list.with_minimum_width(ErrorColumn::Severity.id(), severity_width).with_added_sortings()
+            list.with_minimum_width(ErrorColumn::Severity.id(), severity_width).with_added_sortings().with_filters(ErrorColumn::FILTERED_IDS)
         });
         let mut subscriptions = vec![
             context.observe(&service, |this, _, context| this.refresh(context)),
@@ -165,6 +168,7 @@ impl ErrorListWindow {
             list,
             context_menu: None,
             box_list: None,
+            column_filter: None,
             source_box: ToolbarButtonBounds::default(),
             scope_box: ToolbarButtonBounds::default(),
             search_field,
@@ -195,10 +199,17 @@ impl ErrorListWindow {
         let rows = self.service.read(context).rows(context);
         let message = self.message(&rows, context).map(SharedString::from);
         let sortings = self.service.read(context).sortings();
+        let mut filtered = self.service.read(context).filtered_columns();
+        // The buttons in the toolbar are the filter of the glyphs (ERRORLIST-020).
+        if [Severity::Error, Severity::Warning, Severity::Message].into_iter().any(|severity| !rows.shows(severity)) {
+            filtered.push(ErrorColumn::Severity.id());
+        }
+        self.update_filter_values(context);
         let current = self.service.read(context).selection().current(&rows).filter(|id| rows.position(*id).is_some());
         let is_moved = current != mem::replace(&mut self.current, current);
         self.list.update(context, |list, list_context| {
             list.set_sortings(sortings, list_context);
+            list.set_filtered_columns(filtered, list_context);
             list.set_rows(rows, message, list_context);
             if let Some(id) = current.filter(|_| is_moved) {
                 list.scroll_to(id, list_context);
@@ -270,8 +281,9 @@ impl ErrorListWindow {
                 let current = sortings.first().copied().filter(|_| sortings.len() == 1);
                 Self::sort(column, ColumnSorting::after_click(current, column), false, context);
             }
-            // Its columns have no filters. What the user does with the columns goes into their setting.
-            ColumnListEvent::CheckClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
+            ColumnListEvent::FilterRequested(column) => self.open_column_filter(column, context),
+            // What the user does with the columns goes into their setting.
+            ColumnListEvent::CheckClicked(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
         }
     }
 
@@ -423,6 +435,7 @@ impl ErrorListWindow {
             "contextMenu": menu_rows_state(&context_menu(), app),
             "isContextMenuOpen": self.context_menu.is_some(),
             "isScopeListOpen": is_scope_list_open,
+            "columnFilter": self.column_filter.as_ref().and_then(|filter| filter.state(app)),
         })
     }
 }
@@ -438,6 +451,7 @@ impl Render for ErrorListWindow {
         if let Some(position) = self.pending_context_menu.take() {
             self.open_context_menu(position, window, context);
         }
+        self.place_column_filter(window, context);
         let theme = ActiveTheme::of(context);
         let rows = self.list.read(context).rows();
 
@@ -462,6 +476,7 @@ impl Render for ErrorListWindow {
             .children(left_out)
             .child(div().flex_1().min_h_0().child(self.list.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(self.column_filter.as_ref().and_then(ColumnFilterList::popup))
             .children(self.box_list.as_ref().map(|(_, popup, _)| popup.clone()));
         // In the search box the keys of the list belong to its text.
         if self.search_field.focus_handle(context).is_focused(window) { whole } else { whole.key_context(ERROR_LIST_KEY_CONTEXT) }

@@ -1,6 +1,7 @@
 //! Integration tests for the public API of `rustide-error-list-window`.
 
 mod arranging_columns;
+mod column_filters;
 mod context_menu;
 mod copying;
 mod entries_from_builds;

@@ -33,6 +33,10 @@ pub enum ErrorColumn {
 impl ErrorColumn {
     /// Every column, left to right as the list has them before the user moves one, as in [`Self::IDS`].
     pub const ALL: [Self; 6] = [Self::Severity, Self::Code, Self::Description, Self::Project, Self::File, Self::Line];
+    /// The columns whose values can be hidden one by one, left to right (ERRORLIST-020), as in [`Self::FILTERED_IDS`].
+    pub(crate) const FILTERED: [Self; 3] = [Self::Code, Self::Project, Self::File];
+    /// The ids of the columns whose values can be hidden one by one, left to right (ERRORLIST-020).
+    pub const FILTERED_IDS: &'static [&'static str] = &[Self::Code.id(), Self::Project.id(), Self::File.id()];
     /// The ids of every column, left to right as the list has them before the user moves one.
     pub const IDS: &'static [&'static str] =
         &[Self::Severity.id(), Self::Code.id(), Self::Description.id(), Self::Project.id(), Self::File.id(), Self::Line.id()];

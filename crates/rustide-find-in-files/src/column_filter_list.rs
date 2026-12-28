@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, Window, point, px};
-use rustide_commands::CommandArguments;
 use rustide_user_interface::{CommandDispatcher, FilterValue, ValueFilterEvent, ValueFilterList};
 use serde_json::{Value, json};
 
@@ -138,26 +137,15 @@ impl ResultsWindow {
     /// Does what the user did in the list, by the command for it. When the list closes, the heading of its column gets the focus.
     fn handle_filter_event(&mut self, event: &ValueFilterEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(column) = self.column_filter.as_ref().map(|list| list.column) else { return };
-        let (value, is_shown) = match event {
-            ValueFilterEvent::Cleared => (None, Some(true)),
-            ValueFilterEvent::AllSwitched { is_shown } => (None, Some(*is_shown)),
-            ValueFilterEvent::ValueSwitched { value, is_shown } => (Some(value.to_string()), Some(*is_shown)),
-            ValueFilterEvent::Dismissed => (None, None),
-        };
-        if matches!(event, ValueFilterEvent::Cleared | ValueFilterEvent::Dismissed) {
+        if event.is_closing() {
             self.column_filter = None;
             window.focus(&self.focus_handle, context);
             self.list.update(context, |list, list_context| list.focus_heading(Some(column.id()), list_context));
             context.notify();
         }
-        let Some(is_wanted) = is_shown else { return };
+        let Some(arguments) = event.arguments(column.id()) else { return };
         self.become_used(context);
         context.defer(move |app| {
-            let arguments = CommandArguments::default().with("column", column.id()).with("isShown", is_wanted.to_string());
-            let arguments = match value {
-                Some(text) => arguments.with("value", text),
-                None => arguments,
-            };
             let outcome = CommandDispatcher::run(FILTER_COLUMN, &arguments, app);
             tracing::debug!(?outcome, "filtering the results by a column");
         });

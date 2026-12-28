@@ -96,6 +96,7 @@ mod editor_font;
 mod environment_general_page;
 mod environment_settings;
 mod error;
+mod error_filters;
 mod error_list_arrangement;
 mod error_list_column;
 mod error_list_commands;
@@ -136,6 +137,7 @@ mod group_place;
 mod guide_window;
 mod heading_tone;
 mod held_repeat;
+mod hidden_values;
 mod icon;
 mod indicator_margin;
 mod joined_text;
@@ -487,8 +489,8 @@ pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, Fil
 pub use error_list_column::{ERROR_COLUMNS_SETTING, ErrorColumn};
 pub use error_list_commands::{
     CLEAR_ERROR_FILTERS, CLEAR_ERROR_SEARCH, COPY_ENTRIES, COPY_ENTRY_ROW, ERROR_LIST_KEY_CONTEXT, NEXT_ENTRY, OPEN_ENTRY, PREVIOUS_ENTRY, SEARCH_ERRORS,
-    SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, SHOW_ENTRY_HELP, SORT_ERRORS, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS,
-    UNSORTED_ERRORS,
+    SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_COLUMN_FILTER, SET_ERROR_SCOPE, SHOW_ENTRY_HELP, SORT_ERRORS, TOGGLE_ERRORS,
+    TOGGLE_MESSAGES, TOGGLE_WARNINGS, UNSORTED_ERRORS,
 };
 pub use error_list_rows::ErrorListRows;
 pub use error_list_service::{ErrorListService, severity_name};
@@ -515,6 +517,7 @@ pub use global_actions::GlobalActions;
 pub use group_place::GroupPlace;
 pub use heading_tone::{HeadingTone, dim_headings_while_running};
 pub use held_repeat::HeldRepeat;
+pub use hidden_values::HiddenValues;
 pub use icon::{FAILED_PROJECT_ICON, file_icon, icon, icon_asset_path, icon_of_size, project_icon, project_kind_picture, severity_icon};
 pub use indicator_margin::{IndicatorMargin, MarginBox, MarginBoxLines, MarginMenu, MarginPress, register_indicator_margin};
 pub use joined_text::{JoinedText, SelectInJoinedText};

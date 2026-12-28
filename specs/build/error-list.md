@@ -122,7 +122,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   box for every value with the number of its entries in parentheses, such as "CS0029 (1)". A filtered column keeps a
   small mark in the upper right corner of its heading; the severity column has it while one of the buttons is off.
   Clear All Filters resets scope, column filters, search and severity buttons, and is disabled when there is nothing to
-  reset.
+  reset. The numbers count every entry, shown or not. A value that only comes later is shown, the mark is the funnel
+  itself, and the list looks and works like that of Find Results (FINDFILES-086, FINDFILES-089) (decision, 2026-12-28).
 - **ERRORLIST-021** (stage 3) — **Grouping**: the context menu offers "Grouping" with Severity, Code, Project, Path,
   File and Source (observed). Choosing the checked row again ends the grouping (decision). A group has a row with its
   name and its number of entries, and can be collapsed as a tree node (SETREE-009).
