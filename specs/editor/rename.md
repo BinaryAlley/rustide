@@ -38,6 +38,9 @@ Each requirement names its source: **observed**, **documented** (public document
 - **RENAME-004** — **Finding the places does not block** (decision; AGENTS.md rules 24 to 26). The box opens at once with the
   name in it and says that places are being searched until the number is known. The request is cancelled by Esc, by a change
   of the text and by closing the document. Enter before the answer is there renames as soon as it is.
+  - **While the solution is loading** (decision, 2026-12-28) nothing is renamed, since uses in projects that are not there yet would be missed and the code would be broken without a word: no box opens, and the status bar, or
+    the answer to an agent, says "The solution is still loading. Rename when it is there." So it is until the language host has every project that can be loaded, also when the solution is loaded again in the middle of a
+    rename, which gives that up.
 
 ### The box
 
