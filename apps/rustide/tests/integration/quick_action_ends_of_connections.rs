@@ -22,8 +22,7 @@ fn is_shelf_open_and_unchanged(shell: &ActionShell) -> bool {
 }
 
 /// Covers QUICKACT-030: an action that has changed nothing yet is given up when the connection of its agent ends, also when the answer is already there and the
-/// files are being opened for the change. Nothing is changed for an agent that is gone. Fails on purpose until it is repaired: only the moment
-/// of the answer is looked at, and the change is made.
+/// files are being opened for the change. Nothing is changed for an agent that is gone.
 #[test]
 fn answer_when_the_connection_ends_while_the_files_are_opened_should_give_the_action_up() {
     // Arrange

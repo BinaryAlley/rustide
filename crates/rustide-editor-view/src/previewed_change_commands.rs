@@ -24,7 +24,7 @@ pub(crate) const CANCEL_PREVIEWED_CHANGES: CommandId = CommandId::new("edit.canc
 const PREVIEWED_CHANGES: &str = "editor.previewed-changes";
 
 /// What the state shows.
-const DESCRIPTION: &str = "The open dialog Preview Changes, or null: its title and heading, the selected row, and code, the file that is shown as it would be after the changes, with its path, its whole text and the line of the caret, counted from 1. Its list is `rows`, the rows of the tree that show, of which there are rowCount: each with its number (row), depth, kind (changes, file or place) and text; a file with its path, a place with its first and last line in the new text, where the last is before the first when lines only go away. When a file is closed to the agent that reads this, there is only the title and isClosedToYou. That is also what an agent reads after it has asked for a preview with such a file, whether the dialog is open or not, until it runs edit.cancel-previewed-changes.";
+const DESCRIPTION: &str = "The open dialog Preview Changes, or null: its title and heading, the selected row, and code, the file that is shown as it would be after the changes, with its path, its whole text and the line of the caret, counted from 1. Its list is `rows`, the rows of the tree that show, of which there are rowCount: each with its number (row), depth, kind (changes, file or place) and text; a file with its path, a place with its first and last line in the new text, where the last is before the first when lines only go away. When a file is closed to the agent that reads this, there is only the title and isClosedToYou.";
 
 /// The input of the commands for a row.
 const ROW_PARAMETERS: &[CommandParameter] = &[CommandParameter {

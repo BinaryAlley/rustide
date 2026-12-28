@@ -84,7 +84,6 @@ fn put(found: Found, path: &Path) -> io::Result<()> {
 
 /// Covers QUICKACT-011, "An agent and a closed file", with QUICKACT-030: an agent that asks for the dialog reads the same, word for word, in its operation, in
 /// the status bar and in the state of the dialog, whatever is at the path of the closed file and wherever that lies, also behind a link.
-/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
 #[test]
 fn preview_when_an_agent_asks_about_a_closed_file_should_not_tell_whether_it_is_there() {
     // Arrange
@@ -116,7 +115,6 @@ fn preview_when_an_agent_asks_about_a_closed_file_should_not_tell_whether_it_is_
 
 /// Covers QUICKACT-011, "decided from the paths [...] before any of the files is read": one closed file among several is enough, wherever it stands, and an
 /// agent is told the same also when another file, which it may use, could not be shown either.
-/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
 #[test]
 fn preview_when_one_of_several_files_is_closed_should_be_refused_before_any_is_read() {
     for place in 0..=2 {
@@ -229,7 +227,6 @@ enum Before {
 /// Covers QUICKACT-011, "What the agent reads is then `null`, as without a dialog": after an agent was refused a dialog with a closed file, or a person has
 /// closed one, each command for the dialog and another command that opens a dialog answer the agent as if there had never been one, and it can ask for the
 /// next.
-/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
 #[test]
 fn commands_when_an_agent_was_refused_a_closed_file_should_answer_as_without_a_dialog() {
     // Arrange

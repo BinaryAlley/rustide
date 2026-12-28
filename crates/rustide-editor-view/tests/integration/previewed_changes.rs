@@ -545,7 +545,6 @@ fn dialog_when_an_agent_may_not_use_a_file_should_be_closed_to_it() {
 
 /// Covers QUICKACT-011, "An agent and a closed file", and QUICKACT-030: an agent that asks for the dialog itself gets none when it may not use one of the
 /// files, and its operation ends in the same words whether that file is there. The user's status bar stays as it was.
-/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
 #[test]
 fn preview_quick_action_changes_when_an_agent_may_not_use_a_file_should_open_no_dialog() {
     for is_there in [true, false] {

@@ -26,6 +26,9 @@ use crate::{
 /// Opens the dialog Preview Changes for a quick action.
 pub(crate) const PREVIEW_QUICK_ACTION_CHANGES: CommandId = CommandId::new("edit.preview-quick-action-changes");
 
+/// What an agent reads in place of everything that could tell it something of a file that it may not use (QUICKACT-011).
+const FILE_CLOSED_TO_YOU: &str = "The action changes a file that you may not use.";
+
 /// Sets its flag when it is dropped, which ends the work in the background that nobody waits for any more.
 struct StopOnDrop(Arc<AtomicBool>);
 
@@ -72,11 +75,6 @@ impl EditorView {
     }
 }
 
-/// Returns what an agent is told about the preview of the action called `title` that changes a file which it may not use, whatever became of the preview.
-fn withheld(title: &str) -> String {
-    format!("\"{title}\" changes a file that you may not use, so you are not told whether its preview is on the screen.")
-}
-
 /// Returns whether one of the files at `paths` is closed to `origin`, links resolved first. No file is read for that.
 async fn is_any_closed(paths: Vec<PathBuf>, origin: CommandOrigin, context: &AsyncApp) -> bool {
     let access = context.update(|app| FileAccess::of(app, origin));
@@ -90,9 +88,9 @@ async fn is_any_closed(paths: Vec<PathBuf>, origin: CommandOrigin, context: &Asy
     looking.await
 }
 
-/// Returns `text`, which can tell something of the files at `paths`, with [`withheld`] in its place for an agent that may not use each of them. Where they lead
-/// is looked up in the background.
-async fn kept_from_agents(text: String, title: &str, paths: Vec<PathBuf>, context: &AsyncApp) -> TextByReader {
+/// Returns `text`, which can tell something of the files at `paths`, with [`FILE_CLOSED_TO_YOU`] in its place for an agent that may not use each of them. Where
+/// they lead is looked up in the background.
+async fn kept_from_agents(text: String, paths: Vec<PathBuf>, context: &AsyncApp) -> TextByReader {
     let named = paths.clone();
     let looking = context.background_executor().spawn(async move {
         // The names alone decide about all others.
@@ -104,16 +102,16 @@ async fn kept_from_agents(text: String, title: &str, paths: Vec<PathBuf>, contex
             .collect()
     });
     let places: Vec<PathDestination> = looking.await;
-    let kept = TextByReader::new(text).or_without(paths, withheld(title));
-    places.into_iter().fold(kept, |known, place| known.or_without_place(place, withheld(title)))
+    let kept = TextByReader::new(text).or_without(paths, FILE_CLOSED_TO_YOU);
+    places.into_iter().fold(kept, |known, place| known.or_without_place(place, FILE_CLOSED_TO_YOU))
 }
 
-/// Finds out what `chosen` changes for the editor `view`, unless that is `known`, and opens the dialog with it. For an agent that may not use one of the files
-/// this ends in the same way whether the dialog opens or not, so that it does not learn whether the file is there and what it has (QUICKACT-011).
+/// Finds out what `chosen` changes for the editor `view`, unless that is `known`, and opens the dialog with it. An agent that may not use one of the files is
+/// refused before any of them is read, so that it does not learn whether the file is there and what it has (QUICKACT-011).
 ///
 /// # Errors
 ///
-/// Returns why no dialog opens, or that the agent is not told.
+/// Returns why no dialog opens.
 async fn open_preview(
     view: &WeakEntity<EditorView>,
     chosen: ChosenAction,
@@ -121,27 +119,11 @@ async fn open_preview(
     context: &mut AsyncApp,
 ) -> Result<(), TextByReader> {
     let (chosen, files) = find_changed_files(view, chosen, known, context).await?;
-    let (title, origin) = (chosen.action.title.clone(), chosen.origin);
-    let paths = files.iter().map(|file| file.path.clone()).collect();
-    let is_closed = is_any_closed(paths, origin, context).await;
-    let outcome = show_changes(view, chosen, files, context).await;
-    if !is_closed {
-        return outcome;
-    }
-    context.update(|app| CommandDispatcher::run_for(app, origin, PreviewedChanges::withhold));
-    let seen =
-        outcome.map_or_else(|reason| reason.text().to_owned(), |()| format!("\"{title}\" is in the dialog Preview Changes, which is closed to the agent."));
-    Err(TextByReader::new(seen).or_for_agents(withheld(&title)))
-}
-
-/// Opens the dialog with what `chosen` makes of `files`.
-///
-/// # Errors
-///
-/// Returns why no dialog opens.
-async fn show_changes(view: &WeakEntity<EditorView>, chosen: ChosenAction, files: Vec<ChangedFile>, context: &mut AsyncApp) -> Result<(), TextByReader> {
     let title = chosen.action.title.clone();
     let paths: Vec<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
+    if is_any_closed(paths.clone(), chosen.origin, context).await {
+        return Err(TextByReader::new(FILE_CLOSED_TO_YOU));
+    }
     let prepared = view.update(context, |this, app| (this.files_to_preview(&files, app), SystemEncoding::detection(app)));
     let (to_preview, detection) = prepared.map_err(|_| does_not_fit())?;
     let is_stopped = Arc::new(AtomicBool::new(false));
@@ -150,10 +132,10 @@ async fn show_changes(view: &WeakEntity<EditorView>, chosen: ChosenAction, files
     let working = context.background_executor().spawn(async move { PreviewedFile::try_new_all(to_preview, detection, &is_stopped) });
     let previewed = match working.await {
         Ok(previewed) => previewed.ok_or_else(does_not_fit)?,
-        Err(reason) => return Err(kept_from_agents(format!("\"{title}\" cannot be shown: {reason}."), &title, paths, context).await),
+        Err(reason) => return Err(kept_from_agents(format!("\"{title}\" cannot be shown: {reason}."), paths, context).await),
     };
     if previewed.is_empty() {
-        return Err(kept_from_agents(nothing_message(&title), &title, paths, context).await);
+        return Err(kept_from_agents(nothing_message(&title), paths, context).await);
     }
     let has_same_text = view.read_with(context, |this, _| this.model().is_some_and(|model| model.version() == chosen.place.version()));
     if !has_same_text.unwrap_or_default() {

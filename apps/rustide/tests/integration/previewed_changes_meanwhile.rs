@@ -208,7 +208,6 @@ fn apply_when_a_link_leads_to_a_closed_folder_meanwhile_should_change_nothing() 
 
 /// Covers QUICKACT-011, "An agent and a closed file": the limits count when the changes are there, not when the agent asked. A link that leads to a closed
 /// folder by then opens no dialog, and one that has come to lead inside opens it for the agent too.
-/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
 #[test]
 fn preview_when_a_link_leads_elsewhere_before_the_answer_should_follow_it() {
     for (way, leads_out) in [Way::Outside, Way::InGitsFolder, Way::InTheSettingsFolder].into_iter().flat_map(|way| [(way, false), (way, true)]) {

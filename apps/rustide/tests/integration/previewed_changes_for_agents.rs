@@ -54,7 +54,6 @@ fn preview_when_an_agent_works_with_the_dialog_should_do_what_a_person_can() {
 
 /// Covers QUICKACT-011, "An agent and a closed file", and QUICKACT-030: when a file of the change is closed to the agent that asked, however the file is named,
 /// no dialog opens for anybody, nothing that the agent can read tells of the file, and there is nothing that it could apply or cancel.
-/// It fails on purpose until an agent is refused the dialog as the decision of 2026-12-28 has it.
 #[test]
 fn preview_when_an_agent_asks_and_a_file_is_closed_to_it_should_open_no_dialog() {
     for way in WAYS {
