@@ -5,7 +5,7 @@ use std::{collections::VecDeque, mem, rc::Rc};
 
 use gpui::{App, Global};
 use rustide_commands::CommandOrigin;
-use rustide_user_interface::{AgentConnections, CommandDispatcher, StateRegistry};
+use rustide_user_interface::{AgentConnections, CommandDispatcher, FileAccess, StateRegistry, TextByReader};
 use serde_json::{Value, json};
 
 /// The state that has the last operations.
@@ -28,7 +28,7 @@ enum AgentOperationStatus {
     /// The command did what it does.
     Finished,
     /// It changed nothing, for the reason in the message.
-    Failed(String),
+    Failed(TextByReader),
 }
 
 /// One command of an agent.
@@ -43,7 +43,8 @@ struct AgentOperation {
 }
 
 /// The last commands of agents that began with a look at the disk, oldest first. Whoever runs such a command calls [`Self::start`] and answers with the number,
-/// and calls [`Self::end`] once it is over. The reason of a failure is told to that agent alone, so it is the one that the agent would get as an answer.
+/// and calls [Self::end] once it is over. The reason of a failure is told to that agent alone, so it is the one that the agent would get as an answer. One that
+/// can name a file goes to [Self::end_by_reader].
 #[derive(Debug, Default)]
 pub struct AgentOperations {
     /// The number of the last one.
@@ -84,6 +85,12 @@ impl AgentOperations {
 
     /// Records how the operation `number` ended: `outcome` is the reason when it changed nothing.
     pub fn end(app: &mut App, number: u64, outcome: Result<(), String>) {
+        Self::end_by_reader(app, number, outcome.map_err(TextByReader::new));
+    }
+
+    /// Does what [`Self::end`] does with a reason that can tell something which is kept from the agent. What the agent reads of it is decided whenever it reads
+    /// the state.
+    pub(crate) fn end_by_reader(app: &mut App, number: u64, outcome: Result<(), TextByReader>) {
         let operations = app.default_global::<Self>();
         let Some(found) = operations.kept.iter_mut().find(|operation| operation.number == number) else { return };
         found.status = outcome.map_or_else(AgentOperationStatus::Failed, |()| AgentOperationStatus::Finished);
@@ -105,13 +112,13 @@ impl AgentOperations {
 
     /// Returns the state as whoever asks right now may read it.
     fn state(app: &App) -> Value {
-        let reader = CommandDispatcher::origin(app);
+        let (reader, access) = (CommandDispatcher::origin(app), FileAccess::now(app));
         let is_told = |operation: &&AgentOperation| !matches!(reader, CommandOrigin::Agent(_)) || operation.origin == reader;
         let entry = |operation: &AgentOperation| {
             let (status, message) = match &operation.status {
                 AgentOperationStatus::Running => ("running", None),
                 AgentOperationStatus::Finished => ("finished", None),
-                AgentOperationStatus::Failed(message) => ("failed", Some(message.as_str())),
+                AgentOperationStatus::Failed(message) => ("failed", Some(message.for_reader(&access))),
             };
             json!({ "operation": operation.number, "status": status, "message": message })
         };

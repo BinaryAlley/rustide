@@ -5,15 +5,14 @@ use std::{rc::Rc, str::FromStr};
 use gpui::{App, AsyncApp, Context, WeakEntity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_host_protocol::{DocumentChange, FileEdits, Utf16Offset};
-use rustide_language::{
-    ChangedFile, ChangedText, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId, QuickActionObstacle,
-};
-use rustide_user_interface::{AgentConnections, CommandDispatcher, FileChangesError, GlobalActions};
+use rustide_language::{ChangedFile, ChangedText, QuickAction, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId, QuickActionObstacle};
+use rustide_user_interface::{AgentConnections, CommandDispatcher, GlobalActions, TextByReader};
 
 use crate::{
     AGENT_OPERATION_NOTE, EditorView,
     completion_commands::PATH_PARAMETER,
     editor_commands::target_editor,
+    quick_action_failures::{change_failure, not_applied, service_failure},
     quick_actions::{AppliedAction, AskedActions, WaitingCommand},
 };
 
@@ -113,7 +112,12 @@ pub(crate) fn file_edits(file: ChangedFile) -> FileEdits {
 /// # Errors
 ///
 /// Returns why nothing was changed.
-async fn apply_changed_files(view: &WeakEntity<EditorView>, chosen: &ChosenAction, files: Vec<ChangedFile>, context: &mut AsyncApp) -> Result<(), String> {
+async fn apply_changed_files(
+    view: &WeakEntity<EditorView>,
+    chosen: &ChosenAction,
+    files: Vec<ChangedFile>,
+    context: &mut AsyncApp,
+) -> Result<(), TextByReader> {
     let title = &chosen.action.title;
     let changing = view.update(context, |this, app| {
         // Also when MCP was switched off meanwhile, which ends every connection.
@@ -126,24 +130,16 @@ async fn apply_changed_files(view: &WeakEntity<EditorView>, chosen: &ChosenActio
         let edits = files.into_iter().map(file_edits).collect();
         Some(CommandDispatcher::run_for(app, chosen.origin, |origin_app| GlobalActions::change_files(origin_app, title.clone().into(), edits)))
     });
-    let changing = changing.ok().flatten().ok_or_else(|| format!("\"{title}\" was given up."))?;
-    changing.await.map_err(|error| change_message(title, &error))
-}
-
-/// Returns what is said about the action called `title` whose changes were not made because of `error`.
-fn change_message(title: &str, error: &FileChangesError) -> String {
-    match error {
-        FileChangesError::Refused { refusal } => refusal.clone(),
-        FileChangesError::TooManyToOpen { count } => format!("This would open {count} files. Choose a smaller scope."),
-        FileChangesError::Unusable(_) | FileChangesError::File { .. } | FileChangesError::NoDocumentWell | FileChangesError::GivenUp => {
-            format!("\"{title}\" cannot be applied: {error}.")
-        }
+    let changing = changing.ok().flatten().ok_or_else(|| TextByReader::new(format!("\"{title}\" was given up.")))?;
+    match changing.await {
+        Ok(()) => Ok(()),
+        Err(error) => Err(change_failure(title, error, context).await),
     }
 }
 
-/// Returns what is said about the action called `title` whose changes could not be found because of `error`.
-fn failure_message(title: &str, error: &LanguageServiceError) -> String {
-    format!("\"{title}\" cannot be applied: {error}.")
+/// Returns [`DOES_NOT_FIT`] as everybody reads it.
+fn does_not_fit() -> TextByReader {
+    TextByReader::new(DOES_NOT_FIT)
 }
 
 /// Returns what is said about the action called `title` that changes nothing.
@@ -195,7 +191,7 @@ impl EditorView {
     }
 
     /// Tells how the chosen action ended, and asks for the actions of the code as it is now.
-    fn end_application(&mut self, outcome: Result<(), String>, context: &mut Context<'_, Self>) {
+    fn end_application(&mut self, outcome: Result<(), TextByReader>, context: &mut Context<'_, Self>) {
         if let Some(applied) = self.quick_actions.applied.take() {
             applied.command.end(outcome, context);
         }
@@ -206,7 +202,12 @@ impl EditorView {
 
 /// Asks for the changes of `chosen` in the editor `view`, unless they are `known`, and makes them. When the language service has forgotten its list, it is
 /// asked for another one, once, and for the same action in there (QUICKACT-028).
-async fn change_code(view: &WeakEntity<EditorView>, chosen: ChosenAction, known: Option<QuickActionChanges>, context: &mut AsyncApp) -> Result<(), String> {
+async fn change_code(
+    view: &WeakEntity<EditorView>,
+    chosen: ChosenAction,
+    known: Option<QuickActionChanges>,
+    context: &mut AsyncApp,
+) -> Result<(), TextByReader> {
     let (title, offered_list, offered_action) = (chosen.action.title.clone(), chosen.list, chosen.action.id);
     let mut chosen = chosen;
     let mut changes = match known {
@@ -215,32 +216,32 @@ async fn change_code(view: &WeakEntity<EditorView>, chosen: ChosenAction, known:
     };
     if changes == QuickActionChanges::Expired {
         let place = chosen.place.clone();
-        let request = view.update(context, |this, _| this.request_actions(&place)).ok().flatten().ok_or_else(|| DOES_NOT_FIT.to_owned())?;
-        let list = request.await.map_err(|error| failure_message(&title, &error))?;
-        chosen = chosen.find_in(&list).ok_or_else(|| DOES_NOT_FIT.to_owned())?;
+        let request = view.update(context, |this, _| this.request_actions(&place)).ok().flatten().ok_or_else(does_not_fit)?;
+        let list = request.await.map_err(|error| service_failure(&not_applied(&title), &error))?;
+        chosen = chosen.find_in(&list).ok_or_else(does_not_fit)?;
         changes = ask_for_changes(view, &chosen, context).await?;
     }
     match changes {
         QuickActionChanges::Files(files) => apply_changed_files(view, &chosen, files, context).await,
-        QuickActionChanges::Nothing => Err(nothing_message(&title)),
+        QuickActionChanges::Nothing => Err(TextByReader::new(nothing_message(&title))),
         QuickActionChanges::NotPossible(obstacle) => {
             let message = obstacle_message(&title, obstacle);
             let marking = message.clone();
             if let Err(error) = view.update(context, |this, _| this.mark_impossible(offered_list, offered_action, marking)) {
                 tracing::debug!(%error, "an editor closed before it was known that its quick action is not possible");
             }
-            Err(message)
+            Err(TextByReader::new(message))
         }
-        QuickActionChanges::Expired => Err(DOES_NOT_FIT.to_owned()),
+        QuickActionChanges::Expired => Err(does_not_fit()),
     }
 }
 
 /// Returns the changes of `chosen`, for the text of the editor `view` that it was offered for.
-pub(crate) async fn ask_for_changes(view: &WeakEntity<EditorView>, chosen: &ChosenAction, context: &mut AsyncApp) -> Result<QuickActionChanges, String> {
+pub(crate) async fn ask_for_changes(view: &WeakEntity<EditorView>, chosen: &ChosenAction, context: &mut AsyncApp) -> Result<QuickActionChanges, TextByReader> {
     let request = view.update(context, |this, _| {
         let snapshot = this.model().map(rustide_editor::EditorModel::snapshot).filter(|snapshot| snapshot.version() == chosen.place.version())?;
         Some(this.language_document()?.quick_action_changes(&snapshot, chosen.list, chosen.action.id))
     });
-    let request = request.ok().flatten().ok_or_else(|| DOES_NOT_FIT.to_owned())?;
-    request.await.map_err(|error| failure_message(&chosen.action.title, &error))
+    let request = request.ok().flatten().ok_or_else(does_not_fit)?;
+    request.await.map_err(|error| service_failure(&not_applied(&chosen.action.title), &error))
 }

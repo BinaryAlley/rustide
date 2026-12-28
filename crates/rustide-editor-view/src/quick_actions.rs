@@ -6,10 +6,10 @@ use gpui::{App, Context, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_language::{LanguageServiceError, PendingQuickActions, QuickAction, QuickActionId, QuickActionKind, QuickActionList, QuickActionListId};
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
-use rustide_user_interface::{CommandDispatcher, DocumentVisibility, LanguageHostStops, LanguageKnowledge};
+use rustide_user_interface::{CommandDispatcher, DocumentVisibility, LanguageHostStops, LanguageKnowledge, StatusMessage, TextByReader};
 use serde_json::{Value, json};
 
-use crate::{AgentOperations, EditorView, editor_view::report, selected_quick_action::SelectedQuickAction};
+use crate::{AgentOperations, EditorView, quick_action_failures::service_failure, selected_quick_action::SelectedQuickAction};
 
 /// How long the caret must rest before the actions are asked for (QUICKACT-003).
 const REST_TIME: Duration = Duration::from_millis(250);
@@ -82,11 +82,11 @@ impl WaitingCommand {
         self.operation
     }
 
-    /// Tells how it ended.
-    pub(crate) fn end(self, outcome: Result<(), String>, app: &mut App) {
+    /// Tells how it ended. What an agent reads of the reason is decided when it reads, in the status bar too (QUICKACT-030).
+    pub(crate) fn end(self, outcome: Result<(), TextByReader>, app: &mut App) {
         match (self.operation, outcome) {
-            (Some(operation), outcome) => AgentOperations::end(app, operation, outcome),
-            (None, Err(message)) => report(app, message),
+            (Some(operation), outcome) => AgentOperations::end_by_reader(app, operation, outcome),
+            (None, Err(message)) => StatusMessage::set_by_reader(app, message),
             (None, Ok(())) => {}
         }
     }
@@ -369,9 +369,9 @@ impl EditorView {
             return;
         }
         let outcome = match &answer {
-            Ok(list) if list.actions.is_empty() => Err("No quick actions here".to_owned()),
+            Ok(list) if list.actions.is_empty() => Err(TextByReader::new("No quick actions here")),
             Ok(_) => Ok(()),
-            Err(error) => Err(format!("No quick actions: {error}.")),
+            Err(error) => Err(service_failure("No quick actions", error)),
         };
         let list = answer.inspect_err(|error| tracing::debug!(%error, "the quick actions at the caret were not found")).ok();
         self.quick_actions.offered =

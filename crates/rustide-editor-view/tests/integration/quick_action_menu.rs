@@ -12,8 +12,11 @@ use rustide_language::{
     ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionId, QuickActionKind, QuickActionList,
     QuickActionListId, QuickActionObstacle, Utf16Place, fixtures::FakeLanguageService,
 };
+use rustide_testkit::link_folder;
 use rustide_text::TextVersion;
-use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, LanguageHostStops, LanguageKnowledge, StateRegistry, StatusMessage};
+use rustide_user_interface::{
+    AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, FolderPlace, LanguageHostStops, LanguageKnowledge, StateRegistry, StatusMessage,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -644,4 +647,136 @@ fn apply_when_nothing_is_changed_for_an_agent_should_end_its_operation_with_the_
         assert!(operation.get("message").and_then(Value::as_str).is_some_and(|message| message.contains(expected)), "case: {case}, {operation}");
         assert_eq!(status_bar(&fixture), status, "case: {case}");
     }
+}
+
+/// Returns what whoever has `origin` reads in the status bar.
+fn status_bar_for(fixture: &EditorFixture, origin: CommandOrigin) -> String {
+    fixture.context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| StatusMessage::text_for_reader(origin_app).to_string()))
+}
+
+/// Covers QUICKACT-030 with FILECMD-053: a person's action does not go through because of a file. The person reads its name in the status bar, and an agent
+/// only when the file is in its folders, also behind a link that leads out of them.
+#[test]
+fn apply_when_a_file_stops_the_action_of_a_person_should_name_it_only_to_whom_may_use_it() {
+    for (case, is_named) in [("inside", true), ("outside", false), ("behind a link", false)] {
+        // Arrange
+        let (fixture, service) = editor_with_known_actions().expect("the file opens");
+        let agent = AgentInFolder::new(&fixture);
+        let elsewhere = tempfile::tempdir().expect("a folder can be made");
+        let own_folder = active_file(&fixture).with_file_name("");
+        let folder = match case {
+            "inside" => own_folder,
+            "outside" => elsewhere.path().to_path_buf(),
+            _ => {
+                let link = own_folder.join("passage");
+                link_folder(elsewhere.path(), &link).expect("the folder can be linked");
+                link
+            }
+        };
+        let other = folder.join("Shelf.cs");
+        fs::write(&other, "").expect("the file can be written");
+        choose_first(&fixture);
+
+        // Act
+        let change = change_at_start(&other, ChangedText::Closed("0".repeat(64)));
+        service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(vec![change])));
+        fixture.settle();
+
+        // Assert
+        let (told, of_agent) = (status_bar(&fixture), status_bar_for(&fixture, agent.origin));
+        assert!(told.contains("'Shelf.cs' has changed"), "case: {case}, status: {told}");
+        assert_eq!(of_agent == told, is_named, "case: {case}, the agent reads: {of_agent}");
+        assert!(of_agent.contains("\"Fix it\" cannot be applied") && of_agent.contains("Shelf") == is_named, "case: {case}, the agent reads: {of_agent}");
+    }
+}
+
+/// Covers QUICKACT-030: nobody knows which files the words of the language service name, so an agent reads none of them, and a person all.
+#[test]
+fn apply_when_the_language_service_fails_for_a_person_should_not_repeat_its_words_to_an_agent() {
+    let failures = [
+        LanguageServiceError::Failed { message: "'Secret.cs' is broken".to_owned() },
+        LanguageServiceError::Unavailable { reason: "'Secret.cs' is broken".to_owned() },
+    ];
+    for failure in failures {
+        // Arrange
+        let (fixture, service) = editor_with_known_actions().expect("the file opens");
+        let agent = AgentInFolder::new(&fixture);
+        choose_first(&fixture);
+
+        // Act
+        service.answer_quick_action_changes_with(0, Err(failure.clone()));
+        fixture.settle();
+
+        // Assert
+        let (told, of_agent) = (status_bar(&fixture), status_bar_for(&fixture, agent.origin));
+        assert!(told.contains("Secret.cs"), "{failure:?}, status: {told}");
+        assert!(of_agent.contains("\"Fix it\" cannot be applied") && !of_agent.contains("Secret"), "{failure:?}, the agent reads: {of_agent}");
+    }
+}
+
+/// Covers QUICKACT-030: an answer that is wrong as a whole can name any file, so an agent reads only that it is wrong.
+#[test]
+fn apply_when_the_answer_for_a_person_is_wrong_should_name_no_file_to_an_agent() {
+    // Arrange
+    let (fixture, service) = editor_with_known_actions().expect("the file opens");
+    let agent = AgentInFolder::new(&fixture);
+    let elsewhere = tempfile::tempdir().expect("a folder can be made");
+    let secret = change_at_start(&elsewhere.path().join("Secret.cs"), ChangedText::Closed(HASH_OF_NOTHING.to_owned()));
+    choose_first(&fixture);
+
+    // Act
+    service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(vec![secret.clone(), secret])));
+    fixture.settle();
+
+    // Assert
+    let (told, of_agent) = (status_bar(&fixture), status_bar_for(&fixture, agent.origin));
+    assert!(told.contains("Secret.cs"), "status: {told}");
+    assert!(of_agent.contains("\"Fix it\" cannot be applied") && !of_agent.contains("Secret"), "the agent reads: {of_agent}");
+}
+
+/// Covers QUICKACT-006 and QUICKACT-030: the same holds when the menu does not open because the language service fails, whoever asked for it.
+#[test]
+fn quick_actions_when_the_language_service_fails_should_not_repeat_its_words_to_an_agent() {
+    for is_by_the_agent in [false, true] {
+        // Arrange
+        let (fixture, service) = editor_with_actions(actions()).expect("the file opens");
+        let agent = AgentInFolder::new(&fixture);
+        service.hold_quick_actions();
+        let origin = if is_by_the_agent { agent.origin } else { CommandOrigin::User };
+        let open = |app: &mut App| CommandDispatcher::run(CommandId::new(QUICK_ACTIONS), &CommandArguments::default(), app);
+        let outcome = fixture.context.update(|app| CommandDispatcher::run_for(app, origin, open));
+        fixture.settle();
+
+        // Act
+        service.answer_quick_actions_with(0, Err(LanguageServiceError::Failed { message: "'Secret.cs' is broken".to_owned() }));
+        fixture.settle();
+
+        // Assert
+        let of_agent = if is_by_the_agent { operation_of(&fixture, agent.origin, &outcome).to_string() } else { status_bar_for(&fixture, agent.origin) };
+        assert_eq!(status_bar(&fixture).contains("Secret.cs"), !is_by_the_agent, "by the agent: {is_by_the_agent}");
+        assert!(of_agent.contains("No quick actions") && !of_agent.contains("Secret"), "by the agent: {is_by_the_agent}, it reads: {of_agent}");
+    }
+}
+
+/// Covers QUICKACT-030 with FILECMD-053: an agent reads the name of a file in its folders that stopped its action, and no longer once the folder is closed to
+/// it.
+#[test]
+fn apply_when_a_file_stops_the_action_of_an_agent_should_judge_its_name_when_it_reads() {
+    // Arrange
+    let (fixture, service) = editor_with_known_actions().expect("the file opens");
+    let agent = AgentInFolder::new(&fixture);
+    let other = fixture.file("Shelf.cs", "").expect("the file can be written");
+    let folder = other.with_file_name("");
+    let outcome = agent.choose_first(&fixture);
+
+    // Act
+    service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Files(vec![change_at_start(&other, ChangedText::Closed("0".repeat(64)))])));
+    fixture.settle();
+
+    // Assert
+    let before = operation_of(&fixture, agent.origin, &outcome).to_string();
+    fixture.context.update(|app| ClosedFolders::close(app, ClosedFolder::new(folder, "This folder is closed.")));
+    let after = operation_of(&fixture, agent.origin, &outcome).to_string();
+    assert!(before.contains("'Shelf.cs' has changed"), "{before}");
+    assert!(after.contains("failed") && after.contains("cannot be applied") && !after.contains("Shelf"), "{after}");
 }

@@ -104,7 +104,7 @@ impl EditorView {
             resting.await;
             match ask_for_changes(&view, &chosen, task_context).await {
                 Ok(changes) => show_changes(&view, &popup, &chosen, changes, stopped, task_context).await,
-                Err(reason) => tracing::debug!(%reason, "a quick action has no preview"),
+                Err(reason) => tracing::debug!(reason = reason.text(), "a quick action has no preview"),
             }
         });
         Some(SelectedQuickAction { list, action, place, changes: None, shown: None, is_stopped, _task: task })
