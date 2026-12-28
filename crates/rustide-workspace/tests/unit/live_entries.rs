@@ -217,3 +217,37 @@ fn clear_when_a_source_was_chosen_should_keep_the_choice() {
     list.report_live(Path::new(FILE), &report(vec![found("CS0103", "after", 0, 5)]));
     assert!(list.snapshot().entries().is_empty());
 }
+
+/// Covers DIAG-052 and DIAG-053: an edit brings no entry of the build back. What the answer hid stays hidden, and what both have said moves along on both sides.
+#[test]
+fn map_through_edit_when_entries_of_a_build_are_hidden_should_keep_them_hidden() {
+    // Arrange
+    let mut list = ErrorList::new();
+    list.add(BUILD, built("CS0246", FILE, 1));
+    list.add(BUILD, built("CA1822", FILE, 2));
+    list.report_live(Path::new(FILE), &report(vec![found("CA1822", "live", 6, 12)]));
+    let start = SourcePosition { line: 1, column: Some(1) };
+
+    // Act
+    list.map_through_edit(Path::new(FILE), start..start, SourcePosition { line: 3, column: Some(1) });
+
+    // Assert
+    assert_eq!(shown(&list.snapshot()), [("Live Analysis", "live", 4)]);
+}
+
+/// Covers DIAG-052: a build that ends while somebody types reports an error at the line that it had when the build began, and it is still one entry.
+#[test]
+fn add_when_the_text_was_edited_during_the_build_should_hide_the_same_error() {
+    // Arrange
+    let mut list = ErrorList::new();
+    list.begin_run(BUILD, 1);
+    list.report_live(Path::new(FILE), &report(vec![found("CA1822", "live", 6, 12)]));
+    let start = SourcePosition { line: 1, column: Some(1) };
+    list.map_through_edit(Path::new(FILE), start..start, SourcePosition { line: 3, column: Some(1) });
+
+    // Act
+    list.add(BUILD, built("CA1822", FILE, 2));
+
+    // Assert
+    assert_eq!(shown(&list.snapshot()), [("Live Analysis", "live", 4)]);
+}
