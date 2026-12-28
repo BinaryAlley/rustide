@@ -58,6 +58,8 @@ pub(crate) struct ErrorListShowing {
 pub(crate) struct ErrorListView {
     /// The files whose entries are shown.
     pub(crate) scope: ScopeFiles,
+    /// The tree of the open solution, if one is open.
+    pub(crate) tree: Option<Arc<SolutionTree>>,
     /// What decides which entries of the scope are shown, and how.
     pub(crate) showing: ErrorListShowing,
 }
@@ -96,7 +98,7 @@ impl ChosenErrorView {
             Some(project) => ScopeFiles::Project(Some(FileKey::of(project))),
             None => self.scope.files(&self.documents, self.tree.as_deref()),
         };
-        ErrorListView { scope, showing: self.showing }
+        ErrorListView { scope, tree: self.tree, showing: self.showing }
     }
 
     /// Returns the project that the scope means because an item of it was selected, or `None` when the scope goes by the documents.

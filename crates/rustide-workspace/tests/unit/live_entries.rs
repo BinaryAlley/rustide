@@ -73,6 +73,23 @@ fn report_live_when_a_document_has_another_answer_should_replace_its_entries_onl
     assert_eq!(shown(&list.snapshot()), expected);
 }
 
+/// Covers DIAG-050: the entries found while typing are told apart from those of a build.
+#[test]
+fn is_live_when_an_entry_is_of_a_build_or_of_an_answer_should_hold_for_the_answer_only() {
+    // Arrange
+    let mut list = ErrorList::new();
+    list.add(BUILD, built("CS0103", "/shop/Other.cs", 1));
+    list.report_live(Path::new(FILE), &report(vec![found("CS1002", "live", 6, 12)]));
+
+    // Act
+    let snapshot = list.snapshot();
+
+    // Assert
+    let by_source: Vec<(&str, bool)> = snapshot.entries().iter().map(|listed| (listed.source, listed.is_live())).collect();
+    assert_eq!(by_source.len(), 2);
+    assert!(by_source.iter().all(|(source, is_live)| *is_live == (*source != BUILD)), "{by_source:?}");
+}
+
 /// Covers DIAG-051 and DIAG-054: closing the document takes its entries away and shows those of the build again.
 #[test]
 fn close_live_when_the_document_is_closed_should_show_the_entries_of_the_build_again() {

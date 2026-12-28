@@ -193,8 +193,8 @@ fn save_as_when_an_error_is_listed_should_list_it_under_the_new_name_only() {
     assert_eq!(lines_of_use(&shell), [], "the error is still listed under the old name");
 }
 
-/// Covers DIAG-052 and ERRORLIST-019: an error in a file of two projects is in the list when the scope is one of these projects. It fails: the entry found
-/// while typing names no project, so the scope leaves it out, and the build's entry, which names one, is hidden behind it: the error is in no row at all.
+/// Covers DIAG-052 and ERRORLIST-019: an error in a file of two projects is in the list when the scope is one of these projects. The entry found while
+/// typing names no project and hides the build's entry, which names one, so the scope has to ask for the projects of the file.
 #[test]
 fn set_scope_when_a_file_is_in_two_projects_should_show_its_error_in_the_current_project() {
     // Arrange

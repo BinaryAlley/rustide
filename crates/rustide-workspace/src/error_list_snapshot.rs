@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
-use crate::{ErrorListEntry, ErrorListEntryId, Severity};
+use crate::{ErrorListEntry, ErrorListEntryId, Severity, live_entries::LIVE_ANALYSIS};
 
 /// The entries of an Error List at one moment, in the order shown (ERRORLIST-015). They stay as they are while the list goes on.
 ///
@@ -33,6 +33,13 @@ pub struct ListedEntry {
     pub source: &'static str,
     /// What it says and where it points to now.
     pub entry: Arc<ErrorListEntry>,
+}
+
+impl ListedEntry {
+    /// Returns whether the entry is about an open document and was found while typing (DIAG-050).
+    pub fn is_live(&self) -> bool {
+        self.source == LIVE_ANALYSIS
+    }
 }
 
 /// A number of entries for each severity.

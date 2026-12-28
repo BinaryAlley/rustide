@@ -2,9 +2,9 @@
 
 use std::{collections::HashMap, path::Path};
 
-use rustide_workspace::{ErrorListSnapshot, ListedEntry, Severity};
+use rustide_workspace::{ErrorListSnapshot, ListedEntry, NodeId, Severity, SolutionNode};
 
-use crate::{ErrorColumn, ErrorGroup, ErrorRowKey, FileKey, SortValue, contains_ignoring_capitals, error_list_view::ErrorListView};
+use crate::{ErrorColumn, ErrorGroup, ErrorRowKey, FileKey, ScopeFiles, SortValue, contains_ignoring_capitals, error_list_view::ErrorListView};
 
 /// A row as the arrangement keeps it.
 #[derive(Debug, Clone, Copy)]
@@ -33,18 +33,23 @@ pub(crate) struct ErrorListArrangement {
     search: String,
 }
 
-/// The keys of the files that entries name, each worked out once: many entries are in one file.
+/// What is known of the files that entries name, each worked out once: many entries are in one file.
 #[derive(Debug, Default)]
-struct FileKeys<'list>(HashMap<&'list Path, FileKey>);
+struct KnownFiles<'list> {
+    /// Their keys.
+    keys: HashMap<&'list Path, FileKey>,
+    /// Whether each is in the project that the scope means, for those that were asked about.
+    in_project: HashMap<&'list Path, bool>,
+}
 
 impl ErrorListArrangement {
     /// Works out which entries of `snapshot` are shown with `view`.
     pub(crate) fn new(snapshot: &ErrorListSnapshot, view: &ErrorListView) -> Self {
-        let mut keys = FileKeys::default();
+        let mut files = KnownFiles::default();
         let mut arrangement = Self { search: view.showing.search.clone(), ..Self::default() };
         for (position, listed) in snapshot.entries().iter().enumerate() {
             let (severity, showing) = (listed.entry.severity, &view.showing);
-            if !showing.shown.contains(&Some(severity)) || showing.filters.hides(listed) || !is_in_scope(listed, view, &mut keys) || !is_found(listed, view) {
+            if !showing.shown.contains(&Some(severity)) || showing.filters.hides(listed) || !is_in_scope(listed, view, &mut files) || !is_found(listed, view) {
                 continue;
             }
             arrangement.entries.push(position);
@@ -146,18 +151,28 @@ impl ErrorListArrangement {
     }
 }
 
-impl<'list> FileKeys<'list> {
+impl<'list> KnownFiles<'list> {
     /// Returns the key of the file at `path`.
-    fn of(&mut self, path: &'list Path) -> FileKey {
-        self.0.entry(path).or_insert_with(|| FileKey::of(path)).clone()
+    fn key_of(&mut self, path: &'list Path) -> FileKey {
+        self.keys.entry(path).or_insert_with(|| FileKey::of(path)).clone()
+    }
+
+    /// Returns whether the project that the scope of `view` means has the file at `path`, whichever other projects have it too.
+    fn is_in_project(&mut self, path: &'list Path, view: &ErrorListView) -> bool {
+        let (ScopeFiles::Project(Some(meant)), Some(tree)) = (&view.scope, &view.tree) else { return false };
+        let is_meant = |project: NodeId| tree.node(project).and_then(SolutionNode::path).is_some_and(|file| FileKey::of(file) == *meant);
+        *self.in_project.entry(path).or_insert_with(|| tree.projects_of(path).into_iter().any(is_meant))
     }
 }
 
-/// Returns whether the scope of `view` shows `listed`.
-fn is_in_scope<'list>(listed: &'list ListedEntry, view: &ErrorListView, keys: &mut FileKeys<'list>) -> bool {
-    let file = listed.entry.place.as_ref().map(|place| keys.of(&place.path));
-    let project = listed.entry.project.as_ref().map(|known| keys.of(&known.path));
-    view.scope.holds(file.as_ref(), project.as_ref())
+/// Returns whether the scope of `view` shows `listed`. An entry found while typing whose file is in several projects names none, and is in each of them
+/// (ERRORLIST-019, DIAG-052).
+fn is_in_scope<'list>(listed: &'list ListedEntry, view: &ErrorListView, files: &mut KnownFiles<'list>) -> bool {
+    let place = listed.entry.place.as_ref();
+    let file = place.map(|known| files.key_of(&known.path));
+    let project = listed.entry.project.as_ref().map(|known| files.key_of(&known.path));
+    let is_held = view.scope.holds(file.as_ref(), project.as_ref());
+    is_held || (project.is_none() && listed.is_live() && place.is_some_and(|known| files.is_in_project(&known.path, view)))
 }
 
 /// Returns whether `listed` has the text that `view` searches for in a column shown. The glyph is no text, and a description that whoever searched is not told
