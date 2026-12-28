@@ -3,7 +3,7 @@
 use rustide_workspace::{ErrorList, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, Severity};
 
 use super::ErrorListRows;
-use crate::ListRows as _;
+use crate::{ErrorRowKey, ListRows as _};
 
 /// Returns a list of two errors, one warning and two messages, which are shown in that order.
 fn snapshot() -> ErrorListSnapshot {
@@ -55,6 +55,6 @@ fn shown_count_when_a_severity_is_hidden_should_be_0_and_its_entries_have_no_row
         [Severity::Error, Severity::Warning, Severity::Message].map(|severity| (rows.shows(severity), rows.shown_count(severity))),
         [(false, 0), (true, 1), (true, 2)]
     );
-    assert_eq!((rows.position(error), rows.position(ErrorListEntryId::new(99))), (None, None));
+    assert_eq!((rows.position(ErrorRowKey::Entry(error)), rows.position(ErrorRowKey::Entry(ErrorListEntryId::new(99)))), (None, None));
     assert!(rows.snapshot().entry(error).is_some(), "it is hidden, not gone");
 }

@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use rustide_workspace::{ErrorListEntryId, ErrorListSnapshot, ListedEntry, Severity};
+use rustide_workspace::{ErrorListSnapshot, ListedEntry, Severity};
 
-use crate::{ListRows, error_list_arrangement::ErrorListArrangement};
+use crate::{ErrorGroup, ErrorRowKey, ListRows, error_list_arrangement::ErrorListArrangement};
 
 /// The entries that the Error List shows at one moment: those of a snapshot whose severities are not hidden (ERRORLIST-010), or, once the user has narrowed the
 /// list in another way, those of an arrangement that was worked out in the background (ERRORLIST-040). Nothing it answers takes longer the more entries there
@@ -55,7 +55,30 @@ impl ErrorListRows {
         }
     }
 
-    /// Returns the entry of the row at `position`.
+    /// Returns the groups that the entries stand in, top down (ERRORLIST-021).
+    pub fn groups(&self) -> &[ErrorGroup] {
+        self.arrangement.as_ref().map_or(&[], |arrangement| arrangement.groups())
+    }
+
+    /// Returns the group whose row is at `position`, or `None` for the row of an entry.
+    pub fn group_at(&self, position: usize) -> Option<&ErrorGroup> {
+        self.arrangement.as_ref()?.group_at(position)
+    }
+
+    /// Returns how many entries the filters leave, those in collapsed groups included.
+    pub fn entry_count(&self) -> usize {
+        self.arrangement.as_ref().map_or_else(|| self.row_count(), |arrangement| arrangement.entries().len())
+    }
+
+    /// Returns the entry at `index` among those that the filters leave, in the order of the rows, those in collapsed groups included.
+    pub fn listed_entry(&self, index: usize) -> Option<&ListedEntry> {
+        match &self.arrangement {
+            Some(arrangement) => self.snapshot.entries().get(*arrangement.entries().get(index)?),
+            None => self.entry_at(index),
+        }
+    }
+
+    /// Returns the entry of the row at `position`, or `None` for the row of a group.
     pub fn entry_at(&self, position: usize) -> Option<&ListedEntry> {
         if let Some(arrangement) = &self.arrangement {
             return self.snapshot.entries().get(arrangement.entry_at(position)?);
@@ -73,7 +96,7 @@ impl ErrorListRows {
 }
 
 impl ListRows for ErrorListRows {
-    type Key = ErrorListEntryId;
+    type Key = ErrorRowKey;
 
     fn row_count(&self) -> usize {
         match &self.arrangement {
@@ -82,15 +105,18 @@ impl ListRows for ErrorListRows {
         }
     }
 
-    fn key_at(&self, position: usize) -> Option<ErrorListEntryId> {
-        self.entry_at(position).map(|listed| listed.id)
+    fn key_at(&self, position: usize) -> Option<ErrorRowKey> {
+        match &self.arrangement {
+            Some(arrangement) => arrangement.key_at(position, &self.snapshot),
+            None => self.entry_at(position).map(|listed| ErrorRowKey::Entry(listed.id)),
+        }
     }
 
-    fn position(&self, key: ErrorListEntryId) -> Option<usize> {
+    fn position(&self, key: ErrorRowKey) -> Option<usize> {
         if let Some(arrangement) = &self.arrangement {
             return arrangement.position(key);
         }
-        let in_snapshot = self.snapshot.position(key)?;
+        let in_snapshot = self.snapshot.position(key.entry()?)?;
         let mut before = 0_usize;
         for range in self.shown.into_iter().flatten().map(|severity| self.snapshot.range(severity)) {
             if range.contains(&in_snapshot) {

@@ -20,7 +20,7 @@ fn shell_and_window() -> Result<(ErrorListShell, VisualTestContext), String> {
     Ok((shell, window))
 }
 
-/// Covers ERRORLIST-046 and NOTDONE-006: the rows in their order with their shortcuts. The two submenus are of a later stage, so they are in the red.
+/// Covers ERRORLIST-046 and NOTDONE-006: the rows in their order with their shortcuts.
 #[test]
 fn context_menu_when_read_should_list_the_rows_of_the_spec() {
     // Arrange
@@ -37,7 +37,7 @@ fn context_menu_when_read_should_list_the_rows_of_the_spec() {
     let separator = json!(["separator", "", "", "", null]);
     let expected = [
         json!(["submenu", "", "Show Columns", "", false]),
-        json!(["submenu", "", "Grouping", "", false]),
+        json!(["submenu", "", "Grouping", "", true]),
         separator.clone(),
         json!(["command", COPY, "Copy", "Ctrl+C", true]),
         json!(["command", "error-list.copy-row", "Copy Row", "Ctrl+Shift+C", true]),

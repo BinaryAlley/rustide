@@ -9,11 +9,12 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, CLEAR_ERROR_SEARCH, ColumnList, ColumnListEvent, ColumnListPointerEvent, ColumnSorting, CommandDispatcher, DefaultPlace, DockingService,
-    ERROR_COLUMNS_SETTING, ERROR_LIST_KEY_CONTEXT, ErrorColumn, ErrorListRows, ErrorListService, GroupPlace, ListRows as _, ListScope, MenuChoice, MenuPopup,
-    MenuPopupEvent, NavigationService, OPEN_ENTRY, RegistrationError, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE,
-    SHOW_ENTRY_HELP, SORT_ERRORS, SelectionChange, SettingsRegistry, SolutionService, StateRegistry, TextField, TextFieldEvent, TextFieldStyle,
-    ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, UNSORTED_ERRORS, follow_column_setting, menu_rows_state,
-    register_column_commands, register_tool_window, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
+    ERROR_COLUMNS_SETTING, ERROR_LIST_KEY_CONTEXT, ErrorColumn, ErrorGroup, ErrorListRows, ErrorListService, ErrorRowKey, GroupPlace, ListRows as _, ListScope,
+    MenuChoice, MenuPopup, MenuPopupEvent, NavigationService, OPEN_ENTRY, RegistrationError, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY,
+    SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, SHOW_ENTRY_HELP, SORT_ERRORS, SelectionChange, SettingsRegistry, SolutionService, StatePart, StateRegistry,
+    TOGGLE_ERROR_GROUP, TextField, TextFieldEvent, TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, UNSORTED_ERRORS,
+    follow_column_setting, menu_rows_state, register_column_commands, register_tool_window, to_color, to_pixels, tool_window, tool_window_toolbar,
+    toolbar_state,
 };
 use rustide_workspace::{EntrySources, ErrorListEntryId, Severity};
 use serde_json::{Value, json};
@@ -56,7 +57,7 @@ pub fn register_error_list_window(app: &mut App, solution: &Entity<SolutionServi
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Error List's window: its title, its toolbar, the text of its search box, the columns that the rows are sorted by, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. isScopeListOpen says whether the list of the scopes is open, and columnFilter is the open list of the values of a column with its rows on the screen, or null. The state error-list.entries holds all entries.",
+        "The Error List's window: its title, its toolbar, the text of its search box, the columns that the rows are sorted by, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column, the first groups that the entries stand in (groups), each with what commands call it, its name, its number of entries and whether it is expanded, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. isScopeListOpen says whether the list of the scopes is open, and columnFilter is the open list of the values of a column with its rows on the screen, or null. The state error-list.entries holds all entries.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -73,9 +74,9 @@ fn navigation(window: &Entity<ErrorListWindow>) -> ToolWindowNavigation {
         selected_item: Rc::new(move |reader_app| selected.read(reader_app).selected_entry(reader_app).map(|id| id.to_string())),
         select_item: Rc::new(move |item, select_app| {
             let id = item.parse().map(ErrorListEntryId::new).map_err(|_| format!("{item} is not the id of an entry"))?;
-            run_on_entry(SELECT_ENTRY, id, SelectionChange::Only, select_app);
+            run_on_row(SELECT_ENTRY, ErrorRowKey::Entry(id), SelectionChange::Only, select_app);
             let list = selecting.read(select_app).list.clone();
-            list.update(select_app, |shown, context| shown.scroll_to(id, context));
+            list.update(select_app, |shown, context| shown.scroll_to(ErrorRowKey::Entry(id), context));
             Ok(())
         }),
     }
@@ -108,7 +109,7 @@ pub(crate) struct ErrorListWindow {
     /// The text that was searched for when the box was filled last.
     filled_text: String,
     /// The entry selected last when the list was drawn last, which is scrolled into view when it is another one (ERRORLIST-027).
-    current: Option<ErrorListEntryId>,
+    current: Option<ErrorRowKey>,
     /// The title that the window was given last.
     given_title: String,
     /// Where a context menu was asked for by a right-click. It is opened at the next render, where a window is at hand.
@@ -141,19 +142,8 @@ impl ErrorListWindow {
         let mut subscriptions = vec![
             context.observe(&service, |this, _, context| this.refresh(context)),
             context.observe(solution, |this, _, context| this.refresh(context)),
-            context.subscribe(&list, |this, _, event: &ColumnListEvent<ErrorListEntryId>, context| this.handle_list_event(*event, context)),
-            context.subscribe(&list, |this, _, event: &ColumnListPointerEvent<ErrorListEntryId>, list_context| match event {
-                ColumnListPointerEvent::SortingAdded(column) => {
-                    let current = this.service.read(list_context).sortings().into_iter().find(|sorting| sorting.column == *column);
-                    Self::sort(column, ColumnSorting::after_click(current, column), true, list_context);
-                }
-                // Only the codes are links.
-                ColumnListPointerEvent::LinkClicked { key, .. } => {
-                    let entry = *key;
-                    list_context.defer(move |app| run_on_entry(SHOW_ENTRY_HELP, entry, SelectionChange::Only, app));
-                }
-                ColumnListPointerEvent::ExpanderClicked(_) | ColumnListPointerEvent::RowHovered(_) => {}
-            }),
+            context.subscribe(&list, |this, _, event: &ColumnListEvent<ErrorRowKey>, context| this.handle_list_event(*event, context)),
+            context.subscribe(&list, |this, _, event: &ColumnListPointerEvent<ErrorRowKey>, list_context| this.handle_pointer_event(event, list_context)),
             context.subscribe(&search_field, |this, field, event: &TextFieldEvent, field_context| match event {
                 TextFieldEvent::Changed => this.search(field.read(field_context).text().to_owned(), field_context),
                 // What is typed is searched for at once, and the window handles Esc itself.
@@ -205,14 +195,15 @@ impl ErrorListWindow {
             filtered.push(ErrorColumn::Severity.id());
         }
         self.update_filter_values(context);
-        let current = self.service.read(context).selection().current(&rows).filter(|id| rows.position(*id).is_some());
+        let current = self.service.read(context).selection().current(&rows).filter(|key| rows.position(*key).is_some());
         let is_moved = current != mem::replace(&mut self.current, current);
         self.list.update(context, |list, list_context| {
             list.set_sortings(sortings, list_context);
             list.set_filtered_columns(filtered, list_context);
+            list.set_group_levels(usize::from(!rows.groups().is_empty()), list_context);
             list.set_rows(rows, message, list_context);
-            if let Some(id) = current.filter(|_| is_moved) {
-                list.scroll_to(id, list_context);
+            if let Some(key) = current.filter(|_| is_moved) {
+                list.scroll_to(key, list_context);
             }
         });
         context.notify();
@@ -255,22 +246,27 @@ impl ErrorListWindow {
 
     /// Returns the entry that was selected last, when it still is and is shown.
     fn selected_entry(&self, app: &App) -> Option<ErrorListEntryId> {
-        self.service.read(app).selection().current_selected(self.list.read(app).rows())
+        self.service.read(app).selection().current_selected(self.list.read(app).rows())?.entry()
     }
 
     /// Reacts to the mouse and the keys in the list by running the commands that these stand for (AGENTS.md rule 22). They run after the current update.
-    fn handle_list_event(&mut self, event: ColumnListEvent<ErrorListEntryId>, context: &mut Context<'_, Self>) {
+    fn handle_list_event(&mut self, event: ColumnListEvent<ErrorRowKey>, context: &mut Context<'_, Self>) {
         match event {
-            ColumnListEvent::Selected { key, change } => context.defer(move |app| run_on_entry(SELECT_ENTRY, key, change, app)),
+            ColumnListEvent::Selected { key, change } => context.defer(move |app| run_on_row(SELECT_ENTRY, key, change, app)),
             ColumnListEvent::Activated(key) => context.defer(move |app| {
                 // The place that the user leaves is the window with this entry selected (BUILDBASE-005).
-                run_on_entry(SELECT_ENTRY, key, SelectionChange::Only, app);
+                run_on_row(SELECT_ENTRY, key, SelectionChange::Only, app);
+                if key.entry().is_none() {
+                    // The row of a group opens nothing (ERRORLIST-021).
+                    run_on_row(TOGGLE_ERROR_GROUP, key, SelectionChange::Only, app);
+                    return;
+                }
                 NavigationService::record_tool_window_activation(app, ERROR_LIST_WINDOW);
-                run_on_entry(OPEN_ENTRY, key, SelectionChange::Only, app);
+                run_on_row(OPEN_ENTRY, key, SelectionChange::Only, app);
             }),
             ColumnListEvent::ContextMenuRequested { key, position } => {
                 if let Some(entry) = key.filter(|entry| !self.service.read(context).selection().contains(*entry)) {
-                    context.defer(move |app| run_on_entry(SELECT_ENTRY, entry, SelectionChange::Only, app));
+                    context.defer(move |app| run_on_row(SELECT_ENTRY, entry, SelectionChange::Only, app));
                 }
                 self.pending_context_menu = Some(position);
                 context.notify();
@@ -287,6 +283,26 @@ impl ErrorListWindow {
         }
     }
 
+    /// Reacts to what only the mouse does in the list, by the commands for it. They run after the current update.
+    fn handle_pointer_event(&self, event: &ColumnListPointerEvent<ErrorRowKey>, context: &mut Context<'_, Self>) {
+        match event {
+            ColumnListPointerEvent::SortingAdded(column) => {
+                let current = self.service.read(context).sortings().into_iter().find(|sorting| sorting.column == *column);
+                Self::sort(column, ColumnSorting::after_click(current, column), true, context);
+            }
+            // Only the codes are links.
+            ColumnListPointerEvent::LinkClicked { key, .. } => {
+                let entry = *key;
+                context.defer(move |app| run_on_row(SHOW_ENTRY_HELP, entry, SelectionChange::Only, app));
+            }
+            ColumnListPointerEvent::ExpanderClicked(key) => {
+                let group = *key;
+                context.defer(move |app| run_on_row(TOGGLE_ERROR_GROUP, group, SelectionChange::Only, app));
+            }
+            ColumnListPointerEvent::RowHovered(_) => {}
+        }
+    }
+
     /// Sorts by `column` as `sorting` says, or no longer by it, by the command for it. `is_added` keeps the columns before it. It runs after the current
     /// update.
     fn sort(column: &'static str, sorting: Option<ColumnSorting>, is_added: bool, context: &mut Context<'_, Self>) {
@@ -300,7 +316,8 @@ impl ErrorListWindow {
 
     /// Opens the context menu at `position` in the window (ERRORLIST-046).
     fn open_context_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
-        let popup = context.new(|popup_context| MenuPopup::new(context_menu(), position, window, popup_context));
+        let items = context_menu(context);
+        let popup = context.new(|popup_context| MenuPopup::new(items, position, window, popup_context));
         let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, context| match event {
             MenuPopupEvent::Dismissed => {
                 this.context_menu = None;
@@ -420,6 +437,8 @@ impl ErrorListWindow {
         });
         let withheld = |rows: &ErrorListRows, position: usize| ErrorListService::withheld_description(rows.entry_at(position)?, app);
         let is_shown = docking.is_shown(ERROR_LIST_WINDOW);
+        let group = |group: &ErrorGroup| json!({ "group": group.identity, "name": group.name, "count": group.count, "isExpanded": group.is_expanded });
+        let groups: Value = list.rows().groups().iter().take(StatePart::DEFAULT_COUNT).map(group).collect();
         let rows = if is_shown { list.rows_state_without(ErrorColumn::Description.id(), withheld, app) } else { json!([]) };
         json!({
             // It is read where it is drawn from.
@@ -430,9 +449,10 @@ impl ErrorListWindow {
             "columns": list.columns_state(),
             "columnWidths": list.column_widths_state(app),
             "rows": rows,
+            "groups": groups,
             "message": list.message().map(SharedString::as_ref),
             "notice": notice(list.rows()),
-            "contextMenu": menu_rows_state(&context_menu(), app),
+            "contextMenu": menu_rows_state(&context_menu(app), app),
             "isContextMenuOpen": self.context_menu.is_some(),
             "isScopeListOpen": is_scope_list_open,
             "columnFilter": self.column_filter.as_ref().and_then(|filter| filter.state(app)),
@@ -483,12 +503,20 @@ impl Render for ErrorListWindow {
     }
 }
 
-/// Runs `command` on the entry `id`. `change` says what selecting it does with the others.
-fn run_on_entry(command: CommandId, id: ErrorListEntryId, change: SelectionChange, app: &mut App) {
-    let mut arguments = CommandArguments::default().with("entry", id.to_string());
+/// Runs `command` on the row `key`. `change` says what selecting it does with the others.
+fn run_on_row(command: CommandId, key: ErrorRowKey, change: SelectionChange, app: &mut App) {
+    let mut arguments = CommandArguments::default();
+    match key {
+        ErrorRowKey::Entry(id) => arguments = arguments.with("entry", id.to_string()),
+        ErrorRowKey::Group(_) => {
+            let rows = ErrorListService::global(app).read(app).rows(app);
+            let Some(group) = rows.position(key).and_then(|position| rows.group_at(position)) else { return };
+            arguments = arguments.with("group", group.identity.clone());
+        }
+    }
     if command == SELECT_ENTRY {
         arguments = arguments.with("selection", change.name());
     }
     let outcome = CommandDispatcher::run(command, &arguments, app);
-    tracing::debug!(%command, %id, ?outcome, "Error List");
+    tracing::debug!(%command, ?key, ?outcome, "Error List");
 }

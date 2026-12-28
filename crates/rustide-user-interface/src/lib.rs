@@ -97,6 +97,7 @@ mod environment_general_page;
 mod environment_settings;
 mod error;
 mod error_filters;
+mod error_grouping;
 mod error_list_arrangement;
 mod error_list_column;
 mod error_list_commands;
@@ -105,6 +106,7 @@ mod error_list_rows;
 mod error_list_service;
 mod error_list_source;
 mod error_list_view;
+mod error_row_key;
 mod evaluations;
 mod exit_progress;
 mod exit_work;
@@ -486,15 +488,17 @@ pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};
 pub use environment_general_page::register_environment_general_page;
 pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, QuestionError, RegistrationError};
+pub use error_grouping::{ErrorGroup, ErrorGrouping};
 pub use error_list_column::{ERROR_COLUMNS_SETTING, ErrorColumn};
 pub use error_list_commands::{
-    CLEAR_ERROR_FILTERS, CLEAR_ERROR_SEARCH, COPY_ENTRIES, COPY_ENTRY_ROW, ERROR_LIST_KEY_CONTEXT, NEXT_ENTRY, OPEN_ENTRY, PREVIOUS_ENTRY, SEARCH_ERRORS,
-    SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_COLUMN_FILTER, SET_ERROR_SCOPE, SHOW_ENTRY_HELP, SORT_ERRORS, TOGGLE_ERRORS,
-    TOGGLE_MESSAGES, TOGGLE_WARNINGS, UNSORTED_ERRORS,
+    CLEAR_ERROR_FILTERS, CLEAR_ERROR_SEARCH, COPY_ENTRIES, COPY_ENTRY_ROW, ERROR_LIST_KEY_CONTEXT, GROUP_ERRORS, NEXT_ENTRY, OPEN_ENTRY, PREVIOUS_ENTRY,
+    SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY, SELECT_ENTRY_SOURCES, SET_ERROR_COLUMN_FILTER, SET_ERROR_SCOPE, SHOW_ENTRY_HELP, SORT_ERRORS,
+    TOGGLE_ERROR_GROUP, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS, UNSORTED_ERRORS,
 };
 pub use error_list_rows::ErrorListRows;
 pub use error_list_service::{ErrorListService, severity_name};
 pub use error_list_source::ErrorListSource;
+pub use error_row_key::ErrorRowKey;
 pub use evaluations::Evaluations;
 pub use exit_progress::ExitProgress;
 pub use exit_work::{ExitFinisher, ExitWork};

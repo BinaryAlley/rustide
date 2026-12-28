@@ -349,6 +349,7 @@ They are changed where they are used, and are settings like all others (ADR 0004
 | Comparison | Compare branches from where they parted | none; a comparison of two branches | COMPARE-074, COMPARE-090 | off | — | setting exists | `comparison.branches-from-merge-base` |
 | Error List | `error-list.show-errors`, `error-list.show-warnings`, `error-list.show-messages` | ERRORLIST-012 |
 | Error List | `error-list.columns`, the widths and the order of the columns, later also which are shown | ERRORLIST-017, ERRORLIST-018 |
+| Error List | `error-list.grouping` | ERRORLIST-021 |
 | Test Explorer | `test-explorer.columns`, the widths and the order of the columns | TESTEXP-049 |
 | Find Symbol Results | `symbol-results.columns`, the widths and the order of the columns | GODEF-021 |
 | Containers window | `containers.columns`, the widths and the order of the columns of all tables in the details | CONTAINERS-046 |

@@ -126,7 +126,11 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   itself, and the list looks and works like that of Find Results (FINDFILES-086, FINDFILES-089) (decision, 2026-12-28).
 - **ERRORLIST-021** (stage 3) — **Grouping**: the context menu offers "Grouping" with Severity, Code, Project, Path,
   File and Source (observed). Choosing the checked row again ends the grouping (decision). A group has a row with its
-  name and its number of entries, and can be collapsed as a tree node (SETREE-009).
+  name and its number of entries, and can be collapsed as a tree node (SETREE-009). There is one level of groups, in
+  the order of the severities or of the alphabet, those without a value last, and two files with the same name are two
+  groups. The row looks and works as in the Task List (TASKLIST-038): a double-click or Enter collapses it. The setting
+  `error-list.grouping` keeps the column; which groups are collapsed is not kept. Entries in collapsed groups are
+  counted and stay in the state, but Next Error passes them over (decision, 2026-12-28).
 - **ERRORLIST-022** (stage 2) — **Search**: the box finds text in every visible column, ignoring case, while the user
   types (public documentation for the columns; "ignoring case" and "while typing" inferred). The order stays (public
   documentation). Esc with the focus in the window, or the box's cross, clears it (public documentation). The box looks

@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Cow,
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     mem,
     path::{Path, PathBuf},
     rc::Rc,
@@ -18,10 +18,11 @@ use rustide_workspace::{EntryPlace, EntryProject, EntrySources, ErrorListEntryId
 use serde_json::{Value, json};
 
 use crate::{
-    ColumnSorting, CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, ERROR_COLUMNS_SETTING, ErrorColumn, ErrorListRows,
-    ErrorListSource, FileAccess, FilterValue, ListRows as _, ListScope, ListSelection, ProjectUsedLast, ScopeDocument, SelectionChange, Setting,
-    SettingsRegistry, SolutionService, SortDirection, StatePart, StateRegistry, drop_in_background,
+    ColumnSorting, CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, ERROR_COLUMNS_SETTING, ErrorColumn, ErrorGrouping,
+    ErrorListRows, ErrorListSource, ErrorRowKey, FileAccess, FilterValue, ListRows as _, ListScope, ListSelection, ProjectUsedLast, ScopeDocument,
+    SelectionChange, Setting, SettingsRegistry, SolutionService, SortDirection, StatePart, StateRegistry, drop_in_background,
     error_filters::{ErrorFilters, FilterChange},
+    error_grouping::ERROR_GROUPING_SETTING,
     error_list_arrangement::ErrorListArrangement,
     error_list_column::all_fields,
     error_list_help::help_address,
@@ -96,6 +97,8 @@ pub struct ErrorListService {
     filters: ErrorFilters,
     /// What the user did to them since, in its order. The next round does it.
     filter_changes: Vec<FilterChange>,
+    /// The keys of the groups that are collapsed (ERRORLIST-021).
+    collapsed: HashSet<u64>,
     /// The open documents, once the shell has them.
     documents: Option<Entity<DocumentWell>>,
     /// The file of the active document when the documents were looked at last.
@@ -104,8 +107,8 @@ pub struct ErrorListService {
     open: Vec<ScopeDocument>,
     /// The tree of the solution when the scope asked for it last, to see whether it is another one now.
     tree_seen: Option<Weak<SolutionTree>>,
-    /// The severities and the columns shown when the settings were looked at last.
-    shown_seen: ([Option<Severity>; 3], Vec<ErrorColumn>),
+    /// The severities and the columns shown and the grouping when the settings were looked at last.
+    shown_seen: ([Option<Severity>; 3], Vec<ErrorColumn>, ErrorGrouping),
     /// The rows that the last round came to, or `None` while the severities alone decide what is shown.
     arranged: Option<ErrorListRows>,
     /// The title of the window with these rows.
@@ -254,6 +257,11 @@ impl ErrorListService {
         })
     }
 
+    /// Returns the column that the entries are grouped by, if any (ERRORLIST-021).
+    pub fn grouping(app: &App) -> ErrorGrouping {
+        SettingsRegistry::get(app, &ERROR_GROUPING_SETTING)
+    }
+
     /// Returns the ids of the columns of which something is hidden, left to right (ERRORLIST-020).
     pub fn filtered_columns(&self) -> Vec<&'static str> {
         self.filters.columns().map(ErrorColumn::id).collect()
@@ -340,13 +348,54 @@ impl ErrorListService {
     /// Returns why nothing happened: no entry has that id.
     pub(crate) fn select(app: &mut App, id: ErrorListEntryId, change: SelectionChange) -> Result<(), String> {
         Self::global(app).update(app, |this, context| {
-            let rows = this.rows(context);
-            if rows.snapshot().entry(id).is_none() {
+            if this.list.snapshot().entry(id).is_none() {
                 return Err(unknown_entry(id));
             }
-            let replaced = this.selection.select(&rows, id, change);
-            drop_in_background((replaced, rows), context);
-            context.notify();
+            this.select_row(ErrorRowKey::Entry(id), change, context);
+            Ok(())
+        })
+    }
+
+    /// Selects the row of the group that commands call `identity` in the way `change` says (ERRORLIST-021).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such group.
+    pub(crate) fn select_group(app: &mut App, identity: &str, change: SelectionChange) -> Result<(), String> {
+        Self::global(app).update(app, |this, context| {
+            let key = this.group_key(identity, context)?;
+            this.select_row(ErrorRowKey::Group(key), change, context);
+            Ok(())
+        })
+    }
+
+    /// Selects the row `key` in the way `change` says.
+    fn select_row(&mut self, key: ErrorRowKey, change: SelectionChange, context: &mut Context<'_, Self>) {
+        let rows = self.rows(context);
+        let replaced = self.selection.select(&rows, key, change);
+        drop_in_background((replaced, rows), context);
+        context.notify();
+    }
+
+    /// Returns the key of the group that commands call `identity`, or that there is none.
+    fn group_key(&self, identity: &str, app: &App) -> Result<u64, String> {
+        let rows = self.rows(app);
+        let group = rows.groups().iter().find(|group| group.identity == identity);
+        group.map(|known| known.key).ok_or_else(|| format!("The Error List has no group called \"{identity}\"."))
+    }
+
+    /// Collapses the group that commands call `identity`, or expands it (ERRORLIST-021).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such group.
+    pub(crate) fn toggle_group(app: &mut App, identity: &str) -> Result<(), String> {
+        Self::global(app).update(app, |this, context| {
+            let key = this.group_key(identity, context)?;
+            if !this.collapsed.remove(&key) {
+                this.collapsed.insert(key);
+            }
+            this.arrange_afresh(context);
             Ok(())
         })
     }
@@ -374,7 +423,7 @@ impl ErrorListService {
     /// Returns the entry selected last, when it still is and is shown.
     pub(crate) fn current_entry(app: &App) -> Option<ErrorListEntryId> {
         let service = Self::global_if_any(app)?.read(app);
-        service.selection.current_selected(&service.rows(app))
+        service.selection.current_selected(&service.rows(app))?.entry()
     }
 
     /// Returns the entry shown after the one selected last, or before it unless `is_forward`, that has a place. Without one selected it is the first or the
@@ -382,7 +431,7 @@ impl ErrorListService {
     pub(crate) fn entry_beside(app: &App, is_forward: bool) -> Option<ErrorListEntryId> {
         let service = Self::global_if_any(app)?.read(app);
         let rows = service.rows(app);
-        let from = service.selection.current(&rows).and_then(|id| rows.position(id));
+        let from = service.selection.current(&rows).and_then(|key| rows.position(key));
         let with_place = |position: usize| rows.entry_at(position).filter(|listed| listed.entry.place.is_some()).map(|listed| listed.id);
         if is_forward {
             (from.map_or(0, |position| position.saturating_add(1))..rows.row_count()).find_map(with_place)
@@ -460,7 +509,7 @@ impl ErrorListService {
         StateRegistry::register_long(
             app,
             "error-list.entries",
-            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; the text of the search box; the columns of which some values are hidden (filters); the columns that the entries are sorted by with their directions (sorting), the one that decides first at the front; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
+            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; the text of the search box; the columns of which some values are hidden (filters); the columns that the entries are sorted by with their directions (sorting), the one that decides first at the front; the column that they are grouped by (grouping) or null, whose collapsed groups keep their entries here; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
             Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
@@ -490,11 +539,12 @@ impl ErrorListService {
             sortings: Vec::new(),
             filters: ErrorFilters::default(),
             filter_changes: Vec::new(),
+            collapsed: HashSet::new(),
             documents: None,
             active_path: None,
             open: Vec::new(),
             tree_seen: None,
-            shown_seen: (shown_now(context), columns_now(context)),
+            shown_seen: (shown_now(context), columns_now(context), SettingsRegistry::get(context, &ERROR_GROUPING_SETTING)),
             arranged: None,
             title: WINDOW_TITLE.to_owned(),
             round: None,
@@ -505,7 +555,7 @@ impl ErrorListService {
 
     /// Returns whether the severities alone decide what is shown, for which nothing has to be worked out.
     fn is_plain(&self) -> bool {
-        self.is_unfiltered() && self.sortings.is_empty()
+        self.is_unfiltered() && self.sortings.is_empty() && self.shown_seen.2.column().is_none()
     }
 
     /// Returns whether nothing but the severities narrows the list.
@@ -526,7 +576,7 @@ impl ErrorListService {
 
     /// Shows or hides the severities as the settings say, and searches the columns that they show.
     fn follow_settings(&mut self, context: &mut Context<'_, Self>) {
-        let now = (shown_now(context), columns_now(context));
+        let now = (shown_now(context), columns_now(context), SettingsRegistry::get(context, &ERROR_GROUPING_SETTING));
         if self.shown_seen != now {
             self.shown_seen = now;
             self.arrange_afresh(context);
@@ -618,6 +668,8 @@ impl ErrorListService {
             is_told: Box::new(move |path| check(path).is_ok()),
             columns: columns_now(context),
             filters: self.filters.clone(),
+            grouping: SettingsRegistry::get(context, &ERROR_GROUPING_SETTING),
+            collapsed: self.collapsed.clone(),
             sortings: self.sortings.clone(),
         };
         ChosenErrorView { scope: self.scope, documents, tree, selected_project, showing }
@@ -656,11 +708,11 @@ impl ErrorListService {
     fn state(&self, part: StatePart, app: &App) -> Value {
         let rows = self.rows(app);
         let snapshot = rows.snapshot();
-        let positions = (part.start()..rows.row_count()).take(part.count());
-        let entries = part.read_items(positions.filter_map(|position| rows.entry_at(position)).map(|listed| self.entry_state(listed, app)));
+        let positions = (part.start()..rows.entry_count()).take(part.count());
+        let entries = part.read_items(positions.filter_map(|position| rows.listed_entry(position)).map(|listed| self.entry_state(listed, app)));
         json!({
             "entries": entries,
-            "entryCount": rows.row_count(),
+            "entryCount": rows.entry_count(),
             "firstEntry": part.start(),
             "counts": {
                 "errors": count_state(&rows, Severity::Error),
@@ -675,6 +727,7 @@ impl ErrorListService {
             "search": self.search,
             "filters": self.filtered_columns(),
             "sorting": self.sorting_state(),
+            "grouping": self.shown_seen.2.column().map(ErrorColumn::id),
             "isArranging": self.round.is_some(),
             "buildNumber": snapshot.run_number(),
             "hasLeftOutEntries": snapshot.left_out_count() > 0,
@@ -707,7 +760,7 @@ impl ErrorListService {
             "tool": entry.tool,
             "source": listed.source,
             "helpAddress": entry.help_address,
-            "isSelected": self.selection.contains(listed.id),
+            "isSelected": self.selection.contains(ErrorRowKey::Entry(listed.id)),
         });
         if let Some((fields, words)) = state.as_object_mut().zip(withheld) {
             fields.insert("withheld".to_owned(), words.into());

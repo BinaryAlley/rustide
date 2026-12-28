@@ -7,6 +7,7 @@ mod copying;
 mod entries_from_builds;
 mod error_list_shell;
 mod error_list_window;
+mod grouping;
 mod hostile_input;
 mod many_entries;
 mod moving_on;

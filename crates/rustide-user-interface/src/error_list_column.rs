@@ -24,22 +24,34 @@ pub enum ErrorColumn {
     Description,
     /// The name of the project.
     Project,
+    /// The file with its folder.
+    Path,
     /// The file's name without its folder.
     File,
     /// The line.
     Line,
+    /// The place in the line.
+    Column,
+    /// Whose entry it is, such as the build's.
+    Source,
+    /// The program or task that the entry comes from.
+    Tool,
 }
 
 impl ErrorColumn {
-    /// Every column, left to right as the list has them before the user moves one, as in [`Self::IDS`].
-    pub const ALL: [Self; 6] = [Self::Severity, Self::Code, Self::Description, Self::Project, Self::File, Self::Line];
+    /// Everything that an entry has a text for, in the order of the menu.
+    pub const ALL: [Self; 10] =
+        [Self::Severity, Self::Code, Self::Description, Self::Project, Self::Path, Self::File, Self::Line, Self::Column, Self::Source, Self::Tool];
     /// The columns whose values can be hidden one by one, left to right (ERRORLIST-020), as in [`Self::FILTERED_IDS`].
     pub(crate) const FILTERED: [Self; 3] = [Self::Code, Self::Project, Self::File];
     /// The ids of the columns whose values can be hidden one by one, left to right (ERRORLIST-020).
     pub const FILTERED_IDS: &'static [&'static str] = &[Self::Code.id(), Self::Project.id(), Self::File.id()];
-    /// The ids of every column, left to right as the list has them before the user moves one.
+    /// The ids of the columns that the list has, left to right before the user moves one.
     pub const IDS: &'static [&'static str] =
         &[Self::Severity.id(), Self::Code.id(), Self::Description.id(), Self::Project.id(), Self::File.id(), Self::Line.id()];
+    /// The columns that the list has, left to right before the user moves one, as in [`Self::IDS`]. The others are known, for groups and for copies, but cannot
+    /// be shown yet (ERRORLIST-018).
+    pub const LISTED: [Self; 6] = [Self::Severity, Self::Code, Self::Description, Self::Project, Self::File, Self::Line];
 
     /// Returns the column that commands, states and the settings call `id`, if there is one.
     pub fn from_id(id: &str) -> Option<Self> {
@@ -52,8 +64,8 @@ impl ErrorColumn {
     ///
     /// Returns that there is no such column, with the ids of those that there are.
     pub fn from_argument(id: &str) -> Result<Self, String> {
-        let ids = || Self::ALL.map(Self::id).join(", ");
-        Self::from_id(id).ok_or_else(|| format!("There is no column called \"{id}\". There are: {}.", ids()))
+        let ids = || Self::LISTED.map(Self::id).join(", ");
+        Self::from_id(id).filter(|column| Self::LISTED.contains(column)).ok_or_else(|| format!("There is no column called \"{id}\". There are: {}.", ids()))
     }
 
     /// Returns what commands, states and the settings call the column.
@@ -63,8 +75,12 @@ impl ErrorColumn {
             Self::Code => "code",
             Self::Description => "description",
             Self::Project => "project",
+            Self::Path => "path",
             Self::File => "file",
             Self::Line => "line",
+            Self::Column => "column",
+            Self::Source => "source",
+            Self::Tool => "tool",
         }
     }
 
@@ -75,8 +91,12 @@ impl ErrorColumn {
             Self::Code => "Code",
             Self::Description => "Description",
             Self::Project => "Project",
+            Self::Path => "Path",
             Self::File => "File",
             Self::Line => "Line",
+            Self::Column => "Column",
+            Self::Source => "Source",
+            Self::Tool => "Tool",
         }
     }
 
@@ -84,13 +104,13 @@ impl ErrorColumn {
     pub const fn heading(self) -> &'static str {
         match self {
             Self::Severity => "",
-            Self::Code | Self::Description | Self::Project | Self::File | Self::Line => self.label(),
+            Self::Code | Self::Description | Self::Project | Self::Path | Self::File | Self::Line | Self::Column | Self::Source | Self::Tool => self.label(),
         }
     }
 
     /// Returns the columns that `arrangement` shows, left to right in its order (LISTCOL-002).
     pub fn shown(arrangement: &ColumnArrangement) -> Vec<Self> {
-        let ordered = arrangement.order_of(Self::IDS).into_iter().filter_map(|position| Self::ALL.get(position).copied());
+        let ordered = arrangement.order_of(Self::IDS).into_iter().filter_map(|position| Self::LISTED.get(position).copied());
         ordered.filter(|column| !arrangement.is_hidden(column.id())).collect()
     }
 
@@ -103,8 +123,12 @@ impl ErrorColumn {
             Self::Code => Cow::Borrowed(entry.code.as_deref().unwrap_or_default()),
             Self::Description => Cow::Borrowed(&entry.description),
             Self::Project => Cow::Borrowed(entry.project.as_ref().map_or("", |project| project.name.as_str())),
+            Self::Path => place.map_or(Cow::Borrowed(""), |known| known.path.to_string_lossy()),
             Self::File => place.map_or(Cow::Borrowed(""), file_name),
-            Self::Line => line_of(listed).map_or(Cow::Borrowed(""), |line| Cow::Owned(line.to_string())),
+            Self::Line => number_text(line_of(listed)),
+            Self::Column => number_text(column_of(listed)),
+            Self::Source => Cow::Borrowed(listed.source),
+            Self::Tool => Cow::Borrowed(entry.tool.as_deref().unwrap_or_default()),
         }
     }
 
@@ -117,7 +141,8 @@ impl ErrorColumn {
                 Severity::Message => 2,
             }),
             Self::Line => SortValue::Number(line_of(listed).map_or(0, u64::from)),
-            Self::Code | Self::Description | Self::Project | Self::File => SortValue::Text(match self.text(listed) {
+            Self::Column => SortValue::Number(column_of(listed).map_or(0, u64::from)),
+            Self::Code | Self::Description | Self::Project | Self::Path | Self::File | Self::Source | Self::Tool => SortValue::Text(match self.text(listed) {
                 Cow::Borrowed(text) => text,
                 // Only a name that is no Unicode has to be written anew, and those come first.
                 Cow::Owned(_) => "",
@@ -127,23 +152,16 @@ impl ErrorColumn {
 }
 
 /// Returns every field of `listed` with its text, for a copy of all that is known of it (ERRORLIST-045): the columns, with the full path in place of the file's
-/// name, and then what no column shows. `description` is what is told of the message.
+/// name. `description` is what is told of the message.
 pub(crate) fn all_fields(listed: &ListedEntry, description: &str) -> Vec<String> {
-    let entry = &listed.entry;
-    let place = entry.place.as_ref();
-    let number_in_line = place.and_then(|known| known.start?.column);
-    let text = |column: ErrorColumn| column.text(listed).into_owned();
-    vec![
-        text(ErrorColumn::Severity),
-        text(ErrorColumn::Code),
-        description.to_owned(),
-        text(ErrorColumn::Project),
-        place.map_or_else(String::new, |known| known.path.display().to_string()),
-        text(ErrorColumn::Line),
-        number_in_line.map_or_else(String::new, |number| number.to_string()),
-        listed.source.to_owned(),
-        entry.tool.clone().unwrap_or_default(),
-    ]
+    let field = |column: ErrorColumn| if column == ErrorColumn::Description { description.to_owned() } else { column.text(listed).into_owned() };
+    // The path ends in the file's name.
+    ErrorColumn::ALL.into_iter().filter(|column| *column != ErrorColumn::File).map(field).collect()
+}
+
+/// Returns `number` as text, which is empty when there is none.
+fn number_text(number: Option<u32>) -> Cow<'static, str> {
+    number.map_or(Cow::Borrowed(""), |known| Cow::Owned(known.to_string()))
 }
 
 /// Returns what a person calls `severity`.
@@ -158,6 +176,11 @@ const fn severity_label(severity: Severity) -> &'static str {
 /// Returns the name of the file at `place` without its folder, or the whole path when it does not end in a name.
 fn file_name(place: &EntryPlace) -> Cow<'_, str> {
     place.path.file_name().map_or_else(|| place.path.to_string_lossy(), |name| name.to_string_lossy())
+}
+
+/// Returns the place in its line that `listed` names.
+fn column_of(listed: &ListedEntry) -> Option<u32> {
+    listed.entry.place.as_ref()?.start?.column
 }
 
 /// Returns the line that `listed` names.

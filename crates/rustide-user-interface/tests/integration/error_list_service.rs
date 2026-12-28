@@ -119,7 +119,8 @@ fn entries_when_read_should_hold_all_that_is_known_of_each() {
         "showsWarnings": true,
         "showsMessages": true,
         "shownSources": "Build + Live Analysis", "scope": "entire-solution", "search": "", "filters": [],
-            "sorting": [], "isArranging": false,
+            "sorting": [],
+            "grouping": null, "isArranging": false,
         "buildNumber": null,
         "hasLeftOutEntries": false,
     });

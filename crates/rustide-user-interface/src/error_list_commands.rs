@@ -9,6 +9,7 @@ use rustide_workspace::{EntrySources, ErrorListEntryId};
 use crate::{
     CommandDispatcher, CommandHandler, DocumentWell, ErrorColumn, ErrorListService, ListScope, ListUsedLast, RUN_PROGRAMS, SelectionChange, SettingsRegistry,
     SortDirection, StatusMessage, WebPages,
+    error_grouping::ERROR_GROUPING_SETTING,
     error_list_service::{NOTHING_SELECTED, SHOW_ERRORS, SHOW_MESSAGES, SHOW_WARNINGS},
     message_place::open_at_place,
 };
@@ -37,6 +38,10 @@ pub const CLEAR_ERROR_SEARCH: CommandId = CommandId::new("error-list.clear-searc
 pub const CLEAR_ERROR_FILTERS: CommandId = CommandId::new("error-list.clear-all-filters");
 /// Shows or hides the entries with a value in a column: the list below its heading (ERRORLIST-020).
 pub const SET_ERROR_COLUMN_FILTER: CommandId = CommandId::new("error-list.set-column-filter");
+/// Puts the entries in groups by a column: the context menu (ERRORLIST-021).
+pub const GROUP_ERRORS: CommandId = CommandId::new("error-list.group-by");
+/// Collapses or expands a group: a double-click on its row (ERRORLIST-021).
+pub const TOGGLE_ERROR_GROUP: CommandId = CommandId::new("error-list.toggle-group");
 /// Sorts the entries by a column: a click on its heading (ERRORLIST-016).
 pub const SORT_ERRORS: CommandId = CommandId::new("error-list.sort");
 /// What the command that sorts calls no direction, which gives back the order of the list.
@@ -80,9 +85,15 @@ const OPTIONAL_ENTRY_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 const SELECT_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "entry",
-        description: "The id of an entry, as the state error-list.entries lists it.",
+        description: "The id of an entry, as the state error-list.entries lists it. Either this or group is given.",
         kind: ParameterKind::Text,
-        is_required: true,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "group",
+        description: "The group whose row is selected in place of an entry, as the groups in the state error-list.window are called.",
+        kind: ParameterKind::Text,
+        is_required: false,
     },
     CommandParameter {
         name: "selection",
@@ -128,6 +139,22 @@ const COLUMN_FILTER_PARAMETERS: &[CommandParameter] = &[
     CommandParameter { name: "isShown", description: "Whether these entries are shown: true or false.", kind: ParameterKind::Text, is_required: true },
 ];
 
+/// The input of the command that groups.
+const GROUPING_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "column",
+    description: "The column that the entries are grouped by: severity, code, project, path, file or source. The one that they are grouped by already ends the groups.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of the command that collapses or expands a group.
+const GROUP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "group",
+    description: "The group, as the groups in the state error-list.window are called.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// The inputs of the command that sorts.
 const SORT_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
@@ -158,7 +185,11 @@ const SORT_PARAMETERS: &[CommandParameter] = &[
 pub(crate) fn register_error_list_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     let select: CommandHandler = Rc::new(|arguments, handler_app| {
         ListUsedLast::use_list(handler_app, ERRORS);
-        ErrorListService::select(handler_app, entry_id(arguments)?, selection_change(arguments)?)
+        let change = selection_change(arguments)?;
+        match arguments.get("group").filter(|_| arguments.get("entry").is_none()) {
+            Some(group) => ErrorListService::select_group(handler_app, group, change),
+            None => ErrorListService::select(handler_app, entry_id(arguments)?, change),
+        }
     });
     CommandDispatcher::register(app, Command::new(SELECT_ENTRY, "Select Entry").with_parameters(SELECT_PARAMETERS), Some(select))?;
     let select_all: CommandHandler = Rc::new(|_, handler_app| {
@@ -310,6 +341,18 @@ fn register_view_commands(app: &mut App) -> Result<(), CommandError> {
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(SORT_ERRORS, "Sort Error List").with_parameters(SORT_PARAMETERS), Some(sort))?;
+    SettingsRegistry::register(app, &ERROR_GROUPING_SETTING).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
+    let group: CommandHandler = Rc::new(|arguments, handler_app| {
+        let grouping = SettingsRegistry::get(handler_app, &ERROR_GROUPING_SETTING).toggled(arguments.get("column").unwrap_or_default())?;
+        SettingsRegistry::set(handler_app, &ERROR_GROUPING_SETTING, grouping);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(GROUP_ERRORS, "Group Error List").with_parameters(GROUPING_PARAMETERS), Some(group))?;
+    let toggle_group: CommandHandler = Rc::new(|arguments, handler_app| {
+        ErrorListService::toggle_group(handler_app, arguments.get("group").ok_or_else(|| "The argument group is missing.".to_owned())?)
+    });
+    let toggle_command = Command::new(TOGGLE_ERROR_GROUP, "Collapse or Expand Group of Errors").with_parameters(GROUP_PARAMETERS);
+    CommandDispatcher::register(app, toggle_command, Some(toggle_group))?;
     let service = ErrorListService::global(app);
     CommandDispatcher::set_enablement(app, CLEAR_ERROR_FILTERS, Rc::new(move |enabled_app| service.read(enabled_app).has_filters_to_clear(enabled_app)));
     Ok(())
