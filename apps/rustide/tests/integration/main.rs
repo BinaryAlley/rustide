@@ -110,6 +110,7 @@ mod program_windows;
 mod quick_action_help_for_agents;
 mod quick_action_origins_for_agents;
 mod quick_action_previews_for_agents;
+mod quick_action_selection;
 mod quick_action_shell;
 mod quick_actions_for_agents;
 mod quick_find;

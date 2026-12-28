@@ -2,6 +2,7 @@
 
 use std::{
     path::Path,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -10,7 +11,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
-use rustide_commands::CommandArguments;
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId};
 use rustide_language::{ChangedFile, QuickAction, QuickActionChanges, QuickActionId, QuickActionKind, QuickActionListId};
 use rustide_platform::is_same_path;
 use rustide_user_interface::{CommandDispatcher, FileAccess, MenuPopup, MenuSide, SystemEncoding, main_document_well};
@@ -19,13 +20,17 @@ use serde_json::{Value, json};
 
 use crate::{
     EditorView,
+    editor_commands::target_editor,
     language_support::classifier_for,
-    quick_action_application::{ChosenAction, ask_for_changes, file_edits, nothing_message, obstacle_message},
+    quick_action_application::{APPLY_PARAMETERS, ChosenAction, DOES_NOT_FIT, ask_for_changes, file_edits, nothing_message, number, obstacle_message},
     quick_action_help::OPEN_QUICK_ACTION_HELP,
     quick_action_preview::{FileToPreview, QuickActionPreview},
     quick_action_preview_box::{PreviewHeading, QuickActionPreviewBox, preview_element},
     quick_actions::AskedActions,
 };
+
+/// Selects the row of a quick action in the open menu.
+const SELECT_QUICK_ACTION: CommandId = CommandId::new("edit.select-quick-action");
 
 /// How long a row must be selected before its changes are asked for (QUICKACT-010).
 const REST_TIME: Duration = Duration::from_millis(200);
@@ -75,7 +80,40 @@ impl SelectedQuickAction {
     }
 }
 
+/// Registers [`SELECT_QUICK_ACTION`]. It only shows something, and a preview keeps its limits for whoever reads it, so agents need no permission.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when it is already registered.
+pub(crate) fn register_select_quick_action(app: &mut App) -> Result<(), CommandError> {
+    let select = Command::new(SELECT_QUICK_ACTION, "Select Quick Action").with_parameters(APPLY_PARAMETERS).with_agent_access(AgentAccess::Harmless);
+    let run = |arguments: &CommandArguments, run_app: &mut App| {
+        let list = QuickActionListId::new(number(arguments, "list")?);
+        let action = QuickActionId::new(number(arguments, "action")?);
+        target_editor(arguments.get("path"), run_app)?.update(run_app, |view, context| view.select_quick_action(list, action, context))
+    };
+    CommandDispatcher::register(app, select, Some(Rc::new(run)))
+}
+
 impl EditorView {
+    /// Selects the row of `action` in the open menu, which has the list `list` (QUICKACT-018). The menu tells this editor so, as for the keys and the pointer.
+    fn select_quick_action(&self, list: QuickActionListId, action: QuickActionId, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let shown = self.quick_actions.menu.as_ref().ok_or_else(|| "The menu of the quick actions is not open.".to_owned())?;
+        if shown.id != list {
+            return Err(DOES_NOT_FIT.to_owned());
+        }
+        shown.action(action).ok_or_else(|| "The list does not have this action.".to_owned())?;
+        if let Some(message) = self.impossible_actions().get(&action) {
+            return Err(message.clone());
+        }
+        let open = self.quick_action_popup.as_ref().filter(|open| open.list == list);
+        let popup = open.map(|open| open.popup.clone()).ok_or_else(|| "The menu of the quick actions is not on the screen yet.".to_owned())?;
+        let wanted = action.get().to_string();
+        let is_selected =
+            popup.update(context, |menu, menu_context| menu.select_row(|arguments| arguments.get("action") == Some(wanted.as_str()), menu_context));
+        if is_selected { Ok(()) } else { Err("The menu does not have a row for this action.".to_owned()) }
+    }
+
     /// Takes note of the row that is selected in `popup`, the open menu with the list `list`. When it is another one than before, what was asked for that is
     /// given up, and once it has been selected for a moment its changes are asked for.
     pub(crate) fn follow_selected_action(&mut self, list: QuickActionListId, popup: &Entity<MenuPopup>, context: &mut Context<'_, Self>) {

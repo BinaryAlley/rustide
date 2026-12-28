@@ -308,6 +308,25 @@ impl MenuPopup {
         context.notify();
     }
 
+    /// Selects the first row whose arguments `is_wanted` picks, also one of a submenu, which opens for that. Returns whether there is one that is available. A
+    /// row with a submenu of its own is selected without opening it.
+    pub fn select_row(&mut self, is_wanted: impl Fn(&CommandArguments) -> bool, context: &mut Context<'_, Self>) -> bool {
+        let MenuContent::Items(items) = &self.content else { return false };
+        let Some((parents, row)) = place_of_row(items, &is_wanted) else { return false };
+        let before = self.selection();
+        let kept = self.open_path.iter().zip(&parents).take_while(|(open, wanted)| open == wanted).count();
+        self.panel_scrolls.truncate(kept.saturating_add(1));
+        self.panel_scrolls.resize_with(parents.len().saturating_add(1), ScrollHandle::new);
+        self.open_path = parents;
+        self.highlight = RowHighlight::marking(Some(row));
+        self.follow_selection(&before);
+        if let Some(scroll) = self.panel_scrolls.last() {
+            scroll.scroll_to_item(row);
+        }
+        context.notify();
+        true
+    }
+
     /// Returns the arguments of the selected row, or `None` when none is, or one that runs no command. An owner that observes the menu hears of every change.
     pub fn selected_arguments(&self) -> Option<&CommandArguments> {
         let row = self.highlight.row()?;
@@ -881,6 +900,19 @@ fn typed_text(event: &KeyDownEvent) -> Option<&str> {
     let modifiers = event.keystroke.modifiers;
     let types = modifiers.control == modifiers.alt && !modifiers.platform;
     event.keystroke.key_char.as_deref().filter(|text| types && !text.is_empty() && !text.contains(char::is_control))
+}
+
+/// Returns where the first available row of `items` is whose arguments `is_wanted` picks: the rows whose submenus lead to it, and its own place in the last
+/// one.
+fn place_of_row(items: &[MenuItem], is_wanted: &impl Fn(&CommandArguments) -> bool) -> Option<(Vec<usize>, usize)> {
+    items.iter().enumerate().find_map(|(index, item)| {
+        if matches!(item, MenuItem::CommandRow(row) if row.is_available && is_wanted(&row.arguments)) {
+            return Some((Vec::new(), index));
+        }
+        let (mut parents, row) = place_of_row(item.submenu_items()?, is_wanted)?;
+        parents.insert(0, index);
+        Some((parents, row))
+    })
 }
 
 /// Returns `item`, which `is_in_submenu` or in the menu itself, resolved against the registered commands.

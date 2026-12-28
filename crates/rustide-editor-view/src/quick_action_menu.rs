@@ -16,6 +16,7 @@ use crate::{
     quick_action_application::{APPLY_QUICK_ACTION, register_apply_quick_action},
     quick_action_glyph::GlyphPlace,
     quick_action_help::register_quick_action_help,
+    selected_quick_action::register_select_quick_action,
 };
 
 /// Quick Actions and Refactorings... (QUICKACT-006).
@@ -31,7 +32,7 @@ pub(crate) const WAITING_KEY_CONTEXT: &str = "QuickActionsWaiting";
 #[derive(Debug)]
 pub(crate) struct QuickActionPopup {
     /// The list that it shows.
-    list: QuickActionListId,
+    pub(crate) list: QuickActionListId,
     /// The popup.
     pub(crate) popup: Entity<MenuPopup>,
     /// Follow its closing and its selected row.
@@ -73,6 +74,7 @@ pub(crate) fn register_quick_actions(app: &mut App) -> Result<(), CommandError> 
         |arguments: &CommandArguments, run_app: &mut App| target_editor(arguments.get("path"), run_app)?.update(run_app, EditorView::cancel_quick_actions);
     CommandDispatcher::register(app, cancel, Some(Rc::new(run_cancel)))?;
     register_quick_action_help(app)?;
+    register_select_quick_action(app)?;
     register_apply_quick_action(app)
 }
 

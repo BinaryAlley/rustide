@@ -308,6 +308,7 @@ const HARMLESS: &[&str] = &[
     "edit.rotate-primary-caret-down",
     "edit.rotate-primary-caret-up",
     "edit.select-all",
+    "edit.select-quick-action",
     "edit.set-line-to-go-to",
     "edit.skip-next-matching-caret",
     "edit.sort-lines",

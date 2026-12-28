@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{App, KeyDownEvent, Keystroke, Modifiers, MouseButton, TestAppContext, point, px};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, PressBeside, StatusMessage, TopLevelMenu, set_submenu_icon,
@@ -211,6 +211,36 @@ fn simulate_keystrokes_when_arrow_keys_are_pressed_should_go_to_the_rows_that_wo
         let message = window.update(|_, app| StatusMessage::text(app));
         assert_eq!(message.as_ref(), expected.unwrap_or_else(|| before.as_ref()), "{keys}");
         assert_eq!(events.borrow().len(), usize::from(expected.is_some()), "{keys}");
+    }
+}
+
+/// Covers QUICKACT-018: the row with the wanted arguments is selected, also in a submenu, which opens, and not one that is disabled or not there.
+#[test]
+fn select_row_when_the_owner_asks_for_a_row_should_select_only_one_that_is_available() {
+    let row = |place: &str| MenuCommandRow::new(CommandId::new("test.open")).with_argument("place", place);
+    let rows = vec![
+        MenuItem::CommandRow(row("first")),
+        MenuItem::Separator,
+        MenuItem::CommandRow(row("disabled").available_when(false)),
+        MenuItem::CommandRow(row("parent").with_children(vec![MenuItem::CommandRow(row("other")), MenuItem::CommandRow(row("child"))])),
+    ];
+    for (wanted, is_selected, selected) in
+        [("first", true, Some("first")), ("child", true, Some("child")), ("parent", true, None), ("disabled", false, None), ("nowhere", false, None)]
+    {
+        // Arrange
+        let mut context = TestAppContext::single();
+        context.update(register_commands).expect("the ids are new");
+        let (popup, window) = context.add_window_view(|window, popup_context| MenuPopup::new(rows.clone(), point(px(10.0), px(10.0)), window, popup_context));
+        window.run_until_parked();
+
+        // Act
+        let outcome = popup.update(window, |menu, menu_context| menu.select_row(|arguments| arguments.get("place") == Some(wanted), menu_context));
+        window.run_until_parked();
+
+        // Assert
+        let now = window.update(|_, app| popup.read(app).selected_arguments().and_then(|arguments| arguments.get("place")).map(str::to_owned));
+        assert_eq!((outcome, now.as_deref()), (is_selected, selected), "wanted: {wanted}");
+        assert_eq!(window.debug_bounds("menu-1").is_some(), wanted == "child", "wanted: {wanted}");
     }
 }
 

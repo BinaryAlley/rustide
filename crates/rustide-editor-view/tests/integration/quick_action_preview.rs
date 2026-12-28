@@ -4,7 +4,7 @@ use std::{fs, io, sync::Arc};
 
 use gpui::{Bounds, Modifiers, Pixels, point, px};
 use parking_lot::Mutex;
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_language::{
     ChangedText, Diagnostic, DiagnosticSeverity, DocumentDiagnostics, QuickActionChanges, QuickActionKind, QuickActionObstacle, fixtures::FakeLanguageService,
 };
@@ -19,6 +19,9 @@ use crate::{
 
 /// What finds the box in a window.
 const PREVIEW: &str = "quick-action-preview";
+
+/// The command that selects a row.
+const SELECT: &str = "edit.select-quick-action";
 
 /// What finds its heading.
 const HEADING: &str = "quick-action-preview-heading";
@@ -189,6 +192,90 @@ fn menu_when_the_action_of_the_row_is_not_possible_should_disable_it() {
     }
 }
 
+/// Selects the row of the action `action` of the list `list` with [`SELECT`], and lets it rest long enough.
+fn select_and_rest(shell: &mut SurfaceShell, list: &str, action: &str) -> CommandOutcome {
+    let outcome = shell.fixture.run(SELECT, &[("list", list), ("action", action)]);
+    press_and_rest(shell, "");
+    outcome
+}
+
+/// Covers QUICKACT-018: the command selects any row of the open menu, also one of a submenu, which opens for that and closes again, and shows its preview.
+#[test]
+fn select_quick_action_when_the_menu_is_open_should_select_the_row_and_show_its_preview() {
+    // Arrange
+    let (mut shell, service) = shell_with_actions(actions()).expect("the file opens");
+    press_and_rest(&mut shell, "ctrl-.");
+    answer_with_change(&mut shell, &service, 0);
+
+    for (action, has_submenu, has_preview) in [("4", true, true), ("3", true, true), ("2", false, false), ("1", false, true)] {
+        // Act
+        let calls = service.quick_action_changes_calls().len();
+        let outcome = select_and_rest(&mut shell, "0", action);
+        let before_the_answer = preview(&shell);
+        let asked =
+            service.quick_action_changes_calls().get(calls..).unwrap_or_default().iter().map(|(.., chosen)| chosen.get().to_string()).collect::<Vec<_>>();
+        if has_preview {
+            answer_with_change(&mut shell, &service, calls);
+        }
+
+        // Assert
+        assert_eq!((outcome, before_the_answer), (CommandOutcome::Completed, None), "action: {action}");
+        assert_eq!(asked, if has_preview { vec![action.to_owned()] } else { Vec::new() }, "action: {action}");
+        let shown = preview(&shell).and_then(|shown| shown.get("action").map(ToString::to_string));
+        assert_eq!(shown, has_preview.then(|| action.to_owned()), "action: {action}");
+        assert_eq!(bounds(&mut shell, "menu-1").is_some(), has_submenu, "action: {action}");
+        assert_eq!(shell.fixture.text(), SAMPLE, "action: {action}");
+    }
+}
+
+/// Covers QUICKACT-018 and QUICKACT-009: the keys go on from the row that the command has selected.
+#[test]
+fn select_quick_action_when_a_key_follows_should_be_where_the_key_goes_on() {
+    // Arrange
+    let (mut shell, service) = shell_with_actions(actions()).expect("the file opens");
+    press_and_rest(&mut shell, "ctrl-.");
+    let selected = select_and_rest(&mut shell, "0", "4");
+
+    // Act
+    shell.window.simulate_keystrokes("enter");
+    shell.draw();
+
+    // Assert
+    assert_eq!(selected, CommandOutcome::Completed);
+    assert_eq!(service.quick_action_changes_calls().last().map(|(.., chosen)| chosen.get()), Some(4));
+    assert_eq!(shell.fixture.state().pointer("/quickActions/isMenuOpen"), Some(&json!(false)));
+}
+
+/// Covers QUICKACT-018 and QUICKACT-027: without the open menu, for an older list, and for an action that is not there or not possible, a sentence says why
+/// nothing is selected.
+#[test]
+fn select_quick_action_when_there_is_no_such_row_should_say_why() {
+    let cases = [
+        ("a closed menu", false, ("0", "1"), "not open"),
+        ("another list", true, ("5", "1"), "does not fit the code any more"),
+        ("no such action", true, ("0", "9"), "does not have this action"),
+        ("no number", true, ("0", "x"), "action must be a whole number"),
+        ("an action that is not possible", true, ("0", "1"), "changes nothing"),
+    ];
+    for (case, is_open, (list, action), expected) in cases {
+        // Arrange
+        let (mut shell, service) = shell_with_actions(actions()).expect("the file opens");
+        if is_open {
+            press_and_rest(&mut shell, "ctrl-.");
+            service.answer_quick_action_changes_with(0, Ok(QuickActionChanges::Nothing));
+            shell.draw();
+        }
+        let calls = service.quick_action_changes_calls().len();
+
+        // Act
+        let outcome = select_and_rest(&mut shell, list, action);
+
+        // Assert
+        assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains(expected)), "case: {case}, {outcome:?}");
+        assert_eq!(service.quick_action_changes_calls().len(), calls, "case: {case}");
+    }
+}
+
 /// Returns the shell with the preview of the first action, whose diagnostic has the help address `help`, and the pages that are opened.
 fn shell_with_help(help: Option<&str>) -> Option<(SurfaceShell, Arc<FakeLanguageService>, Arc<RecordedPages>)> {
     let (mut shell, service) = shell_with_actions(actions()).ok()?;
@@ -264,7 +351,7 @@ fn open_help_when_an_agent_asks_for_it_should_be_refused() {
     shell.fixture.settle();
 
     // Assert
-    assert!(!matches!(outcome, rustide_commands::CommandOutcome::Completed), "{outcome:?}");
+    assert!(!matches!(outcome, CommandOutcome::Completed), "{outcome:?}");
     assert!(pages.0.lock().is_empty());
 }
 
