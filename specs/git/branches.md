@@ -173,7 +173,8 @@ another. The branch tree of the Git Repository window offers the same commands
 
 ### Automation
 
-- **GITBRANCH-070** (stage 3, or the stage in the table) — Commands. `branch` is a name as the picker shows it:
+- **GITBRANCH-070** (stage 3, or the stage in the table) — Commands. `branch` is a name as the picker shows it,
+  or a whole one (GITBRANCH-073):
 
   | Command | Arguments | Stage |
   |---|---|---|
@@ -195,6 +196,17 @@ another. The branch tree of the Git Repository window offers the same commands
 - **GITBRANCH-072** (stage 3) — The list is read when the picker or the branch tree is first opened and after each
   change of the repository's data, away from the UI thread. The picker opens at once and fills when the list arrives;
   with 10,000 branches it filters within one frame for each typed letter (decision).
+- **GITBRANCH-073** (stage 3) — **Equal names.** A branch of this repository can be called like one of the server, such as
+  a local `origin/topic` beside the server's `topic`, and a tag like either. Then (decision, 2026-12-28):
+  - What is chosen in a window (a row, its menu, the "Based on:" list) is what the action is done to, and the others stay
+    as they are. Questions, messages and the message of a merge show the name as the row does.
+  - Every command that takes a branch, or a commit that can be a branch, also takes a whole name:
+    `refs/heads/origin/topic` for the branch of this repository, `refs/remotes/origin/topic` for the one of the server.
+    `based-on` of `git.new-branch`, `branch` of `git.rebase-onto-branch` and `commit` take `refs/tags/...` for a tag too.
+  - A short name is not refused. It stands for the branch of this repository, then for the one of the server, then for
+    what else Git knows by it, so a branch goes before a tag. The question before the action says what it is about.
+  - Deleting needs of an agent what the branch needs that the name stands for: Commit here, Push on the server
+    (GITBASE-087).
 
 ## Icons
 
@@ -234,7 +246,8 @@ border.
 - **No branch yet**, in a repository without commits: the box shows the name the first branch will have; the list is
   empty; New Branch is disabled (inferred).
 - **No remote**: the Remotes tab says "This repository has no server." (decision).
-- **A branch and a tag with the same name**: commands always mean the branch (decision).
+- **A branch and a tag with the same name**: commands always mean the branch (decision), unless the tag is named whole
+  or chosen in a window (GITBRANCH-073).
 - **The picker in a narrow window**: it keeps its width and moves left as far as needed to stay on the screen
   (inferred).
 - **The branch is switched by another program** while the picker is open: the list stays and the bold name moves.

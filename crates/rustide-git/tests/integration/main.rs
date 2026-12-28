@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-git`.
 
+mod actions_on_equal_names;
 mod agent_configured_programs;
 mod agent_folders;
 mod agent_folders_answers;

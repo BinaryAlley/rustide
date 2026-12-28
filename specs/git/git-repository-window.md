@@ -59,6 +59,8 @@ THEMEDARK-175 to THEMEDARK-183.
   The two names are those of the chosen and of the current branch. For the current branch Checkout, Merge, Rebase,
   Cherry-Pick, Delete and Compare are disabled (observed). A branch of the server has no Unset Upstream Branch and no
   Rename, and Pull, Push and Sync are disabled (observed). On a folder of server branches only Fetch works (observed).
+  Each row of the menu acts on the branch it was opened on, also when another branch or a tag has its name
+  (GITBRANCH-073; decision, 2026-12-28).
 - **GITHISTORY-017** (stage 6) — **A double click or Enter on a branch** does not check it out. This is the setting
   `git.check-out-branches-with-double-click-or-enter` (options page, "Automatically check out branches with double-click
   or Enter key"), **off by default** (operator, 2026-12-18; capture). It is for the user only (OPTIONS-081), since off
@@ -74,7 +76,8 @@ THEMEDARK-175 to THEMEDARK-183.
   - The setting is about this window only. In the branch picker a click on a row is the choice of a branch and checks it
     out (GITBRANCH-020) (decision).
 - **GITHISTORY-014** (stage 6) — **A tag's context menu**: Checkout Tip Commit (--detach); New Local Branch From...,
-  Rebase the current branch onto it, Reset ▸, Cherry-Pick, Delete (Del); View History; Push (observed).
+  Rebase the current branch onto it, Reset ▸, Cherry-Pick, Delete (Del); View History; Push (observed). They act on the
+  tag, also when a branch has its name (GITBRANCH-073; decision, 2026-12-28).
 - **GITHISTORY-015** (stage 6) — **Several branches at once:** an eye button appears at the right of a branch under the
   pointer, and stays on the branches shown; it adds the branch's commits to the history, or takes them out again
   (observed). The history then has the single band "Local History", without links, and Show Outgoing / Incoming Only is
@@ -294,7 +297,7 @@ THEMEDARK-175 to THEMEDARK-183.
 
 ### Automation
 
-- **GITHISTORY-090** (stage 6) — Commands:
+- **GITHISTORY-090** (stage 6) — Commands. A `branch`, and a `commit` that names one, can be whole (GITBRANCH-073):
 
   | Commands | Arguments |
   |---|---|
