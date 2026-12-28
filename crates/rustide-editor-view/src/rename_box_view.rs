@@ -63,7 +63,7 @@ fn rename_box(open: &RenameBox, theme: &Theme, window: &Window, context: &Contex
         .debug_selector(|| "rename-box-field".to_owned())
         .min_w(to_pixels(metrics.rename_box_field_minimum_width))
         .h(to_pixels(metrics.rename_box_field_height))
-        .px(to_pixels(metrics.dialog_text_box_text_inset))
+        .px(to_pixels(metrics.rename_box_field_text_inset))
         .border(border)
         .border_color(to_color(colors.rename_box_field_border))
         .child(open.field.clone());

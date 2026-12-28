@@ -340,7 +340,7 @@ fn dark_theme_when_called_should_set_completion_text_and_glyphs_apart_from_the_l
 #[test]
 fn dark_theme_when_called_should_size_the_completion_list_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, SizeToken, LogicalPixels); 34] = [
+    let cases: [(&str, SizeToken, LogicalPixels); 35] = [
         ("COMPLETION-103 row height", |metrics| metrics.completion_row_height, LogicalPixels::new(20.0)),
         ("COMPLETION-107 border", |metrics| metrics.completion_border_width, LogicalPixels::new(1.0)),
         ("COMPLETION-105 icon column", |metrics| metrics.completion_icon_column_width, LogicalPixels::new(19.0)),
@@ -369,6 +369,7 @@ fn dark_theme_when_called_should_size_the_completion_list_with_its_measured_valu
         ("THEMEDARK-600 rename box bottom inset", |metrics| metrics.rename_box_bottom_inset, LogicalPixels::new(3.0)),
         ("THEMEDARK-600 rename box field height", |metrics| metrics.rename_box_field_height, LogicalPixels::new(18.0)),
         ("THEMEDARK-600 rename box field width", |metrics| metrics.rename_box_field_minimum_width, LogicalPixels::new(168.0)),
+        ("THEMEDARK-600 rename box field text inset", |metrics| metrics.rename_box_field_text_inset, LogicalPixels::new(2.0)),
         ("THEMEDARK-600 rename box row height", |metrics| metrics.rename_box_row_height, LogicalPixels::new(16.0)),
         ("THEMEDARK-600 rename box row gap", |metrics| metrics.rename_box_row_gap, LogicalPixels::new(3.0)),
         ("THEMEDARK-600 rename box keys gap", |metrics| metrics.rename_box_keys_gap, LogicalPixels::new(7.0)),

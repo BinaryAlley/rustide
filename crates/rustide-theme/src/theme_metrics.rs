@@ -493,6 +493,8 @@ pub struct ThemeMetrics {
     pub rename_box_field_height: LogicalPixels,
     /// How wide the field is at least (THEMEDARK-600).
     pub rename_box_field_minimum_width: LogicalPixels,
+    /// The space between the border of the field and its text (THEMEDARK-600).
+    pub rename_box_field_text_inset: LogicalPixels,
     /// How high each row of text below the field is (THEMEDARK-600).
     pub rename_box_row_height: LogicalPixels,
     /// The space above such a row (THEMEDARK-600).

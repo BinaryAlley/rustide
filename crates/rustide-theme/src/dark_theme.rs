@@ -700,6 +700,7 @@ const fn dark_metrics() -> ThemeMetrics {
         rename_box_bottom_inset: LogicalPixels::new(3.0),
         rename_box_field_height: LogicalPixels::new(18.0),
         rename_box_field_minimum_width: LogicalPixels::new(168.0),
+        rename_box_field_text_inset: LogicalPixels::new(2.0),
         rename_box_row_height: LogicalPixels::new(16.0),
         rename_box_row_gap: LogicalPixels::new(3.0),
         rename_box_keys_gap: LogicalPixels::new(7.0),

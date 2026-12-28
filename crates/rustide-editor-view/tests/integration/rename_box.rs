@@ -509,6 +509,42 @@ fn rename_when_the_box_opens_should_lie_below_the_name_inside_the_text_area() {
     assert!(last.bottom() <= area.bottom() && last.bottom() > area.bottom() - px(60.0), "it is at the lower edge");
 }
 
+/// Covers RENAME-001 and RENAME-035: of several carets or a selection the main caret counts, which may stand directly before or behind the name.
+#[test]
+fn rename_when_something_is_selected_should_take_the_name_at_the_main_caret() {
+    for (anchor, head, has_second_caret) in [(0, 6, false), (12, 21, false), (17, 17, true)] {
+        // Arrange
+        let mut shell = RenameShell::new().expect("the file opens");
+        select(&shell.renaming.fixture, anchor, head);
+        if has_second_caret {
+            shell.renaming.fixture.run("edit.insert-next-matching-caret", &[]);
+        }
+
+        // Act
+        shell.press("f2");
+
+        // Assert
+        assert_eq!(shell.values(&["oldName"]), [json!("Cart")], "{anchor} to {head}");
+        assert_eq!(shell.renaming.service.rename_places_calls().len(), 1);
+    }
+}
+
+/// Covers RENAME-035: a document that is not on the screen gets no box.
+#[test]
+fn rename_when_the_document_is_hidden_should_say_so() {
+    // Arrange
+    let mut shell = RenameShell::new().expect("the file opens");
+    let path = shell.renaming.cart.to_string_lossy().into_owned();
+    shell.renaming.fixture.open("Other.txt", "x\n").expect("the other file opens");
+
+    // Act
+    let outcome = shell.run_for(CommandOrigin::User, "edit.rename", &[("path", &path)]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Failed { message: "The document is not on the screen.".to_owned() });
+    assert_eq!((shell.state(), shell.renaming.service.rename_places_calls().len()), (Value::Null, 0));
+}
+
 /// Covers RENAME-035: a command without an open rename says so.
 #[test]
 fn commands_of_the_box_when_no_rename_is_open_should_fail() {
