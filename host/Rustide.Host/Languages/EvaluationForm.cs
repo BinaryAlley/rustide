@@ -19,14 +19,14 @@ internal sealed record EvaluationForm
     private const int Literal = Unary - 1;
 
     private readonly IReadOnlyList<EvaluationPart> _parts;
-    private readonly bool _hasLiterals;
+    private readonly ITypeSymbol? _type;
 
     private EvaluationForm(EvaluationStep step, IReadOnlyList<EvaluationPart> parts, int binding, ITypeSymbol? type)
     {
         Step = step;
         _parts = parts;
         Binding = binding;
-        _hasLiterals = ExpressionTypes.HasLiterals(type);
+        _type = type;
         MayBeNull = type?.SpecialType == SpecialType.System_String;
     }
 
@@ -49,7 +49,7 @@ internal sealed record EvaluationForm
     public (EvaluationForm HasValue, EvaluationForm Value)? Nullable { get; private init; }
 
     /// <summary>Whether the result can stand in a text as a literal of exactly its type.</summary>
-    public bool CanBeLiteral => _hasLiterals && !MayBeNull;
+    public bool CanBeLiteral => ExpressionTypes.HasLiterals(_type) && !MayBeNull;
 
     /// <summary>Whether it is no text of its own but only the result of a step.</summary>
     public bool IsOneStep => _parts is [{ Step: not null }];
@@ -152,15 +152,16 @@ internal sealed record EvaluationForm
     /// Returns the form for a text around <paramref name="pieces"/>, whose operands stand in the order in which C# runs them.
     /// <para>
     /// The steps in a text run before the text itself. Where that would change what an operand in front of a step finds or does, the operand becomes a step
-    /// too, which only a value that has literals can be (EXPREAD-003).
+    /// too, which only a value can be that has literals or a <see cref="NumberCarrier"/> (EXPREAD-003).
     /// </para>
     /// </summary>
+    /// <param name="framework">The methods that can carry the result of a step.</param>
     /// <param name="type">The type of the whole.</param>
     /// <param name="binding">How strongly the whole holds together.</param>
     /// <param name="hasEffects">Whether the operation itself can change something, whatever its operands do.</param>
     /// <param name="pieces">The text and the operands.</param>
     /// <returns>The form, or <see langword="null"/> when no text runs the operands in their order, or when an operand is a step whose result is no literal.</returns>
-    public static EvaluationForm? Around(ITypeSymbol? type, int binding, bool hasEffects, params ReadOnlySpan<Piece> pieces)
+    public static EvaluationForm? Around(ProgramFramework framework, ITypeSymbol? type, int binding, bool hasEffects, params ReadOnlySpan<Piece> pieces)
     {
         List<EvaluationPart> parts = [];
         bool isStepBehind = false;
@@ -176,9 +177,19 @@ internal sealed record EvaluationForm
             }
             hasEffects |= operand.HasEffects;
             bool becomesStep = isStepBehind && !operand.IsSteady && !operand.IsOneStep && (operand.HasEffects || isStepWithEffectsBehind);
-            if ((becomesStep || operand.IsOneStep) && !operand.CanBeLiteral)
+            if (becomesStep || operand.IsOneStep)
             {
-                return null;
+                if (operand.CarriedParts(framework, piece.LeastBinding) is { } carried)
+                {
+                    parts.AddRange(carried.Reverse());
+                    isStepBehind = true;
+                    isStepWithEffectsBehind |= operand.HasEffects;
+                    continue;
+                }
+                if (!operand.CanBeLiteral)
+                {
+                    return null;
+                }
             }
             bool needsBrackets = (becomesStep ? Literal : operand.Binding) < piece.LeastBinding;
             if (needsBrackets)
@@ -208,6 +219,15 @@ internal sealed record EvaluationForm
         EvaluationStep step = new EvaluationStep.Ask(joined, ExpressionTypes.CanHoldException(type));
         return new EvaluationForm(step, joined, binding, type) { HasEffects = hasEffects };
     }
+
+    /// <summary>
+    /// Returns the text around this as a step whose result is written in a form that keeps it exactly, or <see langword="null"/> when its literal does that or
+    /// nothing does. An enum made of its number is of use only in front of a member, for which it has to hold together as a name does.
+    /// </summary>
+    private EvaluationPart[]? CarriedParts(ProgramFramework framework, int leastBinding) =>
+        framework.CarrierOf(_type) is { } carrier && carrier.IsNeededFor(Step) && (carrier.IsArgument || leastBinding == Primary) && carrier.Carried(Step) is { } carried
+            ? [EvaluationPart.OfText(carrier.Back), EvaluationPart.OfStep(carried), EvaluationPart.OfText(")")]
+            : null;
 
     /// <summary>Returns <paramref name="parts"/> with texts beside each other made one.</summary>
     private static List<EvaluationPart> Joined(List<EvaluationPart> parts)

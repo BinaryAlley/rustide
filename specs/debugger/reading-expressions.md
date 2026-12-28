@@ -84,6 +84,10 @@ typed first. It gives the compiler's own message for what is wrong, and for the 
   | arguments left out or with names | written out, if this keeps the order in which those with effects run |
   | extension methods, type arguments that were left out | static call; written out |
   | text with `$` | texts joined with `+`, with `ToString` and its format |
+  | the result of a step in a text that is a `double` or a `float`, which the debugger shows with too few digits | its bits, `DoubleToInt64Bits` or `SingleToUInt32Bits`, and `Int64BitsToDouble` or `UInt32BitsToSingle` around the step (tried, also for a zero with a sign) |
+  | the same for `byte`, `sbyte`, `short` and `ushort`, which have no literals | the step as an `int`, and `CreateTruncating<int>` around it (tried) |
+  | the same for an enum that is built on `int` | the step as `value__`, and `Unsafe.BitCast<int, T>` around it, in front of a member and to be set only (EXPREAD-021, tried) |
+  | the same for a nullable value | none: it is `notEvaluable` with `other`, unless it can be taken apart by `get_HasValue()` |
   | `null` as an argument, or to be set | `System.Runtime.CompilerServices.Unsafe.As<T>(null)` |
 - **EXPREAD-021** — **Arguments.** Each must have exactly the type of its parameter. Where C# converts a number to a wider one, the argument gets the form of that cast (EXPREAD-020); any other conversion makes the call an `argument` that cannot be done. A constant of an enum, the result of a method that is an enum, and a value in an
   `object` are never given as arguments in any form but one that arrives rightly: `System.Enum.GetValues<T>()[n]` for a constant.

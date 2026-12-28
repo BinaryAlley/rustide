@@ -336,17 +336,17 @@ internal sealed partial class EvaluationPlanner
             // Without a value this throws, which only the value of the program itself does.
             EvaluationForm? value = form.Nullable is { } known
                 ? known.HasValue.Constant == "true" ? known.Value : null
-                : EvaluationForm.Around(innerFrom, EvaluationForm.Primary, false, Piece.Of(form, EvaluationForm.Primary), ".get_Value()");
+                : TriedAround(innerFrom, EvaluationForm.Primary, false, Piece.Of(form, EvaluationForm.Primary), ".get_Value()");
             return value is null ? null : ConvertedOf(value, innerFrom, to, isChecked);
         }
         if (ExpressionTypes.NumberOfEnum(from) is { } fromNumber)
         {
-            return EvaluationForm.Around(fromNumber, EvaluationForm.Primary, false, Piece.Of(form, EvaluationForm.Primary), ".value__") is { } number ? ConvertedOf(number, fromNumber, to, isChecked) : null;
+            return TriedAround(fromNumber, EvaluationForm.Primary, false, Piece.Of(form, EvaluationForm.Primary), ".value__") is { } number ? ConvertedOf(number, fromNumber, to, isChecked) : null;
         }
         if (ExpressionTypes.NumberOfEnum(to) is { } toNumber)
         {
             return framework.EnumFromNumberOf(to) is { } call && ConvertedOf(form, from, toNumber, isChecked) is { } number
-                ? EvaluationForm.Around(to, EvaluationForm.Primary, false, call, Piece.Of(number), ")")
+                ? TriedAround(to, EvaluationForm.Primary, false, call, Piece.Of(number), ")")
                 : null;
         }
         return ExpressionTypes.IsNumber(from) && ExpressionTypes.IsNumber(to) ? CastOf(form, from, to, isChecked) : null;
@@ -357,7 +357,7 @@ internal sealed partial class EvaluationPlanner
     {
         if (framework.ConversionBetween(from, to).IsImplicit && WideningOf(to) is (string sign, int binding))
         {
-            return EvaluationForm.Around(to, binding, false, Piece.Of(form, binding), sign);
+            return TriedAround(to, binding, false, Piece.Of(form, binding), sign);
         }
         // The debugger does not hand over a number that is smaller than `int` to a method with a type argument.
         bool isSmall = from.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char;
@@ -371,7 +371,7 @@ internal sealed partial class EvaluationPlanner
         {
             return CastOf(form, from, framework.Int32, isChecked) is { } whole ? CastOf(whole, framework.Int32, to, isChecked) : null;
         }
-        return framework.CastOf(from, to, isChecked) is { } call ? EvaluationForm.Around(to, EvaluationForm.Primary, false, call, Piece.Of(form), ")") : null;
+        return framework.CastOf(from, to, isChecked) is { } call ? TriedAround(to, EvaluationForm.Primary, false, call, Piece.Of(form), ")") : null;
     }
 
     /// <summary>Returns the calculation that changes only the type of a number that fits, or <see langword="null"/> for a type that no calculation has.</summary>

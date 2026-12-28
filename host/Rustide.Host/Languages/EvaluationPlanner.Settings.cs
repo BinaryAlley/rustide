@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Rustide.Host.Protocol;
+using Piece = Rustide.Host.Languages.EvaluationForm.Piece;
 
 namespace Rustide.Host.Languages;
 
@@ -142,14 +143,17 @@ internal sealed partial class EvaluationPlanner
         // The debugger looks for the target and for the value at once, where C# looks for the target first.
         bool isInOrder = !(form.HasEffects && !value.IsSteady) && !(value.HasEffects && !IsSteadyPlace(target));
         ITypeSymbol inner = ExpressionTypes.ValueOfNullable(type) ?? type;
-        // The result of any other step is set as the literal that it is.
-        bool canBeSet = value.Step is EvaluationStep.Ask or EvaluationStep.Constant || (!value.MayBeNull && (ExpressionTypes.HasLiterals(inner) || ExpressionTypes.IsNumber(inner)));
+        // The result of any other step is set as the literal that it is, unless that would not be exact. A nullable value can be `null`, which nothing carries.
+        bool isCarried = value.IsOneStep && framework.CarrierOf(type) is { } carrier && carrier.IsNeededFor(value.Step);
+        bool canBeSet = value.Step is EvaluationStep.Ask or EvaluationStep.Constant || isCarried || (!value.MayBeNull && (ExpressionTypes.HasLiterals(inner) || ExpressionTypes.IsNumber(inner)));
         if (form.Text is not { } text || !isInOrder || !canBeSet)
         {
             Fail(ExpressionConstruct.Other);
             return null;
         }
-        return new EvaluationStep.Set(text, value.Step);
+        return isCarried
+            ? Around(type, EvaluationForm.Primary, false, Piece.Of(value, EvaluationForm.Primary)) is { } carried ? new EvaluationStep.Set(text, carried.Step) : null
+            : new EvaluationStep.Set(text, value.Step);
     }
 
     /// <summary>Returns whether <paramref name="target"/> stays the same place, whatever the value that it gets does.</summary>

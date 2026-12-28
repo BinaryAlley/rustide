@@ -157,8 +157,8 @@ internal sealed partial class EvaluationPlanner
             return known;
         }
         return !form.HasEffects
-            && EvaluationForm.Around(framework.Boolean, EvaluationForm.Primary, false, Piece.Of(form, EvaluationForm.Primary), ".get_HasValue()") is { } hasValue
-            && EvaluationForm.Around(inner, EvaluationForm.Primary, false, Piece.Of(form, EvaluationForm.Primary), ".get_Value()") is { } value
+            && TriedAround(framework.Boolean, EvaluationForm.Primary, false, Piece.Of(form, EvaluationForm.Primary), ".get_HasValue()") is { } hasValue
+            && TriedAround(inner, EvaluationForm.Primary, false, Piece.Of(form, EvaluationForm.Primary), ".get_Value()") is { } value
             ? (hasValue, value)
             : null;
     }

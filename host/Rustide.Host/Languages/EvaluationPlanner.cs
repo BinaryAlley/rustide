@@ -70,7 +70,10 @@ internal sealed partial class EvaluationPlanner(IReadOnlySet<IOperation> hidden,
 
     /// <summary>Returns the form for a text around operands, or notes that no text runs them in the order of C#.</summary>
     private EvaluationForm? Around(ITypeSymbol? type, int binding, bool hasEffects, params ReadOnlySpan<Piece> pieces) =>
-        EvaluationForm.Around(type, binding, hasEffects, pieces) ?? Fail(ExpressionConstruct.Other);
+        TriedAround(type, binding, hasEffects, pieces) ?? Fail(ExpressionConstruct.Other);
+
+    private EvaluationForm? TriedAround(ITypeSymbol? type, int binding, bool hasEffects, params ReadOnlySpan<Piece> pieces) =>
+        EvaluationForm.Around(framework, type, binding, hasEffects, pieces);
 
     private EvaluationForm? ConstantOf(object? value, ITypeSymbol? type)
     {

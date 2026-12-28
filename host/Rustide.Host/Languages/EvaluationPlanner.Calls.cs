@@ -231,7 +231,8 @@ internal sealed partial class EvaluationPlanner
         bool canBeExact = wanted is { TypeKind: TypeKind.Class or TypeKind.Struct or TypeKind.Array or TypeKind.Delegate or TypeKind.Enum, IsAbstract: false }
             && wanted.SpecialType != SpecialType.System_Object
             && ExpressionTypes.ValueOfNullable(wanted) is null;
-        return canBeExact && (!form.IsOneStep || form.CanBeLiteral) ? form : Fail(ExpressionConstruct.Argument);
+        bool canArrive = !form.IsOneStep || form.CanBeLiteral || framework.CarrierOf(wanted) is { IsArgument: true };
+        return canBeExact && canArrive ? form : Fail(ExpressionConstruct.Argument);
     }
 
     private EvaluationForm? ConstantArgumentOf(object? constant, ITypeSymbol? type, ITypeSymbol wanted)

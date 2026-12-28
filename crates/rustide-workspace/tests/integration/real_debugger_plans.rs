@@ -253,3 +253,70 @@ fn evaluate_plan_when_several_wait_in_a_real_program_should_run_them_in_order_an
     let is_typed = |event: &DebugSessionEvent| matches!(event, DebugSessionEvent::ExpressionEvaluated { number: 7, answer: ExpressionAnswer::Value { text, .. } } if text == "2");
     assert_eq!(paused.driven.events.iter().filter(|event| is_typed(event)).count(), 1, "{:?}", paused.driven.events);
 }
+
+/// A program with values of the types that C# has no literal for, or whose digits the debugger rounds. It is paused on [`VALUES_LINE`].
+const VALUES: &str = "namespace River.Gate;
+
+internal enum Load { Empty, Half = 5, Full = -7 }
+
+internal static class Program
+{
+    private static string Show(float value) { return \"float \" + value.ToString(\"R\", System.Globalization.CultureInfo.InvariantCulture); }
+    private static string Show(double value) { return \"double \" + value.ToString(\"R\", System.Globalization.CultureInfo.InvariantCulture); }
+    private static string Show(byte value) { return \"byte \" + value; }
+    private static string Show(sbyte value) { return \"sbyte \" + value; }
+    private static string Show(short value) { return \"short \" + value; }
+    private static string Show(ushort value) { return \"ushort \" + value; }
+    private static void Main()
+    {
+        float light = -0.1f;
+        double tenth = 0.1;
+        float zero = -0f;
+        double none = -0.0;
+        byte small = 200;
+        sbyte smallest = -100;
+        short low = -3;
+        ushort high = 65000;
+        Load load = Load.Full;
+        System.Console.WriteLine(Show(light) + Show(tenth) + Show(zero) + Show(none) + Show(small) + Show(smallest) + Show(low) + Show(high) + load);
+    }
+}
+";
+
+/// The line of [`VALUES`], counted from one, on which it is paused.
+const VALUES_LINE: u32 = 24;
+
+/// Covers EXPREAD-003 and EXPREAD-020 with the debugger that Rustide ships: a number without a literal arrives exactly when it is written as its bits, or as a
+/// wider number, and turned back in the text.
+#[test]
+fn evaluate_plan_when_a_real_value_has_no_literal_should_hand_it_over_exactly() {
+    // Arrange
+    let mut paused = PausedProgram::of(VALUES, VALUES_LINE).expect("the program pauses");
+    let text = |text: &str| EvaluationPart::Text(text.to_owned());
+    let around = |before: &str, step: &str, behind: &str| EvaluationStep::Ask {
+        parts: vec![text(before), EvaluationPart::Step(ask(step)), text(behind)],
+        may_be_exception: false,
+    };
+    let back = |type_name: &str| format!("Show(System.{type_name}.CreateTruncating<int>(");
+    let cases = [
+        ("float", around("Show(System.BitConverter.UInt32BitsToSingle(", "System.BitConverter.SingleToUInt32Bits(light)", "))"), "\"float -0.1\""),
+        ("double", around("Show(System.BitConverter.Int64BitsToDouble(", "System.BitConverter.DoubleToInt64Bits(tenth)", "))"), "\"double 0.1\""),
+        ("float zero", around("Show(System.BitConverter.UInt32BitsToSingle(", "System.BitConverter.SingleToUInt32Bits(zero)", "))"), "\"float -0\""),
+        ("double zero", around("Show(System.BitConverter.Int64BitsToDouble(", "System.BitConverter.DoubleToInt64Bits(none)", "))"), "\"double -0\""),
+        ("constant zero", around("Show(System.BitConverter.Int64BitsToDouble(", "System.BitConverter.DoubleToInt64Bits(-0.0)", "))"), "\"double -0\""),
+        ("byte", around(&back("Byte"), "small + 0", "))"), "\"byte 200\""),
+        ("sbyte", around(&back("SByte"), "smallest + 0", "))"), "\"sbyte -100\""),
+        ("short", around(&back("Int16"), "low + 0", "))"), "\"short -3\""),
+        ("ushort", around(&back("UInt16"), "high + 0", "))"), "\"ushort 65000\""),
+        ("enum number", around("System.Runtime.CompilerServices.Unsafe.BitCast<int, River.Gate.Load>(", "load.value__", ").value__"), "-7"),
+        ("enum text", around("System.Runtime.CompilerServices.Unsafe.BitCast<int, River.Gate.Load>(", "load.value__", ").ToString()"), "\"Full\""),
+    ];
+
+    for (case, plan, expected) in cases {
+        // Act
+        let answer = evaluate(&mut paused, plan);
+
+        // Assert
+        assert_eq!(told(answer.as_ref()).map(|(text, _)| text), Some(expected), "{case}: {answer:?}");
+    }
+}

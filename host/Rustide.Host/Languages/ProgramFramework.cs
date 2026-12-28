@@ -12,6 +12,7 @@ internal sealed class ProgramFramework(Compilation compilation)
 {
     private const string Unsafe = "System.Runtime.CompilerServices.Unsafe";
     private const string Decimal = "System.Decimal";
+    private const string BitConverter = "System.BitConverter";
 
     /// <summary>The type of truth values.</summary>
     public ITypeSymbol Boolean { get; } = compilation.GetSpecialType(SpecialType.System_Boolean);
@@ -103,6 +104,27 @@ internal sealed class ProgramFramework(Compilation compilation)
             ? $"{ownerName}.{name}<{argument}>("
             : null;
     }
+
+    /// <summary>
+    /// Returns how a number of <paramref name="type"/> that a step has told gets into a text exactly, or <see langword="null"/> for a type whose literals do that
+    /// and for one that nothing carries.
+    /// </summary>
+    /// <param name="type">The type.</param>
+    /// <returns>What carries it.</returns>
+    public NumberCarrier? CarrierOf(ITypeSymbol? type) => type switch
+    {
+        { SpecialType: SpecialType.System_Double } => CarrierByBits("DoubleToInt64Bits", "Int64BitsToDouble"),
+        { SpecialType: SpecialType.System_Single } => CarrierByBits("SingleToUInt32Bits", "UInt32BitsToSingle"),
+        { SpecialType: SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16 } =>
+            CastOf(Int32, type, false) is { } cast ? new NumberCarrier("(", ") + 0", cast, false, true) : null,
+        { TypeKind: TypeKind.Enum } => EnumFromNumberOf(type) is { } made ? new NumberCarrier("(", ").value__", made, false, false) : null,
+        _ => null,
+    };
+
+    private NumberCarrier? CarrierByBits(string toBits, string fromBits) =>
+        Has(BitConverter, toBits, method => method.Parameters.Length == 1) && Has(BitConverter, fromBits, method => method.Parameters.Length == 1)
+            ? new NumberCarrier($"{BitConverter}.{toBits}(", ")", $"{BitConverter}.{fromBits}(", true, true)
+            : null;
 
     private bool Has(string type, string name, Func<IMethodSymbol, bool> isWanted) =>
         compilation.GetTypesByMetadataName(type).Any(found => found.GetMembers(name).OfType<IMethodSymbol>().Any(method => method.DeclaredAccessibility == Accessibility.Public && isWanted(method)));
