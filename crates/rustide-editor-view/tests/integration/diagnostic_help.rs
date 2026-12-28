@@ -11,7 +11,6 @@ use rustide_user_interface::{CommandDispatcher, WebPages};
 use serde_json::json;
 
 use crate::{
-    quick_action_menu::AgentInFolder,
     quick_action_preview::RecordedPages,
     quick_actions::action,
     symbol_information::{CART, PointerShell, SAMPLE},
@@ -117,20 +116,4 @@ fn box_when_the_message_is_long_should_wrap_as_without_the_link() {
     assert!(drawn.size.height.as_f32() > Theme::dark().metrics.symbol_information_line_height.get() * 1.5, "it wraps: {drawn:?}");
     assert_eq!(with_link.shown(), without_link.shown());
     assert_eq!(with_link.shown().pointer("/sections/0/text"), Some(&json!(format!("CS0246: {message}"))));
-}
-
-/// Covers DIAG-064 and AGENTS.md rule 63: it starts a browser, so an agent needs a permission that it does not have at first.
-#[test]
-fn open_diagnostic_help_when_an_agent_asks_for_it_should_be_refused() {
-    // Arrange
-    let (shell, pages) = shell_with_help(Some(HELP), "Nothing is called so.");
-    let agent = AgentInFolder::new(&shell.shell.fixture);
-
-    // Act
-    let outcome = agent.run(&shell.shell.fixture, OPEN_HELP);
-    shell.shell.fixture.settle();
-
-    // Assert
-    assert!(!matches!(outcome, CommandOutcome::Completed), "{outcome:?}");
-    assert!(pages.0.lock().is_empty());
 }

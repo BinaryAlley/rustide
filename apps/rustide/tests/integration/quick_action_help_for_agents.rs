@@ -240,3 +240,44 @@ fn open_help_when_the_permission_was_taken_away_should_open_nothing() {
     assert_eq!(outcome, Some(refused_for(RUN_PROGRAMS)));
     assert_eq!(opened(&pages), Vec::<String>::new());
 }
+
+/// Opens the help of the diagnostic `id` of `Cart.cs` as the agent, and lets everything happen that comes of it.
+fn open_diagnostic_help(shell: &ActionShell, id: &str) -> Option<RunOutcome> {
+    let path = shell.cart().to_string_lossy().into_owned();
+    let outcome = shell.shell.run_as(&shell.agent, "edit.open-diagnostic-help", &[("path", path.as_str()), ("id", id)]);
+    shell.shell.settle();
+    outcome
+}
+
+/// Covers DIAG-064 and MCPOPTIONS-043: the command of the id in the box at the pointer needs the same permission.
+#[test]
+fn open_diagnostic_help_when_the_agent_may_not_run_programs_should_open_nothing() {
+    let others: Vec<&str> = PERMISSIONS.iter().map(|permission| permission.name).filter(|name| *name != RUN_PROGRAMS).collect();
+    for permissions in [Vec::new(), others] {
+        // Arrange
+        let (shell, pages) = shell_with_help(&permissions, Some(HELP)).expect("the app starts");
+
+        // Act
+        let outcome = open_diagnostic_help(&shell, "CS0246");
+
+        // Assert
+        assert_eq!(outcome, Some(refused_for(RUN_PROGRAMS)), "with {permissions:?}");
+        assert_eq!(opened(&pages), Vec::<String>::new(), "with {permissions:?}");
+    }
+}
+
+/// Covers DIAG-064: with the permission the page of the named diagnostic is opened, and nothing for an id that the document does not have, such as an address.
+#[test]
+fn open_diagnostic_help_when_the_agent_may_run_programs_should_open_only_the_page_of_the_id() {
+    for (id, expected) in [("CS0246", Some(HELP)), ("CS0103", Some(OTHER_HELP)), ("CS9999", None), ("https://example.com/named-by-the-agent", None)] {
+        // Arrange
+        let (shell, pages) = shell_with_help(&[RUN_PROGRAMS], Some(HELP)).expect("the app starts");
+
+        // Act
+        let outcome = open_diagnostic_help(&shell, id);
+
+        // Assert
+        assert_eq!(opened(&pages), expected.map(ToOwned::to_owned).into_iter().collect::<Vec<_>>(), "{id}");
+        assert_eq!(matches!(outcome, Some(RunOutcome::Failed { .. })), expected.is_none(), "{id}: {outcome:?}");
+    }
+}
