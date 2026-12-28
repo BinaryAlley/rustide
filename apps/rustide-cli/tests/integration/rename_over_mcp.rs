@@ -82,9 +82,9 @@ fn serve_mcp_when_an_agent_renames_should_tell_the_end_and_let_it_undo() {
     assert_eq!(text_of(&agent, &path), json!(CART));
 }
 
-/// Covers RENAME-013 and AGENTS.md rule 30: without a name an agent reads that this is not available yet, and what is no name is refused at once.
+/// Covers RENAME-013 and RENAME-023: without a name an agent gets the box, which it reads as state, and what is no name is refused at once.
 #[test]
-fn serve_mcp_when_an_agent_gives_no_name_should_say_what_is_missing() {
+fn serve_mcp_when_an_agent_gives_no_name_should_open_the_box() {
     // Arrange
     let agent = Agent::new().expect("the workbench is created");
     let service = serve_csharp(&agent.context);
@@ -92,11 +92,14 @@ fn serve_mcp_when_an_agent_gives_no_name_should_say_what_is_missing() {
     agent.open("Cart.cs", CART).expect("the file can be written");
 
     // Act
-    let (without, is_without_error) = agent.call(RENAME, &json!({}));
     let (empty, is_empty_error) = agent.call(RENAME, &json!({ "newName": " " }));
+    let calls_for_empty = service.rename_places_calls().len();
+    let (without, is_without_error) = agent.call(RENAME, &json!({}));
+    let (state, is_state_error) = agent.call("state_editor_rename", &json!({}));
 
     // Assert
-    assert!(is_without_error && without.to_string().contains("not available in Rustide yet"), "{without}");
     assert!(is_empty_error && empty.to_string().contains("The new name is not a valid name."), "{empty}");
-    assert_eq!(service.rename_places_calls().len(), 0);
+    assert_eq!((calls_for_empty, service.rename_places_calls().len()), (0, 1));
+    assert!(!is_without_error, "{without}");
+    assert!(!is_state_error && state.to_string().contains("oldName"), "{state}");
 }

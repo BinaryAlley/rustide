@@ -28,7 +28,7 @@ enum ExpectedRow {
 /// The rows of the context menu in order (EDCTX-001 to EDCTX-006).
 const EXPECTED_ROWS: [ExpectedRow; 35] = [
     ExpectedRow::Command("edit.quick-actions", "Quick Actions and Refactorings...", Some("Ctrl+."), true),
-    ExpectedRow::Command("edit.rename", "Rename...", Some("F2"), false),
+    ExpectedRow::Command("edit.rename", "Rename...", Some("F2"), true),
     ExpectedRow::Command("edit.remove-and-sort-usings", "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G"), false),
     ExpectedRow::Line,
     ExpectedRow::Command("edit.peek-definition", "Peek Definition", Some("Alt+F12"), true),

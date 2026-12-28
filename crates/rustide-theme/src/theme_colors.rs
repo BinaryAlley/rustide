@@ -422,6 +422,12 @@ pub struct ThemeColors {
     pub completion_description_border: ThemeColor,
     /// The plain text of the completion item's description box (THEMEDARK-101).
     pub completion_description_text: ThemeColor,
+    /// The fill of the box for a new name and of its field (THEMEDARK-600).
+    pub rename_box_fill: ThemeColor,
+    /// The border of the box for a new name (THEMEDARK-600).
+    pub rename_box_border: ThemeColor,
+    /// The border of the field for a new name (THEMEDARK-600).
+    pub rename_box_field_border: ThemeColor,
     /// The 1 px border around a dialog (THEMEDARK-185).
     pub dialog_border: ThemeColor,
     /// The fill of a dialog's title bar (THEMEDARK-185).

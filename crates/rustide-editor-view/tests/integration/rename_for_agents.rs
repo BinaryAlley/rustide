@@ -17,10 +17,10 @@ use crate::{
 };
 
 /// The agent that renames.
-const AGENT: CommandOrigin = CommandOrigin::Agent(Some(AgentConnectionId::new(1)));
+pub(crate) const AGENT: CommandOrigin = CommandOrigin::Agent(Some(AgentConnectionId::new(1)));
 
 /// Lets the agent use the folder of the files, with MCP on.
-fn let_agent_in(renaming: &Renaming) {
+pub(crate) fn let_agent_in(renaming: &Renaming) {
     let folder = renaming.cart.with_file_name("");
     renaming.fixture.context.update(|app| {
         switch_mcp(app, true);
@@ -36,7 +36,7 @@ fn start(renaming: &Renaming) -> CommandOutcome {
 }
 
 /// Returns how the operation of `outcome` has ended, with the message of a failure.
-fn end_of(renaming: &Renaming, outcome: &CommandOutcome) -> (Option<String>, String) {
+pub(crate) fn end_of(renaming: &Renaming, outcome: &CommandOutcome) -> (Option<String>, String) {
     let operation = operation_of(&renaming.fixture, AGENT, outcome);
     let text_of = |name: &str| operation.get(name).and_then(Value::as_str).map(str::to_owned);
     (text_of("status"), text_of("message").unwrap_or_default())

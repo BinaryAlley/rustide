@@ -153,10 +153,26 @@ Each requirement names its source: **observed**, **documented** (public document
   without the permissions of RENAME-034.
   In detail (decisions, 2026-12-28): it renames at the caret. A single `@` before the name is not part of it, and an empty name is not valid here. A name that stays the same changes nothing and is no
   failure. A collision says "Nothing was renamed: 'Hamper' is already used in 'Basket.cs' (line 3)." with at most ten places, for a person too. Text that is edited before the answer is there stops the
-  rename with the message of RENAME-032, and starting another rename gives up the one before, unless its files are being changed already. Until the box is there, the command without `newName` is not
-  implemented and is marked so (NOTDONE-005).
+  rename with the message of RENAME-032, and starting another rename gives up the one before, unless its files are being changed already.
   An open rename is state: the old and the new name, the numbers, the check boxes, the error or conflict and the places with file,
   line and column.
+- **RENAME-035** — **The box in detail** (decisions, 2026-12-28).
+  - **Which name.** With several carets or a selection it is the name at the main caret; the others change nothing. In a collapsed region the box lies below the row that stands for it. In Peek Definition and wherever
+    else a document is edited inside another view, the box lies in that view. The texts of a comparison cannot be renamed in yet, as RENAME-032's change of several files cannot go through a comparison: the command says so.
+    A document that is not on the screen has no box: "The document is not on the screen."
+  - **Before the answer.** Where no word is at the caret, or one that begins with a digit, no box opens. Everything else opens it, and an answer of RENAME-003 closes it again with the message. Row 3 says "Searching for
+    the places..." until then. Where the language's name differs from the word, as at `[Mark]` (RENAME-027), the field takes the language's name unless something was typed.
+  - **While typing.** An Enter that still waits for an answer is dropped by the next key. Only what is surely no name is told without the language: white space or an ASCII sign other than `_` in it, a digit
+    first, or more than 512 code units.
+  - **Enter** asks at once for what is not known yet. If the rename then stops (RENAME-032), the box stays with the new name. Shift+Enter does nothing until the preview is there, and row 5 is "Enter to rename".
+  - **Row 2** has a warning mark for a name that is taken, and an error mark for one that is not valid.
+  - **What gives it up**, besides RENAME-018: the keyboard going to another editor, the document being saved under another name, the solution being loaded again (RENAME-004) and the end of the language host (RENAME-033).
+    The first Undo in the editor only gives up the rename, and takes nothing back. When another document changes, or the language services know more, the places are asked for again.
+  - **Place.** Where the view scrolls away from the name, the box stays at the edge of the text area that is nearest to it.
+  - **Commands.** `edit.set-new-name` with `name` types into the box, `edit.apply-rename` is Enter and `edit.cancel-rename` is Esc. They act on the open rename of the window and fail with "No rename is open." without one. Enter
+    in the box renames in spite of a conflict for a person only; an agent's `edit.apply-rename` fails as RENAME-034 says, and needs the same permissions. A box that an agent opens does not take the keyboard.
+  - **State** `editor.rename`, a long state whose list is `places`: `path`, `oldName`, `newName`, `isSearching`, `isValid`, `isBeingMade`, `referenceCount` and `fileCount` as row 3 has them, `conflictCount` and `hasMoreConflicts`, `placeCount` and
+    `firstPlace`, and `hasOmittedPlaces` for those in files the agent may not read. `arePlacesListed` is false until the lines were looked up, which is done before an agent reads. A place in a closed file that has another text by then has no line.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and
   Include strings. OPTCSHARP-004 has two rows about rename: "Rename asynchronously" is left out there, and "Where
   should the rename UI be shown?" has only its value "Show UI Inline", which is what this spec describes, so the row is not

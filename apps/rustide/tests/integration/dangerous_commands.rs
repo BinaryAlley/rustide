@@ -231,6 +231,7 @@ const HARMLESS: &[&str] = &[
     "edit.cancel-go-to-line",
     "edit.cancel-previewed-changes",
     "edit.cancel-quick-actions",
+    "edit.cancel-rename",
     "edit.close-quick-info",
     "edit.close-redo-list",
     "edit.close-undo-list",
@@ -314,6 +315,7 @@ const HARMLESS: &[&str] = &[
     "edit.select-previewed-change",
     "edit.select-quick-action",
     "edit.set-line-to-go-to",
+    "edit.set-new-name",
     "edit.skip-next-matching-caret",
     "edit.sort-lines",
     "edit.sort-usings",
@@ -1102,6 +1104,7 @@ const DEPENDS_ON_STATE: &[&str] = &[
     "edit.redo-last-global-action",
     "edit.redo-steps",
     // Only a file that is not open needs Change Closed Files, which is known once the language service has answered (RENAME-034).
+    "edit.apply-rename",
     "edit.rename",
     "edit.undo",
     "edit.undo-last-global-action",

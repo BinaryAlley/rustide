@@ -86,6 +86,8 @@ mod quick_actions_at_pointer_edge_cases;
 mod quick_actions_in_comparisons;
 mod reference_hints;
 mod rename;
+mod rename_box;
+mod rename_box_for_agents;
 mod rename_for_agents;
 mod rich_copy;
 mod saving_as;

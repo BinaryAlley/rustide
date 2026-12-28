@@ -11,7 +11,8 @@ use crate::{
 impl EditorView {
     /// Undoes, or redoes, the next `count` steps as one change of the text (UNDOREDO-035 to UNDOREDO-041): the completion list closes, items that are awaited
     /// are dropped (COMPLETION-185), the carets are where the last of the steps puts them, a region that hides the main one is expanded, and the colors, the
-    /// analysis, the navigation history and the scroll position follow once, for the final text.
+    /// analysis, the navigation history and the scroll position follow once, for the final text. While a rename is open, undoing only gives that up
+    /// (RENAME-018, RENAME-035).
     ///
     /// # Errors
     ///
@@ -21,6 +22,11 @@ impl EditorView {
         self.close_completion(context);
         self.check_access(context)?;
         self.drop_awaited_commits();
+        if direction == UndoDirection::Undo && self.is_rename_in_use() && !self.is_rename_changing() {
+            self.give_up_rename("It was undone.", context);
+            context.notify();
+            return Ok(());
+        }
         let model = self.model_to_change(context)?;
         let version = model.version();
         let taken = match direction {

@@ -256,9 +256,12 @@ impl QuickActionGlyph {
 }
 
 impl EditorView {
-    /// Lets go of the actions when the language host stops, while the returned subscription is kept (QUICKACT-026).
+    /// Lets go of the actions and of an open rename when the language host stops, while the returned subscription is kept (QUICKACT-026, RENAME-033).
     pub(crate) fn follow_host_stops(context: &mut Context<'_, Self>) -> Subscription {
-        context.observe_global::<LanguageHostStops>(Self::follow_quick_actions)
+        context.observe_global::<LanguageHostStops>(|this, stops_context| {
+            this.follow_quick_actions(stops_context);
+            this.follow_rename_box(stops_context);
+        })
     }
 
     /// Asks for the actions at the caret once it has rested there, and takes the glyph away when it is not for this line or text any more (QUICKACT-003). While

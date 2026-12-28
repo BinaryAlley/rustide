@@ -2,18 +2,20 @@
 
 use std::{fs, path::PathBuf, sync::Arc};
 
-use rustide_commands::{CommandArguments, CommandAvailability, CommandId, CommandOrigin, CommandOutcome};
+use gpui::VisualTestContext;
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_language::{
-    ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, RenameChanges, RenameConflict, RenameObstacle, RenamePlaces, RenameTarget, RenamedSymbol,
-    Utf16Place, fixtures::FakeLanguageService,
+    ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, RenameChanges, RenameConflict, RenameObstacle, RenamePlace, RenamePlaceKind, RenamePlaces,
+    RenameTarget, RenamedFile, RenamedSymbol, Utf16Place, fixtures::FakeLanguageService,
 };
 use rustide_text::{ByteOffset, TextVersion};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, LanguageKnowledge};
 
 use crate::{
     editor_fixture::EditorFixture,
     quick_action_menu::{open_document, status_bar},
     quick_actions::select,
+    text_surface_shell::SurfaceShell,
 };
 
 /// The command that renames.
@@ -53,7 +55,25 @@ impl Renaming {
     ///
     /// Returns why the files could not be written or opened.
     pub(crate) fn new() -> Result<Self, String> {
-        let fixture = EditorFixture::new()?;
+        Self::with(EditorFixture::new()?)
+    }
+
+    /// Does what [`Self::new`] does in the main window, which has the shortcuts and the keyboard in the text.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the files could not be written or opened.
+    pub(crate) fn in_window() -> Result<(Self, VisualTestContext), String> {
+        let SurfaceShell { fixture, window, .. } = SurfaceShell::new("Start.txt", "nothing\n")?;
+        Ok((Self::with(fixture)?, window))
+    }
+
+    /// Opens the file in the editor of `fixture`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the files could not be written or opened.
+    fn with(fixture: EditorFixture) -> Result<Self, String> {
         let service = Arc::new(FakeLanguageService::default());
         service.offer_rename();
         fixture.classify_csharp_semantically_with(&service);
@@ -75,6 +95,19 @@ impl Renaming {
     /// Answers the call `call` for the places with the class.
     pub(crate) fn answer_places(&self, call: usize) {
         let symbol = RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), files: Vec::new() };
+        self.service.answer_rename_places_with(call, Ok(RenamePlaces::Found(symbol)));
+        self.fixture.settle();
+    }
+
+    /// Answers the call `call` for the places with the class and all three places where its name stands.
+    pub(crate) fn answer_all_places(&self, call: usize) {
+        let version = self.service.rename_places_calls().get(call).map_or(TextVersion::new(0), |(snapshot, _)| snapshot.version());
+        let place = |start: u32| RenamePlace { range: Utf16Place::new(start)..Utf16Place::new(start + 4), kind: RenamePlaceKind::Code };
+        let files = vec![
+            RenamedFile { path: self.cart.clone(), text: ChangedText::Open(version), places: vec![place(6), place(17)] },
+            RenamedFile { path: self.shelf.clone(), text: ChangedText::Closed(HASH_OF_SHELF.to_owned()), places: vec![place(14)] },
+        ];
+        let symbol = RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), files };
         self.service.answer_rename_places_with(call, Ok(RenamePlaces::Found(symbol)));
         self.fixture.settle();
     }
@@ -121,20 +154,29 @@ pub(crate) const fn renamed(files: Vec<ChangedFile>) -> RenameChanges {
     RenameChanges::Renamed { files, conflicts: Vec::new(), has_more_conflicts: false }
 }
 
-/// Covers RENAME-001 and AGENTS.md rule 30: the command has its key and stays marked as not implemented, and without a name it does nothing and says so.
+/// Covers RENAME-004: nothing is renamed and no box opens while the solution is not there, and a rename that was started before stops.
 #[test]
-fn rename_when_no_name_is_given_should_say_that_it_is_not_implemented() {
-    // Arrange
-    let renaming = Renaming::new().expect("the file opens");
+fn rename_when_the_solution_is_loading_should_be_refused_and_stop() {
+    let loading = "The solution is still loading. Rename when it is there.";
+    let cases: [&[(&str, &str)]; 2] = [&[], &[("newName", "Hamper")]];
+    for arguments in cases {
+        // Arrange
+        let renaming = Renaming::new().expect("the file opens");
+        renaming.run_for(CommandOrigin::User, arguments);
+        let calls = renaming.service.rename_places_calls().len();
 
-    // Act
-    let outcome = renaming.run_for(CommandOrigin::User, &[]);
+        // Act
+        renaming.fixture.context.update(|app| LanguageKnowledge::set_loading(app, true));
+        renaming.answer_places(0);
+        let stopped = status_bar(&renaming.fixture);
+        let outcome = renaming.run_for(CommandOrigin::User, arguments);
 
-    // Assert
-    let command = renaming.fixture.command(RENAME).expect("the command is registered");
-    assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{outcome:?}");
-    assert_eq!((command.shortcut, command.availability), (Some("F2"), CommandAvailability::OnlyWith("newName")));
-    assert_eq!(renaming.service.rename_places_calls().len(), 0);
+        // Assert
+        assert_eq!((calls, renaming.service.rename_places_calls().len()), (1, 1));
+        assert_eq!(stopped, loading);
+        assert_eq!(outcome, CommandOutcome::Failed { message: loading.to_owned() });
+        assert!(renaming.is_untouched());
+    }
 }
 
 /// Covers RENAME-019, RENAME-022 and RENAME-023: open files are changed in their documents, closed ones on disk, the caret is behind the name, and one Undo

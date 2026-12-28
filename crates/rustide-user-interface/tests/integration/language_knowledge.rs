@@ -125,7 +125,46 @@ fn set_when_a_new_host_says_that_it_knows_more_should_tell_whoever_observes_it()
     client.open_document(&env::temp_dir().join("Shelf.cs"), &TextSnapshot::new("class Shelf;", TextVersion::new(1)));
     let (mut second_host, _) = take_load_request(&fake_host).expect("the new host is asked to load the solution too");
     context.run_until_parked();
-    assert_eq!(count.get(), 0, "nothing more is known while the solution is being loaded");
+    assert_eq!(context.read(LanguageKnowledge::change_count), 0, "nothing more is known while the solution is being loaded");
     second_host.send(&KNOWS_MORE).expect("the client reads the host's messages");
     assert!(wait_for_change(&context, &count), "nobody was told");
+}
+
+/// Covers RENAME-004: the solution is missing from the moment a new host is told to load it again until it has, or until that host stops too.
+#[test]
+fn lacks_solution_when_a_new_host_loads_it_again_should_say_so_until_that_ends() {
+    for is_stopped in [false, true] {
+        // Arrange
+        let context = TestAppContext::single();
+        let fake_host = FakeLanguageHost::default();
+        expect_other_threads(&context);
+        context.update(|app| app.set_global(StatusMessage::default()));
+        context.update(|app| LanguageHost::set(app, fake_host.client()));
+        let client = context.read(LanguageHost::client).expect("a host was set");
+        let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
+        let (first_host, _) = take_load_request(&fake_host).expect("the host is asked to load the solution");
+        first_host.exit();
+        assert!(matches!(fake_host.wait_for(pending), Some(Err(_))), "the stop was not noticed");
+        let before = context.read(LanguageKnowledge::lacks_solution);
+        let (count, _subscription) = count_changes(&context);
+
+        // Act
+        client.open_document(&env::temp_dir().join("Shelf.cs"), &TextSnapshot::new("class Shelf;", TextVersion::new(1)));
+        let (mut second_host, request_id) = take_load_request(&fake_host).expect("the new host is asked to load the solution too");
+        let has_told_start = wait_for_change(&context, &count);
+        let while_loading = context.read(|app| (LanguageKnowledge::lacks_solution(app), LanguageKnowledge::is_loading(app)));
+        count.set(0);
+        if is_stopped {
+            second_host.exit();
+        } else {
+            second_host.send(&loaded(request_id)).expect("the client reads the host's messages");
+        }
+        let has_told_end = wait_for_change(&context, &count);
+
+        // Assert
+        assert!(!before);
+        assert!(has_told_start && has_told_end, "whoever observes it is told");
+        assert_eq!(while_loading, (true, false), "what is shown from before stays");
+        assert!(!context.read(LanguageKnowledge::lacks_solution), "stopped: {is_stopped}");
+    }
 }
