@@ -780,3 +780,28 @@ fn apply_when_a_file_stops_the_action_of_an_agent_should_judge_its_name_when_it_
     assert!(before.contains("'Shelf.cs' has changed"), "{before}");
     assert!(after.contains("failed") && after.contains("cannot be applied") && !after.contains("Shelf"), "{after}");
 }
+/// Covers QUICKACT-026: after Escape the actions are not asked for again by themselves, and the command asks for them.
+#[test]
+fn quick_actions_when_cancelled_should_be_asked_for_only_by_the_next_command() {
+    // Arrange
+    let (mut shell, service) = shell_with_actions(actions()).expect("the file opens");
+    service.hold_quick_actions();
+    select(&shell.fixture, 4, 4);
+    shell.run(QUICK_ACTIONS, &[]);
+    let call_count = service.quick_action_calls().len();
+
+    // Act
+    shell.window.simulate_keystrokes("escape");
+    shell.draw();
+    wait(&shell.fixture, 1_000);
+    let after_waiting = service.quick_action_calls().len();
+    shell.run(QUICK_ACTIONS, &[]);
+    let after_asking = service.quick_action_calls().len();
+    service.answer_quick_actions(after_asking - 1);
+    shell.draw();
+
+    // Assert
+    assert_eq!((after_waiting, after_asking), (call_count, call_count + 1));
+    assert!(is_menu_open(&shell.fixture));
+}
+

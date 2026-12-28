@@ -262,6 +262,14 @@ impl EditorView {
         }
     }
 
+    /// Gives up everything that is under way because the user wants that, with the request for the list. The actions are asked for again only when the caret,
+    /// the text or what the language services know has changed, or by the command (QUICKACT-026).
+    pub(crate) fn cancel_quick_action_requests(&mut self, app: &mut App) {
+        self.give_up_all_of_quick_actions("It was cancelled.", app);
+        self.quick_actions.task = None;
+        self.quick_actions.is_sent = false;
+    }
+
     /// Checks that quick actions can be offered here (QUICKACT-020).
     ///
     /// # Errors

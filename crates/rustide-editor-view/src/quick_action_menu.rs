@@ -121,7 +121,7 @@ impl EditorView {
         if !self.quick_actions.is_waited_for() {
             return Err("No quick action is waited for.".to_owned());
         }
-        self.give_up_all_of_quick_actions("It was cancelled.", context);
+        self.cancel_quick_action_requests(context);
         context.notify();
         Ok(())
     }
