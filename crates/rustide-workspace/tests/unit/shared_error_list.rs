@@ -254,9 +254,7 @@ fn clear_when_a_choice_of_sources_waits_should_keep_it() {
 /// each edit counted once; and a document that was closed before stays away.
 #[test]
 fn clear_when_documents_are_open_should_keep_what_was_found_while_typing_in_them() {
-    let (keep, close): (fn(&SharedErrorList), fn(&SharedErrorList)) = (|_| {}, |list| list.report_live(Path::new(FILE), None));
-    for (case, has_heard, before_clearing, expected) in
-        [("heard of", true, keep, vec![2]), ("not heard of", false, keep, vec![2]), ("closed", true, close, vec![])]
+    for (case, has_heard, is_closed, expected) in [("heard of", true, false, vec![2]), ("not heard of", false, false, vec![2]), ("closed", true, true, vec![])]
     {
         // Arrange
         let list = SharedErrorList::new();
@@ -267,7 +265,9 @@ fn clear_when_documents_are_open_should_keep_what_was_found_while_typing_in_them
             // The list knows the edit, but nothing was published yet.
             list.take_over(&mut list.shared.back.lock());
         }
-        before_clearing(&list);
+        if is_closed {
+            list.report_live(Path::new(FILE), None);
+        }
 
         // Act
         list.clear();
