@@ -430,11 +430,8 @@ fn check_plan_when_a_plan_keeps_the_rules_should_accept_it() {
         ("a condition that is a constant", choice(truth)),
         ("a condition that looks for null", choice(&is_null)),
         ("a condition that is a choice between truth values", choice(&truth_choice)),
-        ("100 steps inside each other", format!(r#"{}{ask}{}"#, r#"{"kind":"isNull","step":"#.repeat(99), "}".repeat(99))),
-        (
-            "100 questions inside each other",
-            format!(r#"{}{ask}{}"#, r#"{"kind":"ask","parts":[{"step":"#.repeat(99), r#"}],"mayBeException":false}"#.repeat(99)),
-        ),
+        ("100 steps inside each other", format!("{}{ask}{}", r#"{"kind":"isNull","step":"#.repeat(99), "}".repeat(99))),
+        ("100 questions inside each other", format!("{}{ask}{}", r#"{"kind":"ask","parts":[{"step":"#.repeat(99), r#"}],"mayBeException":false}"#.repeat(99))),
         ("500 steps", format!(r#"{{"kind":"ask","parts":[{}],"mayBeException":false}}"#, vec![format!(r#"{{"step":{number}}}"#); 499].join(","))),
     ];
 
@@ -464,13 +461,13 @@ fn check_plan_when_a_plan_breaks_the_rules_should_refuse_it() {
     let choice = |condition: &str, when_true: &str, when_false: &str| {
         format!(r#"{{"kind":"choose","condition":{condition},"whenTrue":{when_true},"whenFalse":{when_false}}}"#)
     };
-    let nested = |count: usize| format!(r#"{}{ask}{}"#, r#"{"kind":"isNull","step":"#.repeat(count), "}".repeat(count));
+    let nested = |count: usize| format!("{}{ask}{}", r#"{"kind":"isNull","step":"#.repeat(count), "}".repeat(count));
     let cases = [
         ("101 steps inside each other", nested(100)),
         ("100,001 steps inside each other", nested(100_000)),
         (
             "101 questions inside each other",
-            format!(r#"{}{ask}{}"#, r#"{"kind":"ask","parts":[{"step":"#.repeat(100), r#"}],"mayBeException":false}"#.repeat(100)),
+            format!("{}{ask}{}", r#"{"kind":"ask","parts":[{"step":"#.repeat(100), r#"}],"mayBeException":false}"#.repeat(100)),
         ),
         ("501 steps", format!(r#"{{"kind":"ask","parts":[{}],"mayBeException":false}}"#, vec![format!(r#"{{"step":{number}}}"#); 500].join(","))),
         ("a setting in a part", format!(r#"{{"kind":"ask","parts":[{{"step":{set}}}],"mayBeException":false}}"#)),
