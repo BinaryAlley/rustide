@@ -2,7 +2,7 @@
 //! QUICKACT-028 and QUICKACT-030; specs/options/mcp-page.md: MCPOPTIONS-012, MCPOPTIONS-055 and MCPOPTIONS-059): an agent's keeps the limits of the agent
 //! whatever happens in between, and a person's has none.
 
-use std::{fs, path::Path};
+use std::{fs, mem, path::Path};
 
 use rustide_automation::RunOutcome;
 use rustide_commands::CommandOutcome;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::{
     mcp_shell::{ENABLED, McpShell, text},
-    quick_action_shell::{ADDED, ActionShell, CART, OPERATIONS, SHELF, VAULT, Way, has_failed_with_a_reason, leaks_in, operation_in, vault_change},
+    quick_action_shell::{ADDED, ActionShell, CART, OPERATIONS, VAULT, Way, has_failed_with_a_reason, leaks_in, operation_in, vault_change},
     workbench::open_solution_in,
 };
 
@@ -179,23 +179,40 @@ fn answer_when_mcp_was_switched_off_meanwhile_should_not_change_a_file_closed_to
     }
 }
 
-/// Covers MCPOPTIONS-012 and MCPOPTIONS-041: what an agent has started goes on to its end when MCP is switched off, here in files that the agent may use.
+/// Covers QUICKACT-030: an action that has changed nothing yet is given up when MCP is switched off or the connection of its agent ends, here in files that the
+/// agent may use. The answer that comes afterwards changes nothing, and there is nothing to undo.
 #[test]
-fn answer_when_mcp_was_switched_off_meanwhile_should_go_on_to_the_end() {
-    // Arrange
-    let shell = ActionShell::new().expect("the app starts");
-    let outcome = shell.apply_first();
-    let is_off = switch_mcp_off(&shell);
+fn answer_when_mcp_or_the_connection_ended_meanwhile_should_give_the_action_up() {
+    for is_switched_off in [true, false] {
+        // Arrange
+        let mut shell = ActionShell::new().expect("the app starts");
+        let outcome = shell.apply_first();
+        let has_ended = if is_switched_off {
+            switch_mcp_off(&shell)
+        } else {
+            let other = shell.shell.attach().expect("another agent is attached");
+            drop(mem::replace(&mut shell.agent, other));
+            shell.shell.wait_until(|own| own.connection_count() == Some(1))
+        };
+        let before = shell.standing().expect("the files can be read");
+        let steps = shell.shell.state("shell.undo-steps");
 
-    // Act
-    shell.answer(0, vec![shell.cart_change(0), shell.shelf_change()]);
+        // Act
+        shell.answer(0, vec![shell.cart_change(0), shell.shelf_change()]);
 
-    // Assert
-    let (ending, after) = (ending_for_a_person(&shell, outcome.as_ref()), shell.standing().expect("the files can be read"));
-    assert!(is_off, "MCP is off");
-    assert_eq!(text(&ending, "status"), "finished", "{ending}");
-    assert_eq!(after.document("Shelf5524.cs"), Some((format!("{ADDED}{SHELF}").as_str(), true)));
-    assert_eq!(after.document("Cart.cs"), Some((format!("{ADDED}{CART}").as_str(), true)));
+        // Assert
+        let ending = ending_for_a_person(&shell, outcome.as_ref());
+        let after = shell.standing().expect("the files can be read");
+        let steps_after = shell.shell.state("shell.undo-steps");
+        shell.shell.run("edit.undo-last-global-action", &[]);
+        shell.shell.run("edit.undo", &[]);
+        assert!(matches!(outcome, Some(RunOutcome::Started { .. })), "switched off: {is_switched_off}: {outcome:?}");
+        assert!(has_ended, "switched off: {is_switched_off}: the connection has ended");
+        assert_ne!(text(&ending, "status"), "finished", "switched off: {is_switched_off}: {ending}");
+        assert_eq!(after, before, "switched off: {is_switched_off}");
+        assert_eq!(steps_after, steps, "switched off: {is_switched_off}: there is nothing to undo");
+        assert_eq!(shell.standing().expect("the files can be read"), before, "switched off: {is_switched_off}: nothing is undone");
+    }
 }
 /// Covers QUICKACT-018: when the document is closed before the answer comes, the agent reads that its action has failed, and no other file is changed for it.
 #[test]

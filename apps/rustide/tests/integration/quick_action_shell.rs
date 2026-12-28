@@ -11,7 +11,8 @@ use std::{
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome};
 use rustide_commands::CommandOutcome;
 use rustide_language::{
-    ChangedFile, ChangedPlace, ChangedText, QuickAction, QuickActionChanges, QuickActionId, QuickActionKind, Utf16Place, fixtures::FakeLanguageService,
+    ChangedFile, ChangedPlace, ChangedText, DocumentDiagnostics, QuickAction, QuickActionChanges, QuickActionId, QuickActionKind, Utf16Place,
+    fixtures::FakeLanguageService,
 };
 use rustide_testkit::link_folder;
 use rustide_text::TextVersion;
@@ -141,14 +142,25 @@ impl ActionShell {
     ///
     /// Returns why the app could not be started, a file not be written or the agent not be attached.
     pub(crate) fn new() -> Result<Self, Box<dyn Error>> {
-        let shell = McpShell::new(&settings_with(&[]))?;
+        Self::with(&[], actions(), DocumentDiagnostics::default())
+    }
+
+    /// Starts the app as [`Self::new`] does, where agents have the permissions `permissions`, and `offered` and `found` are what is offered and wrong in each
+    /// file.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the app could not be started, a file not be written or the agent not be attached.
+    pub(crate) fn with(permissions: &[&str], offered: Vec<QuickAction>, found: DocumentDiagnostics) -> Result<Self, Box<dyn Error>> {
+        let shell = McpShell::new(&settings_with(permissions))?;
         let outside = tempfile::tempdir()?;
         fs::create_dir_all(outside.path().join("Strongroom7391"))?;
         shell.open_solution()?;
         // Whenever a language host stops, the actions that are known go (QUICKACT-026).
         wait_for_the_end_of_the_language_host(&shell.context, &shell.home.file(""))?;
         let service = Arc::new(FakeLanguageService::default());
-        service.offer_quick_actions(actions());
+        service.offer_quick_actions(offered);
+        service.report_diagnostics(found);
         register_language_service(&shell.context, &service);
         let agent = shell.attach()?;
         let created = Self { shell, agent, service, outside };
@@ -281,6 +293,36 @@ impl ActionShell {
         outcome
     }
 
+    /// Opens the menu of the actions of `Cart.cs`, as the agent or as a person, and lets its first row rest until its changes are asked for.
+    ///
+    /// # Errors
+    ///
+    /// Returns that nothing was asked for.
+    pub(crate) fn rest_on_the_first_row(&self, is_by_the_agent: bool) -> Result<(), String> {
+        let calls = self.calls();
+        let told = if is_by_the_agent {
+            format!("{:?}", self.shell.run_as(&self.agent, "edit.quick-actions", &[("path", &self.cart().to_string_lossy())]))
+        } else {
+            format!("{:?}", self.shell.run("edit.quick-actions", &[]))
+        };
+        self.shell.settle();
+        if self.calls() > calls { Ok(()) } else { Err(format!("no changes were asked for: {told}, {}", self.shell.state("shell.documents"))) }
+    }
+
+    /// Presses `keys` in the window as a person, and lets everything happen that comes of it.
+    pub(crate) fn press(&self, keys: &str) {
+        if let Some(mut window) = self.shell.newest_window() {
+            window.simulate_keystrokes(keys);
+        }
+        self.shell.settle();
+    }
+
+    /// Returns the preview beside the menu of `Cart.cs` as `agent` reads it, or as a person does without one. It is null when there is none.
+    pub(crate) fn preview_for(&self, agent: Option<&Agent>) -> Value {
+        let documents = agent.map_or_else(|| self.shell.state("shell.documents"), |reader| self.read_as(reader, "shell.documents"));
+        document_in(&documents, &self.cart()).pointer("/state/quickActions/preview").cloned().unwrap_or_default()
+    }
+
     /// Returns how many times the language service was asked for the changes of an action.
     pub(crate) fn calls(&self) -> usize {
         self.service.quick_action_changes_calls().len()
@@ -320,7 +362,12 @@ impl ActionShell {
 
     /// Returns the state `state`, as the agent reads it, or null when it is not answered.
     pub(crate) fn read(&self, state: &str) -> Value {
-        match self.shell.ask(&self.agent, AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None }) {
+        self.read_as(&self.agent, state)
+    }
+
+    /// Returns the state `state`, as `agent` reads it, or null when it is not answered.
+    pub(crate) fn read_as(&self, agent: &Agent, state: &str) -> Value {
+        match self.shell.ask(agent, AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None }) {
             Ok(AutomationResponse::State { value, .. }) => value,
             _ => Value::Null,
         }
