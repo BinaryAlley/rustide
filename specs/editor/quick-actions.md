@@ -44,6 +44,22 @@ Each requirement names its source: **observed**, **documented** (public document
   (`CS1061: ...`). Under the message stands the link "Show potential fixes" with the keys "(Alt+Enter or Ctrl+.)". Glyph
   and link open the menu for that place, without the caret having been there. Both go with the box.
 
+  In detail (measured in 2026-12-25-02-58-02.png; decisions of 2026-12-28 where marked):
+  - *Place*: the box stays where SYMINFO-020 puts it, and the glyph stands 8 px left of it with the same upper edge. Where the box is above its line, the glyph has the
+    same lower edge (decision). At the edges of the window the box leaves room for the glyph, also before that is there, so that nothing moves when it comes (decision). It is
+    as large as at a zoom of 100%, as its box is (decision). The link is 10 px below the last message.
+  - *When*: the actions are asked for as soon as the box is open with an error, a warning or a suggestion in it, so only for a pointer that has rested, and the request is cancelled when the box goes (decision). The
+    box does not wait for the answer. Glyph and link come when the answer has a fix for something that is marked at the pointer; which glyph it is follows from QUICKACT-001. With
+    refactorings only, or with fixes for another part of the line, there is neither (decision).
+  - *Opening*: a click on the glyph or on the link runs `edit.quick-actions`, which opens the menu for that place as long as the box is open, also when the answer is still on its way. When it is
+    known that there is no fix, the command is about the caret (decision). The box closes when the menu opens; the glyph stays until the menu has closed (decision). The view does not scroll to the caret.
+  - *The caret* stays where it is, and so does the glyph in its margin. The actions at the caret are asked for again when the box, or the menu of the pointer, has gone, since the
+    language host only knows its last list (QUICKACT-024) (decision). A command that waits for an answer, an open menu and an action that is being applied are not disturbed by a pointer that rests
+    somewhere (decision).
+  - The box that `edit.quick-info` opens has neither glyph nor link: its place is the caret, which has the glyph in the margin (decision).
+  - *State*: `quickActionsAtPointer` of a document has the form of `quickActions` (QUICKACT-018), and the `position` that it is for, in bytes. It is `null` while there is no glyph at the pointer. `quickActions` stays that of the
+    caret, so that a pointer that rests somewhere takes nothing away from an agent. The numbers of a list at the pointer can be used until the text changes, also when the box has gone (decision).
+
 ### The menu
 
 - **QUICKACT-006** — **Opening** (observed). `edit.quick-actions` opens the menu at the caret: Ctrl+., Alt+Enter, the first
@@ -283,6 +299,7 @@ At 100% scale and the dark theme. A color stands for a theme token (AGENTS.md ru
 |---|---|
 | Glyph | 13 x 14 px, its left edge 90 px from the left of the window, 27 px left of the outlining glyph's middle |
 | Glyph with the pointer on it or the menu open | box of 31 x 20 px with the arrow, ground `#2e2e2e`, frame 1 px `#3d3d3d` |
+| Glyph at the pointer | framed as above; 8 px between it and the box with the message, whose upper edge it shares; the link 25 px below the line of the message |
 | Bulb | outline and filament yellow, brightest pixel `#c3af7e`; foot gray; error mark `#cd4c55` with a dark cross |
 | Screwdriver | handle blue, brightest pixel `#4988b8`; blade gray |
 | Menu | ground `#2e2e2e`, frame 1 px `#3d3d3d`, text in the menus' color, a light gray; rows about 22 px high, 19 to 20 px inside a group |
