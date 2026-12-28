@@ -9,6 +9,7 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
+use rustide_platform::is_same_path;
 
 use crate::{
     EarlierEntries, EntryPlace, EntrySources, ErrorList, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, LiveReport, SourcePosition,
@@ -174,7 +175,7 @@ impl SharedErrorList {
         let mut place = front.snapshot.entry(id)?.entry.place.clone()?;
         for change in &front.pending {
             if let PendingChange::Edit { path, edit } = change
-                && *path == place.path
+                && (*path == place.path || is_same_path(path, &place.path))
             {
                 place.start = place.start.map(|position| edit.map(position));
                 place.end = place.end.map(|position| edit.map(position));

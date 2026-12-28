@@ -31,7 +31,12 @@ impl<Value> PathMap<Value> {
 
     /// Returns the paths as they were written first, in no particular order.
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
-        self.entries.values().flatten().map(|(path, _)| path.as_ref())
+        self.entries().map(|(path, _)| path)
+    }
+
+    /// Returns the paths as they were written first, each with its value, in no particular order.
+    pub fn entries(&self) -> impl Iterator<Item = (&Path, &Value)> {
+        self.entries.values().flatten().map(|(path, value)| (path.as_ref(), value))
     }
 
     /// Returns the value of `path`, however it is spelled.

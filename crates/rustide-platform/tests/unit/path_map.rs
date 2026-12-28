@@ -79,6 +79,21 @@ fn paths_when_a_path_was_inserted_under_two_spellings_should_give_the_first_one_
 }
 
 #[test]
+fn entries_when_called_should_give_each_path_with_its_value() {
+    // Arrange
+    let mut map = PathMap::default();
+    map.insert(Path::new("/work/Order.cs"), 1);
+    map.insert(Path::new("/other/Order.cs"), 2);
+
+    // Act
+    let mut entries: Vec<(&Path, &i32)> = map.entries().collect();
+
+    // Assert
+    entries.sort_unstable();
+    assert_eq!(entries, [(Path::new("/other/Order.cs"), &2), (Path::new("/work/Order.cs"), &1)]);
+}
+
+#[test]
 fn insert_when_the_path_has_a_value_should_replace_only_that() {
     // Arrange
     let (first, second) = (Path::new("/work/Order.cs"), Path::new("/other/Order.cs"));

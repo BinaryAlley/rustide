@@ -12,7 +12,8 @@ use crate::{
     EarlierEntries, EntryPlace, EntrySources, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, ListedEntry, LiveReport, Severity, SourcePosition,
     document_edit::DocumentEdit,
     edit_log::EditLog,
-    entry_order::{EntryOrder, file_order},
+    entries_by_file::EntriesByFile,
+    entry_order::EntryOrder,
     error_list_snapshot::SeverityCounts,
     live_entries::LiveEntries,
 };
@@ -48,7 +49,7 @@ pub struct ErrorList {
     /// The entries of each project.
     projects: HashMap<ProjectOfSource, HashSet<ErrorListEntryId>>,
     /// The entries of each file.
-    files: HashMap<PathBuf, FileEntries>,
+    files: EntriesByFile,
     /// How many entries are left out.
     left_out: HashMap<LeftOut, usize>,
     /// The edits made since the first of the runs in `runs` began.
@@ -98,15 +99,6 @@ struct ProjectOfSource {
     source: &'static str,
     /// The project's file.
     project: Option<PathBuf>,
-}
-
-/// The entries of a file.
-#[derive(Debug)]
-struct FileEntries {
-    /// What the file is ordered by.
-    order: Arc<str>,
-    /// The entries.
-    ids: HashSet<ErrorListEntryId>,
 }
 
 /// Which entries are counted together as left out.
@@ -173,7 +165,7 @@ impl ErrorList {
             entries: HashMap::new(),
             reports: HashMap::new(),
             projects: HashMap::new(),
-            files: HashMap::new(),
+            files: EntriesByFile::default(),
             left_out: HashMap::new(),
             edits: EditLog::default(),
             live: LiveEntries::default(),
@@ -303,8 +295,7 @@ impl ErrorList {
 
     /// Returns the entries that builds have reported about the file at `path`, as they are shown.
     fn entries_of_file(&self, path: &Path) -> impl Iterator<Item = (ErrorListEntryId, &ErrorListEntry)> {
-        let ids = self.files.get(path).into_iter().flat_map(|file| &file.ids);
-        ids.filter_map(|id| Some((*id, &*self.entries.get(id)?.shown)))
+        self.files.ids(path).filter_map(|id| Some((id, &*self.entries.get(&id)?.shown)))
     }
 
     /// Returns whether `source` began a run.
@@ -331,8 +322,8 @@ impl ErrorList {
 
     /// Shows each entry of the file at `path` as `moved` returns it, and those for which it returns `None` as before. Returns whether there were others.
     fn move_entries(&mut self, path: &Path, moved: impl Fn(&KeptEntry) -> Option<Arc<ErrorListEntry>>) -> bool {
-        let Some(file) = self.files.get(path) else { return false };
-        let changed: Vec<(ErrorListEntryId, Arc<ErrorListEntry>)> = file.ids.iter().filter_map(|id| Some((*id, moved(self.entries.get(id)?)?))).collect();
+        let changed: Vec<(ErrorListEntryId, Arc<ErrorListEntry>)> =
+            self.files.ids(path).filter_map(|id| Some((id, moved(self.entries.get(&id)?)?))).collect();
         let has_changed = !changed.is_empty();
         for (id, entry) in changed {
             self.show(id, entry);
@@ -352,11 +343,7 @@ impl ErrorList {
 
     /// Adds the new entry `id`, which the run `run` reported as `report`, shown as `shown`.
     fn insert(&mut self, id: ErrorListEntryId, report: Report, shown: Arc<ErrorListEntry>, run: u64) {
-        let file = shown.place.as_ref().map(|place| {
-            let file = self.files.entry(place.path.clone()).or_insert_with(|| FileEntries { order: file_order(&place.path), ids: HashSet::new() });
-            file.ids.insert(id);
-            Arc::clone(&file.order)
-        });
+        let file = shown.place.as_ref().map(|place| self.files.add(&place.path, id));
         let order = EntryOrder::new(&shown, id, file);
         self.projects.entry(report.project()).or_default().insert(id);
         self.reports.insert(report.clone(), id);
@@ -376,13 +363,8 @@ impl ErrorList {
                 self.projects.remove(&project);
             }
         }
-        if let Some(path) = removed.report.entry.place.as_ref().map(|place| &place.path)
-            && let Some(file) = self.files.get_mut(path)
-        {
-            file.ids.remove(&id);
-            if file.ids.is_empty() {
-                self.files.remove(path);
-            }
+        if let Some(place) = &removed.report.entry.place {
+            self.files.remove(&place.path, id);
         }
         Some(removed)
     }

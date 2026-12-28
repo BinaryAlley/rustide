@@ -2,9 +2,11 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
 };
+
+use rustide_platform::PathMap;
 
 use crate::{
     ErrorListEntry, ErrorListEntryId, ListedEntry, LiveReport, Severity, SourcePosition,
@@ -18,8 +20,8 @@ pub(crate) const LIVE_ANALYSIS: &str = "Live Analysis";
 /// (DIAG-042).
 #[derive(Debug, Default)]
 pub(crate) struct LiveEntries {
-    /// The entries of each document.
-    documents: HashMap<PathBuf, LiveDocument>,
+    /// The entries of each document, however its path is spelled (DIAG-052).
+    documents: PathMap<LiveDocument>,
 }
 
 /// The entries of an open document.
@@ -61,7 +63,7 @@ impl LiveEntries {
             LiveEntry { order: EntryOrder::new(&entry, id, Some(Arc::clone(&file))), entry: Arc::new(entry) }
         });
         let document = LiveDocument { entries: entries.collect(), replaces_build: report.replaces_build() };
-        self.documents.insert(path.to_path_buf(), document);
+        self.documents.insert(path, document);
     }
 
     /// Removes all entries of the document at `path`, which was closed, and returns whether it was known.
@@ -85,7 +87,7 @@ impl LiveEntries {
 
     /// Returns all entries, in the order shown.
     pub(crate) fn listed(&self) -> Vec<(&EntryOrder, ListedEntry)> {
-        let all = self.documents.values().flat_map(|document| &document.entries);
+        let all = self.documents.entries().flat_map(|(_, document)| &document.entries);
         let mut listed: Vec<(&EntryOrder, ListedEntry)> =
             all.map(|live| (&live.order, ListedEntry { id: live.order.id, source: LIVE_ANALYSIS, entry: Arc::clone(&live.entry) })).collect();
         listed.sort_unstable_by_key(|(order, _)| *order);
@@ -99,7 +101,7 @@ impl LiveEntries {
         build_entries: impl Fn(&'list Path) -> Entries,
     ) -> HashSet<ErrorListEntryId> {
         let mut hidden = HashSet::new();
-        for (path, document) in &self.documents {
+        for (path, document) in self.documents.entries() {
             let same: HashSet<_> = document.entries.iter().map(|live| same_error(&live.entry)).collect();
             let gives_way = |entry: &ErrorListEntry| (document.replaces_build && is_of_compiler(entry)) || same.contains(&same_error(entry));
             hidden.extend(build_entries(path).filter(|(_, entry)| gives_way(entry)).map(|(id, _)| id));

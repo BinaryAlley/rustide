@@ -41,6 +41,7 @@ mod document_edit;
 mod document_place;
 mod earlier_entries;
 mod edit_log;
+mod entries_by_file;
 mod entry_order;
 mod entry_place;
 mod entry_project;
