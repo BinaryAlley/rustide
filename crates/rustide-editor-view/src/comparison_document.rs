@@ -167,6 +167,30 @@ impl ComparisonPlace {
     }
 }
 
+/// What a document has or shows of changes that are not saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DocumentChanges {
+    /// Nothing.
+    None,
+    /// A change that is only drawn, such as the new name while a rename is open (RENAME-011).
+    Previewed,
+    /// Changes of the text.
+    Unsaved,
+}
+
+impl DocumentChanges {
+    /// Returns what `document` has or shows.
+    fn of(document: &EditorView) -> Self {
+        if document.is_dirty() {
+            Self::Unsaved
+        } else if document.shows_modified_marker() {
+            Self::Previewed
+        } else {
+            Self::None
+        }
+    }
+}
+
 /// The two editors of a comparison with what is above them.
 pub struct ComparisonDocument {
     /// What the file was called in the version at the left.
@@ -256,8 +280,8 @@ pub struct ComparisonDocument {
     words: Option<TabWords>,
     /// Where the user was in the text at the right when the tab closed with its solution, until the differences are found and it is gone to.
     returns_to: Option<DocumentPlace>,
-    /// Whether the document has unsaved changes.
-    is_unsaved: bool,
+    /// Whether the document has or shows changes that are not saved.
+    changes: DocumentChanges,
     /// Follow both editors, the document and the open tabs.
     _subscriptions: Vec<Subscription>,
 }
@@ -417,7 +441,7 @@ impl ComparisonDocument {
             earlier_path,
             words: None,
             returns_to: None,
-            is_unsaved: document.read(context).is_dirty(),
+            changes: DocumentChanges::of(document.read(context)),
             document,
             right_text,
             earlier,
@@ -658,13 +682,13 @@ impl ComparisonDocument {
             self.follow_paths(context);
         }
         self.look_at_whole_versions(context);
-        let is_unsaved = self.document.read(context).is_dirty();
-        if is_unsaved == self.is_unsaved {
+        let changes = DocumentChanges::of(self.document.read(context));
+        if changes == self.changes {
             return;
         }
-        self.is_unsaved = is_unsaved;
+        self.changes = changes;
         context.notify();
-        if is_unsaved {
+        if changes == DocumentChanges::Unsaved {
             let (document, identifier) = (self.document.clone(), self.identifier.clone());
             context.defer(move |app| give_tab(&document, &identifier, app));
         }
@@ -1055,9 +1079,9 @@ impl ComparisonDocument {
             .into_any_element()
     }
 
-    /// Returns `title` with a star while the document has unsaved changes (COMPARE-011).
+    /// Returns `title` with a star while the document has unsaved changes (COMPARE-011) or looks so (RENAME-011).
     fn with_star(&self, title: SharedString) -> SharedString {
-        if self.is_unsaved { format!("{title}*").into() } else { title }
+        if self.changes == DocumentChanges::None { title } else { format!("{title}*").into() }
     }
 
     /// Hands the focus on to the side with the keyboard, when the tab or the other side has it.
@@ -1292,7 +1316,7 @@ impl DocumentView for ComparisonDocument {
     }
 
     fn shows_unsaved_text(&self) -> bool {
-        self.is_unsaved
+        self.changes == DocumentChanges::Unsaved
     }
 
     fn save(&mut self, _: &mut Context<'_, Self>) -> Task<Result<(), String>> {

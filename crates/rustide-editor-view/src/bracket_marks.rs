@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 use gpui::Context;
 use rustide_editor::{EditorModel, TextMarks};
 use rustide_text::{ByteOffset, TextVersion};
-use rustide_user_interface::TextMarkKind;
+use rustide_user_interface::{MarkBorder, TextMarkKind};
 use serde_json::{Value, json};
 
 use crate::{EditorView, followed_settings::EditorSwitch};
@@ -15,7 +15,7 @@ static MATCHING_BRACKET: TextMarkKind = TextMarkKind {
     id: "editor.matching-bracket",
     order: 4,
     fill: |colors| colors.matching_bracket,
-    border: Some(|colors| colors.matching_bracket_border),
+    border: Some(MarkBorder::Solid(|colors| colors.matching_bracket_border)),
     scroll_bar: None,
     text: None,
     margin_icon: None,

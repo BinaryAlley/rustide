@@ -1,7 +1,7 @@
 //! Change tracking in the text editor: the marks beside added, changed and deleted lines, compared with the file as it was opened or with its last
 //! commit (EDITOR-007, EDITOR-008, EDITOR-133 to EDITOR-135, GITLINK-030 to GITLINK-034).
 
-use std::{cell::RefCell, cmp::Ordering, mem, ops::Range, rc::Rc};
+use std::{cell::RefCell, cmp::Ordering, mem, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext as _, Context, Subscription, Task};
 use rustide_commands::{CommandError, CommandId};
@@ -301,6 +301,10 @@ pub(crate) struct ChangeTracking {
     /// Whether nothing is compared and there are no marks: the setting is off (EDITOR-007), or the text is above the size for which marks are shown
     /// (GITLINK-034).
     is_idle: bool,
+    /// The lines that a preview draws as changed, counted from 0, if one does.
+    previewed_lines: Option<Arc<[Range<usize>]>>,
+    /// The marks of the text with these lines, which are drawn in place of `marks` then.
+    previewed_marks: Option<Vec<ResolvedChange>>,
     /// How often the resolved marks changed, which tells the scroll bar marks when to be worked out again.
     revision: u64,
     /// The generation of the local comparison under way.
@@ -328,6 +332,8 @@ impl Default for ChangeTracking {
             marks: Vec::new(),
             compared_with: ComparedWith::File,
             is_idle: false,
+            previewed_lines: None,
+            previewed_marks: None,
             revision: 0,
             local_generation: 0,
             provider_generation: 0,
@@ -422,6 +428,19 @@ impl ChangeTracking {
         }
     }
 
+    /// Returns the marks to draw: those of the text, with the lines that a preview changes (RENAME-011).
+    fn drawn_marks(&self) -> &[ResolvedChange] {
+        self.previewed_marks.as_deref().unwrap_or(&self.marks)
+    }
+
+    /// Works out which marks are drawn, after those of the text or the previewed lines have changed, and has the scroll bar work its own out again.
+    fn follow_marks(&mut self) {
+        let lines = self.previewed_lines.as_deref().filter(|_| !self.is_idle);
+        self.previewed_marks = lines.map(|lines| with_previewed_lines(&self.marks, lines));
+        self.revision = self.revision.saturating_add(1);
+        self.scroll_bar.0.replace(None);
+    }
+
     /// Returns the marks in the scroll bar, worked out again only when the marks, the view or the size of the bar changed.
     pub(crate) fn scroll_bar_marks(&self, display: &rustide_editor::DisplayMap, line_count: usize, layout: ScrollBarLayout) -> Rc<[ScrollBarChangeMark]> {
         let known = &self.scroll_bar.0;
@@ -429,7 +448,7 @@ impl ChangeTracking {
             known.borrow().as_ref().is_some_and(|(known, _)| known.revision == self.revision && known.layout == layout && known.display == *display);
         if !is_current {
             let place = ScrollBarPlace { revision: self.revision, display: display.clone(), layout };
-            let marks: Rc<[ScrollBarChangeMark]> = scroll_bar_marks_of(&self.marks, self.compared_with == ComparedWith::File, line_count, &place).into();
+            let marks: Rc<[ScrollBarChangeMark]> = scroll_bar_marks_of(self.drawn_marks(), self.compared_with == ComparedWith::File, line_count, &place).into();
             known.replace(Some((place, marks)));
         }
         known.borrow().as_ref().map_or_else(|| Rc::from([]), |(_, marks)| Rc::clone(marks))
@@ -449,7 +468,7 @@ impl ChangeTracking {
         scroll_top: f32,
         triangle_height: f32,
     ) -> Vec<FrameChangeMark> {
-        if self.marks.is_empty() || frame.rows.is_empty() {
+        if self.drawn_marks().is_empty() || frame.rows.is_empty() {
             return Vec::new();
         }
         let is_file_changes = self.compared_with == ComparedWith::File;
@@ -491,8 +510,7 @@ impl EditorView {
             self.change_tracking.local_generation = self.change_tracking.local_generation.saturating_add(1);
             self.change_tracking.provider_generation = self.change_tracking.provider_generation.saturating_add(1);
             self.change_tracking.provider_state = ProviderState::Unavailable;
-            self.change_tracking.revision = self.change_tracking.revision.saturating_add(1);
-            self.change_tracking.scroll_bar.0.replace(None);
+            self.change_tracking.follow_marks();
             return;
         }
         self.change_tracking.is_idle = false;
@@ -640,6 +658,21 @@ impl EditorView {
         context.notify();
     }
 
+    /// Draws `lines`, which are counted from 0, in order and apart, as changed and not saved, as a preview has them (RENAME-011), or the marks of the text as
+    /// they are again. The marks that automation reads stay those of the text.
+    pub(crate) fn preview_changed_lines(&mut self, lines: Option<Arc<[Range<usize>]>>) {
+        // An embedded editor has no change marks (PEEK-005).
+        let lines = lines.filter(|_| !self.embedding.is_inside());
+        let is_known = match (&self.change_tracking.previewed_lines, &lines) {
+            (Some(known), Some(lines)) => Arc::ptr_eq(known, lines),
+            (known, lines) => known.is_none() && lines.is_none(),
+        };
+        if !is_known {
+            self.change_tracking.previewed_lines = lines;
+            self.change_tracking.follow_marks();
+        }
+    }
+
     /// Works out the marks of the current text from the local comparison and what the provider said.
     pub(crate) fn rebuild_change_marks(&mut self, context: &mut Context<'_, Self>) {
         let Some(model) = self.model() else { return };
@@ -684,8 +717,7 @@ impl EditorView {
 
     /// Notes that the resolved marks changed, so that the scroll bar works them out again.
     fn finish_rebuild(&mut self) {
-        self.change_tracking.revision = self.change_tracking.revision.saturating_add(1);
-        self.change_tracking.scroll_bar.0.replace(None);
+        self.change_tracking.follow_marks();
     }
 
     /// Returns the change tracking fields of the document's state (EDITOR-135).
@@ -833,6 +865,39 @@ fn line_exclusive_at(snapshot: &TextSnapshot, offset: ByteOffset) -> usize {
     if start == offset { line.get() } else { line.get().saturating_add(1) }
 }
 
+/// Returns `marks`, which are in order and apart, with `lines` changed and not saved too. A line that is marked keeps its kind.
+fn with_previewed_lines(marks: &[ResolvedChange], lines: &[Range<usize>]) -> Vec<ResolvedChange> {
+    let unsaved = |kind, covered| ResolvedChange { kind, lines: covered, is_saved: false };
+    let mut found = Vec::with_capacity(marks.len().saturating_add(lines.len()));
+    let mut waiting = lines.iter().cloned();
+    let mut next = waiting.next();
+    for mark in marks {
+        // What lies before the mark.
+        while let Some(before) = next.clone().filter(|before| before.start < mark.lines.start) {
+            found.push(unsaved(ChangeMarkKind::Changed, before.start..before.end.min(mark.lines.start)));
+            next = if before.end > mark.lines.start { Some(mark.lines.start..before.end) } else { waiting.next() };
+        }
+        if mark.lines.is_empty() {
+            found.push(mark.clone());
+            continue;
+        }
+        let mut at = mark.lines.start;
+        while let Some(inside) = next.clone().filter(|inside| inside.start < mark.lines.end) {
+            if at < inside.start {
+                found.push(ResolvedChange { lines: at..inside.start, ..mark.clone() });
+            }
+            at = inside.end.min(mark.lines.end);
+            found.push(unsaved(mark.kind, inside.start..at));
+            next = if inside.end > mark.lines.end { Some(mark.lines.end..inside.end) } else { waiting.next() };
+        }
+        if at < mark.lines.end {
+            found.push(ResolvedChange { lines: at..mark.lines.end, ..mark.clone() });
+        }
+    }
+    found.extend(next.into_iter().chain(waiting).map(|rest| unsaved(ChangeMarkKind::Changed, rest)));
+    found
+}
+
 /// Returns the marks of the visible rows of `frame`, one mark around a run of neighboring rows with the same kind and saved state.
 fn row_marks(tracking: &ChangeTracking, model: &EditorModel, frame: &EditorFrame, is_file_changes: bool, line_height: f32) -> Vec<FrameChangeMark> {
     let display = model.outlining().display_map();
@@ -840,7 +905,7 @@ fn row_marks(tracking: &ChangeTracking, model: &EditorModel, frame: &EditorFrame
     let row_count = display.row_count();
     let mut marks: Vec<FrameChangeMark> = Vec::new();
     let first_line = frame.rows.first().map_or(0, |row| row.number.saturating_sub(1));
-    let mut next_mark = first_mark_at_or_after(&tracking.marks, first_line);
+    let mut next_mark = first_mark_at_or_after(tracking.drawn_marks(), first_line);
     let mut previous_marked_row: Option<usize> = None;
     for (index, row) in frame.rows.iter().enumerate() {
         let line = LineIndex::new(row.number.saturating_sub(1));
@@ -878,7 +943,7 @@ fn first_mark_at_or_after(marks: &[ResolvedChange], first_line: usize) -> usize 
 /// Returns the aggregated mark of the lines `lines` of one visible row, which hides them all inside a collapsed row.
 fn row_mark(tracking: &ChangeTracking, lines: Range<usize>, next_mark: &mut usize) -> Option<(ChangeMarkKind, bool)> {
     let mut found: Option<(ChangeMarkKind, bool)> = None;
-    while let Some(mark) = tracking.marks.get(*next_mark) {
+    while let Some(mark) = tracking.drawn_marks().get(*next_mark) {
         let is_before = match mark.kind {
             ChangeMarkKind::Deleted => mark.lines.start <= lines.start,
             ChangeMarkKind::Added | ChangeMarkKind::Changed => mark.lines.end <= lines.start,
@@ -889,7 +954,7 @@ fn row_mark(tracking: &ChangeTracking, lines: Range<usize>, next_mark: &mut usiz
         *next_mark = next_mark.saturating_add(1);
     }
     let mut index = *next_mark;
-    while let Some(mark) = tracking.marks.get(index) {
+    while let Some(mark) = tracking.drawn_marks().get(index) {
         if mark.lines.start >= lines.end {
             break;
         }
@@ -928,9 +993,9 @@ fn deleted_triangles(
     let last_row = DisplayRow::new(display.row_count().saturating_sub(1));
     let first_line = frame.rows.first().map_or(0, |row| row.number.saturating_sub(1));
     let last_line = frame.rows.last().map_or(first_line, |row| row.number.saturating_sub(1));
-    let start = tracking.marks.partition_point(|mark| mark.lines.start < first_line);
-    let end = tracking.marks.partition_point(|mark| mark.lines.start <= last_line.saturating_add(1));
-    let visible = tracking.marks.get(start..end).map_or(&[][..], |marks| marks);
+    let start = tracking.drawn_marks().partition_point(|mark| mark.lines.start < first_line);
+    let end = tracking.drawn_marks().partition_point(|mark| mark.lines.start <= last_line.saturating_add(1));
+    let visible = tracking.drawn_marks().get(start..end).map_or(&[][..], |marks| marks);
     let mut found = Vec::new();
     for mark in visible.iter().filter(|mark| mark.kind == ChangeMarkKind::Deleted) {
         let boundary = mark.lines.start;

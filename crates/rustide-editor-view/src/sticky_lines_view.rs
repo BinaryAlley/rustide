@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point,
     Styled as _, Window, canvas, div, fill, point, px, size,
 };
-use rustide_editor::{DisplayRow, EditorModel, Selection, offset_at_visual_column, to_float};
+use rustide_editor::{DisplayRow, EditorModel, Selection, to_float};
 use rustide_text::ByteOffset;
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
 use rustide_user_interface::to_color;
@@ -111,7 +111,7 @@ impl EditorView {
         if local_x < geometry.text_left {
             return snapshot.line_start(line);
         }
-        Some(offset_at_visual_column(&snapshot, line, geometry.column_at(local_x, self.scroll_left), model.settings().column_layout()))
+        Some(model.offset_at_visual_column(line, geometry.column_at(local_x, self.scroll_left)))
     }
 
     /// Returns the top and the height of what can be seen of the text of `row`, which begins at `top` in the view when nothing covers it: in its sticky line

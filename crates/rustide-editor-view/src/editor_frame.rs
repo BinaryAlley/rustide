@@ -3,8 +3,8 @@
 use std::{iter, ops::Range};
 
 use rustide_editor::{
-    ColumnLayout, DisplayRow, EditorModel, Outlining, Selection, ShownCharacter, StructureKind, StructureRegion, VirtualSpace, next_column, shown_characters,
-    text_columns, visual_column,
+    ColumnLayout, DisplayRow, EditorModel, LineLayout, Outlining, Selection, ShownCharacter, StructureKind, StructureRegion, VirtualSpace, next_column,
+    shown_characters, text_columns, visual_column,
 };
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, FoldedLines, LineIndex, TextSnapshot};
@@ -193,11 +193,11 @@ impl EditorFrame {
 
     /// Adds the hint above `row`. It begins at the column where the declaration begins (REFHINT-003).
     fn add_hint(&mut self, input: &FrameInput<'_>, row: DisplayRow) {
-        let FrameInput { model, snapshot, geometry, viewport } = input;
+        let FrameInput { model, geometry, viewport, .. } = input;
         let outlining = model.outlining();
         let line = outlining.display_map().line_of_row(row);
         let Some(hint) = outlining.reference_hints().at_line(line) else { return };
-        let column = visual_column(snapshot, hint.declaration.start, model.settings().column_layout());
+        let column = model.visual_column(hint.declaration.start);
         self.hints.push(FrameHint {
             left: geometry.x_of_column(to_float(column), viewport.scroll_left),
             top: geometry.y_of_shown_row(outlining.display_map(), row, viewport.scroll_top) - geometry.hint_height,
@@ -208,8 +208,8 @@ impl EditorFrame {
     /// Adds the row `row`, with its share of the selection and the caret.
     fn add_row(&mut self, input: &FrameInput<'_>, row: DisplayRow) {
         let FrameInput { model, snapshot, geometry, viewport } = input;
-        let layout = model.settings().column_layout();
         let line = model.outlining().display_map().line_of_row(row);
+        let layout = model.line_layout(line);
         let top = geometry.y_of_shown_row(model.outlining().display_map(), row, viewport.scroll_top);
         if let Some(folded) = model.outlining().display_map().folded_at(line) {
             self.add_folded_row(input, folded, top);
@@ -307,8 +307,8 @@ impl EditorFrame {
     /// Adds the caret of `selection` on the row at `top`, `space` past the end of its line: as wide as the character that typing would replace, if there is
     /// one.
     fn add_caret(&mut self, input: &FrameInput<'_>, selection: Selection, space: VirtualSpace, top: f32) {
-        let FrameInput { model, snapshot, geometry, viewport } = input;
-        let column = visual_column(snapshot, selection.head, model.settings().column_layout()).saturating_add(space.head);
+        let FrameInput { model, geometry, viewport, .. } = input;
+        let column = model.visual_column(selection.head).saturating_add(space.head);
         let left = geometry.x_of_column(to_float(column), viewport.scroll_left);
         let Some(columns) = columns_of_wide_caret(model, selection) else {
             self.carets.push((left, top));
@@ -357,18 +357,18 @@ struct FrameInput<'model> {
 }
 
 /// The text that a row stands for, of which selections cover a part.
-struct RowText {
+struct RowText<'names> {
     /// The line, with the text that is hidden behind it.
     range: Range<ByteOffset>,
     /// The column where the box ends that stands for the hidden text, when there is some.
     box_end: Option<usize>,
-    /// How many columns each character takes.
-    layout: ColumnLayout,
+    /// How the line is drawn.
+    layout: LineLayout<'names>,
 }
 
-impl RowText {
+impl<'names> RowText<'names> {
     /// Returns the text of the row of `line`, with what [`collapsed_region_at`] found there.
-    fn new(snapshot: &TextSnapshot, line: LineIndex, collapsed: Option<&(Range<ByteOffset>, Replacement)>, layout: ColumnLayout) -> Self {
+    fn new(snapshot: &TextSnapshot, line: LineIndex, collapsed: Option<&(Range<ByteOffset>, Replacement)>, layout: LineLayout<'names>) -> Self {
         let start = snapshot.line_start(line).unwrap_or_default();
         let end = collapsed.map_or_else(|| snapshot.line_end(line).unwrap_or_default(), |(hidden, _)| hidden.end);
         Self { range: start..end, box_end: collapsed.map(|(_, replacement)| replacement.end_column()), layout }
@@ -391,7 +391,7 @@ pub(crate) fn is_selected_at(model: &EditorModel, (line, column): (LineIndex, us
     if line > snapshot.last_line() {
         return false;
     }
-    let layout = model.settings().column_layout();
+    let layout = model.line_layout(line);
     let row = RowText::new(&snapshot, line, collapsed_region_at(model.outlining(), &snapshot, line, layout).as_ref(), layout);
     let mut covered = model.selections().overlapping(row.range.clone()).filter_map(|(selection, space)| row.selected_columns(&snapshot, selection, space));
     covered.any(|(start, end)| (start..end).contains(&column))
@@ -400,11 +400,11 @@ pub(crate) fn is_selected_at(model: &EditorModel, (line, column): (LineIndex, us
 /// Returns the line and the visual column at which `offset` shows: in a collapsed region, those at the end of the box that stands for it (TEXTDRAG-010).
 pub(crate) fn shown_cell(model: &EditorModel, offset: ByteOffset) -> (LineIndex, usize) {
     let snapshot = model.snapshot();
-    let (display, layout) = (model.outlining().display_map(), model.settings().column_layout());
+    let display = model.outlining().display_map();
     let line = snapshot.line_of(offset);
     let shown_line = display.line_of_row(display.row_of_line(line));
-    let collapsed = if shown_line == line { None } else { collapsed_region_at(model.outlining(), &snapshot, shown_line, layout) };
-    let column = collapsed.map_or_else(|| visual_column(&snapshot, offset, layout), |(_, replacement)| replacement.end_column());
+    let collapsed = if shown_line == line { None } else { collapsed_region_at(model.outlining(), &snapshot, shown_line, model.line_layout(shown_line)) };
+    let column = collapsed.map_or_else(|| model.visual_column(offset), |(_, replacement)| replacement.end_column());
     (shown_line, column)
 }
 
@@ -427,14 +427,14 @@ impl Replacement {
 }
 
 /// Returns the hidden text of the collapsed region whose header is `line`, and what its box shows, if there is one.
-fn collapsed_region_at(outlining: &Outlining, snapshot: &TextSnapshot, line: LineIndex, layout: ColumnLayout) -> Option<(Range<ByteOffset>, Replacement)> {
+fn collapsed_region_at(outlining: &Outlining, snapshot: &TextSnapshot, line: LineIndex, layout: LineLayout<'_>) -> Option<(Range<ByteOffset>, Replacement)> {
     let header = outlining.region_at_header(line, snapshot).filter(|region| outlining.is_collapsed(region))?;
     let text = snapshot.line_text(line).unwrap_or_default();
     let trimmed = text.trim_start();
     let region_name = trimmed.strip_prefix(REGION_DIRECTIVE).filter(|_| header.kind == StructureKind::Directive);
     let replacement = match region_name {
         Some(name) => Replacement {
-            text: if name.trim().is_empty() { REGION_DIRECTIVE.to_owned() } else { with_codes(name.trim(), layout) },
+            text: if name.trim().is_empty() { REGION_DIRECTIVE.to_owned() } else { with_codes(name.trim(), layout.characters()) },
             column: text_columns(text.get(..text.len().saturating_sub(trimmed.len())).unwrap_or_default(), layout),
             keeps_line_text: false,
         },
@@ -502,7 +502,7 @@ fn selection_span(
     snapshot: &TextSnapshot,
     selected: Range<ByteOffset>,
     row: Range<ByteOffset>,
-    layout: ColumnLayout,
+    layout: LineLayout<'_>,
     box_end: Option<usize>,
 ) -> Option<(usize, usize)> {
     if selected.end < row.start || selected.start > row.end || (selected.end == row.start && selected.start < row.start) {
@@ -522,7 +522,7 @@ fn selection_span(
 
 /// Returns the columns a column caret's selection covers on its line, `space` past the line's end at either end, or
 /// `None` when it covers none (EDITOR-034, EDITOR-104).
-fn virtual_span(snapshot: &TextSnapshot, selection: Selection, space: VirtualSpace, layout: ColumnLayout) -> Option<(usize, usize)> {
+fn virtual_span(snapshot: &TextSnapshot, selection: Selection, space: VirtualSpace, layout: LineLayout<'_>) -> Option<(usize, usize)> {
     let anchor = visual_column(snapshot, selection.anchor, layout).saturating_add(space.anchor);
     let head = visual_column(snapshot, selection.head, layout).saturating_add(space.head);
     let (start, end) = (anchor.min(head), anchor.max(head));
@@ -531,13 +531,13 @@ fn virtual_span(snapshot: &TextSnapshot, selection: Selection, space: VirtualSpa
 
 /// Which columns of a line a row shows.
 #[derive(Debug, Clone, Copy)]
-struct ShownColumns {
+struct ShownColumns<'names> {
     /// The first column shown.
     first: usize,
     /// How many columns are shown.
     count: usize,
-    /// How many columns each character takes.
-    layout: ColumnLayout,
+    /// How the line is drawn.
+    layout: LineLayout<'names>,
 }
 
 /// The part of a line that a row shows.
@@ -557,7 +557,7 @@ struct VisibleText {
 /// Returns the part of the line `text` that `shown` shows, with tabs drawn as spaces, placeholders as their codes and control characters as a
 /// replacement character, the column it starts at, and its runs classified by `spans`, the line's classified spans
 /// counted in bytes from the line's start.
-fn visible_columns(text: &str, spans: &[ClassifiedSpan], shown: ShownColumns) -> VisibleText {
+fn visible_columns(text: &str, spans: &[ClassifiedSpan], shown: ShownColumns<'_>) -> VisibleText {
     let mut visible = String::new();
     let mut runs: Vec<ClassifiedRun> = Vec::new();
     let mut remaining_spans = spans.iter().peekable();
@@ -567,8 +567,10 @@ fn visible_columns(text: &str, spans: &[ClassifiedSpan], shown: ShownColumns) ->
     for ShownCharacter { offset, column, glyph, count } in shown_characters(text, shown.first..shown.first.saturating_add(shown.count), shown.layout) {
         start.get_or_insert(column);
         visible.extend(iter::repeat_n(glyph, count));
-        // Only the letters of a code stand for a character of another kind than they are.
-        if glyph.is_ascii() && text.as_bytes().get(offset).is_some_and(|byte| !byte.is_ascii()) {
+        // Only the letters of a code stand for a character of another kind than they are. Those of a name that is typed stand for all of the one before.
+        if shown.layout.name_at(offset).is_some() {
+            // What goes on in the middle of a name is not known by its byte.
+        } else if glyph.is_ascii() && text.as_bytes().get(offset).is_some_and(|byte| !byte.is_ascii()) {
             has_placeholders = true;
         } else {
             first_character.get_or_insert((offset, column));

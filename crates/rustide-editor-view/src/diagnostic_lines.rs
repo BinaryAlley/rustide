@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui::{Pixels, UnderlineStyle, Window, px};
-use rustide_editor::{ColumnLayout, EditorModel, shown_characters, text_columns};
+use rustide_editor::{EditorModel, LineLayout, shown_characters, text_columns};
 use rustide_language::{Diagnostic, DiagnosticSeverity};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 use rustide_theme::ThemeColors;
@@ -104,7 +104,7 @@ pub(crate) fn lines_in_view(diagnostics: &[Diagnostic], model: &EditorModel, fra
         }
         parts.sort_by_key(|(part, _)| part.start);
         let shown = row.first_column..row.first_column.saturating_add(column_count);
-        add_lines_of_row(&mut lines, &parts, row.number, &text, shown, model.settings().column_layout());
+        add_lines_of_row(&mut lines, &parts, row.number, &text, shown, model.line_layout(line_of(row)));
     }
     lines
 }
@@ -117,7 +117,7 @@ fn add_lines_of_row(
     number: usize,
     text: &str,
     shown: Range<usize>,
-    layout: ColumnLayout,
+    layout: LineLayout<'_>,
 ) {
     let mut worst_there: Vec<Option<DiagnosticSeverity>> = vec![None; shown.len()];
     let mut put = |column: usize, severity: DiagnosticSeverity| {

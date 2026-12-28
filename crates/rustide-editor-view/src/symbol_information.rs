@@ -14,7 +14,7 @@ use gpui::{
     WeakEntity, Window, px,
 };
 use rustide_commands::{Command, CommandError, CommandId};
-use rustide_editor::{ZoomLevel, offset_at_visual_column, visual_column};
+use rustide_editor::ZoomLevel;
 use rustide_language::{InformationSection, InformationSectionKind, LanguageServiceError, PendingInformation, SymbolInformation};
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{
@@ -292,7 +292,7 @@ impl EditorView {
         let start = range.start.max(snapshot.line_start(line)?);
         let end = range.end.min(snapshot.line_end(line)?).max(start);
         let left_of = |offset| {
-            let column = to_float(visual_column(&snapshot, offset, model.settings().column_layout()));
+            let column = to_float(model.visual_column(offset));
             bounds.origin.x + px(geometry.x_of_column(column, self.scroll_left))
         };
         let top = bounds.origin.y + px(self.y_of_row(&geometry, model.outlining().display_map().row_of_line(line)));
@@ -412,7 +412,7 @@ impl EditorView {
         }
         let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
         let line = self.line_at(position)?;
-        let (snapshot, layout) = (model.snapshot(), model.settings().column_layout());
+        let snapshot = model.snapshot();
         let line_top = bounds.origin.y + px(self.y_of_row(&geometry, model.outlining().display_map().row_of_line(line)));
         if position.y < line_top || position.y >= line_top + px(geometry.line_height) {
             return None;
@@ -420,8 +420,8 @@ impl EditorView {
         // The nearest column half a character before the pointer is the one that the pointer is in.
         let local_x = f32::from(position.x - bounds.origin.x) - geometry.character_width / 2.0;
         let column = geometry.column_at(local_x, self.scroll_left);
-        let offset = offset_at_visual_column(&snapshot, line, column, layout);
-        let first_column = visual_column(&snapshot, offset, layout);
+        let offset = model.offset_at_visual_column(line, column);
+        let first_column = model.visual_column(offset);
         // An empty line has room for the line of a diagnostic in its first column only.
         let has_line = || (first_column == column || snapshot.line_end(line) != Some(offset)) && self.text_with_diagnostics(offset, false).is_some();
         (first_column <= column && (text_at(&snapshot, offset).is_some() || has_line())).then_some(offset)

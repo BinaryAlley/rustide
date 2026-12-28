@@ -8,7 +8,7 @@ use rustide_theme::Theme;
 use rustide_user_interface::{ChangeMarkKind, LineChange};
 
 use crate::{
-    change_tracking::{ChangeTracking, ComparedWith, FrameChangeMark, ResolvedChange, SavedDiff, ScrollBarLayout, ScrollBarMarks},
+    change_tracking::{ChangeTracking, ComparedWith, FrameChangeMark, ResolvedChange, SavedDiff, ScrollBarLayout, ScrollBarMarks, with_previewed_lines},
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, InheritanceMarginPlace, mark_top},
 };
@@ -250,4 +250,32 @@ fn scroll_bar_marks_when_a_mark_covers_lines_should_be_as_tall_as_its_lines() {
     assert!(is_near(found[2].top, boundary - layout.minimum / 2.0), "the deletion starts just above the line: {found:?}");
     assert!(found[2].top + found[2].height > found[3].top, "the deletion reaches the changed lines after it: {found:?}");
     assert!(is_near(found[3].height, 2.0 * step + layout.minimum), "two changed lines: {found:?}");
+}
+
+/// Covers RENAME-011: previewed lines are drawn as changed and not saved, and a marked line keeps its kind.
+#[test]
+fn with_previewed_lines_when_marks_are_there_should_cut_them_at_the_lines() {
+    let mark = |kind, lines: Range<usize>, is_saved| ResolvedChange { kind, lines, is_saved };
+    let (added, changed, deleted) = (ChangeMarkKind::Added, ChangeMarkKind::Changed, ChangeMarkKind::Deleted);
+    // Arrange
+    let marks = [mark(added, 2..6, true), mark(deleted, 8..8, true), mark(changed, 9..10, false)];
+
+    // Act
+    let drawn = with_previewed_lines(&marks, &[1..3, 4..5, 7..9, 20..21]);
+
+    // Assert
+    let expected = [
+        mark(changed, 1..2, false),
+        mark(added, 2..3, false),
+        mark(added, 3..4, true),
+        mark(added, 4..5, false),
+        mark(added, 5..6, true),
+        mark(changed, 7..8, false),
+        mark(deleted, 8..8, true),
+        mark(changed, 8..9, false),
+        mark(changed, 9..10, false),
+        mark(changed, 20..21, false),
+    ];
+    assert_eq!(drawn, expected);
+    assert_eq!(with_previewed_lines(&marks, &[]), marks);
 }
