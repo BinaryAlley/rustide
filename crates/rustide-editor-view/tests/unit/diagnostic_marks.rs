@@ -88,7 +88,7 @@ fn of_when_nothing_has_changed_should_return_the_marks_of_before() {
     // Assert
     assert!(Rc::ptr_eq(&first, &again), "the marks were found again although nothing has changed");
     assert_ne!(lower, first, "the height of the bar");
-    let tops: Vec<f32> = [&before_the_edit, &after_the_edit, &collapsed].iter().filter_map(|marks| Some(marks.first()?.top)).collect();
+    let tops: Vec<f32> = [&before_the_edit, &after_the_edit, &collapsed].iter().filter_map(|found| Some(found.first()?.top)).collect();
     assert!(tops.len() == 3 && tops[0] < tops[1] && tops[2] < tops[0], "a line break moves the mark down, a collapsed region up: {tops:?}");
 }
 

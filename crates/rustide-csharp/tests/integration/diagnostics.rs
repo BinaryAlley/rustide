@@ -28,6 +28,7 @@ fn diagnostics_of(text: &str) -> [Diagnostic; 4] {
 }
 
 /// Answers the newest request about the file `name`: nothing is wrong. An answer that is there already is ignored.
+#[expect(clippy::expect_used, reason = "a test whose application does not read what the host says must fail")]
 fn answer_the_last(shell: &DiagnosticsShell, name: &str) {
     if let Some(request) = shell.requests_about(name).last() {
         shell.answer(request, &outcome_of("", &[])).expect("the application reads");
@@ -298,8 +299,8 @@ fn insert_text_when_several_documents_are_hidden_should_ask_for_one_after_the_ot
         shell.shell.settle();
     }
     let hidden = ["Use.cs", "Third.cs", "Fourth.cs"];
-    let asked_count = |shell: &DiagnosticsShell| hidden.iter().map(|name| shell.requests_about(name).len()).sum::<usize>();
-    let before = asked_count(&shell);
+    let asked_count = || hidden.iter().map(|name| shell.requests_about(name).len()).sum::<usize>();
+    let before = asked_count();
 
     // Act
     shell.replace(&(0..0), "x");
@@ -309,23 +310,23 @@ fn insert_text_when_several_documents_are_hidden_should_ask_for_one_after_the_ot
     shell.request_about("Other.cs", 2).expect("the edited document is asked about");
     answer_the_last(&shell, "Other.cs");
     shell.shell.settle();
-    assert_eq!(asked_count(&shell), before + 1, "not one alone was asked about");
+    assert_eq!(asked_count(), before + 1, "not one alone was asked about");
     let first = hidden.iter().find_map(|name| shell.requests_about(name).get(1).cloned()).expect("one was asked about again");
     shell.replace(&(0..0), "z");
     assert!(shell.shell.wait_until(|_| shell.host.is_cancelled(&first)), "an edit did not cancel the request");
     shell.request_about("Other.cs", 3).expect("the edited document is asked about");
     answer_the_last(&shell, "Other.cs");
-    let before = asked_count(&shell);
+    let after_the_edit = asked_count();
     for number in 1..=hidden.len() {
-        assert!(shell.shell.wait_until(|_| asked_count(&shell) == before + number), "number {number} was not asked about");
+        assert!(shell.shell.wait_until(|_| asked_count() == after_the_edit + number), "number {number} was not asked about");
         shell.shell.settle();
-        assert_eq!(asked_count(&shell), before + number, "several were asked about at once");
+        assert_eq!(asked_count(), after_the_edit + number, "several were asked about at once");
         for name in hidden {
             answer_the_last(&shell, name);
         }
     }
     shell.shell.settle();
-    assert_eq!(asked_count(&shell), before + hidden.len(), "one was asked about twice");
+    assert_eq!(asked_count(), after_the_edit + hidden.len(), "one was asked about twice");
 }
 
 /// Covers DIAG-013: a request that fails is repeated, three failures in a row are the last, and what was found before stays.

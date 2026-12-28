@@ -44,11 +44,11 @@ impl HiddenDiagnostics {
             // The editor whose request this cancels may be the one that is edited right now, so it waits for the end of that.
             task_app.update(Self::cancel_request);
             executor.timer(REST_TIME).await;
-            for editor in task_app.update(|app| Self::editors_to_ask(app)) {
-                while task_app.update(|app| Self::is_somebody_waiting(app)) {
+            for editor in task_app.update(|round_app| Self::editors_to_ask(round_app)) {
+                while task_app.update(|round_app| Self::is_somebody_waiting(round_app)) {
                     executor.timer(LOOK_INTERVAL).await;
                 }
-                task_app.update(|app| Self::give_turn(editor, app));
+                task_app.update(|round_app| Self::give_turn(editor, round_app));
             }
         });
         app.default_global::<Self>().round = Some(round);

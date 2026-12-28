@@ -47,8 +47,7 @@ impl EditorView {
         let font = editor_font(&theme.fonts, window, context);
         let (zoom, snapshot) = (model.zoom(), model.snapshot());
         let font_size = px(theme.fonts.editor_size.get() * zoom.factor());
-        let cell_width = character_width(&font, font_size, window);
-        let geometry = self.placed_geometry(model, &theme.metrics, cell_width, context);
+        let geometry = self.placed_geometry(model, &theme.metrics, character_width(&font, font_size, window), context);
         let viewport = self.viewport(theme, window);
         let frame = self.frame_of(model, &geometry, viewport);
         let metrics = &theme.metrics;
