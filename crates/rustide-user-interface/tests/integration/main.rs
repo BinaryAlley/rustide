@@ -54,6 +54,7 @@ mod exiting_for_agents;
 mod exiting_windows;
 mod exiting_with_changed_files;
 mod expression_list;
+mod expression_service;
 mod fake_document_view;
 mod feature_dialogs;
 mod file_command_shell;

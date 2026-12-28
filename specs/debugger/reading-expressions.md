@@ -24,6 +24,10 @@ typed first. It gives the compiler's own message for what is wrong, and for the 
 - **EXPREAD-004** — **Without the language service.** When it does not know the place, has stopped, or has not answered after 2 seconds, the
   expression goes to the debugger as it was typed, provided that the syntax shows only names, members, elements, literals and arithmetic
   or comparisons of these. Anything else says that the language service is needed for it and is not there. Rows are read again when it is back.
+  Two things need it although their syntax is plain: a comparison by `==` or `!=` with `null` or with a text, because the debugger takes an empty text for
+  `null` (EXPREAD-003), and a value that is to be set, because the debugger would convert it in its own way. A solution that is still being loaded counts as a
+  service that does not answer, at once and without the 2 seconds. An answer that comes after them is kept, and rows are read again then too. A plan
+  beyond the limits, and an expression that the host could not read because of a defect, are told and never sent as typed.
 - **EXPREAD-005** — **When it is read again**: when the expression, the method or the statement of the current frame, or the text of its file changes. Up
   to 1,000 answers are kept for a session, so that a pause at the same statement asks nothing. The host stays the only one who judges: the
   frontend never repairs a plan.

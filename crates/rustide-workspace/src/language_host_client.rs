@@ -66,8 +66,8 @@ struct ClientState {
     next_request_id: u64,
     /// The requests waiting for their response.
     pending: HashMap<RequestId, ResponseSender>,
-    /// The documents open in the frontend.
-    documents: HashSet<PathBuf>,
+    /// The documents open in the frontend, with the version of the text that the host was last given.
+    documents: HashMap<PathBuf, u64>,
     /// Whether the current host is running; `false` before the first start and after a stop.
     is_running: bool,
     /// The number of the current host's connection, counting starts.
@@ -149,7 +149,7 @@ impl LanguageHostClient {
         let state = Arc::new(Mutex::new(ClientState {
             next_request_id: 1,
             pending: HashMap::new(),
-            documents: HashSet::new(),
+            documents: HashMap::new(),
             is_running: false,
             connection: 0,
             process: None,
@@ -207,23 +207,30 @@ impl LanguageHostClient {
     /// Tells the host that the document whose file is at `path` is open with the text `snapshot`, and keeps it to send
     /// to every new host. Opening an open document again replaces its text.
     pub fn open_document(&self, path: &Path, snapshot: &TextSnapshot) {
-        self.state.lock().documents.insert(path.to_owned());
+        self.state.lock().documents.insert(path.to_owned(), snapshot.version().get());
         self.send(Outgoing::Document(path.to_owned(), Some(snapshot.clone()), MessageToHost::DocumentOpenedNotification(opened(path, snapshot))));
     }
 
     /// Tells the host that the open document at `path` changed into `snapshot` by `changes`, whose UTF-16 ranges refer to
     /// the text last given for it, in order and not overlapping. Does nothing for a document that is not open.
     pub fn change_document(&self, path: &Path, snapshot: &TextSnapshot, changes: Vec<DocumentChange>) {
-        if !self.state.lock().documents.contains(path) {
-            return;
+        match self.state.lock().documents.get_mut(path) {
+            Some(version) => *version = snapshot.version().get(),
+            None => return,
         }
         let notification = DocumentChangedNotification { path: path.to_string_lossy().into_owned(), version: snapshot.version().get(), changes };
         self.send(Outgoing::Document(path.to_owned(), Some(snapshot.clone()), MessageToHost::DocumentChangedNotification(notification)));
     }
 
+    /// Returns the version of the text that the host was last given for the document at `path`, or `None` when the document is not open. A request that needs
+    /// no open document names it, so that the host answers for that text (EXPREAD-010).
+    pub fn document_version(&self, path: &Path) -> Option<u64> {
+        self.state.lock().documents.get(path).copied()
+    }
+
     /// Tells the host that the document at `path` was closed, and forgets it.
     pub fn close_document(&self, path: &Path) {
-        if self.state.lock().documents.remove(path) {
+        if self.state.lock().documents.remove(path).is_some() {
             let notification = DocumentClosedNotification { path: path.to_string_lossy().into_owned() };
             self.send(Outgoing::Document(path.to_owned(), None, MessageToHost::DocumentClosedNotification(notification)));
         }
@@ -248,7 +255,7 @@ impl LanguageHostClient {
         let mut named = HashSet::new();
         let told: Vec<&PathBuf> = {
             let state = self.state.lock();
-            paths.iter().filter(|path| path.is_absolute() && !state.documents.contains(*path) && named.insert(*path)).collect()
+            paths.iter().filter(|path| path.is_absolute() && !state.documents.contains_key(*path) && named.insert(*path)).collect()
         };
         for part in told.chunks(SourceFilesChangedNotification::MAXIMUM_PATH_COUNT) {
             let notification = SourceFilesChangedNotification { paths: part.iter().map(|path| path.to_string_lossy().into_owned()).collect() };
