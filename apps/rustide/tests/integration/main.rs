@@ -107,6 +107,7 @@ mod peeked_difference_shell;
 mod peeked_differences_for_agents;
 mod previews_for_agents;
 mod program_windows;
+mod quick_action_ends_of_connections;
 mod quick_action_help_for_agents;
 mod quick_action_origins_for_agents;
 mod quick_action_previews_for_agents;
