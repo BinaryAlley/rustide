@@ -15,6 +15,7 @@ use crate::{
     commit_messages::committed_text,
     git_commands::NEEDS_COMMIT,
     history_questions::is_commit_id_or_prefix,
+    history_types::LOCAL_BRANCHES,
     identity_form::identity_text,
     ignore_rules::{extension_pattern, path_pattern},
     named_places::NamedPlaces,
@@ -185,7 +186,7 @@ pub(crate) const STASHES_KEY_CONTEXT: &str = "GitStashes";
 /// The branch that a command acts on, named as the picker shows it (GITBRANCH-070).
 pub(crate) const BRANCH: &[CommandParameter] = &[CommandParameter {
     name: "branch",
-    description: "The branch as the picker shows it: its name, or the remote's name before it, such as origin/main.",
+    description: "The branch as the picker shows it: its name, or the remote's name before it, such as origin/main. A short name means the local branch first; refs/heads/... and refs/remotes/... name exactly one.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -203,7 +204,7 @@ pub(crate) const NEW_BRANCH: &[CommandParameter] = &[
     CommandParameter { name: "name", description: "The new branch's name; without it the dialog opens.", kind: ParameterKind::Text, is_required: false },
     CommandParameter {
         name: "based-on",
-        description: "The branch it starts at, as the picker shows it; the current branch when left out.",
+        description: "The branch it starts at, as the picker shows it, or whole, such as refs/remotes/origin/main or refs/tags/v1; the current branch when left out.",
         kind: ParameterKind::Text,
         is_required: false,
     },
@@ -1071,16 +1072,20 @@ impl OperationCommand {
             },
             Self::MergeBranch => {
                 let branch = branch_argument(arguments)?;
-                let current = snapshot.branch.clone().ok_or_else(|| "No branch is checked out, so there is nothing to merge into.".to_owned())?;
-                if branch == current {
+                if snapshot.branch.is_none() {
+                    return Err("No branch is checked out, so there is nothing to merge into.".to_owned());
+                }
+                if snapshot.is_current_branch(&branch) {
                     return Err("A branch cannot be merged into itself.".to_owned());
                 }
                 Ok(GitOperation::Merge { branch, is_commit_made: commits_after_merge })
             }
             Self::RebaseBranch => {
                 let branch = branch_argument(arguments)?;
-                let current = snapshot.branch.clone().ok_or_else(|| "No branch is checked out, so there is nothing to rebase.".to_owned())?;
-                if branch == current {
+                if snapshot.branch.is_none() {
+                    return Err("No branch is checked out, so there is nothing to rebase.".to_owned());
+                }
+                if snapshot.is_current_branch(&branch) {
                     return Err("A branch cannot be rebased onto itself.".to_owned());
                 }
                 Ok(GitOperation::Rebase { branch })
@@ -1109,7 +1114,10 @@ impl OperationCommand {
             }),
             Self::DeleteTag => Ok(GitOperation::DeleteTag { tag: text_argument(arguments, "tag", "The tag")? }),
             Self::PushTag => Ok(GitOperation::PushTag { tag: text_argument(arguments, "tag", "The tag")? }),
-            Self::UnsetUpstream => Ok(GitOperation::UnsetUpstream { branch: text_argument(arguments, "branch", "The branch")? }),
+            Self::UnsetUpstream => {
+                let branch = text_argument(arguments, "branch", "The branch")?;
+                Ok(GitOperation::UnsetUpstream { branch: branch.strip_prefix(LOCAL_BRANCHES).unwrap_or(&branch).to_owned() })
+            }
             Self::AmendMessage => {
                 let commit = commit_argument(arguments)?;
                 if !is_newest_commit(snapshot, &commit) {
@@ -1465,22 +1473,16 @@ pub(crate) fn remote_branch_parts(snapshot: &RepositorySnapshot, branch: &str) -
         .max_by_key(|(remote, _)| remote.len())
 }
 
-/// Returns the permissions that an agent needs for `git.delete-branch` with `branch` in `snapshot`.
+/// Returns the permissions that an agent needs for `git.delete-branch` with `branch` in `snapshot`: those for the branch that the name stands for
+/// (GITBASE-087, GITBRANCH-073).
 pub(crate) fn delete_branch_agent_needs(
     snapshot: Option<&RepositorySnapshot>,
     listing: Option<&BranchList>,
     branch: Option<&str>,
 ) -> Vec<&'static rustide_commands::AgentPermission> {
     let Some((snapshot, branch)) = snapshot.zip(branch) else { return vec![&COMMIT] };
-    let is_remote = match listing {
-        Some(listing) => listing.remote_named(branch).is_some() && listing.local_named(branch).is_none(),
-        None => {
-            snapshot.remote_branch_names.iter().any(|name| name == branch)
-                && !snapshot.local_branch_names.iter().any(|name| name == branch)
-                && snapshot.branch.as_deref() != Some(branch)
-        }
-    };
-    if is_remote { vec![&PUSH_PERMISSION] } else { vec![&COMMIT] }
+    let named = snapshot.named_branch(listing, branch).or_else(|| BranchReference::whole(branch));
+    if named.is_some_and(|reference| reference.is_remote()) { vec![&PUSH_PERMISSION] } else { vec![&COMMIT] }
 }
 
 /// Returns the operation that replaces a file in conflict by one side's version (GITCONFLICT-022).
@@ -1635,7 +1637,7 @@ pub(crate) fn is_newest_commit(snapshot: &RepositorySnapshot, commit: &str) -> b
     if commit.is_empty() {
         return false;
     }
-    if commit == "HEAD" || snapshot.branch.as_deref() == Some(commit) {
+    if commit == "HEAD" || snapshot.is_current_branch(commit) {
         return snapshot.commit.is_some();
     }
     if snapshot.last_commit.as_ref().is_some_and(|last| last.short_id == commit) {

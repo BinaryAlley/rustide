@@ -203,8 +203,8 @@ another. The branch tree of the Git Repository window offers the same commands
   - Every command that takes a branch, or a commit that can be a branch, also takes a whole name:
     `refs/heads/origin/topic` for the branch of this repository, `refs/remotes/origin/topic` for the one of the server.
     `based-on` of `git.new-branch`, `branch` of `git.rebase-onto-branch` and `commit` take `refs/tags/...` for a tag too.
-  - A short name is not refused. It stands for the branch of this repository, then for the one of the server, then for
-    what else Git knows by it, so a branch goes before a tag. The question before the action says what it is about.
+  - A short name is not refused. It stands for the branch of this repository, or else for the one of the server, and
+    where a command takes a tag or a commit too, a branch goes before these.
   - Deleting needs of an agent what the branch needs that the name stands for: Commit here, Push on the server
     (GITBASE-087).
 

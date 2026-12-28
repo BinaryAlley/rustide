@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::{Branch, BranchCommit, UniqueCommits, branch::compare_names, commit_date::iso_date_text};
+use crate::{Branch, BranchCommit, BranchReference, UniqueCommits, branch::compare_names, commit_date::iso_date_text};
 
 /// The field separator of the records that Git prints for `for-each-ref` and `log`.
 const FIELD_SEPARATOR: char = '\u{1f}';
@@ -24,12 +24,13 @@ impl BranchList {
         Self { branches, unique_commits }
     }
 
-    /// Returns the branch with the name `name` as the picker shows it, preferring a local branch when both have it.
+    /// Returns the branch that `name` stands for: a whole name, or one as the picker shows it, preferring a local branch when both have it (GITBRANCH-073).
     pub(crate) fn named(&self, name: &str) -> Option<&Branch> {
-        self.branches
-            .iter()
-            .find(|branch| !branch.is_remote && branch.name == name)
-            .or_else(|| self.branches.iter().find(|branch| branch.is_remote && branch.name == name))
+        match BranchReference::named(name, |short| self.local_named(short).is_some(), |short| self.remote_named(short).is_some())? {
+            BranchReference::Local(short) => self.local_named(&short),
+            BranchReference::Remote(short) => self.remote_named(&short),
+            BranchReference::Revision(_) => None,
+        }
     }
 
     /// Returns the local branch named `name`.

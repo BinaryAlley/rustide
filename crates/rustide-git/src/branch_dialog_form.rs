@@ -5,7 +5,14 @@ use rustide_commands::CommandArguments;
 use rustide_user_interface::ModalDialog;
 use serde_json::{Value, json};
 
-use crate::{BranchList, RepositorySnapshot, branch_name::branch_name_problem, branch_picker_state::BranchTab, git_operation::BranchReference};
+use crate::{
+    BranchList, RepositorySnapshot,
+    branch_name::branch_name_problem,
+    branch_picker_state::BranchTab,
+    compared_commits_read::REMOTE_BRANCHES,
+    git_operation::{BranchReference, shown_name},
+    history_types::LOCAL_BRANCHES,
+};
 
 /// Which dialog is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,7 +63,7 @@ pub(crate) struct BranchDialogForm {
     pub(crate) kind: BranchDialogKind,
     /// The text of the name box, after spaces became hyphens while typing (GITBRANCH-041).
     pub(crate) name: String,
-    /// The branch chosen in "Based on:", as the picker shows it.
+    /// The branch chosen in "Based on:", as the picker shows it, or a revision as Git names it, such as `refs/tags/v1` (GITBRANCH-073).
     pub(crate) base: String,
     /// Whether the chosen base is a branch on a server.
     pub(crate) is_base_remote: bool,
@@ -78,7 +85,7 @@ impl BranchDialogForm {
     /// Creates the form of the dialog to create a branch, based on `base` or else the current branch of `snapshot` (GITBRANCH-040).
     pub(crate) fn new_branch(listing: Option<&BranchList>, snapshot: &RepositorySnapshot, base: Option<BranchReference>) -> Self {
         let (base_name, is_base_remote, base_kind) = match base {
-            Some(BranchReference::Remote(name)) => (name, true, BranchBaseKind::Branch),
+            Some(BranchReference::Remote(name)) => (name, true, if listing.is_none() { BranchBaseKind::Pending } else { BranchBaseKind::Branch }),
             Some(BranchReference::Local(name)) => {
                 let kind =
                     if listing.is_none() && snapshot.branch.as_deref() != Some(name.as_str()) { BranchBaseKind::Pending } else { BranchBaseKind::Branch };
@@ -127,7 +134,7 @@ impl BranchDialogForm {
         if self.base_kind != BranchBaseKind::Pending {
             return;
         }
-        if listing.local_named(&self.base).is_some() || snapshot.branch.as_deref() == Some(self.base.as_str()) {
+        if self.is_base_remote || listing.local_named(&self.base).is_some() || snapshot.branch.as_deref() == Some(self.base.as_str()) {
             self.base_kind = BranchBaseKind::Branch;
             return;
         }
@@ -243,6 +250,26 @@ impl BranchDialogForm {
         !self.name.is_empty() && self.validation_problem(listing, snapshot).is_none()
     }
 
+    /// Returns the chosen base as the dialog shows it (GITBRANCH-040).
+    pub(crate) fn shown_base(&self) -> &str {
+        shown_name(&self.base)
+    }
+
+    /// Returns the name of the chosen base that no other branch or tag has, for pressing "Create" (GITBRANCH-073). A base whose branches are not read yet, and
+    /// a revision, keep the name that they were chosen by.
+    pub(crate) fn whole_base(&self) -> String {
+        if self.base.is_empty() {
+            String::new()
+        } else if self.is_base_remote {
+            format!("{REMOTE_BRANCHES}{}", self.base)
+        } else {
+            match self.base_kind {
+                BranchBaseKind::Branch => format!("{LOCAL_BRANCHES}{}", self.base),
+                BranchBaseKind::Pending | BranchBaseKind::Revision => self.base.clone(),
+            }
+        }
+    }
+
     /// Returns the arguments of `git.new-branch` that press "Create" (GITBRANCH-042).
     pub(crate) fn creation_arguments(&self) -> CommandArguments {
         CommandArguments::default()
@@ -271,7 +298,7 @@ impl BranchDialogForm {
             BranchDialogKind::New => json!({
                 "kind": "new",
                 "name": self.name,
-                "basedOn": self.base,
+                "basedOn": self.shown_base(),
                 "isBaseRemote": self.is_base_remote,
                 "isCheckoutChecked": self.is_checkout_checked,
                 "isTrackVisible": self.is_track_visible(),

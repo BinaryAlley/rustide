@@ -11,7 +11,7 @@ use gpui::{App, SharedString};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_user_interface::{DISCARD_UNSAVED_WORK, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
-use crate::{COMMIT, HistoryCommit, RefsReading, RepositorySnapshot, ResetMode};
+use crate::{COMMIT, HistoryCommit, RefsReading, RepositorySnapshot, ResetMode, git_operation::shown_name, history_types::TAGS};
 
 /// The identifier of the question before checking out a commit or a tag without a branch (GITBRANCH-033).
 pub(crate) const CHECKOUT_COMMIT_KIND: &str = "git.checkout-commit";
@@ -129,6 +129,11 @@ pub(crate) fn short_id(commit: &str) -> String {
     commit.chars().take(8).collect()
 }
 
+/// Returns `commit` as a question names it: the short form of an id, and the name of a branch or a tag as the windows show it (GITBRANCH-073).
+fn commit_text(commit: &str) -> String {
+    if looks_like_commit_id(commit) { short_id(commit) } else { shown_name(commit).to_owned() }
+}
+
 /// What the question before resetting a branch names, and what a question that was answered must still find (GITBASE-063).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResetFacts {
@@ -165,7 +170,7 @@ pub(crate) struct SquashFacts {
 
 /// Returns the question before checking out `commit` without a branch (GITBRANCH-033).
 pub(crate) fn checkout_commit_question(commit: &str, origin: CommandOrigin) -> Question {
-    let short = short_id(commit);
+    let short = commit_text(commit);
     Question {
         kind: CHECKOUT_COMMIT_KIND,
         origin,
@@ -182,7 +187,7 @@ pub(crate) fn checkout_commit_question(commit: &str, origin: CommandOrigin) -> Q
 
 /// Returns the question before reverting `commit` (GITHISTORY-060).
 pub(crate) fn revert_commit_question(commit: &str, message: Option<&str>, origin: CommandOrigin) -> Question {
-    let short = short_id(commit);
+    let short = commit_text(commit);
     let items = vec![commit_item(&short, message)];
     Question {
         kind: REVERT_COMMIT_KIND,
@@ -197,7 +202,7 @@ pub(crate) fn revert_commit_question(commit: &str, message: Option<&str>, origin
 
 /// Returns the question before cherry-picking `commit` (GITHISTORY-060).
 pub(crate) fn cherry_pick_question(commit: &str, message: Option<&str>, origin: CommandOrigin) -> Question {
-    let short = short_id(commit);
+    let short = commit_text(commit);
     let items = vec![commit_item(&short, message)];
     Question {
         kind: CHERRY_PICK_KIND,
@@ -213,7 +218,7 @@ pub(crate) fn cherry_pick_question(commit: &str, message: Option<&str>, origin: 
 /// Returns the question before resetting the branch of `snapshot` as `facts` says (GITHISTORY-061, GITBASE-060).
 pub(crate) fn reset_question(snapshot: &RepositorySnapshot, facts: &ResetFacts, origin: CommandOrigin) -> Question {
     let branch = facts.branch.clone().unwrap_or_else(|| short_id(snapshot.commit.as_deref().unwrap_or_default()));
-    let short = short_id(&facts.commit);
+    let short = commit_text(&facts.commit);
     let commits_word = if facts.count == 1 { "commit" } else { "commits" };
     let on_server = if facts.on_server {
         if facts.count == 1 { " That commit is already on the server." } else { " Those commits are already on the server." }
@@ -444,7 +449,7 @@ impl KnownHistory {
         if let Some(tag) = refs.tag(revision) {
             return Some(tag.commit.clone());
         }
-        revision.strip_prefix("refs/tags/").and_then(|name| refs.tag(name)).map(|tag| tag.commit.clone())
+        revision.strip_prefix(TAGS).and_then(|name| refs.tag(name)).map(|tag| tag.commit.clone())
     }
 
     /// Returns the commits that were read, by their whole id.

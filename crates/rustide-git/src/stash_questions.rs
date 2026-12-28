@@ -10,6 +10,7 @@ use rustide_user_interface::{DISCARD_UNSAVED_WORK, Question, QuestionAnswer, Que
 use crate::{
     COMMIT, ChangeSection, RepositoryPath, RepositorySnapshot, Stash, SwitchKind,
     changes_questions::{CANCEL_ANSWER, absolute_folder, absolute_path},
+    git_operation::shown_name,
 };
 
 /// The identifier of the question before dropping one stash (GITSTASH-024).
@@ -157,14 +158,15 @@ pub(crate) struct BranchQuestionFacts {
     pub(crate) current: String,
     /// The commit that is checked out.
     pub(crate) commit: Option<String>,
-    /// The branch that is merged or rebased onto.
+    /// The branch that is merged or rebased onto, as the windows show it.
     pub(crate) branch: String,
 }
 
 impl BranchQuestionFacts {
     /// Returns the facts of merging or rebasing onto `branch` in `snapshot`, or `None` when no branch is checked out.
     pub(crate) fn of(snapshot: &RepositorySnapshot, branch: &str) -> Option<Self> {
-        Some(Self { top_folder: snapshot.top_folder.clone(), current: snapshot.branch.clone()?, commit: snapshot.commit.clone(), branch: branch.to_owned() })
+        let branch = shown_name(branch).to_owned();
+        Some(Self { top_folder: snapshot.top_folder.clone(), current: snapshot.branch.clone()?, commit: snapshot.commit.clone(), branch })
     }
 }
 
@@ -250,7 +252,7 @@ pub(crate) fn rebase_question(snapshot: &RepositorySnapshot, facts: &BranchQuest
 pub(crate) struct SwitchFacts {
     /// The repository's top folder.
     pub(crate) top_folder: PathBuf,
-    /// The branch to check out or rebase onto.
+    /// The branch to check out or rebase onto, as the windows show it.
     pub(crate) branch: String,
     /// Which of the two is in the way.
     pub(crate) kind: SwitchKind,
@@ -271,7 +273,7 @@ impl SwitchFacts {
             .collect();
         files.sort_unstable();
         files.dedup();
-        Self { top_folder: snapshot.top_folder.clone(), branch: branch.to_owned(), kind, current: snapshot.branch.clone(), files }
+        Self { top_folder: snapshot.top_folder.clone(), branch: shown_name(branch).to_owned(), kind, current: snapshot.branch.clone(), files }
     }
 }
 

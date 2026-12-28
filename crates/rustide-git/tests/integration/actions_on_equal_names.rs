@@ -6,12 +6,13 @@ use std::{collections::BTreeSet, io};
 
 use gpui::{Modifiers, VisualTestContext};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_git::fixtures::TestRepository;
+use rustide_git::{GitOperation, fixtures::TestRepository};
 use rustide_user_interface::CommandDispatcher;
 use serde_json::{Value, json};
 
 use crate::{
     branches_support::{finish_branch_reading, load_branches},
+    git_operations::run,
     remote_operations::add_bare_remote,
     repository_window::{RepositoryWindow, example_repository},
 };
@@ -84,7 +85,7 @@ fn on_server(window: &RepositoryWindow) -> String {
 
 /// Opens the menu of the row `key` of the branch tree and chooses the row of `command` there. Returns whether both are drawn.
 fn choose(window: &mut RepositoryWindow, key: &str, command: &str) -> bool {
-    let rows = window.state()["treeRows"].as_array().cloned().unwrap_or_default();
+    let rows = window.state().get("treeRows").and_then(Value::as_array).cloned().unwrap_or_default();
     let Some(row) = rows.iter().position(|row| row["key"] == json!(key)) else { return false };
     window.right_click(format!("git-branches-row-{row}").leak());
     let Some(index) = window.context_menu().iter().position(|entry| entry["command"] == json!(command)) else { return false };
@@ -99,7 +100,7 @@ fn confirm(window: &mut RepositoryWindow, answer: &str) -> String {
     let asked = window.question();
     window.answer(answer);
     window.settle();
-    asked["question"].as_str().unwrap_or_default().to_owned()
+    asked.get("question").and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
 /// Presses Create in the New Branch dialog and waits until the branch is made. Returns whether the button is drawn.
@@ -161,7 +162,7 @@ fn delete_branch_when_an_agent_names_the_branch_should_need_the_permission_for_t
     for (name, permission, other) in [(REMOTE, "Push", "Commit"), (LOCAL, "Commit", "Push"), (NAME, "Commit", "Push")] {
         for (granted, is_asked) in [(permission, true), (other, false)] {
             // Arrange
-            let mut window = open().expect("the window opens");
+            let window = open().expect("the window opens");
             window.git.shell.switch_on(&[granted]);
             let arguments = CommandArguments::default().with("branch", name);
 
@@ -240,6 +241,21 @@ fn merge_branch_when_another_branch_has_the_same_name_should_merge_the_chosen_on
         assert_eq!(at(&window, "HEAD^2"), expected, "{key}: {}", window.repository_message());
         assert_eq!(window.repo.git(["log", "-1", "--format=%s"]).unwrap_or_default(), subject, "{key}");
     }
+}
+
+/// Covers GITBRANCH-073: the message of a merge into another branch than `main` is the one of Git, which names both, and the merged one as it is shown.
+#[test]
+fn merge_when_the_name_is_whole_should_write_the_message_of_git_with_the_shown_names() {
+    // Arrange
+    let repository = repository().expect("git works");
+    repository.git(["checkout", "--quiet", "-b", "work"]).expect("git works");
+
+    // Act
+    let outcome = run(&repository, GitOperation::Merge { branch: REMOTE.to_owned(), is_commit_made: true });
+
+    // Assert
+    let message = repository.git(["log", "-1", "--format=%B"]).unwrap_or_default();
+    assert_eq!(message.trim(), "Merge remote-tracking branch 'origin/topic' into work", "{outcome:?}");
 }
 
 /// Covers GITBRANCH-061 and GITHISTORY-013: Rebase puts the current branch on top of the chosen one, and the question names it as it is shown.
@@ -477,9 +493,13 @@ fn commands_when_a_name_is_whole_or_short_should_take_the_branch_that_it_names()
 #[test]
 fn merge_and_rebase_when_a_whole_name_is_the_current_branch_or_unknown_should_be_refused() {
     let unknown = "refs/remotes/origin/nowhere";
-    for (command, name) in [("git.merge-branch", "refs/heads/main"), ("git.rebase-onto-branch", "refs/heads/main"), ("git.merge-branch", unknown)]
-        .into_iter()
-        .chain([("git.rebase-onto-branch", unknown), ("git.delete-branch", unknown), ("git.checkout-branch", unknown), ("git.delete-branch", "refs/heads/main")])
+    for (command, name) in
+        [("git.merge-branch", "refs/heads/main"), ("git.rebase-onto-branch", "refs/heads/main"), ("git.merge-branch", unknown)].into_iter().chain([
+            ("git.rebase-onto-branch", unknown),
+            ("git.delete-branch", unknown),
+            ("git.checkout-branch", unknown),
+            ("git.delete-branch", "refs/heads/main"),
+        ])
     {
         // Arrange
         let mut window = open().expect("the window opens");

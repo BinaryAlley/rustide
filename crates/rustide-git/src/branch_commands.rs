@@ -14,7 +14,7 @@ use rustide_user_interface::{
 use serde_json::{Value, json};
 
 use crate::{
-    BranchList, BranchListing, BranchReference, GitOperation, GitService, RepositorySnapshot,
+    Branch, BranchList, BranchListing, BranchReference, GitOperation, GitService, RepositorySnapshot,
     branch_dialog_form::{BranchBaseKind, BranchDialogForm, BranchDialogKind},
     branch_dialog_view::BranchDialogView,
     branch_name::{branch_name_problem, name_rules_problem, typed_name},
@@ -31,6 +31,7 @@ use crate::{
         SET_BRANCH_FILTER, SHOW_BRANCH_PICKER, TOGGLE_BRANCH_DIALOG_BASE_LIST, TOGGLE_BRANCH_DIALOG_CHECKOUT, TOGGLE_BRANCH_DIALOG_TRACK,
     },
     git_service::{AfterLookUp, handler, set_check},
+    history_types::LOCAL_BRANCHES,
     operation_command::{
         BRANCH as BRANCH_ARGUMENTS, NEW_BRANCH as NEW_BRANCH_ARGUMENTS, OperationCommand, RENAME_BRANCH as RENAME_BRANCH_ARGUMENTS, delete_branch_agent_needs,
     },
@@ -239,7 +240,7 @@ impl GitService {
         }
         let Some(snapshot) = self.state().snapshot() else { return false };
         let Some(base) = arguments.get("based-on") else { return false };
-        if snapshot.branch.as_deref() == Some(base) {
+        if snapshot.is_current_branch(base) {
             return false;
         }
         self.needs_discard_for_checkout(app)
@@ -519,6 +520,11 @@ impl GitService {
     fn dialog_base(&self, arguments: &CommandArguments) -> Option<BranchReference> {
         let base_name = arguments.get("based-on").map(str::trim).filter(|value| !value.is_empty())?;
         let snapshot = self.state.snapshot()?;
+        if self.branches.listing().is_none()
+            && let Some(whole) = BranchReference::whole(base_name)
+        {
+            return Some(whole);
+        }
         Some(match self.branches.listing() {
             Some(listing) => resolve_dialog_base(base_name, listing, snapshot),
             None if snapshot.branch.as_deref() == Some(base_name) => BranchReference::Local(base_name.to_owned()),
@@ -562,14 +568,10 @@ impl GitService {
                     .map(str::to_owned)
                     .or_else(|| snapshot.branch.clone())
                     .ok_or_else(|| "Choose the branch to start at.".to_owned())?;
-                let base = listing
-                    .and_then(|listing| {
-                        listing
-                            .local_named(&base_name)
-                            .map(|branch| BranchReference::Local(branch.name.clone()))
-                            .or_else(|| listing.remote_named(&base_name).map(|branch| BranchReference::Remote(branch.name.clone())))
-                    })
-                    .or_else(|| (snapshot.branch.as_deref() == Some(base_name.as_str())).then(|| BranchReference::Local(base_name.clone())))
+                let is_known = listing.is_some() || snapshot.is_current_branch(&base_name);
+                let base = is_known
+                    .then(|| snapshot.named_branch(listing, &base_name))
+                    .flatten()
                     .or_else(|| is_commit_reference(&base_name, snapshot.commit.as_deref()).then(|| BranchReference::Revision(base_name.clone())))
                     .or_else(|| listing.map(|_| BranchReference::Revision(base_name.clone())));
                 match base {
@@ -620,6 +622,7 @@ impl GitService {
     pub(crate) fn rename_branch_command(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let Some(branch) = arguments.get("branch").filter(|value| !value.is_empty()) else { return Err("The branch is missing.".to_owned()) };
         check_branch_argument(branch)?;
+        let branch = branch.strip_prefix(LOCAL_BRANCHES).unwrap_or(branch);
         self.check_command(OperationCommand::RenameBranch, context)?;
         let Some(new_name) = arguments.get("name") else {
             let needs_read = {
@@ -702,34 +705,17 @@ impl GitService {
         self.wanted_operation(OperationCommand::RenameBranch, arguments, context, from_dialog)
     }
 
-    /// Deletes the local branch that `arguments` names, after asking (GITBRANCH-052, GITBASE-060, GITBASE-063).
+    /// Deletes the branch that `arguments` names, here or on the server, after asking (GITBRANCH-052, GITBRANCH-053, GITBRANCH-073, GITBASE-060,
+    /// GITBASE-063).
     pub(crate) fn delete_branch_command(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
-        let Some(branch) = arguments.get("branch").filter(|value| !value.is_empty()) else { return Err("The branch is missing.".to_owned()) };
-        check_branch_argument(branch)?;
-        let is_remote = {
+        let Some(name) = arguments.get("branch").filter(|value| !value.is_empty()) else { return Err("The branch is missing.".to_owned()) };
+        check_branch_argument(name)?;
+        let reference = {
             let Some(snapshot) = self.state().snapshot() else { return Err("No solution is open.".to_owned()) };
-            match self.branches.listing() {
-                Some(listing) => {
-                    if listing.local_named(branch).is_some() {
-                        false
-                    } else if listing.remote_named(branch).is_some() {
-                        true
-                    } else {
-                        return Err(format!("There is no branch named {branch}."));
-                    }
-                }
-                None => {
-                    if snapshot.local_branch_names.iter().any(|name| name == branch) || snapshot.branch.as_deref() == Some(branch) {
-                        false
-                    } else if snapshot.remote_branch_names.iter().any(|name| name == branch) {
-                        true
-                    } else {
-                        return Err(format!("There is no branch named {branch}."));
-                    }
-                }
-            }
+            snapshot.named_branch(self.branches.listing(), name).ok_or_else(|| format!("There is no branch named {name}."))?
         };
-        if is_remote {
+        let branch = reference.name();
+        if reference.is_remote() {
             self.check_command(OperationCommand::DeleteRemoteBranch, context)?;
             let remote_arguments = CommandArguments::default().with("branch", branch);
             let wanted = self.wanted_operation(OperationCommand::DeleteRemoteBranch, remote_arguments, context, false)?;
@@ -823,11 +809,7 @@ impl GitService {
             let Some(listing) = self.branches.listing() else {
                 return Err(self.start_dialog_read(context));
             };
-            listing
-                .local_named(branch)
-                .map(|found| (found.name.clone(), false))
-                .or_else(|| listing.remote_named(branch).map(|found| (found.name.clone(), true)))
-                .ok_or_else(|| format!("There is no branch named {branch}."))?
+            listing.named(branch).map(|found| (found.name.clone(), found.is_remote)).ok_or_else(|| format!("There is no branch named {branch}."))?
         };
         let Some(form) = self.branch_dialog.as_mut() else { return Err("The branch dialog is not open.".to_owned()) };
         form.base = chosen.0;
@@ -1162,19 +1144,14 @@ enum CheckoutTarget {
     NewBranchDialog(BranchReference),
 }
 
-/// Returns what checking out `name` leads to in `snapshot`, with the branches `listing` (GITBRANCH-023).
+/// Returns what checking out `name` leads to in `snapshot`, with the branches `listing` (GITBRANCH-023, GITBRANCH-073).
 fn checkout_target(snapshot: &RepositorySnapshot, listing: &BranchList, name: &str) -> Result<CheckoutTarget, String> {
-    if let Some(local) = listing.local_named(name) {
-        return Ok(CheckoutTarget::Local(local.name.clone()));
-    }
-    let Some(remote) = listing.remote_named(name) else {
-        if snapshot.branch.as_deref() == Some(name) {
-            return Ok(CheckoutTarget::Local(name.to_owned()));
-        }
-        return Err(format!("There is no branch named {name}."));
+    let remote_branch = match snapshot.named_branch(Some(listing), name) {
+        Some(BranchReference::Local(local)) => return Ok(CheckoutTarget::Local(local)),
+        Some(BranchReference::Remote(remote)) => remote,
+        Some(BranchReference::Revision(_)) | None => return Err(format!("There is no branch named {name}.")),
     };
-    let remote_branch = remote.name.clone();
-    let local_name = remote.local_name_of_remote().map_or_else(|| remote_branch.clone(), str::to_owned);
+    let local_name = listing.remote_named(&remote_branch).and_then(Branch::local_name_of_remote).map_or_else(|| remote_branch.clone(), str::to_owned);
     match listing.local_named(&local_name) {
         None => Ok(CheckoutTarget::Remote { remote_branch, local_branch: local_name }),
         Some(local) if local.follows.as_deref() == Some(remote_branch.as_str()) => Ok(CheckoutTarget::Local(local.name.clone())),
@@ -1184,13 +1161,11 @@ fn checkout_target(snapshot: &RepositorySnapshot, listing: &BranchList, name: &s
 
 /// Returns why `branch` cannot be renamed in `listing`, when it cannot: it is not a local branch (GITBRANCH-050).
 fn rename_target_problem(listing: &BranchList, branch: &str) -> Result<(), String> {
-    if listing.local_named(branch).is_some() {
-        return Ok(());
+    match listing.named(branch) {
+        Some(found) if found.is_remote => Err("Only a local branch can be renamed.".to_owned()),
+        Some(_) => Ok(()),
+        None => Err(format!("There is no branch named {branch}.")),
     }
-    if listing.remote_named(branch).is_some() {
-        return Err("Only a local branch can be renamed.".to_owned());
-    }
-    Err(format!("There is no branch named {branch}."))
 }
 
 /// Returns the part of a remote branch's name after the remote's name: `main` for `origin/main`, and `feature/x` for `origin/feature/x`.
@@ -1201,16 +1176,7 @@ pub(crate) fn remote_short_name(remote_branch: &str) -> &str {
 /// Returns the base that `base_name` names in `snapshot`, with the branches `listing`: a local branch, one on a server, or another revision (GITHISTORY-013,
 /// GITHISTORY-014, GITHISTORY-060).
 fn resolve_dialog_base(base_name: &str, listing: &BranchList, snapshot: &RepositorySnapshot) -> BranchReference {
-    if let Some(branch) = listing.local_named(base_name) {
-        return BranchReference::Local(branch.name.clone());
-    }
-    if let Some(branch) = listing.remote_named(base_name) {
-        return BranchReference::Remote(branch.name.clone());
-    }
-    if snapshot.branch.as_deref() == Some(base_name) {
-        return BranchReference::Local(base_name.to_owned());
-    }
-    BranchReference::Revision(base_name.to_owned())
+    snapshot.named_branch(Some(listing), base_name).unwrap_or_else(|| BranchReference::Revision(base_name.to_owned()))
 }
 
 /// Returns whether `base_name` names the commit `commit`, in whole or as a short id of at least four characters.

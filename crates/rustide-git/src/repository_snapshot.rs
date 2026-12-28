@@ -6,7 +6,10 @@ use std::{
     path::{Component, Path, PathBuf, is_separator},
 };
 
-use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, Remote, RemoteAhead, RepositoryPath, Stash, TagInfo, changes_filter::ChangesFilter};
+use crate::{
+    BranchList, BranchReference, ChangeKind, ChangeSection, ChangedFile, OngoingOperation, Remote, RemoteAhead, RepositoryPath, Stash, TagInfo,
+    changes_filter::ChangesFilter, history_types::LOCAL_BRANCHES,
+};
 
 /// Everything the Git parts show about a repository, as it was at one moment (GITBASE-010). It never changes; the next read makes a new one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +72,23 @@ impl RepositorySnapshot {
     /// Returns the repository's name: that of its top folder, or the whole path of one that has no name, such as a drive.
     pub(crate) fn name(&self) -> Cow<'_, str> {
         self.top_folder.file_name().unwrap_or(self.top_folder.as_os_str()).to_string_lossy()
+    }
+
+    /// Returns whether `name`, short or whole, names the branch that is checked out (GITBRANCH-073).
+    pub(crate) fn is_current_branch(&self, name: &str) -> bool {
+        self.branch.as_deref() == Some(name.strip_prefix(LOCAL_BRANCHES).unwrap_or(name))
+    }
+
+    /// Returns the branch that `name`, short or whole, stands for among the branches of `listing`, or among the names that the snapshot holds while the
+    /// branches are not read, or `None` when there is none (GITBRANCH-073).
+    pub(crate) fn named_branch(&self, listing: Option<&BranchList>, name: &str) -> Option<BranchReference> {
+        let is_local = |short: &str| {
+            let is_listed = listing.map_or_else(|| self.local_branch_names.iter().any(|known| known == short), |listing| listing.local_named(short).is_some());
+            is_listed || self.branch.as_deref() == Some(short)
+        };
+        let is_remote =
+            |short: &str| listing.map_or_else(|| self.remote_branch_names.iter().any(|known| known == short), |listing| listing.remote_named(short).is_some());
+        BranchReference::named(name, is_local, is_remote)
     }
 
     /// Returns the place in the repository that `text`, an absolute path or its quoted form, names, or `None` for the top folder itself.

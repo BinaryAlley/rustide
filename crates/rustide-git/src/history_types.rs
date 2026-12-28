@@ -115,6 +115,9 @@ impl HistoryCommit {
 /// What the whole names of the branches of this repository begin with.
 pub(crate) const LOCAL_BRANCHES: &str = "refs/heads/";
 
+/// What the whole names of the tags begin with.
+pub(crate) const TAGS: &str = "refs/tags/";
+
 /// A branch of this repository or of the server, as the branch tree and the state `git.branches` show it (GITHISTORY-011, GITBRANCH-071).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchInfo {

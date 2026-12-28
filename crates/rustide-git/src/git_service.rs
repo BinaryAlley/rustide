@@ -24,7 +24,7 @@ use rustide_workspace::{AgentWriting, OutputEntry, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
-    ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile, CommitScope,
+    ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, BranchReference, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile, CommitScope,
     DOWNLOAD_AUTHOR_IMAGES, FailureReason, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress, OperationReport,
     OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, RunningRead, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
     SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind,
@@ -2191,18 +2191,18 @@ impl GitService {
         Ok(())
     }
 
-    /// Returns whether `branch` is a branch of the repository in `snapshot`, or `None` when the snapshot does not tell which branches exist.
+    /// Returns whether `branch` is a branch of the repository in `snapshot`, or `None` when the snapshot does not tell which branches exist or `branch` is the
+    /// whole name of a tag, on which a branch can be rebased too (GITHISTORY-014).
     fn branch_exists(&self, snapshot: &RepositorySnapshot, branch: &str) -> Option<bool> {
-        if snapshot.branch.as_deref() == Some(branch) {
+        if snapshot.is_current_branch(branch) {
             return Some(true);
         }
-        if let Some(listing) = self.branches.listing() {
-            return Some(listing.local_named(branch).is_some() || listing.remote_named(branch).is_some());
-        }
-        if snapshot.local_branch_names.is_empty() && snapshot.remote_branch_names.is_empty() {
+        let listing = self.branches.listing();
+        let is_unknown = listing.is_none() && snapshot.local_branch_names.is_empty() && snapshot.remote_branch_names.is_empty();
+        if is_unknown || matches!(BranchReference::whole(branch), Some(BranchReference::Revision(_))) {
             return None;
         }
-        Some(snapshot.local_branch_names.iter().any(|name| name == branch) || snapshot.remote_branch_names.iter().any(|name| name == branch))
+        Some(snapshot.named_branch(listing, branch).is_some())
     }
 
     /// Returns why `command` cannot run right now, if so. An operation that is in the way comes first, because it ends by itself.
@@ -2993,7 +2993,7 @@ impl GitService {
             return Some(resolved);
         }
         let revision = revision.trim();
-        if revision == "HEAD" || snapshot.branch.as_deref() == Some(revision) || snapshot.commit.as_deref() == Some(revision) {
+        if revision == "HEAD" || snapshot.is_current_branch(revision) || snapshot.commit.as_deref() == Some(revision) {
             return snapshot.commit.clone();
         }
         self.branches.listing().and_then(|listing| listing.named(revision)).map(|branch| branch.commit_id.clone())
@@ -3332,7 +3332,7 @@ impl GitService {
                 GitOperation::Ignore { .. } => path.is_same_ignoring_case(&gitignore),
                 GitOperation::ResolveConflict { path: target, .. } => target.is_same_ignoring_case(&path),
                 GitOperation::CreateBranch { is_checked_out, base, .. } => {
-                    *is_checked_out && !matches!(base, crate::BranchReference::Local(name) if snapshot.branch.as_deref() == Some(name.as_str()))
+                    *is_checked_out && !matches!(base, BranchReference::Local(name) if snapshot.branch.as_deref() == Some(name.as_str()))
                 }
             }
         };

@@ -26,7 +26,6 @@ use crate::{
     branch_picker_state::{BranchPickerPlace, BranchTab},
     changes_commands::{MANAGE_BRANCHES, NEW_BRANCH, VIEW_FILE_HISTORY},
     changes_model::{shown_in_lines, shown_on_one_line},
-    compared_commits_read::REMOTE_BRANCHES,
     git_commands::{
         CHECKOUT_BRANCH, CLOSE_BRANCH_PICKER, COMPARE_WITH_CURRENT_BRANCH, DELETE_BRANCH, MERGE_BRANCH, PIN_BRANCH, REBASE_ONTO_BRANCH, RENAME_BRANCH,
         SELECT_BRANCH_TAB, SET_BRANCH_FILTER,
@@ -132,10 +131,11 @@ pub(crate) fn register_overlay(app: &mut App, picker: &Entity<BranchPicker>) -> 
 /// the like is in progress.
 pub(crate) fn context_menu_items(branch: &Branch, is_current: bool, is_ongoing: bool) -> Vec<MenuItem> {
     let name = branch.name.as_str();
-    // A branch of this repository can be called like one of the server, so that one is named whole (COMPARE-106).
-    let compared = if branch.is_remote { format!("{REMOTE_BRANCHES}{name}") } else { name.to_owned() };
+    // A branch of this repository can be called like one of the server, so both are named whole (COMPARE-106, GITBRANCH-073).
+    let whole = branch.ref_name();
     let on_branch = |command: CommandId, label: Option<&'static str>, is_available: bool| {
-        let named = if command == COMPARE_WITH_CURRENT_BRANCH { compared.as_str() } else { name };
+        let is_short = command == RENAME_BRANCH || (command == COMPARE_WITH_CURRENT_BRANCH && !branch.is_remote);
+        let named = if is_short { name } else { whole.as_str() };
         let mut row = MenuCommandRow::new(command).with_argument("branch", named).available_when(is_available);
         if let Some(label) = label {
             row = row.with_label(label);
@@ -464,13 +464,13 @@ impl BranchPicker {
         Self::matches(git.branches.listing(), git.picker.tab, &git.picker.filter)
     }
 
-    /// Returns the name of the branch at row `visible_index` of the visible rows.
+    /// Returns the whole name of the branch at row `visible_index` of the visible rows (GITBRANCH-073).
     fn branch_name_of_visible(&self, visible_index: usize, context: &App) -> Option<String> {
         let service = self.service.upgrade()?;
         let git = service.read(context);
         let visible = Self::matches(git.branches.listing(), git.picker.tab, &git.picker.filter);
         let branch_index = *visible.get(visible_index)?;
-        git.branches.listing()?.branches.get(branch_index).map(|branch| branch.name.clone())
+        git.branches.listing()?.branches.get(branch_index).map(Branch::ref_name)
     }
 
     /// Returns the list column and the two tabs as the state says, and the rows' indices.
@@ -947,7 +947,7 @@ fn render_row(
     let border = to_color(colors.git_branch_picker_row_border);
     let (base_fill, base_border) = if is_highlighted { (fill, border) } else { (transparent_black(), transparent_black()) };
     let tooltip = shown_in_lines(&branch.tooltip());
-    let name_for_click = branch.name.clone();
+    let name_for_click = branch.ref_name();
     let inner_pad = (glyph_left - highlight_left - 1.0).max(0.0);
     div()
         .id(ElementId::NamedInteger("git-branch-picker-row".into(), u64::try_from(visible_index).unwrap_or(u64::MAX)))

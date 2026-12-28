@@ -4,7 +4,48 @@ use std::path::Path;
 
 use rustide_workspace::{AgentChange, EvaluationCause, EvaluationGate, EvaluationWork};
 
+use super::shown_name;
 use crate::{BranchReference, CommitScope, GitOperation, RepositoryPath, ResetMode, StashApplyMode, StashKind};
+
+/// Covers GITBRANCH-073: a whole name names exactly its branch, and a short one the local branch first.
+#[test]
+fn named_when_the_name_is_whole_or_short_should_return_the_branch_that_it_stands_for() {
+    // Arrange
+    let local = |name: &str| Some(BranchReference::Local(name.to_owned()));
+    let remote = |name: &str| Some(BranchReference::Remote(name.to_owned()));
+    let cases = [
+        ("origin/both", local("origin/both")),
+        ("refs/heads/origin/both", local("origin/both")),
+        ("refs/remotes/origin/both", remote("origin/both")),
+        ("origin/server", remote("origin/server")),
+        ("refs/heads/origin/server", None),
+        ("mine", local("mine")),
+        ("refs/remotes/mine", None),
+        ("refs/tags/mine", None),
+        ("nowhere", None),
+    ];
+
+    for (name, expected) in cases {
+        // Act
+        let result = BranchReference::named(name, |short| ["mine", "origin/both"].contains(&short), |short| ["origin/server", "origin/both"].contains(&short));
+
+        // Assert
+        assert_eq!(result, expected, "case: {name}");
+    }
+}
+
+/// Covers GITBRANCH-073: what a whole name begins with is not shown, and every other name stays as it is.
+#[test]
+fn shown_name_when_called_should_leave_out_only_what_a_whole_name_begins_with() {
+    // Arrange
+    let names = ["refs/heads/main", "refs/remotes/origin/main", "refs/tags/v1", "feature/refs/heads/x", "refs/stash"];
+
+    // Act
+    let shown = names.map(shown_name);
+
+    // Assert
+    assert_eq!(shown, ["main", "origin/main", "v1", "feature/refs/heads/x", "refs/stash"]);
+}
 
 #[test]
 fn full_name_when_called_should_tell_branches_from_tags_and_commits() {

@@ -10,6 +10,7 @@ use crate::{
     compared_commits_read::REMOTE_BRANCHES,
     git_commands::{CHECKOUT_BRANCH, DELETE_BRANCH, MERGE_BRANCH, NEEDS_COMMIT, REBASE_ONTO_BRANCH, REFRESH, RENAME_BRANCH, VIEW_GIT_REPOSITORY},
     history_graph::COLOR_COUNT,
+    history_types::{LOCAL_BRANCHES, TAGS},
 };
 
 /// The key context of the Git Repository window, so that its shortcuts act while its window has the focus (GITHISTORY-020).
@@ -277,25 +278,27 @@ pub(crate) fn branch_context_menu(branch: &str, is_current: bool, is_remote: boo
     let current = current_branch.unwrap_or("HEAD");
     // A branch of this repository can be called like one of the server, so that one is named whole (COMPARE-106, GITHISTORY-013).
     let whole = if is_remote { format!("{REMOTE_BRANCHES}{branch}") } else { branch.to_owned() };
+    // What changes something takes the whole name of either, so that nothing else can be meant (GITBRANCH-073).
+    let exact = if is_remote { whole.clone() } else { format!("{LOCAL_BRANCHES}{branch}") };
     let mut rows = vec![
-        MenuItem::CommandRow(MenuCommandRow::new(CHECKOUT_BRANCH).with_label("Checkout").with_argument("branch", branch).available_when(!is_current)),
-        MenuItem::CommandRow(MenuCommandRow::new(CHECKOUT_COMMIT).with_label("Checkout Tip Commit (--detach)").with_argument("commit", branch)),
+        MenuItem::CommandRow(MenuCommandRow::new(CHECKOUT_BRANCH).with_label("Checkout").with_argument("branch", &exact).available_when(!is_current)),
+        MenuItem::CommandRow(MenuCommandRow::new(CHECKOUT_COMMIT).with_label("Checkout Tip Commit (--detach)").with_argument("commit", &exact)),
         MenuItem::Separator,
-        MenuItem::CommandRow(MenuCommandRow::new(NEW_BRANCH).with_own_label("New Local Branch From...".to_owned()).with_argument("based-on", branch)),
+        MenuItem::CommandRow(MenuCommandRow::new(NEW_BRANCH).with_own_label("New Local Branch From...".to_owned()).with_argument("based-on", &exact)),
         MenuItem::CommandRow(
             MenuCommandRow::new(MERGE_BRANCH)
                 .with_own_label(format!("Merge '{branch}' into '{current}'"))
-                .with_argument("branch", branch)
+                .with_argument("branch", &exact)
                 .available_when(!is_current),
         ),
         MenuItem::CommandRow(
             MenuCommandRow::new(REBASE_ONTO_BRANCH)
                 .with_own_label(format!("Rebase '{current}' onto '{branch}'"))
-                .with_argument("branch", branch)
+                .with_argument("branch", &exact)
                 .available_when(!is_current),
         ),
-        reset_submenu(branch, true),
-        MenuItem::CommandRow(MenuCommandRow::new(CHERRY_PICK_COMMIT).with_label("Cherry-Pick").with_argument("commit", branch).available_when(!is_current)),
+        reset_submenu(&exact, true),
+        MenuItem::CommandRow(MenuCommandRow::new(CHERRY_PICK_COMMIT).with_label("Cherry-Pick").with_argument("commit", &exact).available_when(!is_current)),
     ];
     if !is_remote && follows_upstream {
         rows.push(MenuItem::CommandRow(MenuCommandRow::new(UNSET_UPSTREAM_BRANCH).with_label("Unset Upstream Branch").with_argument("branch", branch)));
@@ -303,7 +306,7 @@ pub(crate) fn branch_context_menu(branch: &str, is_current: bool, is_remote: boo
     if !is_remote {
         rows.push(MenuItem::CommandRow(MenuCommandRow::new(RENAME_BRANCH).with_label("Rename").with_argument("branch", branch).available_when(!is_current)));
     }
-    rows.push(MenuItem::CommandRow(MenuCommandRow::new(DELETE_BRANCH).with_label("Delete").with_argument("branch", branch).available_when(!is_current)));
+    rows.push(MenuItem::CommandRow(MenuCommandRow::new(DELETE_BRANCH).with_label("Delete").with_argument("branch", &exact).available_when(!is_current)));
     rows.push(MenuItem::Separator);
     rows.push(MenuItem::CommandRow(MenuCommandRow::new(VIEW_GIT_REPOSITORY).with_label("View History").with_argument("branch", &whole)));
     rows.push(MenuItem::CommandRow(
@@ -335,10 +338,12 @@ pub(crate) fn remote_folder_context_menu() -> Vec<MenuItem> {
 
 /// Returns the context menu of a tag (GITHISTORY-014), with `tag` its name and `commit` the commit it points at.
 pub(crate) fn tag_context_menu(tag: &str, commit: &str) -> Vec<MenuItem> {
+    // A branch can be called like the tag, so the commands that take both get its whole name (GITBRANCH-073).
+    let whole = format!("{TAGS}{tag}");
     vec![
         MenuItem::CommandRow(MenuCommandRow::new(CHECKOUT_COMMIT).with_label("Checkout Tip Commit (--detach)").with_argument("commit", commit)),
-        MenuItem::CommandRow(MenuCommandRow::new(NEW_BRANCH).with_own_label("New Local Branch From...".to_owned()).with_argument("based-on", tag)),
-        MenuItem::CommandRow(MenuCommandRow::new(REBASE_ONTO_BRANCH).with_label("Rebase the current branch onto it").with_argument("branch", tag)),
+        MenuItem::CommandRow(MenuCommandRow::new(NEW_BRANCH).with_own_label("New Local Branch From...".to_owned()).with_argument("based-on", &whole)),
+        MenuItem::CommandRow(MenuCommandRow::new(REBASE_ONTO_BRANCH).with_label("Rebase the current branch onto it").with_argument("branch", &whole)),
         reset_submenu(commit, true),
         MenuItem::CommandRow(MenuCommandRow::new(CHERRY_PICK_COMMIT).with_label("Cherry-Pick").with_argument("commit", commit)),
         MenuItem::CommandRow(MenuCommandRow::new(DELETE_TAG).with_label("Delete").with_argument("tag", tag)),

@@ -2,6 +2,8 @@
 
 use std::cmp::Ordering;
 
+use crate::{compared_commits_read::REMOTE_BRANCHES, history_types::LOCAL_BRANCHES};
+
 /// A local branch or a branch last seen on a server (GITBRANCH-003, GITBRANCH-004).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Branch {
@@ -51,6 +53,11 @@ pub struct UniqueCommits {
 }
 
 impl Branch {
+    /// Returns its whole name, such as `refs/heads/main`, which no other branch has (GITBRANCH-073).
+    pub(crate) fn ref_name(&self) -> String {
+        format!("{}{}", if self.is_remote { REMOTE_BRANCHES } else { LOCAL_BRANCHES }, self.name)
+    }
+
     /// Returns the name of the branch without the name of its remote, when it is a remote branch: `main` for `origin/main`, and for `origin/feature/x` it is
     /// `feature/x`.
     pub(crate) fn local_name_of_remote(&self) -> Option<&str> {

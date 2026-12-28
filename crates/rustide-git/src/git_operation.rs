@@ -8,7 +8,11 @@ use std::{
 use rustide_platform::path_from_bytes;
 use rustide_workspace::AgentChange;
 
-use crate::{GitMessage, IndexPart, OngoingOperationKind, RepositoryPath};
+use crate::{
+    GitMessage, IndexPart, OngoingOperationKind, RepositoryPath,
+    compared_commits_read::REMOTE_BRANCHES,
+    history_types::{LOCAL_BRANCHES, TAGS},
+};
 
 /// Something that changes the repository or the user's Git configuration, or exchanges commits with a server (GITBASE-030).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -638,7 +642,32 @@ pub enum BranchReference {
     Revision(String),
 }
 
+/// Returns `name` as the windows show it: a whole name of a branch or a tag without what it begins with, and every other name as it is (GITBRANCH-073).
+pub(crate) fn shown_name(name: &str) -> &str {
+    [LOCAL_BRANCHES, REMOTE_BRANCHES, TAGS].into_iter().find_map(|start| name.strip_prefix(start)).unwrap_or(name)
+}
+
 impl BranchReference {
+    /// Returns what the whole name `name` names, such as `refs/remotes/origin/main`, or `None` when `name` is a short one. A tag keeps its whole name, which
+    /// tells it from a branch (GITBRANCH-073).
+    pub(crate) fn whole(name: &str) -> Option<Self> {
+        let local = name.strip_prefix(LOCAL_BRANCHES).map(|short| Self::Local(short.to_owned()));
+        let branch = local.or_else(|| name.strip_prefix(REMOTE_BRANCHES).map(|short| Self::Remote(short.to_owned())));
+        branch.or_else(|| name.starts_with(TAGS).then(|| Self::Revision(name.to_owned())))
+    }
+
+    /// Returns the branch that `name` stands for, or `None` when it stands for none: a whole name for exactly that branch, and a short one for the branch of
+    /// this repository, which `is_local` tells, or else for the one of the server, which `is_remote` tells (GITBRANCH-073).
+    pub(crate) fn named(name: &str, is_local: impl Fn(&str) -> bool, is_remote: impl Fn(&str) -> bool) -> Option<Self> {
+        match Self::whole(name) {
+            Some(Self::Local(short)) => is_local(&short).then_some(Self::Local(short)),
+            Some(Self::Remote(short)) => is_remote(&short).then_some(Self::Remote(short)),
+            Some(Self::Revision(_)) => None,
+            None if is_local(name) => Some(Self::Local(name.to_owned())),
+            None => is_remote(name).then(|| Self::Remote(name.to_owned())),
+        }
+    }
+
     /// Returns its name as the picker shows it.
     pub(crate) fn name(&self) -> &str {
         match self {

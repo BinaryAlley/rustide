@@ -18,11 +18,16 @@ use std::{
 
 use async_channel::Sender;
 use rustide_platform::{RecycleBin, RecycleBinError, path_from_bytes, write_whole_file};
+use tempfile::NamedTempFile;
 
 use crate::{
     BranchReference, CommitScope, ConflictSide, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OngoingOperationKind, OperationOutcome,
     OperationProgress, OperationReport, RepositoryPath, RepositoryReading, ResetMode, StashApplyMode, StashKind, StashReapply, SwitchKind,
     commit_cancellation::CommitCancellation,
+    compared_commits_read::REMOTE_BRANCHES,
+    git_operation::shown_name,
+    history_questions::looks_like_commit_id,
+    history_types::LOCAL_BRANCHES,
     ignore_rules::with_entries,
     operation_files::OperationFiles,
     operation_progress::progress_percent,
@@ -317,12 +322,26 @@ impl OperationRun {
         let branch = checked_argument(branch, "The branch")?;
         let reference = self.branch_reference(branch);
         let mode = if is_commit_made { "--no-edit" } else { "--no-commit" };
-        let run = self.change_run(&["merge", mode, &reference], b"")?;
+        let message = self.merge_message(&reference);
+        let mut arguments = vec!["merge", mode];
+        arguments.extend(message.iter().flat_map(|message| ["-m", message.as_str()]));
+        arguments.push(&reference);
+        let run = self.change_run(&arguments, b"")?;
         if run.status.success() {
             return Ok(());
         }
         let reason = if self.has_merge_in_progress()? || self.has_unmerged()? { FailureReason::Conflicts } else { failure_reason(&run.message) };
         Err(OperationOutcome::Failed { reason, message: run.message })
+    }
+
+    /// Returns the message that Git writes for a merge of the branch with the full name `reference`, in which the branch has the name that the windows show,
+    /// because Git repeats the name that it is given (GITBRANCH-073). It is `None` when Git does not tell it, and Git then names the branch itself.
+    fn merge_message(&self, reference: &str) -> Option<String> {
+        let commit = self.ask(&["rev-parse", "--verify", "--quiet", reference], read_text).ok()?;
+        let kind = if reference.starts_with(REMOTE_BRANCHES) { "remote-tracking branch" } else { "branch" };
+        let mut merged = NamedTempFile::new().ok()?;
+        writeln!(merged, "{commit}\t\t{kind} '{}' of .", shown_name(reference)).ok()?;
+        self.ask(&["fmt-merge-msg", "--no-log", "--file", merged.path().to_str()?], read_text).ok().filter(|message| !message.is_empty())
     }
 
     /// Puts the current branch's own commits on top of `branch` (GITBRANCH-061). Conflicts leave the rebase in progress; a refusal because of uncommitted
@@ -347,9 +366,10 @@ impl OperationRun {
     /// Stashes the changes, checks out or rebases onto `branch`, and applies the changes again or leaves them in the stash (GITBRANCH-022,
     /// GITBRANCH-063). When applying them meets conflicts, the conflicts stay and so does the stash (GITSTASH-022).
     fn switch_with_stash(&self, branch: &str, kind: SwitchKind, reapply: StashReapply) -> Result<(), OperationOutcome> {
+        let shown = shown_name(branch);
         let message = match kind {
-            SwitchKind::Checkout => format!("Changes before checking out {branch}"),
-            SwitchKind::Rebase => format!("Changes before rebasing onto {branch}"),
+            SwitchKind::Checkout => format!("Changes before checking out {shown}"),
+            SwitchKind::Rebase => format!("Changes before rebasing onto {shown}"),
         };
         self.stash(&message, StashKind::All)?;
         let stash = self.ask(&["rev-parse", "--verify", "--quiet", "refs/stash"], read_text).ok();
@@ -414,14 +434,28 @@ impl OperationRun {
     }
 
     /// Returns the full reference of `branch`, which tells a branch from a tag of the same name: the local branch when there is one, otherwise the
-    /// remote branch as the picker shows it, and the local reference when there is neither so that Git refuses it (GITBRANCH-060, GITBRANCH-061).
+    /// remote branch as the picker shows it, and the local reference when there is neither so that Git refuses it (GITBRANCH-060, GITBRANCH-061). A whole
+    /// name stays as it is (GITBRANCH-073).
     fn branch_reference(&self, branch: &str) -> String {
-        let local = format!("refs/heads/{branch}");
-        if self.reference_exists(&local) {
-            return local;
+        if BranchReference::whole(branch).is_some() {
+            return branch.to_owned();
         }
-        let remote = format!("refs/remotes/{branch}");
-        if self.reference_exists(&remote) { remote } else { local }
+        self.reference_of_branch(branch).unwrap_or_else(|| format!("{LOCAL_BRANCHES}{branch}"))
+    }
+
+    /// Returns what `commit` is given to Git as: the full reference of the branch when a branch has that name, because Git takes a tag of the same name
+    /// first, and otherwise `commit` itself (GITBRANCH-073).
+    fn commit_reference(&self, commit: &str) -> String {
+        let is_whole_id = commit.len() >= 40 && looks_like_commit_id(commit);
+        if is_whole_id || BranchReference::whole(commit).is_some() {
+            return commit.to_owned();
+        }
+        self.reference_of_branch(commit).unwrap_or_else(|| commit.to_owned())
+    }
+
+    /// Returns the full reference of the branch that is shown as `branch`, the local one first, or `None` when there is none.
+    fn reference_of_branch(&self, branch: &str) -> Option<String> {
+        [LOCAL_BRANCHES, REMOTE_BRANCHES].into_iter().map(|start| format!("{start}{branch}")).find(|reference| self.reference_exists(reference))
     }
 
     /// Returns whether `reference` names a commit in the repository.
@@ -480,37 +514,37 @@ impl OperationRun {
 
     /// Checks the commit or tag `commit` out without a branch (GITBRANCH-033).
     fn checkout_commit(&self, commit: &str) -> Result<(), OperationOutcome> {
-        let commit = checked_argument(commit, "The commit")?;
-        self.change(&["checkout", "--quiet", "--detach", commit, "--"], b"")
+        let commit = self.commit_reference(checked_argument(commit, "The commit")?);
+        self.change(&["checkout", "--quiet", "--detach", &commit, "--"], b"")
     }
 
     /// Makes a new commit that undoes `commit`, which cannot be a merge (GITHISTORY-060).
     fn revert(&self, commit: &str) -> Result<Option<String>, OperationOutcome> {
-        let commit = checked_argument(commit, "The commit")?;
-        let parents = self.ask(&["rev-list", "--parents", "-n", "1", commit, "--"], read_text)?;
+        let commit = self.commit_reference(checked_argument(commit, "The commit")?);
+        let parents = self.ask(&["rev-list", "--parents", "-n", "1", &commit, "--"], read_text)?;
         if parents.split_whitespace().count() > 2 {
             return Err(failed("A merge commit cannot be reverted."));
         }
-        self.change(&["revert", "--no-edit", commit], b"")?;
+        self.change(&["revert", "--no-edit", &commit], b"")?;
         Ok(self.short_id())
     }
 
     /// Moves the current branch to `commit`, keeping or deleting the changes of files (GITHISTORY-061).
     fn reset_branch(&self, commit: &str, mode: ResetMode) -> Result<Option<String>, OperationOutcome> {
-        let commit = checked_argument(commit, "The commit")?;
-        self.change(&["reset", "--quiet", mode.git_flag(), commit, "--"], b"")?;
+        let commit = self.commit_reference(checked_argument(commit, "The commit")?);
+        self.change(&["reset", "--quiet", mode.git_flag(), &commit, "--"], b"")?;
         Ok(self.short_id())
     }
 
     /// Copies `commit` onto the current branch (GITHISTORY-060).
     fn cherry_pick(&self, commit: &str) -> Result<Option<String>, OperationOutcome> {
-        let commit = checked_argument(commit, "The commit")?;
+        let commit = self.commit_reference(checked_argument(commit, "The commit")?);
         let resolved = self.ask(&["rev-parse", "--verify", &format!("{commit}^{{commit}}")], read_text)?;
         let head = self.head()?.ok_or_else(|| failed("This repository has no commits yet."))?;
         if resolved == head {
             return Err(failed("The newest commit of the branch cannot be cherry-picked onto itself."));
         }
-        self.change(&["cherry-pick", commit], b"")?;
+        self.change(&["cherry-pick", &commit], b"")?;
         Ok(self.short_id())
     }
 
@@ -562,7 +596,7 @@ impl OperationRun {
     /// Creates the tag `tag` at `commit`, annotated with `message` when it has one (GITHISTORY-060).
     fn new_tag(&self, tag: &str, commit: &str, message: Option<&str>) -> Result<(), OperationOutcome> {
         checked_argument(tag, "The tag")?;
-        let commit = checked_argument(commit, "The commit")?;
+        let commit = self.commit_reference(checked_argument(commit, "The commit")?);
         let reference = format!("refs/tags/{tag}");
         if !self.run_question(&["check-ref-format", &reference])? {
             return Err(failed(&format!("{tag} is not a valid tag name.")));
@@ -570,9 +604,9 @@ impl OperationRun {
         let _resolved = self.ask(&["rev-parse", "--verify", &format!("{commit}^{{commit}}")], read_text)?;
         match message.filter(|message| !message.is_empty()) {
             Some(message) => {
-                self.change(&["-c", "i18n.commitEncoding=UTF-8", "tag", "--annotate", "--cleanup=verbatim", "--message", message, tag, commit], b"")
+                self.change(&["-c", "i18n.commitEncoding=UTF-8", "tag", "--annotate", "--cleanup=verbatim", "--message", message, tag, &commit], b"")
             }
-            None => self.change(&["tag", tag, commit], b""),
+            None => self.change(&["tag", tag, &commit], b""),
         }
     }
 
@@ -1465,10 +1499,10 @@ impl OperationRun {
         self.change(&["remote", "remove", name], b"")
     }
 
-    /// Deletes a branch on a server (GITBRANCH-053).
+    /// Deletes a branch on a server (GITBRANCH-053). It is named whole, because the server can have a tag of the same name (GITBRANCH-073).
     fn delete_remote_branch(&self, remote: &str, branch: &str) -> OperationOutcome {
         let activity = format!("Deleting {branch} on {remote}");
-        match self.run_network(&["push", "--progress", remote, "--delete", branch], &activity) {
+        match self.run_network(&["push", "--progress", remote, "--delete", &format!("{LOCAL_BRANCHES}{branch}")], &activity) {
             Ok(run) if run.status.success() => {
                 OperationOutcome::Reported { report: OperationReport::RemoteBranchDeleted { remote: remote.to_owned(), branch: branch.to_owned() } }
             }

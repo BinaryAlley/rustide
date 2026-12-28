@@ -1115,9 +1115,9 @@ impl GitRepositoryWindow {
         let Some(kind) = self.tree_row_kind(index) else { return };
         match kind {
             BranchRowKind::Folder(_) | BranchRowKind::Tags | BranchRowKind::Repository => self.tree_row_toggled(index, context),
-            BranchRowKind::LocalBranch(name) | BranchRowKind::RemoteBranch(name) => {
+            BranchRowKind::LocalBranch(_) | BranchRowKind::RemoteBranch(_) => {
                 if SettingsRegistry::get(context, &CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER) {
-                    run_command_later(context, CHECKOUT_BRANCH, CommandArguments::default().with("branch", name));
+                    run_command_later(context, CHECKOUT_BRANCH, CommandArguments::default().with("branch", kind.ref_name().unwrap_or_default()));
                 }
             }
             BranchRowKind::Tag(_) => {}
@@ -1191,9 +1191,9 @@ impl GitRepositoryWindow {
                 {
                     match kind {
                         BranchRowKind::Folder(_) | BranchRowKind::Tags | BranchRowKind::Repository => self.tree_row_toggled(index, context),
-                        BranchRowKind::LocalBranch(name) | BranchRowKind::RemoteBranch(name) => {
+                        BranchRowKind::LocalBranch(_) | BranchRowKind::RemoteBranch(_) => {
                             if SettingsRegistry::get(context, &CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER) {
-                                run_command_later(context, CHECKOUT_BRANCH, CommandArguments::default().with("branch", name));
+                                run_command_later(context, CHECKOUT_BRANCH, CommandArguments::default().with("branch", kind.ref_name().unwrap_or_default()));
                             } else {
                                 self.focus_history_first_commit(window, context);
                             }

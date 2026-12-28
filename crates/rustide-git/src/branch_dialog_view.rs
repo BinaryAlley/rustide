@@ -43,6 +43,8 @@ const BASE_LIST_HEADER: f32 = 54.0;
 struct BaseRow {
     /// The branch's name as the picker shows it.
     name: String,
+    /// Its whole name, by which it is chosen (GITBRANCH-073).
+    whole_name: String,
     /// Whether it is the current branch.
     is_current: bool,
 }
@@ -192,7 +194,7 @@ impl BranchDialogView {
         Some(DialogSummary {
             kind: form.kind.clone(),
             name: form.name.clone(),
-            base: form.base.clone(),
+            base: form.shown_base().to_owned(),
             base_list: form.base_list.clone(),
             is_checkout_checked: form.is_checkout_checked,
             is_track_visible: form.is_track_visible(),
@@ -205,9 +207,11 @@ impl BranchDialogView {
         })
     }
 
-    /// Returns the arguments that pressing Create runs `git.new-branch` with (GITBRANCH-042).
+    /// Returns the arguments that pressing Create runs `git.new-branch` with (GITBRANCH-042). The base is named whole, so that it is the one that was chosen
+    /// (GITBRANCH-073).
     fn creation_arguments(&self, app: &App) -> CommandArguments {
-        self.service.upgrade().and_then(|service| service.read(app).branch_dialog.as_ref().map(BranchDialogForm::creation_arguments)).unwrap_or_default()
+        let arguments = |form: &BranchDialogForm| form.creation_arguments().with("based-on", form.whole_base());
+        self.service.upgrade().and_then(|service| service.read(app).branch_dialog.as_ref().map(arguments)).unwrap_or_default()
     }
 
     /// Returns the arguments that pressing Rename runs `git.rename-branch` with (GITBRANCH-050).
@@ -578,7 +582,11 @@ fn base_rows(listing: &BranchList, snapshot: Option<&RepositorySnapshot>, base_l
         .branches
         .iter()
         .filter(|branch| branch.is_remote == is_remote && branch.matches_filter(&base_list.filter))
-        .map(|branch| BaseRow { name: branch.name.clone(), is_current: !branch.is_remote && current == Some(branch.name.as_str()) })
+        .map(|branch| BaseRow {
+            name: branch.name.clone(),
+            whole_name: branch.ref_name(),
+            is_current: !branch.is_remote && current == Some(branch.name.as_str()),
+        })
         .collect()
 }
 
@@ -593,7 +601,7 @@ fn render_base_row(
 ) -> AnyElement {
     let metrics = &theme.metrics;
     let name = row.name.clone();
-    let arguments = CommandArguments::default().with("branch", name.clone());
+    let arguments = CommandArguments::default().with("branch", row.whole_name.clone());
     let glyph = icon_of_size("branch", metrics.icon_size, window);
     div()
         .id(ElementId::NamedInteger("git-branch-base-row".into(), u64::try_from(index).unwrap_or(u64::MAX)))
