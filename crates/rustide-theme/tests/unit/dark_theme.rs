@@ -283,7 +283,7 @@ fn dark_theme_when_called_should_underline_links_only() {
 #[test]
 fn dark_theme_when_called_should_color_the_completion_list_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 28] = [
+    let cases: [(&str, ColorToken, ThemeColor); 29] = [
         ("THEMEDARK-092 list background", |colors| colors.completion_list_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
         ("THEMEDARK-093 list border", |colors| colors.completion_list_border, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
         ("THEMEDARK-093 filter bar line", |colors| colors.completion_filter_bar_line, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
@@ -350,7 +350,7 @@ fn dark_theme_when_called_should_set_completion_text_and_glyphs_apart_from_the_l
 #[test]
 fn dark_theme_when_called_should_size_the_completion_list_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, SizeToken, LogicalPixels); 35] = [
+    let cases: [(&str, SizeToken, LogicalPixels); 41] = [
         ("COMPLETION-103 row height", |metrics| metrics.completion_row_height, LogicalPixels::new(20.0)),
         ("COMPLETION-107 border", |metrics| metrics.completion_border_width, LogicalPixels::new(1.0)),
         ("COMPLETION-105 icon column", |metrics| metrics.completion_icon_column_width, LogicalPixels::new(19.0)),
