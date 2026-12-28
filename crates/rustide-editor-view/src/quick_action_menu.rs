@@ -4,7 +4,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, Subscription, Window, point, px};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, MenuCommandRow, MenuItem};
-use rustide_language::{QuickAction, QuickActionId, QuickActionList, QuickActionListId, QuickActionObstacle};
+use rustide_language::{QuickAction, QuickActionId, QuickActionList, QuickActionListId};
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, PressBeside};
 
 use crate::{
@@ -13,8 +13,9 @@ use crate::{
     editor_commands::{KEY_CONTEXT, target_editor},
     editor_geometry::EditorArea,
     editor_view::report,
-    quick_action_application::{APPLY_QUICK_ACTION, obstacle_message, register_apply_quick_action},
+    quick_action_application::{APPLY_QUICK_ACTION, register_apply_quick_action},
     quick_action_glyph::GlyphPlace,
+    quick_action_help::register_quick_action_help,
 };
 
 /// Quick Actions and Refactorings... (QUICKACT-006).
@@ -33,8 +34,8 @@ pub(crate) struct QuickActionPopup {
     list: QuickActionListId,
     /// The popup.
     pub(crate) popup: Entity<MenuPopup>,
-    /// Follows its closing.
-    _subscription: Subscription,
+    /// Follow its closing and its selected row.
+    _subscriptions: [Subscription; 2],
 }
 
 /// Where the menu opens in the window.
@@ -71,18 +72,14 @@ pub(crate) fn register_quick_actions(app: &mut App) -> Result<(), CommandError> 
     let run_cancel =
         |arguments: &CommandArguments, run_app: &mut App| target_editor(arguments.get("path"), run_app)?.update(run_app, EditorView::cancel_quick_actions);
     CommandDispatcher::register(app, cancel, Some(Rc::new(run_cancel)))?;
+    register_quick_action_help(app)?;
     register_apply_quick_action(app)
 }
 
 /// Returns the rows for `actions` of the list `list`, with a line between two groups (QUICKACT-007). They name the document at `path`, or none for an editor
 /// inside of something else, which has the keyboard while its menu is open. A row for one of the actions in `impossible` is disabled and says why
 /// (QUICKACT-027).
-fn action_rows(
-    actions: &[QuickAction],
-    list: QuickActionListId,
-    path: Option<&str>,
-    impossible: &HashMap<QuickActionId, QuickActionObstacle>,
-) -> Vec<MenuItem> {
+fn action_rows(actions: &[QuickAction], list: QuickActionListId, path: Option<&str>, impossible: &HashMap<QuickActionId, String>) -> Vec<MenuItem> {
     let mut rows = Vec::with_capacity(actions.len());
     let mut last_group = None;
     for action in actions {
@@ -98,8 +95,8 @@ fn action_rows(
         if let Some(path) = path {
             row = row.with_argument("path", path);
         }
-        if let Some(obstacle) = impossible.get(&action.id) {
-            row = row.available_when(false).with_tooltip(obstacle_message(&action.title, *obstacle));
+        if let Some(message) = impossible.get(&action.id) {
+            row = row.available_when(false).with_tooltip(message.clone());
         }
         rows.push(MenuItem::CommandRow(row));
     }
@@ -143,7 +140,7 @@ impl EditorView {
 
     /// Returns the path that names this editor to a command, or `None` for one inside of something else, such as a comparison: a command without a path finds
     /// it by the keyboard.
-    fn path_for_commands(&self) -> Option<String> {
+    pub(crate) fn path_for_commands(&self) -> Option<String> {
         (!self.embedding.is_inside()).then(|| self.file_path().to_string_lossy().into_owned())
     }
 
@@ -172,11 +169,10 @@ impl EditorView {
             let is_wanted = editor.quick_actions.menu.as_ref().is_some_and(|menu| menu.id == list.id) && editor.quick_action_popup.is_none();
             is_wanted.then(|| {
                 window.focus(&editor.focus_handle, view_context);
-                (editor.path_for_commands(), editor.impossible_actions(), Self::press_beside_quick_actions(view_context))
+                (editor.menu_rows(), Self::press_beside_quick_actions(view_context))
             })
         });
-        let Ok(Some((path, impossible, press_beside))) = prepared else { return };
-        let rows = action_rows(&list.actions, list.id, path.as_deref(), &impossible);
+        let Ok(Some((Some(rows), press_beside))) = prepared else { return };
         let typed_view = view.clone();
         let type_text = move |text: &str, _: &mut Window, typing_app: &mut App| {
             let typed = typed_view.update(typing_app, |editor, view_context| editor.type_from_platform(text, false, view_context));
@@ -188,19 +184,28 @@ impl EditorView {
             MenuPopup::new(rows, origin.below, window, popup_context).handing_on(press_beside).over_text(origin.line_top, type_text, popup_context)
         });
         let kept = view.update(app, |editor, view_context| {
-            let subscription = view_context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
+            let closing = view_context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
                 MenuPopupEvent::Dismissed => {
-                    this.quick_actions.menu = None;
+                    this.quick_actions.close_menu();
                     this.quick_action_popup = None;
                     popup_context.notify();
                 }
             });
-            editor.quick_action_popup = Some(QuickActionPopup { list: list.id, popup, _subscription: subscription });
+            let list_id = list.id;
+            let selecting = view_context.observe(&popup, move |this, menu, menu_context| this.follow_selected_action(list_id, &menu, menu_context));
+            editor.follow_selected_action(list_id, &popup, view_context);
+            editor.quick_action_popup = Some(QuickActionPopup { list: list_id, popup, _subscriptions: [closing, selecting] });
             view_context.notify();
         });
         if kept.is_err() {
             tracing::debug!("an editor closed before its quick actions opened");
         }
+    }
+
+    /// Returns the rows of the open menu, or `None` when none is open.
+    pub(crate) fn menu_rows(&self) -> Option<Vec<MenuItem>> {
+        let list = self.quick_actions.menu.as_ref()?;
+        Some(action_rows(&list.actions, list.id, self.path_for_commands().as_deref(), &self.impossible_actions()))
     }
 
     /// Returns where the menu opens: right below the glyph on the caret's line, whose left edge it shares.

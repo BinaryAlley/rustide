@@ -75,6 +75,7 @@ mod peek_definition_tab_menu;
 mod pointed_value;
 mod prepared_changes;
 mod quick_action_menu;
+mod quick_action_preview;
 mod quick_actions;
 mod reference_hints;
 mod rich_copy;

@@ -21,10 +21,10 @@ use crate::{
 pub(crate) const APPLY_QUICK_ACTION: CommandId = CommandId::new("edit.apply-quick-action");
 
 /// What is said when the code has moved on since the action was offered.
-const DOES_NOT_FIT: &str = "This action does not fit the code any more.";
+pub(crate) const DOES_NOT_FIT: &str = "This action does not fit the code any more.";
 
-/// The input of [`APPLY_QUICK_ACTION`].
-const APPLY_PARAMETERS: &[CommandParameter] = &[
+/// The input of [`APPLY_QUICK_ACTION`] and of the other commands that are about an action.
+pub(crate) const APPLY_PARAMETERS: &[CommandParameter] = &[
     PATH_PARAMETER,
     CommandParameter {
         name: "list",
@@ -42,15 +42,15 @@ const APPLY_PARAMETERS: &[CommandParameter] = &[
 
 /// What tells an action apart in another list for the same place (QUICKACT-028).
 #[derive(Debug, Clone)]
-struct ChosenAction {
+pub(crate) struct ChosenAction {
     /// The list that offered it.
-    list: QuickActionListId,
+    pub(crate) list: QuickActionListId,
     /// The action.
-    action: QuickAction,
+    pub(crate) action: QuickAction,
     /// The place that it was offered for.
-    place: AskedActions,
+    pub(crate) place: AskedActions,
     /// Who chose it, on whose behalf its changes are made whenever they are known (QUICKACT-030).
-    origin: CommandOrigin,
+    pub(crate) origin: CommandOrigin,
 }
 
 impl ChosenAction {
@@ -89,13 +89,13 @@ pub(crate) fn register_apply_quick_action(app: &mut App) -> Result<(), CommandEr
 }
 
 /// Returns the number that the argument `name` gives, or why it is none.
-fn number<T: FromStr>(arguments: &CommandArguments, name: &str) -> Result<T, String> {
+pub(crate) fn number<T: FromStr>(arguments: &CommandArguments, name: &str) -> Result<T, String> {
     let value = arguments.get(name).ok_or_else(|| format!("The command needs {name}."))?;
     value.parse().map_err(|_| format!("{name} must be a whole number, not \"{value}\"."))
 }
 
 /// Returns `file` as the change of several files takes it, which has the form of the answers of the language host.
-fn file_edits(file: ChangedFile) -> FileEdits {
+pub(crate) fn file_edits(file: ChangedFile) -> FileEdits {
     let (version, text_hash) = match file.text {
         ChangedText::Open(version) => (Some(version.get()), None),
         ChangedText::Closed(hash) => (None, Some(hash)),
@@ -146,6 +146,11 @@ fn failure_message(title: &str, error: &LanguageServiceError) -> String {
     format!("\"{title}\" cannot be applied: {error}.")
 }
 
+/// Returns what is said about the action called `title` that changes nothing.
+pub(crate) fn nothing_message(title: &str) -> String {
+    format!("\"{title}\" changes nothing here.")
+}
+
 /// Returns what is said about the action called `title` that cannot be applied because of `obstacle`.
 pub(crate) fn obstacle_message(title: &str, obstacle: QuickActionObstacle) -> String {
     match obstacle {
@@ -166,18 +171,20 @@ impl EditorView {
         if !action.children.is_empty() {
             return Err(format!("\"{}\" only opens a submenu. Choose one of its actions.", action.title));
         }
-        if let Some(obstacle) = self.impossible_actions().get(&action.id) {
-            return Err(obstacle_message(&action.title, *obstacle));
+        if let Some(message) = self.impossible_actions().get(&action.id) {
+            return Err(message.clone());
         }
         if self.quick_actions.applied.as_ref().is_some_and(|applied| applied.is_changing) {
             return Err("Another quick action is being applied.".to_owned());
         }
         self.give_up_quick_actions("Another quick action was chosen.", context);
+        // What its preview got is used, and the request for that of another one is given up.
+        let known = self.quick_actions.selected.take().and_then(|mut selected| selected.take_changes(list, action.id, &place));
         let command = WaitingCommand::start(context);
         let operation = command.operation();
         let chosen = ChosenAction { list, action, place, origin: CommandDispatcher::origin(context) };
         let task = context.spawn(async move |view, task_context| {
-            let outcome = change_code(&view, chosen, task_context).await;
+            let outcome = change_code(&view, chosen, known, task_context).await;
             if let Err(error) = view.update(task_context, |this, update_context| this.end_application(outcome, update_context)) {
                 tracing::debug!(%error, "an editor closed before its quick action was applied");
             }
@@ -197,12 +204,15 @@ impl EditorView {
     }
 }
 
-/// Asks for the changes of `chosen` in the editor `view` and makes them. When the language service has forgotten its list, it is asked for another one, once,
-/// and for the same action in there (QUICKACT-028).
-async fn change_code(view: &WeakEntity<EditorView>, chosen: ChosenAction, context: &mut AsyncApp) -> Result<(), String> {
+/// Asks for the changes of `chosen` in the editor `view`, unless they are `known`, and makes them. When the language service has forgotten its list, it is
+/// asked for another one, once, and for the same action in there (QUICKACT-028).
+async fn change_code(view: &WeakEntity<EditorView>, chosen: ChosenAction, known: Option<QuickActionChanges>, context: &mut AsyncApp) -> Result<(), String> {
     let (title, offered_list, offered_action) = (chosen.action.title.clone(), chosen.list, chosen.action.id);
     let mut chosen = chosen;
-    let mut changes = ask_for_changes(view, &chosen, context).await?;
+    let mut changes = match known {
+        Some(changes) => changes,
+        None => ask_for_changes(view, &chosen, context).await?,
+    };
     if changes == QuickActionChanges::Expired {
         let place = chosen.place.clone();
         let request = view.update(context, |this, _| this.request_actions(&place)).ok().flatten().ok_or_else(|| DOES_NOT_FIT.to_owned())?;
@@ -212,19 +222,21 @@ async fn change_code(view: &WeakEntity<EditorView>, chosen: ChosenAction, contex
     }
     match changes {
         QuickActionChanges::Files(files) => apply_changed_files(view, &chosen, files, context).await,
-        QuickActionChanges::Nothing => Err(format!("\"{title}\" changes nothing here.")),
+        QuickActionChanges::Nothing => Err(nothing_message(&title)),
         QuickActionChanges::NotPossible(obstacle) => {
-            if let Err(error) = view.update(context, |this, _| this.mark_impossible(offered_list, offered_action, obstacle)) {
+            let message = obstacle_message(&title, obstacle);
+            let marking = message.clone();
+            if let Err(error) = view.update(context, |this, _| this.mark_impossible(offered_list, offered_action, marking)) {
                 tracing::debug!(%error, "an editor closed before it was known that its quick action is not possible");
             }
-            Err(obstacle_message(&title, obstacle))
+            Err(message)
         }
         QuickActionChanges::Expired => Err(DOES_NOT_FIT.to_owned()),
     }
 }
 
 /// Returns the changes of `chosen`, for the text of the editor `view` that it was offered for.
-async fn ask_for_changes(view: &WeakEntity<EditorView>, chosen: &ChosenAction, context: &mut AsyncApp) -> Result<QuickActionChanges, String> {
+pub(crate) async fn ask_for_changes(view: &WeakEntity<EditorView>, chosen: &ChosenAction, context: &mut AsyncApp) -> Result<QuickActionChanges, String> {
     let request = view.update(context, |this, _| {
         let snapshot = this.model().map(rustide_editor::EditorModel::snapshot).filter(|snapshot| snapshot.version() == chosen.place.version())?;
         Some(this.language_document()?.quick_action_changes(&snapshot, chosen.list, chosen.action.id))

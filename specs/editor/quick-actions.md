@@ -92,7 +92,11 @@ Each requirement names its source: **observed**, **documented** (public document
   - A row with a submenu has none. A row whose action turns out to change nothing or not to be possible (QUICKACT-025) has none either, and is disabled
     (QUICKACT-027).
   - A change of several files shows each file's name above its lines, the active file first (decision). At most 2,000 lines are shown, then a line
-    says how many are left out (decision).
+    says how many are left out (decision). A line is cut after 1,000 columns (decision).
+  - The indentation that all shown lines of a file have in common is left out (observed), and the code has the zoom of the editor (observed).
+  - The id is a link when the diagnostic has an address of help, and a plain text otherwise (decision). The link runs `edit.open-quick-action-help`, which
+    opens the page in the browser and leaves the menu open. It starts a program, so an agent needs the permission **Run Programs** (decision).
+  - The button that unfolds a long message is called "Show more", and "Show less" afterwards (decision).
   - What the preview got is used when the row is chosen, so nothing is worked out twice (QUICKACT-026).
 - **QUICKACT-011** — **Preview Changes** (observed) opens a dialog named so: the action's name, a tree of the files and changes, a
   view "Preview Code Changes:" with the file as it would be, and the buttons Apply (default) and Cancel. Selecting a change
@@ -148,7 +152,9 @@ Each requirement names its source: **observed**, **documented** (public document
 - **QUICKACT-018** — **Automation** (decision). An agent reads the actions at a place as state: title, group, kind (error,
   warning, suggestion, refactoring), id of the diagnostic, submenu rows and whether Fix all is possible; asks for the preview of
   one as a list of changes by file; and applies it by `edit.apply-quick-action`, which takes the numbers of the list and of the action from the state (decision), with the same outcomes and undo. No
-  permission is needed, since undo takes it back and nothing is saved; QUICKACT-030 has the exceptions.
+  permission is needed, since undo takes it back and nothing is saved; QUICKACT-030 has the exceptions. While a preview is on the screen, `preview` in the
+  state of the document has the `action`, its `files` with `path` and `lines` (`change`: `same`, `removed`, `added` or `gap`, and `text`), and
+  `omittedLineCount` (decision).
 - **QUICKACT-019** — **Settings** (decision). "Show preview for rename tracking" (OPTCSHARP-004, on as seen) shows the preview of
   QUICKACT-015's row; its stage is with this feature. No other setting of `specs/options/` belongs to the glyph or the menu.
 - **QUICKACT-020** — **Files without a language service** have no glyph, and the command is disabled (decision).

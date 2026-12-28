@@ -266,8 +266,7 @@ impl EditorView {
     /// not act on the pane that has the focus next (SPLIT-015, SPLIT-022). The one that was open had the keyboard, which the text gets back.
     fn close_menus(&mut self) {
         self.pending_context_menu = None;
-        let was_open =
-            [self.zoom_menu.take().is_some(), self.context_menu.take().is_some(), self.inheritance.close_menu(), self.quick_actions.menu.take().is_some()];
+        let was_open = [self.zoom_menu.take().is_some(), self.context_menu.take().is_some(), self.inheritance.close_menu(), self.quick_actions.close_menu()];
         if was_open.contains(&true) {
             self.wanted_focus = Some(TextSurfaceFocus::Text);
         }

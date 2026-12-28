@@ -31,13 +31,13 @@ const QUICK_ACTIONS: &str = "edit.quick-actions";
 const APPLY: &str = "edit.apply-quick-action";
 
 /// The SHA-256 of an empty text.
-const HASH_OF_NOTHING: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+pub(crate) const HASH_OF_NOTHING: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// What opens the menu in a window.
 type OpenMenu<'opener> = &'opener dyn Fn(&mut SurfaceShell);
 
 /// Returns a fix, and a refactoring of another group with a submenu.
-fn actions() -> Vec<QuickAction> {
+pub(crate) fn actions() -> Vec<QuickAction> {
     let constant = QuickAction {
         children: vec![action(3, "For this place", 0, QuickActionKind::Refactoring), action(4, "For all places", 0, QuickActionKind::Refactoring)],
         ..action(2, "Introduce constant", 1, QuickActionKind::Refactoring)
@@ -51,30 +51,30 @@ fn is_menu_open(fixture: &EditorFixture) -> bool {
 }
 
 /// Returns what the status bar says.
-fn status_bar(fixture: &EditorFixture) -> String {
+pub(crate) fn status_bar(fixture: &EditorFixture) -> String {
     fixture.context.read(|app| StatusMessage::text(app).to_string())
 }
 
 /// The line that the changes of these tests put at the start of a file.
-const ADDED: &str = "// New.\n";
+pub(crate) const ADDED: &str = "// New.\n";
 
 /// Returns a change of the file at `path` that puts [`ADDED`] at its start, for its `text`.
-fn change_at_start(path: &Path, text: ChangedText) -> ChangedFile {
+pub(crate) fn change_at_start(path: &Path, text: ChangedText) -> ChangedFile {
     ChangedFile { path: path.to_path_buf(), text, edits: vec![ChangedPlace { range: Utf16Place::new(0)..Utf16Place::new(0), text: ADDED.to_owned() }] }
 }
 
 /// Returns which text the call for changes numbered `call` was made for.
-fn text_of_call(service: &FakeLanguageService, call: usize) -> ChangedText {
+pub(crate) fn text_of_call(service: &FakeLanguageService, call: usize) -> ChangedText {
     ChangedText::Open(service.quick_action_changes_calls().get(call).map_or(TextVersion::new(0), |(snapshot, ..)| snapshot.version()))
 }
 
 /// Returns the path of the active document.
-fn active_file(fixture: &EditorFixture) -> PathBuf {
+pub(crate) fn active_file(fixture: &EditorFixture) -> PathBuf {
     PathBuf::from(fixture.active_path().unwrap_or_default())
 }
 
 /// Returns the text of the open document called `name` and whether it has unsaved changes, or `None` when it is not open.
-fn open_document(fixture: &EditorFixture, name: &str) -> Option<(String, bool)> {
+pub(crate) fn open_document(fixture: &EditorFixture, name: &str) -> Option<(String, bool)> {
     let state = fixture.context.read(|app| StateRegistry::read(app, "shell.documents"))?;
     let has_name = |document: &&Value| document.get("path").and_then(Value::as_str).is_some_and(|path| Path::new(path).ends_with(name));
     let document = state.get("documents")?.as_array()?.iter().find(has_name)?;
@@ -546,14 +546,14 @@ fn state_when_actions_are_offered_should_list_them() {
 }
 
 /// An agent with its connection, which may use the folder of a fixture.
-struct AgentInFolder {
+pub(crate) struct AgentInFolder {
     /// The agent.
-    origin: CommandOrigin,
+    pub(crate) origin: CommandOrigin,
 }
 
 impl AgentInFolder {
     /// Lets an agent into the folder of `fixture`.
-    fn new(fixture: &EditorFixture) -> Self {
+    pub(crate) fn new(fixture: &EditorFixture) -> Self {
         let connection = AgentConnectionId::new(1);
         let folder = active_file(fixture).with_file_name("");
         fixture.context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(&folder).follow()]));
@@ -562,8 +562,13 @@ impl AgentInFolder {
 
     /// Runs [`APPLY`] for the action 1 as this agent.
     fn choose_first(&self, fixture: &EditorFixture) -> CommandOutcome {
+        self.run(fixture, APPLY)
+    }
+
+    /// Runs `command` for the action 1 as this agent.
+    pub(crate) fn run(&self, fixture: &EditorFixture, command: &'static str) -> CommandOutcome {
         let arguments = CommandArguments::default().with("list", "0").with("action", "1");
-        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(APPLY), &arguments, app);
+        let run = |app: &mut App| CommandDispatcher::run(CommandId::new(command), &arguments, app);
         let outcome = fixture.context.update(|app| CommandDispatcher::run_for(app, self.origin, run));
         fixture.settle();
         outcome

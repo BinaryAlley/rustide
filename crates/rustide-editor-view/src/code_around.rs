@@ -116,7 +116,7 @@ fn parts_at(parts: &[DescriptionPart], start: usize) -> Vec<(Range<usize>, Class
 }
 
 /// Returns how many bytes of white space all of `lines` begin with, whereby lines with nothing else do not count.
-fn common_indentation<'line>(lines: impl Iterator<Item = &'line str>) -> usize {
+pub(crate) fn common_indentation<'line>(lines: impl Iterator<Item = &'line str>) -> usize {
     let mut common: Option<&str> = None;
     for line in lines.filter(|line| !line.trim().is_empty()) {
         let own = line.get(..line.len().saturating_sub(line.trim_start().len())).unwrap_or_default();
