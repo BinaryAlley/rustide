@@ -14,8 +14,8 @@ pub struct CommandDescription {
     pub label: String,
     /// The keyboard shortcut, if any, as menus show it.
     pub shortcut: Option<String>,
-    /// Whether the command does something yet; running one that does not returns
-    /// [`crate::RunOutcome::NotImplemented`].
+    /// Whether the command does something yet, be it only with a certain argument, which the description of that parameter says then; running one that does
+    /// not returns [`crate::RunOutcome::NotImplemented`].
     pub is_implemented: bool,
     /// The inputs the command takes.
     pub parameters: Vec<ParameterDescription>,

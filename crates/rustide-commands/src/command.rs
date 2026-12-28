@@ -171,6 +171,22 @@ impl Command {
         self.availability = CommandAvailability::NotImplemented;
         self
     }
+
+    /// Returns the command marked as doing something only when it is given an argument for the parameter called `parameter`, and nothing yet without it.
+    #[must_use]
+    pub const fn implemented_only_with(mut self, parameter: &'static str) -> Self {
+        self.availability = CommandAvailability::OnlyWith(parameter);
+        self
+    }
+
+    /// Returns whether running the command with `arguments` does something yet.
+    pub fn is_implemented_with(&self, arguments: &CommandArguments) -> bool {
+        match self.availability {
+            CommandAvailability::Available => true,
+            CommandAvailability::NotImplemented => false,
+            CommandAvailability::OnlyWith(parameter) => arguments.guarded(parameter).is_some(),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -51,6 +51,25 @@ fn register(app: &mut gpui::App) -> Result<(), String> {
     StateRegistry::register(app, "test.state", "A state.", Rc::new(|_| json!({ "answer": 42 }))).map_err(str::to_owned)
 }
 
+/// Covers NOTDONE-005: an agent can give the argument that a command needs so far, so the command is described to it as one that works.
+#[test]
+fn answer_request_when_a_command_works_only_with_an_argument_should_describe_it_as_implemented() {
+    // Arrange
+    let context = TestAppContext::single();
+    let command = Command::new(CommandId::new("test.rename"), "Rename...").with_parameters(PATH_PARAMETERS).implemented_only_with("path");
+    context.update(|app| CommandDispatcher::register(app, command, Some(Rc::new(|_, _| Ok(()))))).expect("the id is new");
+
+    // Act
+    let commands = context.update(|app| answer_request(AutomationRequest::ListCommands, app));
+
+    // Assert
+    let is_implemented = match commands {
+        AutomationResponse::Commands { commands } => commands.first().map(|command| command.is_implemented),
+        _ => None,
+    };
+    assert_eq!(is_implemented, Some(true));
+}
+
 #[test]
 fn answer_request_when_listing_should_describe_commands_and_states() {
     // Arrange

@@ -27,6 +27,27 @@ fn builders_when_chained_should_set_each_property() {
     assert_eq!(command.availability, CommandAvailability::NotImplemented);
 }
 
+/// Covers NOTDONE-005: a command can do something with a certain argument already, and nothing without it.
+#[test]
+fn is_implemented_with_when_the_command_needs_an_argument_should_depend_on_it() {
+    // Arrange
+    let command = |change: fn(Command) -> Command| change(Command::new(CommandId::new("test.rename"), "Rename..."));
+    let with_name = CommandArguments::default().with("newName", "Hamper");
+    let with_other = CommandArguments::default().with("path", "Basket.cs");
+    let cases = [
+        ("available", command(|plain| plain), [true, true, true]),
+        ("not implemented", command(Command::not_implemented), [false, false, false]),
+        ("only with", command(|plain| plain.implemented_only_with("newName")), [false, true, false]),
+    ];
+    for (case, tested, expected) in cases {
+        // Act
+        let implemented = [CommandArguments::default(), with_name.clone(), with_other.clone()].map(|arguments| tested.is_implemented_with(&arguments));
+
+        // Assert
+        assert_eq!(implemented, expected, "case: {case}");
+    }
+}
+
 /// Covers FILEOP-200: a command whose row in a submenu leaves out what the submenu says already has its whole name everywhere else.
 #[test]
 fn full_label_when_there_is_a_long_label_should_return_that_and_otherwise_the_label() {

@@ -41,7 +41,10 @@ implemented.
   something handles it; a command registered as not implemented, one registered as available with no handler (running
   it does nothing), and an id that is not registered at all all count as not implemented (operator's test, 2026-12-18:
   "if I click it and nothing happens, it is red"). Registering a command as implemented with its handler removes the
-  mark the next time the control is drawn, with no change to the control itself.
+  mark the next time the control is drawn, with no change to the control itself. A command can also be registered as
+  implemented only with a certain argument, as Rename is with a new name while there is no box that asks for one: its
+  controls, which give no arguments, are marked and do nothing but say that it is not available, an agent that gives
+  the argument runs it, and `tools/list` describes it as a command that works.
 - **NOTDONE-006** — **Automation**: what a person sees, an agent can read (AGENTS.md rule 61). Every menu row in the
   menu state (`shell.menus`, and any context menu a feature's state shows) carries `isImplemented`: `false` for a
   command row whose command is not implemented, and, for a submenu row, `false` exactly when NOTDONE-002 draws it red.

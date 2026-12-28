@@ -112,7 +112,7 @@ fn describe_command(command: &Command, names_on: &BTreeSet<&'static str>) -> Com
         id: command.id.as_str().to_owned(),
         label: command.full_label().to_owned(),
         shortcut: command.shortcut.map(str::to_owned),
-        is_implemented: command.availability == CommandAvailability::Available,
+        is_implemented: command.availability != CommandAvailability::NotImplemented,
         parameters: command
             .parameters
             .iter()
