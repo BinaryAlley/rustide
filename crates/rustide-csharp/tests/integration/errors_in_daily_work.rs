@@ -81,7 +81,7 @@ fn shell_with_a_hidden_document() -> Result<DiagnosticsShell, String> {
 }
 
 /// Covers DIAG-010, DIAG-011 and DIAG-050: when the language services know something else, such as after a switch of the branch, the entries of an open
-/// document that no tab shows are out of date. It fails: such a document is asked about again only after an edit or when it is shown.
+/// document that no tab shows are out of date. Once such a document was asked about again only after an edit or when it was shown.
 #[test]
 fn knowledge_changed_when_no_tab_shows_a_document_should_ask_for_it_too() {
     // Arrange
@@ -98,7 +98,7 @@ fn knowledge_changed_when_no_tab_shows_a_document_should_ask_for_it_too() {
 }
 
 /// Covers DIAG-050 and DIAG-051: documents that stay open while a solution is opened beside them, as after recovering unsaved work, keep their entries or get
-/// them again. It fails: the list is emptied, and a document that no tab shows is not asked about.
+/// them again. Once the list was emptied, and a document that no tab shows was not asked about.
 #[test]
 fn open_solution_when_documents_stay_open_should_list_the_errors_of_all_of_them() {
     // Arrange
@@ -229,7 +229,7 @@ fn insert_text_when_errors_are_listed_should_keep_the_entries_where_the_lines_ar
 }
 
 /// Covers DIAG-052 and DIAG-053: a document that was opened by another spelling of its path, as any program can hand one over where capitals do not count, has
-/// each error once. It fails: the list compares the paths letter by letter, so the build's entry stays beside the one found while typing.
+/// each error once. Compared letter by letter, the paths would leave the entry of the build beside the one found while typing.
 #[cfg(windows)]
 #[test]
 fn open_file_when_the_path_is_spelled_with_other_capitals_should_list_an_error_of_the_build_once() {

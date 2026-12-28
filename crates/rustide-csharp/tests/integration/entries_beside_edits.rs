@@ -241,8 +241,8 @@ fn set_scope_when_a_file_is_in_two_projects_should_show_its_error_in_the_current
 }
 
 /// Covers ERRORLIST-040 and ERRORLIST-060 with DIAG-051: when the solution is closed while a search hides an entry of an open document, the entry stays hidden,
-/// or the state says that the list is still being worked out. It fails: the application crashes, since the Error List reads the solution while that is being
-/// closed.
+/// or the state says that the list is still being worked out. The Error List once read the solution while that was being closed, which
+/// ended the application.
 #[test]
 fn close_solution_when_a_search_hides_a_live_entry_should_not_show_it() {
     // Arrange
