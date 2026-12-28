@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -12,7 +12,7 @@ use rustide_editor::StepId;
 use rustide_text::TextSnapshot;
 
 use crate::{
-    ChangedFile, DocumentEntry, FileAccess, GlobalActions, OpenFiles, UndoDirection, document_editors::open_documents, files_in_change::FileKey,
+    ChangedFile, DocumentEntry, FileAccess, GlobalActions, OpenFiles, TextByReader, UndoDirection, document_editors::open_documents, files_in_change::FileKey,
     files_on_disk::FileOnDisk, global_action::GlobalAction,
 };
 
@@ -120,8 +120,22 @@ impl GlobalActionPlan {
     }
 
     /// Returns `message`, which names the actions, with what an agent needs to read it.
-    pub(crate) fn guarded(&self, message: String) -> Guarded<String> {
+    pub(crate) fn guarded<T>(&self, message: T) -> Guarded<T> {
         Guarded::new(message, &self.needs)
+    }
+
+    /// Returns `text`, which can name any of the files, with `other` in its place for an agent that may not use each of them, wherever their paths lead
+    /// (RENAME-034).
+    pub(crate) fn naming_files(&self, text: String, other: String) -> TextByReader {
+        TextByReader::new(text).or_without(self.paths(), other)
+    }
+
+    /// Returns the paths of all files, and where those lead that are on disk.
+    pub(crate) fn paths(&self) -> Vec<PathBuf> {
+        let on_disk = self.files.iter().flat_map(|file| [file.file.path(), file.file.real_path()]);
+        let steps = self.documents.iter().map(|document| document.entry.path());
+        let opened = self.opened.iter().map(|document| document.entry.path());
+        on_disk.chain(steps).chain(opened).map(Path::to_path_buf).collect()
     }
 
     /// Checks that whoever wants it may change every file.

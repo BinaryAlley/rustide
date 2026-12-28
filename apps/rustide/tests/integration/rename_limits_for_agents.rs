@@ -379,8 +379,6 @@ fn rename_when_the_document_is_not_open_should_not_tell_whether_the_file_is_ther
 
 /// Covers RENAME-034 and MCPOPTIONS-054, "Words that come from such a file are withheld elsewhere too": why a person's rename in a file of a closed folder
 /// found nothing can have a word of that file in it, which no agent reads.
-///
-/// It fails on purpose until it is repaired: the agent reads the name of the symbol in the status bar.
 #[test]
 fn rename_when_a_person_renames_in_a_closed_file_should_tell_the_agent_no_word_of_it() {
     let mut told_to_the_agent = Vec::new();

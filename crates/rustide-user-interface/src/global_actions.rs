@@ -14,7 +14,7 @@ use rustide_host_protocol::FileEdits;
 use serde_json::{Value, json};
 
 use crate::{
-    CHANGE_CLOSED_FILES, ChangedFile, DocumentEdits, DocumentEditsEvent, DocumentEntry, FileAccess, FileChangesError, UndoDirection,
+    CHANGE_CLOSED_FILES, ChangedFile, DocumentEdits, DocumentEditsEvent, DocumentEntry, FileAccess, FileChangesError, TextByReader, UndoDirection,
     document_editors::open_documents,
     drop_in_background,
     files_in_change::FileKey,
@@ -67,7 +67,7 @@ enum OperationStatus {
     /// It was done in every file.
     Finished,
     /// It was done in none, for this reason.
-    Stopped(String),
+    Stopped(TextByReader),
 }
 
 impl Global for GlobalActions {}
@@ -227,7 +227,7 @@ impl GlobalActions {
     }
 
     /// Takes note of how writing files ended.
-    pub(crate) fn end(app: &mut App, outcome: Result<(), String>) {
+    pub(crate) fn end(app: &mut App, outcome: Result<(), TextByReader>) {
         if let Some(operation) = &mut app.default_global::<Self>().operation {
             operation.status = outcome.map_or_else(OperationStatus::Stopped, |()| OperationStatus::Finished);
         }
@@ -321,7 +321,7 @@ impl GlobalActions {
             let (status, reason) = match &known.status {
                 OperationStatus::Running => ("running", None),
                 OperationStatus::Finished => ("finished", None),
-                OperationStatus::Stopped(reason) => ("stopped", Some(reason)),
+                OperationStatus::Stopped(reason) => ("stopped", Some(reason.for_reader(&FileAccess::now(app)))),
             };
             json!({ "operation": known.number, "status": status, "reason": reason })
         })

@@ -151,8 +151,12 @@ impl EditorView {
         self.take_over_rename(context)?;
         let command = WaitingCommand::start(context);
         let operation = command.operation();
+        let files = vec![self.file_path().to_path_buf()];
         let task = context.spawn(async move |view, task_context| {
-            let outcome = rename_symbol(&view, wanted, task_context).await;
+            let outcome = rename_symbol(&view, wanted, task_context).await.map_err(|reason| {
+                // Every reason can have a word of the file in it, such as the name of the symbol (RENAME-034).
+                reason.first_without(files, "Nothing was renamed.")
+            });
             let ended = view.update(task_context, |this, update_context| {
                 if let Some(running) = this.rename.take() {
                     running.command.end(outcome, update_context);

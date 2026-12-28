@@ -196,8 +196,6 @@ fn undo_when_every_file_is_open_by_then_should_need_no_permission() {
 }
 
 /// Covers RENAME-034 and FILECMD-053: when a person's undo fails for a file that the agent may not use, the agent reads nowhere which one it was.
-///
-/// It fails on purpose until it is repaired: the status bar and `lastGlobalOperation` of `shell.undo-steps` and `shell.redo-steps` name the file to the agent.
 #[test]
 fn undo_when_that_of_a_person_fails_for_a_closed_file_should_not_name_it_to_the_agent() {
     for way in [Way::Outside, Way::InGitsFolder] {

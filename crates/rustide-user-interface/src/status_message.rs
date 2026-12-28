@@ -146,9 +146,17 @@ impl StatusMessage {
 
     /// Shows `text`, in whose place some agents read another one.
     pub fn set_by_reader(app: &mut App, text: TextByReader) {
-        let shown = text.text().to_owned();
-        let files = if text.is_for_everybody() { NamedFiles::None } else { NamedFiles::Whole(text) };
-        Self::show(app, Guarded::open(Message { files, ..Message::about(shown, None) }));
+        Self::set_guarded_by_reader(app, Guarded::open(text));
+    }
+
+    /// Does what [`Self::set_by_reader`] does for a text that also tells something which is kept from some AI agents as a whole.
+    pub(crate) fn set_guarded_by_reader(app: &mut App, text: Guarded<TextByReader>) {
+        let message = text.map(|by_reader| {
+            let shown = by_reader.text().to_owned();
+            let files = if by_reader.is_for_everybody() { NamedFiles::None } else { NamedFiles::Whole(by_reader) };
+            Message { files, ..Message::about(shown, None) }
+        });
+        Self::show(app, message);
     }
 
     /// Shows `text` in the status bar until the next message; a click on it runs `command`, such as the one that shows more about what the text says.

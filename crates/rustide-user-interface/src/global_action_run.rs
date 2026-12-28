@@ -12,12 +12,15 @@ use rustide_workspace::SolutionSaves;
 use crate::{
     CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, LanguageHost, LeftFile,
     OpenFiles, OpenSolutionSaves, PreparedQuestion, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, Setting, SettingsRegistry,
-    StatusMessage, TextStep, UndoDirection, WorkGuard,
+    StatusMessage, TextByReader, TextStep, UndoDirection, WorkGuard,
     files_in_change::FileKey,
     files_on_disk::{FilesOnDisk, UnchangedFiles},
     global_action::{ChangePlace, ChangedDocument},
     global_action_plan::{GlobalActionPlan, OpenedDocument, PlannedChange, Steps, name_of},
 };
+
+/// What an agent reads in place of the reason why an action was not taken back or made again, which can name a file that it may not use.
+const IN_THE_WAY: &str = "A file stands in the way.";
 
 /// The answer that goes through the action in every file, and through the steps that are in the way.
 const ALL_FILES: QuestionAnswer = QuestionAnswer { id: "all-files", permissions: &[], is_default: true, is_way_out: false };
@@ -74,7 +77,11 @@ pub(crate) fn take(direction: UndoDirection, steps: Steps, app: &mut App) -> Res
     let plan = GlobalActionPlan::new(direction, &steps, app)?;
     plan.check_access(app)?;
     let is_asking = !plan.edited.is_empty() && SettingsRegistry::get(app, &ASKS_ABOUT_OTHER_STEPS);
-    if is_asking { ask(plan, steps, app).map(|()| None) } else { carry_out(plan, app) }
+    if is_asking {
+        return ask(plan, steps, app).map(|()| None);
+    }
+    let files = plan.paths();
+    carry_out(plan, app).map_err(|reason| CommandDispatcher::reason_naming_files(app, reason, files, IN_THE_WAY))
 }
 
 /// Asks whether `plan`, which was made for `steps`, is carried out although some documents have other steps in the way (UNDOREDO-050).
@@ -112,7 +119,7 @@ fn ask(plan: GlobalActionPlan, steps: Steps, app: &mut App) -> Result<(), String
         if answer != CANCEL.id
             && let Err(message) = answered(&plan, steps, answer == ALL_FILES.id, answer_app)
         {
-            StatusMessage::set_guarded(answer_app, plan.guarded(message));
+            StatusMessage::set_guarded_by_reader(answer_app, plan.guarded(plan.naming_files(message, IN_THE_WAY.to_owned())));
         }
     });
     QuestionService::ask_prepared(app, prepared.with_text_needs(needs)).map(drop).map_err(|error| error.to_string())
@@ -225,12 +232,13 @@ fn finish(plan: &GlobalActionPlan, outcome: Result<(), String>, (hold, under_way
         UndoDirection::Undo => "undone",
         UndoDirection::Redo => "redone",
     };
+    let not_done = |reason: &str| format!("{} was not {done}. {reason}", plan.description);
     let message = match &outcome {
-        Ok(()) => format!("{}: {done} in every file", plan.description),
-        Err(reason) => format!("{} was not {done}. {reason}", plan.description),
+        Ok(()) => TextByReader::new(format!("{}: {done} in every file", plan.description)),
+        Err(reason) => plan.naming_files(not_done(reason), not_done(IN_THE_WAY)),
     };
-    StatusMessage::set_guarded(app, plan.guarded(message));
-    GlobalActions::end(app, outcome);
+    StatusMessage::set_guarded_by_reader(app, plan.guarded(message));
+    GlobalActions::end(app, outcome.map_err(|reason| plan.naming_files(reason, IN_THE_WAY.to_owned())));
 }
 
 /// The text of a document whose file was changed before it was opened, for looking on another thread whether it is still that of the change.
