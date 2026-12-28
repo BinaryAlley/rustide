@@ -14,14 +14,14 @@ use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 use crate::{
     CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError,
     PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingSymbolLocations, QuickActionId, QuickActionListId,
-    ReferenceSearch, SemanticClassification, SymbolRelation,
+    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingRename, PendingRenamePlaces,
+    PendingSymbolLocations, QuickActionId, QuickActionListId, ReferenceSearch, RenameTarget, SemanticClassification, SymbolRelation,
     fixtures::{
         FakeReferenceSearch,
         fake_language_service::{
             FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeFormatRequest, FakeHighlightRequest,
             FakeInformationRequest, FakeInheritanceRequest, FakeInputCompletion, FakeLanguageServiceShared, FakeQuickActionChangesRequest,
-            FakeQuickActionsRequest, FakeSymbolLocationRequest,
+            FakeQuickActionsRequest, FakeRenamePlacesRequest, FakeRenameRequest, FakeSymbolLocationRequest,
         },
     },
 };
@@ -142,6 +142,25 @@ impl LanguageDocument for FakeLanguageDocument {
         let request = FakeQuickActionChangesRequest { snapshot: snapshot.clone(), list, action };
         shared.quick_action_changes_calls.push(FakeCall::new(self.document, request, None));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::quick_action_changes_calls_mut, call })
+    }
+
+    fn can_rename(&self) -> bool {
+        self.shared.lock().can_rename
+    }
+
+    fn find_rename_places(&mut self, snapshot: &TextSnapshot, target: RenameTarget) -> PendingRenamePlaces {
+        let mut shared = self.shared.lock();
+        let call = shared.rename_places_calls.len();
+        shared.rename_places_calls.push(FakeCall::new(self.document, FakeRenamePlacesRequest { snapshot: snapshot.clone(), target }, None));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::rename_places_calls_mut, call })
+    }
+
+    fn rename(&mut self, snapshot: &TextSnapshot, target: RenameTarget, new_name: &str) -> PendingRename {
+        let mut shared = self.shared.lock();
+        let call = shared.rename_calls.len();
+        let request = FakeRenameRequest { snapshot: snapshot.clone(), target, new_name: new_name.to_owned() };
+        shared.rename_calls.push(FakeCall::new(self.document, request, None));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::rename_calls_mut, call })
     }
 
     fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {

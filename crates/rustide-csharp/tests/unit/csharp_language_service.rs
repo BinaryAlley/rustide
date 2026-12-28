@@ -11,13 +11,14 @@ use rustide_host_protocol::{
     CompletionInput, CompletionOutcome, CompletionRequest, CompletionResponse, CompletionTrigger as ProtocolCompletionTrigger, CountReferencesOutcome,
     CountReferencesRequest, CountReferencesResponse, DescribeSymbolOutcome, DescribeSymbolResponse, DescriptionPart as ProtocolDescriptionPart,
     DescriptionSection, DescriptionSectionKind, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
-    EntryAccessibility, HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, MessageFromHost, MessageToHost, SymbolDescription,
-    SymbolLocation, SymbolLocationOutcome, SymbolLocationResponse, SymbolRelation as ProtocolSymbolRelation, Utf16Offset,
+    EntryAccessibility, HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, MessageFromHost, MessageToHost, RenameOutcome,
+    RenamePlacesOutcome, RenamePlacesRequest, RenamePlacesResponse, RenameRequest, RenameResponse, SymbolDescription, SymbolLocation, SymbolLocationOutcome,
+    SymbolLocationResponse, SymbolRelation as ProtocolSymbolRelation, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionTrigger,
-    DescriptionPart, InformationSection, InformationSectionKind, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind,
-    SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation,
+    DescriptionPart, InformationSection, InformationSectionKind, LanguageService, LanguageServiceError, ReferenceCount, RenameChanges, RenamePlaces,
+    RenameTarget, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation,
 };
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
@@ -3082,4 +3083,136 @@ fn quick_action_changes_when_the_host_answers_should_return_what_would_change() 
     }))
     .expect("the client reads the host's messages");
     assert_eq!(fake_host.wait_for(pending), Some(Ok(QuickActionChanges::Expired)));
+}
+
+/// A service and what plays its host, with a text for the documents of the tests.
+struct RenameHost {
+    /// The host that the service starts.
+    fake_host: FakeLanguageHost,
+    /// The service, for further documents.
+    service: CSharpLanguageService,
+    /// The text.
+    snapshot: TextSnapshot,
+}
+
+impl RenameHost {
+    /// Creates the service. Nothing is open yet.
+    fn new() -> Self {
+        let fake_host = FakeLanguageHost::default();
+        let service = CSharpLanguageService::new(fake_host.client());
+        Self { fake_host, service, snapshot: TextSnapshot::new("// é𝄞\nclass Shelf { }", TextVersion::new(4)) }
+    }
+}
+
+/// Returns the target of a rename at the byte 15, in other methods of the name and in strings too.
+fn rename_target() -> RenameTarget {
+    RenameTarget { position: ByteOffset::new(15), has_overloads: true, has_comments: false, has_strings: true }
+}
+
+/// Covers RENAME-026 and RENAME-028: the requests name the document, the version, the position in code units, what is renamed too and the new name, and their
+/// answers come back.
+#[test]
+fn rename_when_the_host_answers_should_return_its_answers() {
+    // Arrange
+    let RenameHost { fake_host, service, snapshot } = RenameHost::new();
+    let path = env::temp_dir().join("Shelf.cs");
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    let places = document.find_rename_places(&snapshot, rename_target());
+    let changes = document.rename(&snapshot, rename_target(), "Rack");
+
+    // Assert
+    assert!(document.can_rename());
+    let Some(MessageToHost::RenamePlacesRequest(asked)) = host.receive_until(|message| matches!(message, MessageToHost::RenamePlacesRequest(_))) else {
+        panic!("the service asks the host for the places");
+    };
+    let Some(MessageToHost::RenameRequest(wanted)) = host.receive() else { panic!("the service asks the host for the edits, and cancels nothing") };
+    let (path, position) = (path.to_string_lossy().into_owned(), Utf16Offset::new(12));
+    let expected = RenamePlacesRequest {
+        request_id: asked.request_id,
+        path: path.clone(),
+        version: 4,
+        position,
+        include_overloads: true,
+        include_comments: false,
+        include_strings: true,
+    };
+    let expected_edits = RenameRequest {
+        request_id: wanted.request_id,
+        path,
+        version: 4,
+        position,
+        include_overloads: true,
+        include_comments: false,
+        include_strings: true,
+        new_name: "Rack".to_owned(),
+    };
+    assert_eq!((&asked, &wanted), (&expected, &expected_edits));
+    host.send(&MessageFromHost::RenamePlacesResponse(RenamePlacesResponse { request_id: asked.request_id, outcome: RenamePlacesOutcome::TooMany {} }))
+        .expect("the client reads the host's messages");
+    host.send(&MessageFromHost::RenameResponse(RenameResponse { request_id: wanted.request_id, outcome: RenameOutcome::InvalidName {} }))
+        .expect("the client reads the host's messages");
+    assert_eq!(fake_host.wait_for(places), Some(Ok(RenamePlaces::TooMany)));
+    assert_eq!(fake_host.wait_for(changes), Some(Ok(RenameChanges::InvalidName)));
+}
+
+/// Covers RENAME-033: there is one request of each kind at a time in the window, whichever document asks, so the one before it is cancelled.
+#[test]
+fn rename_when_another_document_asked_before_should_cancel_that_request() {
+    // Arrange
+    let RenameHost { fake_host, service, snapshot } = RenameHost::new();
+    let mut first = service.open_document(&env::temp_dir().join("Shelf.cs"), &snapshot);
+    let mut second = service.open_document(&env::temp_dir().join("Garden.cs"), &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let outdated_places = first.find_rename_places(&snapshot, rename_target());
+    let outdated_changes = first.rename(&snapshot, rename_target(), "Rack");
+    let Some(MessageToHost::RenamePlacesRequest(places)) = host.receive_until(|message| matches!(message, MessageToHost::RenamePlacesRequest(_))) else {
+        panic!("the service asks the host for the places");
+    };
+    let Some(MessageToHost::RenameRequest(changes)) = host.receive() else { panic!("the service asks the host for the edits") };
+
+    // Act
+    let _places = second.find_rename_places(&snapshot, rename_target());
+    let after_places = host.receive();
+    host.receive().expect("the second request for places follows");
+    let _changes = second.rename(&snapshot, rename_target(), "Rack");
+    let after_changes = host.receive();
+
+    // Assert
+    let cancelled = |request_id| Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id }));
+    assert_eq!((after_places, after_changes), (cancelled(places.request_id), cancelled(changes.request_id)));
+    assert_eq!(fake_host.wait_for(outdated_places), Some(Err(LanguageServiceError::Outdated)));
+    assert_eq!(fake_host.wait_for(outdated_changes), Some(Err(LanguageServiceError::Outdated)));
+}
+
+/// Covers RENAME-033: who gives a rename up cancels its request, and a language host that ends does not leave one waiting.
+#[test]
+fn rename_when_given_up_or_the_host_exits_should_end_the_requests() {
+    // Arrange
+    let RenameHost { fake_host, service, snapshot } = RenameHost::new();
+    let mut document = service.open_document(&env::temp_dir().join("Shelf.cs"), &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let given_up = document.rename(&snapshot, rename_target(), "Rack");
+    let Some(MessageToHost::RenameRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::RenameRequest(_))) else {
+        panic!("the service asks the host for the edits");
+    };
+
+    // Act
+    drop(given_up);
+    let cancelled = host.receive();
+    let places = document.find_rename_places(&snapshot, rename_target());
+    let changes = document.rename(&snapshot, rename_target(), "Rack");
+    host.receive_until(|message| matches!(message, MessageToHost::RenameRequest(_))).expect("the service asks the host for the edits again");
+    host.exit();
+
+    // Assert
+    assert_eq!(cancelled, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
+    let (places, changes) = (fake_host.wait_for(places), fake_host.wait_for(changes));
+    assert!(matches!(places, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {places:?}");
+    assert!(matches!(changes, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {changes:?}");
 }

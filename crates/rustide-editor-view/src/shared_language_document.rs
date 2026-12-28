@@ -10,8 +10,8 @@ use parking_lot::Mutex;
 use rustide_language::{
     CompletionCommit, CompletionList, EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports,
     LanguageDocument, LanguageServiceError, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation, PendingInheritanceMargin,
-    PendingQuickActionChanges, PendingQuickActions, PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId, QuickActionList, QuickActionListId,
-    ReferenceSearch, SemanticClassification, SymbolRelation,
+    PendingQuickActionChanges, PendingQuickActions, PendingRename, PendingRenamePlaces, PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId,
+    QuickActionList, QuickActionListId, ReferenceSearch, RenameTarget, SemanticClassification, SymbolRelation,
 };
 use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot, TextVersion};
 
@@ -260,6 +260,22 @@ impl LanguageDocument for SharedLanguageDocument {
     fn quick_action_changes(&mut self, snapshot: &TextSnapshot, list: QuickActionListId, action: QuickActionId) -> PendingQuickActionChanges {
         self.editable()
             .and_then(|_| self.ask(snapshot, |document, text| document.quick_action_changes(text, list, action)))
+            .unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
+    }
+
+    fn can_rename(&self) -> bool {
+        self.editable().is_some_and(|shared| shared.lock().document.can_rename())
+    }
+
+    fn find_rename_places(&mut self, snapshot: &TextSnapshot, target: RenameTarget) -> PendingRenamePlaces {
+        self.editable()
+            .and_then(|_| self.ask(snapshot, |document, text| document.find_rename_places(text, target)))
+            .unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
+    }
+
+    fn rename(&mut self, snapshot: &TextSnapshot, target: RenameTarget, new_name: &str) -> PendingRename {
+        self.editable()
+            .and_then(|_| self.ask(snapshot, |document, text| document.rename(text, target, new_name)))
             .unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
     }
 

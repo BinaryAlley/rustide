@@ -1,6 +1,7 @@
 //! C# language support for the text editor: coloring C# files by their syntax and, through the language host, by their
 //! meaning.
 
+mod answered_files;
 mod automatic_formatting;
 mod csharp_classifier;
 mod csharp_comments;
@@ -25,6 +26,7 @@ mod links;
 mod namespace_declarations;
 mod preprocessor;
 mod quick_actions_answer;
+mod rename_answer;
 mod single_request;
 
 pub use csharp_classifier::CSharpClassifier;
