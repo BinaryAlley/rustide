@@ -554,7 +554,24 @@ THEMEDARK-309, THEMEDARK-310 and THEMEDARK-680 to THEMEDARK-685.
    - **A second condition** begins with "And" before its kind. After an expression it is offered as a hit count at first
      (2026-12-25-00-46-53.png).
 3. What does the arrow in the search box of the Breakpoints window open? No capture shows it open, so the box has none.
+   **Observed 2026-12-29** (captures in `plan/inspiration/observer-2026-12-29/`): a list directly below the box, 290 px
+   wide and 97 px high, that was empty (2026-12-29-18-20-05.png). The caret goes into the box at the same time, and the
+   text that names the shortcut goes. The list has no row for a setting and no text that says it is empty. That it is
+   for earlier searches is a guess: no search was made to see it, because it would have stayed in the list of the
+   operator.
 4. How does the dialog of Edit labels... look? No capture shows it. Default: as BREAKPOINT-069 says.
+   **Observed 2026-12-29** (captures in `plan/inspiration/observer-2026-12-29/`): the dialog "Edit breakpoint labels",
+   312 × 298 px, in light colors, in the middle of the main window (2026-12-29-18-20-09.png).
+   - From the top: a text box for a new label with the button Add at its right, dimmed while the box is empty; a list of
+     the labels there are, each with a check box, those of this breakpoint checked; OK and Cancel. The caret is in the
+     box at first.
+   - **Add** puts the text into the list, checked, and empties the box (2026-12-29-18-20-37.png). A click on a row's
+     check box takes the label away or gives it back (2026-12-29-18-20-39.png). Nothing happens to the breakpoint before
+     OK (2026-12-29-18-20-40.png).
+   - **Enter** in the box with a text in it is OK: the dialog closed and the breakpoint had the label, without Add
+     (2026-12-29-18-20-17.png, 2026-12-29-18-20-26.png).
+   - A label that no breakpoint has any more, and several selected breakpoints, were not looked at.
+   - *Differs from BREAKPOINT-069*, which has one text box with all labels and a comma between two.
 5. What do Undo and Redo of the window take back? The captures show them only dimmed. Default: they stay in the
    not-implemented red until BREAKPOINT-006 is built.
 6. What happens at a breakpoint when several programs are debugged in one session? Rustide does as

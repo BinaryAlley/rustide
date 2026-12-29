@@ -109,9 +109,25 @@ Captures at 100% scaling (inferred from 17 px between text rows); the peek view 
 1. Editing in the peek view. The documentation says that a change made there opens the file in a tab of its own, which shows the change. This needs one text shared by two editors; this stage shows the text read-only and says so. Is the documented behavior wanted as the next stage?
 2. The captures do not show whether the view's height can be changed with the mouse. *Answered 2026-12-24 by the operator: it can, at the bottom and at the top edge (PEEK-027).* How the product does it is not observed, nor its height in a window so low that 366 px do not fit.
 3. With the keyboard in the document, does Esc close the peek view in the product? The documentation only says that Esc closes it. Here Esc closes it while it has the keyboard.
+   **Observed 2026-12-29** (captures in `plan/inspiration/observer-2026-12-29/`): yes, it closes the view
+   (2026-12-29-18-21-24.png, 2026-12-29-18-21-25.png).
 4. Peeking again from an earlier dot: are the later entries dropped in the product, or kept? Here they are dropped, as going back and then somewhere else does in the navigation history.
 5. The colors of the peek view without the keyboard, and of a dot under the pointer, are not captured.
+   **Observed 2026-12-29** (captures in `plan/inspiration/observer-2026-12-29/`): without the keyboard the text and the
+   margins of the view have #252525 in place of #001F33, the lines above and below #5D5D5D in place of #046FB7 (dark
+   theme), and the name on its tab, on #3D3D3D, is gray in place of white; the bottom bar stays #2E2E2E
+   (2026-12-29-18-21-24.png, 2026-12-29-18-21-15.png). The dot was not looked at.
 6. The first two captures show a small purple glyph at the left end of the bottom bar of the editor inside, the third none. What it is, is not known; it is left out.
 7. An agent that peeks at a definition in a file outside its folders sees no text of it in the peek view, even while a person has that file open in a document (PEEK-016). MCPOPTIONS-059 calls a document that the user has open no secret from agents, and the agent can read the same text in that document's state. Is the stricter peek view wanted, or shall it show the open document's text to the agent?
 8. No capture shows a peek view in a split editor. Does the product show the view in one pane only, and what does the other pane show at those lines? Here both panes have the room, because they share their rows, and one of them has the view (PEEK-020, PEEK-021); giving each pane rows of its own would be a change to the editor's design.
+   **Observed 2026-12-29** (captures in `plan/inspiration/observer-2026-12-29/`): it opens in the pane with the keyboard
+   only. The other pane shows its lines as before, without room for the view; so each pane has rows of its own
+   (2026-12-29-18-21-11.png, 2026-12-29-18-21-15.png, 2026-12-29-18-21-53.png). *Differs from PEEK-020 and PEEK-021*,
+   where both panes have the room.
+   - The view is lower in a lower pane: from line to line 160 px in one of two equal panes of the main window, and 341
+     px in the whole editor.
 9. When the split is removed and the pane of the peek view is the one that goes, does the view close in the product? Here it stays with the document (PEEK-024).
+   **Observed 2026-12-29** (captures in `plan/inspiration/observer-2026-12-29/`): no. Remove Split kept the pane with
+   the keyboard, whichever of the two it was, with its view, which then got the height for the whole editor
+   (2026-12-29-18-21-34.png, 2026-12-29-18-21-57.png). This fits PEEK-024. After the command the keyboard was in the
+   document. What happens to a view in the pane without the keyboard was not tried.

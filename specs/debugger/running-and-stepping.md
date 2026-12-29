@@ -1552,3 +1552,28 @@ arrangement of windows during the session was the operator's. The captures named
       change in the library it had red lines under the name of West, about directives in generated files, and then one
       line, without a name, that the changes were applied (2026-12-29-13-14-51.png, 2026-12-29-13-15-10.png). Whether
       each program ran the new code was not checked.
+24. How do the boxes Thread and Stack Frame of the toolbar look when open, and what are the buttons beside them
+    (DEBUGRUN-011, DEBUGRUN-168)?
+    **Observed 2026-12-29** (dark theme, 100%; captures in `plan/inspiration/observer-2026-12-29/`), with a program
+    paused in its main thread and three threads of its own, two of them with names:
+    - **The list of threads** opens directly below its box, as wide as it, 200 px, with rows of 19 px in the order in
+      which the program reported them, it seems, neither by number nor by name. All managed threads are in it, also
+      those of the runtime, 13 here (2026-12-29-18-18-45.png).
+    - **A row** has the number in brackets and the name: "[90944] Left Wing". One without a name has `<No Name>` in its
+      place. The box shows the current thread in the same way.
+    - **Marks:** the current thread has ">" before its number. When another one is chosen, that one has it, and the
+      thread in which the program stopped has "*" (2026-12-29-18-19-23.png). The rows are moved to the right by the
+      mark; it has no column of its own.
+    - **Choosing a thread** makes it the current one: the box Stack Frame has its first call with source, the file of
+      that call opens and the editor shows it (2026-12-29-18-19-21.png). Esc closes the list and changes nothing.
+    - **Stack Frame:** the box has the name of the method with its namespace and type only. The rows of its list say
+      more: the file of the program, "!", the full name with the types and names of the parameters, and the line, as in
+      the window Call Stack; the calls without source are one row for code from outside. The list is as wide as its
+      longest row and may be wider than the box (2026-12-29-18-19-25.png).
+    - **There are three buttons** between the two boxes, not two. A flag: marks the current thread or takes the mark
+      away; it gets a frame while the thread is marked (Ctrl+8, 2026-12-29-18-18-50.png, 2026-12-29-18-18-52.png). Two
+      flags: shows only marked threads (Ctrl+9); it is dimmed until a thread is marked, and has a frame while it is on;
+      the list of threads then has the marked ones alone (2026-12-29-18-18-54.png, 2026-12-29-18-19-09.png). The third
+      is for showing the current program only; it was dimmed with one program (2026-12-29-18-18-56.png).
+    - A marked thread has no sign of it in the list of the box (2026-12-29-18-18-57.png).
+    - Moving in the open list with Down moved only the frame; Enter was not tried.
