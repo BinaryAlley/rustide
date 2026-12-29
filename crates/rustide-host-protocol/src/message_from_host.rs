@@ -5,11 +5,12 @@ use crate::{
     CompletionDescriptionResponse, CompletionResponse, CountReferencesResponse, CreateProjectResponse, DeclarationsFoundNotification, DescribePackageResponse,
     DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse, EvaluateProjectsResponse, FindReferencesResponse, FormatResponse,
     HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification, ListDeclarationsResponse,
-    ListInstalledPackagesResponse, ListPackageSourcesResponse, ListPackageVersionsResponse, ListProjectKindsResponse, OpenWorkspaceResponse,
-    ParameterInfoResponse, PreparePackageChangeResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification, ProjectCreationPlannedNotification,
-    ProjectEvaluatedNotification, ProjectPropertiesResponse, QuickActionChangesResponse, QuickActionsResponse, ReadExpressionResponse, ReadPackageIconResponse,
-    ReadPackageTextResponse, ReferencesFoundNotification, RenamePlacesResponse, RenameResponse, RequestId, RunTestsResponse, SearchPackagesResponse,
-    SymbolLocationResponse, TestOutputNotification, TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
+    ListInstalledPackagesResponse, ListPackageFilesResponse, ListPackageSourcesResponse, ListPackageVersionsResponse, ListProjectKindsResponse,
+    OpenWorkspaceResponse, ParameterInfoResponse, PreparePackageChangeResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification,
+    ProjectCreationPlannedNotification, ProjectEvaluatedNotification, ProjectPropertiesResponse, QuickActionChangesResponse, QuickActionsResponse,
+    ReadExpressionResponse, ReadPackageIconResponse, ReadPackageTextResponse, ReferencesFoundNotification, RenamePlacesResponse, RenameResponse, RequestId,
+    RunTestsResponse, SearchPackagesResponse, SymbolLocationResponse, TestOutputNotification, TestResultsNotification, TestRunStartedNotification,
+    TestsDiscoveredNotification, UnnecessaryCodeResponse,
 };
 
 /// Any message the host sends to the frontend.
@@ -102,6 +103,8 @@ pub enum MessageFromHost {
     CreateProjectResponse(CreateProjectResponse),
     /// See [`ListPackageSourcesResponse`].
     ListPackageSourcesResponse(ListPackageSourcesResponse),
+    /// See [`ListPackageFilesResponse`].
+    ListPackageFilesResponse(ListPackageFilesResponse),
     /// See [`SearchPackagesResponse`].
     SearchPackagesResponse(SearchPackagesResponse),
     /// See [`ListInstalledPackagesResponse`].
@@ -165,6 +168,7 @@ impl MessageFromHost {
             Self::ProjectCreationPlannedNotification(message) => Some(message.request_id),
             Self::CreateProjectResponse(message) => Some(message.request_id),
             Self::ListPackageSourcesResponse(message) => Some(message.request_id),
+            Self::ListPackageFilesResponse(message) => Some(message.request_id),
             Self::SearchPackagesResponse(message) => Some(message.request_id),
             Self::ListInstalledPackagesResponse(message) => Some(message.request_id),
             Self::CheckPackagesResponse(message) => Some(message.request_id),

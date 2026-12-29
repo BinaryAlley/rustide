@@ -56,6 +56,10 @@ internal sealed class PackagesSession(TextReader input, MessageWriter output, Te
                 Take(request.RequestId, new ListPackageSourcesResponse(request.RequestId, new ListPackageSourcesOutcome.Cancelled()),
                     async end => new ListPackageSourcesResponse(request.RequestId, await _work.ListSourcesAsync(request, end).ConfigureAwait(false)));
                 break;
+            case ListPackageFilesRequest request:
+                Take(request.RequestId, new ListPackageFilesResponse(request.RequestId, new ListPackageFilesOutcome.Cancelled()),
+                    async end => new ListPackageFilesResponse(request.RequestId, await _work.ListFilesAsync(request, end).ConfigureAwait(false)));
+                break;
             case SearchPackagesRequest request:
                 Take(request.RequestId, new SearchPackagesResponse(request.RequestId, new SearchPackagesOutcome.Cancelled()),
                     async end => new SearchPackagesResponse(request.RequestId, await _work.SearchAsync(request, end).ConfigureAwait(false)));

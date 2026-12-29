@@ -5,10 +5,11 @@ use crate::{
     CompletionDescriptionRequest, CompletionRequest, CountReferencesRequest, CreateProjectRequest, DeclarationsTakenNotification, DescribePackageRequest,
     DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
     EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest, ListDeclarationsRequest,
-    ListInstalledPackagesRequest, ListPackageSourcesRequest, ListPackageVersionsRequest, ListProjectKindsRequest, OpenWorkspaceRequest, ParameterInfoRequest,
-    PreparePackageChangeRequest, ProjectPropertiesRequest, QuickActionChangesRequest, QuickActionsRequest, ReadExpressionRequest, ReadPackageIconRequest,
-    ReadPackageTextRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SearchPackagesRequest,
-    SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
+    ListInstalledPackagesRequest, ListPackageFilesRequest, ListPackageSourcesRequest, ListPackageVersionsRequest, ListProjectKindsRequest,
+    OpenWorkspaceRequest, ParameterInfoRequest, PreparePackageChangeRequest, ProjectPropertiesRequest, QuickActionChangesRequest, QuickActionsRequest,
+    ReadExpressionRequest, ReadPackageIconRequest, ReadPackageTextRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest,
+    SearchPackagesRequest, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest,
+    WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.
@@ -93,6 +94,8 @@ pub enum MessageToHost {
     CreateProjectRequest(CreateProjectRequest),
     /// See [`ListPackageSourcesRequest`].
     ListPackageSourcesRequest(ListPackageSourcesRequest),
+    /// See [`ListPackageFilesRequest`].
+    ListPackageFilesRequest(ListPackageFilesRequest),
     /// See [`SearchPackagesRequest`].
     SearchPackagesRequest(SearchPackagesRequest),
     /// See [`ListInstalledPackagesRequest`].

@@ -56,6 +56,7 @@ pub fn read_host_ready(reader: &mut dyn BufRead) -> Result<(), HostMessageError>
         | MessageFromHost::ListProjectKindsResponse(_)
         | MessageFromHost::ProjectCreationPlannedNotification(_)
         | MessageFromHost::ListPackageSourcesResponse(_)
+        | MessageFromHost::ListPackageFilesResponse(_)
         | MessageFromHost::SearchPackagesResponse(_)
         | MessageFromHost::ListInstalledPackagesResponse(_)
         | MessageFromHost::CheckPackagesResponse(_)

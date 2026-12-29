@@ -1,7 +1,7 @@
 //! What the messages about packages must keep to besides their types: the limits of NUGET-065, and what NUGET-066 in specs/packages/nuget-window.md says.
 
 use crate::{
-    CheckPackagesOutcome, DescribePackageOutcome, FoundPackage, InstalledPackage, InstalledPackageLevel, ListInstalledPackagesOutcome,
+    CheckPackagesOutcome, DescribePackageOutcome, FoundPackage, InstalledPackage, InstalledPackageLevel, ListInstalledPackagesOutcome, ListPackageFilesOutcome,
     ListPackageSourcesOutcome, ListPackageVersionsOutcome, MessageFromHost, PackageChangeRefusal, PackageCheckResult, PackageDeprecation, PackageDetails,
     PackageEffect, PackageFailure, PackageIdentity, PackageLicense, PackageMessageLimits, PackageOwner, PackageSource, PackageSourcePlace,
     PackageVulnerability, PreparePackageChangeOutcome, ProtocolError, ReadPackageIconOutcome, ReadPackageTextOutcome, SearchPackagesOutcome,
@@ -16,6 +16,8 @@ use crate::{
 pub(crate) fn check_package_message(message: &MessageFromHost) -> Result<(), ProtocolError> {
     if let MessageFromHost::ListPackageSourcesResponse(response) = message {
         check_sources_outcome(&response.outcome)
+    } else if let MessageFromHost::ListPackageFilesResponse(response) = message {
+        check_files_outcome(&response.outcome)
     } else if let MessageFromHost::SearchPackagesResponse(response) = message {
         check_search_outcome(&response.outcome)
     } else if let MessageFromHost::ListInstalledPackagesResponse(response) = message {
@@ -59,6 +61,21 @@ fn check_source(source: &PackageSource) -> Result<(), ProtocolError> {
             if has_more { Err(invalid("the field `address` of a source holds more than a server".to_owned())) } else { Ok(()) }
         }
         PackageSourcePlace::Folder { path } => check_length("path", path, PackageMessageLimits::PATH_LENGTH),
+    }
+}
+
+/// Checks the answer to a request to list configuration files.
+fn check_files_outcome(outcome: &ListPackageFilesOutcome) -> Result<(), ProtocolError> {
+    match outcome {
+        ListPackageFilesOutcome::Listed { files } => {
+            check_count("files", files, PackageMessageLimits::CONFIGURATION_FILE_COUNT)?;
+            files.iter().try_for_each(|file| {
+                check_not_empty("path", file.path.is_empty())?;
+                check_length("path", &file.path, PackageMessageLimits::PATH_LENGTH)
+            })
+        }
+        ListPackageFilesOutcome::Cancelled => Ok(()),
+        ListPackageFilesOutcome::Failed { failure } => check_failure(failure),
     }
 }
 

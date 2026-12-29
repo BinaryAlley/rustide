@@ -12,6 +12,8 @@ impl PackageMessageLimits {
     pub const CHANGE_COUNT: usize = 100;
     /// The packages in one check.
     pub const CHECKED_COUNT: usize = 100;
+    /// The configuration files in a list.
+    pub const CONFIGURATION_FILE_COUNT: usize = 256;
     /// The dependencies of a version, for all frameworks together.
     pub const DEPENDENCY_COUNT: usize = 1_000;
     /// The length of the description in the details, of a deprecation's or a failure's message, and of a line of output.

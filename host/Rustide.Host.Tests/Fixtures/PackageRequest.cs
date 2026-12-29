@@ -19,6 +19,9 @@ internal sealed record PackageRequest(string Kind, JsonObject Fields)
 
     public static PackageRequest Sources() => new("listPackageSources", []);
 
+    /// <summary>Asks for the configuration files of the solution's folder.</summary>
+    public static PackageRequest Files() => new("listPackageFiles", []);
+
     public static PackageRequest Installed(string projectPath, string restoreFolder) => Make("listInstalledPackages", new { projectPath, restoreFolder });
 
     public static PackageRequest Search(string text, bool prerelease = false, int skipped = 0, int maximum = 20, string source = PackagePlaces.SourceName, int wait = LongestWait) =>

@@ -16,6 +16,12 @@ internal static class PackageRequestCheck
             case ListPackageSourcesRequest request:
                 CheckPath("folder", request.Folder);
                 break;
+            case ListPackageFilesRequest request:
+                if (request.Folder is not null)
+                {
+                    CheckPath("folder", request.Folder);
+                }
+                break;
             case SearchPackagesRequest request:
                 CheckAsking(request.Folder, request.SourceName, request.MaximumWaitMilliseconds);
                 FieldCheck.CheckLength("text", request.Text, PackageMessageLimits.SearchLength);

@@ -21,6 +21,13 @@ internal sealed class PackageWork(TextWriter diagnostics)
         failure => new ListPackageSourcesOutcome.Failed(failure),
         cancellationToken);
 
+    /// <summary>Lists the configuration files. Without a folder those of the user and of the computer count, and the SDK is the one for the folder of the user.</summary>
+    public Task<ListPackageFilesOutcome> ListFilesAsync(ListPackageFilesRequest request, CancellationToken cancellationToken) => AnswerAsync<ListPackageFilesOutcome>(
+        request.Folder ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        () => Task.FromResult<ListPackageFilesOutcome>(new ListPackageFilesOutcome.Listed(PackageConfiguration.ListFiles(request.Folder))),
+        failure => new ListPackageFilesOutcome.Failed(failure),
+        cancellationToken);
+
     /// <summary>Searches a source.</summary>
     public Task<SearchPackagesOutcome> SearchAsync(SearchPackagesRequest request, CancellationToken cancellationToken) => AnswerAsync<SearchPackagesOutcome>(
         request.Folder,
