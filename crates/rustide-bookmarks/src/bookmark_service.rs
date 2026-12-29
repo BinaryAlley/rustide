@@ -143,6 +143,13 @@ impl BookmarkService {
         }
     }
 
+    /// Removes the bookmarks `ids`, and the folders `folders` with what is in them, as far as they are there.
+    pub(crate) fn delete(&mut self, ids: &HashSet<BookmarkId>, folders: &HashSet<FolderId>, context: &mut Context<'_, Self>) {
+        self.bookmarks.remove(ids);
+        self.bookmarks.remove_folders(folders);
+        self.finish_change(context);
+    }
+
     /// Switches the bookmarks `ids` on or off, as far as they are there.
     pub(crate) fn set_enabled(&mut self, ids: &[BookmarkId], is_enabled: bool, context: &mut Context<'_, Self>) {
         if self.bookmarks.change_each(ids, |bookmark| bookmark.is_enabled = is_enabled) {
@@ -176,11 +183,6 @@ impl BookmarkService {
         let changed = change(&mut self.bookmarks)?;
         self.finish_change(context);
         Ok(changed)
-    }
-
-    /// Returns the bookmarks in the folder `folder`.
-    pub(crate) fn members_of(&self, folder: FolderId) -> impl Iterator<Item = (BookmarkId, &Bookmark)> {
-        self.bookmarks.all().filter(move |(_, bookmark)| bookmark.folder == Some(folder))
     }
 
     /// Keeps what the user has changed, and tells of it.

@@ -94,8 +94,8 @@ Each requirement names its source: **captured**, **documented**, or **decision**
   capitals (decision). Rename, in the menu of a row, or F2 puts a text box in place of the name (documented for the menu):
   Enter or leaving the box takes the name, Esc does not. A name that cannot be used is refused with a message and the old one
   stays (decision). Deleting a folder deletes the bookmarks in it too. When a folder is among the selected rows, the window
-  asks first, with Yes and No, since nothing brings the bookmarks back (observed); with No everything stays, also the other
-  selected rows. Bookmarks alone are deleted without a question (decision).
+  asks first, with Yes and No, since nothing brings the bookmarks back (observed); No is the default (QUESTION-020), and with
+  it everything stays, also the other selected rows. Bookmarks alone are deleted without a question (decision).
 - **BOOKMARK-045** — **Dragging** (documented that bookmarks are dragged into folders). A bookmark that is dropped below a
   folder's row or below a bookmark in it is in that folder then, at that place; above the first folder it is in none. If the
   dragged row is one of several selected bookmarks, all of them go. A folder is dragged to another place among the folders,

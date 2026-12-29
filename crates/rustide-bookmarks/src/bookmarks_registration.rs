@@ -6,7 +6,7 @@ use rustide_user_interface::{DockingService, DocumentWell, RegistrationError, Se
 use crate::{
     bookmark_column::COLUMNS_SETTING, bookmark_commands::register_bookmark_commands, bookmark_marks::register_bookmark_marks,
     bookmark_service::BookmarkService, bookmarks_state::register_bookmarks_state, bookmarks_view::BookmarksView, bookmarks_window::register_bookmarks_window,
-    clearing::register_clearing, window_commands::register_window_commands,
+    clearing::register_clearing, deleting::register_deleting, window_commands::register_window_commands,
 };
 
 /// Adds bookmarks to the editors of `documents`, which are kept with the open solution, and registers the setting, the commands, the states, the marks and the
@@ -24,5 +24,6 @@ pub fn register_bookmarks(app: &mut App, documents: &Entity<DocumentWell>, docki
     register_bookmarks_state(app, &view)?;
     register_bookmark_marks(app, &service, documents);
     register_window_commands(app, &view, documents)?;
+    register_deleting(app, &view)?;
     register_bookmarks_window(app, &view, docking)
 }

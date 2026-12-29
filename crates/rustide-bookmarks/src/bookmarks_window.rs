@@ -4,7 +4,7 @@ use std::{mem, rc::Rc};
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, SharedString, Styled as _, Subscription, Window, div,
+    Render, Styled as _, Subscription, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_user_interface::{
@@ -19,10 +19,11 @@ use crate::{
     bookmark_commands::{NEXT, NEXT_IN_FOLDER, PREVIOUS, PREVIOUS_IN_FOLDER, SWITCH_ALL, TOGGLE},
     bookmark_rows::{BookmarkRow, BookmarkRowKey, BookmarkRows},
     bookmarks_view::BookmarksView,
+    deleting::DELETE,
     row_argument::RowArgument,
     window_commands::{
-        AFTER_FILE, AFTER_LINE, BEFORE_FOLDER, BOOKMARKS_KEY_CONTEXT, DELETE, GO_TO, INTO, MOVE, NEW_FOLDER, RENAME, SELECT_ROW, SET_ENABLED, SWITCH_SELECTED,
-        TOGGLE_FOLDER, show_command,
+        AFTER_FILE, AFTER_LINE, BEFORE_FOLDER, BOOKMARKS_KEY_CONTEXT, GO_TO, INTO, MOVE, NEW_FOLDER, RENAME, SELECT_ROW, SET_ENABLED, TOGGLE_FOLDER,
+        show_command,
     },
 };
 
@@ -52,7 +53,7 @@ pub(crate) fn register_bookmarks_window(app: &mut App, view: &Entity<BookmarksVi
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Bookmarks window: its toolbar, the columns in the order shown with their widths in pixels, the first 200 rows and the number of all of them, the text in place of rows, the menu of a row, and whether a name is being typed. An agent reads only the bookmarks in files that it may use, and only the folders that hold such a one or none.",
+        "The Bookmarks window: its toolbar, the columns in the order shown with their widths in pixels, the first 200 rows and the number of all of them, the menu of a row, and whether a name is being typed. An agent reads only the bookmarks in files that it may use, and only the folders that hold such a one or none.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -124,14 +125,14 @@ impl BookmarksWindow {
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
         let view = self.view.read(context);
         let rows = view.rows(context);
-        let message = message_of(&rows).map(SharedString::from);
+
         let text_box = view.name_box().map(|(key, field)| (key, BookmarkColumn::Name.id(), field.clone()));
         let current = view.selection().current(&rows);
         let is_moved = current != self.current;
         self.current = current;
         self.list.update(context, |list, list_context| {
             if !list.rows().is_same(&rows) {
-                list.set_rows(rows, message, list_context);
+                list.set_rows(rows, None, list_context);
             }
             list.set_text_box(text_box, list_context);
             if let Some(key) = current.filter(|_| is_moved) {
@@ -160,7 +161,7 @@ impl BookmarksWindow {
             }
             ColumnListEvent::CheckClicked(key) => {
                 let Some(row) = self.row(key, context) else { return };
-                let is_on = row.check() != CheckState::Checked;
+                let is_on = row.shown_check() == CheckState::Unchecked;
                 run_later(SET_ENABLED, RowArgument::arguments_for(&row).with("on", is_on.to_string()), context);
             }
             ColumnListEvent::ContextMenuRequested { key, position } => {
@@ -273,7 +274,7 @@ impl BookmarksWindow {
             "columnWidths": list.column_widths_state(app),
             "rows": given.collect::<Vec<_>>(),
             "rowCount": rows.row_count(),
-            "message": message_of(&rows),
+
             "contextMenu": menu_rows_state(&row_menu(), app),
             "isContextMenuOpen": self.row_menu.is_some(),
             "isRenaming": view.name_box().is_some(),
@@ -322,7 +323,6 @@ fn toolbar_items(app: &App) -> Vec<ToolbarItem> {
     let button = |command: CommandId, icon: &'static str| ToolbarItem::Button(ToolbarButton::new(command, icon, command_tooltip(command, app)));
     vec![
         button(TOGGLE, "bookmark"),
-        ToolbarItem::Separator,
         button(NEW_FOLDER, "new-folder"),
         ToolbarItem::Separator,
         button(PREVIOUS, "previous-bookmark"),
@@ -339,19 +339,7 @@ fn toolbar_items(app: &App) -> Vec<ToolbarItem> {
 
 /// Returns the menu of the selected rows (BOOKMARK-046).
 fn row_menu() -> Vec<MenuItem> {
-    vec![
-        MenuItem::Command(GO_TO),
-        MenuItem::Separator,
-        MenuItem::Command(RENAME),
-        MenuItem::Command(SWITCH_SELECTED),
-        MenuItem::Separator,
-        MenuItem::Command(DELETE),
-    ]
-}
-
-/// Returns what stands in place of `rows` when there are none.
-fn message_of(rows: &BookmarkRows) -> Option<&'static str> {
-    (rows.row_count() == 0).then_some("There are no bookmarks.")
+    vec![MenuItem::Command(DELETE), MenuItem::Command(RENAME), MenuItem::Separator, MenuItem::Command(SWITCH_ALL)]
 }
 
 /// Returns the name of the folder that `row` stands for, or `None` for a bookmark.

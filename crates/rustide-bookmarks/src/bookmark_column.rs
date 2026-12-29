@@ -43,9 +43,9 @@ impl BookmarkColumn {
     /// Returns what stands over the column.
     const fn heading(self) -> &'static str {
         match self {
-            Self::Name => "Name",
-            Self::File => "File",
-            Self::Line => "Line",
+            Self::Name => "Bookmark",
+            Self::File => "File Location",
+            Self::Line => "Line Number",
         }
     }
 }
@@ -89,11 +89,10 @@ fn cell(row: &BookmarkRow, column: BookmarkColumn) -> ListCell {
     if column != BookmarkColumn::Name {
         return shown;
     }
-    let (expansion, icon) = match row {
-        BookmarkRow::Bookmark { bookmark, .. } if bookmark.is_enabled => (RowExpansion::None, "bookmark"),
-        BookmarkRow::Bookmark { .. } => (RowExpansion::None, "bookmark-disabled"),
-        BookmarkRow::Folder { is_open: true, .. } => (RowExpansion::Expanded, "folder-open"),
-        BookmarkRow::Folder { is_open: false, .. } => (RowExpansion::Collapsed, "folder-closed"),
+    let named = match row {
+        BookmarkRow::Bookmark { .. } => shown.in_tree(RowExpansion::None).with_leading_icon("bookmark-filled"),
+        BookmarkRow::Folder { is_open: true, .. } => shown.in_tree(RowExpansion::Expanded).bold(),
+        BookmarkRow::Folder { is_open: false, .. } => shown.in_tree(RowExpansion::Collapsed).bold(),
     };
-    shown.in_tree(expansion).at_level(row.level()).with_check(row.check()).with_leading_icon(icon)
+    named.at_level(row.level()).with_check(row.shown_check())
 }

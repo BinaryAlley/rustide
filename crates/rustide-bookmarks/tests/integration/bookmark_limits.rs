@@ -130,12 +130,36 @@ fn delete_when_an_agent_deletes_a_shared_folder_should_leave_it() {
 
     // Act
     shell.run_as_agent(&[], "bookmarks.select-row", &[("folder", "Mine")]);
-    shell.run_as_agent(&[], "bookmarks.delete", &[]);
+    let outcome = shell.run_as_agent(&[], "bookmarks.delete", &[]);
 
     // Assert
     let state = shell.state("editor.bookmarks").to_string();
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
     assert!(state.contains("Mine"), "{state}");
     assert_eq!(shell.lines().len(), 2);
+}
+
+/// Covers BOOKMARK-061: an agent can say yes to deleting a folder only with the permission.
+#[test]
+fn delete_when_an_agent_deletes_its_folder_should_need_the_permission_for_a_yes() {
+    // Arrange
+    let (shell, _, _outside) = shell_with_outside_bookmark();
+    let path = shell.path("Cart.cs").to_string_lossy().into_owned();
+    shell.run("bookmarks.new-folder", &[("name", "Shared")]);
+    shell.run("bookmarks.move", &[("file", &path), ("line", "5"), ("into", "Shared")]);
+    shell.run_as_agent(&[], "bookmarks.select-row", &[("folder", "Shared")]);
+    let asked = shell.run_as_agent(&[], "bookmarks.delete", &[]);
+    let CommandOutcome::Asked { question } = asked else { panic!("{asked:?}") };
+    let answer = [("question", &*question.to_string()), ("answer", "yes")];
+
+    // Act
+    let refused = shell.run_as_agent(&[], "window.answer-question", &answer);
+    let after_refusal = shell.lines();
+    shell.run_as_agent(&["Discard Unsaved Work"], "window.answer-question", &answer);
+
+    // Assert
+    assert_ne!(refused, CommandOutcome::Completed);
+    assert_eq!((after_refusal.len(), shell.lines()), (2, vec![3]));
 }
 
 /// Covers BOOKMARK-044: only the user gets the text box for a name, and an agent has to give the name.

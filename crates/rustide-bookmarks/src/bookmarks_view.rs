@@ -181,41 +181,33 @@ impl BookmarksView {
         }
     }
 
-    /// Deletes the selected bookmarks, and the selected folders without what is in them (BOOKMARK-044). A folder stays as long as a bookmark is in it that is
-    /// not given.
-    ///
-    /// # Errors
-    ///
-    /// Returns that nothing is selected.
-    pub(crate) fn delete_selected(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let selected = self.selected(context);
-        if selected.is_empty() {
-            return Err(NOTHING_SELECTED.to_owned());
+    /// Returns which of `rows` can be deleted: all bookmarks, and the folders without a bookmark that is not given (BOOKMARK-061).
+    pub(crate) fn deletable(&self, rows: Vec<BookmarkRow>, app: &App) -> Vec<BookmarkRow> {
+        let (service, access) = (self.service.read(app), FileAccess::now(app));
+        let mut deletable = rows;
+        if !access.is_unrestricted() {
+            let hidden = service.list().all().filter(|(_, bookmark)| !service.may_use(bookmark, &access));
+            let kept: HashSet<FolderId> = hidden.filter_map(|(_, bookmark)| bookmark.folder).collect();
+            deletable.retain(|row| match row {
+                BookmarkRow::Bookmark { .. } => true,
+                BookmarkRow::Folder { folder, .. } => !kept.contains(&folder.id),
+            });
         }
-        let given: HashSet<BookmarkId> = self.given(context).into_iter().map(|(id, _)| id).collect();
+        deletable
+    }
+
+    /// Deletes the bookmarks and the folders of `rows` that are still there, the folders with what is in them (BOOKMARK-044).
+    pub(crate) fn delete(&mut self, rows: Vec<BookmarkRow>, context: &mut Context<'_, Self>) {
+        let (mut bookmarks, mut folders) = (HashSet::new(), HashSet::new());
+        // Something can have been put into a folder since the question was asked.
+        for row in self.deletable(rows, context) {
+            match row {
+                BookmarkRow::Bookmark { id, .. } => bookmarks.insert(id),
+                BookmarkRow::Folder { folder, .. } => folders.insert(folder.id),
+            };
+        }
         drop_in_background(self.selection.clear(), context);
-        self.service.update(context, |service, service_context| {
-            let (mut bookmarks, mut folders) = (Vec::new(), Vec::new());
-            for row in selected {
-                match row {
-                    BookmarkRow::Bookmark { id, .. } => bookmarks.push(id),
-                    BookmarkRow::Folder { folder, .. } => folders.push(folder.id),
-                }
-            }
-            folders.retain(|folder| service.members_of(*folder).all(|(id, _)| given.contains(&id)));
-            if !folders.is_empty() {
-                let removed = service.change_folders(
-                    |list| {
-                        folders.iter().for_each(|folder| list.remove_folder(*folder));
-                        Ok(())
-                    },
-                    service_context,
-                );
-                tracing::debug!(?removed, "folders for bookmarks were deleted");
-            }
-            service.remove(&bookmarks, service_context);
-        });
-        Ok(())
+        self.service.update(context, |service, service_context| service.delete(&bookmarks, &folders, service_context));
     }
 
     /// Calls the row `key` `name`, and closes the text box.

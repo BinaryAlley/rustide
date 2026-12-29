@@ -218,18 +218,12 @@ impl BookmarkList {
         Ok(written)
     }
 
-    /// Removes the folder `id`. The bookmarks in it are in none then, behind the others (BOOKMARK-044).
-    pub(crate) fn remove_folder(&mut self, id: FolderId) {
-        self.folders.retain(|folder| folder.id != id);
-        let members: HashSet<BookmarkId> = self.all().filter(|(_, bookmark)| bookmark.folder == Some(id)).map(|(member, _)| member).collect();
-        for member in &members {
-            if let Some(bookmark) = self.entries.get_mut(member) {
-                bookmark.folder = None;
-            }
-        }
-        let (mut others, freed): (Vec<BookmarkId>, Vec<BookmarkId>) = self.order.iter().partition(|other| !members.contains(other));
-        others.extend(freed);
-        self.order = others;
+    /// Removes the folders `ids` with the bookmarks in them (BOOKMARK-044).
+    pub(crate) fn remove_folders(&mut self, ids: &HashSet<FolderId>) {
+        self.folders.retain(|folder| !ids.contains(&folder.id));
+        let is_inside = |bookmark: &Bookmark| bookmark.folder.is_some_and(|folder| ids.contains(&folder));
+        let members: HashSet<BookmarkId> = self.all().filter(|(_, bookmark)| is_inside(bookmark)).map(|(member, _)| member).collect();
+        self.remove(&members);
     }
 
     /// Puts the bookmarks `ids` into `folder`, or into none, in their own order: behind the bookmark `after` there, or before all others without one
@@ -385,11 +379,14 @@ fn at_column(position: SourcePosition) -> (u32, u32) {
     (position.line, position.column.unwrap_or(1))
 }
 
-/// Returns `word` with one more than the highest number that one of `names` has behind it.
+/// Returns `word` with one more than the highest number that one of `names` has behind it, also after a space.
 fn numbered_name<'name>(word: &str, names: impl Iterator<Item = &'name str>) -> String {
-    let number_of = |name: &str| name.strip_prefix(word)?.strip_prefix(' ')?.parse::<u32>().ok();
+    let number_of = |name: &str| {
+        let ending = name.strip_prefix(word)?;
+        ending.strip_prefix(' ').unwrap_or(ending).parse::<u32>().ok()
+    };
     let highest = names.filter_map(number_of).max().unwrap_or_default();
-    format!("{word} {}", highest.saturating_add(1))
+    format!("{word}{}", highest.saturating_add(1))
 }
 
 #[cfg(test)]
