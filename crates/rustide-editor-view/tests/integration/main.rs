@@ -91,6 +91,7 @@ mod reference_hints;
 mod rename;
 mod rename_box;
 mod rename_box_for_agents;
+mod rename_change_preview;
 mod rename_for_agents;
 mod rename_marks;
 mod rename_options;

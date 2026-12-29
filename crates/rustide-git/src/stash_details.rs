@@ -175,7 +175,8 @@ impl StashDetailsWindow {
             TreeViewEvent::Selected(_)
             | TreeViewEvent::ContextMenuRequested { .. }
             | TreeViewEvent::ButtonPressed { .. }
-            | TreeViewEvent::HeadingClicked(_) => {}
+            | TreeViewEvent::HeadingClicked(_)
+            | TreeViewEvent::CheckClicked(_) => {}
         }
     }
 

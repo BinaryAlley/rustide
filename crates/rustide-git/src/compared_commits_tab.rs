@@ -925,7 +925,7 @@ impl ComparedCommitsTab {
                 }
             }
             TreeViewEvent::HeadingClicked(column) => run_later(SORT_COMPARED_FILES, ("column", (*column).to_owned()), context),
-            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::ContextMenuRequested { .. } => {}
+            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::ContextMenuRequested { .. } | TreeViewEvent::CheckClicked(_) => {}
         }
     }
 

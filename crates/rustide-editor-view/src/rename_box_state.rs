@@ -102,7 +102,7 @@ impl EditorView {
             "newName": open.new_name,
             "isSearching": symbol.is_none(),
             "isValid": open.verdict() != NameVerdict::Invalid,
-            "isBeingMade": self.rename.is_some(),
+            "isBeingMade": self.is_rename_being_made(),
             "referenceCount": counted.as_ref().map(|told| told.iter().map(|file| file.places.len()).sum::<usize>()),
             "fileCount": counted.as_ref().map(Vec::len),
             "conflictCount": conflict_count,

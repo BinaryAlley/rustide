@@ -3,7 +3,7 @@
 
 use std::{mem, ops::Range, sync::Arc, time::Duration};
 
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Task, Window};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, Focusable as _, Subscription, Task, Window};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin};
 use rustide_editor::place_at_hand;
 use rustide_language::{RenameChanges, RenameTarget, RenamedSymbol};
@@ -20,6 +20,7 @@ use crate::{
     rename_application::{AnsweredChanges, AtConflicts, WantedRename, apply_changes, ask_for_symbol, request_changes, usable_changes},
     rename_box_commands::{APPLY_RENAME, CANCEL_RENAME},
     rename_box_state::ListedFile,
+    rename_change_preview::{RenamePurpose, open_rename_preview},
     rename_options::RenameOptions,
     rename_preview::{ConflictsByFile, FilesToRename, OpenRenamePreview, RenameLook, RenamePreview, by_file, drawn_part},
     rename_type_file::TypeFileOption,
@@ -36,6 +37,12 @@ const HOST_STOPPED: &str = "Nothing was renamed: the language host has stopped."
 
 /// What is said while the files are being changed.
 pub(crate) const BEING_MADE: &str = "The rename is being made already.";
+
+/// What an agent is told that wants a preview while one is being prepared.
+const PREVIEW_ON_ITS_WAY: &str = "The preview is being prepared already.";
+
+/// What is said about Shift+Enter with an empty name or the old one (RENAME-038).
+const NOTHING_TO_PREVIEW: &str = "There is no new name to preview.";
 
 /// The most bytes of a word that is looked at: those of a name with as many code units as one may have.
 const MAXIMUM_WORD_LENGTH: usize = 3 * MAXIMUM_NAME_LENGTH;
@@ -55,7 +62,18 @@ enum BoxChanges {
     /// The name cannot be one.
     Invalid,
     /// These edits rename the symbol.
-    Known(AnsweredChanges),
+    Known(Arc<AnsweredChanges>),
+}
+
+/// Enter or Shift+Enter in the box, until everything is known that it needs.
+#[derive(Debug)]
+struct ConfirmedRename {
+    /// The command that waits.
+    command: WaitingCommand,
+    /// Who pressed it.
+    origin: CommandOrigin,
+    /// What the rename is worked out for.
+    purpose: RenamePurpose,
 }
 
 /// What is drawn of an open rename besides the name.
@@ -127,8 +145,8 @@ pub(crate) struct RenameBox {
     places_task: Option<Task<()>>,
     /// The command that opened the box, until the places are known.
     opening: Option<WaitingCommand>,
-    /// Enter, until everything is known that it needs, and who pressed it.
-    confirmed: Option<(WaitingCommand, CommandOrigin)>,
+    /// Enter or Shift+Enter, until everything is known that it needs.
+    confirmed: Option<ConfirmedRename>,
     /// Who works with it.
     used_by: BoxUse,
     /// What the answers were asked for with.
@@ -151,7 +169,7 @@ impl RenameBox {
     }
 
     /// Returns the edits for the name in the field and what is in their way, once they are known.
-    pub(crate) const fn known_changes(&self) -> Option<&AnsweredChanges> {
+    pub(crate) fn known_changes(&self) -> Option<&AnsweredChanges> {
         if let BoxChanges::Known(changes) = &self.changes { Some(changes) } else { None }
     }
 
@@ -197,7 +215,7 @@ impl RenameBox {
     }
 
     /// Returns the rename to the name in the field, for `origin`.
-    fn wanted(&self, origin: CommandOrigin) -> WantedRename {
+    pub(crate) fn wanted(&self, origin: CommandOrigin) -> WantedRename {
         let at_conflicts = if matches!(origin, CommandOrigin::Agent(_)) { AtConflicts::Stop } else { AtConflicts::GoOn };
         WantedRename {
             snapshot: self.snapshot.clone(),
@@ -221,7 +239,7 @@ impl RenameBox {
 
     /// Returns the commands that wait for something.
     fn into_commands(self) -> impl Iterator<Item = WaitingCommand> {
-        self.opening.into_iter().chain(self.confirmed.map(|(command, _)| command))
+        self.opening.into_iter().chain(self.confirmed.map(|confirmed| confirmed.command))
     }
 }
 
@@ -382,7 +400,7 @@ impl EditorView {
         open.new_name = name;
         open.is_typed = true;
         open.forget_changes();
-        let confirmed = open.confirmed.take().map(|(command, _)| command);
+        let confirmed = open.confirmed.take().map(|confirmed| confirmed.command);
         for command in confirmed.into_iter().chain(self.take_running_rename()) {
             command.give_up("Another name was typed.", context);
         }
@@ -439,14 +457,14 @@ impl EditorView {
         let Some(open) = self.rename_box.as_mut() else { return };
         let known = match answer {
             Ok(RenameChanges::InvalidName) => Ok(BoxChanges::Invalid),
-            other => other.and_then(usable_changes).map(BoxChanges::Known),
+            other => other.and_then(usable_changes).map(|changes| BoxChanges::Known(Arc::new(changes))),
         };
         match known {
             Ok(changes) => open.changes = changes,
             Err(message) => {
                 open.changes = BoxChanges::Unknown;
-                if let Some((command, _)) = open.confirmed.take() {
-                    command.end(Err(message), context);
+                if let Some(confirmed) = open.confirmed.take() {
+                    confirmed.command.end(Err(message), context);
                 }
             }
         }
@@ -466,33 +484,56 @@ impl EditorView {
             }
             BoxChanges::Asked { .. } => return,
             BoxChanges::Invalid => {
-                if let Some((command, _)) = open.confirmed.take() {
-                    command.end(Err(TextByReader::new(NOT_A_VALID_NAME)), context);
+                if let Some(confirmed) = open.confirmed.take() {
+                    confirmed.command.end(Err(TextByReader::new(NOT_A_VALID_NAME)), context);
                 }
                 return;
             }
             BoxChanges::Known(_) => {}
         }
         let Some(symbol) = open.places.clone().filter(|_| !open.type_file().is_being_checked()) else { return };
-        let BoxChanges::Known(changes) = mem::replace(&mut open.changes, BoxChanges::Unknown) else { return };
-        let Some((command, origin)) = open.confirmed.take() else { return };
+        let Some(ConfirmedRename { command, origin, purpose }) = open.confirmed.take() else { return };
         let wanted = open.wanted(origin);
-        self.run_rename(command, async move |view, task_context| apply_changes(&view, &wanted, &symbol, changes, task_context).await, context);
+        match purpose {
+            RenamePurpose::Apply => {
+                let BoxChanges::Known(changes) = mem::replace(&mut open.changes, BoxChanges::Unknown) else { return };
+                let work =
+                    async move |view, task_context: &mut AsyncApp| apply_changes(&view, &wanted, &symbol, Arc::unwrap_or_clone(changes), task_context).await;
+                self.run_rename(command, purpose, work, context);
+            }
+            RenamePurpose::Preview => {
+                // The box goes on with them when the dialog has closed.
+                let BoxChanges::Known(changes) = &open.changes else { return };
+                let changes = Arc::clone(changes);
+                let work = async move |view, task_context: &mut AsyncApp| open_rename_preview(&view, wanted, symbol, changes, task_context).await;
+                self.run_rename(command, purpose, work, context);
+            }
+        }
     }
 
-    /// Does what Enter does in the box (RENAME-013, RENAME-015, RENAME-016 and RENAME-019). Returns the number of the operation that an agent reads the end of,
-    /// if any.
+    /// Does what Enter does in the box (RENAME-013, RENAME-015, RENAME-016 and RENAME-019), or Shift+Enter (RENAME-020), as `purpose` says. Enter takes the
+    /// place of a preview that is not open yet. Returns the number of the operation that an agent reads the end of, if any.
     ///
     /// # Errors
     ///
-    /// Returns why nothing is renamed: the name is not valid, or, for an agent, the rename is being made already.
-    pub(crate) fn apply_open_rename(&mut self, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+    /// Returns why nothing is renamed or shown: the name is not valid, there is none to preview, or, for an agent, the same is on its way already.
+    pub(crate) fn confirm_open_rename(&mut self, purpose: RenamePurpose, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         self.check_access(context)?;
-        let is_running = self.rename.is_some();
+        if purpose == RenamePurpose::Apply {
+            self.give_up_rename_preview("The rename was confirmed.", context);
+        }
+        let running = self.rename_purpose();
         let Some(open) = self.rename_box.as_mut() else { return Err(NONE_OPEN.to_owned()) };
         let origin = CommandDispatcher::origin(context);
-        if is_running || open.confirmed.is_some() {
-            return if matches!(origin, CommandOrigin::Agent(_)) { Err(BEING_MADE.to_owned()) } else { Ok(None) };
+        if let Some(earlier) = running.or_else(|| open.confirmed.as_ref().map(|confirmed| confirmed.purpose)) {
+            let message = match earlier {
+                RenamePurpose::Apply => BEING_MADE,
+                RenamePurpose::Preview => PREVIEW_ON_ITS_WAY,
+            };
+            return if matches!(origin, CommandOrigin::Agent(_)) { Err(message.to_owned()) } else { Ok(None) };
+        }
+        if open.renames_nothing() && purpose == RenamePurpose::Preview {
+            return Err(NOTHING_TO_PREVIEW.to_owned());
         }
         if open.renames_nothing() {
             self.give_up_rename("The rename was closed without a new name.", context);
@@ -504,10 +545,19 @@ impl EditorView {
         }
         let command = WaitingCommand::start(context);
         let operation = command.operation();
-        open.confirmed = Some((command, origin));
+        open.confirmed = Some(ConfirmedRename { command, origin, purpose });
         self.go_on_with_rename(context);
         context.notify();
         Ok(operation)
+    }
+
+    /// Gives up a preview that is not open yet, which an agent reads as the end of its operation with `reason`. The box stays.
+    pub(crate) fn give_up_rename_preview(&mut self, reason: &str, app: &mut App) {
+        let waiting = self.rename_box.as_mut().and_then(|open| open.confirmed.take_if(|confirmed| confirmed.purpose == RenamePurpose::Preview));
+        let running = if self.rename_purpose() == Some(RenamePurpose::Preview) { self.take_running_rename() } else { None };
+        for command in waiting.map(|confirmed| confirmed.command).into_iter().chain(running) {
+            command.give_up(reason, app);
+        }
     }
 
     /// Types `name` into the box in place of what is there.

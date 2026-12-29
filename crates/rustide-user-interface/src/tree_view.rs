@@ -13,7 +13,8 @@ use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton,
+    ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton, TreeRowCheck,
+    check_box::{mixed_check_box, outlined_check_box},
     context_menu_key::{is_context_menu_key, show_row_for_menu},
     icon, icon_of_size,
     list_scroll_bar::ListScrollBar,
@@ -60,6 +61,8 @@ pub enum TreeViewEvent {
     },
     /// The heading of the column `id` of a tree shown with headings was clicked (GITCHANGES-081).
     HeadingClicked(&'static str),
+    /// The check box of the row at this index was clicked (QUICKACT-011).
+    CheckClicked(usize),
 }
 
 /// A column of a tree that is shown with its rows in columns and the headings above them, as the list view of the Git Changes window is
@@ -877,7 +880,10 @@ impl RowRenderer<'_> {
             .when(self.marks.has_names_only, |names| names.child(div().w(px(metrics.options_tree_name_gap.get())).flex_none()))
             .when(!self.marks.has_names_only, |with_icon| {
                 let with_status = if self.has_status_slot { with_icon.child(self.status_slot(index, row)) } else { with_icon };
-                with_status.child(self.icon_slot(row)).child(div().w(px(ICON_TEXT_GAP)).flex_none())
+                with_status
+                    .children(row.check.map(|check| self.check_slot(index, check)))
+                    .child(self.icon_slot(row))
+                    .child(div().w(px(ICON_TEXT_GAP)).flex_none())
             })
             .child(self.text_area(index, row, is_implemented))
             .children(row.trailing_icon.map(|icon_name| {
@@ -918,6 +924,31 @@ impl RowRenderer<'_> {
         slot
     }
 
+    /// Returns the check box of the row at `index`, which shows `check`, with the space after it. A click on either is one on the box and none on the row.
+    fn check_slot(&self, index: usize, check: TreeRowCheck) -> Div {
+        let (metrics, colors) = (&self.theme.metrics, &self.theme.colors);
+        let name = SharedString::from(format!("{}-row-{index}-tick", self.name));
+        let size = (metrics.list_check_box_size, metrics.list_check_box_size);
+        let (outline, mark) = (colors.dialog_check_box_outline, colors.dialog_check_box_mark);
+        let shown = match check {
+            TreeRowCheck::Ticked => outlined_check_box(true, name.clone(), size, outline, mark),
+            TreeRowCheck::Unticked => outlined_check_box(false, name.clone(), size, outline, mark),
+            TreeRowCheck::Partly => mixed_check_box(name.clone(), size, outline, mark),
+        };
+        let entity = self.entity.clone();
+        div()
+            .h_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .pr(to_pixels(metrics.list_check_box_gap))
+            .child(shown.debug_selector(move || name.to_string()))
+            .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                app.stop_propagation();
+                entity.update(app, |_, context| context.emit(TreeViewEvent::CheckClicked(index)));
+            })
+    }
+
     /// Returns the slot of the icon of `row`, with the icon and what lies over it. The slot stays, empty, for a row without an icon.
     fn icon_slot(&self, row: &TreeRow) -> Div {
         let overlay = row.icon_overlay.map(|name| div().absolute().top_0().left_0().child(icon(name, self.window)));
@@ -955,7 +986,8 @@ impl RowRenderer<'_> {
         let metrics = &self.theme.metrics;
         let depth = f32::from(u16::try_from(row.depth).unwrap_or(u16::MAX));
         let status = if self.has_status_slot { metrics.tree_status_slot_width.get() } else { 0.0 };
-        let before_the_text = ROW_LEFT + depth * self.marks.geometry.indent.get() + CHEVRON_SLOT + status + metrics.icon_size.get() + ICON_TEXT_GAP;
+        let check = if row.check.is_some() { metrics.list_check_box_size.get() + metrics.list_check_box_gap.get() } else { 0.0 };
+        let before_the_text = ROW_LEFT + depth * self.marks.geometry.indent.get() + CHEVRON_SLOT + status + check + metrics.icon_size.get() + ICON_TEXT_GAP;
         // Measured in the style that the rows are drawn with, so that the scroll bar ends where the text does.
         let mut style = self.window.text_style();
         if row.is_bold {

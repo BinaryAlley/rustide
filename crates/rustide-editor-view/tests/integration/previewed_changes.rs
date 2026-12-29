@@ -3,7 +3,7 @@
 
 use std::{fs, sync::Arc};
 
-use gpui::{Modifiers, Pixels, Quad, VisualTestContext, px};
+use gpui::{Modifiers, Pixels, Quad, TestAppContext, VisualTestContext, px};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_language::{ChangedFile, ChangedPlace, ChangedText, QuickActionChanges, QuickActionObstacle, Utf16Place, fixtures::FakeLanguageService};
 use rustide_theme::Theme;
@@ -67,9 +67,14 @@ fn shell_with_dialog() -> Result<(SurfaceShell, VisualTestContext), String> {
 
 /// Returns the window beside the main window of `shell`, if there is one.
 fn dialog_window(shell: &mut SurfaceShell) -> Option<VisualTestContext> {
-    let main = shell.window.update(|window, _| window.window_handle());
-    let handle = shell.fixture.context.windows().into_iter().find(|handle| *handle != main)?;
-    let mut dialog = VisualTestContext::from_window(handle, &shell.fixture.context);
+    window_beside(&mut shell.window, &shell.fixture.context)
+}
+
+/// Returns the window of `context` beside `main_window`, if there is one, and makes it the active one.
+pub(crate) fn window_beside(main_window: &mut VisualTestContext, context: &TestAppContext) -> Option<VisualTestContext> {
+    let main = main_window.update(|window, _| window.window_handle());
+    let handle = context.windows().into_iter().find(|handle| *handle != main)?;
+    let mut dialog = VisualTestContext::from_window(handle, context);
     dialog.update(|window, _| window.activate_window());
     dialog.run_until_parked();
     Some(dialog)
@@ -111,7 +116,7 @@ fn press(shell: &mut SurfaceShell, dialog: &mut VisualTestContext, keys: &str) {
 }
 
 /// Clicks the middle of the element `selector` of `window`. A missing element is clicked nowhere, and the test then misses what the click does.
-fn click(window: &mut VisualTestContext, selector: &'static str) {
+pub(crate) fn click(window: &mut VisualTestContext, selector: &'static str) {
     if let Some(bounds) = window.debug_bounds(selector) {
         window.simulate_click(bounds.center(), Modifiers::none());
     }

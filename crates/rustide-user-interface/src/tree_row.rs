@@ -38,6 +38,17 @@ pub enum RowButtonReveal {
     Always,
 }
 
+/// What the check box of a tree row shows (QUICKACT-011).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TreeRowCheck {
+    /// The row and everything below it is ticked.
+    Ticked,
+    /// Nothing of the row is ticked.
+    Unticked,
+    /// Only some of what is below the row is ticked.
+    Partly,
+}
+
 /// One visible row of a [`crate::TreeView`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeRow {
@@ -78,6 +89,8 @@ pub struct TreeRow {
     pub trailing_icon: Option<&'static str>,
     /// Whether the row shows its buttons also while the pointer is elsewhere and the row is not selected (GITHISTORY-015).
     pub button_reveal: RowButtonReveal,
+    /// What the check box before the icon shows, or `None` for a row without one (QUICKACT-011).
+    pub check: Option<TreeRowCheck>,
 }
 
 impl TreeRow {
@@ -102,7 +115,15 @@ impl TreeRow {
             second_text: None,
             trailing_icon: None,
             button_reveal: RowButtonReveal::OnPointerOrSelection,
+            check: None,
         }
+    }
+
+    /// Returns the row with a check box before its icon that shows `check` (QUICKACT-011).
+    #[must_use]
+    pub const fn with_check(mut self, check: TreeRowCheck) -> Self {
+        self.check = Some(check);
+        self
     }
 
     /// Returns the row with `icon` at the right end, before its letter and buttons (GITHISTORY-012).

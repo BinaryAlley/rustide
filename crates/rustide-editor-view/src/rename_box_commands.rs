@@ -11,6 +11,7 @@ use crate::{
     AGENT_OPERATION_NOTE, EditorView,
     rename::{AGENT_ACCESS, renaming_editor},
     rename_box::NONE_OPEN,
+    rename_change_preview::{RenamePurpose, register_preview_rename},
 };
 
 /// Enter in the box.
@@ -58,8 +59,11 @@ pub(crate) fn register_rename_box(app: &mut App) -> Result<(), CommandError> {
         .with_agent_access(AGENT_ACCESS);
     // As for `edit.rename`, the permission is asked for once the files are known.
     CommandDispatcher::set_agent_needs(app, APPLY_RENAME, Rc::new(|_, _| Ok(Vec::new())));
-    let run_apply = |_: &CommandArguments, run_app: &mut App| editor_with_box(run_app)?.update(run_app, EditorView::apply_open_rename);
+    let run_apply = |_: &CommandArguments, run_app: &mut App| {
+        editor_with_box(run_app)?.update(run_app, |view, context| view.confirm_open_rename(RenamePurpose::Apply, context))
+    };
     CommandDispatcher::register_maybe_starting(app, apply, Rc::new(run_apply))?;
+    register_preview_rename(app)?;
     let cancel = Command::new(CANCEL_RENAME, "Cancel Rename")
         .with_shortcut("Esc")
         // Undo itself is disabled in a document that has nothing to take back.

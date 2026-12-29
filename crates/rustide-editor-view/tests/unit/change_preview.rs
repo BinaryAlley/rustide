@@ -63,6 +63,26 @@ fn try_new_all_when_lines_change_should_name_and_mark_the_places() {
     }
 }
 
+/// Covers RENAME-038: there is one place for each line of the old text with edits, also for lines that follow each other, and it knows how many these are.
+#[test]
+fn try_new_by_line_when_lines_have_several_edits_should_have_one_place_for_each_line() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let mut file = changed_file(&folder.path().join("Cart.cs"), "a a\n  a\nb\na", "");
+    let edit = |start: u32| DocumentChange { start: Utf16Offset::new(start), end: Utf16Offset::new(start + 1), text: "long".to_owned() };
+    file.edits.edits = [0, 2, 6, 10].map(edit).to_vec();
+
+    // Act
+    let files = PreviewedFile::try_new_by_line(vec![file], EncodingDetection::default(), &AtomicBool::new(false));
+
+    // Assert
+    let files = files.expect("the change fits").expect("nobody stops it");
+    let found: Vec<_> = files.iter().map(|file| (file.index, file.edit_counts.clone())).collect();
+    let labels: Vec<_> = files.iter().flat_map(|file| written(&file.previewed)).map(|(label, ..)| label).collect();
+    assert_eq!(found, [(0, vec![2, 1, 1])]);
+    assert_eq!(labels, ["long long", "long", "long"]);
+}
+
 /// Covers QUICKACT-011: the text is the whole one after the change, and a file that stays as it is has no row.
 #[test]
 fn try_new_all_when_a_file_stays_as_it_is_should_leave_it_out() {

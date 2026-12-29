@@ -202,7 +202,12 @@ async fn check_text(view: &WeakEntity<EditorView>, wanted: &WantedRename, contex
 /// # Errors
 ///
 /// Returns how many files an agent may not use, without a name (RENAME-034).
-async fn check_folders(files: &[ChangedFile], new_path: Option<&Path>, origin: CommandOrigin, context: &mut AsyncApp) -> Result<FileAccess, TextByReader> {
+pub(crate) async fn check_folders(
+    files: &[ChangedFile],
+    new_path: Option<&Path>,
+    origin: CommandOrigin,
+    context: &mut AsyncApp,
+) -> Result<FileAccess, TextByReader> {
     let access = context.update(|app| FileAccess::of(app, origin));
     if access.is_unrestricted() {
         return Ok(access);
@@ -319,7 +324,7 @@ fn place_after(edits: &[ChangedPlace], units: usize) -> usize {
 }
 
 /// Returns what is said when an answer cannot be used.
-fn not_worked_out() -> TextByReader {
+pub(crate) fn not_worked_out() -> TextByReader {
     TextByReader::new(NOT_WORKED_OUT)
 }
 

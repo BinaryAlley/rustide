@@ -18,19 +18,23 @@ use rustide_user_interface::{AgentConnections, CommandDispatcher, FileAccess, Sy
 use crate::{
     AGENT_OPERATION_NOTE, EditorView,
     change_preview::PreviewedFile,
+    change_preview_rows::ChangePreviewRows,
     editor_commands::target_editor,
-    previewed_changes::PreviewedChanges,
+    previewed_changes::{PreviewedChanges, ShownChanges},
     quick_action_application::{APPLY_PARAMETERS, ChosenAction, does_not_fit, find_changed_files, given_up, nothing_message, number},
 };
 
 /// Opens the dialog Preview Changes for a quick action.
 pub(crate) const PREVIEW_QUICK_ACTION_CHANGES: CommandId = CommandId::new("edit.preview-quick-action-changes");
 
+/// The title of the dialog.
+const TITLE: &str = "Preview Changes";
+
 /// What an agent reads in place of everything that could tell it something of a file that it may not use (QUICKACT-011).
 const FILE_CLOSED_TO_YOU: &str = "The action changes a file that you may not use.";
 
 /// Sets its flag when it is dropped, which ends the work in the background that nobody waits for any more.
-struct StopOnDrop(Arc<AtomicBool>);
+pub(crate) struct StopOnDrop(pub(crate) Arc<AtomicBool>);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
@@ -88,9 +92,9 @@ async fn is_any_closed(paths: Vec<PathBuf>, origin: CommandOrigin, context: &Asy
     looking.await
 }
 
-/// Returns `text`, which can tell something of the files at `paths`, with [`FILE_CLOSED_TO_YOU`] in its place for an agent that may not use each of them. Where
-/// they lead is looked up in the background.
-async fn kept_from_agents(text: String, paths: Vec<PathBuf>, context: &AsyncApp) -> TextByReader {
+/// Returns `text`, which can tell something of the files at `paths`, with `closed` in its place for an agent that may not use each of them. Where they lead is
+/// looked up in the background.
+pub(crate) async fn kept_from_agents(text: String, paths: Vec<PathBuf>, closed: &'static str, context: &AsyncApp) -> TextByReader {
     let named = paths.clone();
     let looking = context.background_executor().spawn(async move {
         // The names alone decide about all others.
@@ -102,8 +106,8 @@ async fn kept_from_agents(text: String, paths: Vec<PathBuf>, context: &AsyncApp)
             .collect()
     });
     let places: Vec<PathDestination> = looking.await;
-    let kept = TextByReader::new(text).or_without(paths, FILE_CLOSED_TO_YOU);
-    places.into_iter().fold(kept, |known, place| known.or_without_place(place, FILE_CLOSED_TO_YOU))
+    let kept = TextByReader::new(text).or_without(paths, closed);
+    places.into_iter().fold(kept, |known, place| known.or_without_place(place, closed))
 }
 
 /// Finds out what `chosen` changes for the editor `view`, unless that is `known`, and opens the dialog with it. An agent that may not use one of the files is
@@ -132,17 +136,17 @@ async fn open_preview(
     let working = context.background_executor().spawn(async move { PreviewedFile::try_new_all(to_preview, detection, &is_stopped) });
     let previewed = match working.await {
         Ok(previewed) => previewed.ok_or_else(does_not_fit)?,
-        Err(reason) => return Err(kept_from_agents(format!("\"{title}\" cannot be shown: {reason}."), paths, context).await),
+        Err(reason) => return Err(kept_from_agents(format!("\"{title}\" cannot be shown: {reason}."), paths, FILE_CLOSED_TO_YOU, context).await),
     };
     if previewed.is_empty() {
-        return Err(kept_from_agents(nothing_message(&title), paths, context).await);
+        return Err(kept_from_agents(nothing_message(&title), paths, FILE_CLOSED_TO_YOU, context).await);
     }
     let has_same_text = view.read_with(context, |this, _| this.model().is_some_and(|model| model.version() == chosen.place.version()));
     if !has_same_text.unwrap_or_default() {
         return Err(does_not_fit());
     }
     let (applying, origin) = (view.clone(), chosen.origin);
-    let make = Box::new(move |app: &mut App| {
+    let make = Box::new(move |_, app: &mut App| {
         let applied = applying.update(app, |this, view_context| this.apply_previewed(chosen, files, view_context));
         applied.map_err(|_| "The document of this change is not open any more.".to_owned())?
     });
@@ -151,7 +155,8 @@ async fn open_preview(
         if AgentConnections::has_ended(app, origin) {
             return Err(given_up(&title));
         }
-        let opened = CommandDispatcher::run_for(app, origin, |origin_app| PreviewedChanges::open(title.into(), previewed, make, origin_app));
+        let changes = ShownChanges { title: TITLE, heading: title.into(), warning: None, rows: ChangePreviewRows::new(previewed) };
+        let opened = CommandDispatcher::run_for(app, origin, |origin_app| PreviewedChanges::open(changes, make, origin_app));
         opened.map_err(TextByReader::new)
     })
 }

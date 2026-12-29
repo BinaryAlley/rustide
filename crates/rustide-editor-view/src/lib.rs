@@ -130,6 +130,7 @@ mod rename_box;
 mod rename_box_commands;
 mod rename_box_state;
 mod rename_box_view;
+mod rename_change_preview;
 mod rename_marks;
 mod rename_options;
 mod rename_preview;

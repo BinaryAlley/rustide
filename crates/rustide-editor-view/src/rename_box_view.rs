@@ -170,7 +170,8 @@ fn check_box(open: &RenameBox, option: RenameOption, theme: &Theme, window: &Win
 fn keys_row(open: &RenameBox, theme: &Theme) -> Div {
     let metrics = &theme.metrics;
     let gap = if open.options.are_shown() { metrics.rename_box_check_rows_keys_gap } else { metrics.rename_box_keys_gap };
-    row(theme).debug_selector(|| "rename-box-keys".to_owned()).mt(to_pixels(gap)).justify_center().italic().child("Enter to rename")
+    let text = "Enter to rename, Shift+Enter to preview";
+    row(theme).debug_selector(|| "rename-box-keys".to_owned()).mt(to_pixels(gap)).justify_center().italic().child(text)
 }
 
 /// Returns an empty row of text below the field.
