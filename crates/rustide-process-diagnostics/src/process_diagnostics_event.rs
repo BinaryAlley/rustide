@@ -1,6 +1,8 @@
 //! The [`ProcessDiagnosticsEvent`] type.
 
-use crate::{DiagnosticSource, GarbageCollection, ProcessDiagnosticsError, ThrownException, UsageMeasurement};
+use std::time::Duration;
+
+use crate::{DiagnosticSource, GarbageCollection, HeapFact, ProcessDiagnosticsError, ThrownException, UsageMeasurement};
 
 /// Something that a collection has found out about a process.
 #[derive(Debug, Clone, PartialEq)]
@@ -11,6 +13,13 @@ pub enum ProcessDiagnosticsEvent {
     GarbageCollected(GarbageCollection),
     /// An exception that the program has thrown. The runtime tells of it a moment later, too.
     ExceptionThrown(ThrownException),
+    /// What the runtime tells of its heap. Only a collection that was started for the memory has these.
+    HeapTold {
+        /// The session time of it.
+        time: Duration,
+        /// What it is.
+        fact: HeapFact,
+    },
     /// A source tells no more in this session. The others go on.
     SourceFailed {
         /// The source.

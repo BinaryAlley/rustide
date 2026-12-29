@@ -5,6 +5,12 @@ use crate::{byte_cursor::ByteCursor, event_block::TraceEvent, trace_end::TraceEn
 /// The provider of the runtime's own events.
 pub(crate) const RUNTIME_PROVIDER: &str = "Microsoft-Windows-DotNETRuntime";
 
+/// The provider of the counters that the libraries of .NET keep (MEMPROF-023).
+pub(crate) const COUNTER_PROVIDER: &str = "System.Runtime";
+
+/// The name of the events that tell a counter.
+const COUNTER_EVENT: &str = "EventCounters";
+
 /// What the description of a kind of event says about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DescribedEvent {
@@ -14,6 +20,8 @@ pub(crate) struct DescribedEvent {
     pub(crate) event: Option<u32>,
     /// The version of the event, which has the fields of all earlier ones.
     pub(crate) version: u32,
+    /// Whether it tells a counter of the libraries of .NET.
+    pub(crate) is_counter: bool,
 }
 
 impl DescribedEvent {
@@ -27,10 +35,11 @@ impl DescribedEvent {
         let kind = fields.number()?;
         let provider = fields.text()?;
         let event = fields.number()?;
-        fields.text()?;
+        let name = fields.text()?;
         // The keywords that the event belongs to.
         fields.long()?;
         let version = fields.number()?;
-        Ok(Self { kind, event: (provider == RUNTIME_PROVIDER).then_some(event), version })
+        let is_counter = provider == COUNTER_PROVIDER && name == COUNTER_EVENT;
+        Ok(Self { kind, event: (provider == RUNTIME_PROVIDER).then_some(event), version, is_counter })
     }
 }

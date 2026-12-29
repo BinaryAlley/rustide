@@ -3,10 +3,11 @@
 use std::{collections::BTreeSet, mem, time::Duration};
 
 use crate::{
-    CollectedGeneration,
+    CollectedGeneration, HeapFact,
     byte_cursor::ByteCursor,
     described_event::DescribedEvent,
     event_block::{TraceEvent, for_each_event},
+    heap_facts_reader::HeapFactsReader,
     trace_clock::TraceClock,
     trace_end::TraceEnd,
     trace_object::TraceObject,
@@ -67,6 +68,8 @@ pub(crate) struct TraceReader<Source> {
     exception_kinds: BTreeSet<u32>,
     /// The exceptions that were read and not taken yet.
     exceptions: Vec<RaisedException>,
+    /// What picks out what is told of the heap, for whoever wants to know that.
+    heap: Option<HeapFactsReader>,
 }
 
 impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceReader<Source> {
@@ -78,7 +81,18 @@ impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceReader<Source> {
             collection_kinds: BTreeSet::new(),
             exception_kinds: BTreeSet::new(),
             exceptions: Vec::new(),
+            heap: None,
         }
+    }
+
+    /// Lets the reader also pick what the runtime tells about its heap, for [`Self::take_heap_facts`].
+    pub(crate) fn telling_heap(self) -> Self {
+        Self { heap: Some(HeapFactsReader::default()), ..self }
+    }
+
+    /// Returns what the objects that were read since the last call tell of the heap, each with how long after the start of the stream it was.
+    pub(crate) fn take_heap_facts(&mut self) -> Vec<(Duration, HeapFact)> {
+        self.heap.as_mut().map_or_default(HeapFactsReader::take)
     }
 
     /// Returns the exceptions in the objects that were read since the last call.
@@ -108,7 +122,11 @@ impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceReader<Source> {
     /// Takes in which kinds of event the content of a block describes.
     fn take_descriptions(&mut self, block: &[u8]) -> Result<(), TraceEnd> {
         for_each_event(block, |description| {
-            let DescribedEvent { kind, event, version } = DescribedEvent::read(&description)?;
+            let described = DescribedEvent::read(&description)?;
+            if let Some(heap) = &mut self.heap {
+                heap.describe(described)?;
+            }
+            let DescribedEvent { kind, event, version, .. } = described;
             let wanted = [
                 (&mut self.collection_kinds, COLLECTION_START, FIRST_VERSION_WITH_GENERATION),
                 (&mut self.exception_kinds, EXCEPTION_THROWN, FIRST_VERSION_WITH_TYPE),
@@ -135,6 +153,9 @@ impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceReader<Source> {
                 collections.push(started_collection(&event, clock)?);
             } else if self.exception_kinds.contains(&event.kind) {
                 self.exceptions.push(raised_exception(&event, clock)?);
+            }
+            if let Some(heap) = &mut self.heap {
+                heap.read(event.kind, clock.since_start(event.ticks), event.payload)?;
             }
             Ok(())
         })?;

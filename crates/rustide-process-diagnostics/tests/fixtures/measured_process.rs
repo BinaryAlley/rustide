@@ -11,10 +11,11 @@ use parking_lot::{Condvar, Mutex};
 use rustide_platform::ProcessUsage;
 
 use crate::{
-    ProcessDiagnostics, ProcessDiagnosticsEvents, SessionClock,
+    ProcessDiagnostics, ProcessDiagnosticsError, ProcessDiagnosticsEvents, SessionClock,
     collection_limits::CollectionLimits,
     fixtures::FakeTrace,
     measured_process::{MeasuredProcess, RuntimeConnection},
+    requested_collection::collect_garbage_of,
     runtime_topic::RuntimeTopic,
 };
 
@@ -126,19 +127,37 @@ impl FakeMeasuredProcess {
         self.start_with(clock, Duration::from_secs(3_600), &[RuntimeTopic::Exceptions])
     }
 
+    /// Starts to collect as [`Self::start`] does, but only the memory with what the runtime tells of its heap.
+    pub fn start_for_memory(&self, clock: &SessionClock) -> (ProcessDiagnostics, ProcessDiagnosticsEvents) {
+        self.start_with(clock, Duration::from_secs(3_600), &[RuntimeTopic::Memory])
+    }
+
+    /// Lets the process collect its garbage as a real one is asked to, with `answer_limit` for the runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns what a real process returns.
+    pub fn collect_garbage(&self, answer_limit: Duration) -> Result<(), ProcessDiagnosticsError> {
+        collect_garbage_of(self, short_limits(answer_limit))
+    }
+
     /// Starts to collect, with `answer_limit` of session time for the runtime, which is asked for `topics`.
     fn start_with(&self, clock: &SessionClock, answer_limit: Duration, topics: &'static [RuntimeTopic]) -> (ProcessDiagnostics, ProcessDiagnosticsEvents) {
-        let limits = CollectionLimits {
-            measuring_interval: SHORT_WAIT,
-            shortest_stretch: Duration::from_millis(1),
-            retry_interval: SHORT_WAIT,
-            answer_limit,
-            longest_read: SHORT_WAIT,
-            ending_limit: SHORT_WAIT,
-            stopping_limit: SHORT_WAIT,
-        };
         let process = self.clone();
-        ProcessDiagnostics::start_with(clock, limits, topics, move || Some(Arc::new(process)))
+        ProcessDiagnostics::start_with(clock, short_limits(answer_limit), topics, move || Some(Arc::new(process)))
+    }
+}
+
+/// Returns the limits of a fake process whose runtime has `answer_limit` to answer.
+const fn short_limits(answer_limit: Duration) -> CollectionLimits {
+    CollectionLimits {
+        measuring_interval: SHORT_WAIT,
+        shortest_stretch: Duration::from_millis(1),
+        retry_interval: SHORT_WAIT,
+        answer_limit,
+        longest_read: SHORT_WAIT,
+        ending_limit: SHORT_WAIT,
+        stopping_limit: SHORT_WAIT,
     }
 }
 

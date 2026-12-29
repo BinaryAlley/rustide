@@ -341,6 +341,8 @@ impl SessionFollower {
                         let text = if is_silent { thrown.type_name.clone() } else { format!("{}: {}", thrown.type_name, thrown.message) };
                         tools.add_exception(thrown.time, Some(thrown.thread_id), &text, tools_context);
                     }
+                    // The sizes of the heap are told to the Memory Profiler alone, which asks for them.
+                    ProcessDiagnosticsEvent::HeapTold { .. } => {}
                     ProcessDiagnosticsEvent::SourceFailed { .. } if has_ended => {}
                     ProcessDiagnosticsEvent::SourceFailed { source, error } => problems.extend(show_problem(tools, *source, error, tools_context)),
                 }

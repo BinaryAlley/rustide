@@ -23,6 +23,34 @@ impl FakeTraceEvent {
         Self { kind: FakeTrace::COLLECTION_KIND, ticks, payload }
     }
 
+    /// Creates the end of the garbage collection `number` at `ticks`.
+    pub fn collection_end(ticks: i64, number: u32) -> Self {
+        let mut payload = [number, 2].into_iter().flat_map(u32::to_le_bytes).collect::<Vec<u8>>();
+        payload.extend(9_u16.to_le_bytes());
+        Self { kind: FakeTrace::COLLECTION_END_KIND, ticks, payload }
+    }
+
+    /// Creates the sizes of the heap at `ticks`: those of the generations 0, 1 and 2, of the large and of the pinned objects.
+    pub fn heap_sizes(ticks: i64, sizes: [u64; 5]) -> Self {
+        let [zero, one, two, large, pinned] = sizes;
+        let mut payload = [zero, 1, one, 2, two, 3, large, 4, 5, 6].into_iter().flat_map(u64::to_le_bytes).collect::<Vec<u8>>();
+        payload.extend([7_u32, 8, 9].into_iter().flat_map(u32::to_le_bytes));
+        payload.extend(9_u16.to_le_bytes());
+        payload.extend([pinned, 10].into_iter().flat_map(u64::to_le_bytes));
+        Self { kind: FakeTrace::HEAP_SIZES_KIND, ticks, payload }
+    }
+
+    /// Creates the counter `name` at `ticks`, which has `value` as its mean, or as its growth when it counts what is allocated.
+    pub fn counter(ticks: i64, name: &str, value: f64) -> Self {
+        let mut payload = [text(name), text("A counter")].concat();
+        if name == "alloc-rate" {
+            payload.extend(text("00:00:01"));
+        }
+        payload.extend(value.to_le_bytes());
+        payload.extend(0_f64.to_le_bytes());
+        Self { kind: FakeTrace::COUNTER_KIND, ticks, payload }
+    }
+
     /// Creates an exception of the type `type_name` with `message` that is thrown at `ticks`, with the fields that a runtime of 64 bits sends.
     pub fn exception(ticks: i64, type_name: &str, message: &str) -> Self {
         let mut payload = [text(type_name), text(message)].concat();
@@ -52,10 +80,16 @@ pub struct FakeTrace {
 }
 
 impl FakeTrace {
+    /// The number of the kind of event that says that a collection has ended, as [`Self::with_heap_kinds`] describes it.
+    pub const COLLECTION_END_KIND: u32 = 12;
     /// The number of the kind of event that [`Self::with_collection_kind`] describes.
     pub const COLLECTION_KIND: u32 = 7;
+    /// The number of the kind of event with a counter.
+    pub const COUNTER_KIND: u32 = 14;
     /// The number of the kind of event that [`Self::with_exception_kind`] describes.
     pub const EXCEPTION_KIND: u32 = 11;
+    /// The number of the kind of event with the sizes of the heap.
+    pub const HEAP_SIZES_KIND: u32 = 13;
     /// The number of the thread that the first event of each block names, and with it all events of the block.
     pub const THREAD_ID: u64 = 1_234;
 
@@ -100,10 +134,24 @@ impl FakeTrace {
     /// Describes the events of the kind `kind`: the event `event_id` in `version` of `provider`.
     #[must_use]
     pub fn with_kind(self, kind: u32, provider: &str, event_id: u32, version: u32) -> Self {
+        self.with_named_kind(kind, (provider, "Name"), event_id, version)
+    }
+
+    /// Describes the kinds of event that tell of the heap: collections with their ends, the sizes after them, and counters.
+    #[must_use]
+    pub fn with_heap_kinds(self) -> Self {
+        let runtime = self.with_collection_kind().with_kind(Self::COLLECTION_END_KIND, RUNTIME_PROVIDER, 2, 1);
+        let sizes = runtime.with_kind(Self::HEAP_SIZES_KIND, RUNTIME_PROVIDER, 4, 2);
+        sizes.with_named_kind(Self::COUNTER_KIND, ("System.Runtime", "EventCounters"), 0, 0)
+    }
+
+    /// Describes the events of the kind `kind`: the event `event_id` in `version` with the provider and the name `names`.
+    fn with_named_kind(self, kind: u32, names: (&str, &str), event_id: u32, version: u32) -> Self {
+        let (provider, name) = names;
         let mut payload = kind.to_le_bytes().to_vec();
         payload.extend(text(provider));
         payload.extend(event_id.to_le_bytes());
-        payload.extend(text("Name"));
+        payload.extend(text(name));
         payload.extend(1_u64.to_le_bytes());
         payload.extend(version.to_le_bytes());
         payload.extend(4_u32.to_le_bytes());

@@ -257,7 +257,7 @@ fn start_when_a_real_program_answers_for_its_runtime_should_go_on_with_memory_an
         let is_wanted = |event: &ProcessDiagnosticsEvent| match event {
             ProcessDiagnosticsEvent::ExceptionThrown(_) => true,
             ProcessDiagnosticsEvent::SourceFailed { source, .. } => *source == DiagnosticSource::Exceptions,
-            ProcessDiagnosticsEvent::UsageMeasured(_) | ProcessDiagnosticsEvent::GarbageCollected(_) => false,
+            ProcessDiagnosticsEvent::UsageMeasured(_) | ProcessDiagnosticsEvent::GarbageCollected(_) | ProcessDiagnosticsEvent::HeapTold { .. } => false,
         };
 
         // Act
@@ -280,6 +280,7 @@ fn start_when_a_real_program_answers_for_its_runtime_should_go_on_with_memory_an
                 ProcessDiagnosticsEvent::SourceFailed { .. }
                 | ProcessDiagnosticsEvent::UsageMeasured(_)
                 | ProcessDiagnosticsEvent::GarbageCollected(_)
+                | ProcessDiagnosticsEvent::HeapTold { .. }
                 | ProcessDiagnosticsEvent::ExceptionThrown(_) => None,
             })
         };
