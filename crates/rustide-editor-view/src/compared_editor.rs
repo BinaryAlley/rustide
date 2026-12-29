@@ -19,7 +19,7 @@ use rustide_theme::Theme;
 use rustide_user_interface::{DocumentVisibility, FileAccess, TextStep};
 
 use crate::{
-    EditorView, ReadyText,
+    EditorView, ReadyText, TextInTabEditing,
     change_tracking::ScrollBarLayout,
     comparison_marks::ComparisonMarks,
     editor_navigation::expand_regions_hiding,
@@ -38,6 +38,8 @@ pub(crate) enum LoneText {
     BesideNotes,
     /// It is the text that a file would have after a change (QUICKACT-011).
     AfterChange,
+    /// It is a part of a feature's tab, in which it may be changed or not (MERGEEDITOR-012).
+    PartOfTab(TextInTabEditing),
 }
 
 /// What an editor knows about the comparison that it is in.
@@ -96,6 +98,16 @@ impl ComparedRole {
     /// never changes.
     pub(crate) fn changed_text(keyboard: KeyboardSide) -> Self {
         Self { lone: Some(LoneText::AfterChange), is_between_lines: true, ..Self::new(ComparedSide::Left, keyboard) }
+    }
+
+    /// Returns the role of an editor that is a part of a feature's tab. `keyboard` says that its side has the keyboard, and never changes.
+    pub(crate) fn part_of_tab(editing: TextInTabEditing, keyboard: KeyboardSide) -> Self {
+        Self { lone: Some(LoneText::PartOfTab(editing)), ..Self::new(ComparedSide::Left, keyboard) }
+    }
+
+    /// Returns whether the text belongs to a tab of a feature, which holds the editor and says how commands reach it.
+    pub(crate) const fn is_held_by_feature(&self) -> bool {
+        matches!(self.lone, Some(LoneText::BesideNotes | LoneText::PartOfTab(_)))
     }
 }
 
