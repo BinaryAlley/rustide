@@ -1274,6 +1274,9 @@ arrangement of windows during the session was the operator's. The captures named
     it the focus (2026-12-23-23-11-49.png). This confirms the reading above that Ctrl+D is not Duplicate there.
 14. What does New Profile ▸ in the Debug menu hold (DEBUGRUN-013)? Default: the row is there, red and without rows, until a
     capture shows the submenu.
+    **Observed 2026-12-29**: the submenu has the rows of the box beside the start button: the launch profiles, the one in use
+    with a check mark, a line, and the projects that can be started (2026-12-29-13-00-08.png). The row of the menu Debug has the
+    name of the profile in use, here "New Profile", which is the name of the first profile and no command.
 15. Two differences between DEBUGRUN-013 and the operator's captures of 2026-12-24: Step Over is enabled there without a
     session, while DEBUGRUN-075 enabled it only while the program is paused; and the row of the debug properties, which
     was observed on 2026-12-19, is in neither capture. *Decided (2026-12-24):* Step Over follows the capture and starts
@@ -1321,3 +1324,21 @@ arrangement of windows during the session was the operator's. The captures named
     From that choice on a yellow-brown bar above the window's toolbar says so and names the program with its number; it has a cross
     (2026-12-29-12-58-59.png). *Differs from the edge case "Several programs in one session" of `diagnostic-tools.md`*,
     where the data follows the box Process.
+19. What changes when another program is chosen while the session is paused?
+    **Observed 2026-12-29:**
+    - **In the box Process** the choice makes that program the current one: Thread and Stack Frame, Call Stack, Locals, Autos and
+      the Immediate window are of it, and **its place in the source is opened**, the file too when it was not open.
+      A program that was stopped in the middle of a call of the framework shows the nearest frame with source, with the bent
+      arrow in the Call Stack and "[External Code]" above it (2026-12-29-13-01-43.png, 2026-12-29-13-01-50.png).
+    - **In the window Processes** a double click on a row does the same; a single click only selects the row. A white arrow with an
+      empty middle at the left of a row marks the current program (2026-12-29-13-04-47.png, 2026-12-29-13-04-52.png).
+    - **Thread** lists the threads of the current program only (2026-12-29-13-01-26.png). The window Threads has those of all
+      programs, grouped by the process number with the count of threads (2026-12-29-13-04-32.png).
+    - The Call Stack shows one program's stack and names no program, except in the module name of its frames.
+20. What do the commands do that let a program run, when several are paused?
+    **Observed 2026-12-29:**
+    - **Continue** lets all programs run.
+    - **Step Over** lets all programs run until the step of the current one is done, and then all are paused again. When another
+      program comes to a breakpoint in the meantime, the session stops there, that program becomes the current one, and the
+      step is lost: a step at the end of a method in North ended at the breakpoint in South, and the next Step Over stepped
+      in South (2026-12-29-13-06-36.png, 2026-12-29-13-06-39.png, 2026-12-29-13-06-43.png).
