@@ -111,6 +111,18 @@ public sealed class PackageMessageCodecTests
         (new PreparePackageChangeResponse(3, new PreparePackageChangeOutcome.Cancelled()), "preparePackageChangeResponse", """{"kind":"cancelled"}"""),
         (new PreparePackageChangeResponse(3, new PreparePackageChangeOutcome.Failed(new PackageFailure.Failed("NU1101"))),
             "preparePackageChangeResponse", """{"kind":"failed","failure":{"kind":"failed","message":"NU1101"}}"""),
+        (new PreparePackageChangeResponse(3, new PreparePackageChangeOutcome.Prepared(
+            [new("River", "1.0.0", null, ["net11.0"]), new("Pond", null, "2.0.0", ["net10.0", "net11.0"])],
+            [new(new("Pond", "2.0.0"), "Somebody", null)],
+            [new("Water", ["Lake"])])),
+            "preparePackageChangeResponse",
+            """{"kind":"prepared","effects":[{"name":"River","versionBefore":"1.0.0","versionAfter":null,"frameworks":["net11.0"]},{"name":"Pond","versionBefore":null,"versionAfter":"2.0.0","frameworks":["net10.0","net11.0"]}],"licenses":[{"package":{"name":"Pond","version":"2.0.0"},"authors":"Somebody","license":null}],"stillNeeded":[{"name":"Water","neededBy":["Lake"]}]}"""),
+        (Refusal(new PackageChangeRefusal.NotRestored()), "preparePackageChangeResponse", """{"kind":"refused","reason":{"kind":"notRestored"}}"""),
+        (Refusal(new PackageChangeRefusal.NotSupported()), "preparePackageChangeResponse", """{"kind":"refused","reason":{"kind":"notSupported"}}"""),
+        (Refusal(new PackageChangeRefusal.Obstacle("River", PackageObstacle.FromSdk)),
+            "preparePackageChangeResponse", """{"kind":"refused","reason":{"kind":"obstacle","packageName":"River","obstacle":"fromSdk"}}"""),
+        (Refusal(new PackageChangeRefusal.NotInstalled("River")), "preparePackageChangeResponse", """{"kind":"refused","reason":{"kind":"notInstalled","packageName":"River"}}"""),
+        (Refusal(new PackageChangeRefusal.AlreadyInstalled("River")), "preparePackageChangeResponse", """{"kind":"refused","reason":{"kind":"alreadyInstalled","packageName":"River"}}"""),
     ];
 
     /// <summary>Covers NUGET-063.</summary>
@@ -220,4 +232,6 @@ public sealed class PackageMessageCodecTests
         Assert.Equal((isMessage, isMessage), (check is null, prepare is null));
         Assert.IsType<InvalidMessageException>(nothing);
     }
+
+    private static PreparePackageChangeResponse Refusal(PackageChangeRefusal reason) => new(3, new PreparePackageChangeOutcome.Refused(reason));
 }
