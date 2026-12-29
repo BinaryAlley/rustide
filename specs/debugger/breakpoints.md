@@ -560,7 +560,9 @@ THEMEDARK-309, THEMEDARK-310 and THEMEDARK-680 to THEMEDARK-685.
 6. What happens at a breakpoint when several programs are debugged in one session?
    **Observed 2026-12-29**, with North and South running and a breakpoint in the source of North only:
    - **All debugged programs stop**: the window Processes says "Break" for both, though South met no breakpoint. The
-     program without the debugger is not part of the session (`running-and-stepping.md`, question 17).
+     program without the debugger is not part of the session (`running-and-stepping.md`, question 17). The product has an
+     option for this, "Break all processes when one process breaks" (`../options/pages/debugging.md`), which was captured
+     as on. What happens with it off was not looked at, because no option of the operator's was changed.
    - **The program that met the breakpoint becomes the current one**, whatever was chosen in the box Process before:
      that box, Thread and Stack Frame, the arrow in the window Processes, the document and the yellow statement are of
      North (2026-12-29-13-01-15.png).

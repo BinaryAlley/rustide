@@ -1385,6 +1385,8 @@ arrangement of windows during the session was the operator's. The captures named
       appears elsewhere may depend on the operator's options.
     - **Start Without Debugging** (Ctrl+F5) starts all programs of the profile in their order, all without the debugger.
       There is no session: the toolbar and the status bar stay as they are (2026-12-29-13-18-38.png).
-    - **Apply Code Changes** (one button with a flame for all) sends a change in the library to all programs. The text
-      "Hot Reload" of the Output window has a line for the start of each program, with its project's name, also for the
-      one without the debugger, and one line for the success of all (2026-12-29-13-14-51.png, 2026-12-29-13-15-10.png).
+    - **Apply Code Changes** is one button with a flame for the whole session. The text "Hot Reload" of the Output window
+      has a line for the start of each program, with its project's name, also for the one without the debugger. After a
+      change in the library it had red lines under the name of West, about directives in generated files, and then one
+      line, without a name, that the changes were applied (2026-12-29-13-14-51.png, 2026-12-29-13-15-10.png). Whether
+      each program ran the new code was not checked.
