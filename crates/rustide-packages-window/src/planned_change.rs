@@ -8,7 +8,8 @@ use std::{
 
 use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_host_protocol::{
-    MessageToHost, PackageChange, PackageChangeRefusal, PackageIdentity, PackageMessageLimits, PackageObstacle, PreparePackageChangeRequest, RequestId,
+    MessageToHost, OtherProjectChange, PackageChange, PackageChangeRefusal, PackageIdentity, PackageMessageLimits, PackageObstacle,
+    PreparePackageChangeRequest, RequestId,
 };
 use rustide_workspace::PackageFileNote;
 
@@ -95,19 +96,19 @@ impl PlannedChange {
         self
     }
 
-    /// Returns the message that lets the host try the change out for the solution in `folder`.
-    pub(crate) fn into_message(self, request_id: RequestId, folder: String) -> MessageToHost {
-        let followers = self.central.into_iter().flat_map(|central| central.followers);
+    /// Returns the message that lets the host try the change out for the solution in `folder`, where the same change does `other_projects` too.
+    pub(crate) fn to_message(&self, request_id: RequestId, folder: String, other_projects: Vec<OtherProjectChange>) -> MessageToHost {
+        let followers = self.central.iter().flat_map(|central| central.followers.iter()).filter(|other| other.project != self.project);
         let central_project_paths =
             followers.take(PackageMessageLimits::CENTRAL_PROJECT_COUNT).map(|other| other.project.to_string_lossy().into_owned()).collect();
         MessageToHost::PreparePackageChangeRequest(PreparePackageChangeRequest {
             request_id,
             folder,
             project_path: self.project.to_string_lossy().into_owned(),
-            restore_folder: self.restore_folder,
-            changes: self.changes,
+            restore_folder: self.restore_folder.clone(),
+            changes: self.changes.clone(),
             central_project_paths,
-            other_projects: Vec::new(),
+            other_projects,
             maximum_pending_batch_count: MOST_PENDING_BATCHES,
         })
     }

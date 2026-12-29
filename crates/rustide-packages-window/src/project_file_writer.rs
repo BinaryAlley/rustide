@@ -7,10 +7,16 @@ use std::{
 
 use gpui::{App, Subscription};
 use rustide_commands::AgentPermission;
+use rustide_host_protocol::PackageChange;
+use rustide_platform::is_same_path;
 use rustide_user_interface::{FileAccess, OpenSolutionSaves, RUN_PROGRAMS, WaitingAccess, open_document};
 use rustide_workspace::{PackageFileNote, PackageReferences, SolutionSaves, TextFile, TextFileError};
 
-use crate::{packages_permission::ASK_PACKAGE_SOURCES, planned_change::PlannedChange};
+use crate::{
+    packages_permission::ASK_PACKAGE_SOURCES,
+    planned_change::PlannedChange,
+    planned_changes::{PlannedChanges, is_same_name},
+};
 
 /// What an agent needs while a project file is written (NUGET-067).
 pub(crate) const CHANGE_NEEDS: &[&AgentPermission] = &[&RUN_PROGRAMS, &ASK_PACKAGE_SOURCES];
@@ -50,6 +56,21 @@ struct ChangedFile {
     before: String,
     /// Its text afterwards.
     after: String,
+    /// The names and versions of the packages that a project before has brought to it.
+    brought: Vec<(String, String)>,
+}
+
+impl ChangedFile {
+    /// Returns whether `note` only repeats that a version is there, which another project of the same change has brought.
+    fn is_known(&self, note: &PackageFileNote) -> bool {
+        let (package, version) = match note {
+            PackageFileNote::CentralVersionChanged { package, version, .. } | PackageFileNote::CentralVersionKept { package, version, .. } => {
+                (package, version)
+            }
+            PackageFileNote::RangeReplaced { .. } => return false,
+        };
+        self.brought.iter().any(|(known, brought)| is_same_name(known, package) && brought == version)
+    }
 }
 
 /// Why a file did not get its former text back.
@@ -67,27 +88,27 @@ impl ProjectFileWriter {
     /// # Errors
     ///
     /// Returns that one of the files is open with unsaved changes.
-    pub(crate) fn now(plan: &PlannedChange, app: &mut App) -> Result<(Self, Vec<Subscription>), String> {
-        plan.files().try_for_each(|file| check_saved(file, app))?;
+    pub(crate) fn now(plan: &PlannedChanges, app: &mut App) -> Result<(Self, Vec<Subscription>), String> {
+        plan.files().into_iter().try_for_each(|file| check_saved(file, app))?;
         let (waiting, following) = WaitingAccess::follow_with(app, CHANGE_NEEDS);
         Ok((Self { access: FileAccess::now(app), waiting, saves: OpenSolutionSaves::now(app) }, following))
     }
 
-    /// Checks that `plan` can be written, and writes nothing. Returns what else there is to know about it.
+    /// Checks that `plan` can be written, and writes nothing. Returns what else there is to know about each of its parts.
     ///
     /// # Errors
     ///
     /// Returns why not, as a sentence.
-    pub(crate) fn check(&self, plan: &PlannedChange) -> Result<Vec<PackageFileNote>, String> {
+    pub(crate) fn check(&self, plan: &PlannedChanges) -> Result<Vec<Vec<PackageFileNote>>, String> {
         self.changed_files(plan).map(|(_, notes)| notes)
     }
 
-    /// Writes `plan`, the central file first, when it still leads to what `notes` say. All files are written or none.
+    /// Writes `plan`, the central files first, when it still leads to what `notes` say. All files are written or none.
     ///
     /// # Errors
     ///
     /// Returns why nothing was written, as a sentence, with the file that could not get its former text back if there is one.
-    pub(crate) fn write(self, plan: &PlannedChange, notes: &[PackageFileNote]) -> Result<WrittenPackageFiles, String> {
+    pub(crate) fn write(self, plan: &PlannedChanges, notes: &[Vec<PackageFileNote>]) -> Result<WrittenPackageFiles, String> {
         let (files, notes_now) = self.changed_files(plan)?;
         if notes_now != notes {
             return Err("The versions in the files were changed meanwhile, so nothing was written.".to_owned());
@@ -106,30 +127,64 @@ impl ProjectFileWriter {
         Ok(written)
     }
 
-    /// Returns the files that `plan` changes with their texts, the central file first, and what else there is to know.
-    fn changed_files(&self, plan: &PlannedChange) -> Result<(Vec<ChangedFile>, Vec<PackageFileNote>), String> {
-        let project = self.read(&plan.project)?;
-        let references = PackageReferences::parse(&plan.project, &project.before).map_err(|error| error.to_string())?;
-        let central_file = plan.central_file().map(|file| self.read(file)).transpose()?;
-        let references = match &plan.central {
-            Some(central) => {
-                let text = central_file.as_ref().map_or(NO_CENTRAL_VERSIONS, |file| file.before.as_str());
-                references.with_central_versions(&central.file, text).map_err(|error| error.to_string())?
+    /// Returns the files that `plan` changes with their texts, the central files first, and what else there is to know about each part.
+    ///
+    /// Each part finds a central file as the parts before have left it, so that several projects change it once. A new version there counts for all of them,
+    /// so the projects that bring one come first.
+    fn changed_files(&self, plan: &PlannedChanges) -> Result<(Vec<ChangedFile>, Vec<Vec<PackageFileNote>>), String> {
+        let is_updating = |part: &PlannedChange| part.changes.iter().any(|change| matches!(change, PackageChange::Update { .. }));
+        let mut order: Vec<(usize, &PlannedChange)> = plan.parts().iter().enumerate().collect();
+        order.sort_by_key(|(_, part)| !is_updating(part));
+        let (mut central_files, mut project_files, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+        for (place, part) in order {
+            let central_place = part.central_file().map(|file| self.place_among(&mut central_files, file)).transpose()?;
+            let central = central_place.and_then(|found| central_files.get_mut(found));
+            let (project, part_notes) = self.change_part(part, central)?;
+            project_files.push((place, project));
+            notes.push((place, part_notes));
+        }
+        notes.sort_by_key(|(place, _)| *place);
+        project_files.sort_by_key(|(place, _)| *place);
+        let files = central_files.into_iter().chain(project_files.into_iter().map(|(_, file)| file)).filter(|file| file.before != file.after).collect();
+        Ok((files, notes.into_iter().map(|(_, part_notes)| part_notes).collect()))
+    }
+
+    /// Returns the place of the central file at `file` among `known`, where it is read to when it is not there yet.
+    fn place_among(&self, known: &mut Vec<ChangedFile>, file: &Path) -> Result<usize, String> {
+        if let Some(place) = known.iter().position(|other| is_same_path(&other.path, file)) {
+            return Ok(place);
+        }
+        known.push(self.read(file)?);
+        Ok(known.len().saturating_sub(1))
+    }
+
+    /// Returns the project file of `part` as it is changed, and what else there is to know, and changes the text of its `central` file.
+    fn change_part(&self, part: &PlannedChange, central: Option<&mut ChangedFile>) -> Result<(ChangedFile, Vec<PackageFileNote>), String> {
+        let project = self.read(&part.project)?;
+        let references = PackageReferences::parse(&part.project, &project.before).map_err(|error| error.to_string())?;
+        let references = match &part.central {
+            Some(versions) => {
+                let text = central.as_ref().map_or(NO_CENTRAL_VERSIONS, |file| file.after.as_str());
+                references.with_central_versions(&versions.file, text).map_err(|error| error.to_string())?
             }
             None => references,
         };
-        let changed = references.with_changes(&plan.changes).map_err(|error| error.to_string())?;
-        let central = central_file.zip(changed.central_text).map(|(file, after)| ChangedFile { after, ..file });
-        let project = ChangedFile { after: changed.project_text, ..project };
-        let files = central.into_iter().chain([project]).filter(|file| file.before != file.after).collect();
-        Ok((files, changed.notes))
+        let mut changed = references.with_changes(&part.changes).map_err(|error| error.to_string())?;
+        if let Some(file) = central {
+            changed.notes.retain(|note| !file.is_known(note));
+            if let Some(after) = changed.central_text {
+                file.after = after;
+            }
+            file.brought.extend(changed.notes.iter().filter_map(brought_version));
+        }
+        Ok((ChangedFile { after: changed.project_text, ..project }, changed.notes))
     }
 
     /// Reads the file at `path`, whose text is the same afterwards until something changes it.
     fn read(&self, path: &Path) -> Result<ChangedFile, String> {
         let place = self.access.place_to_write(path)?;
         let file = TextFile::read_as(&place, self.saves.detection()).map_err(|error| unusable(path, &error))?;
-        Ok(ChangedFile { path: path.to_path_buf(), place, after: file.text.clone(), before: file.text })
+        Ok(ChangedFile { path: path.to_path_buf(), place, after: file.text.clone(), before: file.text, brought: Vec::new() })
     }
 }
 
@@ -161,6 +216,14 @@ impl WrittenPackageFiles {
             }
         }
         said
+    }
+}
+
+/// Returns the package and its version when `note` says that a central file gets that.
+fn brought_version(note: &PackageFileNote) -> Option<(String, String)> {
+    match note {
+        PackageFileNote::CentralVersionChanged { package, version, .. } => Some((package.clone(), version.clone())),
+        PackageFileNote::CentralVersionKept { .. } | PackageFileNote::RangeReplaced { .. } => None,
     }
 }
 

@@ -30,6 +30,7 @@ use crate::{
     packages_states::register_states,
     packages_window::PackagesWindow,
     planned_change::{ChangeKind, PlannedChange},
+    planned_changes::PlannedChanges,
     preview_question::PREVIEW_CHANGES,
     project_file_writer::check_saved,
     source_commands::register_source_changes,
@@ -274,7 +275,7 @@ impl PackagesService {
             this.follow_change(run.clone(), origin, window_context);
         });
         let (host, solution, report) = (self.host.clone(), self.solution.clone(), Rc::clone(&self.report));
-        let work = PackageChangeWork { plan, run, cancelled, host, solution, turns, report };
+        let work = PackageChangeWork { plan: PlannedChanges::of_project(plan), run, cancelled, host, solution, turns, report };
         let app: &mut App = context;
         app.spawn(async move |task_app| work.carry_out(task_app).await).detach();
         Ok(())

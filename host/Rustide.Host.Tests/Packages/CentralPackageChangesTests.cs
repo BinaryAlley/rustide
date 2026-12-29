@@ -65,6 +65,19 @@ public sealed class CentralPackageChangesTests(CentralPackageChangesTests.Centra
         Assert.Equal("failed", unrelated.Answer.Failure);
     }
 
+    /// <summary>
+    /// Covers NUGET-069 and NUGET-098: when another project gives the package a new central version in the same change, that one counts for an installation.
+    /// </summary>
+    [Fact]
+    public async Task Install_WhenAnotherProjectUpdatesTheCentralVersion_ShouldBeTriedOutWithTheNewOne()
+    {
+        // Act
+        PackageChangeReport report = await projects.InstallWithUpdateAsync("Bare", "Lower", "River", "2.0.0");
+
+        // Assert
+        Assert.Equal(["River >2.0.0 net11.0", "Water >2.0.0 net11.0"], report.Effects);
+    }
+
     /// <summary>Projects under one central file, which has River 1.2.0 and Pond 1.0.0, restored once for all tests.</summary>
     public sealed class CentralProjects : IAsyncLifetime
     {
@@ -125,6 +138,16 @@ public sealed class CentralPackageChangesTests(CentralPackageChangesTests.Centra
         {
             PackageRequest request = PackageRequest.Change(PathOf(project), _places.Solution.PathOf($"{project}/obj"), [$"update {package}/{version}"]);
             JsonObject change = new() { ["kind"] = "update", ["package"] = new JsonObject { ["name"] = package, ["version"] = version } };
+            request.Fields["otherProjects"] = new JsonArray(new JsonObject { ["projectPath"] = PathOf(other), ["changes"] = new JsonArray(change) });
+            return await AskAsync(request);
+        }
+
+        /// <summary>Tries an installation out on a project, while another one updates the same package in the central file that both follow.</summary>
+        internal async Task<PackageChangeReport> InstallWithUpdateAsync(string project, string other, string package, string version)
+        {
+            PackageRequest request = PackageRequest.Change(PathOf(project), _places.Solution.PathOf($"{project}/obj"), [$"install {package}/{version}"]);
+            JsonObject change = new() { ["kind"] = "update", ["package"] = new JsonObject { ["name"] = package, ["version"] = version } };
+            request.Fields["centralProjectPaths"] = new JsonArray(PathOf(other));
             request.Fields["otherProjects"] = new JsonArray(new JsonObject { ["projectPath"] = PathOf(other), ["changes"] = new JsonArray(change) });
             return await AskAsync(request);
         }

@@ -2,8 +2,6 @@
 
 use std::{collections::BTreeSet, path::PathBuf};
 
-use rustide_commands::CommandOrigin;
-
 use super::*;
 use crate::central_versions::{CentralFollower, CentralVersions};
 
@@ -18,10 +16,15 @@ fn plan() -> PlannedChange {
         project: PathBuf::from("Shop.csproj"),
         project_name: "Shop".to_owned(),
         restore_folder: "notes".to_owned(),
-        central: Some(CentralVersions { file: PathBuf::from("Directory.Packages.props"), is_concerned: true, followers }),
+        central: Some(CentralVersions { file: PathBuf::from("Directory.Packages.props"), is_concerned: true, followers: followers.into() }),
         changes: Vec::new(),
         origin: CommandOrigin::User,
     }
+}
+
+/// Returns the question about the plan alone, with `effects` and `notes`.
+fn question_about(effects: &[PackageEffect], notes: &[PackageFileNote]) -> Question {
+    preview_question(CommandOrigin::User, [(&plan(), effects, notes)])
 }
 
 /// Returns the effect on the package `name`.
@@ -56,7 +59,7 @@ fn preview_question_when_packages_change_should_list_them_below_their_headings()
     ];
 
     // Act
-    let question = preview_question(&plan(), &effects, &[]);
+    let question = question_about(&effects, &[]);
 
     // Assert
     let expected = [
@@ -79,7 +82,7 @@ fn preview_question_when_a_central_version_changes_should_name_every_project_it_
     let note = PackageFileNote::CentralVersionChanged { package: "Alpha".to_owned(), former: Some("1.0.0".to_owned()), version: "1.1.0".to_owned() };
 
     // Act
-    let question = preview_question(&plan(), &[], &[note]);
+    let question = question_about(&[], &[note]);
 
     // Assert
     let title = heading("Alpha.1.0.0 -> Alpha.1.1.0 in Directory.Packages.props, for these projects:");
@@ -94,7 +97,7 @@ fn preview_question_when_a_version_stays_or_a_range_goes_should_say_so() {
     let replaced = PackageFileNote::RangeReplaced { package: "Alpha".to_owned(), range: "[1.0,2.0)".to_owned(), version: "1.1.0".to_owned() };
 
     // Act
-    let question = preview_question(&plan(), &[], &[kept, replaced]);
+    let question = question_about(&[], &[kept, replaced]);
 
     // Assert
     let expected = [
@@ -110,10 +113,25 @@ fn preview_question_when_a_version_stays_or_a_range_goes_should_say_so() {
 #[test]
 fn preview_question_when_no_version_changes_should_say_so() {
     // Act
-    let question = preview_question(&plan(), &[], &[]);
+    let question = question_about(&[], &[]);
 
     // Assert
     assert_eq!(question.items.len(), 2);
+}
+
+/// Covers NUGET-098: each project has its large name, with what changes there below it.
+#[test]
+fn preview_question_when_several_projects_change_should_list_each_below_its_name() {
+    // Arrange
+    let effects = [effect("Alpha", Some("1.0.0"), Some("1.1.0"))];
+    let bakery = PlannedChange { project_name: "Bakery".to_owned(), ..plan() };
+
+    // Act
+    let question = preview_question(CommandOrigin::User, [(&bakery, &effects[..], &[][..]), (&plan(), &effects[..], &[][..])]);
+
+    // Assert
+    let of_project = |name: &str| [guarded(QuestionItem::new(name.to_owned()).large()), heading("Updates:"), line("Alpha.1.0.0 -> Alpha.1.1.0")];
+    assert_eq!(question.items, [of_project("Bakery"), of_project("Shop")].concat());
 }
 
 /// Covers NUGET-034 and NUGET-043: Apply is the default and needs what a change needs, and Cancel is the way out.

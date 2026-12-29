@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use gpui::{App, size};
+use rustide_commands::CommandOrigin;
 use rustide_host_protocol::PackageEffect;
 use rustide_user_interface::{Question, QuestionAnswer, QuestionCheckBox, QuestionItem, QuestionKind, QuestionLook, SettingsRegistry, to_pixels};
 use rustide_workspace::PackageFileNote;
@@ -35,23 +36,33 @@ pub(crate) const PREVIEW_LOOK: QuestionLook = QuestionLook {
     check_box: Some(QuestionCheckBox { label: "Don't show this again", command: TOGGLE_PREVIEW, is_checked: is_switched_off }),
 };
 
-/// Returns the question about `plan`, which leads to `effects` and to what `notes` say.
-pub(crate) fn preview_question(plan: &PlannedChange, effects: &[PackageEffect], notes: &[PackageFileNote]) -> Question {
-    let mut items = vec![QuestionItem::new(plan.project_name.clone()).large()];
-    items.extend(effect_items(effects));
-    items.extend(note_items(plan, notes));
-    if effects.is_empty() && notes.is_empty() {
-        items.push(QuestionItem::new("Every package keeps its version."));
-    }
+/// Returns the question about a change that `origin` wants: each of `parts` is what changes in one project, the effects that this leads to, and what else there
+/// is to know (NUGET-098).
+pub(crate) fn preview_question<'part>(
+    origin: CommandOrigin,
+    parts: impl IntoIterator<Item = (&'part PlannedChange, &'part [PackageEffect], &'part [PackageFileNote])>,
+) -> Question {
+    let items: Vec<QuestionItem> = parts.into_iter().flat_map(|(plan, effects, notes)| project_items(plan, effects, notes)).collect();
     Question {
         kind: PREVIEW_CHANGES.id,
-        origin: plan.origin,
+        origin,
         title: "Preview Changes".into(),
         text: "Rustide is about to change the solution as listed here.".into(),
         items: items.into_iter().map(|item| item.guarded(Some(&ASK_PACKAGE_SOURCES), "A line of the preview")).collect(),
         note: None,
         labels: vec![(APPLY.id, "Apply".into()), (CANCEL.id, "Cancel".into())],
     }
+}
+
+/// Returns the lines about the project of `plan`, below its large name: `effects`, and what `notes` say.
+fn project_items(plan: &PlannedChange, effects: &[PackageEffect], notes: &[PackageFileNote]) -> Vec<QuestionItem> {
+    let mut items = vec![QuestionItem::new(plan.project_name.clone()).large()];
+    items.extend(effect_items(effects));
+    items.extend(note_items(plan, notes));
+    if effects.is_empty() && notes.is_empty() {
+        items.push(QuestionItem::new("Every package keeps its version."));
+    }
+    items
 }
 
 /// Returns whether the preview is switched off, which is what its check box says.
@@ -88,7 +99,7 @@ fn note_items(plan: &PlannedChange, notes: &[PackageFileNote]) -> Vec<QuestionIt
         match note {
             PackageFileNote::CentralVersionChanged { package, former, version } => {
                 let change = former.as_ref().map_or_else(|| format!("{package}.{version}"), |former| format!("{package}.{former} -> {package}.{version}"));
-                let others = central.into_iter().flat_map(|versions| versions.reached_by(package)).map(project_name);
+                let others = central.into_iter().flat_map(|versions| versions.reached_by(package)).filter(|path| *path != plan.project).map(project_name);
                 let mut projects: Vec<String> = [plan.project_name.clone()].into_iter().chain(others).collect();
                 projects.sort_by_cached_key(|name| name.to_lowercase());
                 items.extend(part(&format!("{change} in {file}, for these projects:"), projects));

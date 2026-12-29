@@ -45,7 +45,7 @@ internal static class PackageChanger
             }
             cancellationToken.ThrowIfCancellationRequested();
 
-            KeepCentralVersions(request.Changes, wanted, project);
+            KeepCentralVersions(request.Changes, wanted, project, UpdatedCentrally(request, plan));
             Apply(request.Changes, wanted, project);
             ApplyToOthers(request, wanted, plan, project);
             ApplyOtherChanges(request.OtherProjects ?? [], plan, project);
@@ -146,8 +146,21 @@ internal static class PackageChanger
         _ => throw new InvalidOperationException($"{change.GetType()} is no known change."),
     };
 
+    // The packages whose version another project changes in the central file that this one follows too. Their version there is about to be the new one.
+    private static HashSet<string> UpdatedCentrally(PreparePackageChangeRequest request, DependencyGraphSpec plan)
+    {
+        HashSet<string> followers = new(request.CentralProjectPaths ?? [], StringComparer.OrdinalIgnoreCase);
+        IEnumerable<string> updated = (request.OtherProjects ?? []).Where(other => followers.Contains(other.ProjectPath)).SelectMany(other =>
+        {
+            PackageSpec? known = plan.Projects.FirstOrDefault(spec => ProjectNotes.IsAbout(spec, other.ProjectPath));
+            return other.Changes.OfType<PackageChange.Update>().Select(update => update.Package.Name).Where(name => known is null || !IsOverridden(known, name));
+        });
+        return new(updated, StringComparer.OrdinalIgnoreCase);
+    }
+
     // A package that the central file names already is installed in the version there (NUGET-057), whichever that comes to, so none is wanted.
-    private static void KeepCentralVersions(IReadOnlyList<PackageChange> changes, Dictionary<string, NuGetVersion> wanted, PackageSpec project)
+    private static void KeepCentralVersions(
+        IReadOnlyList<PackageChange> changes, Dictionary<string, NuGetVersion> wanted, PackageSpec project, HashSet<string> updatedCentrally)
     {
         if (!project.RestoreMetadata.CentralPackageVersionsEnabled)
         {
@@ -155,7 +168,7 @@ internal static class PackageChanger
         }
         foreach (string name in changes.OfType<PackageChange.Install>().Select(install => install.Package.Name))
         {
-            if (CentralRangeOf(project, name) is not null)
+            if (CentralRangeOf(project, name) is not null && !updatedCentrally.Contains(name))
             {
                 wanted.Remove(name);
             }
@@ -217,7 +230,7 @@ internal static class PackageChanger
             foreach (PackageSpec other in plan.Projects.Where(other => other != project && ProjectNotes.IsAbout(other, change.ProjectPath)))
             {
                 Dictionary<string, NuGetVersion> wanted = VersionsOf(change.Changes);
-                KeepCentralVersions(change.Changes, wanted, other);
+                KeepCentralVersions(change.Changes, wanted, other, []);
                 Apply(change.Changes, wanted, other);
             }
         }

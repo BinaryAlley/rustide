@@ -3,11 +3,14 @@
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use rustide_host_protocol::{PackageChange, PackageReference};
-use rustide_platform::is_same_path;
+use rustide_platform::{PathMap, is_same_path};
 use rustide_workspace::{LoadedProject, ProjectState, SolutionSession};
+
+use crate::planned_changes::name_of;
 
 /// The central file with the versions of packages that a project follows, usually `Directory.Packages.props`, and who else follows it (NUGET-057).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,11 +19,12 @@ pub(crate) struct CentralVersions {
     pub(crate) file: PathBuf,
     /// Whether the change looks at it. Uninstalling, and changing a version of the project's own, leave it alone.
     pub(crate) is_concerned: bool,
-    /// The other projects of the solution that follow it, if it is concerned.
-    pub(crate) followers: Vec<CentralFollower>,
+    /// The projects of the solution that follow it, if it is concerned. When several projects change at once they share the list, so that it can hold the
+    /// changing one itself.
+    pub(crate) followers: Arc<[CentralFollower]>,
 }
 
-/// Another project that follows a central file.
+/// A project that follows a central file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CentralFollower {
     /// The project file.
@@ -36,13 +40,32 @@ impl CentralVersions {
         let file = central_file_of(evaluated)?;
         let is_concerned = changes.iter().any(|change| is_central(change, &evaluated.package_references));
         let names: BTreeSet<String> = changes.iter().map(|change| name_of(change).to_lowercase()).collect();
-        let follower = |other: PathBuf| {
-            let state = session.project_state(&other).and_then(ProjectState::last_evaluated)?;
-            let is_following = other != project && central_file_of(state).is_some_and(|followed| is_same_path(followed, file));
-            is_following.then(|| CentralFollower { packages: central_packages(&state.package_references, &names), project: other })
+        let mut followers = if is_concerned { followers_of(session, file, &names) } else { Vec::new() };
+        followers.retain(|follower| follower.project != project);
+        Some(Self { file: file.to_path_buf(), is_concerned, followers: followers.into() })
+    }
+
+    /// Returns the central files of `projects`, each with its evaluation and the changes of its packages, in their order. This looks at the solution of
+    /// `session` once for each file and not once for each project.
+    pub(crate) fn of_all(session: &SolutionSession, projects: &[(&LoadedProject, &[PackageChange])]) -> Vec<Option<Self>> {
+        let names: BTreeSet<String> = projects.iter().flat_map(|(_, changes)| *changes).map(|change| name_of(change).to_lowercase()).collect();
+        let mut followers_by_file: PathMap<Arc<[CentralFollower]>> = PathMap::default();
+        let mut central_of = |(evaluated, changes): &(&LoadedProject, &[PackageChange])| {
+            let file = central_file_of(evaluated)?;
+            let is_concerned = changes.iter().any(|change| is_central(change, &evaluated.package_references));
+            let known = followers_by_file.get(file).filter(|_| is_concerned).map(Arc::clone);
+            let followers = match known {
+                Some(followers) => followers,
+                None if is_concerned => {
+                    let found: Arc<[CentralFollower]> = followers_of(session, file, &names).into();
+                    followers_by_file.insert(file, Arc::clone(&found));
+                    found
+                }
+                None => Arc::default(),
+            };
+            Some(Self { file: file.to_path_buf(), is_concerned, followers })
         };
-        let followers = if is_concerned { session.solution().project_paths().into_iter().filter_map(follower).collect() } else { Vec::new() };
-        Some(Self { file: file.to_path_buf(), is_concerned, followers })
+        projects.iter().map(&mut central_of).collect()
     }
 
     /// Returns the other projects that get another version when that of `package` changes in the file.
@@ -52,17 +75,19 @@ impl CentralVersions {
     }
 }
 
+/// Returns the projects of `session` that follow the central file at `file`, with those of the packages `names`, in lowercase, that they take from it.
+fn followers_of(session: &SolutionSession, file: &Path, names: &BTreeSet<String>) -> Vec<CentralFollower> {
+    let follower = |project: PathBuf| {
+        let state = session.project_state(&project).and_then(ProjectState::last_evaluated)?;
+        let is_following = central_file_of(state).is_some_and(|followed| is_same_path(followed, file));
+        is_following.then(|| CentralFollower { packages: central_packages(&state.package_references, names), project })
+    };
+    session.solution().project_paths().into_iter().filter_map(follower).collect()
+}
+
 /// Returns the central file that the project `evaluated` follows.
 fn central_file_of(evaluated: &LoadedProject) -> Option<&Path> {
     evaluated.restore.as_ref()?.central_versions_file.as_deref().map(Path::new)
-}
-
-/// Returns the name of the package that `change` is about.
-fn name_of(change: &PackageChange) -> &str {
-    match change {
-        PackageChange::Install { package } | PackageChange::Update { package } => &package.name,
-        PackageChange::Uninstall { package_name } => package_name,
-    }
 }
 
 /// Returns whether `change` looks at the central file in a project with `references`.

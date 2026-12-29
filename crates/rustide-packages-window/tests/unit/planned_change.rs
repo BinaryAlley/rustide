@@ -75,7 +75,7 @@ fn files_and_changed_projects_when_versions_are_central_should_name_what_is_conc
             packages: packages.iter().map(|package| (*package).to_owned()).collect(),
         };
         let followers = vec![follower("Bakery.csproj", &["alpha"]), follower("Attic.csproj", &[])];
-        let central = CentralVersions { file: PathBuf::from("Directory.Packages.props"), is_concerned, followers };
+        let central = CentralVersions { file: PathBuf::from("Directory.Packages.props"), is_concerned, followers: followers.into() };
         let planned = PlannedChange { central: Some(central), ..plan(vec![PackageChange::Update { package: alpha() }]) };
         let note = PackageFileNote::CentralVersionChanged { package: "Alpha".to_owned(), former: None, version: "1.2.0".to_owned() };
 

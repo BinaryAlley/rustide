@@ -6,8 +6,8 @@ use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Context, FutureExt as _, Task};
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{
-    DescribePackageOutcome, ListPackageSourcesRequest, ListPackageVersionsOutcome, MessageFromHost, MessageToHost, PackageSource, ReadPackageTextOutcome,
-    RequestId,
+    DescribePackageOutcome, ListPackageSourcesRequest, ListPackageVersionsOutcome, MessageFromHost, MessageToHost, OtherProjectChange, PackageSource,
+    ReadPackageTextOutcome, RequestId,
 };
 use rustide_user_interface::{AgentPermissions, SolutionState};
 use rustide_workspace::{LanguageHostClient, PendingAnswers, PendingResponse, RememberedPackageChoices};
@@ -228,12 +228,13 @@ impl PackageHost {
         pending
     }
 
-    /// Tries `plan` out (NUGET-053), after whoever calls this has looked at the permissions. Its output comes first and its response last, and no time limit
-    /// holds, because packages are downloaded. Dropping the answers cancels it. Without a solution there are none.
-    pub(crate) fn try_out(&mut self, plan: PlannedChange, context: &mut Context<'_, Self>) -> Option<PendingAnswers> {
+    /// Tries `plan` out, while the same change does `others` in other projects (NUGET-053, NUGET-098), after whoever calls this has looked at the permissions.
+    /// Its output comes first and its response last, and no time limit holds, because packages are downloaded. Dropping the answers cancels it. Without a
+    /// solution there are none.
+    pub(crate) fn try_out(&mut self, plan: &PlannedChange, others: Vec<OtherProjectChange>, context: &mut Context<'_, Self>) -> Option<PendingAnswers> {
         self.start(context);
         let (client, folder) = (self.client.as_ref()?, self.folder.clone()?);
-        Some(client.request_answers(|request_id| plan.into_message(request_id, folder)))
+        Some(client.request_answers(|request_id| plan.to_message(request_id, folder, others)))
     }
 
     /// Tells the host that a batch of the output of the request `request_id` was taken, so that it sends more.
