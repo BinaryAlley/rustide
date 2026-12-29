@@ -1,12 +1,14 @@
 //! The [`MessageToHost`] type.
 
 use crate::{
-    BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
-    CompletionRequest, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest,
-    DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, FindReferencesRequest, FormatRequest,
-    HighlightSymbolRequest, InheritanceMarginRequest, ListProjectKindsRequest, OpenWorkspaceRequest, QuickActionChangesRequest, QuickActionsRequest,
-    ReadExpressionRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SourceFilesAddedNotification,
-    SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
+    BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, CheckPackagesRequest, ClassifyRequest, CompletionCommitRequest,
+    CompletionDescriptionRequest, CompletionRequest, CountReferencesRequest, CreateProjectRequest, DescribePackageRequest, DescribeSymbolRequest,
+    DiagnosticsRequest, DiscoverTestsRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest,
+    FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest, ListInstalledPackagesRequest, ListPackageSourcesRequest,
+    ListPackageVersionsRequest, ListProjectKindsRequest, OpenWorkspaceRequest, PreparePackageChangeRequest, QuickActionChangesRequest, QuickActionsRequest,
+    ReadExpressionRequest, ReadPackageIconRequest, ReadPackageTextRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest,
+    SearchPackagesRequest, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest,
+    WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.
@@ -81,6 +83,24 @@ pub enum MessageToHost {
     ListProjectKindsRequest(ListProjectKindsRequest),
     /// See [`CreateProjectRequest`].
     CreateProjectRequest(CreateProjectRequest),
+    /// See [`ListPackageSourcesRequest`].
+    ListPackageSourcesRequest(ListPackageSourcesRequest),
+    /// See [`SearchPackagesRequest`].
+    SearchPackagesRequest(SearchPackagesRequest),
+    /// See [`ListInstalledPackagesRequest`].
+    ListInstalledPackagesRequest(ListInstalledPackagesRequest),
+    /// See [`CheckPackagesRequest`].
+    CheckPackagesRequest(CheckPackagesRequest),
+    /// See [`ListPackageVersionsRequest`].
+    ListPackageVersionsRequest(ListPackageVersionsRequest),
+    /// See [`DescribePackageRequest`].
+    DescribePackageRequest(DescribePackageRequest),
+    /// See [`ReadPackageTextRequest`].
+    ReadPackageTextRequest(ReadPackageTextRequest),
+    /// See [`ReadPackageIconRequest`].
+    ReadPackageIconRequest(ReadPackageIconRequest),
+    /// See [`PreparePackageChangeRequest`].
+    PreparePackageChangeRequest(PreparePackageChangeRequest),
 }
 
 #[cfg(test)]

@@ -1,0 +1,117 @@
+//! Unit tests for [`PreparePackageChangeRequest`].
+
+use std::num::NonZeroU32;
+
+use proptest::{collection, prelude::*};
+use serde_json::{Map, Value};
+
+use crate::{PackageChange, PackageIdentity, PreparePackageChangeRequest, RequestId};
+
+/// The fields that must be there and hold a value.
+const REQUIRED_FIELDS: &[&str] = &["requestId", "folder", "projectPath", "restoreFolder", "changes", "maximumPendingBatchCount"];
+
+/// Returns values of every shape, each with its JSON.
+fn examples() -> Vec<(PreparePackageChangeRequest, &'static str)> {
+    vec![(
+        PreparePackageChangeRequest {
+            request_id: RequestId::new(3),
+            folder: "C:/Water".to_owned(),
+            project_path: "C:/Water/Water.csproj".to_owned(),
+            restore_folder: "C:/Water/obj".to_owned(),
+            changes: vec![
+                PackageChange::Install { package: PackageIdentity { name: "River".to_owned(), version: "1.2.0".to_owned() } },
+                PackageChange::Update { package: PackageIdentity { name: "Lake".to_owned(), version: "2.0.0".to_owned() } },
+                PackageChange::Uninstall { package_name: "Pond".to_owned() },
+            ],
+            maximum_pending_batch_count: NonZeroU32::MIN,
+        },
+        concat!(
+            r#"{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":["#,
+            r#"{"kind":"install","package":{"name":"River","version":"1.2.0"}},{"kind":"update","package":{"name":"Lake","version":"2.0.0"}},"#,
+            r#"{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1}"#,
+        ),
+    )]
+}
+
+/// Returns a strategy for values with any texts and numbers.
+fn any_value() -> impl Strategy<Value = PreparePackageChangeRequest> {
+    let change = prop_oneof![
+        ("\\PC{0,32}", "\\PC{0,16}").prop_map(|(name, version)| PackageChange::Install { package: PackageIdentity { name, version } }),
+        ("\\PC{0,32}", "\\PC{0,16}").prop_map(|(name, version)| PackageChange::Update { package: PackageIdentity { name, version } }),
+        "\\PC{0,32}".prop_map(|package_name| PackageChange::Uninstall { package_name }),
+    ];
+    (0..=u64::MAX, "\\PC{0,32}", "\\PC{0,32}", "\\PC{0,32}", collection::vec(change, 0..=4), any::<NonZeroU32>()).prop_map(
+        |(request_id, folder, project_path, restore_folder, changes, maximum_pending_batch_count)| PreparePackageChangeRequest {
+            request_id: RequestId::new(request_id),
+            folder,
+            project_path,
+            restore_folder,
+            changes,
+            maximum_pending_batch_count,
+        },
+    )
+}
+
+/// Covers NUGET-053 and NUGET-063: the fields in their order, and a field that may be `null` is always there.
+#[test]
+fn serialize_when_called_should_produce_the_wire_format() {
+    for (value, expected) in examples() {
+        // Act
+        let json = serde_json::to_string(&value).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+        assert_eq!(serde_json::from_str::<PreparePackageChangeRequest>(&json).expect("serialized output always deserializes"), value);
+    }
+}
+
+/// Covers NUGET-053 and NUGET-063.
+#[test]
+fn deserialize_when_json_has_an_unknown_field_should_fail() {
+    // Arrange
+    let (_, example) = examples().into_iter().next().expect("there is an example");
+    let json = example.replacen('{', r#"{"extra":1,"#, 1);
+
+    // Act
+    let result = serde_json::from_str::<PreparePackageChangeRequest>(&json);
+
+    // Assert
+    let error = result.expect_err("a message with an unknown field must be rejected");
+    assert!(error.to_string().contains("extra"), "unexpected error: {error}");
+}
+
+/// Covers NUGET-053 and NUGET-063.
+#[test]
+fn deserialize_when_a_required_field_is_missing_or_null_should_fail() {
+    for (_, example) in examples() {
+        for field in REQUIRED_FIELDS {
+            // Arrange
+            let mut without: Map<String, Value> = serde_json::from_str(example).expect("an example is an object");
+            let mut with_null = without.clone();
+            let removed = without.remove(*field);
+            with_null.insert((*field).to_owned(), Value::Null);
+
+            // Act
+            let results = [without, with_null].map(|fields| serde_json::from_value::<PreparePackageChangeRequest>(Value::Object(fields)));
+
+            // Assert
+            assert!(removed.is_some(), "the example has no field {field}: {example}");
+            assert!(results.iter().all(Result::is_err), "field: {field}, unexpected results: {results:?}");
+        }
+    }
+}
+
+proptest! {
+    /// Covers NUGET-053 and NUGET-063.
+    #[test]
+    fn deserialize_when_given_a_serialized_value_should_return_the_same_value(value in any_value()) {
+        // Arrange
+        let json = serde_json::to_string(&value).expect("a message always serializes");
+
+        // Act
+        let round_tripped: PreparePackageChangeRequest = serde_json::from_str(&json).expect("serialized output always deserializes");
+
+        // Assert
+        prop_assert_eq!(round_tripped, value);
+    }
+}

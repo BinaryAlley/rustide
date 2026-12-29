@@ -3,6 +3,7 @@
 use crate::{
     CreateProjectOutcome, CreationRefusal, LeftOutStep, ListProjectKindsOutcome, MessageFromHost, OfferedProjectKind, ProjectCreationPlannedNotification,
     ProjectKindEdition, ProjectKindOption, ProjectKindOptionType, ProjectKindOptionUse, ProjectMessageLimits, ProtocolError,
+    field_check::{check_count, check_length, check_not_empty, check_optional, invalid},
 };
 
 /// Checks that `message`, if it is about creating projects, is within every limit and lacks nothing that there must be. Every other message passes.
@@ -172,38 +173,6 @@ fn check_name(field: &str, name: &str) -> Result<(), ProtocolError> {
 /// Checks the length of a path. What it leads to is not the matter of the protocol.
 fn check_path(field: &str, path: &str) -> Result<(), ProtocolError> {
     check_length(field, path, ProjectMessageLimits::PATH_LENGTH)
-}
-
-/// Checks the length of `text` if there is one.
-fn check_optional(field: &str, text: Option<&str>, limit: usize) -> Result<(), ProtocolError> {
-    text.map_or(Ok(()), |text| check_length(field, text, limit))
-}
-
-/// Checks that `text` has at most `limit` characters.
-fn check_length(field: &str, text: &str, limit: usize) -> Result<(), ProtocolError> {
-    // No text has more characters than bytes, so most texts need no counting.
-    if text.len() > limit && text.chars().count() > limit {
-        return Err(invalid(format!("the field `{field}` is longer than {limit} characters")));
-    }
-    Ok(())
-}
-
-/// Checks that `items` has at most `limit` entries.
-fn check_count<Item>(field: &str, items: &[Item], limit: usize) -> Result<(), ProtocolError> {
-    if items.len() > limit {
-        return Err(invalid(format!("the field `{field}` holds {} entries, more than {limit}", items.len())));
-    }
-    Ok(())
-}
-
-/// Checks that something that must not be empty is not.
-fn check_not_empty(field: &str, is_empty: bool) -> Result<(), ProtocolError> {
-    if is_empty { Err(invalid(format!("the field `{field}` is empty"))) } else { Ok(()) }
-}
-
-/// Returns the error that says `reason`.
-const fn invalid(reason: String) -> ProtocolError {
-    ProtocolError::InvalidMessage { reason }
 }
 
 #[cfg(test)]

@@ -309,64 +309,32 @@ impl TestHostRun {
     /// Takes over `message` of the process, and returns how the work ended when it is the last one. A message for another request, or one that does not
     /// belong to what was asked for, is left out (TESTEXP-130).
     fn take(&self, message: MessageFromHost) -> Option<TestHostEnding> {
-        let request_id = self.request.request_id();
         let is_run = matches!(self.request, TestHostRequest::Run(_));
-        let event = match message {
-            MessageFromHost::TestsDiscoveredNotification(discovered) if discovered.request_id == request_id => TestHostEvent::Discovered(discovered),
-            MessageFromHost::TestRunStartedNotification(started) if is_run && started.request_id == request_id => TestHostEvent::RunStarted(started.test_count),
-            MessageFromHost::TestResultsNotification(results) if is_run && results.request_id == request_id => TestHostEvent::Results(results),
-            MessageFromHost::TestOutputNotification(outputs) if outputs.request_id == request_id => {
-                let (warning_count, error_count) = self.write(outputs.outputs);
-                if warning_count == 0 && error_count == 0 {
-                    return None;
-                }
-                TestHostEvent::Outputs { warning_count, error_count }
-            }
-            MessageFromHost::DiscoverTestsResponse(response) if !is_run && response.request_id == request_id => {
-                return Some(TestHostEnding::Discovered(response));
-            }
-            MessageFromHost::RunTestsResponse(response) if is_run && response.request_id == request_id => return Some(TestHostEnding::Ran(response)),
-            MessageFromHost::TestsDiscoveredNotification(_)
-            | MessageFromHost::TestRunStartedNotification(_)
-            | MessageFromHost::TestResultsNotification(_)
-            | MessageFromHost::TestOutputNotification(_)
-            | MessageFromHost::DiscoverTestsResponse(_)
-            | MessageFromHost::RunTestsResponse(_)
-            | MessageFromHost::ListProjectKindsResponse(_)
-            | MessageFromHost::ProjectCreationPlannedNotification(_)
-            | MessageFromHost::CreateProjectResponse(_)
-            | MessageFromHost::HostReadyNotification(_)
-            | MessageFromHost::ProjectEvaluatedNotification(_)
-            | MessageFromHost::EvaluateProjectsResponse(_)
-            | MessageFromHost::OpenWorkspaceResponse(_)
-            | MessageFromHost::LanguageKnowledgeChangedNotification(_)
-            | MessageFromHost::ClassifyResponse(_)
-            | MessageFromHost::CompletionResponse(_)
-            | MessageFromHost::CompletionDescriptionResponse(_)
-            | MessageFromHost::CompletionCommitResponse(_)
-            | MessageFromHost::CountReferencesResponse(_)
-            | MessageFromHost::HighlightSymbolResponse(_)
-            | MessageFromHost::DescribeSymbolResponse(_)
-            | MessageFromHost::InheritanceMarginResponse(_)
-            | MessageFromHost::SymbolLocationResponse(_)
-            | MessageFromHost::ReferencesFoundNotification(_)
-            | MessageFromHost::FindReferencesResponse(_)
-            | MessageFromHost::UnnecessaryCodeResponse(_)
-            | MessageFromHost::DiagnosticsResponse(_)
-            | MessageFromHost::QuickActionsResponse(_)
-            | MessageFromHost::QuickActionChangesResponse(_)
-            | MessageFromHost::RenamePlacesResponse(_)
-            | MessageFromHost::RenameResponse(_)
-            | MessageFromHost::ReadExpressionResponse(_)
-            | MessageFromHost::FormatResponse(_)
-            | MessageFromHost::BuildStartedNotification(_)
-            | MessageFromHost::ProjectBuildStartedNotification(_)
-            | MessageFromHost::ProjectBuildFinishedNotification(_)
-            | MessageFromHost::BuildOutputNotification(_)
-            | MessageFromHost::BuildSolutionResponse(_) => {
-                tracing::warn!("left out a message of the test host that is not about what it was asked for");
+        let event = if message.request_id() != Some(self.request.request_id()) {
+            None
+        } else if let MessageFromHost::TestsDiscoveredNotification(discovered) = message {
+            Some(TestHostEvent::Discovered(discovered))
+        } else if let (true, MessageFromHost::TestRunStartedNotification(started)) = (is_run, &message) {
+            Some(TestHostEvent::RunStarted(started.test_count))
+        } else if let MessageFromHost::TestOutputNotification(outputs) = message {
+            let (warning_count, error_count) = self.write(outputs.outputs);
+            if warning_count == 0 && error_count == 0 {
                 return None;
             }
+            Some(TestHostEvent::Outputs { warning_count, error_count })
+        } else if is_run {
+            if let MessageFromHost::RunTestsResponse(response) = message {
+                return Some(TestHostEnding::Ran(response));
+            }
+            if let MessageFromHost::TestResultsNotification(results) = message { Some(TestHostEvent::Results(results)) } else { None }
+        } else if let MessageFromHost::DiscoverTestsResponse(response) = message {
+            return Some(TestHostEnding::Discovered(response));
+        } else {
+            None
+        };
+        let Some(event) = event else {
+            tracing::warn!("left out a message of the test host that is not about what it was asked for");
+            return None;
         };
         // Whoever takes the events over may be gone; then nobody needs the process any more.
         self.events.send_blocking(event).is_err().then_some(TestHostEnding::Cancelled)

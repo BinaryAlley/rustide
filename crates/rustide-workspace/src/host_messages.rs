@@ -51,6 +51,15 @@ pub fn read_host_ready(reader: &mut dyn BufRead) -> Result<(), HostMessageError>
         | MessageFromHost::RunTestsResponse(_)
         | MessageFromHost::ListProjectKindsResponse(_)
         | MessageFromHost::ProjectCreationPlannedNotification(_)
+        | MessageFromHost::ListPackageSourcesResponse(_)
+        | MessageFromHost::SearchPackagesResponse(_)
+        | MessageFromHost::ListInstalledPackagesResponse(_)
+        | MessageFromHost::CheckPackagesResponse(_)
+        | MessageFromHost::ListPackageVersionsResponse(_)
+        | MessageFromHost::DescribePackageResponse(_)
+        | MessageFromHost::ReadPackageTextResponse(_)
+        | MessageFromHost::ReadPackageIconResponse(_)
+        | MessageFromHost::PreparePackageChangeResponse(_)
         | MessageFromHost::CreateProjectResponse(_) => Err(HostMessageError::NotReady),
     }
 }

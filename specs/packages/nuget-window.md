@@ -312,7 +312,7 @@ each field.
   | results that a search can leave out before a part | 10,000 |
   | installed packages; packages that a change affects | 10,000 of each |
   | versions of a package | 5,000 |
-  | owners; vulnerabilities; reasons of a deprecation | 32 of each |
+  | owners; vulnerabilities; reasons of a deprecation; packages named as needing another | 32 of each |
   | frameworks | 100 |
   | dependencies of a version, for all frameworks together | 1,000 |
   | the time for asking a source | 100,000 milliseconds |

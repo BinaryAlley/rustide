@@ -156,59 +156,23 @@ impl BuildRun {
     /// Takes over `message` of the process, and returns it when it is the last one.
     fn take(&self, message: MessageFromHost) -> Option<BuildSolutionResponse> {
         let request_id = self.request.request_id;
-        match message {
-            MessageFromHost::BuildStartedNotification(started) if started.request_id == request_id => self.reporter.lock().start(&self.record, &started),
-            MessageFromHost::ProjectBuildStartedNotification(started) if started.request_id == request_id => {
-                self.reporter.lock().start_project(&self.record, &started.project);
-            }
-            MessageFromHost::ProjectBuildFinishedNotification(finished) if finished.request_id == request_id => {
-                self.reporter.lock().finish_project(&self.record, &finished);
-            }
-            MessageFromHost::BuildOutputNotification(batch) if batch.request_id == request_id => {
-                self.reporter.lock().add_outputs(&self.record, batch);
-                // This is said also when nobody sees the output any more, because the process could not go on to its end otherwise.
-                let taken = BuildOutputTakenNotification { request_id, batch_count: NonZeroU32::MIN };
-                self.link.lock().send(MessageToHost::BuildOutputTakenNotification(taken));
-            }
-            MessageFromHost::BuildSolutionResponse(response) if response.request_id == request_id => return Some(response),
-            other @ (MessageFromHost::BuildStartedNotification(_)
-            | MessageFromHost::ProjectBuildStartedNotification(_)
-            | MessageFromHost::ProjectBuildFinishedNotification(_)
-            | MessageFromHost::BuildOutputNotification(_)
-            | MessageFromHost::BuildSolutionResponse(_)
-            | MessageFromHost::HostReadyNotification(_)
-            | MessageFromHost::ProjectEvaluatedNotification(_)
-            | MessageFromHost::EvaluateProjectsResponse(_)
-            | MessageFromHost::OpenWorkspaceResponse(_)
-            | MessageFromHost::LanguageKnowledgeChangedNotification(_)
-            | MessageFromHost::ClassifyResponse(_)
-            | MessageFromHost::CompletionResponse(_)
-            | MessageFromHost::CompletionDescriptionResponse(_)
-            | MessageFromHost::CompletionCommitResponse(_)
-            | MessageFromHost::CountReferencesResponse(_)
-            | MessageFromHost::HighlightSymbolResponse(_)
-            | MessageFromHost::DescribeSymbolResponse(_)
-            | MessageFromHost::InheritanceMarginResponse(_)
-            | MessageFromHost::SymbolLocationResponse(_)
-            | MessageFromHost::ReferencesFoundNotification(_)
-            | MessageFromHost::FindReferencesResponse(_)
-            | MessageFromHost::UnnecessaryCodeResponse(_)
-            | MessageFromHost::DiagnosticsResponse(_)
-            | MessageFromHost::QuickActionsResponse(_)
-            | MessageFromHost::QuickActionChangesResponse(_)
-            | MessageFromHost::RenamePlacesResponse(_)
-            | MessageFromHost::RenameResponse(_)
-            | MessageFromHost::ReadExpressionResponse(_)
-            | MessageFromHost::FormatResponse(_)
-            | MessageFromHost::TestsDiscoveredNotification(_)
-            | MessageFromHost::TestRunStartedNotification(_)
-            | MessageFromHost::TestResultsNotification(_)
-            | MessageFromHost::TestOutputNotification(_)
-            | MessageFromHost::DiscoverTestsResponse(_)
-            | MessageFromHost::RunTestsResponse(_)
-            | MessageFromHost::ListProjectKindsResponse(_)
-            | MessageFromHost::ProjectCreationPlannedNotification(_)
-            | MessageFromHost::CreateProjectResponse(_)) => tracing::warn!(?other, "ignored a message that is not about the build"),
+        if message.request_id() != Some(request_id) {
+            tracing::warn!(?message, "ignored a message that is not about the build");
+        } else if let MessageFromHost::BuildStartedNotification(started) = message {
+            self.reporter.lock().start(&self.record, &started);
+        } else if let MessageFromHost::ProjectBuildStartedNotification(started) = message {
+            self.reporter.lock().start_project(&self.record, &started.project);
+        } else if let MessageFromHost::ProjectBuildFinishedNotification(finished) = message {
+            self.reporter.lock().finish_project(&self.record, &finished);
+        } else if let MessageFromHost::BuildOutputNotification(batch) = message {
+            self.reporter.lock().add_outputs(&self.record, batch);
+            // This is said also when nobody sees the output any more, because the process could not go on to its end otherwise.
+            let taken = BuildOutputTakenNotification { request_id, batch_count: NonZeroU32::MIN };
+            self.link.lock().send(MessageToHost::BuildOutputTakenNotification(taken));
+        } else if let MessageFromHost::BuildSolutionResponse(response) = message {
+            return Some(response);
+        } else {
+            tracing::warn!(?message, "ignored a message that is not about the build");
         }
         None
     }
