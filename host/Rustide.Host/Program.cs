@@ -2,6 +2,7 @@ using System.Text;
 using Rustide.Host;
 using Rustide.Host.Building;
 using Rustide.Host.Evaluation;
+using Rustide.Host.Packages;
 using Rustide.Host.Projects;
 using Rustide.Host.Protocol;
 using Rustide.Host.Testing;
@@ -43,6 +44,13 @@ if (args is ["projects"])
     // The template engine of the .NET SDK logs from its own threads.
     await new ProjectSession(input, output, TextWriter.Synchronized(Console.Error)).RunAsync();
     // An engine that did not react to being cancelled may still have threads; they must not keep the process.
+    Environment.Exit(0);
+}
+if (args is ["packages"])
+{
+    // NuGet waits for sources on threads of its own.
+    await new PackagesSession(input, output, TextWriter.Synchronized(Console.Error)).RunAsync();
+    // One that still waits for a source must not keep the process.
     Environment.Exit(0);
 }
 await new HostSession(input, output, Console.Error).RunAsync();
