@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use async_channel::{Receiver, Sender};
-use rustide_host_protocol::{EvaluatedProject, PackageReference, ProjectEvaluationOutcome};
+use rustide_host_protocol::{EvaluatedProject, PackageReference, ProjectEvaluationOutcome, RestoreFiles};
 
 use crate::{SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree, fixtures::fake_host_program::project_of};
 
@@ -142,6 +142,14 @@ impl SampleSolutionLoad {
     /// was evaluated before changes, as when files are added, removed or renamed.
     pub fn evaluate_project_with(&self, name: &str, files: &[&str]) {
         let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(self.project(name, files)) };
+        self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(name), outcome });
+    }
+
+    /// Reports the project `name` as evaluated, with its usual contents and with the notes of its last restore in the folder `restore_folder`.
+    pub fn evaluate_restored_project(&self, name: &str, restore_folder: &str) {
+        let restore = RestoreFiles { folder: restore_folder.to_owned(), inputs: Vec::new() };
+        let project = EvaluatedProject { restore: Some(restore), ..self.project(name, usual_files(name)) };
+        let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(project) };
         self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(name), outcome });
     }
 

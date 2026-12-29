@@ -171,6 +171,13 @@ impl LanguageHostClient {
         self.events.clone()
     }
 
+    /// Ends the running host at once, by force, because of `reason`: somebody has found that it hangs, or nobody needs it any more. Every pending request fails
+    /// with it, and the next message starts a new host, as after a stop of its own. Without a running host it does nothing.
+    pub fn stop_host(&self, reason: &str) {
+        let connection = self.state.lock().connection;
+        stopped(&self.state, connection, reason);
+    }
+
     /// Returns how many hosts were started until now, so the number differs each time a new one runs.
     pub fn start_count(&self) -> u64 {
         self.state.lock().connection

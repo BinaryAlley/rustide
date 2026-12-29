@@ -28,6 +28,9 @@ const TEST_MODE: &str = "test";
 /// The argument that makes the host list the kinds of projects or create a project instead of running the language services.
 const PROJECTS_MODE: &str = "projects";
 
+/// The argument that makes the host ask about packages instead of running the language services.
+const PACKAGES_MODE: &str = "packages";
+
 /// How to start the language host: which `dotnet` runs it, where its assembly is, and what it is started for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostLaunchOptions {
@@ -72,6 +75,13 @@ impl HostLaunchOptions {
     #[must_use]
     pub fn for_projects(self) -> Self {
         Self { mode: Some(PROJECTS_MODE), ..self }
+    }
+
+    /// Returns the options that start the same program to ask about packages, in a process of its own (NUGET-045). Such a host takes any number of the
+    /// requests about packages, such as [`rustide_host_protocol::SearchPackagesRequest`], and nothing else, so a [`crate::LanguageHostClient`] can hold it.
+    #[must_use]
+    pub fn for_packages(self) -> Self {
+        Self { mode: Some(PACKAGES_MODE), ..self }
     }
 
     /// Returns the `dotnet` program that runs the host.

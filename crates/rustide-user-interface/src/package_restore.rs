@@ -13,6 +13,10 @@ use crate::CommandDispatcher;
 /// Restores the packages of the open solution (RESTORE-022). The feature that builds brings the command.
 pub const RESTORE_PACKAGES: CommandId = CommandId::new("packages.restore");
 
+/// Opens the NuGet window of the project whose file the argument `project` names (NUGET-071). The feature with these windows brings the command, and others,
+/// such as the Solution Explorer, run it for the project that they know.
+pub const MANAGE_PACKAGES: CommandId = CommandId::new("packages.manage");
+
 /// What remembers that whoever is behind what runs right now wants the packages restored, and returns whether it does. It does so only while a restore or a
 /// build runs, and only for somebody who may restore. It then restores them once after that has ended (RESTORE-045).
 pub type RestoreReminder = Rc<dyn Fn(&mut App) -> bool>;

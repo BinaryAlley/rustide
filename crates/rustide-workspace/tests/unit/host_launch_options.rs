@@ -191,3 +191,18 @@ fn command_when_the_options_are_for_projects_should_add_the_mode() {
     assert_eq!(for_projects.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "projects"]);
     assert_eq!(for_projects_after_tests.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "projects"]);
 }
+
+/// Covers NUGET-045: packages are asked about in a process of its own, started by the same program in a fifth mode.
+#[test]
+fn command_when_the_options_are_for_packages_should_add_the_mode() {
+    // Arrange
+    let options = HostLaunchOptions::new(PathBuf::from("custom-dotnet"), PathBuf::from("host/Rustide.Host.dll"));
+
+    // Act
+    let (for_packages, for_packages_after_projects) = (options.clone().for_packages().command(), options.for_projects().for_packages().command());
+
+    // Assert
+    assert_eq!(for_packages.get_program(), "custom-dotnet");
+    assert_eq!(for_packages.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "packages"]);
+    assert_eq!(for_packages_after_projects.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "packages"]);
+}
