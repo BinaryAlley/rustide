@@ -98,7 +98,7 @@ does not include.
   box.
 - **SETOOL-021** — **Look of the buttons.** Each button is 22 px wide, with an arrow wider, and 24 px high with its 1 px
   border. Under the pointer, pressed, checked, and checked under the pointer they look as MAINWIN-040, MAINWIN-043 and
-  MAINWIN-052 say (observed 2026-12-23).
+  MAINWIN-053 say (observed 2026-12-23).
 - **SETOOL-010** — **Switch Views** switches between the solution view and the other available views (public
   documentation names the folder view). In milestone 1 the folder view is in the backlog; the button is shown and
   marked unsupported (AGENTS.md rule 30) until it lands.

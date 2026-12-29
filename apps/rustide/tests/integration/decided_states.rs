@@ -14,6 +14,7 @@ use crate::workbench::git_that_reads_nothing;
 
 /// The states that an agent without permissions reads. Where a part of one needs a permission, or lies in a closed folder, that part alone is withheld.
 const READABLE: &[&str] = &[
+    "bookmarks.window",
     "breakpoints.window",
     "build.configuration-manager",
     "build.configurations",
@@ -42,6 +43,7 @@ const READABLE: &[&str] = &[
     "debug.startup-page",
     "diagnostic-tools.window",
     "editor.agent-commands",
+    "editor.bookmarks",
     "editor.formatting",
     "editor.previewed-changes",
     "editor.rename",
@@ -82,6 +84,7 @@ const READABLE: &[&str] = &[
     "packages.installed",
     "packages.restore",
     "packages.rows",
+    "packages.sources",
     "packages.text",
     "packages.versions",
     "packages.window",

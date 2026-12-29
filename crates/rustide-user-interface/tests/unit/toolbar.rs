@@ -237,7 +237,7 @@ fn window_with(context: &mut TestAppContext, button: ToolbarButton, is_enabled: 
     window
 }
 
-/// Covers MAINWIN-040, MAINWIN-043, MAINWIN-052 and SETOOL-021: a button without an arrow has one box, whose colors say what is going on.
+/// Covers MAINWIN-040, MAINWIN-043, MAINWIN-053 and SETOOL-021: a button without an arrow has one box, whose colors say what is going on.
 #[test]
 fn render_when_a_button_is_pointed_at_or_pressed_should_have_the_box_of_that_state() {
     let colors = Theme::dark().colors;
@@ -282,7 +282,7 @@ fn render_when_a_button_is_pointed_at_or_pressed_should_have_the_box_of_that_sta
     }
 }
 
-/// Covers SETOOL-009, SETOOL-021 and MAINWIN-052: in a button with an arrow only the glyph has the checked box, and under the pointer and pressed there is one
+/// Covers SETOOL-009, SETOOL-021 and MAINWIN-053: in a button with an arrow only the glyph has the checked box, and under the pointer and pressed there is one
 /// box around both parts, with a line between them.
 #[test]
 fn render_when_a_button_with_an_arrow_is_pointed_at_or_pressed_should_have_one_box_around_both_parts() {
@@ -334,7 +334,7 @@ fn render_when_a_button_with_an_arrow_is_pointed_at_or_pressed_should_have_one_b
     }
 }
 
-/// Covers MAINWIN-041 and MAINWIN-052: while its list is open, a checked button looks like any other whose list is open.
+/// Covers MAINWIN-041 and MAINWIN-053: while its list is open, a checked button looks like any other whose list is open.
 #[test]
 fn render_when_the_list_of_a_checked_button_is_open_should_have_the_open_look() {
     // Arrange

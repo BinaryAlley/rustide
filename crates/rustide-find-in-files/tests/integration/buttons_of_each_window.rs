@@ -129,7 +129,7 @@ fn point_at(window: &mut VisualTestContext, position: Point<Pixels>) {
 }
 
 /// Returns whether the button of `command` in `window` is drawn as one that can be used: it gets a box under the pointer, which has a fill of its own for a
-/// button that `is_checked` (MAINWIN-052).
+/// button that `is_checked` (MAINWIN-053).
 fn looks_enabled(window: &mut VisualTestContext, command: &str, is_checked: bool) -> bool {
     let bounds = bounds_of(window, button(command));
     let colors = Theme::dark().colors;
@@ -141,7 +141,7 @@ fn looks_enabled(window: &mut VisualTestContext, command: &str, is_checked: bool
     quads.iter().any(|quad| quad.background.as_solid() == Some(fill) && around.contains(&quad.bounds.center()))
 }
 
-/// Covers FINDFILES-073, THEMEDARK-103 and MAINWIN-052: each window draws its own buttons as those that it can use.
+/// Covers FINDFILES-073, THEMEDARK-103 and MAINWIN-053: each window draws its own buttons as those that it can use.
 #[test]
 fn buttons_when_another_window_was_used_last_should_look_as_their_own_window_allows() {
     for (floating, used_last) in [(2, 1), (2, 2), (1, 1), (1, 2)] {

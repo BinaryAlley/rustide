@@ -349,7 +349,6 @@ fn closed_window() -> Map<String, Value> {
     Map::from_iter([("isOpen".to_owned(), json!(false))])
 }
 
-
 /// Opens a window called `title` with `open`, puts the variables of its program into `environment`, where the hook of the window comes before `own_hooks`,
 /// those that the program has already, hands the window to the service through `opened`, and returns whether the debugger is still wanted. This is called on
 /// the thread that starts the debugger. A window that nobody wants any more is dropped here.

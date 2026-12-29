@@ -33,7 +33,7 @@ pub type ToolbarButtonBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 /// dimmed, and does not react to the pointer (MAINWIN-043, NAVHIST-003). A split button has a drop-down part, after a
 /// divider, that runs a second command, such as opening a list; under the pointer both parts take the hover fill and
 /// one border, with the divider between them, and while the list is open the button takes the open style
-/// (MAINWIN-040, MAINWIN-041). A button that is held down or checked says so with its box (MAINWIN-052).
+/// (MAINWIN-040, MAINWIN-041). A button that is held down or checked says so with its box (MAINWIN-053).
 #[derive(Debug, Clone, IntoElement)]
 pub struct ToolbarButton {
     /// The command the button runs.
@@ -381,13 +381,13 @@ impl ToolbarButton {
         Some(div().flex().flex_row().h_full().py(px(1.0)).child(divider).child(part).into_any_element())
     }
 
-    /// Returns whether the button is drawn as checked. While its list is open, it looks like any other button whose list is open (MAINWIN-052).
+    /// Returns whether the button is drawn as checked. While its list is open, it looks like any other button whose list is open (MAINWIN-053).
     fn has_checked_look(&self) -> bool {
         self.is_checked == Some(true) && !self.is_drop_down_open
     }
 
     /// Returns the box around the glyph of a checked button with an arrow. While the pointer is over the button of `group`, which is enabled when
-    /// `is_enabled`, the box around both parts takes its place (MAINWIN-052). It belongs in the part of the glyph, and reaches over the border of the button
+    /// `is_enabled`, the box around both parts takes its place (MAINWIN-053). It belongs in the part of the glyph, and reaches over the border of the button
     /// and the divider beside that part.
     fn render_checked_box(&self, group: &SharedString, is_enabled: bool, theme: &Theme) -> Option<Div> {
         let has_arrow = matches!(self.drop_down, DropDown::Arrow | DropDown::Split(_));
@@ -410,7 +410,7 @@ impl ToolbarButton {
     }
 
     /// Returns `button`, the whole button, with the box that says whether its list is open, it is checked, the pointer is over it or it is pressed. A button
-    /// that is not enabled does not react to the pointer (MAINWIN-040 to MAINWIN-043, MAINWIN-052).
+    /// that is not enabled does not react to the pointer (MAINWIN-040 to MAINWIN-043, MAINWIN-053).
     fn with_box(&self, button: Stateful<Div>, is_enabled: bool, theme: &Theme) -> Stateful<Div> {
         let colors = &theme.colors;
         let border = to_color(colors.highlight_border);

@@ -328,7 +328,7 @@ impl MainWindow {
         let grip = dot_grip(DotGripOrientation::Vertical, to_color(theme.colors.grip_dots));
         let items = shown_items.into_iter().map(|item| match item {
             ToolbarItem::Separator => toolbar_separator(context).mr(px(metrics.toolbar_group_gap.get())).into_any_element(),
-            ToolbarItem::Button(_) | ToolbarItem::DropDownBox(_) | ToolbarItem::SearchBox(_) => item.into_any_element(),
+            ToolbarItem::Button(_) | ToolbarItem::DropDownBox(_) | ToolbarItem::SearchBox(_) | ToolbarItem::Control(_) => item.into_any_element(),
         });
         let row = Self::toolbar_row_frame(theme, context).debug_selector(|| "second-toolbar-row".to_owned());
         Some(row.child(div().w(px(5.0)).h(px(17.0)).mr(px(metrics.toolbar_grip_gap.get())).child(grip)).children(items))
