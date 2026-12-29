@@ -37,6 +37,7 @@ mod git_while_exiting;
 mod hostile_input;
 mod last_zoom_over_mcp;
 mod later_work_over_mcp;
+mod launch_profiles_over_mcp;
 mod mcp_server;
 mod mcp_session;
 mod mcp_switch;

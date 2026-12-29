@@ -33,6 +33,7 @@ const READABLE: &[&str] = &[
     "debug.diagnostic-tools",
     "debug.exception",
     "debug.exception-settings",
+    "debug.launch-profiles",
     "debug.next-statement",
     "debug.session",
     "debug.starts",

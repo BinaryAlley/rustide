@@ -133,10 +133,10 @@ impl LaunchProfilesFile {
             }
             let text = self.text_of(&content)?;
             let known: Vec<FileFingerprint> = content.fingerprint.into_iter().collect();
-            let saved = saves
+            let outcome = saves
                 .save_if_allowed(&self.path, (&text, content.encoding), &known, &|_| check(&self.path))
                 .map_err(|source| LaunchProfilesError::Unwritable { file: self.name(), source })?;
-            match saved {
+            match outcome {
                 FileSave::Saved(_) => return Ok(changed),
                 FileSave::Changed(_) => {}
             }

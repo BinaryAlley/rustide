@@ -214,13 +214,16 @@ impl DebugToolbarOverlay {
         if self.startup_item_list.is_none() {
             let Some(list) = self.service.read(context).active_toolbar_list(context) else { return div().into_any_element() };
             let origin = list.anchor.map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left() + px(1.0), bounds.bottom() - px(1.0)));
+            // The separator between the profiles and the projects is a line above the first project.
+            let line_above = list.rows.iter().position(|row| row.is_separator);
             let choices: Vec<MenuChoice> = list
                 .rows
                 .into_iter()
+                .filter(|row| !row.is_separator)
                 .map(|row| MenuChoice { label: row.label, is_checked: row.is_checked, command: row.command, arguments: row.arguments })
                 .collect();
             let previous_focus = window.focused(context);
-            let popup = context.new(|popup_context| MenuPopup::with_choices(choices, origin, window, popup_context));
+            let popup = context.new(|popup_context| MenuPopup::with_choices(choices, origin, window, popup_context).with_line_above(line_above));
             let subscription = context.subscribe(&popup, |_, _, event: &MenuPopupEvent, subscriber_context| match event {
                 MenuPopupEvent::Dismissed => Self::close(ToolbarListKind::StartupItem, subscriber_context),
             });

@@ -46,7 +46,7 @@ pub struct RememberedConfiguration {
 }
 
 /// What an entry gets besides the pair, where `None` keeps what the solution had.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct StartupPart<'part> {
     /// The startup project.
     project: Option<&'part Path>,
@@ -198,7 +198,7 @@ fn entry_of(value: &Value) -> Option<RememberedConfiguration> {
         return None;
     }
     let startup_project = value.get(STARTUP_PROJECT).and_then(Value::as_str).map(PathBuf::from).filter(|project| project.is_absolute());
-    let startup_choice = value.get(STARTUP_CHOICE).map(StartupChoice::of_json).unwrap_or_default();
+    let startup_choice = value.get(STARTUP_CHOICE).map_or_default(StartupChoice::of_json);
     Some(RememberedConfiguration { solution_path, configuration, platform, startup_project, startup_choice })
 }
 

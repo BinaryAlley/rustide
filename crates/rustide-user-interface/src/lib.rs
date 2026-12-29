@@ -304,6 +304,7 @@ mod solution_service;
 mod solution_state;
 mod splitter_drag;
 mod splitter_share;
+mod startup_mark;
 mod state_item;
 mod state_part;
 mod state_registry;
@@ -674,6 +675,7 @@ pub use solution_explorer_provider::{
 pub use solution_service::{SolutionEvent, SolutionService};
 pub use solution_state::SolutionState;
 pub use splitter_share::{share_argument, share_number};
+pub use startup_mark::StartupMark;
 pub use state_part::StatePart;
 pub use state_registry::{LongStateReader, StatePreparation, StateReader, StateRegistry};
 pub use statement_button::{StatementButton, StatementButtonPresence, StatementButtonPress, register_statement_button};

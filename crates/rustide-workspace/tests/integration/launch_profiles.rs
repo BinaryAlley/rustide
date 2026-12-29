@@ -2,7 +2,7 @@
 
 use std::{
     cell::Cell,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -58,17 +58,25 @@ struct Solution {
 
 impl Solution {
     /// Creates the folder.
-    fn new() -> Self {
-        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not be created.
+    fn new() -> io::Result<Self> {
+        let folder = tempfile::tempdir()?;
         let profiles = LaunchProfiles::of_solution(&folder.path().join("Shop.sln"));
-        Self { folder, profiles }
+        Ok(Self { folder, profiles })
     }
 
     /// Creates the folder with `text` as the file that is not shared.
-    fn with_own(text: &str) -> Self {
-        let solution = Self::new();
-        solution.write(false, text);
-        solution
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not be created.
+    fn with_own(text: &str) -> io::Result<Self> {
+        let solution = Self::new()?;
+        solution.write(false, text)?;
+        Ok(solution)
     }
 
     /// Returns where the file is that is shared, or the other one.
@@ -82,13 +90,17 @@ impl Solution {
     }
 
     /// Writes `text` as one of the files.
-    fn write(&self, is_shared: bool, text: &str) {
-        fs::write(self.path(is_shared), text).expect("the file can be written");
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not be written.
+    fn write(&self, is_shared: bool, text: &str) -> io::Result<()> {
+        fs::write(self.path(is_shared), text)
     }
 
-    /// Returns the text of one of the files.
+    /// Returns the text of one of the files, empty when it cannot be read.
     fn text(&self, is_shared: bool) -> String {
-        fs::read_to_string(self.path(is_shared)).expect("the file can be read")
+        fs::read_to_string(self.path(is_shared)).unwrap_or_default()
     }
 
     /// Makes `change`.
@@ -96,9 +108,9 @@ impl Solution {
         self.profiles.apply(change, &SolutionSaves::default(), &|_| Ok(()))
     }
 
-    /// Returns the profiles of the file that is not shared.
+    /// Returns the profiles of the file that is not shared, none when it cannot be read.
     fn own(&self) -> Vec<LaunchProfile> {
-        self.profiles.read().own.expect("the file reads")
+        self.profiles.read().own.unwrap_or_default()
     }
 
     /// Returns the names in the file that is not shared.
@@ -121,7 +133,7 @@ fn with_line_feeds(text: &str) -> String {
 #[test]
 fn read_when_there_are_no_files_should_return_no_profiles() {
     // Arrange
-    let solution = Solution::new();
+    let solution = Solution::new().expect("the folder can be made");
 
     // Act
     let read = solution.profiles.read();
@@ -134,7 +146,7 @@ fn read_when_there_are_no_files_should_return_no_profiles() {
 #[test]
 fn read_when_the_file_has_unknown_parts_should_return_what_makes_sense_in_order() {
     // Arrange
-    let solution = Solution::with_own(RICH);
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
 
     // Act
     let profiles = solution.own();
@@ -154,7 +166,7 @@ fn apply_when_the_file_is_broken_should_fail_and_leave_it() {
     let cases = [("no JSON", "[{ nonsense"), ("an object", "{}"), ("cut off", "[{\"Name\": \"A\""), ("nested too deep", &deep), ("too large", &large)];
     for (case, text) in cases {
         // Arrange
-        let solution = Solution::with_own(text);
+        let solution = Solution::with_own(text).expect("the folder can be made");
 
         // Act
         let read = solution.profiles.read();
@@ -172,8 +184,8 @@ fn apply_when_the_file_is_broken_should_fail_and_leave_it() {
 #[test]
 fn read_when_a_folder_has_the_name_should_return_an_error() {
     // Arrange
-    let solution = Solution::new();
-    fs::create_dir(solution.path(true)).expect("the folder can be created");
+    let solution = Solution::new().expect("the folder can be made");
+    fs::create_dir_all(solution.path(true)).expect("the folder can be created");
 
     // Act
     let read = solution.profiles.read();
@@ -187,7 +199,7 @@ fn read_when_a_folder_has_the_name_should_return_an_error() {
 fn read_when_paths_lead_outside_should_return_them_without_opening_them() {
     // Arrange
     let text = r#"[{"Name":"A","Projects":[{"Path":"..\\..\\Out\\Out.csproj","Action":"Start"},{"Path":"\\\\nowhere.invalid\\share\\X.csproj","Action":"Start"},{"Path":"","Action":"Start"}]}]"#;
-    let solution = Solution::with_own(text);
+    let solution = Solution::with_own(text).expect("the folder can be made");
 
     // Act
     let profiles = solution.own();
@@ -201,7 +213,7 @@ fn read_when_paths_lead_outside_should_return_them_without_opening_them() {
 #[test]
 fn apply_when_the_file_is_empty_but_for_its_signature_should_keep_the_signature() {
     // Arrange
-    let solution = Solution::with_own("\u{feff}");
+    let solution = Solution::with_own("\u{feff}").expect("the folder can be made");
 
     // Act
     let created = solution.apply(&LaunchProfileChange::Create { name: Some("One".to_owned()), is_shared: false });
@@ -216,7 +228,7 @@ fn apply_when_the_file_is_empty_but_for_its_signature_should_keep_the_signature(
 #[test]
 fn apply_when_an_action_changes_should_change_nothing_else_in_the_file() {
     // Arrange
-    let solution = Solution::with_own(RICH);
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
     let change =
         LaunchProfileChange::SetAction { profile: own_key("Both"), project: solution.project("Api"), action: Some(LaunchAction::StartWithoutDebugging) };
 
@@ -232,7 +244,7 @@ fn apply_when_an_action_changes_should_change_nothing_else_in_the_file() {
 #[test]
 fn apply_when_the_file_has_other_line_breaks_should_keep_them() {
     // Arrange
-    let solution = Solution::with_own(&RICH.replace('\n', "\r\n"));
+    let solution = Solution::with_own(&RICH.replace('\n', "\r\n")).expect("the folder can be made");
 
     // Act
     let applied = solution.apply(&LaunchProfileChange::Delete { profile: own_key("Empty") });
@@ -249,7 +261,7 @@ fn apply_when_the_file_has_other_line_breaks_should_keep_them() {
 #[test]
 fn apply_when_a_profile_is_made_should_write_the_documented_format() {
     // Arrange
-    let solution = Solution::new();
+    let solution = Solution::new().expect("the folder can be made");
     let key = LaunchProfileKey { name: "Team".to_owned(), is_shared: true };
     let act = |project: &str, action| LaunchProfileChange::SetAction { profile: key.clone(), project: solution.project(project), action };
 
@@ -270,7 +282,7 @@ fn apply_when_a_profile_is_made_should_write_the_documented_format() {
 #[test]
 fn apply_when_no_name_is_given_should_number_the_new_profiles() {
     // Arrange
-    let solution = Solution::new();
+    let solution = Solution::new().expect("the folder can be made");
     let create = |is_shared| LaunchProfileChange::Create { name: None, is_shared };
 
     // Act
@@ -287,7 +299,7 @@ fn apply_when_no_name_is_given_should_number_the_new_profiles() {
 #[test]
 fn apply_when_a_profile_is_copied_should_copy_what_nobody_knows_too() {
     // Arrange
-    let solution = Solution::with_own(RICH);
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
 
     // Act
     let copied = solution.apply(&LaunchProfileChange::Copy { profile: own_key("Both"), name: Some("Second".to_owned()) });
@@ -306,8 +318,8 @@ fn apply_when_a_name_cannot_be_used_should_fail_and_write_nothing() {
     let cases = ["", " ", " a", "a ", "a\nb", "a\u{7}", &long, "both", "TEAM"];
     for name in cases {
         // Arrange
-        let solution = Solution::with_own(RICH);
-        solution.write(true, r#"[{"Name":"Team","Projects":[]}]"#);
+        let solution = Solution::with_own(RICH).expect("the folder can be made");
+        solution.write(true, r#"[{"Name":"Team","Projects":[]}]"#).expect("the file can be written");
         let given = Some(name.to_owned());
         let changes = [
             LaunchProfileChange::Create { name: given.clone(), is_shared: false },
@@ -331,7 +343,7 @@ fn apply_when_a_name_cannot_be_used_should_fail_and_write_nothing() {
 #[test]
 fn apply_when_only_the_letter_case_is_renamed_should_rename() {
     // Arrange
-    let solution = Solution::with_own(RICH);
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
 
     // Act
     let renamed = solution.apply(&LaunchProfileChange::Rename { profile: own_key("Both"), new_name: "BOTH".to_owned() });
@@ -345,7 +357,7 @@ fn apply_when_only_the_letter_case_is_renamed_should_rename() {
 #[test]
 fn apply_when_two_profiles_have_one_name_should_change_the_first() {
     // Arrange
-    let solution = Solution::with_own(r#"[{"Name":"A","Projects":[]},{"Name":"A","Mark":1,"Projects":[]}]"#);
+    let solution = Solution::with_own(r#"[{"Name":"A","Projects":[]},{"Name":"A","Mark":1,"Projects":[]}]"#).expect("the folder can be made");
     let before: Vec<bool> = solution.own().iter().map(|profile| profile.is_duplicate).collect();
 
     // Act
@@ -361,7 +373,7 @@ fn apply_when_two_profiles_have_one_name_should_change_the_first() {
 #[test]
 fn apply_when_a_profile_is_shared_should_move_it_as_it_is() {
     // Arrange
-    let solution = Solution::with_own(RICH);
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
 
     // Act
     let shared = solution.apply(&LaunchProfileChange::Share { profile: own_key("Both"), is_shared: true });
@@ -376,7 +388,7 @@ fn apply_when_a_profile_is_shared_should_move_it_as_it_is() {
 #[test]
 fn apply_when_sharing_cannot_be_finished_should_leave_the_profile_in_both_files() {
     // Arrange
-    let solution = Solution::with_own(RICH);
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
     let own_path = solution.path(false);
     let check = |path: &Path| if path == own_path { Err("no".to_owned()) } else { Ok(()) };
 
@@ -395,14 +407,14 @@ fn apply_when_a_project_is_moved_should_put_it_at_the_position() {
     for (project, position, expected) in [("A", 3, ["B", "C", "A"]), ("C", 1, ["C", "A", "B"]), ("B", 2, ["A", "B", "C"]), ("A", 2, ["B", "A", "C"])] {
         // Arrange
         let entries: Vec<String> = ["A", "B", "C"].iter().map(|name| format!(r#"{{"Path":"{name}\\{name}.csproj","Action":"Start"}}"#)).collect();
-        let solution = Solution::with_own(&format!(r#"[{{"Name":"P","Projects":[5,{}]}}]"#, entries.join(",")));
+        let solution = Solution::with_own(&format!(r#"[{{"Name":"P","Projects":[5,{}]}}]"#, entries.join(","))).expect("the folder can be made");
 
         // Act
         let moved = solution.apply(&LaunchProfileChange::Move { profile: own_key("P"), project: solution.project(project), position });
 
         // Assert
         assert_eq!(moved, Ok(own_key("P")), "case: {project} to {position}");
-        let order: Vec<PathBuf> = solution.own()[0].projects.iter().map(|project| project.path.clone()).collect();
+        let order: Vec<PathBuf> = solution.own()[0].projects.iter().map(|started| started.path.clone()).collect();
         assert_eq!(order, expected.map(|name| solution.project(name)), "case: {project} to {position}");
     }
 }
@@ -411,7 +423,7 @@ fn apply_when_a_project_is_moved_should_put_it_at_the_position() {
 #[test]
 fn apply_when_what_it_is_about_is_not_there_should_fail_and_write_nothing() {
     // Arrange
-    let solution = Solution::with_own(RICH);
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
     let (gone, api) = (own_key("Gone"), solution.project("Api"));
     let cases = [
         LaunchProfileChange::Delete { profile: gone.clone() },
@@ -440,11 +452,11 @@ fn apply_when_what_it_is_about_is_not_there_should_fail_and_write_nothing() {
 #[test]
 fn apply_when_another_program_writes_while_a_profile_is_shared_should_keep_what_it_wrote() {
     // Arrange
-    let solution = Solution::with_own(r#"[{"Name":"Mine","Projects":[]}]"#);
+    let solution = Solution::with_own(r#"[{"Name":"Mine","Projects":[]}]"#).expect("the folder can be made");
     let has_written = Cell::new(false);
     let write_first = |_: &Path| {
         if !has_written.replace(true) {
-            solution.write(false, r#"[{"Name":"Mine","Projects":[]},{"Name":"Theirs","Projects":[]}]"#);
+            solution.write(false, r#"[{"Name":"Mine","Projects":[]},{"Name":"Theirs","Projects":[]}]"#).expect("the file can be written");
         }
         Ok(())
     };
@@ -461,7 +473,7 @@ fn apply_when_another_program_writes_while_a_profile_is_shared_should_keep_what_
 #[test]
 fn apply_when_the_check_refuses_should_fail_with_its_reason() {
     // Arrange
-    let solution = Solution::with_own(RICH);
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
 
     // Act
     let applied =
@@ -478,7 +490,7 @@ fn apply_when_the_check_refuses_should_fail_with_its_reason() {
 #[test]
 fn apply_when_the_file_cannot_be_written_should_fail_and_leave_it() {
     // Arrange
-    let solution = Solution::new();
+    let solution = Solution::new().expect("the folder can be made");
     let in_the_way = solution.folder.path().join("file");
     fs::write(&in_the_way, "").expect("the file can be written");
     let profiles = LaunchProfiles::of_solution(&in_the_way.join("Shop.sln"));

@@ -69,8 +69,8 @@ impl LaunchProfiles {
             LaunchProfileChange::Copy { profile, name } => self.copy(profile, name.as_deref(), saves, check),
             LaunchProfileChange::Rename { profile, new_name } => self.rename(profile, new_name, saves, check),
             LaunchProfileChange::Delete { profile } => {
-                let change = |entries: &mut Vec<OrderedJson>| find(entries, profile).map(|place| drop(entries.remove(place)));
-                self.file(profile.is_shared).change(saves, check, change).map(|()| profile.clone())
+                let take_out = |entries: &mut Vec<OrderedJson>| find(entries, profile).map(|place| drop(entries.remove(place)));
+                self.file(profile.is_shared).change(saves, check, take_out).map(|()| profile.clone())
             }
             LaunchProfileChange::Share { profile, is_shared } => self.share(profile, *is_shared, saves, check),
             LaunchProfileChange::SetAction { profile, project, action } => {
@@ -125,11 +125,10 @@ impl LaunchProfiles {
             let place = find(entries, profile)?;
             let taken = names_of(entries, &others);
             let name = name.map_or_else(|| Ok(free_name(&profile.name, false, &taken)), |given| usable_name(given, &taken))?;
-            let copies: Vec<OrderedJson> = entries.get(place).cloned().into_iter().collect();
-            entries.extend(copies.into_iter().map(|mut copied| {
+            if let Some(mut copied) = entries.get(place).cloned() {
                 copied.set_field(NAME, OrderedJson::text(&name));
-                copied
-            }));
+                entries.push(copied);
+            }
             Ok(name)
         })?;
         Ok(LaunchProfileKey { name, is_shared: profile.is_shared })
