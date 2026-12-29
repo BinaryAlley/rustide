@@ -351,3 +351,27 @@ product is still open.
    tooltip, as the operator confirmed (ERRORLIST-004).
 5. While a build runs, the product adds three dots to the window's title and tab, "Error List ...". Should Rustide?
    Default: no; the status bar shows the build.
+6. How do the details of an entry look, and which entries have them (ERRORLIST-029)?
+   **Observed 2026-12-29** (dark theme, 100%; captures in `plan/inspiration/observer-2026-12-29/`), with five errors of
+   the compiler, a warning of the compiler, a warning of a code analyzer (CA1822) and a warning of the build with three
+   lines:
+   - **Which have a triangle:** only the warning of the analyzer. Its details are the longer explanation that belongs to
+     the rule, not the text of the row. The compiler's entries have none. The message with three lines has none either:
+     its row shows all three lines and is 49 px high, 15 px from line to line, the other cells centered
+     (2026-12-29-18-09-12.png).
+   - **The triangle** stands in the first, narrow column, left of the glyph of the severity: closed an outline pointing
+     right, about 5 × 8 px from x = 27 (the window begins at x = 7); open a filled one of 6 × 6 px whose right angle is
+     at the lower right, #D6D6D6 (2026-12-29-18-09-34.png, 2026-12-29-18-09-33.png).
+   - **The details** stand under the row and belong to it: row and details are one block of 49 px, 20 px for the row and
+     29 for the one line of details. The text begins at x = 48, left of the glyph, in the ordinary font and color, and
+     goes across all columns. It does not wrap: in a narrower window it is cut off at the edge, and the list can be
+     scrolled sideways (2026-12-29-18-09-59.png).
+   - **Selection:** a click on the triangle opens the details and selects nothing (2026-12-29-18-09-19.png). Left and
+     Right then did nothing, and the first Down selected the first entry. A click on the row or on the details selects
+     the entry, and the fill #3D3D3D covers both (2026-12-29-18-09-38.png). The pointer stays an arrow over the details.
+   - **Keys:** with the entry selected Left hides the details and Right shows them again; Down goes over them to the
+     next entry (2026-12-29-18-09-34.png, 2026-12-29-18-09-35.png, 2026-12-29-18-09-37.png).
+   - *Differs from ERRORLIST-029:* there a message of several lines or of more than 120 characters has the triangle, the
+     details repeat the message, and a long line goes on in the next. In the product the details are the explanation of
+     the rule.
+   - Not looked at: what copying an entry with its details open gives, and an entry with a very long text of one line.

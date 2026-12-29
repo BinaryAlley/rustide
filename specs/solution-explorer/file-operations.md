@@ -763,3 +763,23 @@ Observed 2026-12-25 beside the questions above:
     project stays selected in the tree, not the new file. When the target has a file of this name that is open in an editor, a
     message with OK alone refuses to add it. The file dialog shows C# files only at first and has a list at its Add button.
     Default: keep FILEOP-035, since a selected new file is easier to find.
+18. How does the field for a new name look in the tree (FILEOP-070)?
+    **Observed 2026-12-29** (dark theme, 100%; captures in `plan/inspiration/observer-2026-12-29/`), with F2 on a
+    folder, a file with a long name, a project and the solution. The row is 19 px high and keeps the frame and the fill
+    of the selected row.
+    - **Place:** the field begins 4 px left of the name and 1 px after the icon; its text begins at the same x as the
+      name did and stands 1 px higher (2026-12-29-18-15-42.png, 2026-12-29-18-15-43.png). It is 17 px high, from the
+      upper edge of the row, and leaves 2 px of the row free below it.
+    - **Colors:** white with black text and a frame of 1 px #569DE5; what is selected has #0078D7 with white text. These
+      are light colors in the dark theme.
+    - **Width:** the text and 7 px of room at its right. It grows and shrinks with every letter; with one letter it is
+      about 17 px wide (2026-12-29-18-15-46.png, 2026-12-29-18-15-55.png, 2026-12-29-18-15-59.png).
+    - **At the edge of the window:** it grows to the right edge of the tree and is cut off there, without its right
+      frame; the text then scrolls inside it with the caret, and Home shows its beginning again
+      (2026-12-29-18-15-56.png, 2026-12-29-18-15-57.png). The tree does not scroll sideways.
+    - **Selected at first:** of the file the name without its extension; of the folder and the project the whole name;
+      of the solution its name alone, and the words around it are gone while the field is open (2026-12-29-18-16-02.png,
+      2026-12-29-18-16-06.png). This confirms FILEOP-071. The field of a project covers the bold or plain name, in plain
+      letters.
+    - Esc closed the field in every case and nothing was renamed.
+    - *Differs from FILEOP-070:* only if THEMEDARK-283 gives other colors than the light ones above.
