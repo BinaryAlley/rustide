@@ -209,6 +209,7 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   | `watch.edit` | `row`, `text`, `window` | opens the text box of the watch `row`, or of the selected one, with `text` in it, or with its whole expression selected; F2 | Run Programs, Read Program Output |
   | `watch.apply-edit` | `window` | does what Enter does in the open text box (VARIABLES-131, VARIABLES-133). `window` can be any of the six windows or `quick-watch`, and is the one used last without it | Run Programs |
   | `watch.cancel-edit` | `window` | does what Esc does there, in the same windows | Read Program Output |
+  | `watch.complete-word`, `watch.list-members` | `window` | ask for the completion list in the open box of an expression (VARIABLES-137), in a Watch or in `quick-watch`; Ctrl+Space, Ctrl+J | the user only |
   | `watch.clear` | `window` | Clear All: removes all watches of the window (VARIABLES-094) | Read Program Output |
   | `debug.quick-watch` | `expression` | opens Quick Watch with `expression` in its box, or without it with what VARIABLES-123 says; Ctrl+D, Q | Run Programs |
   | `quick-watch.set-expression` | `expression` | puts another text into the box of the dialog and evaluates nothing, as choosing an earlier expression does | Run Programs |
@@ -311,7 +312,9 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   - No snippets are offered (the product offers some, observed): a statement is no expression. The box of a value has no list yet.
   - **Enter** takes a row that was chosen with the arrow keys or the mouse, and leaves the box open; without a chosen row it closes the list and does what Enter does in the box. **Tab** takes the outlined or
     the chosen row; without a list it does what it did. **Esc** closes only the list, or gives up the one that is awaited (VARIABLES-112, VARIABLES-123). **Up** and **Down** belong to the list while it is open.
-  - Ctrl+Space and Ctrl+J ask for the list in the box as in the editor.
+  - Ctrl+Space and Ctrl+J ask for the list in the box as in the editor (`watch.complete-word`, `watch.list-members`). The list also closes when a text is pasted or a step is taken back, as in the Immediate window.
+  - The list stands below the box where there is room for it in the window of the operating system, and else above it, at the first character of the word, or at the left edge of the box while that is scrolled away.
+  - The states of the four windows and of Quick Watch have the field `completionList` as in IMMEDIATE-036, for a person only.
   - A click on a row of the list takes nothing away from the box: it stays open with the keyboard in it. The list closes with the box, when the box loses the keyboard, and when the program goes on or ends.
     Without a paused program there is no list, and typing goes on as before.
   - What is taken can be undone in the box as one step.
