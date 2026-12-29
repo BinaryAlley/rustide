@@ -13,6 +13,7 @@ use rustide_user_interface::{ActiveTheme, group_digits, to_color, to_pixels};
 
 use crate::{
     command_link::command_link,
+    content_findings_view::render_content_findings,
     memory_analysis::MemoryAnalysis,
     numbers::share_of,
     profiler_commands::run_later,
@@ -21,11 +22,11 @@ use crate::{
     snapshot_commands::{OPEN_OBJECT, OPEN_TYPE},
     table_rows::{RowKey, generation_name},
     type_text::TypeText,
-    view_commands::{MISSING_FINDINGS, OPEN_PINNED_OBJECTS, OPEN_WAITING_FOR_FINALIZER, SHOW_DOMINATORS, SHOW_GENERATIONS},
+    view_commands::{MISSING_FINDINGS, OPEN_NOT_HELD, OPEN_PINNED_OBJECTS, OPEN_WAITING_FOR_FINALIZER, SHOW_DOMINATORS, SHOW_GENERATIONS},
 };
 
 /// What stands in place of what needs the references, while they are not worked out (MEMPROF-034).
-const WAITING: &str = "This is shown as soon as the retained sizes of the snapshot are worked out.";
+pub(crate) const WAITING: &str = "This is shown as soon as the retained sizes of the snapshot are worked out.";
 
 /// The first view of a snapshot: two rings with what is largest, what stands out, and how full the heap is (MEMPROF-065). What it shows belongs to the
 /// [`MemoryAnalysis`].
@@ -59,7 +60,7 @@ impl OverviewView {
 }
 
 /// Returns `bytes` as a person reads them.
-fn bytes_text(bytes: u64) -> String {
+pub(crate) fn bytes_text(bytes: u64) -> String {
     format!("{} bytes", group_digits(&bytes.to_string()))
 }
 
@@ -146,7 +147,7 @@ fn render_ring(ring: &Ring<'_>, theme: &Theme, app: &App) -> AnyElement {
 }
 
 /// Returns `text` as a heading.
-fn heading(text: &str) -> Div {
+pub(crate) fn heading(text: &str) -> Div {
     div().font_weight(FontWeight::BOLD).child(text.to_owned())
 }
 
@@ -229,6 +230,10 @@ fn render_heap(figures: &OverviewFigures, theme: &Theme, app: &App) -> AnyElemen
         let text = format!("Pinned Objects ({})", group_digits(&total.object_count.to_string()));
         div().flex().child(command_link(OPEN_PINNED_OBJECTS, "found", &text, CommandArguments::default(), theme, app))
     });
+    let not_held = figures.not_held.map(|total| {
+        let text = format!("Objects That Nothing Holds ({})", group_digits(&total.object_count.to_string()));
+        div().flex().child(command_link(OPEN_NOT_HELD, "found", &text, CommandArguments::default(), theme, app))
+    });
     div()
         .debug_selector(|| "memory-profiler-heap".to_owned())
         .flex()
@@ -238,6 +243,7 @@ fn render_heap(figures: &OverviewFigures, theme: &Theme, app: &App) -> AnyElemen
         .child(div().flex().gap(gap + gap).children(legend))
         .children(figures.shown_fills().map(|fill| render_fill(fill, theme)))
         .children(pinned)
+        .children(not_held)
         .into_any_element()
 }
 
@@ -252,7 +258,10 @@ fn render_figures(overview: &ShownOverview, figures: &OverviewFigures, theme: &T
     let rings = div().flex().gap(gap + gap).child(render_ring(&types, theme, app)).child(retained).into_any_element();
     let missing = MISSING_FINDINGS.map(|(command, label)| div().flex().child(command_link(command, "found", label, CommandArguments::default(), theme, app)));
     let missing = div().flex().flex_col().children(missing).into_any_element();
-    vec![rings, render_waiting(overview, figures.waiting.as_ref(), theme, app), missing, render_heap(figures, theme, app)]
+    let mut parts = vec![rings];
+    parts.extend(render_content_findings(overview, theme, app));
+    parts.extend([render_waiting(overview, figures.waiting.as_ref(), theme, app), missing, render_heap(figures, theme, app)]);
+    parts
 }
 
 impl Focusable for OverviewView {

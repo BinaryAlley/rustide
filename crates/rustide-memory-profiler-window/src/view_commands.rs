@@ -6,10 +6,11 @@ use rustide_user_interface::{CommandDispatcher, share_argument};
 use rustide_workspace::WantedSet;
 
 use crate::{
+    content_findings::ContentFinding,
     dominator_chart::ChartForm,
     memory_analysis::MemoryAnalysis,
     memory_profiler_service::MemoryProfilerService,
-    profiler_commands::{READS_PROGRAMS, acting, argument, enable, parameter, register_reading},
+    profiler_commands::{READS_PROGRAMS, acting, argument, enable, parameter, register_reading, register_reading_contents},
     profiler_view::ProfilerView,
     row_filter::{KindMode, TypeKind},
     table_kind::TableKind,
@@ -70,6 +71,14 @@ pub(crate) const CLOSE_MENU: CommandId = CommandId::new("memory-profiler.close-m
 pub(crate) const OPEN_WAITING_FOR_FINALIZER: CommandId = CommandId::new("memory-profiler.open-waiting-for-finalizer");
 /// Opens the objects that cannot move (MEMPROF-068).
 pub(crate) const OPEN_PINNED_OBJECTS: CommandId = CommandId::new("memory-profiler.open-pinned-objects");
+/// Opens the objects that nothing holds (MEMPROF-105).
+pub(crate) const OPEN_NOT_HELD: CommandId = CommandId::new("memory-profiler.open-not-held");
+/// Opens the strings with equal texts, or one group of them (MEMPROF-067).
+pub(crate) const OPEN_EQUAL_STRINGS: CommandId = CommandId::new("memory-profiler.open-equal-strings");
+/// Opens the nearly empty arrays (MEMPROF-067).
+pub(crate) const OPEN_EMPTY_ARRAYS: CommandId = CommandId::new("memory-profiler.open-nearly-empty-arrays");
+/// Opens what only delegates hold (MEMPROF-067).
+pub(crate) const OPEN_EVENT_HANDLERS: CommandId = CommandId::new("memory-profiler.open-event-handlers");
 /// The view Dominators (MEMPROF-070).
 pub(crate) const SHOW_DOMINATORS: CommandId = CommandId::new("memory-profiler.show-dominators");
 /// The view Similar Retention (MEMPROF-075).
@@ -91,12 +100,13 @@ pub(crate) const OPEN_SIMILAR: CommandId = CommandId::new("memory-profiler.open-
 /// Moves the border between the two sides of Dominators or of Similar Retention.
 pub(crate) const MOVE_VIEW_SPLITTER: CommandId = CommandId::new("memory-profiler.move-view-splitter");
 /// The findings that are not built yet, with their headings (MEMPROF-067).
-pub(crate) const MISSING_FINDINGS: [(CommandId, &str); 4] = [
-    (CommandId::new("memory-profiler.open-equal-strings"), "Equal strings"),
-    (CommandId::new("memory-profiler.open-nearly-empty-arrays"), "Nearly empty arrays"),
-    (CommandId::new("memory-profiler.open-event-handlers"), "Event handlers that hold objects"),
-    (CommandId::new("memory-profiler.open-bindings"), "Bindings of WPF"),
-];
+pub(crate) const MISSING_FINDINGS: [(CommandId, &str); 1] = [(CommandId::new("memory-profiler.open-bindings"), "Bindings of WPF")];
+
+/// The input of [`OPEN_EQUAL_STRINGS`].
+const GROUP_PARAMETERS: &[CommandParameter] = &[parameter(
+    "group",
+    "The number of a group of strings with the same text, as the overview in the state debug.memory-profiler has it; 1 is the one that wastes the most. Without it, all strings that have an equal one are opened.",
+)];
 
 /// The input of [`OPEN_BLOCK`].
 const BLOCK_PARAMETERS: &[CommandParameter] =
@@ -190,7 +200,19 @@ fn register_openings(app: &mut App, service: &Entity<MemoryProfilerService>) -> 
     let waiting = acting(service, |this, _, context| this.open_found(WantedSet::WaitingForFinalizer, "Waiting for a finalizer", context));
     register_reading(app, Command::new(OPEN_WAITING_FOR_FINALIZER, "Open Objects Waiting for Finalizer"), waiting)?;
     let pinned = acting(service, |this, _, context| this.open_found(WantedSet::Pinned, "Pinned objects", context));
-    register_reading(app, Command::new(OPEN_PINNED_OBJECTS, "Open Pinned Objects"), pinned)
+    register_reading(app, Command::new(OPEN_PINNED_OBJECTS, "Open Pinned Objects"), pinned)?;
+    let not_held = acting(service, |this, _, context| this.open_found(WantedSet::NotHeld, "Objects that nothing holds", context));
+    register_reading(app, Command::new(OPEN_NOT_HELD, "Open Objects That Nothing Holds"), not_held)?;
+    let strings = acting(service, |this, arguments, context| {
+        let group =
+            arguments.get("group").map(|text| text.parse::<usize>().ok().and_then(|number| number.checked_sub(1)).ok_or("group must be a number from 1 on."));
+        this.open_finding(ContentFinding::EqualStrings(group.transpose()?), context)
+    });
+    register_reading_contents(app, Command::new(OPEN_EQUAL_STRINGS, "Open Equal Strings").with_parameters(GROUP_PARAMETERS), strings)?;
+    let arrays = acting(service, |this, _, context| this.open_finding(ContentFinding::EmptyArrays, context));
+    register_reading_contents(app, Command::new(OPEN_EMPTY_ARRAYS, "Open Nearly Empty Arrays"), arrays)?;
+    let handlers = acting(service, |this, _, context| this.open_finding(ContentFinding::EventHandlers, context));
+    register_reading_contents(app, Command::new(OPEN_EVENT_HANDLERS, "Open Objects Held by Event Handlers"), handlers)
 }
 
 /// Registers the commands for the rows of trees and for the paths.

@@ -79,6 +79,27 @@ fn take_snapshot_with_contents_when_the_dump_is_read_should_keep_the_values_and_
     assert!(!left.iter().any(|name| ["program.dmp", "told.heap", "types.layouts"].contains(&name.as_str())), "{left:?}");
 }
 
+/// Covers MEMPROF-067: the empty array is wasted but for nothing, and the window that only the delegate holds retains its title too.
+#[test]
+fn held_by_handlers_when_a_delegate_holds_a_window_should_find_it_and_the_empty_array() {
+    // Arrange
+    let (_computer, profiler, mut session) = session_with(FakeDump::with_findings());
+    session.take_snapshot_with_contents().expect("a snapshot can be taken");
+    FakeMemoryProfiler::settle(&profiler, &mut session);
+    let (heap, progress) = (heap_of(&session), AnalysisProgress::default());
+
+    // Act
+    let handlers = heap.held_by_handlers(5, &progress).expect("all is known");
+    let arrays = heap.nearly_empty_arrays(5, &progress).expect("the contents are there");
+
+    // Assert
+    let [window, title, array] = [0x4000, 0x2000, 0x5000].map(|address| heap.object_at(address).expect("the object is there"));
+    assert_eq!((handlers.objects.only, &handlers.largest), (Some(window), &vec![window]));
+    assert_eq!(handlers.retained_bytes, heap.size_of(window) + heap.size_of(title));
+    let largest: Vec<_> = arrays.largest.iter().map(|found| (found.object, found.wasted_bytes)).collect();
+    assert_eq!((arrays.arrays.only, arrays.wasted_bytes, largest), (Some(array), 4_000, vec![(array, 4_000)]));
+}
+
 /// Covers MEMPROF-084, MEMPROF-100 and MEMPROF-123: a snapshot that is kept has the texts and values in its file, so that nothing is left among the temporary
 /// files, and it is the same after it was opened again.
 #[test]

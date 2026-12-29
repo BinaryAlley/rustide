@@ -6,7 +6,13 @@ use rustide_heap_snapshot::{AnalysisProgress, FillSlice, GenerationFill, HeapGen
 use rustide_workspace::{KeptHeap, MemoryQueryError, WantedSet};
 use serde_json::{Value, json};
 
-use crate::{background_work::BackgroundWork, profiled_session::sentence, table_rows::generation_name, type_text::TypeText};
+use crate::{
+    background_work::BackgroundWork,
+    content_findings::{ContentFinding, ContentFindings, FoundObjects},
+    profiled_session::sentence,
+    table_rows::generation_name,
+    type_text::TypeText,
+};
 
 /// How many parts each ring names, and how many objects a finding (MEMPROF-066, MEMPROF-067).
 const PART_COUNT: usize = 5;
@@ -24,6 +30,12 @@ pub(crate) struct ShownOverview {
     work: Option<BackgroundWork>,
     /// Why they could not be worked out.
     problem: Option<String>,
+    /// What stands out in the texts and values, which takes much longer than the figures and so comes after them.
+    contents: Option<Arc<ContentFindings>>,
+    /// The work on that, and how far it is.
+    contents_work: Option<(BackgroundWork, Arc<AnalysisProgress>)>,
+    /// Why that could not be worked out.
+    contents_problem: Option<String>,
 }
 
 /// What the overview says of a snapshot.
@@ -39,6 +51,8 @@ pub(crate) struct OverviewFigures {
     pub(crate) waiting: Option<WaitingObjects>,
     /// How many objects cannot move, once the roots are known.
     pub(crate) pinned: Option<TypeTotal>,
+    /// How many objects nothing holds, which only a snapshot from a dump has (MEMPROF-105).
+    pub(crate) not_held: Option<TypeTotal>,
     /// How full each part of the heap is.
     pub(crate) fills: Vec<GenerationFill>,
 }
@@ -112,8 +126,9 @@ impl OverviewFigures {
             None
         };
         let pinned = if heap.has_links() { Some(heap.choose(&WantedSet::Pinned, progress)?.total) } else { None };
+        let not_held = if heap.has_contents() && heap.has_links() { Some(heap.choose(&WantedSet::NotHeld, progress)?.total) } else { None };
         let fills = heap.fill(progress)?;
-        Ok(Self { largest_types: largest_parts(heap, heap.type_totals()), total: heap.total(), largest_retained, waiting, pinned, fills })
+        Ok(Self { largest_types: largest_parts(heap, heap.type_totals()), total: heap.total(), largest_retained, waiting, pinned, not_held, fills })
     }
 
     /// Returns the parts of the heap that have a row: all but the youngest, which a full collection has nearly emptied, and what is outside of all.
@@ -150,6 +165,7 @@ impl OverviewFigures {
                 "largest": waiting.largest.iter().map(object).collect::<Vec<_>>(),
             })),
             "pinnedObjects": self.pinned.map(|total| total.object_count),
+            "objectsThatNothingHolds": self.not_held.map(|total| total.object_count),
             "heap": self.shown_fills().map(fill).collect::<Vec<_>>(),
         })
     }
@@ -185,7 +201,7 @@ pub(crate) enum FillPiece {
 impl ShownOverview {
     /// Creates the overview of `heap`, whose figures are not worked out yet.
     pub(crate) const fn new(heap: KeptHeap) -> Self {
-        Self { heap, figures: None, is_stale: true, work: None, problem: None }
+        Self { heap, figures: None, is_stale: true, work: None, problem: None, contents: None, contents_work: None, contents_problem: None }
     }
 
     /// Takes the heap as it is now, `heap`.
@@ -215,6 +231,56 @@ impl ShownOverview {
     /// Ends the work on them, because the overview is not to be seen for now.
     pub(crate) fn rest(&mut self) {
         self.is_stale |= self.work.take().is_some();
+        self.contents_work = None;
+    }
+
+    /// Returns whether the texts and values have to be looked through now: the figures are there, and the heap can tell more than is known.
+    pub(crate) fn needs_contents(&self) -> bool {
+        let is_free = self.contents_work.is_none() && self.contents_problem.is_none() && self.figures.is_some() && self.heap.has_contents();
+        let is_missing = self.contents.as_ref().is_none_or(|found| found.handlers.is_none() && self.heap.type_retained_sizes().is_some());
+        is_free && is_missing
+    }
+
+    /// Returns what stands out in the texts and values, once it is known.
+    pub(crate) fn contents(&self) -> Option<&Arc<ContentFindings>> {
+        self.contents.as_ref()
+    }
+
+    /// Returns why that could not be worked out.
+    pub(crate) fn contents_problem(&self) -> Option<&str> {
+        self.contents_problem.as_deref()
+    }
+
+    /// Returns how far the present step of the work on that is, in percent.
+    pub(crate) fn contents_percent(&self) -> Option<u64> {
+        let (_, progress) = self.contents_work.as_ref()?;
+        progress.done().saturating_mul(100).checked_div(progress.total())
+    }
+
+    /// Takes note of the `work` on that, which `progress` follows.
+    pub(crate) fn begin_contents(&mut self, work: BackgroundWork, progress: Arc<AnalysisProgress>) {
+        self.contents_work = Some((work, progress));
+    }
+
+    /// Takes what was found in the texts and values.
+    pub(crate) fn finish_contents(&mut self, found: Result<ContentFindings, MemoryQueryError>) {
+        self.contents_work = None;
+        match found {
+            Ok(findings) => self.contents = Some(Arc::new(findings)),
+            Err(error) => self.contents_problem = Some(sentence(&error)),
+        }
+    }
+
+    /// Returns the objects of `finding`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the snapshot has no contents, or that they are not looked through yet.
+    pub(crate) fn objects_of(&self, finding: ContentFinding) -> Result<FoundObjects, String> {
+        if !self.heap.has_contents() {
+            return Err("The snapshot has no texts and values. Take Snapshot with Contents takes one that has them.".to_owned());
+        }
+        self.contents.as_ref().ok_or("The texts and values of the snapshot are still being looked through.")?.objects_of(finding)
     }
 
     /// Takes note of the `work` on them, which ends any before it.
@@ -243,7 +309,16 @@ impl ShownOverview {
     /// Returns what a person sees of it (MEMPROF-141).
     pub(crate) fn state(&self) -> Value {
         let is_working = self.work.is_some() || self.is_stale;
-        json!({ "isWorking": is_working, "message": self.message(), "figures": self.figures().map(|figures| figures.state(&self.heap)) })
+        json!({
+            "isWorking": is_working,
+            "message": self.message(),
+            "figures": self.figures().map(|figures| figures.state(&self.heap)),
+            "contents": {
+                "isWorking": self.contents_work.is_some(),
+                "message": self.contents_problem(),
+                "findings": self.contents.as_ref().map(|found| found.state(&self.heap)),
+            },
+        })
     }
 }
 

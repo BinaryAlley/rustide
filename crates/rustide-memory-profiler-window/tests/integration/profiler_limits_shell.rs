@@ -41,7 +41,7 @@ const SECRETS: [&str; 9] = ["wombat", "numbat", "quoll", "echidna", "dunnart", S
 pub(crate) type Arguments<'text> = &'text [(&'text str, &'text str)];
 
 /// The commands that need Read Program Output (MEMPROF-147), each with arguments that name something which there can be.
-pub(crate) const READING: [(&str, Arguments<'static>); 54] = [
+pub(crate) const READING: [(&str, Arguments<'static>); 55] = [
     ("memory-profiler.begin-rename", &[("snapshot", "1")]),
     ("memory-profiler.cancel-rename", &[]),
     ("memory-profiler.choose-snapshot", &[("snapshot", "1")]),
@@ -81,6 +81,7 @@ pub(crate) const READING: [(&str, Arguments<'static>); 54] = [
     ("memory-profiler.open-grouping-menu", &[]),
     ("memory-profiler.open-kinds-menu", &[]),
     ("memory-profiler.open-taking-menu", &[]),
+    ("memory-profiler.open-not-held", &[]),
     ("memory-profiler.close-menu", &[]),
     ("memory-profiler.show-session", &[]),
     ("memory-profiler.zoom-in-graph", &[("time", "10")]),

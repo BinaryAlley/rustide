@@ -12,6 +12,11 @@ pub(crate) fn to_number(place: usize) -> u32 {
     u32::try_from(place).unwrap_or(u32::MAX)
 }
 
+/// Returns `count` as a number of 64 bits.
+pub(crate) fn to_count(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
 /// Returns `bytes` as a number to calculate with. Up to 2^53 it is exact.
 pub(crate) fn bytes_number(bytes: u64) -> f64 {
     let high = u32::try_from(bytes >> 32).unwrap_or(u32::MAX);

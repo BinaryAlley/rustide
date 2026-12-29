@@ -1464,6 +1464,7 @@ const fn dark_metrics() -> ThemeMetrics {
         memory_profiler_condition_unit_width: LogicalPixels::new(70.0),
         memory_profiler_comparison_height: LogicalPixels::new(14.0),
         memory_profiler_fill_height: LogicalPixels::new(14.0),
+        memory_profiler_finding_column_width: LogicalPixels::new(120.0),
         packages_list_fraction: 0.65,
         packages_page_name_size: LogicalPixels::new(15.0),
         packages_heading_size: LogicalPixels::new(18.0),

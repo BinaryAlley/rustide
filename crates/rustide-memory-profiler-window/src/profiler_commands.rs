@@ -6,8 +6,8 @@ use std::rc::Rc;
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, Guarded, MenuItem, ParameterKind, PermissionNeed};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, RegistrationError, SortDirection,
-    register_menu_group, share_argument,
+    AgentPermissions, CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, READ_PROGRAM_MEMORY, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, RegistrationError,
+    SortDirection, register_menu_group, share_argument,
 };
 
 use crate::{memory_analysis::MemoryAnalysis, memory_profiler_service::MemoryProfilerService};
@@ -41,6 +41,10 @@ pub(crate) const ACTS_ON_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&
 /// What an agent needs for everything that shows, searches, chooses or names something of a program, because what comes of it tells what there is
 /// (MEMPROF-147).
 pub(crate) const READS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]);
+
+/// What an agent needs for what comes from the texts and values in the memory of a program (MEMPROF-144).
+const READS_CONTENTS: AgentAccess =
+    AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&READ_PROGRAM_MEMORY)]);
 
 /// Returns an argument of a command.
 pub(crate) const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {
@@ -148,11 +152,30 @@ fn register_table_commands(app: &mut App, service: &Entity<MemoryProfilerService
 ///
 /// Returns [`CommandError::DuplicateId`] when the command is registered already.
 pub(crate) fn register_reading(app: &mut App, command: Command, handler: CommandHandler) -> Result<(), CommandError> {
+    register_guarded(app, command.with_agent_access(READS_PROGRAMS), handler)
+}
+
+/// Registers `command` as [`register_reading`] does, for something that comes from the texts and values of a program: an agent needs the permission for
+/// them too (MEMPROF-144).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the command is registered already.
+pub(crate) fn register_reading_contents(app: &mut App, command: Command, handler: CommandHandler) -> Result<(), CommandError> {
+    register_guarded(app, command.with_agent_access(READS_CONTENTS), handler)
+}
+
+/// Registers `command`, whose reason for a failure only those find in the status bar who may read what is in the memory of programs.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the command is registered already.
+fn register_guarded(app: &mut App, command: Command, handler: CommandHandler) -> Result<(), CommandError> {
     let guarded: CommandHandler = Rc::new(move |arguments, handler_app| {
         let outcome = handler(arguments, handler_app);
         outcome.map_err(|reason| CommandDispatcher::reason_for(handler_app, Guarded::new(reason, Some(&READ_PROGRAM_OUTPUT))))
     });
-    CommandDispatcher::register(app, command.with_agent_access(READS_PROGRAMS), Some(guarded))
+    CommandDispatcher::register(app, command, Some(guarded))
 }
 
 /// Returns a handler that does `work` on what the document in front shows, with the arguments.

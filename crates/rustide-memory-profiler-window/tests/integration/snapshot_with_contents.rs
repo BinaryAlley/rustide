@@ -1,6 +1,7 @@
 //! Integration tests for snapshots with the texts and values of a program: the command that takes one, and who may read them
 //! (specs/debugger/memory-profiler.md).
 
+use gpui::MouseButton;
 use rustide_commands::CommandOutcome;
 use rustide_process_diagnostics::fixtures::FakeHeapRuntime;
 use rustide_user_interface::{READ_PROGRAM_MEMORY, READ_PROGRAM_OUTPUT, RUN_PROGRAMS};
@@ -9,9 +10,10 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::{
+    overview::with_overview,
     profiler_limits_shell::{PROFILER, REFUSED, failure},
     profiler_shell::ProfilerShell,
-    profiler_window::{draw, open_window},
+    profiler_window::{click, draw, open_window},
 };
 
 /// The state with the texts and values of the open object.
@@ -20,14 +22,33 @@ const VALUES: &str = "memory-profiler.values";
 /// Takes a snapshot with contents.
 const TAKE: &str = "memory-profiler.take-snapshot-with-contents";
 
+/// The commands that open what stands out in the texts and values.
+const OPEN_FINDINGS: [&str; 3] = ["memory-profiler.open-equal-strings", "memory-profiler.open-nearly-empty-arrays", "memory-profiler.open-event-handlers"];
+
 /// Returns a shell with a session of a program from whose dump a host reads [`FakeDump`].
 fn shell_with_dump() -> ProfilerShell {
+    shell_with(FakeDump::new())
+}
+
+/// Returns a shell with a session of a program from whose dump a host reads `dump`.
+fn shell_with(dump: FakeDump) -> ProfilerShell {
     let computer = FakeMemoryProfiler::new();
     computer.add_program(30, "Shop", FakeHeapRuntime::refusing(1));
-    computer.set_dump(FakeDump::new());
+    computer.set_dump(dump);
     let shell = ProfilerShell::new(computer).expect("the shell starts");
     shell.open_with_programs(1);
     shell.run("memory-profiler.attach", &[("process", "30")]);
+    shell
+}
+
+/// Returns a shell with the overview of the snapshot of [`FakeDump::with_findings`].
+fn shell_with_findings() -> ProfilerShell {
+    let shell = shell_with(FakeDump::with_findings());
+    shell.run(TAKE, &[]);
+    shell.settle();
+    shell.open_snapshot(0);
+    shell.run("memory-profiler.show-overview", &[]);
+    shell.settle();
     shell
 }
 
@@ -65,6 +86,105 @@ fn take_snapshot_with_contents_when_a_program_is_attached_should_let_a_person_re
     assert_eq!((names, &order["kind"], &order["count"]), (vec![json!("Next"), json!("Count")], &json!("fields"), &json!(2)));
     assert_eq!((&order["values"][0]["value"]["text"], &order["values"][1]["value"]), (&json!(FakeDump::SECRET), &json!(FakeDump::COUNT)));
     assert_eq!((&text["kind"], &text["values"][0]["text"]), (&json!("text"), &json!(FakeDump::SECRET)));
+}
+
+/// Covers MEMPROF-067 and MEMPROF-141: the overview names the equal strings, the empty array and the window that only a delegate holds, and draws them.
+#[test]
+fn show_overview_when_the_snapshot_has_contents_should_show_what_stands_out_in_them() {
+    // Arrange
+    let shell = shell_with_findings();
+    let mut window = open_window(&shell);
+    draw(&mut window);
+
+    // Act
+    let findings = shell.state("/overview/contents/findings");
+
+    // Assert
+    assert_eq!(findings["equalStrings"]["objects"], 2, "{findings}");
+    assert_eq!(findings["equalStrings"]["largest"][0]["text"], json!(format!("\"{}\"", FakeDump::SECRET)));
+    assert_eq!((&findings["nearlyEmptyArrays"]["wastedBytes"], &findings["eventHandlers"]["objects"]), (&json!(4_000), &json!(1)));
+    assert_eq!(findings["eventHandlers"]["largest"][0]["type"], "Shop.Window");
+    let drawn = ["memory-profiler-equal-strings", "memory-profiler-nearly-empty-arrays", "memory-profiler-event-handlers"];
+    assert!(drawn.into_iter().all(|name| window.debug_bounds(name).is_some()));
+}
+
+/// Covers MEMPROF-067: a double-click on a text opens its strings, and the link of a finding with one object opens that object.
+#[test]
+fn open_equal_strings_when_a_finding_is_opened_should_open_its_objects() {
+    // Arrange
+    let shell = shell_with_findings();
+    let mut window = open_window(&shell);
+    draw(&mut window);
+
+    // Act
+    click(&mut window, "memory-profiler-equal-strings-0", MouseButton::Left, 2);
+    shell.settle();
+    let strings = (shell.state("/view"), shell.rows(0, 1).get("rowCount").cloned());
+    let unknown = ["0", "2", "first"].map(|group| shell.run("memory-profiler.open-equal-strings", &[("group", group)]));
+    shell.run("memory-profiler.open-event-handlers", &[]);
+    shell.settle();
+    let held = shell.state("/subject/address");
+    shell.run("memory-profiler.open-nearly-empty-arrays", &[]);
+    shell.settle();
+
+    // Assert
+    assert_eq!(strings, (json!("types"), Some(json!(1))));
+    assert!(unknown.iter().all(|outcome| !failure(outcome).is_empty()), "{unknown:?}");
+    assert_eq!((held, shell.state("/subject/address")), (json!("0x4000"), json!("0x5000")));
+}
+
+/// Covers MEMPROF-067: without contents the overview says how to get them, and the commands say why they cannot do anything.
+#[test]
+fn open_equal_strings_when_the_snapshot_has_no_contents_should_say_why() {
+    // Arrange
+    let shell = with_overview();
+    let mut window = open_window(&shell);
+    draw(&mut window);
+
+    // Act
+    let outcomes = OPEN_FINDINGS.map(|command| shell.run(command, &[]));
+
+    // Assert
+    assert!(outcomes.iter().all(|outcome| failure(outcome).contains("Take Snapshot with Contents")), "{outcomes:?}");
+    assert!(window.debug_bounds("memory-profiler-contents-message").is_some());
+}
+
+/// Covers MEMPROF-068 and MEMPROF-105: the object that nothing holds opens from the overview.
+#[test]
+fn open_not_held_when_the_snapshot_is_of_a_dump_should_open_what_nothing_holds() {
+    // Arrange
+    let shell = shell_with_dump();
+    shell.run(TAKE, &[]);
+    shell.settle();
+    shell.open_snapshot(0);
+    shell.run("memory-profiler.show-overview", &[]);
+    shell.settle();
+    let count = shell.state("/overview/figures/objectsThatNothingHolds");
+
+    // Act
+    shell.run("memory-profiler.open-not-held", &[]);
+    shell.settle();
+
+    // Assert
+    assert_eq!((count, shell.state("/subject/address")), (json!(1), json!("0x4000")));
+}
+
+/// Covers MEMPROF-144 and MEMPROF-147: an agent without Read Program Memory learns nothing of what stands out in the texts and values, and cannot open it.
+#[test]
+fn open_equal_strings_when_an_agent_may_not_read_the_memory_should_be_refused() {
+    // Arrange
+    let shell = shell_with_findings();
+    let permissions = shell.all_but(&[READ_PROGRAM_MEMORY.name]);
+
+    // Act
+    let state = shell.state_for_an_agent(&permissions, PROFILER);
+    let refused = OPEN_FINDINGS.map(|command| shell.run_as_an_agent(&permissions, command, &[]));
+
+    // Assert
+    let contents = &state["overview"]["contents"];
+    assert!(contents["withheld"].as_str().is_some_and(|words| words.contains(READ_PROGRAM_MEMORY.name)), "{contents}");
+    assert_eq!(contents.as_object().map(serde_json::Map::len), Some(1), "{contents}");
+    assert!(refused.iter().all(|outcome| failure(outcome).contains(READ_PROGRAM_MEMORY.name)), "{refused:?}");
 }
 
 /// Covers MEMPROF-106: the arrow at Take Snapshot opens a menu with both kinds of snapshots, and taking one closes it.

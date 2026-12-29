@@ -16,6 +16,12 @@ use crate::{HostConnection, WorkspaceError, fixtures::FakeLanguageHost};
 const TEXT_TYPE: u64 = 0x20;
 /// The type of the orders, which have a reference `Next` and a number `Count`.
 const ORDER_TYPE: u64 = 0x21;
+/// The type of the delegates, which have a reference `_target`.
+const HANDLER_TYPE: u64 = 0x22;
+/// The type of the windows, which have a reference `Title`.
+const WINDOW_TYPE: u64 = 0x23;
+/// The type of the arrays of numbers.
+const NUMBERS_TYPE: u64 = 0x24;
 
 /// What a host reads from the dump of a made-up program of 64 bits, and a host that does that (MEMPROF-104, MEMPROF-113).
 ///
@@ -45,47 +51,22 @@ impl FakeDump {
 
     /// Creates the dump.
     pub fn new() -> Self {
-        let text: Vec<u16> = Self::SECRET.encode_utf16().chain([0]).collect();
-        let length = u32::try_from(text.len()).unwrap_or(1).saturating_sub(1);
-        let text: Vec<u8> = length.to_le_bytes().into_iter().chain(text.into_iter().flat_map(u16::to_le_bytes)).collect();
+        let text = secret_text();
         let order = [&0x2000_u64.to_le_bytes()[..], &Self::COUNT.to_le_bytes(), &[0; 4]].concat();
-        let object = |address, bytes: &[u8], type_id, reference_count| ToldObject {
-            address: ObjectAddress::new(address),
-            size: u64::try_from(bytes.len()).unwrap_or(u64::MAX).saturating_add(16),
-            type_id: RuntimeTypeId::new(type_id),
-            reference_count,
-        };
         let objects = vec![
-            object(0x2000, &text, TEXT_TYPE, 0),
-            object(0x2100, &text, TEXT_TYPE, 0),
-            object(0x3000, &order, ORDER_TYPE, 1),
-            object(0x4000, &text, TEXT_TYPE, 0),
+            object_at(0x2000, &text, TEXT_TYPE, 0),
+            object_at(0x2100, &text, TEXT_TYPE, 0),
+            object_at(0x3000, &order, ORDER_TYPE, 1),
+            object_at(0x4000, &text, TEXT_TYPE, 0),
         ];
-        let kind = |id, name: &str| ToldType {
-            id: RuntimeTypeId::new(id),
-            module_id: RuntimeModuleId::new(0x90),
-            name: name.to_owned(),
-            is_array: false,
-            is_delegate: false,
-            has_finalizer: false,
-        };
         let field =
             ToldStaticField { object: ObjectAddress::new(0x3000), type_id: RuntimeTypeId::new(ORDER_TYPE), name: "s_order".to_owned(), is_of_thread: false };
-        let root = ToldRoot {
-            object: ObjectAddress::new(0x2100),
-            kind: ToldRootKind::Handle,
-            is_pinning: false,
-            is_weak: false,
-            is_interior: false,
-            is_counted: false,
-            method: None,
-        };
         let steps = [
-            FakeHeapStep::Types(vec![kind(TEXT_TYPE, "System.String"), kind(ORDER_TYPE, "Shop.Order")]),
+            FakeHeapStep::Types(vec![type_called(TEXT_TYPE, "System.String"), type_called(ORDER_TYPE, "Shop.Order")]),
             FakeHeapStep::Objects(0, objects),
             FakeHeapStep::References(0, vec![ObjectAddress::new(0x2000)]),
             FakeHeapStep::StaticFields(vec![field]),
-            FakeHeapStep::Roots(0, vec![root]),
+            FakeHeapStep::Roots(0, vec![handle_of(0x2100)]),
             FakeHeapStep::Generation(ToldGeneration { part: HeapPart::Generation2, start: ObjectAddress::new(0x2000), length: 0x3000 }),
         ];
         Self {
@@ -93,6 +74,50 @@ impl FakeDump {
             contents: [&text[..], &text, &order, &text].concat(),
             layouts: [layout_of(TEXT_TYPE, 1, &[]), layout_of(ORDER_TYPE, 0, &[(0, 1, "Next"), (8, 8, "Count")])].concat(),
             counts: (4, 1),
+            refusal: None,
+        }
+    }
+
+    /// Creates the dump of a program in which something stands out (MEMPROF-067): the text [`Self::SECRET`] twice; a delegate in a static field that alone
+    /// holds a window, whose title is one of the texts; and an array of 1,000 numbers, all zero, that a handle holds.
+    pub fn with_findings() -> Self {
+        let text = secret_text();
+        let (handler, window) = (0x4000_u64.to_le_bytes(), 0x2000_u64.to_le_bytes());
+        let numbers = [&1_000_u64.to_le_bytes()[..], &[0; 4_000]].concat();
+        let objects = vec![
+            object_at(0x2000, &text, TEXT_TYPE, 0),
+            object_at(0x2100, &text, TEXT_TYPE, 0),
+            object_at(0x3000, &handler, HANDLER_TYPE, 1),
+            object_at(0x4000, &window, WINDOW_TYPE, 1),
+            object_at(0x5000, &numbers, NUMBERS_TYPE, 0),
+        ];
+        let types = vec![
+            type_called(TEXT_TYPE, "System.String"),
+            ToldType { is_delegate: true, ..type_called(HANDLER_TYPE, "Shop.Handler") },
+            type_called(WINDOW_TYPE, "Shop.Window"),
+            ToldType { is_array: true, ..type_called(NUMBERS_TYPE, "System.Int32[]") },
+        ];
+        let type_id = RuntimeTypeId::new(HANDLER_TYPE);
+        let field = ToldStaticField { object: ObjectAddress::new(0x3000), type_id, name: "s_changed".to_owned(), is_of_thread: false };
+        let steps = [
+            FakeHeapStep::Types(types),
+            FakeHeapStep::Objects(0, objects),
+            FakeHeapStep::References(0, vec![ObjectAddress::new(0x4000), ObjectAddress::new(0x2000)]),
+            FakeHeapStep::StaticFields(vec![field]),
+            FakeHeapStep::Roots(0, vec![handle_of(0x2100), handle_of(0x5000)]),
+            FakeHeapStep::Generation(ToldGeneration { part: HeapPart::Generation2, start: ObjectAddress::new(0x2000), length: 0x5000 }),
+        ];
+        let layouts = [
+            layout_of(TEXT_TYPE, 1, &[]),
+            layout_of(HANDLER_TYPE, 0, &[(0, 1, "_target")]),
+            layout_of(WINDOW_TYPE, 0, &[(0, 1, "Title")]),
+            layout_of(NUMBERS_TYPE, 2, &[(0, 8, "")]),
+        ];
+        Self {
+            heap: FakeHeapStep::file_of(&steps),
+            contents: [&text[..], &text, &handler, &window, &numbers].concat(),
+            layouts: layouts.concat(),
+            counts: (5, 2),
             refusal: None,
         }
     }
@@ -167,9 +192,51 @@ impl Default for FakeDump {
     }
 }
 
+/// Returns the bytes of a string with the text [`FakeDump::SECRET`].
+fn secret_text() -> Vec<u8> {
+    let text: Vec<u16> = FakeDump::SECRET.encode_utf16().chain([0]).collect();
+    let length = u32::try_from(text.len()).unwrap_or(1).saturating_sub(1);
+    length.to_le_bytes().into_iter().chain(text.into_iter().flat_map(u16::to_le_bytes)).collect()
+}
+
+/// Returns the object at `address` with `bytes`, which is of the type `type_id` and has `reference_count` references.
+fn object_at(address: u64, bytes: &[u8], type_id: u64, reference_count: u64) -> ToldObject {
+    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX).saturating_add(16);
+    ToldObject { address: ObjectAddress::new(address), size, type_id: RuntimeTypeId::new(type_id), reference_count }
+}
+
+/// Returns the type `id` called `name`.
+fn type_called(id: u64, name: &str) -> ToldType {
+    ToldType {
+        id: RuntimeTypeId::new(id),
+        module_id: RuntimeModuleId::new(0x90),
+        name: name.to_owned(),
+        is_array: false,
+        is_delegate: false,
+        has_finalizer: false,
+    }
+}
+
+/// Returns a handle that holds the object at `address`.
+const fn handle_of(address: u64) -> ToldRoot {
+    ToldRoot {
+        object: ObjectAddress::new(address),
+        kind: ToldRootKind::Handle,
+        is_pinning: false,
+        is_weak: false,
+        is_interior: false,
+        is_counted: false,
+        method: None,
+    }
+}
+
 /// Returns what a host writes for the type `id` with the number `shape` of its shape and `fields`, each with its place, the number of its kind and its name.
 fn layout_of(id: u64, shape: u8, fields: &[(u32, u8, &str)]) -> Vec<u8> {
-    let (first, element_length) = if shape == 1 { (4_u32, 2_u32) } else { (0, 0) };
+    let (first, element_length) = match shape {
+        1 => (4_u32, 2_u32),
+        2 => (8, 4),
+        _ => (0, 0),
+    };
     let count = u32::try_from(fields.len()).unwrap_or(u32::MAX);
     let mut bytes = [&id.to_le_bytes()[..], &[shape], &first.to_le_bytes(), &element_length.to_le_bytes(), &count.to_le_bytes()].concat();
     for (place, kind, name) in fields {

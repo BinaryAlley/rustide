@@ -249,6 +249,16 @@ impl KeptHeap {
                 HeapSet::listed(ObjectSet::of_chosen(self.objects.objects.types().len(), members)?)
             }
         };
+        self.chosen(set, progress)
+    }
+
+    /// Returns `set` with how large it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemoryQueryError`] when what the set needs is not known, or `progress` is canceled.
+    pub(crate) fn chosen(&self, set: HeapSet, progress: &AnalysisProgress) -> Result<ChosenSet, MemoryQueryError> {
+        let told = self.objects.objects.as_objects();
         let members = self.members(&set)?;
         let mut bytes = 0_u64;
         for (place, object) in members.objects().enumerate() {
@@ -440,7 +450,7 @@ impl KeptHeap {
 
 impl HeapSet {
     /// Creates the set of the objects in `set`.
-    fn listed(set: ObjectSet<'static>) -> Self {
+    pub(crate) fn listed(set: ObjectSet<'static>) -> Self {
         Self(Members::Listed(Arc::new(ListedObjects(set))))
     }
 }

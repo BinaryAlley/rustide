@@ -12,6 +12,8 @@ mod comparison_side;
 mod condition_commands;
 mod condition_dialog;
 mod condition_form;
+mod content_findings;
+mod content_findings_view;
 mod dominator_chart;
 mod dominator_rows;
 mod dominator_view;

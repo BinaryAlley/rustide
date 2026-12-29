@@ -466,6 +466,10 @@ impl MemoryProfilerService {
         let Some(analysis) = self.current() else { return json!({ "document": null }) };
         let analysis = analysis.read(app);
         let mut state = analysis.state();
+        // What was found in the texts and values has some of them in it (MEMPROF-144).
+        if let (Some(contents), Err(withheld)) = (state.pointer_mut("/overview/contents"), AgentPermissions::check_reading(app, &READ_PROGRAM_MEMORY)) {
+            *contents = json!({ "withheld": withheld });
+        }
         let well = self.documents.read(app);
         let view =
             well.documents().iter().find(|entry| entry.path() == analysis.path()).and_then(|entry| entry.view().clone().downcast::<ProfilerDocument>().ok());

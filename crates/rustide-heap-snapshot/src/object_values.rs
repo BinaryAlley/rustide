@@ -98,6 +98,16 @@ impl<'contents> ObjectValues<'contents> {
         self.bytes.get(start..start.checked_add(length)?)
     }
 
+    /// Returns the bytes of the elements of an array and how many each has, or `None` when the object is no array or its elements take no room.
+    pub(crate) fn element_bytes(&self) -> Option<(&'contents [u8], usize)> {
+        if self.layout.shape != ObjectShape::Array || self.layout.element_length == 0 {
+            return None;
+        }
+        let (start, length) = (usize::try_from(self.layout.first).ok()?, usize::try_from(self.layout.element_length).ok()?);
+        let count = usize::try_from(self.element_count()).ok()?;
+        Some((self.bytes.get(start..start.checked_add(count.checked_mul(length)?)?)?, length))
+    }
+
     /// Returns the name of the first field through which the object refers to the one at `target`, or of the element of an array, such as `[3]` or `[3].Key`.
     /// It goes through all elements of an array, which can be millions.
     pub fn name_of_reference(&self, target: u64) -> Option<String> {

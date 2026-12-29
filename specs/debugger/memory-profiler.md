@@ -469,10 +469,21 @@ Each stage is useful by itself.
   | Waiting for a finalizer | objects that only the queue of finalizers still holds (documented P3) | the kind of the root |
   | Bindings of WPF | objects held by the lists of bindings, watched properties and names that WPF keeps, four kinds in the product (documented P3) | names of fields |
 
+  Details (decisions, 2026-12-29): the first three need a snapshot with contents (MEMPROF-106); one without says in one line how
+  to get such a snapshot. They are looked for after the figures of the rings, in the background and with a percentage. The list
+  beside each has the columns Wasted, or Retained, and Count, or Elements; what it does not name is a line with how many more
+  there are. A text is shown in quotation marks with its first 100 characters. An array counts elements, not bytes, as zero,
+  because small numbers have zeros in them too. A handler is a delegate, and what it points to is the object in its field
+  `_target`; an object counts when no root holds it and everything else that refers to it is there only because of it, and a
+  delegate itself never counts. Memory that the dump did not have reads as zeros. The commands are
+  `memory-profiler.open-equal-strings`, with the number of a group or for all, `memory-profiler.open-nearly-empty-arrays` and
+  `memory-profiler.open-event-handlers`.
+
 - **MEMPROF-068** (stage 2) — **How full the heap is** (documented P4; pictures P1, P4). One row each for generation 1,
   generation 2, large, pinned and frozen objects: how many stretches it has, total size, pinned, used and free, and below
   it a bar of that length in which each piece is drawn at its place in one of three colors. The heading opens Generations
-  for all objects. The links Pinned Objects and, for a dump, Objects That Nothing Holds open those sets (documented P4).
+  for all objects. The links Pinned Objects and, for a dump, Objects That Nothing Holds open those sets (documented P4), the
+  second by `memory-profiler.open-not-held` (decision, 2026-12-29).
   From events, pinned means held by a pinning handle or a pinned local variable (N3). They do not tell the frozen objects
   apart, so these are in the row Other of MEMPROF-077 and have none here (decision).
 
@@ -853,6 +864,7 @@ Each stage is useful by itself.
   | `memory-profiler.delete-snapshot`; the answer "Delete" to its question; the answer that closes a document with its snapshots | Delete Files; before exiting also Exit Rustide |
   | `memory-profiler.work-out-retained-sizes` | not possible, user only |
   | `memory-profiler.save-snapshot` for a snapshot with contents | Read Program Output and Read Program Memory |
+  | `memory-profiler.open-equal-strings`, `memory-profiler.open-nearly-empty-arrays`, `memory-profiler.open-event-handlers`; the part `contents` of the overview in `debug.memory-profiler` (decision, 2026-12-29) | Read Program Output and Read Program Memory |
   | every other command of the feature: what shows, searches, filters, sorts, selects, chooses, compares or renames | Read Program Output, because what comes of it tells what there is |
 
   Attaching without a process number takes the selected row. An agent without Read Program Output has to give the number then

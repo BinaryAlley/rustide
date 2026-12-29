@@ -1,7 +1,7 @@
 //! What a document shows of its session: the trail, the views of the subjects in it, and the work on them (MEMPROF-060 to MEMPROF-068, MEMPROF-077 to
 //! MEMPROF-083).
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use gpui::{AppContext as _, Context};
 use rustide_heap_snapshot::{AnalysisProgress, ObjectChange, ObjectNumber, TypeNumber, TypeTotal};
@@ -13,6 +13,7 @@ use rustide_workspace::{
 use crate::{
     background_work::BackgroundWork,
     comparison_side::{ComparisonSide, change_label},
+    content_findings::{ContentFinding, ContentFindings},
     dominator_rows::DominatorRows,
     memory_analysis::MemoryAnalysis,
     numbers::to_place,
@@ -34,6 +35,9 @@ use crate::{
 
 /// Why nothing of a comparison object by object can be opened.
 const NO_COMPARED_OBJECTS: &str = "No comparison object by object is in view.";
+
+/// How long it takes until the overview shows again how far the texts and values are looked through.
+const CONTENTS_PAUSE: Duration = Duration::from_millis(250);
 
 /// What a row stands for that can be opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +254,7 @@ impl MemoryAnalysis {
                     shown.overview = Some(ShownOverview::new(known));
                 }
                 self.work_out_overview(id, context);
+                self.work_out_contents(id, context);
             }
             ProfilerView::Table(kind) => {
                 if let (false, Some(found)) = (shown.tables.contains_key(&kind), content) {
@@ -339,12 +344,47 @@ impl MemoryAnalysis {
                     shown.finish(found);
                     found_context.notify();
                 }
+                this.work_out_contents(id, found_context);
             });
             if is_open.is_err() {
                 tracing::debug!("the document was closed while the figures of a snapshot were worked out");
             }
         });
         overview.begin(BackgroundWork::new(progress, task));
+    }
+
+    /// Looks in the background through the texts and values of the snapshot whose overview is in the block `id`, if it has some and that is not done
+    /// (MEMPROF-067). The figures are shown before.
+    fn work_out_contents(&mut self, id: BlockId, context: &mut Context<'_, Self>) {
+        let Some(overview) = self.trail.block_mut(id).and_then(|block| block.overview.as_mut()).filter(|known| known.needs_contents()) else { return };
+        let (heap, known, progress) = (overview.heap().clone(), overview.contents().map(Arc::clone), Arc::<AnalysisProgress>::default());
+        let asked = Arc::clone(&progress);
+        let working = context.background_spawn(async move { ContentFindings::work_out(&heap, known.as_deref(), &asked) });
+        // It is dropped, and so ends, with the task that waits for the work.
+        let ticking = context.spawn(async move |analysis, task_context| {
+            loop {
+                task_context.background_executor().timer(CONTENTS_PAUSE).await;
+                if analysis.update(task_context, |_, tick_context| tick_context.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        let task = context.spawn(async move |analysis, task_context| {
+            let found = working.await;
+            drop(ticking);
+            let is_open = analysis.update(task_context, |this, found_context| {
+                if let Some(shown) = this.trail.block_mut(id).and_then(|block| block.overview.as_mut()) {
+                    shown.finish_contents(found);
+                    found_context.notify();
+                }
+                // The retained sizes can have come in the meantime.
+                this.work_out_contents(id, found_context);
+            });
+            if is_open.is_err() {
+                tracing::debug!("the document was closed while the texts and values of a snapshot were looked through");
+            }
+        });
+        overview.begin_contents(BackgroundWork::new(Arc::clone(&progress), task), progress);
     }
 
     /// Searches in the background for what holds the object of the block `id`, if that is not known and can be found now. The search ends when the object is
@@ -618,6 +658,22 @@ impl MemoryAnalysis {
         let snapshot = self.trail.shown().find(|(id, _)| *id == parent).and_then(|(_, block)| block.subject.snapshot()).ok_or(missing)?;
         let opening = Opening { parent, snapshot, heap: self.open_heap(snapshot)?, kind: None, text: text.to_owned() };
         self.begin_opening(opening, move |known, progress| known.choose(&wanted, progress), context);
+        Ok(())
+    }
+
+    /// Opens the objects of `finding` in the overview of the snapshot in the trail.
+    ///
+    /// # Errors
+    ///
+    /// Returns that no snapshot is open, or that its texts and values are not there or not looked through.
+    pub(crate) fn open_finding(&mut self, finding: ContentFinding, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let missing = "No snapshot is open.";
+        let parent = self.trail.with_view(ProfilerView::Overview).ok_or(missing)?;
+        let block = self.trail.block_mut(parent).ok_or(missing)?;
+        let (snapshot, overview) = block.subject.snapshot().zip(block.overview.as_ref()).ok_or(missing)?;
+        let (heap, found) = (overview.heap().clone(), overview.objects_of(finding)?);
+        let opening = Opening { parent, snapshot, heap, kind: None, text: finding.heading().to_owned() };
+        self.begin_opening(opening, move |known, progress| found.choose(known, progress), context);
         Ok(())
     }
 
