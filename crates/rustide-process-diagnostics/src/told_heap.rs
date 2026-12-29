@@ -24,6 +24,8 @@ pub(crate) struct HeapFileSummary {
     pub(crate) length: u64,
     /// Where the collection of the snapshot begins in it. Before that only the types count.
     pub(crate) start: u64,
+    /// The number of the collection.
+    pub(crate) collection_number: u32,
     /// How long an address is in the program.
     pub(crate) address_length: AddressLength,
     /// How many objects it has.
@@ -51,6 +53,11 @@ impl ToldHeap {
     /// Returns how many references the objects have. Each leads to an object, but the same one can be led to more than once.
     pub const fn reference_count(&self) -> u64 {
         self.summary.reference_count
+    }
+
+    /// Returns the number of the collection for the snapshot. The objects are where they are after it, and later collections have higher numbers.
+    pub const fn collection_number(&self) -> u32 {
+        self.summary.collection_number
     }
 
     /// Returns how long the program stood still for the snapshot by the clock of its runtime: from when that began to stop the threads until they went on.

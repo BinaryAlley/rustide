@@ -13,12 +13,13 @@ use rustide_process_diagnostics::{ProcessDiagnostics, ProcessDiagnosticsEvents, 
 
 use crate::{
     KeptHeap, MemoryComparison, MemoryComparisonState, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId, MemorySnapshotStage,
-    MemorySnapshotState, OpenedSnapshot, ProfiledProgram, SnapshotCopy,
+    MemorySnapshotState, OpenedSnapshot, ProfiledProgram, SnapshotCopy, UnfollowedError,
     background_drop::drop_in_background,
     characters_in_one_line,
-    memory_comparison::{compare_types, compare_types_by_name},
+    memory_comparison::{ComparedSnapshots, compare_objects, compare_types, compare_types_by_name},
     memory_profiler::ProfilerCore,
     memory_session_news::{NewsKind, SnapshotEnd, SnapshotNews},
+    object_follower::{FollowedSnapshot, ObjectFollower},
     snapshot_budget::WorkSlot,
     snapshot_description::{SnapshotDescription, seconds_of},
     snapshot_taker::{SnapshotTaker, send},
@@ -52,6 +53,8 @@ pub struct MemorySession {
     next_name: u64,
     /// The number of the next work on a snapshot. It is used up also when the work cannot begin.
     next_work: u64,
+    /// What follows the objects from the first snapshot on that was taken when that was wanted (MEMPROF-044).
+    follower: Option<Arc<ObjectFollower>>,
     /// The comparison that is shown.
     comparison: Option<MemoryComparison>,
     /// The number of the next comparison.
@@ -92,6 +95,7 @@ impl MemorySession {
             next_id: 1,
             next_name: 1,
             next_work: 1,
+            follower: None,
             comparison: None,
             next_comparison: 1,
             is_collecting: false,
@@ -155,7 +159,11 @@ impl MemorySession {
         let session_time = clock.session_time();
         let (name, taken_at) = (format!("Snapshot {}", self.next_name), SystemTime::now());
         taker.description = Some(self.description(name.clone(), taken_at));
-        spawn("memory snapshot", move || taker.take(&program, &clock))?;
+        let (follower, oldest) = (self.present_follower(), self.snapshots.first().map_or(id, |snapshot| snapshot.id));
+        spawn("memory snapshot", move || {
+            let followed = follower.map(|follower| FollowedSnapshot::begin(follower, id, oldest, taker.work.analysis()));
+            taker.take(&program, &clock, followed);
+        })?;
         self.snapshots.push(MemorySnapshot {
             id,
             name,
@@ -325,17 +333,26 @@ impl MemorySession {
         let (heap_before, heap_after) = (self.open_heap(before)?, self.open_heap(after)?);
         // Another run of a program gives its types other numbers.
         let compare = if has_opened { compare_types_by_name } else { compare_types };
+        let follower = self.follower.clone();
         let progress = Arc::new(AnalysisProgress::default());
         let (number, news, thread_progress) = (self.next_comparison, self.sender.clone(), Arc::clone(&progress));
         spawn("memory comparison", move || {
-            let result = compare(&heap_before, &heap_after, &thread_progress);
+            let result = compare(&heap_before, &heap_after, &thread_progress).map(|types| {
+                let heaps = (&heap_before, &heap_after);
+                let objects = if has_opened {
+                    Err(UnfollowedError::FromFile)
+                } else {
+                    compare_objects((before, after), heaps, &types, follower.as_deref(), &thread_progress)
+                };
+                ComparedSnapshots { types, objects }
+            });
             // Somebody can have deleted a snapshot meanwhile, which is then freed here.
             drop((heap_before, heap_after));
             send(&news, NewsKind::Compared(number, result.map_err(Into::into)));
         })?;
         self.next_comparison = number.saturating_add(1);
         self.clear_comparison();
-        self.comparison = Some(MemoryComparison { before, after, state: MemoryComparisonState::Working, number, progress });
+        self.comparison = Some(MemoryComparison { before, after, state: MemoryComparisonState::Working, objects: None, number, progress });
         Ok(())
     }
 
@@ -434,6 +451,9 @@ impl MemorySession {
     pub fn detach(&mut self) {
         if self.connection == Connection::Attached {
             self.connection = Connection::Detached;
+            if let Some(follower) = &self.follower {
+                follower.stop(UnfollowedError::Detached);
+            }
         }
         let unfinished = self.snapshots.iter().find(|snapshot| snapshot.work.is_some() && snapshot.missing_before.is_none());
         if let Some(id) = unfinished.map(|snapshot| snapshot.id) {
@@ -463,12 +483,31 @@ impl MemorySession {
             NewsKind::Compared(number, result) => {
                 if let Some(comparison) = self.comparison.as_mut().filter(|comparison| comparison.number == number) {
                     comparison.state = match result {
-                        Ok(rows) => MemoryComparisonState::Finished(rows),
+                        Ok(ComparedSnapshots { types, objects }) => {
+                            comparison.objects = Some(objects);
+                            MemoryComparisonState::Finished(types)
+                        }
                         Err(error) => MemoryComparisonState::Failed(error),
                     };
                 }
             }
         }
+    }
+
+    /// Returns what follows the objects of the next snapshot, or `None` when that is not wanted or there is no thread for it. Then the snapshot is taken
+    /// without.
+    fn present_follower(&mut self) -> Option<Arc<ObjectFollower>> {
+        if !self.core.follows_objects() {
+            if let Some(follower) = &self.follower {
+                follower.stop(UnfollowedError::Off);
+            }
+            return None;
+        }
+        if self.follower.is_none() {
+            let started = ObjectFollower::start(Arc::clone(&self.core), self.program.process_id, self.clock.clone());
+            self.follower = started.inspect_err(|error| tracing::warn!(%error, "the objects are not followed")).ok().map(Arc::new);
+        }
+        self.follower.clone()
     }
 
     /// Begins work on a snapshot with `stage`, and returns it with what does it on a thread.

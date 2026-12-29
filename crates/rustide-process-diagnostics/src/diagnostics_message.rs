@@ -62,6 +62,11 @@ const FULL_COLLECTION_KEYWORDS: u64 = 0x80_0001;
 /// What lets the libraries of .NET tell their counters once a second.
 const COUNTER_ARGUMENTS: &str = "EventCounterIntervalSec=1";
 
+/// The keywords of the events that tell which objects survive a collection (MEMPROF-044): garbage collections, and what survives and moves.
+const SURVIVAL_KEYWORDS: u64 = 0x40_0001;
+/// How much memory the runtime may use for these, in megabytes. More than that are lost, and the program does not wait.
+const SURVIVAL_BUFFER_MEGABYTES: u32 = 64;
+
 /// The code of a runtime that does not know a command.
 pub(crate) const UNKNOWN_COMMAND: u32 = 0x8013_1385;
 /// The codes of a runtime that has not started far enough to answer.
@@ -134,6 +139,11 @@ pub(crate) fn snapshot_request() -> Vec<u8> {
 /// Returns the message that asks for the same as [`snapshot_request`] in the form that every runtime knows. Events that do not fit are lost.
 pub(crate) fn older_snapshot_request() -> Vec<u8> {
     collect_message(SNAPSHOT_BUFFER_MEGABYTES, SNAPSHOT_KEYWORDS, INFORMATIONAL_LEVEL)
+}
+
+/// Returns the message that asks the runtime to tell of each collection what survives it and where that goes (MEMPROF-044).
+pub(crate) fn survival_request() -> Vec<u8> {
+    collect_message(SURVIVAL_BUFFER_MEGABYTES, SURVIVAL_KEYWORDS, INFORMATIONAL_LEVEL)
 }
 
 /// Returns the message that asks the runtime to send its own events with `keyword` up to `level`.

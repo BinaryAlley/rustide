@@ -2,7 +2,7 @@
 
 use std::{cmp::Ordering, ops::Range, sync::Arc, time::UNIX_EPOCH};
 
-use rustide_heap_snapshot::{HeapGeneration, ObjectNumber, TypeComparison, TypeNumber, TypeTotal};
+use rustide_heap_snapshot::{ComparedObjects, HeapGeneration, ObjectNumber, TypeComparison, TypeNumber, TypeTotal};
 use rustide_user_interface::{ListRows, RowExpansion, SortDirection, group_digits, local_time_text};
 use rustide_workspace::{KeptHeap, SetFigures};
 use serde_json::{Map, Value, json};
@@ -195,7 +195,7 @@ impl TableContent {
     fn is_of_wanted_kind(&self, key: RowKey, filter: &RowFilter) -> bool {
         match (self, key) {
             (Self::Types(list), RowKey::Type(number)) => filter.kinds.lets_through(&list.heap, TypeNumber::new(number)),
-            (Self::Comparison { before, after, types }, RowKey::Compared(number)) => numbered(types, number).is_none_or(|row| {
+            (Self::Comparison { before, after, types, .. }, RowKey::Compared(number)) => numbered(types, number).is_none_or(|row| {
                 let in_after = row.type_after.map(|kind| filter.kinds.lets_through(after, kind));
                 in_after.or_else(|| row.type_before.map(|kind| filter.kinds.lets_through(before, kind))).unwrap_or(true)
             }),
@@ -218,13 +218,17 @@ impl TableContent {
             }
             (Self::Types(list), _) => type_value(list, key, column),
             (Self::Objects(heap, _), RowKey::Object(number)) => object_value(heap, ObjectNumber::new(number), column),
-            (Self::Comparison { before, after, .. }, RowKey::Total) => {
-                compared_value(&TypeComparison { type_before: None, type_after: None, before: before.total(), after: after.total() }, column)
+            (Self::Comparison { before, after, objects, .. }, RowKey::Total) => {
+                let types = TypeComparison { type_before: None, type_after: None, before: before.total(), after: after.total() };
+                compared_value(&types, objects.as_ref().map(|known| known.total()), column)
             }
-            (Self::Comparison { before, after, types }, RowKey::Compared(number)) => {
+            (Self::Comparison { before, after, types, objects }, RowKey::Compared(number)) => {
                 let Some(row) = types.get(to_place(number)) else { return CellValue::Text(String::new()) };
                 let named = || row.type_after.map(|kind| TypeText::of(after, kind)).or_else(|| Some(TypeText::of(before, row.type_before?)));
-                if column == TableColumn::Name { named().map_or_else(|| CellValue::Text(String::new()), CellValue::Type) } else { compared_value(row, column) }
+                if column == TableColumn::Name {
+                    return named().map_or_else(|| CellValue::Text(String::new()), CellValue::Type);
+                }
+                compared_value(row, objects.as_ref().and_then(|known| known.row(to_place(number))), column)
             }
             (Self::Generations(list), RowKey::Generation(number)) => generation_value(list, number, column),
             (Self::References(tree, _), RowKey::Node(number)) => node_value(tree, number, column),
@@ -523,9 +527,12 @@ fn total_value(total: TypeTotal, retained: Option<u64>, column: TableColumn) -> 
     }
 }
 
-/// Returns what the row `types` of a comparison says in a `column` with a number.
-fn compared_value(types: &TypeComparison, column: TableColumn) -> CellValue {
-    if column == TableColumn::ObjectsBefore {
+/// Returns what the row `types` of a comparison says in a `column` with a number. `objects` are those of its objects that survived, are new and are dead.
+fn compared_value(types: &TypeComparison, objects: Option<&ComparedObjects>, column: TableColumn) -> CellValue {
+    if let Some((change, is_bytes)) = column.compared_set() {
+        let total = objects.map(|known| known.of(change));
+        CellValue::Number(total.map(|known| if is_bytes { known.bytes } else { known.object_count }))
+    } else if column == TableColumn::ObjectsBefore {
         CellValue::Number(Some(types.before.object_count))
     } else if column == TableColumn::ObjectsAfter {
         CellValue::Number(Some(types.after.object_count))

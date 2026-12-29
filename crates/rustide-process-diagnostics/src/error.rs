@@ -1,4 +1,4 @@
-//! The [`ProcessDiagnosticsError`] and [`HeapSnapshotError`] types.
+//! The [`ProcessDiagnosticsError`], [`HeapSnapshotError`] and [`SurvivalError`] types.
 
 use std::{io, time::Duration};
 
@@ -87,6 +87,38 @@ pub enum HeapSnapshotError {
         /// What is wrong with it.
         reason: String,
     },
+}
+
+/// Why it is not known any more which objects survive the collections of a program. The messages can be shown to the user (MEMPROF-044).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SurvivalError {
+    /// The runtime cannot be asked, or what it sent makes no sense.
+    #[error("{error}")]
+    Runtime {
+        /// What is wrong with it.
+        error: ProcessDiagnosticsError,
+    },
+    /// Events are missing.
+    #[error("some of what the .NET runtime of the program told about its garbage collections was lost")]
+    EventsLost,
+    /// The runtime has left out survivors without saying so.
+    #[error("a garbage collection had more survivors than the .NET runtime of the program can tell reliably")]
+    SurvivorsLeftOut,
+    /// What the runtime told contradicts itself.
+    #[error("what the .NET runtime of the program told about its garbage collections contradicts itself: {problem}")]
+    Contradiction {
+        /// What does not fit.
+        problem: &'static str,
+    },
+    /// There are more stretches than may be kept.
+    #[error("the garbage collections of the program have more than {limit} pieces of memory to follow")]
+    TooMany {
+        /// How many there may be.
+        limit: usize,
+    },
+    /// The program has ended or its runtime tells nothing more.
+    #[error("the .NET runtime of the program tells nothing more about its garbage collections")]
+    Stopped,
 }
 
 impl From<io::Error> for HeapSnapshotError {

@@ -284,7 +284,7 @@ impl ShownTable {
             (false, _) => "Nothing matches the filter.",
             (true, TableKind::Programs) => "No .NET program was found that Rustide can attach to.",
             (true, TableKind::Dominators) => "No root holds any of these objects.",
-            (true, TableKind::Types | TableKind::Comparison | TableKind::Similar) => "There are no objects.",
+            (true, TableKind::Types | TableKind::Comparison | TableKind::ComparedObjects | TableKind::Similar) => "There are no objects.",
             (true, TableKind::Objects) => "There are no objects of this type.",
             (true, TableKind::Generations) => "The runtime did not tell the parts of the heap.",
             (true, TableKind::RefersTo) => "The object refers to no other.",

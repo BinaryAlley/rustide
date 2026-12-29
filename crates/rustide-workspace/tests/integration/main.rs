@@ -21,6 +21,7 @@ mod memory_session_cancellation;
 mod memory_session_limits;
 mod memory_session_requests;
 mod navigation_history;
+mod object_following;
 mod output_line_kinds;
 mod output_text;
 mod package_host_stop;

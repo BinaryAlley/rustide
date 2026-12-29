@@ -24,9 +24,11 @@ pub(crate) fn table_content(kind: TableKind, metrics: &ThemeMetrics) -> ColumnLi
     }
 }
 
-/// Returns whether the number in `column` of the row at `position` opens the objects that it counts (MEMPROF-042).
+/// Returns whether the number in `column` of the row at `position` opens the objects that it counts (MEMPROF-042, MEMPROF-043).
 fn is_link(rows: &TableRows, position: usize, column: TableColumn) -> bool {
-    matches!(column, TableColumn::ObjectsBefore | TableColumn::ObjectsAfter) && matches!(rows.key_at(position), Some(RowKey::Compared(_)))
+    // The sums of all types can be opened by what has become of the objects (MEMPROF-043).
+    column.compared_set().is_some()
+        || matches!(column, TableColumn::ObjectsBefore | TableColumn::ObjectsAfter) && matches!(rows.key_at(position), Some(RowKey::Compared(_)))
 }
 
 /// Returns the place of the color that the row at `position` has in the chart beside the table (MEMPROF-071).

@@ -31,7 +31,10 @@ use std::{
     collections::{BTreeSet, VecDeque},
     io,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
     time::{Duration, Instant},
 };
 
@@ -39,10 +42,11 @@ use parking_lot::{Condvar, Mutex};
 use rustide_platform::ProcessUsage;
 
 use crate::{
-    HeapSnapshotCapture, HeapSnapshotEvents, HeapSnapshotLimit, SessionClock,
+    HeapSnapshotCapture, HeapSnapshotEvents, HeapSnapshotLimit, SessionClock, SurvivalEvent, SurvivalWatch,
     fixtures::{FakeHeapStep, FakeHeapTrace, FakeTrace, FakeTraceEvent},
     heap_snapshot_limits::HeapSnapshotLimits,
     measured_process::{MeasuredProcess, RuntimeConnection},
+    survival_limits::SurvivalLimits,
 };
 
 /// What every message begins with.
@@ -53,6 +57,8 @@ const SHORT_WAIT: Duration = Duration::from_millis(5);
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The keyword that makes a runtime collect at once.
 const COLLECT_NOW: u64 = 0x80_0000;
+/// The keyword that makes a runtime tell what survives a collection and is moved by it.
+const SURVIVORS: u64 = 0x40_0000;
 /// The code for a command that the runtime does not know.
 const UNKNOWN_COMMAND: u32 = 0x8013_1385;
 /// The code of a runtime that has not started far enough.
@@ -91,6 +97,11 @@ impl FakeHeapRequest {
     pub const fn is_for_snapshot(&self) -> bool {
         matches!(self, Self::Collect { keywords, .. } if *keywords & COLLECT_NOW != 0)
     }
+
+    /// Returns whether this asks only for what survives collections.
+    pub const fn is_for_survivors(&self) -> bool {
+        matches!(self, Self::Collect { keywords, .. } if *keywords & SURVIVORS != 0 && *keywords & COLLECT_NOW == 0)
+    }
 }
 
 /// What a [`FakeHeapRuntime`] does when it is asked for a heap snapshot.
@@ -112,6 +123,8 @@ pub struct FakeHeapRuntime {
     state: Arc<Mutex<RuntimeState>>,
     /// What it does when it is asked for a snapshot.
     answer: SnapshotAnswer,
+    /// What it sends when it is asked for the survivors of its collections, if it does.
+    survivors: Option<Vec<u8>>,
     /// Whether anybody listens.
     is_listening: bool,
     /// Whether it ever answers.
@@ -171,6 +184,24 @@ impl FakeHeapRuntime {
     /// Creates a runtime that takes every connection and never says anything.
     pub fn silent() -> Self {
         Self { is_answering: false, ..Self::telling(&[]) }
+    }
+
+    /// Lets it tell `steps` about its collections when it is asked what survives them, after which it is quiet.
+    #[must_use]
+    pub fn with_survivors(self, steps: &[FakeHeapStep]) -> Self {
+        Self { survivors: Some(FakeHeapTrace::new(8).with_steps(steps).into_bytes()), ..self }
+    }
+
+    /// Starts to listen to what survives its collections, with short waits. Returns what ends it and what it tells.
+    pub fn watch_survivors(&self, clock: &SessionClock) -> (SurvivalWatch, Receiver<SurvivalEvent>) {
+        let (sender, receiver) = mpsc::channel();
+        let limits = SurvivalLimits { access: self.limits.access(), begin_limit: self.limits.begin_limit, quiet_time: SHORT_WAIT, ..SurvivalLimits::default() };
+        let runtime = self.clone();
+        let tell = move |event| {
+            // A test that has seen enough does not listen any more.
+            let _is_heard: bool = sender.send(event).is_ok();
+        };
+        (SurvivalWatch::start_with(clock, limits, tell, move || Some(Arc::new(runtime))), receiver)
     }
 
     /// Makes it a runtime from before .NET 11.
@@ -288,7 +319,7 @@ impl FakeHeapRuntime {
             silence_limit: hour,
             ..HeapSnapshotLimits::default()
         };
-        Self { state: Arc::default(), answer, is_listening: true, is_answering: true, knows_newest_form: true, limits }
+        Self { state: Arc::default(), answer, survivors: None, is_listening: true, is_answering: true, knows_newest_form: true, limits }
     }
 }
 
@@ -328,6 +359,7 @@ impl FakeHeapConnection {
         let mut state = self.runtime.state.lock();
         let number = 100 + u64::try_from(state.requests.len()).unwrap_or(u64::MAX);
         let is_for_snapshot = parsed.is_for_snapshot();
+        let survivors = self.runtime.survivors.as_ref().filter(|_| parsed.is_for_survivors());
         let (bytes, given_session) = match &mut parsed {
             FakeHeapRequest::Nonsense(_) => (refusal(0x8013_1384), None),
             FakeHeapRequest::Stop(stopped) => {
@@ -341,7 +373,7 @@ impl FakeHeapConnection {
             FakeHeapRequest::Collect { command: 7, .. } if !self.runtime.knows_newest_form => (refusal(UNKNOWN_COMMAND), None),
             FakeHeapRequest::Collect { session, .. } if !is_for_snapshot => {
                 *session = Some(number);
-                ([success(number), short_stream()].concat(), Some(number))
+                ([success(number), survivors.cloned().unwrap_or_else(short_stream)].concat(), Some(number))
             }
             FakeHeapRequest::Collect { session, .. } => match &self.runtime.answer {
                 SnapshotAnswer::Refuses(code) => (refusal(*code), None),

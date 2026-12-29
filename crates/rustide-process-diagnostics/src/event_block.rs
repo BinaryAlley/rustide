@@ -20,6 +20,8 @@ const HAS_STACK: u8 = 1 << 3;
 const HAS_ACTIVITY: u8 = 1 << 4;
 /// Set when an event names an activity that has to do with it.
 const HAS_RELATED_ACTIVITY: u8 = 1 << 5;
+/// Set when no event behind this one in the stream has happened before it.
+const IS_SORTED: u8 = 1 << 6;
 /// Set when an event names the length of its fields.
 const HAS_LENGTH: u8 = 1 << 7;
 
@@ -39,6 +41,8 @@ pub(crate) struct TraceEvent<'block> {
     pub(crate) thread_id: u64,
     /// When it happened, in ticks of the runtime's clock.
     pub(crate) ticks: i64,
+    /// Whether no event behind it in the stream has happened before it.
+    pub(crate) is_sorted: bool,
     /// Its fields.
     pub(crate) payload: &'block [u8],
 }
@@ -89,7 +93,7 @@ pub(crate) fn for_each_event<End: From<TraceEnd>>(block: &[u8], mut take: impl F
         if flags & HAS_LENGTH != 0 {
             length = usize::try_from(cursor.variable_number()?).map_err(|_| TraceEnd::Unreadable("an event is too large"))?;
         }
-        take(TraceEvent { kind, writer_id, number, thread_id, ticks, payload: cursor.bytes(length)? })?;
+        take(TraceEvent { kind, writer_id, number, thread_id, ticks, is_sorted: flags & IS_SORTED != 0, payload: cursor.bytes(length)? })?;
     }
     Ok(())
 }

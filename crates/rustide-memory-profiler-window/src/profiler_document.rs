@@ -292,7 +292,7 @@ pub(crate) fn view_tabs(analysis: &MemoryAnalysis) -> Vec<ToolWindowTab> {
         Some(Subject::Programs | Subject::Comparison(_)) | None => Vec::new(),
     };
     if analysis.comparison().is_some() {
-        views.push((SHOW_COMPARISON, "Comparison", table(TableKind::Comparison)));
+        views.push((SHOW_COMPARISON, "Comparison", table(analysis.comparison_kind())));
     }
     let present = analysis.view();
     views.into_iter().map(|(command, label, view)| ToolWindowTab::new(command, label).selected(present == Some(view))).collect()

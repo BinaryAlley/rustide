@@ -66,7 +66,11 @@ impl MemoryAnalysis {
         let (before, after) = (self.snapshot_name(comparison.before()), self.snapshot_name(comparison.after()));
         Some(match comparison.state() {
             MemoryComparisonState::Working => format!("{before} and {after} are being compared..."),
-            MemoryComparisonState::Finished(_) => format!("What has changed from {before} to {after}, by type."),
+            MemoryComparisonState::Finished(_) => match comparison.objects() {
+                Some(Err(reason)) => format!("What has changed from {before} to {after}, by type. {}", sentence(reason)),
+                Some(Ok(_)) => format!("Which objects have survived from {before} to {after}, which are new and which are dead."),
+                None => format!("What has changed from {before} to {after}, by type."),
+            },
             MemoryComparisonState::Failed(error) => format!("{before} and {after} could not be compared. {}", sentence(error)),
         })
     }
@@ -156,7 +160,19 @@ impl MemoryAnalysis {
             MemoryComparisonState::Finished(_) => ("finished", None),
             MemoryComparisonState::Failed(error) => ("failed", Some(sentence(error))),
         };
-        json!({ "before": comparison.before().get(), "after": comparison.after().get(), "state": state, "problem": problem })
+        let objects = comparison.objects();
+        let sums = comparison.object_sums();
+        json!({
+            "before": comparison.before().get(),
+            "after": comparison.after().get(),
+            "state": state,
+            "problem": problem,
+            "isByObject": objects.map(|known| known.is_ok()),
+            "byTypeBecause": objects.and_then(Result::err).map(|reason| sentence(reason)),
+            "survivedBytes": sums.map(|known| known.survived_bytes),
+            "newBytes": sums.map(|known| known.new_bytes),
+            "deadBytes": sums.map(|known| known.dead_bytes),
+        })
     }
 
     /// Returns what a person sees of the document but the rows of its table (MEMPROF-141).

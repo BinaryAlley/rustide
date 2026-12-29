@@ -171,6 +171,7 @@ fn open_when_the_heap_was_told_should_give_everything_that_the_runtime_told() {
                 | FakeHeapStep::At(_)
                 | FakeHeapStep::SequencePoint
                 | FakeHeapStep::SequencePointWith(_)
+                | FakeHeapStep::Settled
                 | FakeHeapStep::EmptyPart(..) => continue,
             };
             assert!(read.contains(&told), "addresses of {address_length} bytes: {told:?} is not in {read:?}");

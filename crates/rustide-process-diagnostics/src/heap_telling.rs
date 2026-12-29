@@ -138,6 +138,7 @@ impl HeapTelling {
         let summary = HeapFileSummary {
             length: file.length(),
             start: collection.file_start,
+            collection_number: collection.number,
             address_length,
             object_count: collection.object_count,
             reference_count: collection.told_references,

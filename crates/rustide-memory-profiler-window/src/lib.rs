@@ -15,6 +15,7 @@ mod condition_form;
 mod dominator_chart;
 mod dominator_rows;
 mod dominator_view;
+mod following_setting;
 mod graph_area;
 mod graph_commands;
 mod graph_painter;

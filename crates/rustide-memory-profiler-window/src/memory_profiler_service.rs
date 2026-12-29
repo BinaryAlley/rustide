@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::{
     condition_commands::register_condition_commands,
+    following_setting::register_following_setting,
     graph_commands::register_graph_commands,
     memory_analysis::MemoryAnalysis,
     profiled_session::{SessionOrigin, sentence},
@@ -106,13 +107,14 @@ pub fn register_memory_profiler(
     register_condition_commands(app, &service)?;
     register_profiler_columns(app)?;
     register_storage_settings(app)?;
+    register_following_setting(app)?;
     register_snapshot_files(app, &service)?;
     AgentPermissions::need_for_reading(app, &READ_PROGRAM_OUTPUT);
     let read = service.clone();
     StateRegistry::register(
         app,
         PROFILER_STATE,
-        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows, and the snapshots kept from earlier sessions, each with the name by which memory-profiler.open-kept opens it and when it was taken, in seconds since 1970; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison; the trail of what was opened from what, with the number by which the commands know each block, its size, and which is the present one, none of them while the page of the session is shown; which view is shown, of what, and which others there are; whether objects are being looked for that will be opened then, and why none were; the open menu; in the overview what is largest, what waits for a finalizer and how full each part of the heap is; which path to a root is shown and how many there are; its table with the filter, the columns in the order shown and how wide each is in pixels, with null for the one that takes the rest, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
+        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows, and the snapshots kept from earlier sessions, each with the name by which memory-profiler.open-kept opens it and when it was taken, in seconds since 1970; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison, with whether it is one object by object and why not, and then how many bytes have survived, are new and are dead; the trail of what was opened from what, with the number by which the commands know each block, its size, and which is the present one, none of them while the page of the session is shown; which view is shown, of what, and which others there are; whether objects are being looked for that will be opened then, and why none were; the open menu; in the overview what is largest, what waits for a finalizer and how full each part of the heap is; which path to a root is shown and how many there are; its table with the filter, the columns in the order shown and how wide each is in pixels, with null for the one that takes the rest, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
         Rc::new(move |reader_app| read.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;

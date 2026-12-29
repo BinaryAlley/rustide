@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, PermissionNeed};
+use rustide_heap_snapshot::ObjectChange;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DELETE_FILES, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, READ_PROGRAM_OUTPUT,
     RegistrationError, group_digits,
@@ -11,12 +12,13 @@ use rustide_user_interface::{
 use rustide_workspace::MemorySnapshotId;
 
 use crate::{
-    comparison_side::ComparisonSide,
+    comparison_side::{CHANGES, ComparisonSide},
     memory_analysis::MemoryAnalysis,
     memory_profiler_service::MemoryProfilerService,
     profiler_commands::{ACTS_ON_PROGRAMS, NOT_OPEN, acting, argument, check_current, enable, parameter, register_reading},
     profiler_view::ProfilerView,
     table_kind::TableKind,
+    table_rows::RowKey,
     view_commands::register_view_commands,
 };
 
@@ -48,6 +50,8 @@ pub(crate) const CLEAR_COMPARISON: CommandId = CommandId::new("memory-profiler.c
 pub(crate) const OPEN_SNAPSHOT: CommandId = CommandId::new("memory-profiler.open-snapshot");
 /// Shows the objects of a type (MEMPROF-042, MEMPROF-052).
 pub(crate) const OPEN_TYPE: CommandId = CommandId::new("memory-profiler.open-type");
+/// Shows the objects of a comparison that have survived, are new or are dead (MEMPROF-043).
+pub(crate) const OPEN_COMPARED: CommandId = CommandId::new("memory-profiler.open-compared");
 /// Shows what holds an object (MEMPROF-055).
 pub(crate) const OPEN_OBJECT: CommandId = CommandId::new("memory-profiler.open-object");
 /// Goes to the declaration of a type (MEMPROF-052).
@@ -84,6 +88,23 @@ const DELETE_QUESTION: QuestionKind = QuestionKind {
     user_only: None,
 };
 
+/// The answer that opens surviving objects in the older snapshot. What is in snapshots is only for agents that may read it.
+const IN_OLDER: QuestionAnswer = QuestionAnswer { id: "before", permissions: &[&READ_PROGRAM_OUTPUT], is_default: false, is_way_out: false };
+
+/// The answer that opens them in the newer one.
+const IN_NEWER: QuestionAnswer = QuestionAnswer { id: "after", permissions: &[&READ_PROGRAM_OUTPUT], is_default: true, is_way_out: false };
+
+/// The answer that opens nothing.
+const OPEN_NONE: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: false, is_way_out: true };
+
+/// In which snapshot objects are opened that both have (MEMPROF-043).
+const SIDE_QUESTION: QuestionKind = QuestionKind {
+    id: "memory-profiler.choose-compared-snapshot",
+    description: "In which of two compared snapshots the surviving objects are opened.",
+    answers: &[IN_OLDER, IN_NEWER, OPEN_NONE],
+    user_only: None,
+};
+
 /// The value of the input of [`TAKE_SNAPSHOT`] for the program of the debugging session.
 const DEBUGGED: &str = "debugged";
 
@@ -109,6 +130,16 @@ const TYPE_PARAMETERS: &[CommandParameter] = &[
     parameter("side", "In a comparison, before for the objects of the older snapshot, or after. Without it, it is after, unless there are none of the type."),
 ];
 
+/// The inputs of [`OPEN_COMPARED`].
+const COMPARED_PARAMETERS: &[CommandParameter] = &[
+    parameter("set", "Which objects: surviving, new or dead. It has to be given."),
+    parameter("row", "The name of the row, as the state memory-profiler.rows has it. Without it, it is the selected row."),
+    parameter(
+        "side",
+        "For surviving objects, before to open them in the older snapshot, or after. Without it, Rustide asks. New ones are only after, dead ones only before.",
+    ),
+];
+
 /// The input of [`GO_TO_SOURCE`].
 const SOURCE_PARAMETERS: &[CommandParameter] =
     &[parameter("row", "The name of the row in the table of types, as the state memory-profiler.rows has it. Without it, it is the selected one.")];
@@ -128,6 +159,7 @@ const STRETCH_PARAMETERS: &[CommandParameter] =
 /// Returns a [`RegistrationError`] when one of them is registered already.
 pub(crate) fn register_snapshot_commands(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), RegistrationError> {
     QuestionService::register(app, DELETE_QUESTION)?;
+    QuestionService::register(app, SIDE_QUESTION)?;
     register_work(app, service)?;
     register_names(app, service)?;
     register_comparing(app, service)?;
@@ -214,6 +246,7 @@ fn register_views(app: &mut App, service: &Entity<MemoryProfilerService>) -> Res
         this.open_type(arguments.get("row"), side, context)
     });
     register_reading(app, Command::new(OPEN_TYPE, "Open Objects of Type").with_parameters(TYPE_PARAMETERS), open_type)?;
+    register_opening_compared(app, service)?;
     let views = [
         (SHOW_TYPES, "Show Types of Memory Snapshot", ProfilerView::Table(TableKind::Types)),
         (SHOW_OBJECTS, "Show Objects of Memory Snapshot", ProfilerView::Table(TableKind::Objects)),
@@ -240,6 +273,49 @@ fn register_views(app: &mut App, service: &Entity<MemoryProfilerService>) -> Res
     let selecting = service.clone();
     CommandDispatcher::set_enablement(app, GO_TO_SOURCE, Rc::new(move |enabled_app| selecting.read(enabled_app).can_go_to_source(enabled_app)));
     Ok(())
+}
+
+/// Registers the command that opens the objects behind a number of a comparison object by object.
+fn register_opening_compared(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let opened = service.clone();
+    let open: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let analysis = opened.read(handler_app).current().cloned().ok_or(NOT_OPEN)?;
+        let set = argument(arguments, "set")?;
+        let change = CHANGES.into_iter().find(|(name, _)| *name == set).map(|(_, change)| change).ok_or("set must be surviving, new or dead.")?;
+        let side = arguments.get("side").map(|name| ComparisonSide::from_name(name).ok_or("side must be before or after.")).transpose()?;
+        // The selection can be another one when the question is answered.
+        let row = analysis.read(handler_app).compared_row(arguments.get("row"), change)?;
+        match side.or_else(|| ComparisonSide::only_one_with(change)) {
+            Some(known) => analysis.update(handler_app, |this, context| this.open_compared((row, change), known, context)),
+            None => ask_and_open(&analysis, (row, change), handler_app),
+        }
+    });
+    register_reading(app, Command::new(OPEN_COMPARED, "Open Compared Objects").with_parameters(COMPARED_PARAMETERS), open)
+}
+
+/// Opens the objects of `row` that have become `change`, which both snapshots have, after the question in which of them (MEMPROF-043).
+///
+/// # Errors
+///
+/// Returns why nobody can be asked now.
+fn ask_and_open(analysis: &Entity<MemoryAnalysis>, row: (RowKey, ObjectChange), app: &mut App) -> Result<(), String> {
+    let question = Question {
+        kind: SIDE_QUESTION.id,
+        origin: CommandDispatcher::origin(app),
+        title: "Open Surviving Objects".into(),
+        text: "Both snapshots have these objects. What refers to them can be different in each. Which snapshot should they be opened in?".into(),
+        items: Vec::new(),
+        note: None,
+        labels: vec![(IN_OLDER.id, "Older Snapshot".into()), (IN_NEWER.id, "Newer Snapshot".into()), (OPEN_NONE.id, "Cancel".into())],
+    };
+    let asked = analysis.clone();
+    let asking = QuestionService::ask(app, question, move |answer, answer_app| {
+        if let Some(side) = ComparisonSide::from_name(answer) {
+            let outcome = asked.update(answer_app, |this, context| this.open_compared(row, side, context));
+            tracing::debug!(?outcome, "surviving objects were to be opened");
+        }
+    });
+    asking.map(drop).map_err(|error| error.to_string())
 }
 
 /// Returns a handler that does `work` on the snapshot that its argument names.

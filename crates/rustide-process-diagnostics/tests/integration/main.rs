@@ -5,3 +5,4 @@ mod hostile_input;
 mod managed_memory;
 mod process_diagnostics;
 mod real_program;
+mod survival_watch;

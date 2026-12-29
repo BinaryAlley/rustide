@@ -186,7 +186,13 @@ impl FakeTrace {
     /// Adds a sequence point: for each thread the number of the last event that it has tried to write.
     #[must_use]
     pub fn with_sequence_point(self, last_numbers: &[(u64, u32)]) -> Self {
-        let mut content = 0_i64.to_le_bytes().to_vec();
+        self.with_sequence_point_at(0, last_numbers)
+    }
+
+    /// Adds a sequence point as [`Self::with_sequence_point`] does, which says that nothing follows that has happened before `ticks`.
+    #[must_use]
+    pub fn with_sequence_point_at(self, ticks: i64, last_numbers: &[(u64, u32)]) -> Self {
+        let mut content = ticks.to_le_bytes().to_vec();
         content.extend(u32::try_from(last_numbers.len()).unwrap_or(u32::MAX).to_le_bytes());
         for (thread_id, number) in last_numbers {
             content.extend(thread_id.to_le_bytes());

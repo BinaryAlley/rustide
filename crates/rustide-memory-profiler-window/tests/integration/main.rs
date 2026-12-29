@@ -1,6 +1,7 @@
 //! Integration tests for the public API of `rustide-memory-profiler-window`.
 
 mod columns;
+mod compared_objects;
 mod dominators;
 mod going_to_source;
 mod grouping;

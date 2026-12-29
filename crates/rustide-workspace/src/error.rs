@@ -2,7 +2,8 @@
 //! [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`], [`RecentSolutionsFileError`], [`ProjectChoicesFileError`],
 //! [`BreakpointsFileError`], [`SharedBreakpointsFileError`],
 //! [`BreakpointSettingsError`], [`SolutionStateError`], [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`],
-//! [`PackageReferencesError`], [`LaunchSettingsError`], [`LimitedReadError`], [`DebugSessionError`], [`MemorySnapshotError`], [`MemorySessionError`] and
+//! [`PackageReferencesError`], [`LaunchSettingsError`], [`LimitedReadError`], [`DebugSessionError`], [`MemorySnapshotError`], [`MemorySessionError`],
+//! [`UnfollowedError`] and
 //! [`MemoryQueryError`] types.
 
 use std::{
@@ -271,6 +272,42 @@ pub enum MemorySessionError {
     #[error("the retained sizes of the snapshot are not missing")]
     NothingMissing,
     /// The operating system gave no thread to work on.
+    #[error("no thread could be started: {reason}")]
+    NoThread {
+        /// What the operating system reported.
+        reason: String,
+    },
+}
+
+/// Why it is not known which objects of two snapshots are the same (MEMPROF-044). The messages can be shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum UnfollowedError {
+    /// Nobody has followed the objects, because the user does not want it.
+    #[error("the objects were not followed between the two snapshots; the setting Follow Objects does that for later snapshots")]
+    Off,
+    /// One of the snapshots comes from a file, whose objects have nothing to do with those of the session (MEMPROF-045).
+    #[error("one of the snapshots comes from a file, and only objects of the same session can be followed")]
+    FromFile,
+    /// The session is no longer attached to the program.
+    #[error("the session is no longer attached to the program")]
+    Detached,
+    /// The runtime did not tell in time what the collection of a snapshot has done.
+    #[error("the program did not tell in time which objects the collection for a snapshot has moved")]
+    Untold,
+    /// It is not known what survived a collection between them.
+    #[error("{error}")]
+    Survival {
+        /// What went wrong.
+        error: rustide_process_diagnostics::SurvivalError,
+    },
+    /// The survivors cannot be worked out.
+    #[error("the surviving objects cannot be worked out: {error}")]
+    Analysis {
+        /// What went wrong.
+        #[from]
+        error: rustide_heap_snapshot::HeapSnapshotError,
+    },
+    /// The operating system gave no thread for it.
     #[error("no thread could be started: {reason}")]
     NoThread {
         /// What the operating system reported.

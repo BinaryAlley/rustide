@@ -1,5 +1,6 @@
 //! The [`TableKind`] and [`TableColumn`] types.
 
+use rustide_heap_snapshot::ObjectChange;
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{ColumnSorting, ColumnWidth, ListColumn, SortDirection};
 
@@ -14,6 +15,8 @@ pub(crate) enum TableKind {
     Objects,
     /// The types of two snapshots (MEMPROF-041).
     Comparison,
+    /// The types of two snapshots with the objects that survived, are new and are dead (MEMPROF-043).
+    ComparedObjects,
     /// The parts of the heap (MEMPROF-077).
     Generations,
     /// What an object refers to (MEMPROF-081).
@@ -61,6 +64,18 @@ pub(crate) enum TableColumn {
     BytesAfter,
     /// By how many they differ.
     BytesDifference,
+    /// How many objects are in both snapshots.
+    SurvivingObjects,
+    /// How many are only in the newer one.
+    NewObjects,
+    /// How many are only in the older one.
+    DeadObjects,
+    /// How many bytes the objects have that are in both.
+    SurvivingBytes,
+    /// How many those have that are only in the newer one.
+    NewBytes,
+    /// How many those have that are only in the older one.
+    DeadBytes,
     /// How many bytes a part of the heap has.
     TotalBytes,
     /// How much of them objects have.
@@ -81,11 +96,12 @@ pub(crate) enum TableColumn {
 
 impl TableKind {
     /// Every kind.
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Programs,
         Self::Types,
         Self::Objects,
         Self::Comparison,
+        Self::ComparedObjects,
         Self::Generations,
         Self::RefersTo,
         Self::ReferredToBy,
@@ -102,6 +118,7 @@ impl TableKind {
             Self::Types => "types",
             Self::Objects => "objects",
             Self::Comparison => "comparison",
+            Self::ComparedObjects => "compared-objects",
             Self::Generations => "generations",
             Self::RefersTo => "refers-to",
             Self::ReferredToBy => "referred-to-by",
@@ -125,6 +142,17 @@ impl TableKind {
                 TableColumn::ObjectsDifference,
                 TableColumn::BytesBefore,
                 TableColumn::BytesAfter,
+                TableColumn::BytesDifference,
+            ],
+            Self::ComparedObjects => &[
+                TableColumn::Name,
+                TableColumn::SurvivingObjects,
+                TableColumn::NewObjects,
+                TableColumn::DeadObjects,
+                TableColumn::ObjectsDifference,
+                TableColumn::SurvivingBytes,
+                TableColumn::NewBytes,
+                TableColumn::DeadBytes,
                 TableColumn::BytesDifference,
             ],
             Self::Generations => &[
@@ -162,7 +190,7 @@ impl TableKind {
             Self::Programs | Self::Generations | Self::PathSteps => (TableColumn::Name, SortDirection::Up),
             Self::Similar => (TableColumn::Bytes, SortDirection::Down),
             Self::Types | Self::Objects | Self::RefersTo | Self::ReferredToBy | Self::Dominators => (TableColumn::RetainedBytes, SortDirection::Down),
-            Self::Comparison => (TableColumn::BytesDifference, SortDirection::Down),
+            Self::Comparison | Self::ComparedObjects => (TableColumn::BytesDifference, SortDirection::Down),
             Self::MergedPaths => (TableColumn::Roots, SortDirection::Down),
         };
         ColumnSorting { column: column.id(), direction }
@@ -197,6 +225,19 @@ impl TableKind {
 }
 
 impl TableColumn {
+    /// Returns which objects of a comparison a column counts, and whether it counts their bytes (MEMPROF-043).
+    pub(crate) fn compared_set(self) -> Option<(ObjectChange, bool)> {
+        const COLUMNS: [(TableColumn, ObjectChange, bool); 6] = [
+            (TableColumn::SurvivingObjects, ObjectChange::Surviving, false),
+            (TableColumn::NewObjects, ObjectChange::New, false),
+            (TableColumn::DeadObjects, ObjectChange::Dead, false),
+            (TableColumn::SurvivingBytes, ObjectChange::Surviving, true),
+            (TableColumn::NewBytes, ObjectChange::New, true),
+            (TableColumn::DeadBytes, ObjectChange::Dead, true),
+        ];
+        COLUMNS.iter().find(|(column, ..)| *column == self).map(|(_, change, is_bytes)| (*change, *is_bytes))
+    }
+
     /// Returns what commands and states call it.
     pub(crate) const fn id(self) -> &'static str {
         match self {
@@ -214,6 +255,12 @@ impl TableColumn {
             Self::BytesBefore => "bytes-before",
             Self::BytesAfter => "bytes-after",
             Self::BytesDifference => "bytes-difference",
+            Self::SurvivingObjects => "surviving-objects",
+            Self::NewObjects => "new-objects",
+            Self::DeadObjects => "dead-objects",
+            Self::SurvivingBytes => "surviving-bytes",
+            Self::NewBytes => "new-bytes",
+            Self::DeadBytes => "dead-bytes",
             Self::TotalBytes => "total-bytes",
             Self::ShareUsed => "share-used",
             Self::UsedBytes => "used-bytes",
@@ -242,6 +289,12 @@ impl TableColumn {
             Self::BytesBefore => "Bytes before",
             Self::BytesAfter => "Bytes after",
             Self::BytesDifference => "Bytes difference",
+            Self::SurvivingObjects => "Surviving objects",
+            Self::NewObjects => "New objects",
+            Self::DeadObjects => "Dead objects",
+            Self::SurvivingBytes => "Surviving bytes",
+            Self::NewBytes => "New bytes",
+            Self::DeadBytes => "Dead bytes",
             Self::TotalBytes => "Total Bytes",
             Self::ShareUsed => "Share Used",
             Self::UsedBytes => "Used Bytes",

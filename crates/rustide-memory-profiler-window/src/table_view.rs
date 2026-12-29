@@ -7,6 +7,7 @@ use gpui::{
     Render, SharedString, Styled as _, Subscription, Window, div, point,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
+use rustide_heap_snapshot::ObjectChange;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, ColumnSorting, MenuPopup, MenuPopupEvent, RowExpansion, SettingsRegistry,
     SortDirection, TextField, TextFieldEvent, ToolbarButton, ToolbarButtonBounds, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style,
@@ -15,11 +16,11 @@ use rustide_user_interface::{
 use serde_json::{Map, Value};
 
 use crate::{
-    comparison_side::ComparisonSide,
+    comparison_side::{CHANGES, ComparisonSide, change_label, change_name},
     memory_analysis::MemoryAnalysis,
     profiler_commands::{ATTACH, FILTER, REFRESH_PROGRAMS, SELECT_ROW, SORT, run_later},
     shown_table::ShownTable,
-    snapshot_commands::{GO_TO_SOURCE, OPEN_OBJECT, OPEN_TYPE},
+    snapshot_commands::{GO_TO_SOURCE, OPEN_COMPARED, OPEN_OBJECT, OPEN_TYPE},
     table_cells::table_content,
     table_content::TableContent,
     table_kind::{TableColumn, TableKind},
@@ -101,6 +102,10 @@ impl TableView {
             context.subscribe(&list, |this, _, event: &ColumnListEvent<RowKey>, list_context| this.handle_list_event(*event, list_context)),
             context.subscribe(&list, |_, _, event: &ColumnListPointerEvent<RowKey>, list_context| match event {
                 ColumnListPointerEvent::LinkClicked { key, column } => {
+                    if let Some((change, _)) = TableKind::ComparedObjects.column(column).and_then(TableColumn::compared_set) {
+                        run_later(OPEN_COMPARED, CommandArguments::default().with("row", key.text()).with("set", change_name(change)), list_context);
+                        return;
+                    }
                     let side = if *column == TableColumn::ObjectsBefore.id() { ComparisonSide::Before } else { ComparisonSide::After };
                     run_later(OPEN_TYPE, CommandArguments::default().with("row", key.text()).with("side", side.name()), list_context);
                 }
@@ -387,7 +392,7 @@ pub(crate) fn table_items(
     let kind = table.kind();
     let placeholder = match kind {
         TableKind::Programs => "Filter Programs",
-        TableKind::Types | TableKind::Comparison | TableKind::Dominators | TableKind::Similar => "Filter Types",
+        TableKind::Types | TableKind::Comparison | TableKind::ComparedObjects | TableKind::Dominators | TableKind::Similar => "Filter Types",
         TableKind::Generations => "Filter Generations",
         TableKind::Objects | TableKind::RefersTo | TableKind::ReferredToBy | TableKind::PathSteps | TableKind::MergedPaths => "Filter Objects",
     };
@@ -406,7 +411,7 @@ pub(crate) fn table_items(
             vec![icon_button(ATTACH, "attach-to-process", "Attach"), ToolbarItem::Button(refresh), filter]
         }
         TableKind::Types => vec![filter, kinds(), menu_button(text_button(OPEN_GROUPING_MENU, "Group By"), TableMenu::Grouping)],
-        TableKind::Comparison => vec![filter, kinds()],
+        TableKind::Comparison | TableKind::ComparedObjects => vec![filter, kinds()],
         TableKind::PathSteps | TableKind::MergedPaths => {
             let is_merged = kind == TableKind::MergedPaths;
             let mut items = vec![
@@ -436,6 +441,12 @@ pub(crate) fn row_menu(kind: TableKind, key: RowKey) -> Vec<MenuItem> {
         (TableKind::Types, RowKey::Group(_)) => vec![MenuItem::Command(TOGGLE_ROW)],
         (TableKind::Types, _) => vec![MenuItem::Command(OPEN_TYPE), retained(), MenuItem::Command(GO_TO_SOURCE)],
         (TableKind::Comparison, _) => vec![MenuItem::Command(OPEN_TYPE)],
+        (TableKind::ComparedObjects, _) => {
+            let row = |(name, change): (&str, ObjectChange)| {
+                MenuItem::CommandRow(MenuCommandRow::new(OPEN_COMPARED).with_argument("set", name).with_label(change_label(change)))
+            };
+            CHANGES.into_iter().map(row).collect()
+        }
         (TableKind::Generations, _) => vec![MenuItem::Command(OPEN_GENERATION)],
         (TableKind::Dominators, _) => vec![MenuItem::Command(SET_MIDDLE), MenuItem::Command(ONLY_THIS_PATH), MenuItem::Command(OPEN_DOMINATORS)],
         (TableKind::Similar, _) => vec![MenuItem::Command(OPEN_SIMILAR)],

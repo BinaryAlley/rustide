@@ -25,7 +25,7 @@ fn read_all(content: &[u8], length: usize, object_count: u64) -> Result<Vec<Heap
     let path = folder.path().join("snapshot.heap");
     fs::write(&path, content)?;
     let length = u64::try_from(length).unwrap_or(u64::MAX);
-    let summary = HeapFileSummary { length, start: 0, address_length: AddressLength::Eight, object_count, reference_count: 0 };
+    let summary = HeapFileSummary { length, start: 0, collection_number: 1, address_length: AddressLength::Eight, object_count, reference_count: 0 };
     let mut reader = HeapBlocks::open(&path, summary)?;
     let mut blocks = Vec::new();
     while let Some(block) = reader.next_block()? {
