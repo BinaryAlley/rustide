@@ -60,6 +60,15 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   project in another language and one without C# files do not count as missing. Once a later load has brought the
   projects, the numbers in view are asked for again.
 
+- **REFHINT-017** (stage 1) — **Nothing is counted twice** (operator, 2026-12-29: the numbers felt slow; the rules are
+  decisions). The language host keeps the numbers it counted, with the files that the uses are in, while the solution stays as
+  it is. So a file that is opened again has its numbers at once. After edits that change only the inside of bodies and the
+  initializers of fields, only the edited documents are searched again, because no other document's uses can have changed.
+  After any other change everything is counted anew. A number is always the one that a new count would give.
+- **REFHINT-018** (stage 1) — Once a solution is loaded, the host reads ahead which names its files have, which every count
+  needs first (decision, 2026-12-29). That gives way to every request that somebody waits for, to counting and to the margin
+  of inheritance, runs with a lower priority, and ends when the solution is closed.
+
 ### What counts
 
 - **REFHINT-020** (stage 1) — All places in the source files of the open solution where the symbol is used, the declaration itself

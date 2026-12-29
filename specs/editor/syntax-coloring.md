@@ -100,6 +100,14 @@ The product's own labels for these kinds in its options were not recorded.
   documents on screen first. Their colors and completion come as soon as that is done, not only when the whole solution
   is there (measured with 77 small projects on a busy computer: 2 to 12 seconds against 18 to 35). A document that is
   opened meanwhile moves its project to the front. At the end everything is as if it had been loaded at once.
+- **SYNTAX-093** — **An opened file gets its colors by meaning without a pause** (operator, 2026-12-29: coloring and the
+  numbers of references felt slow when a file was opened). Waiting until the text and the view stay still is for typing and
+  scrolling. For the text as it was opened Rustide asks at once, and once more at once when the editor has its size and
+  shows other lines than those asked about. The language host loads what it needs for coloring while it loads the first
+  solution, so that the first file does not wait for that (decision, 2026-12-29).
+- **SYNTAX-094** — **Opening or closing a file changes nothing that is known** (decision, 2026-12-29). When the text of an
+  opened document is that of the file as the host knows it, and when the file of a closed document has the text the
+  document had, the host goes on with everything it has worked out, for this project and for all that need it.
 - **SYNTAX-007** — Text keeps its colors on the caret's line, inside the selection (the selection fill,
   THEMEDARK-056, is drawn behind it; EDITOR-034) and inside the highlight that marks other references to the name at
   the caret (observed: colors measured inside a selection were unchanged).
