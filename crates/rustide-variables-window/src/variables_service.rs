@@ -11,7 +11,9 @@ use async_channel::Sender;
 use gpui::{App, ClipboardItem, Context, Entity, EntityId, Subscription, Task};
 use rustide_debug_adapter::{CallFrameId, DebuggedVariable, VariableScope, VariableSetId};
 use rustide_text::{ByteOffset, TextVersion};
-use rustide_user_interface::{DebugPhase, DebugService, DebuggedVariables, DocumentWell, SelectionChange, Setting, SettingsRegistry, drop_in_background};
+use rustide_user_interface::{
+    DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, SelectionChange, Setting, SettingsRegistry, drop_in_background,
+};
 use rustide_workspace::{PausedFrames, SourcePosition};
 
 use crate::{
@@ -19,6 +21,7 @@ use crate::{
     node_numbers::{MethodNumbers, NodeId, NodeNumbers},
     pause_variables::PauseVariables,
     pointed_variable::{PointedVariable, WishedMembers},
+    quick_watch::QuickWatch,
     statement_names::names_of_statements,
     value_editing::ValueEditing,
     variable_column::VariableColumn,
@@ -28,6 +31,7 @@ use crate::{
     variables_view::VariablesView,
     variables_window_kind::VariablesWindowKind,
     watch::Watch,
+    watch_holder::WatchHolder,
     watch_lists::{WatchLists, WatchPlace},
     watch_number::PerWatch,
 };
@@ -210,10 +214,14 @@ pub(crate) struct VariablesService {
     locals: VariablesView,
     /// What Autos shows.
     autos: VariablesView,
-    /// What Watch 1 to Watch 4 show.
+    /// What Watch 1 to Watch 4 and the dialog Quick Watch show.
     pub(crate) watch_views: PerWatch<VariablesView>,
-    /// The expressions of Watch 1 to Watch 4 with their values.
+    /// The expressions of these with their values.
     pub(crate) watches: WatchLists,
+    /// The dialog Quick Watch, while it is open.
+    pub(crate) quick_watch: Option<QuickWatch>,
+    /// The expressions that were evaluated there in this session.
+    pub(crate) earlier_expressions: EarlierTexts,
     /// The value that a user changes, and those that were changed.
     pub(crate) value_editing: ValueEditing,
     /// What the box with the value at the pointer shows.
@@ -277,6 +285,8 @@ impl VariablesService {
             autos: VariablesView::default(),
             watch_views: PerWatch::default(),
             watches: WatchLists::default(),
+            quick_watch: None,
+            earlier_expressions: EarlierTexts::new(),
             value_editing: ValueEditing::default(),
             boxed: VariablesView::default(),
             pointed: None,
@@ -296,6 +306,7 @@ impl VariablesService {
             VariablesList::Window(VariablesWindowKind::Locals) => &self.locals,
             VariablesList::Window(VariablesWindowKind::Autos) => &self.autos,
             VariablesList::Window(VariablesWindowKind::Watch(number)) => self.watch_views.of(number),
+            VariablesList::Window(VariablesWindowKind::QuickWatch) => self.watch_views.of(WatchHolder::QuickWatch),
             VariablesList::Value => &self.boxed,
         }
     }
@@ -306,6 +317,7 @@ impl VariablesService {
             VariablesList::Window(VariablesWindowKind::Locals) => &mut self.locals,
             VariablesList::Window(VariablesWindowKind::Autos) => &mut self.autos,
             VariablesList::Window(VariablesWindowKind::Watch(number)) => self.watch_views.of_mut(number),
+            VariablesList::Window(VariablesWindowKind::QuickWatch) => self.watch_views.of_mut(WatchHolder::QuickWatch),
             VariablesList::Value => &mut self.boxed,
         }
     }
@@ -330,10 +342,7 @@ impl VariablesService {
 
     /// Returns whether something is asked for whose answer changes the rows of the window `kind`.
     pub(crate) fn is_window_fetching(&self, kind: VariablesWindowKind) -> bool {
-        match kind {
-            VariablesWindowKind::Watch(number) => self.is_watch_fetching(number),
-            VariablesWindowKind::Locals | VariablesWindowKind::Autos => self.is_fetching(),
-        }
+        kind.holder().map_or_else(|| self.is_fetching(), |holder| self.is_watch_fetching(holder))
     }
 
     /// Returns whether something is asked for whose answer changes the variables of the frame.
@@ -432,9 +441,10 @@ impl VariablesService {
 
     /// Returns the watch that the row `key` of `list` belongs to, if it does to one.
     fn watch_with(&self, list: VariablesList, key: VariableRowKey) -> Option<WatchPlace> {
-        let VariablesList::Window(VariablesWindowKind::Watch(window)) = list else { return None };
+        let VariablesList::Window(kind) = list else { return None };
+        let holder = kind.holder()?;
         let VariableRowKey::Variable(id) = self.view(list).rows.root_of(key)?.key else { return None };
-        Some(WatchPlace { window, id })
+        Some(WatchPlace { holder, id })
     }
 
     /// Returns whether the value of the watch at `place` is of an earlier moment.
@@ -512,7 +522,12 @@ impl VariablesService {
     /// with the session (VARIABLES-007).
     fn follow_session(&mut self, context: &mut Context<'_, Self>) {
         self.follow_phase(context);
-        if DebugService::phase(context) == DebugPhase::Stopped {
+        let phase = DebugService::phase(context);
+        if phase != DebugPhase::Paused {
+            self.close_quick_watch(context);
+        }
+        if phase == DebugPhase::Stopped {
+            self.earlier_expressions = EarlierTexts::new();
             if self.frame.is_some() || self.refusal.is_some() || self.awaits_frames {
                 self.forget_everything(context);
             }
@@ -810,7 +825,8 @@ impl VariablesService {
     fn rebuild_view(&mut self, kind: VariablesWindowKind) -> Vec<MemberOwner> {
         let failure = self.refusal.clone().or_else(|| self.shown.list(None).and_then(|list| list.failure.clone()));
         let names = match (kind, &self.names) {
-            (VariablesWindowKind::Watch(number), _) => return self.rebuild_watches(number),
+            (VariablesWindowKind::Watch(number), _) => return self.rebuild_watches(number.into()),
+            (VariablesWindowKind::QuickWatch, _) => return self.rebuild_watches(WatchHolder::QuickWatch),
             (VariablesWindowKind::Locals, _) => None,
             (VariablesWindowKind::Autos, StatementNames::Known(names)) => Some(names),
             (VariablesWindowKind::Autos, StatementNames::Unknown) => {

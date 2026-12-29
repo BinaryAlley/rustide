@@ -1,6 +1,8 @@
 //! Integration tests for the public API of `rustide-variables-window`.
 
 mod editor_watch;
+mod quick_watch;
+mod quick_watch_dialog;
 mod value_at_pointer;
 mod value_editing;
 mod value_fetched_by_pointer;

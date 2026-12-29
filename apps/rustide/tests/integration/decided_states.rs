@@ -109,6 +109,7 @@ const WITHHELD_WHOLE: &[&str] = &[
     "debug.immediate",
     "debug.locals",
     "debug.memory-profiler",
+    "debug.quick-watch",
     "debug.value-at-pointer",
     "debug.watch-1",
     "debug.watch-2",

@@ -75,11 +75,12 @@ pub(crate) const OUTSIDE_LINE: u64 = 40_937;
 pub(crate) const OUTSIDE_LINE_TEXT: &str = "40937";
 
 /// The states with a list that can be long in a debugging session, each with the name of its list.
-const LONG_LISTS: [(&str, &str); 9] = [
+const LONG_LISTS: [(&str, &str); 10] = [
     ("debug.autos", "rows"),
     ("debug.call-stack", "frames"),
     ("debug.immediate", "lines"),
     ("debug.locals", "rows"),
+    ("debug.quick-watch", "rows"),
     ("debug.watch-1", "rows"),
     ("debug.watch-2", "rows"),
     ("debug.watch-3", "rows"),

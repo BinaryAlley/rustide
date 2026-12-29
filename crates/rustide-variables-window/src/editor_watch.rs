@@ -10,19 +10,16 @@ use rustide_text::{ByteOffset, TextSnapshot};
 use rustide_user_interface::{CommandDispatcher, DebugPhase, DebugService, RegistrationError, StatusMessage, register_menu_group_rows, show_tool_window};
 use rustide_workspace::LONGEST_WATCH;
 
-use crate::{variables_service::VariablesService, watch_commands::RUNS_PROGRAM, watch_number::WatchNumber};
+use crate::{quick_watch_commands::QUICK_WATCH, variables_service::VariablesService, watch_commands::RUNS_PROGRAM, watch_number::WatchNumber};
 
 /// Adds what is selected in the editor, or the expression at the caret, to Watch 1.
 const ADD_WATCH: CommandId = CommandId::new("editor.add-watch");
-
-/// The row below it, which belongs to the debugger's own menu.
-const QUICK_WATCH: CommandId = CommandId::new("debug.quick-watch");
 
 /// Why nothing is added where the text has no word.
 const NO_EXPRESSION: &str = "There is no expression here that could be watched.";
 
 /// What is watched of a text.
-enum WatchedText {
+pub(crate) enum WatchedText {
     /// This text, which is selected.
     Selected(String),
     /// What ends with the word at the caret.
@@ -71,21 +68,32 @@ pub(crate) fn register_editor_rows(app: &mut App) -> Result<(), RegistrationErro
 ///
 /// Returns why nothing is added: there is no text or no word, an agent may not use the file, or what is selected cannot be a watch.
 fn add_from_editor(service: &Entity<VariablesService>, app: &mut App) -> Result<(), String> {
-    let (snapshot, start, word, provider) = match watched_text(service, app)? {
-        WatchedText::Selected(text) => return add_and_show(service, &text, app),
+    let watched = watched_text(service, app)?.ok_or(NO_EXPRESSION)?;
+    let adding = service.clone();
+    use_watched_text(watched, move |text, added_app| add_and_show(&adding, text, added_app), app)
+}
+
+/// Gives the expression that `watched` is to `take`, at once, or after its syntax was looked at in the background. What goes wrong then is told in the status
+/// bar.
+///
+/// # Errors
+///
+/// Returns what `take` returns when it is called at once.
+pub(crate) fn use_watched_text(watched: WatchedText, take: impl FnOnce(&str, &mut App) -> Result<(), String> + 'static, app: &mut App) -> Result<(), String> {
+    let (snapshot, start, word, provider) = match watched {
+        WatchedText::Selected(text) => return take(&text, app),
         WatchedText::AtWord { snapshot, start, word, provider } => (snapshot, start, word, provider),
     };
-    let Some(provider) = provider else { return add_and_show(service, &word, app) };
+    let Some(provider) = provider else { return take(&word, app) };
     let finding = app.background_executor().spawn(async move {
         let range = provider.expression_at(&snapshot, start)?;
         snapshot.text_in(range).ok().map(Cow::into_owned)
     });
-    let adding = service.clone();
     app.spawn(async move |task_app| {
         let expression = finding.await.unwrap_or(word);
-        task_app.update(|added_app| {
-            if let Err(reason) = add_and_show(&adding, &expression, added_app) {
-                StatusMessage::set(added_app, reason);
+        task_app.update(|working_app| {
+            if let Err(reason) = take(&expression, working_app) {
+                StatusMessage::set(working_app, reason);
             }
         });
     })
@@ -93,22 +101,22 @@ fn add_from_editor(service: &Entity<VariablesService>, app: &mut App) -> Result<
     Ok(())
 }
 
-/// Returns what is to be watched of the text with the keyboard.
+/// Returns what is to be watched of the text with the keyboard; `None` when there is no text or no word.
 ///
 /// # Errors
 ///
-/// Returns that there is no text or no word, or that an agent may not use the file.
-fn watched_text(service: &Entity<VariablesService>, app: &App) -> Result<WatchedText, String> {
-    let entry = service.read(app).documents.read(app).active_view(app).ok_or("No document is open.")?;
-    let surface = entry.text_surface(app)?.ok_or("The document has no text.")?;
-    let snapshot = surface.text_snapshot(app).ok_or("The document has no text.")?;
+/// Returns that an agent may not use the file.
+pub(crate) fn watched_text(service: &Entity<VariablesService>, app: &App) -> Result<Option<WatchedText>, String> {
+    let Some(entry) = service.read(app).documents.read(app).active_view(app) else { return Ok(None) };
+    let Some(surface) = entry.text_surface(app)? else { return Ok(None) };
+    let Some(snapshot) = surface.text_snapshot(app) else { return Ok(None) };
     if let Some(selected) = surface.selected_range(app).filter(|range| !range.is_empty()) {
-        return snapshot.text_in(selected).map(|text| WatchedText::Selected(text.into_owned())).map_err(|error| error.to_string());
+        return snapshot.text_in(selected).map(|text| Some(WatchedText::Selected(text.into_owned()))).map_err(|error| error.to_string());
     }
-    let caret = snapshot.position_of(surface.caret(app).ok_or(NO_EXPRESSION)?);
-    let place = place_at_hand(&snapshot, (caret, caret), LONGEST_WATCH).ok_or(NO_EXPRESSION)?;
+    let caret = surface.caret(app).map(|caret| snapshot.position_of(caret));
+    let Some(place) = caret.and_then(|caret| place_at_hand(&snapshot, (caret, caret), LONGEST_WATCH)) else { return Ok(None) };
     let word = snapshot.text_in(place.clone()).map_err(|error| error.to_string())?.into_owned();
-    Ok(WatchedText::AtWord { start: place.start, word, provider: surface.structure_provider(app), snapshot })
+    Ok(Some(WatchedText::AtWord { start: place.start, word, provider: surface.structure_provider(app), snapshot }))
 }
 
 /// Adds `text` to Watch 1 and brings that window into view with the focus.

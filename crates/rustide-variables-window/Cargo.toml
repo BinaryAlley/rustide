@@ -1,6 +1,6 @@
 [package]
 name = "rustide-variables-window"
-description = "The tool windows with the variables of a paused program, Locals and Autos, and of the expressions that the user watches, Watch 1 to Watch 4: their names, values and types as a tree, with their toolbar and context menu; and the box with the value at the pointer."
+description = "The tool windows with the variables of a paused program, Locals and Autos, and of the expressions that the user watches, Watch 1 to Watch 4: their names, values and types as a tree, with their toolbar and context menu; the dialog Quick Watch; and the box with the value at the pointer."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -3,7 +3,7 @@
 use rustide_commands::{Command, CommandId};
 use rustide_user_interface::ToolWindowId;
 
-use crate::watch_number::WatchNumber;
+use crate::{watch_holder::WatchHolder, watch_number::WatchNumber};
 
 /// The tool window identifier of Locals.
 pub const LOCALS_WINDOW: ToolWindowId = ToolWindowId::new("locals");
@@ -11,7 +11,7 @@ pub const LOCALS_WINDOW: ToolWindowId = ToolWindowId::new("locals");
 /// The tool window identifier of Autos.
 pub const AUTOS_WINDOW: ToolWindowId = ToolWindowId::new("autos");
 
-/// One of the windows with variables. They are the same but for which rows they have (VARIABLES-001).
+/// One of the windows with variables, or the list in the dialog Quick Watch. They are the same but for which rows they have (VARIABLES-001).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum VariablesWindowKind {
     /// All variables of the current frame.
@@ -20,17 +20,31 @@ pub(crate) enum VariablesWindowKind {
     Autos,
     /// Expressions that the user watches (VARIABLES-110).
     Watch(WatchNumber),
+    /// The list in the dialog Quick Watch, with one expression (VARIABLES-136).
+    QuickWatch,
+}
+
+/// What a window with variables is as a tool window.
+#[derive(Debug, Clone)]
+pub(crate) struct DockedVariables {
+    /// The tool window's identifier.
+    pub(crate) id: ToolWindowId,
+    /// Where the tab stands among those below the documents.
+    pub(crate) place: u32,
+    /// The command that shows the window.
+    pub(crate) show_command: Command,
 }
 
 impl VariablesWindowKind {
-    /// Every window.
-    pub(crate) const ALL: [Self; 6] = [
+    /// Every window, and the list in the dialog.
+    pub(crate) const ALL: [Self; 7] = [
         Self::Locals,
         Self::Autos,
         Self::Watch(WatchNumber::One),
         Self::Watch(WatchNumber::Two),
         Self::Watch(WatchNumber::Three),
         Self::Watch(WatchNumber::Four),
+        Self::QuickWatch,
     ];
 
     /// Returns what the commands call the window, which its list is called too.
@@ -39,6 +53,7 @@ impl VariablesWindowKind {
             Self::Locals => "locals",
             Self::Autos => "autos",
             Self::Watch(number) => number.name(),
+            Self::QuickWatch => "quick-watch",
         }
     }
 
@@ -51,6 +66,15 @@ impl VariablesWindowKind {
     pub(crate) const fn watch(self) -> Option<WatchNumber> {
         match self {
             Self::Watch(number) => Some(number),
+            Self::Locals | Self::Autos | Self::QuickWatch => None,
+        }
+    }
+
+    /// Returns what has the watches in its rows, if they are watches.
+    pub(crate) const fn holder(self) -> Option<WatchHolder> {
+        match self {
+            Self::Watch(number) => Some(WatchHolder::Window(number)),
+            Self::QuickWatch => Some(WatchHolder::QuickWatch),
             Self::Locals | Self::Autos => None,
         }
     }
@@ -61,25 +85,30 @@ impl VariablesWindowKind {
             Self::Locals => "Locals",
             Self::Autos => "Autos",
             Self::Watch(number) => number.title(),
+            Self::QuickWatch => "Quick Watch",
         }
     }
 
-    /// Returns the tool window's identifier.
-    pub(crate) const fn tool_window(self) -> ToolWindowId {
+    /// Returns the tool window's identifier; `None` for the list in the dialog.
+    pub(crate) const fn tool_window(self) -> Option<ToolWindowId> {
         match self {
-            Self::Locals => LOCALS_WINDOW,
-            Self::Autos => AUTOS_WINDOW,
-            Self::Watch(number) => number.tool_window(),
+            Self::Locals => Some(LOCALS_WINDOW),
+            Self::Autos => Some(AUTOS_WINDOW),
+            Self::Watch(number) => Some(number.tool_window()),
+            Self::QuickWatch => None,
         }
     }
 
-    /// Returns where the tab stands among those below the documents.
-    pub(crate) const fn place(self) -> u32 {
-        match self {
-            Self::Autos => 140,
-            Self::Locals => 145,
-            Self::Watch(number) => number.place(),
-        }
+    /// Returns what the window is as a tool window; `None` for the list in the dialog.
+    pub(crate) fn docked(self) -> Option<DockedVariables> {
+        let id = self.tool_window()?;
+        let (place, show_command) = match self {
+            Self::Autos => (140, Command::new(CommandId::new("view.autos"), "Autos").with_icon("autos").with_shortcut("Ctrl+D, A")),
+            Self::Locals => (145, Command::new(CommandId::new("view.locals"), "Locals").with_icon("locals").with_shortcut("Ctrl+D, L")),
+            Self::Watch(number) => (number.place(), number.show_command()),
+            Self::QuickWatch => return None,
+        };
+        Some(DockedVariables { id, place, show_command })
     }
 
     /// Returns the window's state, with what it holds in a sentence.
@@ -94,15 +123,10 @@ impl VariablesWindowKind {
                 "The window Autos: those variables of Locals that stand in the statement the paused program is at or in the one before it, with the same fields as debug.locals.",
             ),
             Self::Watch(number) => number.state(),
-        }
-    }
-
-    /// Returns the command that shows the window.
-    pub(crate) const fn show_command(self) -> Command {
-        match self {
-            Self::Locals => Command::new(CommandId::new("view.locals"), "Locals").with_icon("locals").with_shortcut("Ctrl+D, L"),
-            Self::Autos => Command::new(CommandId::new("view.autos"), "Autos").with_icon("autos").with_shortcut("Ctrl+D, A"),
-            Self::Watch(number) => number.show_command(),
+            Self::QuickWatch => (
+                "debug.quick-watch",
+                "The dialog Quick Watch: whether it is open, the expression in its box, the expressions that were evaluated there before in this session, the newest first, and the row of the watch with what is open below it, with the same fields as those of debug.watch-1. All of it is kept from AI agents without a permission: withheld says so instead and names it.",
+            ),
         }
     }
 }

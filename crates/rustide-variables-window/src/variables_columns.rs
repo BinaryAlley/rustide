@@ -8,6 +8,7 @@ use crate::{
     variable_column::VariableColumn,
     variable_row::{RowContent, VariableRow, VariableRowKey},
     variable_rows::VariableRows,
+    variables_window_kind::VariablesWindowKind,
 };
 
 /// The most characters of a text that a cell is given. It is more than a cell lays out, so that the cell still says that there are more, and so little that a
@@ -20,14 +21,20 @@ const EVALUATE_AGAIN: &str = "Evaluate this expression again. This runs code of 
 /// What the tooltip of a dimmed watch says that has this button.
 const OUT_OF_DATE: &str = "This value is of an earlier moment. The button in the Value column evaluates the expression again.";
 
-/// Returns the columns, as wide as `metrics` say, and what the list shows in them.
-pub(crate) fn variables_content(metrics: &ThemeMetrics) -> ColumnListContent<VariableRows> {
+/// Returns the columns of the window `kind`, as wide as `metrics` say, and what the list shows in them.
+pub(crate) fn variables_content(kind: VariablesWindowKind, metrics: &ThemeMetrics) -> ColumnListContent<VariableRows> {
+    let (name_width, value_width) = match kind {
+        VariablesWindowKind::QuickWatch => (metrics.quick_watch_name_width, metrics.quick_watch_value_width),
+        VariablesWindowKind::Locals | VariablesWindowKind::Autos | VariablesWindowKind::Watch(_) => {
+            (metrics.variables_name_width, metrics.variables_value_width)
+        }
+    };
     let list_column = |column: VariableColumn| ListColumn {
         id: column.id(),
         heading: column.heading(),
         width: match column {
-            VariableColumn::Name => ColumnWidth::Fixed(metrics.variables_name_width),
-            VariableColumn::Value => ColumnWidth::Fixed(metrics.variables_value_width),
+            VariableColumn::Name => ColumnWidth::Fixed(name_width),
+            VariableColumn::Value => ColumnWidth::Fixed(value_width),
             VariableColumn::Type => ColumnWidth::Rest,
         },
         has_tooltip: true,

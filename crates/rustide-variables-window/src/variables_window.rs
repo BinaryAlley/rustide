@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     editor_watch::register_editor_rows,
     pointed_variable::{KEEP_EXPANDED_OPEN, register_values},
+    quick_watch_commands::register_quick_watch_commands,
     row_box::RowBox,
     value_box::register_value_state,
     value_editing::VALUE_NOT_SET,
@@ -40,9 +41,9 @@ use crate::{
 const KEY_CONTEXTS_OF_WATCH: &str = "Variables Watch";
 
 /// Adds Locals, Autos and Watch 1 to Watch 4 to `app`: their settings, their commands, their states, such as `debug.locals` and `debug.watch-1`, and the tool
-/// windows in `docking`, which Debug > Windows shows; what keeps the watches with the open solution; and the box with the value at the pointer, with its state
-/// `debug.value-at-pointer`, which every text editor shows. From then on the variables of a paused program are fetched at each pause. The text of a statement
-/// comes from `documents`.
+/// windows in `docking`, which Debug > Windows shows; what keeps the watches with the open solution; the dialog Quick Watch with its commands and its state
+/// `debug.quick-watch`; and the box with the value at the pointer, with its state `debug.value-at-pointer`, which every text editor shows. From then on the
+/// variables of a paused program are fetched at each pause. The text of a statement comes from `documents`.
 ///
 /// # Errors
 ///
@@ -64,16 +65,21 @@ pub fn register_variables_windows(app: &mut App, documents: &Entity<DocumentWell
         let (state, description) = kind.state();
         StateRegistry::register_long(app, state, description, Rc::new(move |reader_app, part| shown.read(reader_app).state(part, reader_app)))
             .map_err(|id| RegistrationError::DuplicateState { id })?;
-        let entry = tool_window(ToolWindowEntry::new(kind.title(), &window, app), DefaultPlace::BelowDocuments(GroupPlace::new(kind.place())));
+        let Some(docked) = kind.docked() else {
+            register_quick_watch_commands(app, &service, &window)?;
+            continue;
+        };
+        let entry = tool_window(ToolWindowEntry::new(kind.title(), &window, app), DefaultPlace::BelowDocuments(GroupPlace::new(docked.place)));
         let entry = if kind.watch().is_some() { entry.with_edit_commands(EDIT_MENU_COMMANDS) } else { entry };
-        register_tool_window(app, docking, kind.tool_window(), entry.closed_at_first(), kind.show_command())?;
+        register_tool_window(app, docking, docked.id, entry.closed_at_first(), docked.show_command)?;
     }
     begin_watching(app, &service, docking)
 }
 
-/// One of the windows: the toolbar and the tree. What is shown, open and selected belongs to the [`VariablesService`].
+/// One of the windows: the toolbar and the tree, or in the dialog Quick Watch only the tree. What is shown, open and selected belongs to the
+/// [`VariablesService`].
 #[derive(Debug)]
-struct VariablesWindow {
+pub(crate) struct VariablesWindow {
     /// Which window it is.
     kind: VariablesWindowKind,
     /// The variables.
@@ -96,15 +102,15 @@ struct VariablesWindow {
     focus_handle: FocusHandle,
     /// The subscriptions to the variables, the list control and what dims its headings.
     _subscriptions: [Subscription; 4],
-    /// The subscriptions that keep the columns as the setting says.
-    _column_subscriptions: [Subscription; 2],
+    /// The subscriptions that keep the columns as the setting says, which those of the dialog do not follow (VARIABLES-136).
+    _column_subscriptions: Option<[Subscription; 2]>,
 }
 
 impl VariablesWindow {
     /// Creates the window `kind` that shows the variables of `service`.
     fn new(kind: VariablesWindowKind, service: &Entity<VariablesService>, docking: &Entity<DockingService>, context: &mut Context<'_, Self>) -> Self {
         let focus_handle = context.focus_handle();
-        let columns = variables_content(&ActiveTheme::of(context).metrics);
+        let columns = variables_content(kind, &ActiveTheme::of(context).metrics);
         let (selecting, list_focus) = (service.clone(), focus_handle.clone());
         let list = context.new(|_| {
             ColumnList::new(kind.name(), columns, VariableRows::default(), move |app| &selecting.read(app).view(kind).selection, list_focus).with_opened_cells()
@@ -135,7 +141,7 @@ impl VariablesWindow {
             }),
             dim_headings_while_running(&list, context),
         ];
-        let column_subscriptions = follow_column_setting(&list, COLUMNS_SETTING, context);
+        let column_subscriptions = kind.tool_window().map(|_| follow_column_setting(&list, COLUMNS_SETTING, context));
         let typing_receiver = kind.watch().map(|number| {
             let typed_into = service.clone();
             context.new(|_| TypingReceiver::new(move |text, app| type_into(&typed_into, number, text, app)))
@@ -219,9 +225,9 @@ impl VariablesWindow {
         }
     }
 
-    /// Returns whether the name in the row `key` can be typed: in the empty row and in that of a watch.
+    /// Returns whether the name in the row `key` can be typed: in the empty row and in that of a watch. In the dialog it is typed in the box above the list.
     fn can_be_edited(&self, key: VariableRowKey, app: &App) -> bool {
-        key == VariableRowKey::Empty || self.view(app).rows.row_of(key).is_some_and(|row| row.watch.is_some())
+        self.kind.watch().is_some() && (key == VariableRowKey::Empty || self.view(app).rows.row_of(key).is_some_and(|row| row.watch.is_some()))
     }
 
     /// Returns whether a double click on the value in the row `key` edits it: when it can be set as far as the syntax tells. Otherwise it opens the row.
@@ -299,8 +305,19 @@ impl VariablesWindow {
         let list = self.list.read(app);
         let service = self.service.read(app);
         let mut state = Map::new();
-        state.insert("isShown".to_owned(), json!(self.docking.read(app).is_shown(self.kind.tool_window())));
-        state.insert("toolbar".to_owned(), toolbar_state(&toolbar_items(&ActiveTheme::of(app).metrics, self.kind.tool_window()), app));
+        if let Some(tool_window) = self.kind.tool_window() {
+            state.insert("isShown".to_owned(), json!(self.docking.read(app).is_shown(tool_window)));
+            state.insert("toolbar".to_owned(), toolbar_state(&toolbar_items(&ActiveTheme::of(app).metrics, tool_window), app));
+        } else if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT) {
+            // Whether the dialog is open tells what the program does.
+            state.insert("withheld".to_owned(), json!(withheld));
+            return Value::Object(state);
+        } else {
+            let expression = service.quick_watch.as_ref().map(|open| open.field.read(app).text());
+            state.insert("isOpen".to_owned(), json!(expression.is_some()));
+            state.insert("expression".to_owned(), json!(expression));
+            state.insert("earlierExpressions".to_owned(), json!(service.earlier_expressions.texts()));
+        }
         state.insert("columns".to_owned(), list.columns_state());
         state.insert("columnWidths".to_owned(), list.column_widths_state(app));
         state.insert("areHeadingsDimmed".to_owned(), json!(list.are_headings_dimmed()));
@@ -364,6 +381,7 @@ impl Render for VariablesWindow {
             .kind
             .watch()
             .map(|number| text_drop_area(number.name(), |app| check_lists_can_change(app).is_ok(), move |text, app| add_dropped(number, text, app)));
+        let toolbar = self.kind.tool_window().map(|id| tool_window_toolbar(toolbar_items(&ActiveTheme::of(context).metrics, id), context));
         div()
             .id(self.kind.name())
             .track_focus(&self.focus_handle)
@@ -372,7 +390,7 @@ impl Render for VariablesWindow {
             .flex_col()
             .size_full()
             .on_key_down(context.listener(Self::key_down))
-            .child(tool_window_toolbar(toolbar_items(&ActiveTheme::of(context).metrics, self.kind.tool_window()), context))
+            .children(toolbar)
             .child(div().relative().flex_1().min_h_0().children(typing).child(self.list.clone()).children(drop_area))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }

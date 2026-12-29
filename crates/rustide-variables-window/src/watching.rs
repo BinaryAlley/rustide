@@ -18,6 +18,7 @@ use crate::{
     variables_service::{ShownFrame, VariablesService},
     variables_view::VariablesView,
     watch::{AskedWatch, MomentChange, Watch, WatchNeed},
+    watch_holder::WatchHolder,
     watch_lists::{RunningWatch, WatchPlace, WatchServices, WatchedSolution},
     watch_memory::WatchMemory,
     watch_number::{PerWatch, WatchNumber},
@@ -66,16 +67,19 @@ pub(crate) fn begin_watching(app: &mut App, service: &Entity<VariablesService>, 
 }
 
 impl VariablesService {
-    /// Takes in which of the four windows are in view, and evaluates the watches of those that have come into view (VARIABLES-120).
-    fn follow_docking(&mut self, context: &mut Context<'_, Self>) {
+    /// Takes in which of the four windows are in view and whether the dialog is open, and evaluates the watches of what has come into view (VARIABLES-120).
+    pub(crate) fn follow_docking(&mut self, context: &mut Context<'_, Self>) {
         let Some(services) = &self.watches.services else { return };
         let (docking, expressions) = (services.docking.read(context), services.expressions.clone());
-        let is_shown = WatchNumber::ALL.map(|window| (window, docking.is_shown(window.tool_window())));
-        if is_shown.iter().all(|(window, is_in_view)| self.watches.in_view.of(*window) == is_in_view) {
+        let is_shown = WatchHolder::ALL.map(|holder| match holder {
+            WatchHolder::Window(number) => (holder, docking.is_shown(number.tool_window())),
+            WatchHolder::QuickWatch => (holder, self.quick_watch.is_some()),
+        });
+        if is_shown.iter().all(|(holder, is_in_view)| self.watches.in_view.of(*holder) == is_in_view) {
             return;
         }
-        for (window, is_in_view) in is_shown {
-            *self.watches.in_view.of_mut(window) = is_in_view;
+        for (holder, is_in_view) in is_shown {
+            *self.watches.in_view.of_mut(holder) = is_in_view;
         }
         let is_any_shown = is_shown.iter().any(|(_, is_in_view)| *is_in_view);
         if is_any_shown && self.watches.need.is_none() {
@@ -169,8 +173,8 @@ impl VariablesService {
     fn show_slow_watch(&mut self, number: u64, context: &mut Context<'_, Self>) {
         let Some(running) = self.watches.running.as_mut().filter(|running| running.number == number) else { return };
         running.is_slow = true;
-        let window = running.place.window;
-        self.show_watch_windows([window], context);
+        let holder = running.place.holder;
+        self.show_watch_windows([holder], context);
     }
 
     /// Takes what came of a watch, unless it was changed or removed meanwhile, and has the next one evaluated.
@@ -190,8 +194,8 @@ impl VariablesService {
         if !has_changed {
             self.evaluate_next(context);
         }
-        let next = self.watches.running.as_ref().map(|following| following.place.window).filter(|window| *window != running.place.window);
-        self.show_watch_windows([running.place.window].into_iter().chain(next), context);
+        let next = self.watches.running.as_ref().map(|following| following.place.holder).filter(|holder| *holder != running.place.holder);
+        self.show_watch_windows([running.place.holder].into_iter().chain(next), context);
     }
 
     /// Returns whether the expression of the watch at `place` looks as if it could change the program (VARIABLES-115).
@@ -221,42 +225,43 @@ impl VariablesService {
         drop(self.watches.numbers.forget());
         self.watches.all_mut().for_each(Watch::forget_values);
         self.watch_views.iter_mut().for_each(|view| view.expanded.clear());
-        for window in WatchNumber::ALL {
-            self.rebuild_watches(window);
+        for holder in WatchHolder::ALL {
+            self.rebuild_watches(holder);
         }
     }
 
-    /// Makes the rows of all four windows anew and shows them.
+    /// Makes the rows of all four windows and of the dialog anew and shows them.
     pub(crate) fn show_watches(&mut self, context: &mut Context<'_, Self>) {
-        self.show_watch_windows(WatchNumber::ALL, context);
+        self.show_watch_windows(WatchHolder::ALL, context);
     }
 
-    /// Makes the rows of `windows` anew, asks for the members that their open rows need, and shows them.
-    pub(crate) fn show_watch_windows(&mut self, windows: impl IntoIterator<Item = WatchNumber>, context: &mut Context<'_, Self>) {
-        let missing = windows.into_iter().flat_map(|window| self.rebuild_watches(window)).collect();
+    /// Makes the rows of `holders` anew, asks for the members that their open rows need, and shows them.
+    pub(crate) fn show_watch_windows(&mut self, holders: impl IntoIterator<Item = WatchHolder>, context: &mut Context<'_, Self>) {
+        let missing = holders.into_iter().flat_map(|holder| self.rebuild_watches(holder)).collect();
         self.close_lost_boxes(context);
         self.ask_for_missing(missing, context);
         context.notify();
     }
 
-    /// Makes the rows of `window` anew, and returns the open values of which members have to be fetched.
-    pub(crate) fn rebuild_watches(&mut self, window: WatchNumber) -> Vec<MemberOwner> {
+    /// Makes the rows of `holder` anew, and returns the open values of which members have to be fetched.
+    pub(crate) fn rebuild_watches(&mut self, holder: WatchHolder) -> Vec<MemberOwner> {
         let is_shown_running = |watch: &Watch| {
             let running = self.watches.running.as_ref().filter(|running| running.place.id == watch.id && running.is_wanted);
             self.is_paused && running.is_some_and(|running| running.is_slow || !watch.has_result())
         };
         let source = WatchRows {
-            watches: self.watches.lists.of(window),
+            watches: self.watches.lists.of(holder),
             is_evaluating: &is_shown_running,
             is_paused: self.is_paused,
-            is_locked: self.watches.is_locked,
-            expanded: &self.watch_views.of(window).expanded,
+            // The dialog has a box above its list instead of an empty row.
+            is_locked: self.watches.is_locked || holder == WatchHolder::QuickWatch,
+            expanded: &self.watch_views.of(holder).expanded,
             set_expressions: &self.value_editing.set_expressions,
             is_hexadecimal: self.is_hexadecimal(),
         };
         let (rows, missing) = VariableRows::of_watches(&source);
-        self.watch_views.of_mut(window).rows = rows;
-        missing.into_iter().map(|(root, id)| MemberOwner { id, watch: Some(WatchPlace { window, id: root }) }).collect()
+        self.watch_views.of_mut(holder).rows = rows;
+        missing.into_iter().map(|(root, id)| MemberOwner { id, watch: Some(WatchPlace { holder, id: root }) }).collect()
     }
 
     /// Takes the next part of the members in `set` of the value `owner` below the watch at `place`, unless the watch has another value by now.
@@ -268,7 +273,7 @@ impl VariablesService {
         context: &mut Context<'_, Self>,
     ) {
         let numbers = &mut self.watches.numbers;
-        let found = self.watches.lists.of_mut(place.window).iter_mut().find(|watch| watch.id == place.id);
+        let found = self.watches.lists.of_mut(place.holder).iter_mut().find(|watch| watch.id == place.id);
         let is_awaited = |watch: &&mut Watch| {
             let is_same_set = watch.shown.node(owner).is_some_and(|value| value.members == Some(set));
             is_same_set && watch.shown.list(Some(owner)).is_some_and(|list| list.is_asked)
@@ -298,6 +303,7 @@ impl VariablesService {
         if folder.as_ref().map(SolutionStateFolder::path) == known {
             return;
         }
+        self.close_quick_watch(context);
         if let Some(place) = self.watches.running.as_ref().map(|running| running.place) {
             self.abandon_watch(place, context);
         }
@@ -320,7 +326,7 @@ impl VariablesService {
     /// Takes the watches that were kept with the solution, before those that were added meanwhile.
     fn take_stored(&mut self, stored: RememberedWatches, context: &mut Context<'_, Self>) {
         let reading = self.watches.solution.as_mut().and_then(|solution| solution.reading.take());
-        let has_more = self.watches.lists.iter().any(|list| !list.is_empty());
+        let has_more = self.watches.lists.of_windows().any(|list| !list.is_empty());
         for (window, expressions) in WatchNumber::ALL.into_iter().zip(stored.windows) {
             let mut list: Vec<Watch> = expressions.into_iter().map(|expression| self.watches.create(expression, WatchNeed::Look)).collect();
             list.append(self.watches.lists.of_mut(window));
@@ -338,8 +344,8 @@ impl VariablesService {
         }
     }
 
-    /// Returns whether something is asked for whose answer changes the rows of `window`.
-    pub(crate) fn is_watch_fetching(&self, window: WatchNumber) -> bool {
-        self.awaits_frames || (self.is_paused && self.watches.is_fetching(window))
+    /// Returns whether something is asked for whose answer changes the rows of `holder`.
+    pub(crate) fn is_watch_fetching(&self, holder: WatchHolder) -> bool {
+        self.awaits_frames || (self.is_paused && self.watches.is_fetching(holder))
     }
 }

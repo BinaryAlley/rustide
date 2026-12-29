@@ -10,7 +10,9 @@ use rustide_user_interface::{CommandDispatcher, CommandHandler, READ_PROGRAM_OUT
 use crate::{
     editor_watch::register_editor_command,
     variables_service::VariablesService,
+    variables_window_kind::VariablesWindowKind,
     watch_changes::LinesSource,
+    watch_holder::WatchHolder,
     watch_number::WatchNumber,
     window_commands::{COPY, SELECT_ALL, WINDOW_PARAMETERS, acting as acting_on_any, row_argument},
 };
@@ -53,7 +55,7 @@ pub(crate) const EDIT_MENU_COMMANDS: &[(CommandId, CommandId)] = &[
 pub(crate) const RUNS_PROGRAM: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
 
 /// What an agent needs for a command that only changes the list, and tells by whether it is done what is in it (VARIABLES-121).
-const READS_PROGRAM: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]);
+pub(crate) const READS_PROGRAM: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]);
 
 /// What an agent needs to open a text box, whose text can be evaluated then by a person who presses Enter.
 const RUNS_AND_READS_PROGRAM: AgentAccess =
@@ -64,6 +66,10 @@ const RUNS_CLIPBOARD: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNe
 
 /// The argument that names a window.
 const WINDOW: CommandParameter = parameter("window", "The window: watch-1, watch-2, watch-3 or watch-4. Without it, the Watch that was used last.");
+
+/// The argument that names a window or the dialog.
+const WINDOW_OR_DIALOG: CommandParameter =
+    parameter("window", "The window: watch-1, watch-2, watch-3 or watch-4, or quick-watch for the dialog. Without it, the Watch that was used last.");
 
 /// The argument that names a watch.
 const ROW: CommandParameter = parameter("row", "The id of the row of a watch, as the state debug.watch-1 has it. It has to be given.");
@@ -82,14 +88,14 @@ const TEXT: CommandParameter = parameter("text", "What stands in the text box, w
 const BEFORE: CommandParameter = parameter("before", "The id of the row of the watch before which it comes. Without it, it comes to the end.");
 
 /// The argument with an expression.
-const EXPRESSION: CommandParameter = parameter("expression", "The expression, in one line of at most 4,096 characters. It has to be given.");
+pub(crate) const EXPRESSION: CommandParameter = parameter("expression", "The expression, in one line of at most 4,096 characters. It has to be given.");
 
 /// The argument with several expressions.
 const LINES: CommandParameter =
     parameter("text", "The expressions, each in a line of its own: at most 100 of at most 4,096 characters. Empty lines do not count. It has to be given.");
 
 /// Returns the argument `name`, a text that `description` explains.
-const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {
+pub(crate) const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {
     CommandParameter { name, description, kind: ParameterKind::Text, is_required: false }
 }
 
@@ -106,8 +112,15 @@ pub(crate) fn register_watch_commands(app: &mut App, service: &Entity<VariablesS
         acting(service, |this, number, arguments, context| this.change_watch(number, row_argument(arguments)?, expression_argument(arguments)?, context));
     let change_command = Command::new(CHANGE, "Change Watched Expression").with_parameters(&[ROW, EXPRESSION, WINDOW]).with_agent_access(RUNS_PROGRAM);
     CommandDispatcher::register(app, change_command, Some(change))?;
-    let evaluate = acting(service, |this, number, arguments, context| this.request_watch(number, row_argument(arguments)?, context));
-    let evaluate_command = Command::new(EVALUATE, "Evaluate Watch Again").with_parameters(&[ROW, WINDOW]).with_agent_access(RUNS_PROGRAM);
+    let requested = service.clone();
+    let evaluate: CommandHandler = Rc::new(move |arguments, handler_app| {
+        requested.update(handler_app, |this, context| {
+            let is_in_dialog = arguments.get("window") == Some(VariablesWindowKind::QuickWatch.name());
+            let holder = if is_in_dialog { WatchHolder::QuickWatch } else { watch_argument(this, arguments)?.into() };
+            this.request_watch(holder, row_argument(arguments)?, context)
+        })
+    });
+    let evaluate_command = Command::new(EVALUATE, "Evaluate Watch Again").with_parameters(&[ROW, WINDOW_OR_DIALOG]).with_agent_access(RUNS_PROGRAM);
     CommandDispatcher::register(app, evaluate_command, Some(evaluate))?;
     let move_to = acting(service, |this, number, arguments, context| this.move_watch(number, row_argument(arguments)?, arguments.get("before"), context));
     let move_command = Command::new(MOVE, "Move Watch").with_parameters(&[ROW, BEFORE, WINDOW]).with_agent_access(READS_PROGRAM);
@@ -157,13 +170,22 @@ fn acting(
     let acted_on = service.clone();
     Rc::new(move |arguments, handler_app| {
         acted_on.update(handler_app, |this, context| {
-            let number = match arguments.get("window") {
-                Some(name) => WatchNumber::from_name(name).ok_or_else(|| format!("window must be watch-1, watch-2, watch-3 or watch-4, not \"{name}\"."))?,
-                None => this.last_used_watch(),
-            };
+            let number = watch_argument(this, arguments)?;
             work(this, number, arguments, context)
         })
     })
+}
+
+/// Returns the Watch that the arguments name, or the one of `service` that was used last.
+///
+/// # Errors
+///
+/// Returns that there is no such window.
+fn watch_argument(service: &VariablesService, arguments: &CommandArguments) -> Result<WatchNumber, String> {
+    arguments.get("window").map_or_else(
+        || Ok(service.last_used_watch()),
+        |name| WatchNumber::from_name(name).ok_or_else(|| format!("window must be watch-1, watch-2, watch-3 or watch-4, not \"{name}\".")),
+    )
 }
 
 /// Returns the expression that the arguments have.
@@ -171,6 +193,6 @@ fn acting(
 /// # Errors
 ///
 /// Returns that none is given.
-fn expression_argument(arguments: &CommandArguments) -> Result<&str, String> {
+pub(crate) fn expression_argument(arguments: &CommandArguments) -> Result<&str, String> {
     arguments.get("expression").ok_or_else(|| "The argument expression is missing.".to_owned())
 }

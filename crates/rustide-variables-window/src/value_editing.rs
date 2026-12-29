@@ -103,8 +103,8 @@ pub(crate) struct ValueEditing {
     running: Option<RunningEdit>,
     /// The expressions that were set in the present call. Their rows count as changed.
     pub(crate) set_expressions: HashSet<String>,
-    /// The open question about a value that was not set.
-    question: Option<QuestionId>,
+    /// The open question about a value that was not set, and the window with that.
+    question: Option<(QuestionId, VariablesWindowKind)>,
 }
 
 impl ValueEditing {
@@ -131,6 +131,9 @@ impl VariablesService {
     ) -> Result<(), String> {
         if !self.is_paused {
             return Err(ONLY_WHILE_PAUSED.to_owned());
+        }
+        if kind == VariablesWindowKind::QuickWatch {
+            self.use_quick_watch(context)?;
         }
         let origin = CommandDispatcher::origin(context);
         self.check_box_of_person(kind, origin)?;
@@ -178,7 +181,7 @@ impl VariablesService {
     /// Returns the variable in the row `key` of the window `kind`, if it is a value of the present moment with an expression.
     fn settable_variable(&self, kind: VariablesWindowKind, key: VariableRowKey) -> Result<Arc<DebuggedVariable>, String> {
         let row = self.view(kind).rows.row_of(key).ok_or(NO_VALUE)?;
-        let watch = kind.watch().and_then(|number| self.watches.lists.of(number).get(self.index_of_key(number, key)?));
+        let watch = kind.holder().and_then(|holder| self.watches.lists.of(holder).get(self.index_of_key(holder, key)?));
         if watch.is_some_and(|known| !known.has_value()) {
             return Err(NO_VALUE.to_owned());
         }
@@ -372,7 +375,7 @@ impl VariablesService {
             }
         });
         match QuestionService::ask_prepared(context, prepared.with_text_needs(Some(&READ_PROGRAM_OUTPUT).into())) {
-            Ok(id) => self.value_editing.question = Some(id),
+            Ok(id) => self.value_editing.question = Some((id, row.kind)),
             Err(error) => {
                 tracing::debug!(%error, "why a value was not set is told without a question");
                 self.edit_again(row, context);
@@ -418,7 +421,17 @@ impl VariablesService {
     pub(crate) fn leave_value_editing(&mut self, context: &mut Context<'_, Self>) {
         self.close_value_boxes(|_, _, _| true, context);
         self.give_up(|running| matches!(running.step, EditStep::Opening(_)), context);
-        if let Some(question) = self.value_editing.question.take() {
+        if let Some((question, _)) = self.value_editing.question.take() {
+            QuestionService::withdraw(context, question);
+        }
+    }
+
+    /// Lets go of a box that was to open in the window `kind`, closes the one that is open there, and withdraws the question about a value in it. A value that
+    /// is being set stays so.
+    pub(crate) fn leave_values_of(&mut self, kind: VariablesWindowKind, context: &mut Context<'_, Self>) {
+        self.give_up_opening(kind, context);
+        self.close_box(kind, context);
+        if let Some((question, _)) = self.value_editing.question.take_if(|(_, asked_for)| *asked_for == kind) {
             QuestionService::withdraw(context, question);
         }
     }

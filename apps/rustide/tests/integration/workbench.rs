@@ -71,6 +71,7 @@ const STATES: &[&str] = &[
     "debug.locals",
     "debug.memory-profiler",
     "debug.next-statement",
+    "debug.quick-watch",
     "debug.session",
     "debug.starts",
     "debug.startup-items",
