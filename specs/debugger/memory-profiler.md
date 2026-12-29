@@ -136,6 +136,17 @@ Each stage is useful by itself.
   it can be read in a narrow document too; the list then scrolls to the side (decision, 2026-12-25).
   The dominators and the groups of similar objects have theirs in `memory-profiler.dominator-columns` and
   `memory-profiler.similar-retention-columns` (decision, 2026-12-29).
+- **MEMPROF-008** (stage 3) — **How sizes are written** (pictures of the operator; decision, 2026-12-29). Wherever a person reads a
+  size it has a unit that fits it: below 1 KB whole bytes, such as "92 bytes", then KB with one digit behind the point, MB and
+  GB with two. A unit is 1,024 of the one before it, as in the legend of the graph, which itself always counts in MB. What
+  would be rounded up to 1,024 of a unit is 1 of the next. That holds in the tiles, the comparison, the trail, the
+  overview, the charts, the line about a box, the tables with all their columns of bytes, and in questions. The tooltip of a
+  size, in the questions and at the graph excepted, says the exact number of bytes. The state of the Memory Profiler keeps
+  the exact numbers of bytes, and only the text of a question is told to agents as a person reads it.
+- **MEMPROF-009** (stage 3) — **Pages that scroll** (decision, 2026-12-29). The page of the session and the overview scroll as a
+  whole when the document is too low for them, up to their very end, and have the scroll bar of the lists then. No part of them is
+  squeezed or covers another one. The bar with the buttons of the session stays where it is. Over the graph the wheel
+  does what MEMPROF-018 says.
 
 ### Choosing a program
 
@@ -289,7 +300,7 @@ Each stage is useful by itself.
 
 - **MEMPROF-046** (stage 3) — **"Snapshot Comparison" on the page of the session** (decision, 2026-12-29) has a row for each chosen
   snapshot (MEMPROF-040) with its color, its name and a long bar: for the older one what survived and what is dead in the
-  newer one, for the newer one what survived and what is new, each with its size in bytes. All bars have the same scale.
+  newer one, for the newer one what survived and what is new, each with its size. All bars have the same scale.
   While it is not known which objects survived, the bar shows only the size of the snapshot, and a line says why. With none
   chosen the part says how to choose, and with one that another is needed. What survived is known from the comparison of just
   these two (MEMPROF-043), so before that the line says to compare them (decision, 2026-12-29).
@@ -455,7 +466,10 @@ Each stage is useful by itself.
   Largest Retained: the five dominators, or groups of dominators of one type, that keep the most. The whole size stands in
   the middle, the parts are arcs of a ring, and beside it is a list of size and name, in which a name is a link: to the
   objects of the type, or to Dominators with that one selected. What is left of the whole is one gray arc, Everything else.
-  The whole of Largest Retained is what the roots hold (decisions).
+  The whole of Largest Retained is what the roots hold (decisions). The sizes have a narrow column of their own, and the
+  names, Everything else among them, all the room behind it. In Largest Retained the number of objects stands before the name,
+  as in "252 × Order" (picture of the operator). Where the two rings with their lists have no room beside each other, they stand below each
+  other, and in a very narrow document each list below its ring (decision, 2026-12-29).
 - **MEMPROF-067** (stage 4; the finding about finalizers stage 2) — **Findings** (documented P3; pictures P1, P2). Each has a
   heading, a sentence of ours that says why it matters, how much memory it is about and a link with the number of objects
   that opens them as a set. Beside it are its five largest objects or groups; a double-click opens one. A finding without
