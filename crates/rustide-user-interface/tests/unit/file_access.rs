@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui::{AppContext as _, TestAppContext};
-use rustide_commands::{AgentConnectionId, CommandOrigin};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandOrigin};
 use rustide_platform::PathDestination;
 use rustide_testkit::link_folder;
 use rustide_workspace::HostLaunchOptions;
@@ -91,6 +91,35 @@ impl ClosedShell {
 fn link_in_a_ring(folder: &Path) -> io::Result<()> {
     link_folder(&folder.join("second"), &folder.join("first"))?;
     link_folder(&folder.join("first"), &folder.join("second"))
+}
+
+/// Covers BREAKPOINT-078, MENUBAR-069 and MEMPROF-146: a person can leave the file out and take any, an agent has to name an ordinary one that it may use.
+#[test]
+fn path_argument_when_called_should_return_the_file_that_may_be_used() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let [(ordinary, _), (closed, _), _] = shell.files();
+    let stream = PathBuf::from(format!("{}:stream", ordinary.display()));
+    let cases = [
+        ("no file", None, Ok(None), false),
+        ("an ordinary file", Some(ordinary.clone()), Ok(Some(ordinary)), true),
+        ("a file in a closed folder", Some(closed.clone()), Ok(Some(closed)), false),
+        ("a relative path", Some(PathBuf::from("notes.txt")), Err("The file has to be given with its absolute path.".to_owned()), false),
+        // Only Windows has streams, and elsewhere this is an ordinary name.
+        ("a stream of a file", Some(stream.clone()), Ok(Some(stream)), !cfg!(windows)),
+    ];
+    let (person, agent) = (shell.access_of(CommandOrigin::User), shell.access_of(AGENT));
+
+    for (case, path, expected, is_for_agents) in cases {
+        let arguments = path.iter().fold(CommandArguments::default(), |arguments, given| arguments.with("file", given.to_string_lossy()));
+
+        // Act
+        let (of_person, of_agent) = (person.path_argument(&arguments, "file"), agent.path_argument(&arguments, "file"));
+
+        // Assert
+        assert_eq!(of_person, expected, "{case}");
+        assert_eq!(of_agent.is_ok(), is_for_agents, "{case}: {of_agent:?}");
+    }
 }
 
 /// Covers GITBASE-098 and MCPOPTIONS-054: the answer is the same on the user interface thread, by the name, and in the background, with the disk.

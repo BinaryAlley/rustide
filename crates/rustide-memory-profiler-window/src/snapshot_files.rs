@@ -11,10 +11,8 @@ use std::{
 use gpui::{App, AppContext as _, Context, Entity, Task};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter};
 use rustide_heap_snapshot::AnalysisProgress;
-use rustide_platform::can_be_local_file;
 use rustide_user_interface::{
-    AgentPermissions, CommandHandler, DELETE_FILES, DocumentEditorFactory, FileAccess, PathDialog, StatusMessage, agent_refusal, permission_refusal,
-    register_document_editor,
+    AgentPermissions, CommandHandler, DELETE_FILES, DocumentEditorFactory, FileAccess, PathDialog, StatusMessage, permission_refusal, register_document_editor,
 };
 use rustide_workspace::{MemoryProfiler, MemorySession, MemorySessionError, MemorySnapshot, OpenedSnapshot, SnapshotCopy, StoredSnapshot};
 
@@ -108,7 +106,7 @@ fn is_snapshot_file(path: &Path) -> bool {
 ///
 /// Returns why the file cannot be used, or what `take` returns.
 fn with_file(arguments: &CommandArguments, app: &mut App, take: impl FnOnce(PathBuf, &mut App) -> Result<(), String> + 'static) -> Result<(), String> {
-    match path_in(arguments, app)? {
+    match snapshot_path_in(arguments, app)? {
         Some(path) => take(path, app),
         None => {
             PathDialog::File("Open").ask(app, take);
@@ -117,29 +115,22 @@ fn with_file(arguments: &CommandArguments, app: &mut App, take: impl FnOnce(Path
     }
 }
 
-/// Returns the path that `arguments` give, if they give one. An agent has to, since no dialog opens for one, and may use only files in its folders.
+/// Returns the path that `arguments` give, if they give one, which is that of a file for snapshots.
 ///
 /// # Errors
 ///
 /// Returns why the path cannot be used, or that an agent gives none.
-fn path_in(arguments: &CommandArguments, app: &App) -> Result<Option<PathBuf>, String> {
-    let access = FileAccess::now(app);
-    let Some(path) = arguments.get(FILE.name).map(PathBuf::from) else {
-        return if access.is_unrestricted() { Ok(None) } else { Err(agent_refusal("An AI agent has to give the path of the file.")) };
-    };
-    access.check(&path, None)?;
-    if !path.is_absolute() || !is_snapshot_file(&path) {
-        return Err("The file has to be given with its absolute path and the ending .rtsnapshot.".to_owned());
+fn snapshot_path_in(arguments: &CommandArguments, app: &App) -> Result<Option<PathBuf>, String> {
+    let path = FileAccess::now(app).path_argument(arguments, FILE.name)?;
+    if path.as_deref().is_some_and(|given| !is_snapshot_file(given)) {
+        return Err("A file with a memory snapshot has the ending .rtsnapshot.".to_owned());
     }
-    if !access.is_unrestricted() && !can_be_local_file(&path) {
-        return Err(agent_refusal("The path is not that of an ordinary file on this computer."));
-    }
-    Ok(Some(path))
+    Ok(path)
 }
 
 /// Saves the snapshot that `arguments` name to the file that they name, or to the one that the user chooses.
 fn save_snapshot(service: &Entity<MemoryProfilerService>, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
-    let path = path_in(arguments, app)?;
+    let path = snapshot_path_in(arguments, app)?;
     let id = snapshot_argument(arguments)?;
     let analysis = service.read(app).current().ok_or(NOT_OPEN)?.read(app);
     let copy = analysis.session().ok_or("There is no session.")?.memory.copy_for_file(id).map_err(|error| sentence(&error))?;

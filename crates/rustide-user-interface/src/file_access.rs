@@ -6,11 +6,11 @@ use std::{
 };
 
 use gpui::App;
-use rustide_commands::{CommandOrigin, ReadingNeeds};
-use rustide_platform::{PathDestination, PathMap};
+use rustide_commands::{CommandArguments, CommandOrigin, ReadingNeeds};
+use rustide_platform::{PathDestination, PathMap, can_be_local_file};
 
 use crate::{
-    AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, agent_folders::UsableFolders, document_editors::open_documents, open_document,
+    AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, agent_folders::UsableFolders, agent_refusal, document_editors::open_documents, open_document,
     settings_registry::SETTINGS_FOLDER_REFUSAL,
 };
 
@@ -84,6 +84,27 @@ impl FileAccess {
         }
         limits.check_not_closed(&named)?;
         destination.map_or(Ok(()), |followed| limits.check_followed(followed))
+    }
+
+    /// Returns the path of a file that `arguments` have under `name`, or `None` when a person gives none and has to be asked for one. An agent has to give it,
+    /// since no dialog opens for one, and may use the file by its name. This is asked before anything else, so that the refusal tells nothing else.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the path cannot be used, or that an agent gives none.
+    pub fn path_argument(&self, arguments: &CommandArguments, name: &str) -> Result<Option<PathBuf>, String> {
+        let Some(path) = arguments.get(name).map(PathBuf::from) else {
+            return if self.is_unrestricted() { Ok(None) } else { Err(agent_refusal("An AI agent has to give the path of the file.")) };
+        };
+        self.check(&path, None)?;
+        if !path.is_absolute() {
+            return Err("The file has to be given with its absolute path.".to_owned());
+        }
+        // Such as a stream of a file that is there, which would change that file.
+        if !self.is_unrestricted() && !can_be_local_file(&path) {
+            return Err(agent_refusal("The path is not that of an ordinary file on this computer."));
+        }
+        Ok(Some(path))
     }
 
     /// Checks whether somebody may be told of the file at `path`, which another program has named, without asking the disk. `known` is where the path was found

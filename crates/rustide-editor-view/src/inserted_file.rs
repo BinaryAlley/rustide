@@ -9,9 +9,8 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Context, Global, WeakEntity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_editor::{Selection, Selections};
-use rustide_platform::can_be_local_file;
 use rustide_text::{Bias, ByteOffset, EncodingDetection, TextEdit, TextVersion};
-use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage, SystemEncoding, TextByReader, agent_refusal};
+use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage, SystemEncoding, TextByReader};
 use rustide_workspace::TextFile;
 
 use crate::{
@@ -158,33 +157,13 @@ fn tell_end(file: PathBuf, operation: Option<u64>, inserted: Result<(), String>,
     }
 }
 
-/// Returns the file that `arguments` name, or `None` when a person has to be asked for it.
-///
-/// # Errors
-///
-/// Returns why the file cannot be used, or that an agent names none (MENUBAR-069).
-fn file_in(arguments: &CommandArguments, app: &App) -> Result<Option<PathBuf>, String> {
-    let is_for_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
-    let Some(file) = arguments.get(FILE).map(PathBuf::from) else {
-        return if is_for_agent { Err(agent_refusal("An AI agent has to give the path of the file.")) } else { Ok(None) };
-    };
-    FileAccess::now(app).check(&file, None)?;
-    if !file.is_absolute() {
-        return Err("The file has to be given with its absolute path.".to_owned());
-    }
-    if is_for_agent && !can_be_local_file(&file) {
-        return Err(agent_refusal("The path is not that of an ordinary file on this computer."));
-    }
-    Ok(Some(file))
-}
-
 /// Inserts the file that `arguments` name into the document, or asks the user for it. Returns the number of the operation when an agent asks for it.
 ///
 /// # Errors
 ///
-/// Returns why nothing has begun: there is no such document, its text cannot be changed, or the file cannot be used or asked for.
+/// Returns why nothing has begun: there is no such document, its text cannot be changed, or the file cannot be used or asked for (MENUBAR-069).
 fn run_insert_file(arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
-    let file = file_in(arguments, app)?;
+    let file = FileAccess::now(app).path_argument(arguments, FILE)?;
     let editor = target_editor(arguments.get("path"), app)?;
     editor.read(app).check_access(app)?;
     if let Some(file) = file {

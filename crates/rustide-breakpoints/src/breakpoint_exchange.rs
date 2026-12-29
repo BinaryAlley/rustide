@@ -8,10 +8,9 @@ use std::{
 
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandParameter, ParameterKind};
-use rustide_platform::can_be_local_file;
 use rustide_user_interface::{
     AgentPermissions, BreakpointId, CommandDispatcher, CommandHandler, DocumentWell, Evaluations, FileAccess, PathDialog, RUN_PROGRAMS, SolutionService,
-    StatusMessage, agent_refusal, permission_refusal,
+    StatusMessage, permission_refusal,
 };
 use rustide_workspace::{
     AgentChange, AgentWriting, KeptBreakpoints, SharedBreakpoints, SharedBreakpointsFile, SharedBreakpointsFileError, shared_breakpoints_file_name,
@@ -105,7 +104,7 @@ impl BreakpointExchange {
     ///
     /// Returns what [`path_in`] does, or that no solution is open.
     fn import(&self, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
-        let given_path = path_in(arguments, app)?;
+        let given_path = FileAccess::now(app).path_argument(arguments, PATH)?;
         self.solution_and_folder(app)?;
         if let Some(path) = given_path {
             return self.read_in_background(path, app);
@@ -173,28 +172,6 @@ fn kept_of(view: &Entity<BreakpointsView>, ids: &[BreakpointId], app: &App) -> K
     this.service().read(app).kept(&this.usable_of(ids, app))
 }
 
-/// Returns the path that `arguments` give, if they give one. An agent has to, since no dialog opens for one, and may use the file by its name. The commands ask
-/// this before anything else, so that the refusal says nothing of the breakpoints (BREAKPOINT-078).
-///
-/// # Errors
-///
-/// Returns why the path cannot be used, or that an agent gives none.
-fn path_in(arguments: &CommandArguments, app: &App) -> Result<Option<PathBuf>, String> {
-    let access = FileAccess::now(app);
-    let Some(path) = arguments.get(PATH).map(PathBuf::from) else {
-        return if access.is_unrestricted() { Ok(None) } else { Err(agent_refusal("An AI agent has to give the path of the file.")) };
-    };
-    access.check(&path, None)?;
-    if !path.is_absolute() {
-        return Err("The file has to be given with its absolute path.".to_owned());
-    }
-    // Such as a stream of a file that is there, which would change that file.
-    if !access.is_unrestricted() && !can_be_local_file(&path) {
-        return Err(agent_refusal("The path is not that of an ordinary file on this computer."));
-    }
-    Ok(Some(path))
-}
-
 /// Reads the file at `path` for the one with `access`, who may have breakpoints run code of the program if `may_run_code`, in the solution in `folder`. This
 /// reads the disk.
 ///
@@ -257,7 +234,7 @@ pub(crate) fn register_breakpoint_exchange(
     let exchange = BreakpointExchange { view: view.clone(), solution: solution.clone() };
     let shown = exchange.clone();
     let export_shown: CommandHandler = Rc::new(move |arguments, run_app| {
-        let path = path_in(arguments, run_app)?;
+        let path = FileAccess::now(run_app).path_argument(arguments, PATH)?;
         let ids: Vec<BreakpointId> = shown.view.read(run_app).rows(run_app).found().iter().map(|(id, _)| *id).collect();
         shown.export(&ids, path, run_app)
     });
@@ -265,14 +242,14 @@ pub(crate) fn register_breakpoint_exchange(
     CommandDispatcher::register(app, command(EXPORT_SHOWN, "Export Breakpoints").with_icon("export-breakpoint"), Some(export_shown))?;
     let selected = exchange.clone();
     let export_selected: CommandHandler = Rc::new(move |arguments, run_app| {
-        let path = path_in(arguments, run_app)?;
+        let path = FileAccess::now(run_app).path_argument(arguments, PATH)?;
         let ids = selected.view.read(run_app).selected_with_members(run_app);
         if ids.is_empty() { Err(NOTHING_SELECTED.to_owned()) } else { selected.export(&ids, path, run_app) }
     });
     CommandDispatcher::register(app, command(EXPORT_SELECTED, "Export selected...").with_icon("export-breakpoint"), Some(export_selected))?;
     let (on_line, well) = (exchange.clone(), documents.clone());
     let export_line: CommandHandler = Rc::new(move |arguments, run_app| {
-        let path = path_in(arguments, run_app)?;
+        let path = FileAccess::now(run_app).path_argument(arguments, PATH)?;
         let target = BreakpointTarget::of(arguments, &well, run_app)?;
         let ids = target.required_breakpoints(on_line.view.read(run_app).service().read(run_app))?;
         on_line.export(&ids, path, run_app)
