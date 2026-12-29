@@ -13,6 +13,11 @@ namespace Rustide.Host.Languages;
 internal sealed class ReferencePlaces(uint limit, CancellationTokenSource enough)
     : LimitedReferences<(string Path, TextSpan Span)>(limit, ReferencePlaces.PlaceComparer.Instance, enough)
 {
+    /// <summary>Returns how many places each file has among those found.</summary>
+    /// <returns>The files with their numbers.</returns>
+    public Dictionary<string, int> CountByPath() =>
+        FoundPlaces().GroupBy(place => place.Path, ProjectPath.Comparer).ToDictionary(file => file.Key, file => file.Count(), ProjectPath.Comparer);
+
     /// <inheritdoc/>
     protected override (string Path, TextSpan Span)? PlaceOf(string path, ReferenceLocation location) => (path, location.Location.SourceSpan);
 
