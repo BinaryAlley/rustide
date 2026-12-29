@@ -177,11 +177,47 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   | `packages.show-details` | shows the README, the details or the text of the license | none |
   | `packages.check-update`, `packages.check-all-updates` | check boxes of Updates | Sources |
   | `packages.install`, `packages.update`, `packages.uninstall`, `packages.update-checked` | change packages (NUGET-030) | Changes |
+  | `packages.focus-search` | goes to the search box, Ctrl+L while the keyboard is in the window | none |
+  | `packages.move-splitter` | divides the width between the list and the details | none |
+  | `packages.open-link` | opens a page of the web in the browser | Run Programs |
+  | `packages.hide-license-note` | hides the note of NUGET-009 for good | none |
+
+  The buttons of the window give `packages.install` and `packages.update` the arguments `package` and `version`, and `packages.uninstall` the
+  argument `package`.
 
 - **NUGET-072** (stage 1) — **What an agent without Ask Package Sources gets** (decision, 2026-12-29): the project, the page, the sources and all installed
   packages, whatever a person has searched for. Of the selected package it gets the name and what this computer knows, if it is installed and was selected on
   Installed. Everything else is replaced by the sentence that names the permission. Its commands ask only this computer. When a person goes on in the
   window, the sources are asked for them.
+
+**What the window shows, in detail** (decisions, 2026-12-29, where nothing else is said)
+
+- **NUGET-080** (stage 1) — **Texts of strangers.** Names, descriptions, authors, messages and READMEs are written by anybody. The window shows each
+  control character and each character that turns the direction of writing as U+FFFD, so that no text can look like another or reach out of its place.
+  What stands in one line is cut off at the end of its room. A link shows the address that it opens when the pointer rests on it. Only whole
+  addresses with `http` or `https` are links; any other is plain text.
+- **NUGET-081** (stage 1) — **The README** is drawn by Rustide itself from these parts of Markdown: headings, paragraphs, lists, quotations, code in lines
+  and in blocks, tables, lines across, bold, italic and links, also those by reference and bare addresses. Of a picture only its
+  description is shown, and no picture is loaded, whatever its address. HTML does nothing: its tags and comments are left out and its text stays. What
+  is broken is shown as text. It is read in the background, and only what is in view is laid out. A license that comes as a text is shown as it is,
+  without any Markdown.
+- **NUGET-082** (stage 1) — **Pictures of packages** that are more than 1,024 pixels wide or tall, or do not say how large they are, are not drawn: a small
+  file can unpack to a very large picture. The common icon stays in their place.
+- **NUGET-083** (stage 1) — **The note about licenses** (NUGET-009) stands below the list until its check box is ticked. The setting
+  `packages.show-license-note`, on by default, brings it back.
+- **NUGET-084** (stage 1) — **What went wrong with a source** stands above the list, one line for each source with its name, and the rest of the list stays usable
+  (NUGET-038). What makes the whole list impossible stands in its place.
+- **NUGET-085** (stage 1) — **The keyboard in the list**: Up and Down select the package before or after, Page Up and Page Down one that is a page
+  further, Home and End the first and the last. Headings of groups are passed over. Tab goes from the search box to the list, to the version and to the
+  text below, and Shift+Tab back.
+- **NUGET-086** (stage 1) — **Which buttons a row has** follows what can be done (NUGET-036, NUGET-057): a top-level package can be removed, and updated when
+  there is an update; a transitive one, or one that is not installed, can be installed; one that the SDK brings, or whose versions are managed in
+  one place, has none, and a bold line says why. A package named by a range of versions can only be removed.
+- **NUGET-087** (stage 1) — **The package to use instead** of a deprecated one is a link that shows Browse with a search for its name.
+- **NUGET-088** (stage 1) — **Downloads in short form** have at most three digits that count, cut off and not rounded: 999, 12.3K, 187M, 1.32B. The details
+  show the whole number.
+- **NUGET-089** (stage 1) — **Which rows are in view** the window finds out itself while it is drawn and loads their pictures on behalf of whoever used the
+  window last: drawing it never counts as a person who goes on (NUGET-072).
 
 ### How it works
 
@@ -412,6 +448,11 @@ Sizes are screen pixels at 100%, measured on captures.
 | Badge with the number of updates | 12 × 14 px, fill #0078D7, text white | most common pixels |
 | Buttons of the details | 100 × 24 px | capture |
 | Background of the window | #1F1F1F | most common pixels |
+| List and details | 65% of the width for the list, 4 px between them | capture, approximate |
+| Headings of the groups | 22 px high, 22 px of room above the first | capture, approximate |
+| Second version of a row | 25 px below the first; both end 30 px before the scroll bar | capture, approximate |
+| Line above the updates | 40 px high | capture, approximate |
+| Insets of the details | 24 px at the left and right; labels 94 px wide | capture, approximate |
 | Table of projects | rows 20 px; the table 451 × 168 px | capture |
 
 ## Edge cases

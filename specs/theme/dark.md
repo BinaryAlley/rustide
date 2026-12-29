@@ -786,6 +786,13 @@ controls named. THEMEDARK-483 to THEMEDARK-499 are kept for this feature and not
   group's text follows the box directly, bold; each level begins 10 px further right. The columns and their headings
   begin 25 px from the list's left edge with one level, and 10 px further right for each level more.
 
+### NuGet window
+
+- **THEMEDARK-800** (NUGET-003 to NUGET-015) — Lines between the parts #B4B4B4; the selected row and the row under the pointer #666666; the badge #0078D7
+  with white text (measured, see the spec of the window).
+- **THEMEDARK-801** (NUGET-026) — Code in a README has the fill #2E2E2E; the headings are 24, 20 and 16 px high (decision).
+- **THEMEDARK-802** (NUGET-030) — While a change runs, the background of the window lies over it at 60% (decision).
+
 ### Exception Settings
 
 - **THEMEDARK-640** (DEBUGRUN-064) — Columns of Exception Settings: Break When Thrown 933 px, Conditions 466 px
