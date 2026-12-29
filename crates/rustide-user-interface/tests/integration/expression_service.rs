@@ -666,3 +666,28 @@ fn withdraw_when_an_assignment_has_run_should_end_it_as_one_that_has() {
     assert_eq!(asked_of(&program), ["box.set_Width(5)"]);
     assert!(shell.told().contains(&Told::VariablesOutdated), "{:?}", shell.told());
 }
+
+/// Covers EXPREAD-004: when the language service says too late that it cannot read an expression, the subscribers are told to read again, and get the reason
+/// then. The service is not asked a second time, or a row that is always read too late would be asked for without an end.
+#[test]
+fn evaluate_when_the_language_fails_too_late_should_tell_the_failure_to_whoever_reads_again() {
+    // Arrange
+    let shell = ExpressionShell::new().expect("the shell can be set up");
+    let (_program, call) = shell.pause(1).expect("the program is paused");
+    let first = shell.evaluate(call, "Add()").expect("the program is paused");
+    shell.pass_limit();
+    let without = shell.end_of(first).expect("it ends").end;
+
+    // Act
+    let is_wanted = shell.reader.answer_waiting("Add()", Err(LanguageServiceError::Failed { message: "it broke".to_owned() }));
+    shell.settle();
+    let told_last = shell.told().pop();
+    let again = shell.evaluate(call, "Add()").expect("the program is paused");
+    shell.settle();
+    let with = shell.end_of(again).expect("it ends").end;
+
+    // Assert
+    assert_eq!((without, is_wanted, told_last), (ExpressionEnd::NeedsLanguageService, true, Some(Told::ReadingsOutdated)));
+    assert_eq!(with, ExpressionEnd::Failed(ExpressionFailure::Refused { words: "it broke".to_owned() }));
+    assert_eq!(shell.reader.asked().len(), 1);
+}

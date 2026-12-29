@@ -111,6 +111,9 @@ pub struct ExpressionService {
     readings: ExpressionReadings,
     /// The readings that took too long, for which the service still waits. The same is not asked a second time meanwhile.
     late: HashMap<ExpressionToRead, Task<()>>,
+    /// What was said too late in this pause and is no reading, with the reason to tell when there is one. It is not asked again in the pause, because whoever
+    /// reads again would wait for the same as before, without an end.
+    late_failures: HashMap<ExpressionToRead, Option<ExpressionFailure>>,
     /// The reading that gets the language service ready, with the number of the start of the session that it was made for; no task when it was not needed.
     first_reading: Option<(u64, Option<Task<()>>)>,
     /// Kept by the service and by each window with expressions.
@@ -170,6 +173,7 @@ impl ExpressionService {
                 session: None,
                 readings: ExpressionReadings::default(),
                 late: HashMap::new(),
+                late_failures: HashMap::new(),
                 first_reading: None,
                 need: Rc::new(()),
                 knowledge: knowledge_of(context),
@@ -289,6 +293,9 @@ impl ExpressionService {
         if let Some(outcome) = self.readings.find(&asked) {
             return self.go_on(number, &outcome, context);
         }
+        if let Some(failure) = self.late_failures.get(&asked).cloned() {
+            return self.go_on_without(number, failure, context);
+        }
         let Some(open) = self.open.get_mut(&number) else { return };
         let Some(reader) = open.reader.clone() else { return };
         // The user's own expression makes the language service ready.
@@ -315,10 +322,17 @@ impl ExpressionService {
         }
         match self.kept_reading(asked, change_count, answered, context) {
             Ok(outcome) => self.go_on(number, &outcome, context),
-            Err(Some(failure)) => self.end(number, ExpressionEnd::Failed(failure), context),
-            Err(None) => self.fall_back(number, ExpressionEnd::NeedsLanguageService, context),
+            Err(failure) => self.go_on_without(number, failure, context),
         }
         None
+    }
+
+    /// Goes on with the expression `number`, for which the language service has given no reading: tells the `failure` when there is one to tell.
+    fn go_on_without(&mut self, number: u64, failure: Option<ExpressionFailure>, context: &mut Context<'_, Self>) {
+        match failure {
+            Some(told) => self.end(number, ExpressionEnd::Failed(told), context),
+            None => self.fall_back(number, ExpressionEnd::NeedsLanguageService, context),
+        }
     }
 
     /// Returns what the language service `answered` to `asked`, and keeps it unless its knowledge has changed since `change_count`.
@@ -411,7 +425,8 @@ impl ExpressionService {
         self.fall_back(number, ExpressionEnd::NeedsLanguageService, context);
     }
 
-    /// Takes `answered`, which the language service said too late of `asked`, and tells the subscribers that there is something to read again.
+    /// Takes `answered`, which the language service said too late of `asked`, and tells the subscribers that there is something to read again, also when it is
+    /// why the expression cannot be read (EXPREAD-004).
     fn take_late_reading(
         &mut self,
         asked: &ExpressionToRead,
@@ -420,9 +435,10 @@ impl ExpressionService {
         context: &mut Context<'_, Self>,
     ) {
         self.late.remove(asked);
-        if self.kept_reading(asked.clone(), change_count, answered, context).is_ok() {
-            context.emit(ReadingsOutdated);
+        if let Err(failure) = self.kept_reading(asked.clone(), change_count, answered, context) {
+            self.late_failures.insert(asked.clone(), failure);
         }
+        context.emit(ReadingsOutdated);
     }
 
     /// Has the debugger carry out `plan` for the expression `number`.
@@ -513,7 +529,9 @@ impl ExpressionService {
 
     /// Takes the text of each document that was opened or read since the program paused.
     fn follow_documents(&mut self, context: &mut Context<'_, Self>) {
-        self.places.follow(self.debug.read(context), context);
+        if self.places.follow(self.debug.read(context), context) {
+            self.late_failures.clear();
+        }
     }
 
     /// Ends what belongs to a pause that is over, and gets ready at the first pause of a session.
@@ -540,6 +558,7 @@ impl ExpressionService {
         if self.session.replace(start) != Some(start) {
             self.readings.clear();
             self.late.clear();
+            self.late_failures.clear();
             self.first_reading = None;
         }
     }
@@ -575,6 +594,7 @@ impl ExpressionService {
         if change_count != known_count {
             self.readings.clear();
             self.late.clear();
+            self.late_failures.clear();
         }
         if change_count != known_count || (lacked_solution && !lacks_solution) {
             context.emit(ReadingsOutdated);

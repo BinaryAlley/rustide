@@ -32,16 +32,14 @@ pub(crate) struct PausePlaces {
 
 impl PausePlaces {
     /// Takes the texts of the documents that have none yet for the pause of `debugger`, and forgets those of another pause. This runs whenever the session or
-    /// the open documents change, and costs a glance at the list of documents then.
-    pub(crate) fn follow(&mut self, debugger: &DebugService, app: &App) {
+    /// the open documents change, and costs a glance at the list of documents then. Returns whether it is another pause than before, or none any more.
+    pub(crate) fn follow(&mut self, debugger: &DebugService, app: &App) -> bool {
         let pause = debugger.paused_frames().map(|(number, _)| number);
-        if self.pause != pause {
+        let is_other_pause = self.pause != pause;
+        if is_other_pause {
             *self = Self { pause, texts: BTreeMap::new() };
         }
-        if pause.is_none() {
-            return;
-        }
-        let Some(documents) = main_document_well(app) else { return };
+        let Some(documents) = main_document_well(app).filter(|_| pause.is_some()) else { return is_other_pause };
         for entry in documents.read(app).documents() {
             let view = entry.view().entity_id();
             if !self.texts.contains_key(&view)
@@ -51,6 +49,7 @@ impl PausePlaces {
                 self.texts.insert(view, text);
             }
         }
+        is_other_pause
     }
 
     /// Returns where the statement of `frame`, a call of the pause that `debugger` is in, is now.
