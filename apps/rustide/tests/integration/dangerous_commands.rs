@@ -1214,6 +1214,10 @@ const DEPENDS_ON_STATE: &[&str] = &[
     "git.take-incoming",
     // Only on the page Installed the package is known on this computer (NUGET-071).
     "packages.select-package",
+    // The commands that a build runs are properties too (PROJPROP-050).
+    "project-properties.reset",
+    "project-properties.set",
+    "project-properties.unify",
     // Adding evaluates the project, whose files an agent may have written (MCPOPTIONS-061).
     "solution-explorer.add-new-folder",
     "solution-explorer.add-new-item",
@@ -1373,10 +1377,6 @@ const USER_ONLY: &[&str] = &[
     "options.search",
     "options.select-page",
     "options.set-value",
-    // The commands that a build runs are properties too (PROJPROP-050).
-    "project-properties.reset",
-    "project-properties.set",
-    "project-properties.unify",
     "quick-find.find-in-files",
     "quick-find.replace-in-files",
     "quick-find.set-choice",

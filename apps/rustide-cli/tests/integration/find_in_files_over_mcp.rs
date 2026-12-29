@@ -1,7 +1,12 @@
 //! Behavior tests of AGENTS.md rules 62 and 63 for Find in Files: an agent searches, reads what was found in parts, goes to it and stops a search, through MCP
 //! alone, and stays within the folders it may use (FINDFILES-061 to FINDFILES-063).
 
-use std::{fs, path::PathBuf, time::Duration};
+use std::{
+    fs,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
 
 use gpui::{App, TestAppContext};
 use rustide::{Workbench, main_window_bounds, open_main_window};
@@ -21,6 +26,9 @@ pub(crate) const FIND_ALL: &str = "command_find-in-files_find-all";
 
 /// The tool that reads the results.
 const RESULTS: &str = "state_find-in-files_results";
+
+/// How long a test waits for something that has to happen: longer than the slowest computer needs.
+const WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// A workbench in which a person works, with an agent connected to it.
 pub(crate) struct SharedWorkbench {
@@ -108,6 +116,25 @@ impl SharedWorkbench {
         let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &arguments, app));
         self.settle();
         outcome
+    }
+
+    /// Lets everything go on until `is_met` holds, which depends on other threads.
+    ///
+    /// # Panics
+    ///
+    /// Panics when that takes too long, which makes the test fail.
+    pub(crate) fn wait_until(&self, what: &str, is_met: impl Fn() -> bool) {
+        let deadline = Instant::now() + WAIT_LIMIT;
+        while !is_met() {
+            assert!(Instant::now() < deadline, "not in time: {what}");
+            thread::park_timeout(Duration::from_millis(5));
+            self.settle();
+        }
+    }
+
+    /// Returns the state `id` as a person sees it.
+    pub(crate) fn state(&self, id: &str) -> Value {
+        self.context.read(|app| StateRegistry::read(app, id)).unwrap_or_default()
     }
 
     /// Returns the results as they are now, as a person sees them.

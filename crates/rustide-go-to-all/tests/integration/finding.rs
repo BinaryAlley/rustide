@@ -99,7 +99,8 @@ fn set_text_when_files_are_binary_or_hidden_should_pass_them_over() {
     let mut files = SolutionOnDisk::new();
     let hidden = files.add_hidden_folder("Shop/App");
     let in_hidden = format!("{hidden}/Hidden.txt");
-    for (name, contents) in [("Shop/App/Plain.txt", &b"needle\n"[..]), ("Shop/App/Binary.bin", b"\0\0needle\0\n"), (&in_hidden, b"needle\n")] {
+    // A zero alone makes no file binary, as in Find in Files: it also has to be no text in its encoding (FINDFILES-012).
+    for (name, contents) in [("Shop/App/Plain.txt", &b"needle\n"[..]), ("Shop/App/Binary.bin", b"\0\xFFneedle\0\n"), (&in_hidden, b"needle\n")] {
         files.write(name, contents);
     }
     files.add_project("App", &["Shop/App/Plain.txt", "Shop/App/Binary.bin", &in_hidden]);

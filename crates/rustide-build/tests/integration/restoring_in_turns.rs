@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::{
     build_shell::{BUILD_SOLUTION, PlayedBuild},
-    restoring_for_agents::write_as_agent,
+    restoring_for_agents::{allow, write_as_agent},
     restoring_later::{ask, take_next_restore},
     restoring_shell::{CANCEL_RESTORE, RESTORE, RestoringShell},
 };
@@ -183,6 +183,7 @@ fn take_turn_when_the_solution_is_closed_should_let_everybody_go() {
 fn restore_when_an_agent_lacks_a_permission_should_be_refused() {
     // Arrange
     let restoring = open_restored().expect("the solution opens");
+    allow(&restoring, &[]);
     let _turn = wait_for_turn(&restoring).try_recv().expect("nothing else runs");
 
     // Act

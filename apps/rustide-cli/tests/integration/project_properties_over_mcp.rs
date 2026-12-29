@@ -85,8 +85,8 @@ fn property(shell: &RealHostShell, id: &str) -> Value {
     shown.into_iter().find(|property| property.get("property") == Some(&json!(id))).unwrap_or_default()
 }
 
-/// Covers PROJPROP-036, PROJPROP-037 and PROJPROP-050: the page shows what the real language host makes of the project, and after a change the editor follows
-/// the project that was loaded anew.
+/// Covers PROJPROP-036 and PROJPROP-037: the page shows what the real language host makes of the project, and after a change the editor follows the project
+/// that was loaded anew. A person makes the change, because one of an agent is loaded only once a person goes on (MCPOPTIONS-065).
 #[test]
 fn serve_mcp_when_nullable_is_switched_off_with_the_real_host_should_take_its_warnings_out_of_the_editor() {
     // Arrange
@@ -104,10 +104,10 @@ fn serve_mcp_when_nullable_is_switched_off_with_the_real_host_should_take_its_wa
     // Act
     let opened = shell.person_runs("project-properties.open", &[("project", "Shop")]);
     shell.wait_until("the page shows what the host says", || property(&shell, "assembly-name").pointer("/values/0/result") == Some(&json!("Shop")));
-    let changed = shell.agent_call("command_project-properties_set", &json!({ "property": "nullable", "value": "disable" }));
+    let changed = shell.person_runs("project-properties.set", &[("property", "nullable"), ("value", "disable")]);
 
     // Assert
-    assert!(opened == CommandOutcome::Completed && !changed.1, "{opened:?}, {changed:?}");
+    assert!(opened == CommandOutcome::Completed && matches!(changed, CommandOutcome::Started { .. }), "{opened:?}, {changed:?}");
     shell.wait_until("the warning has gone", || has_warning(false));
 }
 

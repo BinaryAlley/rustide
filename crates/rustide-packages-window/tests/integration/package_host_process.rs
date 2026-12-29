@@ -105,7 +105,15 @@ fn host_when_it_cannot_start_should_say_so_and_be_tried_again() {
 
     // Act
     shell.run("packages.refresh", &[]);
-    shell.wait_until(|observed| !observed.column("name").is_empty());
+    shell.wait_until(|observed| {
+        // The second question may have started a host after the first one had failed. It was ended with everything else, and the next one takes its place.
+        if let Some(mut next) = observed.starter.try_next_start()
+            && next.send_ready().is_ok()
+        {
+            drop(observed.process.replace(Some(next)));
+        }
+        !observed.column("name").is_empty()
+    });
 
     // Assert
     assert_eq!(shell.column("name"), ["Alpha", "Sdk.Tools", "Gamma"]);

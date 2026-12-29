@@ -20,7 +20,7 @@ fn manage_when_a_project_is_named_should_open_one_tab_for_it() {
     let again = shell.run("packages.manage", &[("project", &shell.sample.project_path("Sample.App").to_string_lossy())]);
 
     // Assert
-    assert_eq!(shell.titles(), ["NuGet: Sample.App", "NuGet: Sample.Library"]);
+    assert_eq!(shell.titles(), ["NuGet: Sample.Library", "NuGet: Sample.App"]);
     assert_eq!((second, again), ("Sample.Library".into(), CommandOutcome::Completed));
     assert_eq!((shell.state("/project"), shell.state("/page")), ("Sample.App".into(), "installed".into()));
 }

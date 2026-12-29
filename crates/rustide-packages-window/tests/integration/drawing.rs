@@ -205,8 +205,11 @@ fn render_when_rows_are_in_view_should_ask_for_their_pictures() {
     let (shell, _window) = drawn(ShopHost::default()).expect("the window opens");
 
     // Assert
-    let asked = shell.asked(|message| if let MessageToHost::ReadPackageIconRequest(request) = message { Some(request.package.name.clone()) } else { None });
-    assert!(asked.contains(&"Alpha".to_owned()), "{asked:?}");
+    let asked = |observed: &PackagesShell| {
+        observed.asked(|message| if let MessageToHost::ReadPackageIconRequest(request) = message { Some(request.package.name.clone()) } else { None })
+    };
+    shell.wait_until(|observed| !asked(observed).is_empty());
+    assert!(asked(&shell).contains(&"Alpha".to_owned()), "{:?}", asked(&shell));
 }
 
 /// Covers NUGET-005 and NUGET-071: the command goes to the search box, and what is typed there is searched for.
