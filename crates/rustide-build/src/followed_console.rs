@@ -24,4 +24,6 @@ pub(crate) struct FollowedConsole {
     pub(crate) hook_limit: Option<Task<()>>,
     /// Whether the program has ended, so that the window waits for a key.
     pub(crate) has_program_ended: bool,
+    /// Whether the debugger has let go of the program, which goes on in the window without Rustide following it (DEBUGRUN-161).
+    pub(crate) is_detached: bool,
 }

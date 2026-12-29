@@ -10,6 +10,8 @@ pub enum DebugSessionEnd {
     },
     /// The user or an agent stopped the session (DEBUGRUN-022).
     Stopped,
+    /// The debugger has let go of the program, which runs on without it (DEBUGRUN-161).
+    Detached,
     /// The debugger broke down, did not answer, or could not start the program (DEBUGRUN-026).
     DebuggerFailed {
         /// Why, as a sentence.

@@ -1050,3 +1050,8 @@ scale (100%, MAINWIN measurements; inferred).
       view at its former height of 297 px, with the focus. Capture 2026-12-23-19-11-07.png.
     So a closed window comes back in the state it was closed in: floating at its place and size (answer 14), or
     hidden at its edge and at its place among the tabs.
+31. Does an undocked tool window stay in front of the main window, and does it go away with it (DOCK-031)?
+    **Observed 2026-12-29**, with the window Threads dragged out by its tab: it stayed in front of the main window after
+    a click into the editor below it (2026-12-29-13-22-16.png), went away when the main window was minimized, and was
+    back at its place and size when the main window was. This confirms DOCK-031. Whether it has a button in the taskbar
+    was not looked at, because the taskbar is outside the window that may be captured.

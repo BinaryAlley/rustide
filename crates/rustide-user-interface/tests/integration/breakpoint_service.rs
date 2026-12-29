@@ -49,14 +49,14 @@ impl BreakpointShell {
     }
 
     /// Changes the service with `change` and lets what follows be done.
-    fn change<Output>(&self, change: impl FnOnce(&mut BreakpointService, &mut Context<'_, BreakpointService>) -> Output) -> Output {
+    pub(crate) fn change<Output>(&self, change: impl FnOnce(&mut BreakpointService, &mut Context<'_, BreakpointService>) -> Output) -> Output {
         let output = self.shell().context.update(|app| self.service.update(app, change));
         self.shell().context.run_until_parked();
         output
     }
 
     /// Sets a breakpoint on `line` of the file at `path`.
-    fn set(&self, path: &Path, line: u32) -> BreakpointId {
+    pub(crate) fn set(&self, path: &Path, line: u32) -> BreakpointId {
         self.change(|service, context| service.set(path, statement(line), context))
     }
 

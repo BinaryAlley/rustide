@@ -11,6 +11,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Subscription, Task};
 use rustide_commands::{Command, CommandOrigin};
+use rustide_debug_adapter::DebuggedThreadId;
 use rustide_editor::TextMarks;
 use rustide_platform::{can_be_file_in_shared_folder, can_be_local_file};
 use rustide_text::{Bias, ByteOffset, TextVersion};
@@ -43,6 +44,9 @@ pub(crate) const SHOW_ELAPSED_TIME: Setting<bool> = Setting {
 /// The tooltip of the arrow. It promises nothing that the debugger cannot do: the arrow cannot be moved to another statement (DEBUGRUN-034, DEBUGRUN-047).
 const ARROW_TOOLTIP: &str = "This statement runs next when the program goes on.";
 
+/// The tooltip of the arrow when the statement is of another program or thread than the one shown before (DEBUGRUN-167).
+const ELSEWHERE_TOOLTIP: &str = "This statement runs next when the program goes on. It is in another program or thread than the one shown before.";
+
 /// The mark of the statement that a paused program runs next: a yellow fill behind it, black text over it, and a yellow arrow in the margin beside its
 /// line (DEBUGRUN-040). It lies over the marks of a search, so that the black text always stands on the yellow fill.
 pub(crate) static NEXT_STATEMENT: TextMarkKind = TextMarkKind {
@@ -67,6 +71,29 @@ static NEXT_STATEMENT_WITHOUT_FILL: TextMarkKind = TextMarkKind {
     margin_icon: NEXT_STATEMENT.margin_icon,
 };
 
+/// The mark of the same statement when it is of another program or thread than the one shown before: a light brown fill, and a blue mark at the arrow
+/// (DEBUGRUN-167). It has the identifier of [`NEXT_STATEMENT`] too.
+pub(crate) static NEXT_STATEMENT_ELSEWHERE: TextMarkKind = TextMarkKind {
+    id: NEXT_STATEMENT.id,
+    order: NEXT_STATEMENT.order,
+    fill: |colors| colors.next_statement_elsewhere_fill,
+    border: None,
+    scroll_bar: None,
+    text: NEXT_STATEMENT.text,
+    margin_icon: Some("next-statement-elsewhere"),
+};
+
+/// The mark of a statement elsewhere while statements are not highlighted: its arrow alone (OPTDEBUG-026, DEBUGRUN-167).
+static NEXT_STATEMENT_ELSEWHERE_WITHOUT_FILL: TextMarkKind = TextMarkKind {
+    id: NEXT_STATEMENT.id,
+    order: NEXT_STATEMENT.order,
+    fill: |_| ThemeColor::TRANSPARENT,
+    border: None,
+    scroll_bar: None,
+    text: None,
+    margin_icon: NEXT_STATEMENT_ELSEWHERE.margin_icon,
+};
+
 /// Shows the statement that a paused program runs next: it brings the statement's document to the front with the caret at the statement, marks the
 /// statement there and the calls that led to it in every open document, and takes the marks away when the program runs on or the session ends. It follows the
 /// debugging session and the open documents, and asks the debugger nothing.
@@ -77,8 +104,10 @@ pub(crate) struct NextStatementService {
     debug: Entity<DebugService>,
     /// What the program has loaded, which tells whether a source file is the one that it was built from.
     modules: Entity<LoadedModules>,
-    /// The kind of mark that the statement gets, by the option as it is now.
+    /// The kind of mark that the statement gets, by the option as it is now and by where the program has paused.
     kind: &'static TextMarkKind,
+    /// The pause that was shown last in this session.
+    last_pause: Option<PauseOrigin>,
     /// What is shown of the pause that the program is in, once the debugger has told where it is or why it does not.
     shown: Option<ShownPause>,
     /// The subscriptions to the session, to the open documents and to the settings.
@@ -98,12 +127,12 @@ impl NextStatementService {
                 this.tell_words(observer_context);
             }),
         ];
-        Self { documents: documents.clone(), debug, modules, kind: kind_of_mark(context), shown: None, _subscriptions: subscriptions }
+        Self { documents: documents.clone(), debug, modules, kind: kind_of_mark(false, context), last_pause: None, shown: None, _subscriptions: subscriptions }
     }
 
     /// Gives the marked statement the mark that the option asks for now, also while the program is paused (OPTDEBUG-026).
     fn follow_highlighting(&mut self, context: &mut Context<'_, Self>) {
-        let kind = kind_of_mark(context);
+        let kind = kind_of_mark(self.is_elsewhere(), context);
         if ptr::eq(kind, self.kind) {
             return;
         }
@@ -118,6 +147,9 @@ impl NextStatementService {
     fn follow_session(&mut self, context: &mut Context<'_, Self>) {
         let Some((number, frames)) = self.debug.read(context).paused_frames() else {
             self.forget(context);
+            if self.debug.read(context).programs().is_empty() {
+                self.last_pause = None;
+            }
             return;
         };
         // What the session tells again of a pause that is shown must not bring its document to the front once more. When the frames are asked for only now,
@@ -129,8 +161,27 @@ impl NextStatementService {
         let told = statement_of(frames).map(|statement| (statement, newest_file(frames), OtherCalls::of(frames)));
         self.forget(context);
         if let Some((statement, file, other_calls)) = told {
+            self.note_pause(number, context);
             self.show(number, statement, file, other_calls, context);
         }
+    }
+
+    /// Takes note of which program and thread the pause `number` is of, which decides the look of the statement (DEBUGRUN-167).
+    fn note_pause(&mut self, number: u64, context: &App) {
+        let Some((program, thread)) = self.debug.read(context).paused_thread() else { return };
+        let is_elsewhere = match &self.last_pause {
+            // The calls of a pause can be told twice.
+            Some(last) if last.number == number => last.is_elsewhere,
+            Some(last) => last.program != program || matches!((last.thread, thread), (Some(before), Some(now)) if before != now),
+            None => false,
+        };
+        self.last_pause = Some(PauseOrigin { number, program, thread, is_elsewhere });
+        self.kind = kind_of_mark(is_elsewhere, context);
+    }
+
+    /// Returns whether the pause that was shown last is of another program or thread than the one before it.
+    fn is_elsewhere(&self) -> bool {
+        self.last_pause.as_ref().is_some_and(|last| last.is_elsewhere)
     }
 
     /// Takes the marks away and forgets the pause that they belonged to. The status bar stops saying why nothing was marked (DEBUGRUN-043, DEBUGRUN-044).
@@ -333,7 +384,8 @@ impl NextStatementService {
         let Some(marked) = &shown.marked else { return };
         let told_time = shown.elapsed_milliseconds.filter(|_| SettingsRegistry::get(context, &SHOW_ELAPSED_TIME));
         let after_line = told_time.map(|milliseconds| format!("\u{2264} {milliseconds}ms elapsed").into());
-        marked.surface.set_mark_words(&NEXT_STATEMENT, Some(MarkWords { after_line, icon_tooltip: Some(ARROW_TOOLTIP.into()) }), context);
+        let tooltip = if self.is_elsewhere() { ELSEWHERE_TOOLTIP } else { ARROW_TOOLTIP };
+        marked.surface.set_mark_words(&NEXT_STATEMENT, Some(MarkWords { after_line, icon_tooltip: Some(tooltip.into()) }), context);
     }
 
     /// Returns the state `debug.next-statement` for whoever reads it now (DEBUGRUN-045). An agent that is not told of the newest frame gets at most the time of
@@ -349,6 +401,7 @@ impl NextStatementService {
             if let Ok(statement) = &shown.statement {
                 state.extend(statement.to_json());
                 state.insert("isMarked".to_owned(), json!(shown.marked.is_some()));
+                state.extend(self.is_elsewhere().then(|| ("isElsewhere".to_owned(), json!(true))));
             }
             state.extend(shown.reason().map(|reason| ("reason".to_owned(), json!(reason))));
         }
@@ -379,6 +432,19 @@ enum SourceCheck {
     Matching,
     /// It was changed since then.
     Changed,
+}
+
+/// Which program and thread a pause is of (DEBUGRUN-167).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PauseOrigin {
+    /// The number of the pause.
+    number: u64,
+    /// The number of the start of its program.
+    program: u64,
+    /// The thread that is paused, if the debugger has named one.
+    thread: Option<DebuggedThreadId>,
+    /// Whether the pause shown before it was of another program or thread.
+    is_elsewhere: bool,
 }
 
 /// What is shown of one pause of the program.
@@ -416,9 +482,15 @@ impl ShownPause {
     }
 }
 
-/// Returns the kind of mark that the next statement gets by the option as it is now (OPTDEBUG-026).
-fn kind_of_mark(app: &App) -> &'static TextMarkKind {
-    if SettingsRegistry::get(app, &HIGHLIGHT_STATEMENTS) { &NEXT_STATEMENT } else { &NEXT_STATEMENT_WITHOUT_FILL }
+/// Returns the kind of mark that the next statement gets by the option as it is now (OPTDEBUG-026), and by whether it is of another program or thread than the
+/// one shown before (DEBUGRUN-167).
+fn kind_of_mark(is_elsewhere: bool, app: &App) -> &'static TextMarkKind {
+    match (SettingsRegistry::get(app, &HIGHLIGHT_STATEMENTS), is_elsewhere) {
+        (true, false) => &NEXT_STATEMENT,
+        (false, false) => &NEXT_STATEMENT_WITHOUT_FILL,
+        (true, true) => &NEXT_STATEMENT_ELSEWHERE,
+        (false, true) => &NEXT_STATEMENT_ELSEWHERE_WITHOUT_FILL,
+    }
 }
 
 /// Returns the next statement that `frames` of a paused thread tell, or why they tell none; `None` while the debugger has not answered.
@@ -537,7 +609,7 @@ pub(crate) fn register_next_statement(app: &mut App, documents: &Entity<Document
     StateRegistry::register(
         app,
         "debug.next-statement",
-        "The statement that the paused program runs next. While the program is paused and the debugger has told the place: the path of the file, the line, the column when the debugger told it, and the line and the column of the end when it told them, all counted from one as the debugger counts, the columns in UTF-16 code units; and whether an open document shows the mark. After a step or Continue also elapsedMilliseconds: how long it took at most until the program had paused, in whole milliseconds, rounded up. While the program is paused and nothing can be marked: the reason. No fields while no program is paused, and until the debugger has told where the program is. An AI agent gets at most elapsedMilliseconds while the place lies outside the folders that it may use.",
+        "The statement that the paused program runs next. While the program is paused and the debugger has told the place: the path of the file, the line, the column when the debugger told it, and the line and the column of the end when it told them, all counted from one as the debugger counts, the columns in UTF-16 code units; and whether an open document shows the mark; isElsewhere is there and true when the program or the thread is another one than at the pause shown before. After a step or Continue also elapsedMilliseconds: how long it took at most until the program had paused, in whole milliseconds, rounded up. While the program is paused and nothing can be marked: the reason. No fields while no program is paused, and until the debugger has told where the program is. An AI agent gets at most elapsedMilliseconds while the place lies outside the folders that it may use.",
         Rc::new(move |reader_app| service.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;

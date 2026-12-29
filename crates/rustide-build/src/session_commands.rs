@@ -15,6 +15,8 @@ use crate::{
         BREAK_ALL, CONTINUE, RESTART, SHOW_NEXT_STATEMENT, SHOW_THREADS_IN_SOURCE, START, STEP_INTO, STEP_OUT, STEP_OVER, STOP_DEBUGGING, break_all_command,
         continue_command, restart_command, start_command, step_into_command, step_out_command, step_over_command, stop_debugging_command,
     },
+    program_commands::{register_commands_for_all, register_program_commands},
+    session_boxes::BOXES_GROUP,
     start_service::{StartKind, StartService},
 };
 
@@ -69,8 +71,8 @@ const TOOLBAR_GROUPS: [(&str, u32, &[SessionControl]); 3] = [
 /// Shows and hides the toolbar with the controls of a session (MENUBAR-054).
 const DEBUG_TOOLBAR: Command = Command::new(CommandId::new("view.toolbar-debug"), "Debug");
 
-/// The groups of [`TOOLBAR_GROUPS`].
-const DEBUG_TOOLBAR_GROUPS: &[&str] = &["build.session", "build.session-steps", "build.session-threads"];
+/// The groups of [`TOOLBAR_GROUPS`], and the boxes on the second row.
+const DEBUG_TOOLBAR_GROUPS: &[&str] = &["build.session", "build.session-steps", "build.session-threads", BOXES_GROUP];
 
 /// Returns whether the program is paused in `phase`.
 const fn is_paused(phase: DebugPhase) -> bool {
@@ -97,12 +99,23 @@ const fn start_label(phase: DebugPhase) -> &'static str {
     if is_paused(phase) { "Continue" } else { "Start" }
 }
 
+/// Returns how far the session is for Start and Continue: as if paused when any of its programs is, also while the current one runs (DEBUGRUN-165).
+pub(crate) fn resuming_phase(app: &App) -> DebugPhase {
+    if DebugService::can_resume(app) { DebugPhase::Paused } else { DebugService::phase(app) }
+}
+
+/// Returns what tells the command `id` how far the session is: [`resuming_phase`] for the two that let all paused programs go on, and that of the current
+/// program for the others.
+fn phase_reader(id: CommandId) -> fn(&App) -> DebugPhase {
+    if id == START || id == CONTINUE { resuming_phase } else { DebugService::phase }
+}
+
 /// Asks the session for what the command `id` stands for.
 ///
 /// # Errors
 ///
 /// Returns, as a sentence, why the session did not take the request.
-fn ask_session(app: &mut App, id: CommandId, ask: SessionRequest) -> Result<(), String> {
+pub(crate) fn ask_session(app: &mut App, id: CommandId, ask: SessionRequest) -> Result<(), String> {
     let asked = DebugService::global(app).update(app, ask);
     asked.map_err(|error| format!("{} did nothing: {error}.", CommandDispatcher::label(app, id)))
 }
@@ -112,7 +125,7 @@ fn ask_session(app: &mut App, id: CommandId, ask: SessionRequest) -> Result<(), 
 /// # Errors
 ///
 /// Returns a sentence that names the command and how far the session is (DEBUGRUN-075).
-fn check_has_work(app: &App, id: CommandId, has_work: bool) -> Result<(), String> {
+pub(crate) fn check_has_work(app: &App, id: CommandId, has_work: bool) -> Result<(), String> {
     if has_work {
         return Ok(());
     }
@@ -151,11 +164,12 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
     ];
     for (command, should_stop_at_entry, ask) in starting {
         let (id, of_command) = (command.id, starts.clone());
+        let phase_now = phase_reader(id);
         CommandDispatcher::register_maybe_starting(
             app,
             command,
             Rc::new(move |_, handler_app| {
-                if is_paused(DebugService::phase(handler_app)) {
+                if is_paused(phase_now(handler_app)) {
                     return ask_session(handler_app, id, ask).map(|()| None);
                 }
                 of_command.update(handler_app, |service, context| service.start(StartKind::WithDebugger { should_stop_at_entry }, context)).map(Some)
@@ -174,23 +188,29 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
     }
     let restarted = starts.clone();
     CommandDispatcher::register_starting(app, restart_command(), Rc::new(move |_, handler_app| restarted.update(handler_app, StartService::restart)))?;
-    CommandDispatcher::set_label(app, START, Rc::new(|label_app| start_label(DebugService::phase(label_app)).into()));
+    CommandDispatcher::set_label(app, START, Rc::new(|label_app| start_label(resuming_phase(label_app)).into()));
     for (id, has_work) in PHASES {
         let of_enablement = starts.clone();
+        let phase_now = phase_reader(id);
         let is_enabled = move |enabled_app: &App| {
-            let phase = DebugService::phase(enabled_app);
+            let phase = phase_now(enabled_app);
             has_work(phase) && (phase.is_session() || of_enablement.read(enabled_app).can_start(enabled_app))
         };
         CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
         let of_check = starts.clone();
         let check = move |checked_app: &App| {
-            let phase = DebugService::phase(checked_app);
+            let phase = phase_now(checked_app);
             check_has_work(checked_app, id, has_work(phase))?;
             if phase.is_session() { Ok(()) } else { of_check.read(checked_app).check_startup(checked_app) }
         };
         CommandDispatcher::set_run_check(app, id, Rc::new(check));
     }
     refuse_second_restart(app, starts);
+    // In a session of several, there is something to pause as long as one of them runs (DEBUGRUN-154).
+    CommandDispatcher::set_enablement(app, BREAK_ALL, Rc::new(DebugService::can_pause));
+    CommandDispatcher::set_run_check(app, BREAK_ALL, Rc::new(|checked_app| check_has_work(checked_app, BREAK_ALL, DebugService::can_pause(checked_app))));
+    register_program_commands(app)?;
+    register_commands_for_all(app, starts)?;
     CommandDispatcher::set_enablement(app, STOP_DEBUGGING, Rc::new(DebugService::can_stop));
     CommandDispatcher::set_run_check(
         app,
@@ -206,10 +226,11 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
     register_named_toolbar(app, NamedToolbar { command: DEBUG_TOOLBAR, groups: DEBUG_TOOLBAR_GROUPS, presence: Some(Rc::new(check_toolbar)) })
 }
 
-/// Lets Restart run only while there is a program and no restart waits for the files to be saved, so that pressed twice it starts once (DEBUGRUN-124).
+/// Lets Restart run only while there is a program and no start waits, so that pressed twice it starts once, and that it does not come between the starts of a
+/// launch profile (DEBUGRUN-124, DEBUGRUN-160).
 fn refuse_second_restart(app: &mut App, starts: &Entity<StartService>) {
     let (of_enablement, of_check) = (starts.clone(), starts.clone());
-    let is_enabled = move |enabled_app: &App| has_program(DebugService::phase(enabled_app)) && !of_enablement.read(enabled_app).is_restarting();
+    let is_enabled = move |enabled_app: &App| has_program(DebugService::phase(enabled_app)) && !of_enablement.read(enabled_app).is_starting();
     CommandDispatcher::set_enablement(app, RESTART, Rc::new(is_enabled));
     CommandDispatcher::set_run_check(
         app,
@@ -218,6 +239,9 @@ fn refuse_second_restart(app: &mut App, starts: &Entity<StartService>) {
             check_has_work(checked_app, RESTART, has_program(DebugService::phase(checked_app)))?;
             if of_check.read(checked_app).is_restarting() {
                 return Err("Restart cannot run now: it is already saving the files before it starts the program again.".to_owned());
+            }
+            if of_check.read(checked_app).is_starting() {
+                return Err("Restart cannot run now: not every program has been started yet.".to_owned());
             }
             Ok(())
         }),

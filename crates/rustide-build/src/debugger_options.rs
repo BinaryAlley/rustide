@@ -1,9 +1,9 @@
-//! The options of the debugger that a session follows (OPTDEBUG-021 to OPTDEBUG-025), and what they say about the start of a program.
+//! The options of the debugger that a session follows (OPTDEBUG-021 to OPTDEBUG-025, OPTDEBUG-034), and what they say about the start of a program.
 
 use std::collections::BTreeMap;
 
 use gpui::App;
-use rustide_user_interface::{REQUIRE_MATCHING_SOURCE, RegistrationError, Setting, SettingsRegistry, register_statement_highlighting};
+use rustide_user_interface::{DebugService, REQUIRE_MATCHING_SOURCE, RegistrationError, Setting, SettingsRegistry, register_statement_highlighting};
 
 /// Whether only the user's own code counts for steps (OPTDEBUG-021).
 pub(crate) const MY_CODE_ONLY: Setting<bool> = Setting {
@@ -40,22 +40,48 @@ pub(crate) const STEP_OVER_PROPERTIES: Setting<bool> = Setting {
     description: "Whether Step Into goes over properties and operators instead of stopping in them. A change counts from the next start of the debugger on.",
 };
 
+/// Whether all debugged programs pause when one of them does (OPTDEBUG-034).
+pub(crate) const BREAK_ALL_PROGRAMS: Setting<bool> = Setting {
+    name: "debug.break-all-programs",
+    default: true,
+    description: "Whether all programs that you debug together pause when one of them does. When it is off, the others run on, and Continue and the steps move only those that are paused. A change counts from the next pause on.",
+};
+
 /// Every setting of this file.
-const SETTINGS: [&Setting<bool>; 6] =
-    [&MY_CODE_ONLY, &WARN_WITHOUT_MY_CODE, &SUPPRESS_OPTIMIZATION, &PREVENT_PRECOMPILED_CODE, &STEP_OVER_PROPERTIES, &REQUIRE_MATCHING_SOURCE];
+const SETTINGS: [&Setting<bool>; 7] = [
+    &MY_CODE_ONLY,
+    &WARN_WITHOUT_MY_CODE,
+    &SUPPRESS_OPTIMIZATION,
+    &PREVENT_PRECOMPILED_CODE,
+    &STEP_OVER_PROPERTIES,
+    &BREAK_ALL_PROGRAMS,
+    &REQUIRE_MATCHING_SOURCE,
+];
 
 /// The variables by which the .NET runtime is told how to compile, each with the setting that, while it is on, gives it the value beside it (OPTDEBUG-023).
 const RUNTIME_VARIABLES: [(&Setting<bool>, &str, &str); 2] =
     [(&SUPPRESS_OPTIMIZATION, "DOTNET_JITMinOpts", "1"), (&PREVENT_PRECOMPILED_CODE, "DOTNET_ReadyToRun", "0")];
 
-/// Registers the settings, and the one that the breakpoints follow too (OPTDEBUG-026).
+/// Registers the settings, and the one that the breakpoints follow too (OPTDEBUG-026), and lets the session follow the one about several programs.
 ///
 /// # Errors
 ///
 /// Returns [`RegistrationError::DuplicateSetting`] when one of them is registered already.
 pub(crate) fn register_debugger_settings(app: &mut App) -> Result<(), RegistrationError> {
     SETTINGS.into_iter().try_for_each(|setting| SettingsRegistry::register(app, setting).map_err(|name| RegistrationError::DuplicateSetting { name }))?;
+    follow_break_all_programs(app);
     register_statement_highlighting(app)
+}
+
+/// Tells the session from now on whether all of its programs pause together (OPTDEBUG-034).
+fn follow_break_all_programs(app: &mut App) {
+    let debug = DebugService::global(app);
+    let tell = move |told_app: &mut App| {
+        let breaks_together = SettingsRegistry::get(told_app, &BREAK_ALL_PROGRAMS);
+        debug.update(told_app, |service, _| service.set_breaks_together(breaks_together));
+    };
+    tell(app);
+    app.observe_global::<SettingsRegistry>(tell).detach();
 }
 
 /// Returns the environment variables that a program gets which is started under the debugger now (OPTDEBUG-023). An option that is off adds none, so that a

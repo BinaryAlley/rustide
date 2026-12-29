@@ -84,8 +84,8 @@ const ROWS_WHILE_PAUSED: &[Row] = &[
     Row::Runs(START, "Continue"),
     Row::Runs(BREAK_ALL, "Break All"),
     Row::Runs(STOP_DEBUGGING, "Stop Debugging"),
-    Row::Red("debug.detach-all", "Detach All"),
-    Row::Red("debug.terminate-all", "Terminate All"),
+    Row::Runs("debug.detach-all", "Detach All"),
+    Row::Runs("debug.terminate-all", "Terminate All"),
     Row::Runs("debug.restart", "Restart"),
     Row::Red("debug.hot-reload", "Apply Code Changes"),
     Row::Red("debug.performance-profiler", "Performance Profiler..."),
@@ -156,15 +156,8 @@ const WINDOWS: &[Row] = &[
 ];
 
 /// The red rows that have no icon (DEBUGRUN-013).
-const WITHOUT_AN_ICON: &[&str] = &[
-    "debug.terminate-all",
-    "debug.toggle-breakpoint",
-    "debug.clear-all-data-tips",
-    "debug.export-data-tips",
-    "debug.import-data-tips",
-    "debug.save-dump-as",
-    DEBUG_PROPERTIES,
-];
+const WITHOUT_AN_ICON: &[&str] =
+    &["debug.toggle-breakpoint", "debug.clear-all-data-tips", "debug.export-data-tips", "debug.import-data-tips", "debug.save-dump-as", DEBUG_PROPERTIES];
 
 /// Returns the Debug menu, as the state `shell.menus` lists it.
 fn debug_menu(shell: &BuildShell) -> Value {

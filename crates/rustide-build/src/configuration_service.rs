@@ -51,6 +51,7 @@ use crate::{
     launch_profile_commands::{PROFILE_ARGUMENT, SELECT_LAUNCH_PROFILE, SHARED_ARGUMENT, register_launch_profiles},
     launch_profile_service::{LaunchProfileEvent, LaunchProfileService},
     name_change::{NameAction, NameChange, NameCreation},
+    session_boxes::{frame_rows, process_rows, register_session_boxes},
     startup_candidate::{StartupCandidate, startup_items, startup_project},
     startup_page::StartupPage,
     startup_page_commands::register_startup_page,
@@ -236,6 +237,10 @@ pub(crate) enum ToolbarListKind {
     Start,
     /// The linked browsers button's list.
     LinkedBrowsers,
+    /// The list of the box Process (DEBUGRUN-011).
+    Process,
+    /// The list of the box Stack Frame (DEBUGRUN-011).
+    Frame,
 }
 
 /// The list under a toolbar box, ready to draw.
@@ -310,6 +315,10 @@ pub(crate) struct DebugToolbarBounds {
     pub hot_reload: ToolbarButtonBounds,
     /// The linked browsers button.
     pub linked_browsers: ToolbarButtonBounds,
+    /// The box Process.
+    pub process: ToolbarButtonBounds,
+    /// The box Stack Frame.
+    pub frame: ToolbarButtonBounds,
 }
 
 /// What a removal asks the user to confirm.
@@ -1483,6 +1492,8 @@ impl ConfigurationService {
             ToolbarListKind::LinkedBrowsers => {
                 Some(ActiveToolbarList { kind, rows: linked_browsers_rows(self, app), anchor: self.bounds.linked_browsers.get(), initial_row: None })
             }
+            ToolbarListKind::Process => Some(ActiveToolbarList { kind, rows: process_rows(app), anchor: self.bounds.process.get(), initial_row: None }),
+            ToolbarListKind::Frame => Some(ActiveToolbarList { kind, rows: frame_rows(app), anchor: self.bounds.frame.get(), initial_row: None }),
         }
     }
 
@@ -2863,7 +2874,8 @@ fn register_toolbar(app: &mut App, service: &Entity<ConfigurationService>) -> Re
     register_toolbar_group(
         app,
         ToolbarGroup { id: "build.debug", place: GroupPlace::new(400), items: Rc::new(move |drawn_app: &App| toolbar_items(&shown, drawn_app)) },
-    )
+    )?;
+    register_session_boxes(app, service)
 }
 
 /// Returns the controls of the debug toolbar group, left to right (BUILDCONFIG-001, STARTBAR-001).
@@ -2934,8 +2946,8 @@ fn start_tooltip(state: &ConfigurationService, app: &App, usual: String) -> Stri
     state.startup_problem(app).unwrap_or(usual)
 }
 
-/// Returns the opener of a configuration or platform list.
-fn open_list_command(command: CommandId) -> impl Fn(&mut gpui::Window, &mut App) + 'static {
+/// Returns the opener of the list of a box, which runs `command`.
+pub(crate) fn open_list_command(command: CommandId) -> impl Fn(&mut gpui::Window, &mut App) + 'static {
     move |_, app| {
         let outcome = CommandDispatcher::run(command, &CommandArguments::default(), app);
         tracing::debug!(%command, ?outcome, "debug toolbar list clicked");

@@ -30,6 +30,7 @@ mod command_dispatcher;
 mod comparison_keys;
 mod debug_service;
 mod debugged_exception;
+mod debugged_programs;
 mod debugged_variables;
 mod dialog_button;
 mod dialog_controls;

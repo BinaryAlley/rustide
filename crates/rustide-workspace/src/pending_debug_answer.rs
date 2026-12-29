@@ -33,6 +33,11 @@ pub(crate) enum AnswerPurpose {
         /// Whether requests for scopes or variables were cancelled for that.
         has_cancelled: bool,
     },
+    /// Letting go of the program, which runs on without the debugger.
+    Detaching {
+        /// Whether requests for scopes or variables were cancelled for that.
+        has_cancelled: bool,
+    },
     /// Pausing the running program.
     Pausing,
     /// Asking which threads the program has, to pause one of them.

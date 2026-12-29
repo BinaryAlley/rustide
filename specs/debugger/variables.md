@@ -167,6 +167,9 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
 - **VARIABLES-113** — **Paste** adds a watch for each line of the clipboard that is not empty, at the end and in their order, and selects the first of them
   (observed for two lines). Of a text with more than 100 such lines nothing is added, and the status bar says so (decision). The same holds when the window has no room for all of them
   or one of them is too long (VARIABLES-119).
+  Rows that were copied with Copy in Locals, Autos or a Watch (VARIABLES-067) become watches of their names alone, without the values and the types
+  (observed 2026-12-29, open question 10). Rustide marks such rows on the clipboard, so that a tab in any other text stays a space in its expression, and a
+  value of any length is in the way of nothing (decision).
 - **VARIABLES-114** — **Dropping** (observed): selected text of an editor, dropped on the list, is added at the end as VARIABLES-113 says, and the editor keeps
   the text, the selection and the focus. A row of Locals, Autos or another Watch adds its whole expression. VARIABLES-135 has the details.
 - **VARIABLES-115** — **Expressions with effects.** Those with a call, an assignment, `++`, `--`, `await` or the creation of an object count as such; the
@@ -611,3 +614,19 @@ Sizes are screen pixels at 100%, measured on captures.
      dimmed then, with its button, because the program's state may have changed (2026-12-28-01-25-01.png).
    - **The arrow** opens the expressions evaluated before, the newest first, also those of an earlier opening in the
      session (2026-12-28-01-25-03.png). No requirement names this.
+9. Of which program are the values when several are debugged in one session? In Rustide too of the current one
+   (`running-and-stepping.md`, DEBUGRUN-153).
+   **Observed 2026-12-29**, with North stopped at a breakpoint and South stopped with it:
+   - **Everything follows the current program** (`running-and-stepping.md`, question 19). Locals and Autos show the
+     variables of its current frame (2026-12-29-13-01-46.png, 2026-12-29-13-02-04.png). A watch is evaluated anew when
+     another program is chosen, and shows that program's value (2026-12-29-13-24-32.png).
+   - **The Immediate window** evaluates there too: with South chosen, a name that only North has gives the compiler's
+     error that it does not exist in this context (2026-12-29-13-02-18.png).
+   - **The value at the pointer:** over a variable in North's source the tip has the value only while North is the
+     current program (2026-12-29-13-04-56.png). While South is, the tip is the one of the time without a session, with
+     the kind and the type of the variable (2026-12-29-13-04-36.png).
+10. What stands in Watch when rows copied in Locals are pasted there? *Settled by VARIABLES-113.*
+    **Observed 2026-12-29**, with two rows copied by Ctrl+C (name, value and type, question 3) and Ctrl+V on the
+    selected empty row of Watch 1: **each row became a watch of its name alone**, with the value and type of the
+    program; nothing of the copied value or type, and no tab, came into the name (2026-12-29-13-24-13.png). While the
+    text box of the empty row was open, Ctrl+V showed no text in it (2026-12-29-13-23-49.png, once).

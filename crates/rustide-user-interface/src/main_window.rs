@@ -1,7 +1,7 @@
 //! The [`MainWindow`] type: the frame around everything (MAINWIN-001 to MAINWIN-036).
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ModifiersChangedEvent, MouseButton,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, NavigationDirection, ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     px,
 };
@@ -31,7 +31,7 @@ use crate::{
     text_field_in_use::TextFieldInUse,
     to_color,
     tool_window_in_use::ToolWindowInUse,
-    toolbar_group::toolbar_with_groups,
+    toolbar_group::{second_row_with_groups, toolbar_with_groups},
     toolbar_list::ToolbarList,
     toolbar_separator,
     toolbars_menu::toolbars_menu_rows,
@@ -315,6 +315,27 @@ impl MainWindow {
                 ToolbarItem::Separator => toolbar_separator(context).mr(px(metrics.toolbar_group_gap.get())).into_any_element(),
             }
         });
+        Self::toolbar_row_frame(theme, context).children(grip).children(items)
+    }
+
+    /// Returns the second row of the toolbar, or `None` while no feature has something to show there (MAINWIN-052). It is as the first one otherwise.
+    fn render_second_toolbar_row(theme: &Theme, context: &Context<'_, Self>) -> Option<Div> {
+        let shown_items = second_row_with_groups(context);
+        if shown_items.is_empty() {
+            return None;
+        }
+        let metrics = &theme.metrics;
+        let grip = dot_grip(DotGripOrientation::Vertical, to_color(theme.colors.grip_dots));
+        let items = shown_items.into_iter().map(|item| match item {
+            ToolbarItem::Separator => toolbar_separator(context).mr(px(metrics.toolbar_group_gap.get())).into_any_element(),
+            ToolbarItem::Button(_) | ToolbarItem::DropDownBox(_) | ToolbarItem::SearchBox(_) => item.into_any_element(),
+        });
+        let row = Self::toolbar_row_frame(theme, context).debug_selector(|| "second-toolbar-row".to_owned());
+        Some(row.child(div().w(px(5.0)).h(px(17.0)).mr(px(metrics.toolbar_grip_gap.get())).child(grip)).children(items))
+    }
+
+    /// Returns a row of the toolbar without its controls: its height, and what a press on it does.
+    fn toolbar_row_frame(theme: &Theme, context: &Context<'_, Self>) -> Div {
         div()
             .on_any_mouse_down(|_, row_window, _| row_window.prevent_default())
             .on_mouse_down(
@@ -324,11 +345,9 @@ impl MainWindow {
             .flex()
             .flex_row()
             .items_center()
-            .h(px(metrics.toolbar_row_height.get()))
+            .h(px(theme.metrics.toolbar_row_height.get()))
             .flex_none()
             .pl(px(12.0))
-            .children(grip)
-            .children(items)
     }
 
     /// Keeps the question's dialog in step with the open question, and stops every key that goes to another window than the open dialog's, before a shortcut
@@ -423,6 +442,7 @@ impl Render for MainWindow {
         let metrics = &theme.metrics;
         let status_bar = render_status_bar(&theme, window, context);
         let toolbar_row = self.render_toolbar_row(&theme, context);
+        let second_toolbar_row = Self::render_second_toolbar_row(&theme, context);
         div()
             .id("main-window")
             .track_focus(&self.focus_handle)
@@ -442,6 +462,7 @@ impl Render for MainWindow {
             .child(QuietMoment::press_watch())
             .child(self.render_menu_row(&theme, window, context))
             .child(toolbar_row)
+            .children(second_toolbar_row)
             .child(div().h(px(metrics.toolbar_gap.get())).flex_none())
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
             .child(status_bar)

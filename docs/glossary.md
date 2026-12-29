@@ -563,8 +563,13 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Debugging session**: one program under the debugger, from the moment it is handed to the debugger until it has
   ended (`DebugSession`). It is starting, running or paused, and says running or paused only once the debugger has
   said so; an ended session counts as stopped, as no session does (`DebugSessionState`).
+- **Current program**: the one of several programs, debugged together from one launch profile, that the windows and
+  commands of debugging are about (`DebuggedProgram`). Each program has a debugger and a `DebugSession` of its own; for the
+  user they are one session, which the debug service holds together (`ProgramGroup`). An **unseen stop** is that of a
+  program that stopped by itself while another one was shown.
+- **Detaching**: letting go of a debugged program, so that it runs on without the debugger.
 - **Session end**: how a debugging session ended (`DebugSessionEnd`): the program ended by itself, the session was
-  stopped, or the debugger failed. A debugger that could not be started, or went before it had answered for the first
+  stopped, the program was detached, or the debugger failed. A debugger that could not be started, or went before it had answered for the first
   time, ends a run that never became a session.
 - **A session has begun** once its debugger has answered for the first time and was handed the program. Until then
   nothing shows a session; the start that waits for it is starting.

@@ -92,15 +92,19 @@ impl Closing {
     ///
     /// Returns why nothing happened, or why it could not ask.
     fn go_on_or_ask(self, app: &mut App) -> Result<(), String> {
-        let Some(program) = DebugService::debugged_program(app) else { return self.go_on(app) };
+        let (debugged, ends) = match DebugService::debugged_names(app).as_slice() {
+            [] => return self.go_on(app),
+            [program] => (format!("{program} is being debugged"), "the program"),
+            programs => (format!("{} are being debugged", programs.join(", ")), "the programs"),
+        };
         let (kind, text) = match &self {
             Self::Solution(_) => {
                 QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
-                (STOP_BEFORE_CLOSING, format!("{program} is being debugged. Closing the solution ends the debugging session and the program."))
+                (STOP_BEFORE_CLOSING, format!("{debugged}. Closing the solution ends the debugging session and {ends}."))
             }
             Self::Rustide(_) => {
                 check_can_exit(app)?;
-                (STOP_BEFORE_EXIT, format!("{program} is being debugged. Exiting ends the debugging session and the program."))
+                (STOP_BEFORE_EXIT, format!("{debugged}. Exiting ends the debugging session and {ends}."))
             }
         };
         let question = Question {

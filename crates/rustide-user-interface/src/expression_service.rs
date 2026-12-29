@@ -550,7 +550,7 @@ impl ExpressionService {
     fn end_of_pause(&self, call: PausedCall, app: &App) -> Option<ExpressionEnd> {
         let debug = self.debug.read(app);
         debug.check_pause(call).err()?;
-        Some(if debug.session_number() == Some(call.start) { ExpressionEnd::RanOn } else { ExpressionEnd::SessionEnded })
+        Some(if debug.has_program(call.start) { ExpressionEnd::RanOn } else { ExpressionEnd::SessionEnded })
     }
 
     /// Forgets what the language said when it is of another session than that of the start `start` (EXPREAD-005).

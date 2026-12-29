@@ -18,6 +18,7 @@ use rustide_user_interface::{
 use crate::{
     configuration_service::{ActiveToolbarList, ConfigurationService, ToolbarListKind, ToolbarListRow},
     debug_commands::{CLOSE_CONFIGURATION_LIST, CLOSE_LINKED_BROWSERS_LIST, CLOSE_PLATFORM_LIST, CLOSE_START_LIST, CLOSE_STARTUP_ITEM_LIST},
+    session_boxes::{CLOSE_FRAME_LIST, CLOSE_PROCESS_LIST},
 };
 
 /// The overlay's identifier among the main window's overlays.
@@ -42,8 +43,11 @@ pub(crate) fn register(app: &mut App, service: &Entity<ConfigurationService>) ->
     register_main_window_overlay(app, MainWindowOverlay { id: OVERLAY_ID, place: OVERLAY_PLACE, draw })
 }
 
-/// The startup item's list while it is open: a list of choices, which scrolls when it is long and draws only the rows in view (STARTBAR-012).
-struct StartupItemList {
+/// An open list of choices, that of the startup item, of the box Process or of the box Stack Frame, which scrolls when it is long and draws only the rows in
+/// view (STARTBAR-012, DEBUGRUN-011).
+struct ChoiceList {
+    /// Which list it is.
+    kind: ToolbarListKind,
     /// The list.
     popup: Entity<MenuPopup>,
     /// The focus that the list took when it opened.
@@ -74,8 +78,8 @@ pub(crate) struct DebugToolbarOverlay {
     scroll: UniformListScrollHandle,
     /// The scroll bar of a plain list.
     scroll_bar: ListScrollBar,
-    /// The startup item's list, while it is open.
-    startup_item_list: Option<StartupItemList>,
+    /// The open list of choices.
+    choice_list: Option<ChoiceList>,
     /// The subscription to the service.
     _subscription: Subscription,
 }
@@ -95,7 +99,7 @@ impl DebugToolbarOverlay {
             last_kind: None,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
-            startup_item_list: None,
+            choice_list: None,
             _subscription: subscription,
         }
     }
@@ -108,6 +112,8 @@ impl DebugToolbarOverlay {
             ToolbarListKind::StartupItem => CLOSE_STARTUP_ITEM_LIST,
             ToolbarListKind::Start => CLOSE_START_LIST,
             ToolbarListKind::LinkedBrowsers => CLOSE_LINKED_BROWSERS_LIST,
+            ToolbarListKind::Process => CLOSE_PROCESS_LIST,
+            ToolbarListKind::Frame => CLOSE_FRAME_LIST,
         }
     }
 
@@ -208,10 +214,10 @@ impl DebugToolbarOverlay {
             .and_then(|row| rows.iter().position(|candidate| ptr::eq(candidate, row)))
     }
 
-    /// Returns the startup item's list, which this opens under the item when it is not open yet (STARTBAR-011). Its rows are read when it opens. Choosing a
-    /// row runs the row's command; dismissing the list closes it in the service.
-    fn render_startup_item_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> AnyElement {
-        if self.startup_item_list.is_none() {
+    /// Returns the list of choices `kind`, which this opens under its control when it is not open yet (STARTBAR-011). Its rows are read when it opens. Choosing
+    /// a row runs the row's command; dismissing the list closes it in the service.
+    fn render_choice_list(&mut self, kind: ToolbarListKind, window: &mut Window, context: &mut Context<'_, Self>) -> AnyElement {
+        if self.choice_list.is_none() {
             let Some(list) = self.service.read(context).active_toolbar_list(context) else { return div().into_any_element() };
             let origin = list.anchor.map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left() + px(1.0), bounds.bottom() - px(1.0)));
             // The separator between the profiles and the projects is a line above the first project.
@@ -224,18 +230,18 @@ impl DebugToolbarOverlay {
                 .collect();
             let previous_focus = window.focused(context);
             let popup = context.new(|popup_context| MenuPopup::with_choices(choices, origin, window, popup_context).with_line_above(line_above));
-            let subscription = context.subscribe(&popup, |_, _, event: &MenuPopupEvent, subscriber_context| match event {
-                MenuPopupEvent::Dismissed => Self::close(ToolbarListKind::StartupItem, subscriber_context),
+            let subscription = context.subscribe(&popup, move |_, _, event: &MenuPopupEvent, subscriber_context| match event {
+                MenuPopupEvent::Dismissed => Self::close(kind, subscriber_context),
             });
-            self.startup_item_list = Some(StartupItemList { popup, focus: window.focused(context), previous_focus, _subscription: subscription });
+            self.choice_list = Some(ChoiceList { kind, popup, focus: window.focused(context), previous_focus, _subscription: subscription });
         }
-        self.startup_item_list.as_ref().map_or_else(|| div().into_any_element(), |list| div().child(list.popup.clone()).into_any_element())
+        self.choice_list.as_ref().map_or_else(|| div().into_any_element(), |list| div().child(list.popup.clone()).into_any_element())
     }
 
-    /// Lets go of the startup item's list when the service closed it. A list that was dismissed has given the focus back by itself; one that a command
+    /// Lets go of the list of choices when the service closed it. A list that was dismissed has given the focus back by itself; one that a command
     /// closed still holds it, and gives it back here.
-    fn close_startup_item_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let Some(list) = self.startup_item_list.take() else { return };
+    fn close_choice_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(list) = self.choice_list.take() else { return };
         if list.focus.is_some_and(|focus| focus.is_focused(window))
             && let Some(previous_focus) = list.previous_focus
         {
@@ -503,11 +509,15 @@ impl Focusable for DebugToolbarOverlay {
 impl Render for DebugToolbarOverlay {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
-        if self.service.read(context).open_list == Some(ToolbarListKind::StartupItem) {
+        let open = self.service.read(context).open_list;
+        if let Some(kind @ (ToolbarListKind::StartupItem | ToolbarListKind::Process | ToolbarListKind::Frame)) = open {
             self.leave_drawn_list(window, context);
-            return self.render_startup_item_list(window, context);
+            if self.choice_list.as_ref().is_some_and(|list| list.kind != kind) {
+                self.close_choice_list(window, context);
+            }
+            return self.render_choice_list(kind, window, context);
         }
-        self.close_startup_item_list(window, context);
+        self.close_choice_list(window, context);
         let list = self.service.read(context).active_toolbar_list(context);
         let Some(list) = list else {
             self.leave_drawn_list(window, context);

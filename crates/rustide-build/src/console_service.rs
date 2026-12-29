@@ -12,7 +12,7 @@ use rustide_user_interface::{
     register_exit_work,
 };
 use rustide_workspace::LateEnvironment;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{build_options::ConsoleOpener, followed_console::FollowedConsole};
 
@@ -32,17 +32,19 @@ const HOST_END_PATIENCE: Duration = Duration::from_secs(2);
 /// The longest time that an exiting Rustide gives the windows, which takes none of it.
 const EXIT_LIMIT: Duration = Duration::from_secs(1);
 
-/// The last start under the debugger.
+/// A start under the debugger that belongs to the last session.
 #[derive(Debug)]
-struct LastStart {
+struct SessionStart {
     /// Its number.
     number: u64,
+    /// The name of its project.
+    name: String,
     /// What went wrong with its window, as a sentence.
     failure: Option<String>,
 }
 
-/// The console windows of the programs that are and were debugged: the one of the last start, and the one before it while it waits for a key and
-/// the next is not open yet.
+/// The console windows of the programs that are and were debugged: those of the last session, those before it while they wait for a key and the next one is not
+/// open yet, and those of programs that the debugger has let go of.
 ///
 /// A window is opened by what starts the debugger, on its thread and before the debugger, so Stop Debugging gives both up in the same way (DEBUGRUN-085).
 /// What becomes of the window follows from the debugging session, which the service observes.
@@ -51,12 +53,12 @@ pub(crate) struct ConsoleService {
     open: Option<ConsoleOpener>,
     /// The debugging session.
     debug: Entity<DebugService>,
-    /// The number of the start whose window is being opened, with what takes it.
-    opening: Option<(u64, Task<()>)>,
+    /// The numbers of the starts whose windows are being opened, each with what takes the window.
+    opening: Vec<(u64, Task<()>)>,
+    /// The starts that belong to the last session, the last one last (DEBUGRUN-152).
+    of_session: Vec<SessionStart>,
     /// The open windows.
     consoles: Vec<FollowedConsole>,
-    /// The last start.
-    last_start: Option<LastStart>,
     /// The subscription to the debugging session.
     _following: Subscription,
 }
@@ -66,15 +68,25 @@ impl ConsoleService {
     fn new(open: Option<ConsoleOpener>, context: &mut Context<'_, Self>) -> Self {
         let debug = DebugService::global(context);
         let following = context.observe(&debug, |this, _, observer_context| this.follow_session(observer_context));
-        Self { open, debug, opening: None, consoles: Vec::new(), last_start: None, _following: following }
+        Self { open, debug, opening: Vec::new(), of_session: Vec::new(), consoles: Vec::new(), _following: following }
     }
 
     /// Takes note of `start`, and returns it so that it opens a window before its debugger starts when `is_console_program` says that the program needs one
-    /// (DEBUGRUN-140). The variables that the program needs for that are in the second value once the debugger was started. A window of an earlier start
-    /// stays until that window is open.
-    pub(crate) fn prepare(&mut self, start: DebugStart, is_console_program: bool, context: &mut Context<'_, Self>) -> (DebugStart, LateEnvironment) {
+    /// (DEBUGRUN-140). The variables that the program needs for that are in the second value once the debugger was started. A window of an earlier session
+    /// stays until that window is open. `is_beside_others` says that the start belongs to the session of the one before it.
+    pub(crate) fn prepare(
+        &mut self,
+        start: DebugStart,
+        is_console_program: bool,
+        is_beside_others: bool,
+        context: &mut Context<'_, Self>,
+    ) -> (DebugStart, LateEnvironment) {
         let environment = LateEnvironment::default();
-        self.last_start = Some(LastStart { number: start.number, failure: None });
+        if !is_beside_others {
+            self.of_session.clear();
+            self.opening.clear();
+        }
+        self.of_session.push(SessionStart { number: start.number, name: start.name.clone(), failure: None });
         context.notify();
         let Some(open) = self.open.clone().filter(|_| is_console_program) else { return (start, environment) };
         let DebugStart { number, project, name, launch, connect } = start;
@@ -86,7 +98,7 @@ impl ConsoleService {
                 tracing::debug!("a console window was opened after Rustide had let go of its start");
             }
         });
-        self.opening = Some((number, taking));
+        self.opening.push((number, taking));
         let late_environment = LateEnvironment::clone(&environment);
         let connect_with_window = Box::new(move || if open_window(&open, &title, &late_environment, &opened) { connect() } else { Err(given_up()) });
         (DebugStart { number, project, name, launch, connect: connect_with_window }, environment)
@@ -94,25 +106,26 @@ impl ConsoleService {
 
     /// Lets go of the window of the start `number`, which closes at once, also when it comes only later.
     pub(crate) fn let_go(&mut self, number: u64, context: &mut Context<'_, Self>) {
-        self.opening.take_if(|(opening, _)| *opening == number);
+        self.opening.retain(|(opening, _)| *opening != number);
         self.consoles.retain(|console| console.number != number);
         context.notify();
     }
 
     /// Lets go of every window.
     fn let_go_of_all(&mut self, context: &mut Context<'_, Self>) {
-        self.opening = None;
+        self.opening.clear();
         self.consoles.clear();
         context.notify();
     }
 
     /// Takes the window of the start `number`, of the project called `name`, or why there is none.
     fn take_opened(&mut self, number: u64, name: String, opened: Result<ConsoleWindow, String>, context: &mut Context<'_, Self>) {
-        self.opening = None;
+        self.opening.retain(|(opening, _)| *opening != number);
         match opened {
             Ok(window) => {
-                // One that still waits for a key would be the second that the user has to close (DEBUGRUN-143).
-                self.consoles.clear();
+                // One of an earlier session that still waits for a key would be one more that the user has to close (DEBUGRUN-143).
+                let of_session = &self.of_session;
+                self.consoles.retain(|console| console.is_detached || of_session.iter().any(|start| start.number == console.number));
                 self.follow(number, name, window, context);
                 // The program can run by now, and even have ended.
                 self.follow_session(context);
@@ -144,6 +157,7 @@ impl ConsoleService {
             has_moved: false,
             hook_limit: None,
             has_program_ended: false,
+            is_detached: false,
         });
         context.notify();
     }
@@ -213,8 +227,8 @@ impl ConsoleService {
     /// Writes `line` about the window of the start `number` to the output, and keeps it for the state.
     fn tell(&mut self, number: u64, line: String, context: &mut Context<'_, Self>) {
         self.debug.read(context).write_warning(line.clone());
-        if let Some(last_start) = self.last_start.as_mut().filter(|last_start| last_start.number == number) {
-            last_start.failure = Some(line);
+        if let Some(start) = self.of_session.iter_mut().find(|start| start.number == number) {
+            start.failure = Some(line);
         }
         context.notify();
     }
@@ -223,8 +237,8 @@ impl ConsoleService {
     fn follow_session(&mut self, context: &mut Context<'_, Self>) {
         let debug = self.debug.read(context);
         let is_given_up = |number| matches!(debug.progress_of(number), Some(DebugProgress::NotStarted { .. }) | None);
-        self.opening.take_if(|(number, _)| is_given_up(*number));
-        let running = self.consoles.iter().filter(|console| !console.has_program_ended);
+        self.opening.retain(|(number, _)| !is_given_up(*number));
+        let running = self.consoles.iter().filter(|console| !console.has_program_ended && !console.is_detached);
         let news: Vec<(u64, Option<DebugProgress>)> = running.map(|console| (console.number, debug.progress_of(console.number))).collect();
         for (number, progress) in news {
             match progress {
@@ -236,6 +250,13 @@ impl ConsoleService {
                 Some(DebugProgress::Ended { process_id, exit_code }) => {
                     self.tell_process(number, process_id);
                     self.end(number, exit_code, context);
+                }
+                Some(DebugProgress::Detached { process_id }) => {
+                    self.tell_process(number, process_id);
+                    if let Some(console) = self.consoles.iter_mut().find(|console| console.number == number) {
+                        console.is_detached = true;
+                        console.hook_limit = None;
+                    }
                 }
                 Some(DebugProgress::NotStarted { .. }) | None => self.let_go(number, context),
             }
@@ -282,22 +303,45 @@ impl ConsoleService {
         context.notify();
     }
 
-    /// Returns the state `debug.console` for whoever reads it now (DEBUGRUN-149).
+    /// Returns the state `debug.console` for whoever reads it now: what is told of the last start, and of a session of several programs also what is told of
+    /// each (DEBUGRUN-149).
     fn state(&self, app: &App) -> Value {
-        let Some(last_start) = &self.last_start else { return json!({ "isOpen": false }) };
-        let Some(console) = self.consoles.iter().find(|console| console.number == last_start.number) else {
-            return last_start.failure.as_ref().map_or_else(|| json!({ "isOpen": false }), |reason| json!({ "isOpen": false, "reason": reason }));
+        let mut state = self.of_session.last().map_or_else(closed_window, |start| self.window_state(start, app));
+        if self.of_session.len() > 1 {
+            let programs = self.of_session.iter().map(|start| {
+                let mut told = self.window_state(start, app);
+                told.insert("startNumber".to_owned(), json!(start.number));
+                told.insert("name".to_owned(), json!(start.name));
+                Value::Object(told)
+            });
+            state.insert("programs".to_owned(), programs.collect());
+        }
+        Value::Object(state)
+    }
+
+    /// Returns what is told of the window of `start` to whoever reads it now.
+    fn window_state(&self, start: &SessionStart, app: &App) -> Map<String, Value> {
+        let Some(console) = self.consoles.iter().find(|console| console.number == start.number) else {
+            let mut state = closed_window();
+            state.extend(start.failure.as_ref().map(|reason| ("reason".to_owned(), json!(reason))));
+            return state;
         };
-        let mut state = json!({ "isOpen": true, "startNumber": console.number, "hasProgramEnded": console.has_program_ended });
         let (name, value) = match AgentPermissions::read(app, &Guarded::new(console.screen.lines(), Some(&READ_PROGRAM_OUTPUT))) {
             Ok(lines) => ("lines", json!(lines)),
             Err(withheld) => ("withheld", json!(withheld)),
         };
-        if let Some(fields) = state.as_object_mut() {
-            fields.insert(name.to_owned(), value);
-        }
+        let mut state = Map::new();
+        state.insert("isOpen".to_owned(), json!(true));
+        state.insert("startNumber".to_owned(), json!(console.number));
+        state.insert("hasProgramEnded".to_owned(), json!(console.has_program_ended));
+        state.insert(name.to_owned(), value);
         state
     }
+}
+
+/// Returns what is told of a program without a window.
+fn closed_window() -> Map<String, Value> {
+    Map::from_iter([("isOpen".to_owned(), json!(false))])
 }
 
 /// Opens a window called `title` with `open`, puts the variables of its program into `environment`, hands the window to the service through `opened`, and
@@ -348,7 +392,7 @@ pub(crate) fn register_consoles(app: &mut App, open: Option<ConsoleOpener>) -> R
     StateRegistry::register(
         app,
         "debug.console",
-        "The console window of the program that was started last under the debugger: whether it is open. While it is: the number of its start in debug.starts, whether the program has ended, so that the window waits for a key, and the lines that it shows, which hold what the program writes and what the user types: while they are kept from AI agents, withheld says so instead and names the permission that the user can switch on. While it is not, although the program should have one: the reason. Nobody but the user can type into the window; there is no command for it.",
+        "The console window of the program that was started last under the debugger: whether it is open. While it is: the number of its start in debug.starts, whether the program has ended, so that the window waits for a key, and the lines that it shows, which hold what the program writes and what the user types: while they are kept from AI agents, withheld says so instead and names the permission that the user can switch on. While it is not, although the program should have one: the reason. After a start of several programs, programs has the same for each of them, with the number of its start and the name of its project. Nobody but the user can type into the window; there is no command for it.",
         Rc::new(move |reader_app| told.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;

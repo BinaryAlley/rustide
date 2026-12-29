@@ -275,6 +275,132 @@ fn handle_answer_when_the_debugger_told_of_a_program_before_it_was_given_one_sho
     begun.report(DebugAdapterEvent::Terminated);
     assert_eq!(begun.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: None }), "the exit code is of no program");
 }
+/// Covers DEBUGRUN-161: a running and a paused program are detached the same way, asked for once; the end of debugging that the debugger tells meanwhile is no
+/// end of the program, and the session has ended as detached once the debugger has answered.
+#[test]
+fn detach_when_the_program_was_started_should_end_the_session_once_the_debugger_has_let_go() {
+    for is_paused in [false, true] {
+        // Arrange
+        let started = if is_paused { PlayedSession::start_paused() } else { PlayedSession::start_running() };
+        let mut played = started.expect("the program is there");
+
+        // Act
+        let asked = [played.run(DebugSession::detach), played.run(DebugSession::detach)];
+        played.report(DebugAdapterEvent::Terminated);
+        let has_waited = !matches!(played.session.state(), DebugSessionState::Ended(_)) && played.pending.len() == 1;
+        let request = played.answer_next();
+
+        // Assert
+        assert_eq!(asked, [Ok(()), Ok(())]);
+        assert!(has_waited, "the session ended before the debugger had let go");
+        assert_eq!(request, Some(AdapterRequest::Disconnect { should_end_program: false }));
+        assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Detached));
+    }
+}
+
+/// Covers DEBUGRUN-161: when the debugger refuses, the program is debugged as before and can be detached again; one that ends meanwhile has ended.
+#[test]
+fn detach_when_the_debugger_refuses_or_the_program_ends_should_not_end_as_detached() {
+    // Arrange
+    let mut refused = PlayedSession::start_paused().expect("the program pauses");
+    let mut ended = PlayedSession::start_running().expect("the program runs");
+    refused.events.clear();
+
+    // Act
+    refused.run(DebugSession::detach).expect("the paused program can be detached");
+    refused.refuse_next("not now").expect("the session asks the debugger");
+    let again = refused.run(DebugSession::detach);
+    ended.run(DebugSession::detach).expect("the running program can be detached");
+    ended.report(DebugAdapterEvent::Exited { exit_code: 3 });
+    ended.report(DebugAdapterEvent::Terminated);
+
+    // Assert
+    assert_eq!(refused.events, [DebugSessionEvent::CommandRefused { reason: "The program could not be detached: not now".to_owned() }]);
+    assert_eq!(again, Ok(()));
+    assert_eq!(refused.session.state(), &paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    assert_eq!(ended.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(3) }));
+}
+
+/// Covers DEBUGRUN-161: the debugger's process may go before its answer is read, and the program runs on all the same.
+#[test]
+fn handle_event_when_the_debugger_goes_after_it_has_let_go_should_end_as_detached() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.run(DebugSession::detach).expect("the running program can be detached");
+    let (sequence, request) = played.receive().expect("the session asks the debugger");
+    played.process.respond(sequence, request.command(), &json!({})).expect("the client reads");
+    let pending = played.pending.pop_front().expect("the session waits for the answer");
+    let answer = played.fake_adapter.wait_for(pending.answer()).expect("the answer comes");
+
+    // Act
+    played.report(DebugAdapterEvent::AdapterStopped { reason: "the debugger's process ended".to_owned() });
+    let late = played.session.handle_answer(answer);
+
+    // Assert
+    assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Detached));
+    assert!(late.events.is_empty(), "{:?}", late.events);
+}
+
+/// Covers DEBUGRUN-161: a program that was not started yet, or that is not there any more, cannot be detached.
+#[test]
+fn detach_when_no_program_was_started_should_fail_and_ask_nothing() {
+    // Arrange
+    let mut starting = PlayedSession::start().expect("the session starts its debugger");
+    let mut ended = PlayedSession::start_running().expect("the program runs");
+    let stopped = ended.session.stop();
+    ended.take(stopped);
+    let waiting = starting.pending.len();
+
+    // Act
+    let results = [starting.run(DebugSession::detach), ended.run(DebugSession::detach)];
+
+    // Assert
+    assert!(results.iter().all(|result| matches!(result, Err(DebugSessionError::NotRunning { .. }))), "{results:?}");
+    assert_eq!(starting.pending.len(), waiting);
+}
+
+/// Covers DEBUGRUN-153: when the user turns to another program, what is evaluated is given up, what was asked about variables is cancelled without a word, and
+/// the program stays paused.
+#[test]
+fn leave_when_the_program_is_paused_should_give_up_what_was_asked_and_stay_paused() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program pauses");
+    let frame_id = CallFrameId::new(1);
+    played.run(|session| session.evaluate(9, "count".to_owned(), frame_id)).expect("an expression can be evaluated");
+    played.run(|session| session.list_scopes(frame_id)).expect("the scopes can be asked for");
+    played.events.clear();
+
+    // Act
+    let step = played.session.leave();
+    let has_anything_left = played.session.cancel_variables();
+
+    // Assert
+    assert_eq!(step.events, [DebugSessionEvent::ExpressionEvaluated { number: 9, answer: ExpressionAnswer::RanOn }]);
+    assert!(!has_anything_left);
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+}
+
+/// Covers DEBUGRUN-155: a place to run to is forgotten for a program that never came to it, and the debugger is told.
+#[test]
+fn cancel_destination_when_the_program_runs_to_a_place_should_take_it_from_the_debugger() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let source = SourceFile { name: "Order.cs".to_owned(), path: "Order.cs".to_owned() };
+    let set = played.session.set_destination(RunDestination { source: source.clone(), line: 7, is_forced: false });
+    played.take(set);
+    played.answer_breakpoints(&json!([{"id": 1, "verified": true, "line": 7}])).expect("the debugger is told the place");
+
+    // Act
+    let step = played.session.cancel_destination();
+    played.take(step);
+    let again = played.session.cancel_destination();
+
+    // Assert
+    let told = played.receive().map(|(_, request)| request);
+    assert_eq!(told, Some(AdapterRequest::SetBreakpoints { source, breakpoints: Vec::new() }));
+    assert!(again.pending.is_empty(), "the debugger is told twice");
+}
+
 /// Covers DEBUGRUN-083: the words of the debugger are one short line in the reason, whether it refused the program or broke down, and Rustide's own words
 /// before them stay whole.
 #[test]

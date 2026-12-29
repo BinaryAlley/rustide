@@ -28,7 +28,7 @@ Example names below (SampleSolution, Customer.cs) stand in for whatever is open.
 
 ### Overall layout
 
-- **MAINWIN-001** — From top to bottom the window shows: the title area, the menu strip, one toolbar row, the dock
+- **MAINWIN-001** — From top to bottom the window shows: the title area, the menu strip, one toolbar row (two during a debugging session, MAINWIN-052), the dock
   area, a strip of auto-hidden tool window tabs, and the status bar. All of them span the full window width, except
   that the dock area leaves room on the right for a vertical strip of auto-hidden tabs (MAINWIN-020).
 - **MAINWIN-002** — All of the frame (title area, menu strip, toolbar row, the gaps between panes, the auto-hide
@@ -109,9 +109,11 @@ Example names below (SampleSolution, Customer.cs) stand in for whatever is open.
 
 ### Toolbar row
 
-- **MAINWIN-011** — Below the menu strip is a single toolbar row, 24 px tall. It begins at the left with a grip: three
+- **MAINWIN-011** — Below the menu strip is a single toolbar row, 24 px tall, but for MAINWIN-052. It begins at the left with a grip: three
   columns of single-pixel dots, 2 px apart, with dots every 4 px vertically and the middle column offset by 2 px,
   about 17 px tall, starting 12 px from the window edge.
+- **MAINWIN-052** — A second toolbar row, as tall as the first and with a grip of its own, stands below it while a feature has controls
+  for it, and the dock area is that much less tall (observed during a debugging session). Its state is `shell.second-toolbar`.
 - **MAINWIN-012** — Toolbar buttons are 22 px wide and 24 px tall with a 16 px glyph in the middle. A button with a
   drop-down part shows a small downward arrow (6 px wide) right after its glyph. Groups of buttons are divided by a
   1 px separator line, 20 px tall. Disabled buttons show their glyph in a dark gray (THEMEDARK-043). Toggled-on buttons

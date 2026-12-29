@@ -126,6 +126,16 @@ impl ProcessTree {
         // A program can leave its group on Linux and macOS, so it is ended by itself as well. One that has ended already is no error.
         program.kill().and(others_ended)
     }
+
+    /// Ends the program itself by force, without waiting until it is gone, and leaves everything that it started running: for a program that has let go of what
+    /// it started, such as a debugger after it has detached. One that has ended already is no error.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when the program cannot be ended.
+    pub fn end_alone_by_force(&self) -> io::Result<()> {
+        self.program.lock().kill()
+    }
 }
 
 /// Rustide's ends of a program's standard streams. Each is there when the command asked to have it piped.

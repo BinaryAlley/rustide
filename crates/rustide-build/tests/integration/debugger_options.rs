@@ -46,6 +46,9 @@ const PREVENT_PRECOMPILED_CODE: Setting<bool> = setting("debug.prevent-precompil
 /// Whether steps go over properties and operators.
 const STEP_OVER_PROPERTIES: Setting<bool> = setting("debug.step-over-properties", true);
 
+/// Whether all debugged programs pause together.
+const BREAK_ALL_PROGRAMS: Setting<bool> = setting("debug.break-all-programs", true);
+
 /// Whether a source file must be the one that the program was built from.
 const REQUIRE_MATCHING_SOURCE: Setting<bool> = setting("debug.require-matching-source", true);
 
@@ -87,6 +90,7 @@ fn register_build_when_called_should_register_the_settings_of_the_debugger() {
         SUPPRESS_OPTIMIZATION,
         PREVENT_PRECOMPILED_CODE,
         STEP_OVER_PROPERTIES,
+        BREAK_ALL_PROGRAMS,
         REQUIRE_MATCHING_SOURCE,
         HIGHLIGHT_STATEMENTS,
     ];

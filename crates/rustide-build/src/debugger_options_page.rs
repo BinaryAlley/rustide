@@ -12,7 +12,7 @@ use rustide_user_interface::{
 
 use crate::{
     console_service::CLOSE_CONSOLE,
-    debugger_options::{MY_CODE_ONLY, PREVENT_PRECOMPILED_CODE, STEP_OVER_PROPERTIES, SUPPRESS_OPTIMIZATION, WARN_WITHOUT_MY_CODE},
+    debugger_options::{BREAK_ALL_PROGRAMS, MY_CODE_ONLY, PREVENT_PRECOMPILED_CODE, STEP_OVER_PROPERTIES, SUPPRESS_OPTIMIZATION, WARN_WITHOUT_MY_CODE},
     front_on_pause::BRING_TO_FRONT_ON_PAUSE,
 };
 
@@ -52,7 +52,7 @@ enum Row {
 /// The rows of the page, top to bottom (OPTDEBUG-001).
 const ROWS: [Row; 35] = [
     Row::ProtectingOfOther("debug.confirm-delete-all-breakpoints", "Ask before deleting all breakpoints"),
-    Row::Planned("Break all processes when one process breaks"),
+    Row::Harmless(&BREAK_ALL_PROGRAMS, "Break all processes when one process breaks"),
     Row::Planned("Enable address-level debugging"),
     Row::PlannedBelow("Show disassembly if source is not available"),
     Row::Planned("Enable breakpoint filters"),

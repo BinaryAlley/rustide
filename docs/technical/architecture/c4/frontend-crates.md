@@ -14,6 +14,7 @@ flowchart TB
         solution_explorer["rustide-solution-explorer<br/><i>Solution Explorer tool window</i>"]
         error_list_window["rustide-error-list-window<br/><i>Error List tool window</i>"]
         call_stack_window["rustide-call-stack-window<br/><i>Call Stack tool window</i>"]
+        processes_window["rustide-processes-window<br/><i>Processes tool window</i>"]
         exception_settings_window["rustide-exception-settings-window<br/><i>Exception Settings tool window</i>"]
         variables_window["rustide-variables-window<br/><i>Locals and Autos tool windows</i>"]
         immediate_window["rustide-immediate-window<br/><i>Immediate tool window</i>"]
@@ -61,6 +62,11 @@ flowchart TB
     error_list_window --> commands
     error_list_window --> theme
     rustide --> call_stack_window
+    rustide --> processes_window
+    processes_window --> user_interface
+    processes_window --> workspace
+    processes_window --> commands
+    processes_window --> theme
     call_stack_window --> user_interface
     call_stack_window --> workspace
     call_stack_window --> commands

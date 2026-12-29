@@ -41,6 +41,7 @@ rustide-memory-profiler-window.workspace = true
 rustide-new-project.workspace = true
 rustide-output-window.workspace = true
 rustide-packages-window.workspace = true
+rustide-processes-window.workspace = true
 rustide-project-properties.workspace = true
 rustide-git.workspace = true
 rustide-platform.workspace = true

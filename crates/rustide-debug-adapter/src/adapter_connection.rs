@@ -31,6 +31,13 @@ pub(crate) fn end_adapter(process: Option<&ProcessTree>) {
     }
 }
 
+/// Ends the debugger `process`, if there is one, without waiting until it is gone, and leaves the program running that it has let go of (DEBUGRUN-161).
+pub(crate) fn end_adapter_alone(process: Option<&ProcessTree>) {
+    if let Some(Err(error)) = process.map(ProcessTree::end_alone_by_force) {
+        tracing::warn!(%error, "the debugger could not be ended after it had let go of the program");
+    }
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/adapter_connection.rs"]
 mod tests;

@@ -57,6 +57,41 @@ pub fn register_toolbar_group(app: &mut App, group: ToolbarGroup) -> Result<(), 
     ContributedGroups::register(app, group)
 }
 
+/// A group of the second row of the toolbar.
+#[derive(Debug, Clone)]
+struct SecondRowGroup(ToolbarGroup);
+
+impl ContributedGroup for SecondRowGroup {
+    fn id(&self) -> &'static str {
+        self.0.id
+    }
+
+    fn place(&self) -> GroupPlace {
+        self.0.place
+    }
+}
+
+/// Adds `group` to the second row of the toolbar, which is there only while one of its groups has something to show (MAINWIN-052). Everything else is as for
+/// [`register_toolbar_group`]; the row is told in the state `shell.second-toolbar`.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::DuplicateGroup`] when a group of the second row with the same identifier is already registered.
+pub fn register_second_row_group(app: &mut App, group: ToolbarGroup) -> Result<(), RegistrationError> {
+    ContributedGroups::register(app, SecondRowGroup(group))
+}
+
+/// Returns the second row of the toolbar as it is now, left to right, with a separator between two groups; nothing while there is no such row.
+pub(crate) fn second_row_with_groups(app: &App) -> Vec<ToolbarItem> {
+    let shown = ContributedGroups::<SecondRowGroup>::all(app).iter().filter(|group| NamedToolbar::is_group_shown(app, group.0.id));
+    let contributed = shown.map(|group| (group.0.place, (group.0.items)(app)));
+    let groups = merge_groups(Vec::new(), contributed, |item| matches!(item, ToolbarItem::Separator));
+    let filled = groups.into_iter().filter(|group| !group.is_empty());
+    let mut items: Vec<ToolbarItem> = filled.flat_map(|group| group.into_iter().chain([ToolbarItem::Separator])).collect();
+    items.pop();
+    items
+}
+
 /// Returns the main toolbar as it is now, left to right, with the shell's own groups and those that features added; each group ends with a separator. The
 /// groups of a toolbar that the user has hidden are left out (MENUBAR-054).
 pub(crate) fn toolbar_with_groups(app: &App) -> Vec<ToolbarItem> {

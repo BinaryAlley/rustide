@@ -32,6 +32,7 @@ use crate::{
     variables_view::VariablesView,
     variables_window_kind::VariablesWindowKind,
     watch::Watch,
+    watch_changes::COPIED_ROWS,
     watch_holder::WatchHolder,
     watch_lists::{WatchLists, WatchPlace},
     watch_number::PerWatch,
@@ -521,13 +522,17 @@ impl VariablesService {
         Ok(())
     }
 
-    /// Puts the selected rows of the window `kind` on the clipboard, with what they say in `columns` (VARIABLES-067).
+    /// Puts the selected rows of the window `kind` on the clipboard, with what they say in `columns` (VARIABLES-067). Rows with their names are marked as such,
+    /// so that a Watch takes the names alone (VARIABLES-113).
     ///
     /// # Errors
     ///
     /// Returns that no variable is selected.
     pub(crate) fn copy(&self, kind: VariablesWindowKind, columns: &[VariableColumn], app: &App) -> Result<(), String> {
-        app.write_to_clipboard(ClipboardItem::new_string(self.view(kind).selected_text(columns)?));
+        let text = self.view(kind).selected_text(columns)?;
+        let has_names = columns.first() == Some(&VariableColumn::Name);
+        let item = if has_names { ClipboardItem::new_string_with_metadata(text, COPIED_ROWS.to_owned()) } else { ClipboardItem::new_string(text) };
+        app.write_to_clipboard(item);
         Ok(())
     }
 
