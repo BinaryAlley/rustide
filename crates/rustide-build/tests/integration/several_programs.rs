@@ -826,7 +826,8 @@ fn stop_debugging_when_launch_settings_are_being_read_should_give_the_start_up()
     let shell = &several.debugging.shell;
     several.begin(START).expect("the build succeeds");
     // The settings of the second are read from the moment on in which the first one runs.
-    let is_reading = shell.wait_step_by_step(|waiting| of_starts(waiting, "state") == ["running", "starting"] && listed(waiting, "startNumber").len() == 1);
+    let is_reading = shell.wait_step_by_step(|waiting| of_starts(waiting, "state") == ["running", "starting"]);
+    let started_count = several.zeta_adapter.start_count();
 
     // Act
     let outcome = shell.run(STOP_DEBUGGING);
@@ -834,7 +835,7 @@ fn stop_debugging_when_launch_settings_are_being_read_should_give_the_start_up()
 
     // Assert
     assert!(is_reading, "{}", shell.state("debug.starts"));
-    assert_eq!((outcome, several.zeta_adapter.start_count()), (CommandOutcome::Completed, 0));
+    assert_eq!((started_count, outcome, several.zeta_adapter.start_count()), (0, CommandOutcome::Completed, 0));
     assert_eq!(of_starts(shell, "state"), ["ended", "notStarted"], "{}", shell.state("debug.starts"));
     let reasons = of_starts(shell, "reason");
     assert!(reasons.get(1).and_then(Value::as_str).is_some_and(|reason| reason.contains("stopped")), "{reasons:?}");

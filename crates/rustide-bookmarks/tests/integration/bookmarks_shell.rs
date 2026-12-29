@@ -8,8 +8,8 @@ use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcom
 use rustide_editor_view::register_text_editor;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, MainWindow, SolutionService, StateRegistry, StatusMessage, install_key_bindings,
-    register_docking_commands, register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, MainWindow, SolutionService, SolutionState, StateRegistry, StatusMessage,
+    install_key_bindings, register_docking_commands, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::Value;
@@ -57,6 +57,7 @@ impl BookmarksShell {
         let (solution, documents, docking) = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
+            SolutionState::start(app, Some(files.key_folder()));
             let solution = app.new(|_| SolutionService::new(options));
             let documents = app.new(|_| DocumentWell::new());
             let docking = app.new(|_| DockingService::new(0.25));
@@ -75,6 +76,8 @@ impl BookmarksShell {
     pub(crate) fn begin_opening(&self) {
         let load = self.files.load();
         self.context.update(|app| self.solution.update(app, |service, service_context| service.open_load(load, service_context)));
+        // The bookmarks are asked for as soon as the folder of the solution is known.
+        while self.context.read(SolutionState::folder).is_none() && self.context.executor().tick() {}
     }
 
     /// Opens the solution.

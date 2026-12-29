@@ -474,6 +474,9 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
         "Container Tools > Containers Window",
         "NuGet Package Manager",
         "NuGet Package Manager > General",
+        "NuGet Package Manager > Configuration Files",
+        "NuGet Package Manager > Package Sources",
+        "NuGet Package Manager > Package Source Mapping",
     ];
     assert_eq!(working, expected);
 }

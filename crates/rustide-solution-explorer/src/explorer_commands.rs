@@ -562,6 +562,7 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.open-containing-folder"
         | "solution-explorer.open-folder-in-file-explorer"
         | "solution-explorer.open-with"
+        | "solution-explorer.refresh"
         | "solution-explorer.remove-unused-references"
         | "solution-explorer.rename"
         | "solution-explorer.save-as-solution-filter"

@@ -202,11 +202,15 @@ fn go_to_when_the_file_is_there_or_gone_should_go_to_the_text_or_keep_the_bookma
 
     // Act
     shell.run("edit.next-bookmark", &[]);
-    let at_text = shell.context.read(|app| rustide_user_interface::StateRegistry::read(app, "editor.active")).map(|state| state.to_string());
+    let at_text = (shell.caret(), shell.state("shell.documents").pointer("/documents/0/state/caret/character").and_then(Value::as_u64));
     shell.run("edit.next-bookmark", &[]);
 
     // Assert
-    assert_eq!(shell.caret().map(|(name, _)| name).as_deref(), Some("Cart.cs"), "{at_text:?}");
+    assert_eq!(at_text, (Some(("Cart.cs".to_owned(), 5)), Some(9)));
+    // Its document says why it could not be read, as that of any other place in a file does (OUTPUT-052).
+    let documents = shell.state("shell.documents");
+    let gone = documents.get("documents").and_then(Value::as_array).into_iter().flatten().find(|document| document["title"] == "Gone.cs");
+    assert_eq!(gone.and_then(|document| document.pointer("/state/status")), Some(&Value::from("failed")), "{documents}");
     assert_eq!(shell.lines(), [5, 3]);
 }
 

@@ -46,6 +46,7 @@ const SAVE_LIMIT: Duration = Duration::from_secs(60);
 
 /// Every state that the built-in features register, in the order in which the registry lists them.
 const STATES: &[&str] = &[
+    "bookmarks.window",
     "breakpoints.window",
     "build.configuration-manager",
     "build.configurations",
@@ -85,6 +86,7 @@ const STATES: &[&str] = &[
     "debug.watch-4",
     "diagnostic-tools.window",
     "editor.agent-commands",
+    "editor.bookmarks",
     "editor.formatting",
     "editor.previewed-changes",
     "editor.rename",
@@ -126,6 +128,7 @@ const STATES: &[&str] = &[
     "packages.installed",
     "packages.restore",
     "packages.rows",
+    "packages.sources",
     "packages.text",
     "packages.versions",
     "packages.window",

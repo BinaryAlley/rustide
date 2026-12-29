@@ -437,7 +437,8 @@ impl BuildShell {
             }
             if !self.context.executor().tick() {
                 thread::park_timeout(Duration::from_millis(5));
-                self.context.executor().advance_clock(Duration::from_millis(5));
+                // `advance_clock` would run everything that waits at once. This only lets the next timer be due in the next step.
+                self.context.dispatcher.advance_clock_to_next_timer();
             }
         }
         true
