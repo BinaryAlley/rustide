@@ -888,9 +888,11 @@ Each stage is useful by itself.
   are milliseconds since the session began.
   From stage 5 on (decision, 2026-12-30): `memory-profiler.record-allocations`, `memory-profiler.stop-recording-allocations`,
   `memory-profiler.show-allocations` with `start` and `end`, with `snapshot`, or with `before` and `after`;
-  `memory-profiler.show-allocations-by` with `view` (`types`, `methods`, `calls`, `callers`, `parts` or `collected`) and for some of
-  them `of`, the name of a row, or `kind` (`type`, `namespace` or `assembly`); `memory-profiler.toggle-allocation-part`
-  with the name of a row; and `memory-profiler.close-allocations`, which also cancels.
+  `memory-profiler.show-allocations-by` with `view` (`types`, `methods`, `calls`, `merged-calls`, `callers`, `parts` or
+  `collected`), for all but the last two with `of`, and for `parts` with `kind` (`type`, `namespace` or `assembly`);
+  `memory-profiler.toggle-allocation-part` with `row`; and `memory-profiler.close-allocations`, which also cancels. `of` and
+  `row` are the field `row` of a row in the state, such as `method-12`, because several methods can have the same name. It counts
+  until `memory-profiler.show-allocations` is run again.
 - **MEMPROF-141** (stage 1) — **State** (decision): the session, the snapshots with their progress and why one failed, the
   two chosen snapshots with the pieces of their bars and the line below them, the
   comparison (whether it is one object by object, why not, and then the bytes that survived, are new and are dead), the subject and its view, and the rows of the present table in parts
@@ -902,7 +904,7 @@ Each stage is useful by itself.
   of the graph as it is drawn, so that an agent gets as many as the picture has and not all that were measured.
   The allocations have one too, `memory-profiler.allocations` (decision, 2026-12-30): whether they are recorded and why not, in
   which stretches they were, how many samples there are and how many events are missing, the question with its answer or how
-  far that is, and the rows in parts. Each number is told exactly as it was worked out, with its samples and whether it is rough.
+  far that is, and the rows in parts. In a tree each row says which rows are directly below it. Each number is told exactly as it was worked out, with its samples and whether it is rough.
 - **MEMPROF-142** (stage 1) — **What an agent does with a program** (DIAGTOOLS-147, DEBUGRUN-073; decision, 2026-12-25) needs
   **Run Programs**: to attach, start, detach, collect, take or cancel a snapshot, set a condition and end a program.
   Deleting a snapshot, closing a document whose snapshots go with it, and replacing a file need **Delete Files**. The
@@ -913,7 +915,7 @@ Each stage is useful by itself.
 - **MEMPROF-143** (stage 1) — **What an agent reads** (decision, 2026-12-25): the names of the running programs, and the types,
   objects, numbers, sizes, addresses and paths of a snapshot, are what programs hold, and tell what a person works on.
   They need **Read Program Output**.
-  - Without it both states of MEMPROF-141, `debug.memory-profiler` and `memory-profiler.rows`, have the one field
+  - Without it the states of MEMPROF-141, such as `debug.memory-profiler` and `memory-profiler.rows`, have the one field
     `withheld`, which says so and names the permission. It is the same text whatever is open, listed, taken or searched for,
     also without a document, and in every part that is asked for.
   - Nothing else tells it either: no other state, no question, no message of a command and not the status bar. The tab of

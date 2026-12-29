@@ -3,6 +3,9 @@
 //! What a document shows is in an analysis, which knows nothing of windows, so that everything works headless. The [`MemoryProfilerService`] has the open ones
 //! and knows on which of them the commands act. The behavior is specified in `specs/debugger/memory-profiler.md`.
 
+mod allocation_answer;
+mod allocation_commands;
+mod allocation_question;
 mod analysis_state;
 mod analysis_table;
 mod analysis_values;
@@ -45,6 +48,7 @@ mod profiler_commands;
 mod profiler_document;
 mod profiler_view;
 mod program_list;
+mod recording_setting;
 mod reference_tree;
 mod retention_views;
 mod ring_shape;
@@ -52,8 +56,10 @@ mod root_text;
 mod row_filter;
 mod row_order;
 mod scrolled_page;
+mod session_allocations;
 mod session_graph;
 mod session_page;
+mod shown_allocations;
 mod shown_examples;
 mod shown_object;
 mod shown_overview;

@@ -20,6 +20,7 @@ use rustide_workspace::{MemoryProfiler, MemorySessionError, ProfiledProgram, Sto
 use serde_json::{Value, json};
 
 use crate::{
+    allocation_commands::register_allocation_commands,
     condition_commands::register_condition_commands,
     following_setting::register_following_setting,
     graph_commands::register_graph_commands,
@@ -29,6 +30,7 @@ use crate::{
     profiler_columns::register_profiler_columns,
     profiler_commands::{NOT_OPEN, register_commands},
     profiler_document::{ProfilerDocument, view_tabs},
+    recording_setting::register_recording_setting,
     shown_table::ShownTable,
     snapshot_commands::register_snapshot_commands,
     snapshot_files::{kept_name, register_snapshot_files},
@@ -45,6 +47,9 @@ const VALUES_STATE: &str = "memory-profiler.values";
 
 /// The state with the graph of the memory over the time (MEMPROF-141).
 const GRAPH_STATE: &str = "memory-profiler.graph";
+
+/// The state with the allocations of the session (MEMPROF-141).
+const ALLOCATIONS_STATE: &str = "memory-profiler.allocations";
 
 /// Why there is no snapshot of the debugged program: there is none.
 const NOT_DEBUGGED: &str = "No program is being debugged.";
@@ -108,10 +113,12 @@ pub fn register_memory_profiler(
     register_commands(app, &service)?;
     register_snapshot_commands(app, &service)?;
     register_graph_commands(app, &service)?;
+    register_allocation_commands(app, &service)?;
     register_condition_commands(app, &service)?;
     register_profiler_columns(app)?;
     register_storage_settings(app)?;
     register_following_setting(app)?;
+    register_recording_setting(app)?;
     register_snapshot_files(app, &service)?;
     AgentPermissions::need_for_reading(app, &READ_PROGRAM_OUTPUT);
     AgentPermissions::need_for_reading(app, &READ_PROGRAM_MEMORY);
@@ -140,6 +147,7 @@ pub fn register_memory_profiler(
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     register_values_state(app, &service)?;
+    register_allocations_state(app, &service)?;
     let ending = service.clone();
     let finish = Rc::new(move |exiting_app: &mut App| ending.update(exiting_app, MemoryProfilerService::finish_work));
     register_exit_work(app, ExitWork { name: "Memory Profiler", limit: EXIT_PATIENCE, finish })?;
@@ -513,6 +521,14 @@ impl MemoryProfilerService {
         self.current().map_or(Value::Null, |analysis| analysis.read(app).graph_state(part))
     }
 
+    /// Returns the allocations with `part` of their rows (MEMPROF-141), or for an agent that may not read them what [`Self::state`] returns then.
+    fn allocations_state(&self, part: StatePart, app: &App) -> Value {
+        if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT) {
+            return json!({ "withheld": withheld });
+        }
+        self.current().map_or(Value::Null, |analysis| analysis.read(app).allocations_state(part))
+    }
+
     /// Returns `part` of the texts and values of the open object. An agent needs both permissions, because they tell the types too (MEMPROF-143, MEMPROF-144),
     /// and without them gets the same whatever is open.
     fn values_state(&self, part: StatePart, app: &App) -> Value {
@@ -537,6 +553,22 @@ fn register_values_state(app: &mut App, service: &Entity<MemoryProfilerService>)
         VALUES_STATE,
         "The texts and values of the object that the Memory Profiler has open, as they were at the moment of the snapshot, or null when no object is open: its address; whether the snapshot has values, which only one with contents has; whether they are the fields of an object, the elements of an array or the text of a string; how many fields, elements or characters there are, and from which on they are told. A field has its name, what its value is, and the value; a reference has the address and the type of its object, with the first 1,000 characters when that is a string. A start and a count choose the fields, the elements or the characters.",
         Rc::new(move |reader_app, part| read.read(reader_app).values_state(part, reader_app)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })
+}
+
+/// Registers the state with the allocations, which acts on `service`.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::DuplicateState`] when it is registered already.
+fn register_allocations_state(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), RegistrationError> {
+    let read = service.clone();
+    StateRegistry::register_long(
+        app,
+        ALLOCATIONS_STATE,
+        "What the profiled program has allocated, from samples, or null without a session. Times are in milliseconds since the session began. It has whether the allocations are recorded, in which stretches they were, how many samples there are, how many events are missing at least, the limit that was reached and why recording or naming methods has ended; whether recording can be started and stopped now and why not; and the question of memory-profiler.show-allocations and memory-profiler.show-allocations-by, or null: its stretch and how much of that was recorded, the view, what it is about, the parts that were taken out, whether the answer is working, finished or failed, how far it is, and the total. Every number of bytes is an estimate with the number of its samples, and rough when these are fewer than 10. The rows are those of the answer, the largest first: row is the name by which the commands call it. In a view of calls a row has the total and its own bytes, and firstBelow and countBelow say which rows are directly below it, counted from 0; the rows without one above them come first.",
+        Rc::new(move |reader_app, part| read.read(reader_app).allocations_state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
 }

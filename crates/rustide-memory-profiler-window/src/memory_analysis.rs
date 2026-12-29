@@ -27,6 +27,7 @@ use crate::{
     profiled_session::{ProfiledSession, SessionConnection, SessionOrigin, sentence},
     profiler_view::ProfilerView,
     program_list::ProgramList,
+    recording_setting::apply_recording,
     shown_table::ShownTable,
     storage_settings::apply_storage,
     table_content::TableContent,
@@ -149,6 +150,7 @@ impl MemoryAnalysis {
     /// Lets go of all tables, because the document was closed or began something else.
     pub(crate) fn release_tables(&mut self, app: &mut App) {
         self.opening = None;
+        self.release_allocations(app);
         self.close_condition_form(app);
         for block in mem::take(&mut self.trail).into_blocks() {
             block.release(app);
@@ -226,6 +228,7 @@ impl MemoryAnalysis {
     /// Begins the session with `program`, which came to it by `origin` and whose time is that of `clock`.
     pub(crate) fn begin_session(&mut self, program: ProfiledProgram, origin: SessionOrigin, clock: &SessionClock, context: &mut Context<'_, Self>) {
         let watching = (origin == SessionOrigin::Attached).then(|| self.watch(program.clone(), context));
+        apply_recording(&self.profiler, context);
         let memory = self.profiler.begin_session(program, clock);
         self.follow_memory(memory, origin, watching, context);
     }
@@ -242,7 +245,7 @@ impl MemoryAnalysis {
         });
         let measuring = Self::measure(&memory, context);
         let graph = measuring.is_some().then(MemoryGraph::new);
-        self.session = Some(ProfiledSession { memory, origin, _news: news, watching, graph, measuring, condition: None });
+        self.session = Some(ProfiledSession { memory, origin, _news: news, watching, graph, measuring, condition: None, allocations: None });
         self.programs = None;
         self.release_tables(context);
         context.notify();

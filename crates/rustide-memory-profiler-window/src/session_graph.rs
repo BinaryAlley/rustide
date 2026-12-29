@@ -23,7 +23,7 @@ const NO_GRAPH: &str = "The snapshot comes from a file, so there is no program w
 const NO_HEAP: &str = "Only the private bytes of the process are known so far, because its runtime has not told the sizes of its heap.";
 
 /// Why a command for a session does nothing without one.
-const NO_SESSION: &str = "There is no session.";
+pub(crate) const NO_SESSION: &str = "There is no session.";
 
 impl MemoryAnalysis {
     /// Returns the task and the handle that measure the program of `memory`, unless there is none that can be asked (MEMPROF-023).
@@ -202,7 +202,7 @@ pub(crate) fn graph_time(snapshot: &MemorySnapshot) -> Option<SessionTime> {
 }
 
 /// Returns whether something can be done as state, with the reason why not.
-fn refusal_state(check: Result<(), String>) -> Value {
+pub(crate) fn refusal_state(check: Result<(), String>) -> Value {
     json!({ "isEnabled": check.is_ok(), "reason": check.err() })
 }
 
