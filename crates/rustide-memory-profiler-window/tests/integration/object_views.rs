@@ -105,7 +105,8 @@ fn run_when_the_paths_are_merged_should_begin_with_the_object() {
 
     // Assert
     assert_eq!((rows.pointer("/table"), rows.pointer("/rows/0/isOpen")), (Some(&json!("merged-paths")), Some(&json!(true))));
-    assert_eq!((rows.pointer("/rows/0/roots"), rows.pointer("/rows/1/level")), (Some(&json!(1)), Some(&json!(1))));
+    // The fixture has ten roots, which all hold the list.
+    assert_eq!((rows.pointer("/rows/0/roots"), rows.pointer("/rows/1/level")), (Some(&json!(10)), Some(&json!(1))));
 }
 
 /// Covers MEMPROF-064 and MEMPROF-083: without an object there are no such views.

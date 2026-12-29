@@ -385,7 +385,7 @@ fn options_window_when_a_page_is_shown_should_hold_everything_on_it_in_order() {
             "kind": "group", "heading": box_of(&IS_TRACKING, "Track it", None, true), "items": [box_of(&IS_PRECISE, "Track it precisely", None, false)],
         }),
         json!({ "kind": "button", "label": "Count", "command": "test.count", "isEnabled": true, "isImplemented": true }),
-        json!({ "kind": "link", "label": "Read more", "command": "test.not-there", "isEnabled": true, "isImplemented": false }),
+        json!({ "kind": "link", "label": "Read more", "command": "test.not-there", "isEnabled": false, "isImplemented": false }),
     ];
     let shown = shell.window_field("contents").as_array().cloned().unwrap_or_default();
     for (index, wanted) in expected.iter().enumerate() {

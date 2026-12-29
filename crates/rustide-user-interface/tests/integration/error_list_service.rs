@@ -105,7 +105,7 @@ fn entries_when_read_should_hold_all_that_is_known_of_each() {
             {
                 "id": null, "severity": "error", "code": "CS0103", "description": "first line\nsecond line", "project": "Shop.Core",
                 "file": path.display().to_string(), "line": 3, "column": 23, "endLine": 4, "endColumn": 2, "tool": "Csc", "source": "Build",
-                "helpAddress": "https://example.com/CS0103", "isSelected": false,
+                "helpAddress": "https://example.com/CS0103", "isSelected": false, "isShowingDetails": false,
             },
             {
                 "id": null, "severity": "message", "code": null, "description": "a hint", "project": null, "file": null, "line": null, "column": null,

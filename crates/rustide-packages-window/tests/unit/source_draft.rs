@@ -25,7 +25,7 @@ fn draft() -> SourceDraft {
 
 /// Returns the names of the sources.
 fn names(draft: &SourceDraft) -> Vec<String> {
-    draft.sources().into_iter().map(|source| source.name).collect()
+    draft.sources().into_iter().map(|source| source.name().to_owned()).collect()
 }
 
 /// Covers OPTNUGET-010 and OPTNUGET-020: the first source of the user is selected, and an address is shown without its account.
@@ -106,7 +106,7 @@ fn draft_when_sources_are_moved_switched_and_removed_should_follow() {
     draft.move_source(MoveDirection::Down).expect("there is a place");
     let moved = names(&draft);
     draft.switch_source("Company").expect("the source is there");
-    let is_on = draft.sources().iter().find(|source| source.name == "Company").map(|source| source.is_enabled);
+    let is_on = draft.sources().iter().find(|source| source.name() == "Company").map(|source| source.is_enabled());
     draft.remove_source().expect("the source can go");
 
     // Assert

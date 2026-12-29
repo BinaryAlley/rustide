@@ -3,6 +3,7 @@
 use std::{
     fmt,
     path::{Path, PathBuf},
+    slice,
 };
 
 use rustide_text::EncodingDetection;
@@ -57,15 +58,15 @@ pub struct NugetFile {
 #[derive(Clone, PartialEq, Eq)]
 pub struct ConfiguredSource {
     /// Its name.
-    pub name: String,
+    name: String,
     /// Its address or folder as it is written, which can hold an account and a password.
     address: String,
     /// The number of its file.
     file: usize,
     /// Whether it is named in a file for the whole computer, so that it can only be switched on and off.
-    pub is_machine_wide: bool,
+    is_machine_wide: bool,
     /// Whether it is switched on.
-    pub is_enabled: bool,
+    is_enabled: bool,
 }
 
 /// Which sources the packages come from whose names a pattern matches.
@@ -178,6 +179,21 @@ impl fmt::Debug for NugetChange {
 }
 
 impl ConfiguredSource {
+    /// Returns its name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Returns whether it is named in a file for the whole computer, so that it can only be switched on and off.
+    pub const fn is_machine_wide(&self) -> bool {
+        self.is_machine_wide
+    }
+
+    /// Returns whether it is switched on.
+    pub const fn is_enabled(&self) -> bool {
+        self.is_enabled
+    }
+
     /// Returns its address or folder without an account and a password (OPTNUGET-020).
     pub fn shown_address(&self) -> String {
         shown_address(&self.address)
@@ -350,12 +366,11 @@ impl NugetFiles {
     fn with_moved_source(&self, name: &str, direction: MoveDirection) -> Result<Self, NugetFilesError> {
         let source = self.changeable(name)?;
         let own: Vec<ConfiguredSource> = self.sources().into_iter().filter(|other| !other.is_machine_wide).collect();
-        let place = own.iter().position(|other| other.name == source.name);
-        let neighbor = place.and_then(|place| match direction {
+        let neighbor_place = own.iter().position(|other| other.name == source.name).and_then(|place| match direction {
             MoveDirection::Up => place.checked_sub(1),
             MoveDirection::Down => place.checked_add(1),
         });
-        let neighbor = neighbor.and_then(|place| own.get(place)).ok_or(NugetFilesError::NoPlace)?;
+        let neighbor = neighbor_place.and_then(|place| own.get(place)).ok_or(NugetFilesError::NoPlace)?;
         if neighbor.file != source.file {
             return Err(NugetFilesError::OtherFile);
         }
@@ -393,7 +408,7 @@ impl NugetFiles {
                     if number == element.file
                         && let Some((index, _)) = keyed_children(xml, MAPPING, &element.key).last()
                     {
-                        xml.insert_child(edits, index, ChildPlace::Last, std::slice::from_ref(&package));
+                        xml.insert_child(edits, index, ChildPlace::Last, slice::from_ref(&package));
                     }
                 }),
                 None => {
@@ -485,7 +500,7 @@ impl NugetFiles {
 
     /// Returns the name of the file `number`, for a message.
     fn name_of_file(&self, number: usize) -> String {
-        self.files.get(number).map(|file| name_of(&file.path)).unwrap_or_default()
+        self.files.get(number).map_or_default(|file| name_of(&file.path))
     }
 
     /// Returns the files with `lines` at the end of the section `section` of the file in which NuGet itself would put them (OPTNUGET-013): the closest one that
@@ -493,7 +508,7 @@ impl NugetFiles {
     fn with_lines_in(&self, section: &str, lines: &[String]) -> Result<Self, NugetFilesError> {
         let own = || self.files.iter().enumerate().filter(|(_, file)| !file.is_machine_wide);
         let clears = |file: &NugetFile| section_children(&XmlElements::of(&file.text), section).any(|(_, element)| element.name == "clear");
-        let chosen = own().find(|(_, file)| clears(file)).or_else(|| own().last()).ok_or(NugetFilesError::NoFile)?.0;
+        let chosen = own().find(|(_, file)| clears(file)).or_else(|| own().next_back()).ok_or(NugetFilesError::NoFile)?.0;
         Ok(self.edited(|number, xml, edits| {
             if number != chosen {
                 return;

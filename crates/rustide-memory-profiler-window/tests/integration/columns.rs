@@ -234,7 +234,8 @@ fn simulate_click_when_a_heading_is_right_clicked_should_offer_the_columns() {
     // Act
     click(&mut window, "memory-profiler-rows-heading-bytes", MouseButton::Right, 1);
     let menu = window.debug_bounds("menu-0");
-    click(&mut window, "menu-0-row-0", MouseButton::Left, 1);
+    // Below the four groupings and a line.
+    click(&mut window, "menu-0-row-5", MouseButton::Left, 1);
     click(&mut window, "menu-1-row-0", MouseButton::Left, 1);
 
     // Assert

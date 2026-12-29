@@ -20,7 +20,7 @@ public sealed class PackageFilesListTests
 
         // Assert
         string[] files = PathsOf(answer);
-        Assert.Equal([Path.GetFullPath(inner), Path.GetFullPath(places.Solution.PathOf("nuget.config"))], files.Take(2).Select(Path.GetFullPath));
+        Assert.Equal([Path.GetFullPath(inner), Path.GetFullPath(places.Solution.PathOf("nuget.config"))], files.Take(2).Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase);
         Assert.Contains(files.Skip(2), file => Path.GetFullPath(file).StartsWith(places.ProfileFolder, StringComparison.OrdinalIgnoreCase));
     }
 

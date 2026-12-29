@@ -9,7 +9,7 @@ const NEW_NAME: &str = "Package source";
 
 /// Returns the name of `source` as it is shown and told. A name can be an address, which can have an account and a key in it (NUGET-061).
 pub(crate) fn told_name(source: &ConfiguredSource) -> String {
-    told_address(&source.name)
+    told_address(source.name())
 }
 
 /// What the pages of the options window about the NuGet configuration files show, and what the user has changed there and not confirmed yet (OPTNUGET-010).
@@ -53,7 +53,7 @@ impl SourceDraft {
             Ok(files) => {
                 self.before = Some(files.clone());
                 self.files = Some(files);
-                let first = self.sources().into_iter().find(|source| !source.is_machine_wide);
+                let first = self.sources().into_iter().find(|source| !source.is_machine_wide());
                 self.show_source(first.as_ref());
             }
             Err(trouble) => self.trouble = Some(trouble),
@@ -87,7 +87,7 @@ impl SourceDraft {
 
     /// Returns the selected source.
     pub(crate) fn source(&self) -> Option<ConfiguredSource> {
-        self.sources().into_iter().find(|source| Some(&source.name) == self.selected.as_ref())
+        self.sources().into_iter().find(|source| Some(source.name()) == self.selected.as_deref())
     }
 
     /// Returns the name and the address in the boxes.
@@ -102,7 +102,7 @@ impl SourceDraft {
 
     /// Returns whether the boxes can be changed: for a new source, and for one that is not of the whole computer.
     pub(crate) fn can_edit_source(&self) -> bool {
-        self.is_new || self.source().is_some_and(|source| !source.is_machine_wide)
+        self.is_new || self.source().is_some_and(|source| !source.is_machine_wide())
     }
 
     /// Returns whether a source can be added now.
@@ -113,7 +113,7 @@ impl SourceDraft {
     /// Returns whether the boxes hold something that the list does not have.
     pub(crate) fn has_typed_source(&self) -> bool {
         self.is_new
-            || self.source().is_some_and(|source| !source.is_machine_wide && (told_name(&source) != self.name || source.shown_address() != self.address))
+            || self.source().is_some_and(|source| !source.is_machine_wide() && (told_name(&source) != self.name || source.shown_address() != self.address))
     }
 
     /// Returns whether the selected source can move in `direction`.
@@ -156,7 +156,7 @@ impl SourceDraft {
     pub(crate) fn begin_source(&mut self) -> Result<(), String> {
         self.settle_source()?;
         let sources = self.sources();
-        let is_free = |name: &String| sources.iter().all(|source| !source.name.eq_ignore_ascii_case(name));
+        let is_free = |name: &String| sources.iter().all(|source| !source.name().eq_ignore_ascii_case(name));
         let numbered = (2..=sources.len().saturating_add(2)).map(|number| format!("{NEW_NAME} {number}"));
         self.show_source(None);
         self.name = [NEW_NAME.to_owned()].into_iter().chain(numbered).find(is_free).unwrap_or_default();
@@ -173,8 +173,8 @@ impl SourceDraft {
         let change = match (self.is_new, self.source()) {
             (true, _) => NugetChange::Add { name: self.name.clone(), address: self.address.clone() },
             (false, Some(source)) => {
-                let new_name = if told_name(&source) == self.name { source.name.clone() } else { self.name.clone() };
-                NugetChange::Change { name: source.name, new_name, address: Some(self.address.clone()) }
+                let new_name = if told_name(&source) == self.name { source.name().to_owned() } else { self.name.clone() };
+                NugetChange::Change { name: source.name().to_owned(), new_name, address: Some(self.address.clone()) }
             }
             (false, None) => return Err("No source is selected.".to_owned()),
         };
@@ -193,8 +193,8 @@ impl SourceDraft {
     ///
     /// Returns why it stays.
     pub(crate) fn remove_source(&mut self) -> Result<(), String> {
-        let own = |draft: &Self| draft.sources().into_iter().filter(|source| !source.is_machine_wide).collect::<Vec<_>>();
-        let place = own(self).iter().position(|source| Some(&source.name) == self.selected.as_ref());
+        let own = |draft: &Self| draft.sources().into_iter().filter(|source| !source.is_machine_wide()).collect::<Vec<_>>();
+        let place = own(self).iter().position(|source| Some(source.name()) == self.selected.as_deref());
         if !self.is_new {
             let name = self.selected.clone().ok_or("No source is selected.")?;
             self.change(&NugetChange::Remove { name })?;
@@ -212,7 +212,7 @@ impl SourceDraft {
     /// Returns why it stays as it is.
     pub(crate) fn switch_source(&mut self, name: &str) -> Result<(), String> {
         let source = self.shown_as(name)?;
-        self.change(&NugetChange::Switch { name: source.name, is_enabled: !source.is_enabled })
+        self.change(&NugetChange::Switch { name: source.name().to_owned(), is_enabled: !source.is_enabled() })
     }
 
     /// Moves the selected source (OPTNUGET-018).
@@ -300,8 +300,8 @@ impl SourceDraft {
     /// Returns that there is no such source.
     pub(crate) fn tick(&mut self, name: &str) -> Result<(), String> {
         let source = self.shown_as(name)?;
-        if !self.ticked.remove(&source.name) {
-            self.ticked.insert(source.name);
+        if !self.ticked.remove(source.name()) {
+            self.ticked.insert(source.name().to_owned());
         }
         self.mapping_message = None;
         Ok(())
@@ -398,7 +398,7 @@ impl SourceDraft {
 
     /// Selects `source` and shows its name and its address in the boxes, or empties them.
     fn show_source(&mut self, source: Option<&ConfiguredSource>) {
-        self.selected = source.map(|shown| shown.name.clone());
+        self.selected = source.map(|shown| shown.name().to_owned());
         self.name = source.map(told_name).unwrap_or_default();
         self.address = source.map(ConfiguredSource::shown_address).unwrap_or_default();
         self.is_new = false;

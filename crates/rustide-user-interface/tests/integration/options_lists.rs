@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{App, Global, VisualTestContext};
-use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome, CommandParameter, ParameterKind};
 use rustide_user_interface::{
     CommandDispatcher, GroupPlace, OptionsDraft, OptionsEntry, OptionsItem, OptionsList, OptionsListRow, OptionsListTool, OptionsPage, OptionsTextBox,
     refresh_options_page, register_options_draft, register_options_page,
@@ -17,6 +17,12 @@ use crate::options_shell::{OptionsShell, click, drawn, press};
 const PAGE: &str = "test-lists";
 /// Another page, which has no draft.
 const OTHER_PAGE: &str = "alpha.general";
+
+/// What the commands of the test feature take.
+const PARAMETERS: &[CommandParameter] = &[
+    CommandParameter { name: "row", description: "The row.", kind: ParameterKind::Text, is_required: false },
+    CommandParameter { name: "text", description: "The text.", kind: ParameterKind::Text, is_required: false },
+];
 
 /// What the test feature keeps for its page, with what the window has called.
 #[derive(Debug, Default)]
@@ -90,7 +96,7 @@ fn register(app: &mut App) {
             change(handler_app, |draft| act(draft, &argument));
             Ok(())
         });
-        CommandDispatcher::register(app, Command::new(CommandId::new(id), "Test"), Some(handler)).expect("the command is new");
+        CommandDispatcher::register(app, Command::new(CommandId::new(id), "Test").with_parameters(PARAMETERS), Some(handler)).expect("the command is new");
     }
     let entry = OptionsEntry { id: PAGE, name: "Lists", parent: None, place: Some(GroupPlace::new(900)), search_words: &[] };
     register_options_page(app, OptionsPage { entry, contents: vec![OptionsItem::Following(Rc::new(contents))] }).expect("the page is new");
@@ -216,8 +222,7 @@ fn read<Seen>(window: &VisualTestContext, read: impl FnOnce(&Draft) -> Seen) -> 
 #[test]
 fn list_when_used_with_mouse_and_keys_should_select_switch_and_move() {
     // Arrange
-    let shell = shell();
-    let mut window = shell.open_window(PAGE);
+    let (_main_window, mut window) = shell().open_windows(PAGE);
     // Act
     click(&mut window, "options-row-check-box-rows-b");
     let after_check_box = read(&window, |draft| (draft.selected.clone(), draft.rows.get(1).copied()));
@@ -239,8 +244,7 @@ fn list_when_used_with_mouse_and_keys_should_select_switch_and_move() {
 #[test]
 fn list_when_a_row_out_of_view_is_selected_should_scroll_to_it() {
     // Arrange
-    let shell = shell();
-    let mut window = shell.open_window(PAGE);
+    let (_main_window, mut window) = shell().open_windows(PAGE);
     let list = drawn(&mut window, "options-list-rows");
 
     // Act

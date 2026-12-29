@@ -128,10 +128,10 @@ fn read_state(app: &App) -> Value {
     let sources = settings.known().map(|files| {
         let source = |source: &rustide_workspace::ConfiguredSource| {
             json!({
-                "name": told_address(&source.name),
+                "name": told_address(source.name()),
                 "place": told_address(&source.shown_address()),
-                "isEnabled": source.is_enabled,
-                "isMachineWide": source.is_machine_wide,
+                "isEnabled": source.is_enabled(),
+                "isMachineWide": source.is_machine_wide(),
             })
         };
         files.sources().iter().map(source).collect::<Vec<_>>()

@@ -176,7 +176,7 @@ fn run_when_another_document_is_active_should_go_to_the_last_edit_and_let_the_us
 fn is_enabled_when_nothing_was_edited_or_the_document_has_closed_should_be_false() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell starts");
-    let path = fixture.open("edited.txt", "one\n").expect("the file opens");
+    fixture.open("edited.txt", "one\n").expect("the file opens");
     let before = is_enabled(&fixture, LAST_EDIT);
     fixture.run("editor.insert-text", &[("text", "x")]);
     let after_edit = is_enabled(&fixture, LAST_EDIT);
@@ -184,7 +184,7 @@ fn is_enabled_when_nothing_was_edited_or_the_document_has_closed_should_be_false
     fixture.settle();
 
     // Act
-    fixture.run("file.close", &[("path", &path.to_string_lossy())]);
+    fixture.run("file.close", &[]);
 
     // Assert
     assert_eq!((before, after_edit, is_enabled(&fixture, LAST_EDIT)), (false, true, false));

@@ -289,13 +289,13 @@ fn source_row(source: &ConfiguredSource) -> OptionsListRow {
         text: told_name(source).into(),
         told: format!("{}: {}", told_name(source), told_address(&address)).into(),
         detail: Some(address.into()),
-        is_checked: source.is_enabled,
+        is_checked: source.is_enabled(),
     }
 }
 
 /// Returns what is on the page Package Sources (OPTNUGET-014 to OPTNUGET-020).
 fn source_contents(draft: &SourceDraft) -> Vec<OptionsItem> {
-    let (machine_wide, own): (Vec<_>, Vec<_>) = draft.sources().into_iter().partition(|source| source.is_machine_wide);
+    let (machine_wide, own): (Vec<_>, Vec<_>) = draft.sources().into_iter().partition(|source| source.is_machine_wide());
     let selected = draft.source().map(|source| told_name(&source));
     let list = |name, label, sources: &[ConfiguredSource], visible_rows| OptionsList {
         name,
@@ -350,7 +350,7 @@ fn mapping_contents(draft: &SourceDraft) -> Vec<OptionsItem> {
         row(mapping.pattern.clone(), mapping.pattern.into(), Some(sources.into()), false)
     });
     let sources = draft.sources().into_iter().map(|source| {
-        let is_ticked = draft.is_ticked(&source.name);
+        let is_ticked = draft.is_ticked(source.name());
         row(told_name(&source), told_name(&source).into(), None, is_ticked)
     });
     let list = |name, label, rows, selected: Option<&str>, visible_rows, select, switch| {

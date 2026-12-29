@@ -826,7 +826,7 @@ fn stop_debugging_when_launch_settings_are_being_read_should_give_the_start_up()
     let shell = &several.debugging.shell;
     several.begin(START).expect("the build succeeds");
     // The settings of the second are read from the moment on in which the first one runs.
-    let is_reading = shell.wait_step_by_step(|waiting| of_starts(waiting, "state") == ["running", "starting"]);
+    let is_reading = shell.wait_step_by_step(|waiting| of_starts(waiting, "state") == ["running", "starting"] && listed(waiting, "startNumber").len() == 1);
 
     // Act
     let outcome = shell.run(STOP_DEBUGGING);
