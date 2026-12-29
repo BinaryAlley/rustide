@@ -1,6 +1,8 @@
 //! What is said when a quick action, the list of them, or a rename fails (QUICKACT-030, RENAME-034): the reason can name a file, which an agent reads only when
 //! it may use it.
 
+use std::path::PathBuf;
+
 use gpui::{AppContext as _, AsyncApp};
 use rustide_language::LanguageServiceError;
 use rustide_platform::PathDestination;
@@ -32,12 +34,19 @@ pub(crate) async fn change_failure(beginning: &str, error: FileChangesError, con
         FileChangesError::NotPutBack { .. } => text.or_for_agents(format!("{beginning}, and some files could not be put back.")),
         // It can name any file of an answer that is wrong as a whole.
         FileChangesError::Unusable(_) => text.or_for_agents(format!("{beginning}: the answer of the language service cannot be used.")),
-        FileChangesError::File { path, .. } => {
-            let followed = path.clone();
-            let destination = context.background_spawn(async move { PathDestination::of(&followed) }).await;
-            let without_name = format!("{beginning}: a file stands in the way.");
-            text.or_without(vec![path], without_name.clone()).or_without_place(destination, without_name)
-        }
+        FileChangesError::File { path, .. } => naming_file(text, path, beginning, context).await,
+        FileChangesError::Rename(error) => match error.path() {
+            Some(path) => naming_file(text, path.to_path_buf(), beginning, context).await,
+            None => text,
+        },
         FileChangesError::NoDocumentWell | FileChangesError::GivenUp => text,
     }
+}
+
+/// Returns `text`, which names the file at `path` as what is in the way, with `beginning` and no name for an agent that may not use the file.
+async fn naming_file(text: TextByReader, path: PathBuf, beginning: &str, context: &AsyncApp) -> TextByReader {
+    let followed = path.clone();
+    let destination = context.background_spawn(async move { PathDestination::of(&followed) }).await;
+    let without_name = format!("{beginning}: a file stands in the way.");
+    text.or_without(vec![path], without_name.clone()).or_without_place(destination, without_name)
 }

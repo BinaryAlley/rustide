@@ -20,9 +20,9 @@ use rustide_platform::PathDestination;
 use rustide_text::{ByteOffset, LineEnding, ReversibleEdits, TextEdit, TextEncoding, TextSnapshot, apply_edits};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ChangedFile, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, FileChangesError,
-    GlobalActions, NavigationService, SolutionService, StateRegistry, StatusMessage, TextStep, UndoDirection, register_docking_commands,
-    register_document_editor, register_shell_commands, register_shell_states,
+    ActiveTheme, ChangedFile, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentSaveAs, DocumentView, DocumentWell,
+    FileChangesError, FileRename, GlobalActions, NavigationService, SaveTarget, SolutionService, StateRegistry, StatusMessage, TextStep, UndoDirection,
+    register_docking_commands, register_document_editor, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, KnownText, TextFile};
 use serde_json::Value;
@@ -107,6 +107,31 @@ impl DocumentView for TextDocument {
         self.model.mark_saved();
         context.notify();
         Task::ready(outcome)
+    }
+
+    fn save_as(&mut self, target: SaveTarget, context: &mut Context<'_, Self>) -> Task<Result<DocumentSaveAs, String>> {
+        if let Err(error) = TextFile::write(&target.path, &self.model.snapshot().to_text(), TextEncoding::Utf8) {
+            return Task::ready(Err(error.to_string()));
+        }
+        let saved = context.entity();
+        let take = move |app: &mut App| {
+            saved.update(app, |document, saved_context| {
+                document.destination = PathDestination::of(&target.path);
+                document.path = target.path;
+                document.model.mark_saved();
+                saved_context.notify();
+            });
+        };
+        Task::ready(Ok(DocumentSaveAs::Written(Box::new(take))))
+    }
+
+    fn can_follow_rename(&self) -> bool {
+        !Self::is_called(&self.path, "staying")
+    }
+
+    fn follow_rename(&mut self, (path, destination): (PathBuf, PathDestination), context: &mut Context<'_, Self>) {
+        (self.path, self.destination) = (path, destination);
+        context.notify();
     }
 
     fn state(&self, _app: &App) -> Value {
@@ -388,6 +413,23 @@ impl GlobalShell {
     /// Starts to change `files` as [`Self::change_and_write_files`] does, on behalf of `origin`. What that does in the background has not run yet.
     pub(crate) fn start_writing_for(&self, origin: CommandOrigin, title: &'static str, files: Vec<FileEdits>) -> StartedChange {
         self.start(origin, |run_app| GlobalActions::change_and_write_files(run_app, title.into(), files))
+    }
+
+    /// Changes `files` as one action called `title` as [`Self::change_and_write_files`] does, with the new name that `rename` gives a file.
+    ///
+    /// # Panics
+    ///
+    /// Panics when there is no outcome in the end, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a change that never ends must fail the test that waits for it")]
+    pub(crate) fn change_files_and_rename(&self, title: &'static str, files: Vec<FileEdits>, rename: FileRename) -> Result<(), FileChangesError> {
+        let started = self.start_renaming_for(CommandOrigin::User, title, files, rename);
+        self.context.run_until_parked();
+        started.outcome().expect("the change has ended")
+    }
+
+    /// Starts to do what [`Self::change_files_and_rename`] does, on behalf of `origin`. What that does in the background has not run yet.
+    pub(crate) fn start_renaming_for(&self, origin: CommandOrigin, title: &'static str, files: Vec<FileEdits>, rename: FileRename) -> StartedChange {
+        self.start(origin, |run_app| GlobalActions::change_files_and_rename(run_app, title.into(), files, rename))
     }
 
     /// Starts the change that `change` begins, on behalf of `origin`.

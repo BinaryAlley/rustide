@@ -121,7 +121,7 @@ impl ProjectReferences {
     fn project_named_by(&self, part: &str) -> NamedProject {
         let Ok(value) = unescape(part) else { return NamedProject::Unclear };
         let value = value.trim();
-        if ["$(", "@(", "%(", "*", "?"].iter().any(|special| value.contains(special)) {
+        if is_for_msbuild_alone(value) {
             NamedProject::Unclear
         } else if value.is_empty() {
             NamedProject::None
@@ -300,8 +300,13 @@ fn in_attribute(path: &str) -> String {
     for_msbuild.iter().chain(&for_xml).fold(path.to_owned(), |text, (special, written)| text.replace(special, written))
 }
 
+/// Returns whether only MSBuild can tell which files `value` names, because a property, other items or a pattern is in it.
+pub(crate) fn is_for_msbuild_alone(value: &str) -> bool {
+    ["$(", "@(", "%(", "*", "?"].iter().any(|special| value.contains(special))
+}
+
 /// Returns `value` with every character that is written by its number, such as `%20`, as that character.
-fn without_escapes(value: &str) -> String {
+pub(crate) fn without_escapes(value: &str) -> String {
     let mut bytes = Vec::with_capacity(value.len());
     let mut rest = value;
     while let Some((before, after)) = rest.split_once('%') {

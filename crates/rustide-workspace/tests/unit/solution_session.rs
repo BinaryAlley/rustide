@@ -1,12 +1,14 @@
 //! Unit tests for [`SolutionSession`].
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     slice,
     sync::Arc,
 };
 
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
+use tempfile::TempDir;
 
 use crate::{
     ChangedFiles, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode, SolutionSession, SolutionTree,
@@ -744,6 +746,49 @@ fn projects_made_from_when_files_changed_should_name_the_projects_that_use_them(
             // Assert
             assert_eq!(projects, expected, "case: {case}");
         }
+    }
+}
+
+/// Covers RENAME-037 and FILEOP-091: a file is found in the entries of a project, of what it imports and of what was evaluated, but not by a pattern alone. A
+/// project file that makes no sense counts as naming it, other files that a project looks for do not.
+#[test]
+fn has_entry_for_when_projects_name_the_file_should_find_it() {
+    let naming = r#"<Project><ItemGroup><Compile Update="Basket.cs" Link="Shown.cs" /></ItemGroup></Project>"#;
+    let elsewhere = r#"<Project><ItemGroup><Compile Update="Models/Basket.cs" Link="Shown.cs" /></ItemGroup></Project>"#;
+    let (sdk_style, listing) = (|| project_of(&[]), || EvaluatedProject { item_patterns: Vec::new(), ..project_of(&[]) });
+    let cases = [
+        ("by a pattern", "<Project />", None, Some(sdk_style()), false),
+        ("in an entry", naming, None, Some(sdk_style()), true),
+        ("of another folder", elsewhere, None, Some(sdk_style()), false),
+        ("in what is imported", "<Project />", Some(naming), Some(sdk_style()), true),
+        ("in what is not XML and only looked for", "<Project />", Some("<Basket.cs"), Some(sdk_style()), false),
+        ("in a broken project", "<Project><Basket.cs", None, Some(sdk_style()), true),
+        ("in the evaluation alone", "<Project />", None, Some(listing()), true),
+        ("in a project that was not evaluated", naming, None, None, true),
+        ("in none that was not evaluated", "<Project />", None, None, false),
+    ];
+    for (case, project_text, imported_text, evaluated, expected) in cases {
+        // Arrange
+        let folder = TempDir::new().expect("a folder can be made");
+        let (project_path, imported, file) = (folder.path().join("Shop.csproj"), folder.path().join("shared.props"), folder.path().join("Basket.cs"));
+        fs::write(&project_path, project_text).expect("the file can be written");
+        if let Some(text) = imported_text {
+            fs::write(&imported, text).expect("the file can be written");
+        }
+        let solution = SolutionFile::parse(&folder.path().join("Shop.slnx"), r#"<Solution><Project Path="Shop.csproj" /></Solution>"#);
+        let mut session = SolutionSession::new(solution.expect("the solution is valid"));
+        if let Some(evaluated) = evaluated {
+            let item = ProjectItem { item_type: "Compile".to_owned(), path: file.to_string_lossy().into_owned(), link: None, dependent_upon: None };
+            let input_files = Some([&project_path, &imported].map(|path| path.to_string_lossy().into_owned()).to_vec());
+            let project = Box::new(EvaluatedProject { items: vec![item], input_files, ..evaluated });
+            session.apply_project_outcome(&project_path, ProjectEvaluationOutcome::Evaluated { project });
+        }
+
+        // Act
+        let is_named = session.has_entry_for(&file);
+
+        // Assert
+        assert_eq!(is_named, expected, "case: {case}");
     }
 }
 

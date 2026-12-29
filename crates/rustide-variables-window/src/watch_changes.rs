@@ -3,7 +3,7 @@
 use std::mem;
 
 use gpui::{App, Context};
-use rustide_user_interface::{DebugPhase, DebugService, EffectsRule, SelectionChange};
+use rustide_user_interface::{CommandDispatcher, DebugPhase, DebugService, EffectsRule, SelectionChange};
 use rustide_workspace::{LONGEST_WATCH, MOST_WATCHES, characters_in_one_line};
 
 use crate::{
@@ -255,10 +255,11 @@ impl VariablesService {
         if is_awaited || running.is_some_and(|running| running.rule == EffectsRule::Run) {
             return Err("The expression is being evaluated already.".to_owned());
         }
+        let origin = CommandDispatcher::origin(context);
         // What was begun without being asked for would leave out what has effects.
         self.abandon_watch(place, context);
         if let Some(requested) = self.watches.watch_mut(place) {
-            requested.request();
+            requested.request(origin);
         }
         self.use_window(holder.into());
         self.evaluate_next(context);
@@ -294,7 +295,11 @@ impl VariablesService {
     /// there, and selects the first of the new ones (VARIABLES-087).
     fn insert_watches(&mut self, (number, index): (WatchNumber, usize), expressions: Vec<String>, need: WatchNeed, context: &mut Context<'_, Self>) {
         let is_of_newest_call = self.frame.as_ref().is_some_and(|frame| frame.is_newest);
-        let added: Vec<Watch> = expressions.into_iter().map(|expression| self.watches.create(expression, need)).collect();
+        let origin = CommandDispatcher::origin(context);
+        let mut added: Vec<Watch> = expressions.into_iter().map(|expression| self.watches.create(expression, need)).collect();
+        for watch in &mut added {
+            watch.asked_by = origin;
+        }
         let (first, list) = (added.first().map(|watch| watch.id), self.watches.lists.of_mut(number));
         for other in list.iter_mut() {
             other.leave_if_effectful(is_of_newest_call);

@@ -187,6 +187,10 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
 - **VARIABLES-121** — **Agents** (decision). Adding, changing and evaluating a watch need Run Programs, since the evaluation runs code of the program; moving and
   removing need Read Program Output, as reading the list does. An agent that lacks it reads `withheld`. The states are `debug.watch-1` to `debug.watch-4`, with the fields of VARIABLES-070 and for each watch
   `isError`, `isOutOfDate` and `hasEffects`.
+  - What an agent asked for is checked once more when its turn comes (MCPOPTIONS-041): before a watch that it added, changed or evaluated runs, before a value is set, before the box of a value opens, and after
+    the search of VARIABLES-134. When it may not go on, nothing of that happens, and the reason is told: in the row of the watch, and otherwise in the status bar. What has begun in the program goes on.
+  - The end of the agent's connection alone changes nothing about that: what it asked for goes on while MCP and the permissions are on.
+  - After that a watch is the user's, whoever added it: it is evaluated by itself at the next pause as any other, and never when that has effects.
 - **VARIABLES-122** — **Copy** stays as VARIABLES-067 says, also in Watch, and copies a watch by its expression (decision; the product puts a mark and two tabs before each
   name, which only gets in the way where the text is pasted).
 - **VARIABLES-124** — **The commands of the watches** (decision). They work without a window. `window` is `watch-1` to `watch-4`, or left out for the Watch that was used last, at

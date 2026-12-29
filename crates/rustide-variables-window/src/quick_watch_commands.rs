@@ -86,9 +86,7 @@ fn open_with(service: &Entity<VariablesService>, list: &Entity<VariablesWindow>,
         return open(expression, app);
     }
     let Some(watched) = watched_text(service, app)? else { return open("", app) };
-    let origin = CommandDispatcher::origin(app);
-    let open_later = move |text: &str, later_app: &mut App| CommandDispatcher::run_for(later_app, origin, |origin_app| open(text, origin_app));
-    use_watched_text(watched, open_later, app)
+    use_watched_text(watched, open, app)
 }
 
 /// Runs `command` with `arguments`, as a control of the dialog does. The status bar says why when nothing happens.

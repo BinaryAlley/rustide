@@ -4,6 +4,7 @@
 use std::{rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity};
+use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{DebuggedVariable, VariableSetId};
 use rustide_user_interface::{
     DockingService, EffectsRule, EvaluatedExpression, ExitWork, ExpressionEnd, ExpressionRequest, ExpressionService, PlainSyntax, ReadingsOutdated,
@@ -151,9 +152,11 @@ impl VariablesService {
         }
         let Some(services) = &self.watches.services else { return };
         let Some((place, rule)) = self.watches.next() else { return };
-        let Some(expression) = self.watches.watch(place).map(|watch| watch.expression.clone()) else { return };
+        let Some((expression, asked_by)) = self.watches.watch(place).map(|watch| (watch.expression.clone(), watch.asked_by)) else { return };
         let Ok(call) = self.debug.read(context).current_call() else { return };
-        let request = ExpressionRequest { expression, value: None, effects: rule };
+        // What the window does by itself is nobody's wish.
+        let origin = if rule == EffectsRule::Run { asked_by } else { CommandOrigin::Rustide };
+        let request = ExpressionRequest { expression, value: None, effects: rule, origin };
         match services.expressions.update(context, |expressions, expression_context| expressions.evaluate(call, request, expression_context)) {
             Ok(number) => {
                 let patience = context.spawn(async move |service, task_context| {

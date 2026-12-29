@@ -39,6 +39,8 @@ pub struct RenamedSymbol {
     pub range: Range<ByteOffset>,
     /// Whether other methods with the same name can be renamed too.
     pub overloads: RenameOverloads,
+    /// Whether the file asked about has the name of the symbol, when that is a type (RENAME-008).
+    pub type_file: Option<RenameTypeFile>,
     /// The files that would change, each named once.
     pub files: Vec<RenamedFile>,
 }
@@ -52,6 +54,15 @@ pub enum RenameOverloads {
     Optional,
     /// The name stands for all of them, so they are always renamed too.
     Always,
+}
+
+/// How the name of a type and that of its file go together (RENAME-008).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RenameTypeFile {
+    /// The file has the name of the type.
+    Same,
+    /// It has another one.
+    Different,
 }
 
 /// The places of a symbol's name in one file.

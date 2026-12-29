@@ -7,11 +7,15 @@ use std::{
 };
 
 use rustide_host_protocol::ProjectEvaluationOutcome;
-use rustide_platform::{PathSet, is_in_rustide_folder, normalize_lexically};
+use rustide_platform::{PathMap, PathSet, is_in_rustide_folder, is_same_path, normalize_lexically};
 
 use crate::{
     ChangedFiles, FileKind, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectRevision, SolutionEntry, SolutionFile, SolutionNode, SolutionTree,
-    is_build_file, name_order::NameOrder, project_tree_builder::add_project_contents, solution_tree::SharedFiles,
+    is_build_file,
+    name_order::NameOrder,
+    project_entries::{EntriesProblem, ProjectEntries},
+    project_tree_builder::add_project_contents,
+    solution_tree::SharedFiles,
 };
 
 /// An open solution and what is known so far about each of its projects.
@@ -198,6 +202,36 @@ impl SolutionSession {
         let mut projects: Vec<PathBuf> = self.project_states.iter().filter(is_made_from).map(|(path, _)| path.to_path_buf()).collect();
         projects.sort_unstable();
         projects
+    }
+
+    /// Returns whether a project has the file at `path` in an entry of its own, or in one of a file that it imports, so that another name of the file would
+    /// have to be written there (FILEOP-091). A pattern that covers the file is no such entry. A project file that is there and cannot be read counts as naming
+    /// the file. Of a project that was never evaluated only its own file is known. It reads the project files, so it belongs on a background thread, with a
+    /// clone of the session.
+    pub fn has_entry_for(&self, path: &Path) -> bool {
+        let Some(name) = path.file_name().map(|name| name.to_string_lossy().into_owned()) else { return false };
+        // Every project of a solution can import the same files.
+        let mut read: PathMap<Result<ProjectEntries, EntriesProblem>> = PathMap::default();
+        self.project_states.iter().any(|(project_path, state)| {
+            let evaluated = state.last_evaluated();
+            if evaluated.is_some_and(|project| project.has_by_entry(path)) {
+                return true;
+            }
+            let folder = project_path.parent().unwrap_or(project_path);
+            let imported = evaluated.and_then(|project| project.input_files.as_deref()).unwrap_or_default().iter().map(Path::new);
+            [project_path.as_ref()].into_iter().chain(imported).any(|file| {
+                if !read.contains(file) {
+                    read.insert(file, ProjectEntries::read(file, &name));
+                }
+                match read.get(file) {
+                    Some(Ok(entries)) => entries.name(folder, path),
+                    Some(Err(EntriesProblem::Unreadable)) => true,
+                    // The conditions of a project look for files of every kind.
+                    Some(Err(EntriesProblem::NotAProject)) => is_same_path(file, project_path),
+                    None => false,
+                }
+            })
+        })
     }
 
     /// Returns whether the solution file is still the one that `earlier`, a clone of this session, has.

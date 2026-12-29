@@ -473,6 +473,7 @@ fn rename_when_the_language_names_it_otherwise_should_take_that_unless_typed() {
             name: "CartAttribute".to_owned(),
             range: ByteOffset::new(6)..ByteOffset::new(10),
             overloads: RenameOverloads::None,
+            type_file: None,
             files: Vec::new(),
         };
         shell.renaming.service.answer_rename_places_with(0, Ok(RenamePlaces::Found(symbol)));

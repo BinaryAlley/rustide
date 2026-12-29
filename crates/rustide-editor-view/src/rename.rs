@@ -17,6 +17,7 @@ use crate::{
     rename_application::{AtConflicts, WantedRename, rename_symbol},
     rename_box::can_be_name,
     rename_options::with_kept_options,
+    rename_type_file::TypeFileWish,
 };
 
 /// Renames the symbol at the caret (RENAME-001).
@@ -30,8 +31,8 @@ const SOLUTION_IS_LOADING: &str = "The solution is still loading. Rename when it
 
 /// What an agent needs to rename.
 pub(crate) const AGENT_ACCESS: AgentAccess = AgentAccess::DependsOnState {
-    explanation: "It needs the permission Change Closed Files when it would write a file that is not open, which is known once the language service has \
-                  answered.",
+    explanation: "It needs the permission Change Closed Files when it would write a file that is not open, and Rename and Move Files when it would \
+                  rename the file of a type too, which is known once the language service has answered.",
 };
 
 /// The argument of [`RENAME`] with the new name.
@@ -47,7 +48,7 @@ pub(crate) const INCLUDE_COMMENTS: &str = "includeComments";
 pub(crate) const INCLUDE_STRINGS: &str = "includeStrings";
 
 /// The argument of [`RENAME`] that renames the file of a type with it.
-const RENAME_FILE: &str = "renameFile";
+pub(crate) const RENAME_FILE: &str = "renameFile";
 
 /// The most UTF-16 code units that a new name may have (RENAME-028).
 pub(crate) const MAXIMUM_NAME_LENGTH: usize = 512;
@@ -59,7 +60,10 @@ const PARAMETERS: &[CommandParameter] = &[
     optional(INCLUDE_OVERLOADS, "Whether the other methods with the same name are renamed too: true or false, which it is when left out."),
     optional(INCLUDE_COMMENTS, "Whether the name is replaced in comments too: true or false, which it is when left out."),
     optional(INCLUDE_STRINGS, "Whether the name is replaced in strings too: true or false, which it is when left out."),
-    optional(RENAME_FILE, "Whether the file of a type is renamed with it: false, which it is when left out. true is not available yet."),
+    optional(
+        RENAME_FILE,
+        "Whether the file of a type is renamed with it: true or false. When left out it is renamed if it has the name of the type and can have the new one. With true and a newName nothing is renamed when the file cannot be.",
+    ),
 ];
 
 /// Returns the parameter `name` of a command that can be left out.
@@ -193,9 +197,7 @@ impl EditorView {
         if !self.can_rename() {
             return Err("There is nothing to rename in this file.".to_owned());
         }
-        if is_on(arguments, RENAME_FILE)? {
-            return Err("Renaming the type's file is not available in Rustide yet.".to_owned());
-        }
+        let rename_file = switch(arguments, RENAME_FILE)?;
         check_solution(context)?;
         let target = RenameTarget {
             position,
@@ -206,9 +208,14 @@ impl EditorView {
         let origin = CommandDispatcher::origin(context);
         let Some(given) = arguments.get(NEW_NAME) else {
             let begun = if origin == CommandOrigin::User { with_kept_options(target, arguments, context) } else { target };
-            return self.open_rename_box(begun, context);
+            return self.open_rename_box(begun, rename_file.unwrap_or(true), context);
         };
-        let wanted = WantedRename { snapshot, target, new_name: new_name(given)?, origin, at_conflicts: AtConflicts::Stop };
+        let type_file = match rename_file {
+            None => TypeFileWish::WhereItCan,
+            Some(true) => TypeFileWish::Always,
+            Some(false) => TypeFileWish::Leave,
+        };
+        let wanted = WantedRename { snapshot, target, new_name: new_name(given)?, type_file, origin, at_conflicts: AtConflicts::Stop };
         self.take_over_rename(context)?;
         let command = WaitingCommand::start(context);
         let operation = command.operation();

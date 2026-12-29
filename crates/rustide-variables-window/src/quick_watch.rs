@@ -188,7 +188,8 @@ impl VariablesService {
     /// Makes a watch of `expression` the only one of the dialog, which has to be evaluated as `need` says.
     fn watch_quickly(&mut self, expression: String, need: WatchNeed, context: &mut Context<'_, Self>) {
         self.clear_quick_list(context);
-        let watch = self.watches.create(expression, need);
+        let mut watch = self.watches.create(expression, need);
+        watch.asked_by = CommandDispatcher::origin(context);
         self.watches.lists.of_mut(WatchHolder::QuickWatch).push(watch);
         self.evaluate_next(context);
         self.show_watch_windows([WatchHolder::QuickWatch], context);

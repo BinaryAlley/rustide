@@ -22,6 +22,7 @@ use crate::{
     rename_box_state::ListedFile,
     rename_options::RenameOptions,
     rename_preview::{ConflictsByFile, FilesToRename, OpenRenamePreview, RenameLook, RenamePreview, by_file, drawn_part},
+    rename_type_file::TypeFileOption,
 };
 
 /// How long the keys must rest before the language service is asked about the new name (RENAME-028).
@@ -198,7 +199,24 @@ impl RenameBox {
     /// Returns the rename to the name in the field, for `origin`.
     fn wanted(&self, origin: CommandOrigin) -> WantedRename {
         let at_conflicts = if matches!(origin, CommandOrigin::Agent(_)) { AtConflicts::Stop } else { AtConflicts::GoOn };
-        WantedRename { snapshot: self.snapshot.clone(), target: self.options.target(), new_name: self.new_name.clone(), origin, at_conflicts }
+        WantedRename {
+            snapshot: self.snapshot.clone(),
+            target: self.options.target(),
+            new_name: self.new_name.clone(),
+            type_file: self.type_file().wish(),
+            origin,
+            at_conflicts,
+        }
+    }
+
+    /// Returns the check box about the file of a type.
+    pub(crate) const fn type_file(&self) -> &TypeFileOption {
+        &self.options.type_file
+    }
+
+    /// Returns the check box about the file of a type, to change it.
+    pub(crate) const fn type_file_mut(&mut self) -> &mut TypeFileOption {
+        &mut self.options.type_file
     }
 
     /// Returns the commands that wait for something.
@@ -222,13 +240,14 @@ pub(crate) fn run_later(id: CommandId, arguments: CommandArguments, app: &mut Ap
 }
 
 impl EditorView {
-    /// Opens the box for the name at the caret, in place of a rename that is under way in the window, and asks for the places (RENAME-004). Returns the number
-    /// of the operation that an agent reads the end of, if any: it ends when the places are known.
+    /// Opens the box for the name at the caret, in place of a rename that is under way in the window, and asks for the places (RENAME-004). The
+    /// file of a type is renamed with it if `is_file_wanted` and it can be. Returns the number of the operation that an agent reads the end of, if any: it ends
+    /// when the places are known.
     ///
     /// # Errors
     ///
     /// Returns why no box opens.
-    pub(crate) fn open_rename_box(&mut self, target: RenameTarget, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+    pub(crate) fn open_rename_box(&mut self, target: RenameTarget, is_file_wanted: bool, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         if self.visibility() != DocumentVisibility::Shown {
             return Err("The document is not on the screen.".to_owned());
         }
@@ -254,7 +273,7 @@ impl EditorView {
         self.rename_box = Some(RenameBox {
             snapshot,
             word,
-            options: RenameOptions::new(target, context),
+            options: RenameOptions::new(target, is_file_wanted, context),
             new_name: old_name.clone(),
             old_name,
             field,
@@ -334,12 +353,14 @@ impl EditorView {
         name.clone_into(&mut open.old_name);
         open.drawn = Some(DrawnRename { files: Arc::new(FilesToRename::new(&symbol, &path, &open.snapshot)), conflicts: Arc::default() });
         open.options.note_overloads(symbol.overloads);
+        open.type_file_mut().note_kind(symbol.type_file);
         open.places = Some(symbol);
         // The edits can have come first.
         open.draw_conflicts();
         if let Some(opening) = open.opening.take() {
             opening.end(Ok(()), context);
         }
+        self.check_type_file(context);
         self.show_rename(context);
         self.go_on_with_rename(context);
         context.notify();
@@ -364,6 +385,7 @@ impl EditorView {
         for command in confirmed.into_iter().chain(self.take_running_rename()) {
             command.give_up("Another name was typed.", context);
         }
+        self.check_type_file(context);
         self.ask_for_rename_changes(REST_TIME, context);
         context.notify();
     }
@@ -434,7 +456,7 @@ impl EditorView {
     }
 
     /// Makes the rename that Enter waits for once everything is known (RENAME-004), or asks for what is not.
-    fn go_on_with_rename(&mut self, context: &mut Context<'_, Self>) {
+    pub(crate) fn go_on_with_rename(&mut self, context: &mut Context<'_, Self>) {
         let Some(open) = self.rename_box.as_mut().filter(|open| open.confirmed.is_some()) else { return };
         match &open.changes {
             BoxChanges::Unknown | BoxChanges::Waiting(_) => {
@@ -450,7 +472,7 @@ impl EditorView {
             }
             BoxChanges::Known(_) => {}
         }
-        let Some(symbol) = open.places.clone() else { return };
+        let Some(symbol) = open.places.clone().filter(|_| !open.type_file().is_being_checked()) else { return };
         let BoxChanges::Known(changes) = mem::replace(&mut open.changes, BoxChanges::Unknown) else { return };
         let Some((command, origin)) = open.confirmed.take() else { return };
         let wanted = open.wanted(origin);

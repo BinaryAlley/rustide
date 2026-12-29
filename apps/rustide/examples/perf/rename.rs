@@ -64,7 +64,10 @@ pub(crate) fn measure_rename() -> anyhow::Result<RenameFigures> {
     let range = start..ByteOffset::new(start.get().saturating_add(OLD_NAME.len()));
     let files = vec![RenamedFile { path, text: ChangedText::Open(version), places }];
     let answered = Instant::now();
-    service.answer_rename_places_with(0, Ok(RenamePlaces::Found(RenamedSymbol { name: OLD_NAME.to_owned(), range, overloads: RenameOverloads::None, files })));
+    service.answer_rename_places_with(
+        0,
+        Ok(RenamePlaces::Found(RenamedSymbol { name: OLD_NAME.to_owned(), range, overloads: RenameOverloads::None, type_file: None, files })),
+    );
     shell.window.run_until_parked();
     let first_marks = answered.elapsed();
 

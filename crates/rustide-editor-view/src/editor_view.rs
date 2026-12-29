@@ -851,25 +851,11 @@ impl EditorView {
     /// Makes the document that of the file that `written` tells of, with its carets, its steps to undo and what is in view as they are (FILECMD-049). The
     /// language is that of the new name, and nothing that is known of the old file stays. What shows the old file in a peek view reads it from the disk.
     pub(crate) fn become_document_of(&mut self, written: WrittenFile, context: &mut Context<'_, Self>) {
-        self.stop_formatting(context);
-        self.close_completion(context);
-        self.close_information(context);
-        self.drop_awaited_commits();
-        self.symbol_navigation_task = None;
-        self.peek_definition_task = None;
-        self.close_language_document();
-        self.forget_inheritance();
-        self.forget_quick_actions(context);
+        self.forget_file(context);
         self.give_up_rename("The document was saved as another file.", context);
-        self.counted_state = None;
-        let old_path = mem::replace(&mut self.path, written.path);
-        self.new_name = None;
-        self.destination = written.destination;
+        self.take_path((written.path, written.destination), context);
         // The content of the old file is no longer about this document, also when a save of it still goes on.
         self.disk_content = Arc::new(Mutex::new(Some(written.fingerprint)));
-        Self::release_embedded_on(&old_path, context);
-        self.take_file_from_embedded(context);
-        self.take_language_of_path(context);
         if let Ok(model) = self.model_mut() {
             model.mark_saved_at(written.text.point);
         }
@@ -880,6 +866,45 @@ impl EditorView {
         self.refresh_semantics(context);
         self.give_text_to_embedded(context);
         context.notify();
+    }
+
+    /// Makes the document that of the file at `path`, which leads to `destination`: its file was renamed. The text, its steps, the carets, the marks of what
+    /// was changed, and what saving may replace stay as they are (FILEOP-078). A rename of a symbol that is just being made is what renamed the file, and goes
+    /// on.
+    fn follow_file_rename(&mut self, (path, destination): (PathBuf, PathDestination), context: &mut Context<'_, Self>) {
+        self.forget_file(context);
+        if !self.is_rename_changing() {
+            self.give_up_rename("The file was renamed.", context);
+        }
+        self.take_path((path, Some(destination)), context);
+        self.open_language_document(None, context);
+        self.refresh_semantics(context);
+        self.give_text_to_embedded(context);
+        context.notify();
+    }
+
+    /// Ends what is under way for the document by the path that it has, and forgets what the language service has said about it.
+    fn forget_file(&mut self, context: &mut Context<'_, Self>) {
+        self.stop_formatting(context);
+        self.close_completion(context);
+        self.close_information(context);
+        self.drop_awaited_commits();
+        self.symbol_navigation_task = None;
+        self.peek_definition_task = None;
+        self.close_language_document();
+        self.forget_inheritance();
+        self.forget_quick_actions(context);
+        self.counted_state = None;
+    }
+
+    /// Gives the document the file at `path`, which leads to `destination`, with the language of that name. An embedded editor on that file ends.
+    fn take_path(&mut self, (path, destination): (PathBuf, Option<PathDestination>), context: &mut Context<'_, Self>) {
+        let old_path = mem::replace(&mut self.path, path);
+        self.new_name = None;
+        self.destination = destination;
+        Self::release_embedded_on(&old_path, context);
+        self.take_file_from_embedded(context);
+        self.take_language_of_path(context);
     }
 
     /// Takes over what the language of the document's path gives an editor, and takes away what the language before has found in the text.
@@ -2513,6 +2538,15 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn recover_text(&mut self, text: RecoveredText, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.put_recovered_text(text, context)
+    }
+
+    fn can_follow_rename(&self) -> bool {
+        // A version of a file, as a comparison shows it, is no file.
+        !self.shows_version()
+    }
+
+    fn follow_rename(&mut self, file: (PathBuf, PathDestination), context: &mut Context<'_, Self>) {
+        self.follow_file_rename(file, context);
     }
 
     fn mark_file_missing(&mut self, context: &mut Context<'_, Self>) {

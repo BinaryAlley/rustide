@@ -9,8 +9,8 @@ use gpui::{App, Context, Entity};
 use rustide_commands::{CommandOrigin, Guarded};
 use rustide_debug_adapter::{DebuggedVariable, EvaluatedValue};
 use rustide_user_interface::{
-    CommandDispatcher, EffectsRule, EvaluatedExpression, ExpressionEnd, ExpressionRequest, ExpressionService, PausedCall, PreparedQuestion, Question,
-    QuestionAnswer, QuestionId, QuestionKind, QuestionService, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, SelectionChange, StatusMessage,
+    AgentPermissions, CommandDispatcher, EffectsRule, EvaluatedExpression, ExpressionEnd, ExpressionRequest, ExpressionService, PausedCall, PreparedQuestion,
+    Question, QuestionAnswer, QuestionId, QuestionKind, QuestionService, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, SelectionChange, StatusMessage,
 };
 
 use crate::{
@@ -157,7 +157,7 @@ impl VariablesService {
         }
         self.give_up_opening(kind, context);
         let edited = EditedRow { kind, key, variable: self.settable_variable(kind, key)?, origin };
-        let request = ExpressionRequest { expression: edited.variable.evaluate_name.clone(), value: None, effects: EffectsRule::OnlyRead };
+        let request = ExpressionRequest { expression: edited.variable.evaluate_name.clone(), value: None, effects: EffectsRule::OnlyRead, origin };
         let call = self.debug.read(context).current_call().map_err(|error| error.to_string())?;
         self.begin_step((edited, call), EditStep::Opening(text.map(str::to_owned)), request, context)
     }
@@ -244,7 +244,8 @@ impl VariablesService {
         }
         let row = EditedRow { kind, key, variable: self.settable_variable(kind, key)?, origin: CommandDispatcher::origin(context) };
         let call = self.debug.read(context).current_call().map_err(|error| error.to_string())?;
-        let request = ExpressionRequest { expression: row.variable.evaluate_name.clone(), value: Some(typed.to_owned()), effects: EffectsRule::Run };
+        let request =
+            ExpressionRequest { expression: row.variable.evaluate_name.clone(), value: Some(typed.to_owned()), effects: EffectsRule::Run, origin: row.origin };
         self.begin_step((row, call), EditStep::Setting(typed.to_owned()), request, context)
     }
 
@@ -285,6 +286,12 @@ impl VariablesService {
     /// Opens the box for `row` when `answer` says that its expression can be set, and otherwise says why not.
     fn take_opening(&mut self, row: &EditedRow, typed: Option<String>, answer: &EvaluatedExpression, context: &mut Context<'_, Self>) {
         let can_be_set = answer.facts.as_ref().is_some_and(|facts| facts.can_be_set);
+        if answer.end == ExpressionEnd::OnlyRead
+            && let Err(refusal) = check_opening(row, context)
+        {
+            // It says nothing of the program, so nothing is kept from the agent.
+            return StatusMessage::set(context, refusal);
+        }
         let opened = match (&answer.end, can_be_set) {
             (ExpressionEnd::OnlyRead, true) => self.open_value_box(row, typed, context),
             (ExpressionEnd::OnlyRead, false) => Err(CANNOT_BE_SET.to_owned()),
@@ -300,8 +307,13 @@ impl VariablesService {
         if value_of(end).is_some() {
             self.take_reading((row, call), typed, end, context);
         } else if *end == ExpressionEnd::NoValue {
-            let request = ExpressionRequest { expression: row.variable.evaluate_name.clone(), value: None, effects: EffectsRule::Skip };
+            let request = ExpressionRequest { expression: row.variable.evaluate_name.clone(), value: None, effects: EffectsRule::Skip, origin: row.origin };
             self.go_on((row, call), EditStep::Reading(typed), request, context);
+        } else if let ExpressionEnd::Forbidden { reason } = end {
+            if self.has_box_of(&row) {
+                self.close_box(row.kind, context);
+            }
+            StatusMessage::set(context, reason.clone());
         } else if let Some(reason) = reason_of(end) {
             self.fail_setting(&row, call, reason, context);
         }
@@ -310,7 +322,7 @@ impl VariablesService {
     /// Goes on with `end`, what the program has in a row after `typed` was set. When that looks like the old value, it is found out whether `typed` is another.
     fn take_reading(&mut self, (row, call): (EditedRow, PausedCall), typed: String, end: &ExpressionEnd, context: &mut Context<'_, Self>) {
         if let Some(now) = value_of(end).filter(|now| now.text == row.variable.value) {
-            let request = ExpressionRequest { expression: typed, value: None, effects: EffectsRule::Skip };
+            let request = ExpressionRequest { expression: typed, value: None, effects: EffectsRule::Skip, origin: row.origin };
             self.go_on((row, call), EditStep::Comparing(now.clone()), request, context);
         } else {
             self.finish_setting(&row, call, context);
@@ -378,7 +390,9 @@ impl VariablesService {
             Ok(id) => self.value_editing.question = Some((id, row.kind)),
             Err(error) => {
                 tracing::debug!(%error, "why a value was not set is told without a question");
-                self.edit_again(row, context);
+                if check_opening(row, context).is_ok() {
+                    self.edit_again(row, context);
+                }
                 say(reason, context);
             }
         }
@@ -435,6 +449,15 @@ impl VariablesService {
             QuestionService::withdraw(context, question);
         }
     }
+}
+
+/// Checks whether whoever changes `row` may still have its box opened, after something has waited (MCPOPTIONS-041).
+///
+/// # Errors
+///
+/// Returns what an agent is told that may not.
+fn check_opening(row: &EditedRow, app: &App) -> Result<(), String> {
+    AgentPermissions::check_going_on_for(app, row.origin, EDIT_AGAIN.permissions)
 }
 
 /// Returns the value that `end` has, if it is one.

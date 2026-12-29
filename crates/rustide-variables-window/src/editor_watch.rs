@@ -7,7 +7,9 @@ use rustide_commands::{Command, CommandError, CommandId, MenuItem};
 use rustide_editor::{StructureProvider, place_at_hand};
 use rustide_editor_view::EDITOR_WATCH_ROWS;
 use rustide_text::{ByteOffset, TextSnapshot};
-use rustide_user_interface::{CommandDispatcher, DebugPhase, DebugService, RegistrationError, StatusMessage, register_menu_group_rows, show_tool_window};
+use rustide_user_interface::{
+    AgentPermissions, CommandDispatcher, DebugPhase, DebugService, RUN_PROGRAMS, RegistrationError, StatusMessage, register_menu_group_rows, show_tool_window,
+};
 use rustide_workspace::LONGEST_WATCH;
 
 use crate::{quick_watch_commands::QUICK_WATCH, variables_service::VariablesService, watch_commands::RUNS_PROGRAM, watch_number::WatchNumber};
@@ -73,8 +75,8 @@ fn add_from_editor(service: &Entity<VariablesService>, app: &mut App) -> Result<
     use_watched_text(watched, move |text, added_app| add_and_show(&adding, text, added_app), app)
 }
 
-/// Gives the expression that `watched` is to `take`, at once, or after its syntax was looked at in the background. What goes wrong then is told in the status
-/// bar.
+/// Gives the expression that `watched` is to `take`, at once, or after its syntax was looked at in the background: then on behalf of whoever asked, and only
+/// when an agent may still run programs (MCPOPTIONS-041). What goes wrong then is told in the status bar.
 ///
 /// # Errors
 ///
@@ -89,10 +91,13 @@ pub(crate) fn use_watched_text(watched: WatchedText, take: impl FnOnce(&str, &mu
         let range = provider.expression_at(&snapshot, start)?;
         snapshot.text_in(range).ok().map(Cow::into_owned)
     });
+    let origin = CommandDispatcher::origin(app);
     app.spawn(async move |task_app| {
         let expression = finding.await.unwrap_or(word);
         task_app.update(|working_app| {
-            if let Err(reason) = take(&expression, working_app) {
+            let allowed = AgentPermissions::check_going_on_for(working_app, origin, &[&RUN_PROGRAMS]);
+            let taken = allowed.and_then(|()| CommandDispatcher::run_for(working_app, origin, |origin_app| take(&expression, origin_app)));
+            if let Err(reason) = taken {
                 StatusMessage::set(working_app, reason);
             }
         });

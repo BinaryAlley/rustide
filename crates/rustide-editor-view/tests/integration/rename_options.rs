@@ -355,7 +355,7 @@ fn set_rename_options_when_an_agent_runs_it_should_not_be_kept() {
 #[test]
 fn set_rename_options_when_it_cannot_be_done_should_say_why_and_change_nothing() {
     let cases: [(RenameOverloads, Arguments, &str); 5] = [
-        (RenameOverloads::Optional, &[], "Say which check box to change: includeOverloads, includeComments or includeStrings."),
+        (RenameOverloads::Optional, &[], "Say which check box to change: includeOverloads, includeComments, includeStrings or renameFile."),
         (RenameOverloads::Optional, &[("includeComments", "true"), ("includeStrings", "yes")], "includeStrings must be true or false, not \"yes\"."),
         (RenameOverloads::None, &[("includeComments", "true"), ("includeOverloads", "true")], "The name has no overloads."),
         (RenameOverloads::Always, &[("includeOverloads", "false")], "The name stands for all overloads here, so they are always renamed."),

@@ -1,9 +1,12 @@
 //! The errors of this crate.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use rustide_commands::CommandError;
-use rustide_workspace::{DebugSessionError, FileEditsError};
+use rustide_workspace::{DebugSessionError, FileEditsError, NewItemNameError};
 
 use crate::{DockTarget, QuestionId, global_action_plan::name_of};
 
@@ -195,6 +198,9 @@ pub enum FileChangesError {
         /// Why, as the end of a sentence that begins with the name of the file.
         reason: String,
     },
+    /// The file that belongs to the change cannot get its new name.
+    #[error(transparent)]
+    Rename(#[from] FileRenameError),
     /// The change was stopped after files had been written on disk, and some of these could not be put back.
     #[error("{cause}; {}", not_put_back(.left))]
     NotPutBack {
@@ -210,6 +216,82 @@ pub enum FileChangesError {
     /// Nobody waited for the change any more, or Rustide ends.
     #[error("the change was given up")]
     GivenUp,
+}
+
+/// Why a file does not get another name (RENAME-037).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FileRenameError {
+    /// A file or folder has the name already. It was not touched.
+    #[error("'{}' already exists", name_of(.path))]
+    AlreadyExists {
+        /// What has the name.
+        path: PathBuf,
+    },
+    /// No file may have such a name (FILEOP-075).
+    #[error("'{name}' cannot be the name of a file: {}", .error.to_string().trim_end_matches('.'))]
+    Name {
+        /// The name.
+        name: String,
+        /// What is wrong with it.
+        error: NewItemNameError,
+    },
+    /// The new path is not in the folder of the file.
+    #[error("'{}' is not in the folder of the file", name_of(.path))]
+    OtherFolder {
+        /// The new path.
+        path: PathBuf,
+    },
+    /// What has the path is a link.
+    #[error("'{}' is a link", name_of(.path))]
+    Link {
+        /// The link.
+        path: PathBuf,
+    },
+    /// The file is not there.
+    #[error("'{}' is not there any more", name_of(.path))]
+    Missing {
+        /// The file.
+        path: PathBuf,
+    },
+    /// What has the path is no file.
+    #[error("'{}' is not a file", name_of(.path))]
+    NoFile {
+        /// What has the path.
+        path: PathBuf,
+    },
+    /// A document stands in the way: the one of the file cannot go along, or another one has the new name.
+    #[error("'{}' {reason}", name_of(.path))]
+    Document {
+        /// The document's file.
+        path: PathBuf,
+        /// Why, as the end of a sentence that begins with the name of the file.
+        reason: &'static str,
+    },
+    /// The operating system could not rename the file, such as because another program holds it.
+    #[error("'{}' cannot be renamed: {reason}", name_of(.path))]
+    Failed {
+        /// The file.
+        path: PathBuf,
+        /// Why, as the operating system reported it.
+        reason: String,
+    },
+}
+
+impl FileRenameError {
+    /// Returns the path of the file that the message names, which an agent may read only when it may use the file. There is none for a name that no file may
+    /// have.
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Name { .. } => None,
+            Self::AlreadyExists { path }
+            | Self::OtherFolder { path }
+            | Self::Link { path }
+            | Self::Missing { path }
+            | Self::NoFile { path }
+            | Self::Document { path, .. }
+            | Self::Failed { path, .. } => Some(path),
+        }
+    }
 }
 
 /// A file that a change of several files has written and could not put back.

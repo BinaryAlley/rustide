@@ -1,6 +1,13 @@
 //! The [`SolutionExplorer`] type.
 
-use std::{iter, ops::Range, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    iter,
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
@@ -10,10 +17,10 @@ use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError,
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MenuGroup, MenuPopup, MenuPopupEvent,
     NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast, QuestionService, REOPEN_DOCUMENTS,
-    RegistrationError, SelectedItems, SelectedKind, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders, SolutionService, StatePart,
-    StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow,
-    TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work, register_menu_group,
-    register_options_page, register_tool_window, show_in_preview, tool_window, tool_window_toolbar, toolbar_state,
+    RegistrationError, RenamedFiles, SelectedItems, SelectedKind, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders, SolutionService,
+    StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode,
+    TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work,
+    register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -183,7 +190,18 @@ impl SolutionExplorer {
         Self::register_tree_state(&explorer, app);
         Self::register_file_states(&explorer, app);
         Self::register_exit(&explorer, app);
+        Self::follow_renames(&explorer, app);
         Ok(explorer)
+    }
+
+    /// Tells the explorer about files that are renamed anywhere in Rustide, so that a selected one stays selected (RENAME-037).
+    fn follow_renames(explorer: &Entity<Self>, app: &mut App) {
+        let renamed = explorer.downgrade();
+        RenamedFiles::follow(app, move |old, new, follower_app| {
+            if let Some(follower) = renamed.upgrade() {
+                follower.update(follower_app, |this, _| this.note_renamed(old, new));
+            }
+        });
     }
 
     /// Registers the state of the tree with the toolbar and the search box.
@@ -329,6 +347,13 @@ impl SolutionExplorer {
     /// Returns the tree shown: the results of a search, or else the tree beneath them, if a solution is open.
     pub(crate) fn shown_tree(&self) -> Option<&ExplorerTree> {
         self.search.results().or_else(|| self.base_tree())
+    }
+
+    /// Has the file that was renamed from `old` to `new` stay selected once the trees have its new name (RENAME-037).
+    fn note_renamed(&mut self, old: &Path, new: &Path) {
+        for tree in self.full_tree.iter_mut().chain(&mut self.filtered_tree).chain(self.search.results_mut()) {
+            tree.note_renamed(old, new);
+        }
     }
 
     /// Returns the tree shown, to change what is selected or expanded in it.

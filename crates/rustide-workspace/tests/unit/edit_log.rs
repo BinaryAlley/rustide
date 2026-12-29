@@ -53,6 +53,25 @@ fn map_when_given_the_number_of_an_edit_should_follow_it_and_later_ones_of_the_d
     assert_eq!(mapped, SourcePosition { line: 8, column: None });
 }
 
+/// Covers RENAME-037: the edits of a document whose file was renamed are known by the new path only, in place of what was known of that.
+#[test]
+fn follow_rename_when_a_document_has_edits_should_have_them_by_the_new_path() {
+    // Arrange
+    let [old, new] = ["/shop/Customer.cs", "/shop/Client.cs"].map(Path::new);
+    let mut log = EditLog::default();
+    log.record(old, &[lines_inserted(0, 2)]);
+    log.record(new, &[lines_inserted(0, 100)]);
+    let position = SourcePosition { line: 5, column: None };
+
+    // Act
+    log.follow_rename(old, new);
+    let mapped = [old, new].map(|path| log.map(path, position, 0).line);
+    log.follow_rename(new, new);
+
+    // Assert
+    assert_eq!((mapped, log.map(new, position, 0).line), ([5, 7], 7));
+}
+
 #[test]
 fn map_when_the_replaced_text_ends_before_it_starts_should_leave_the_position() {
     // Arrange

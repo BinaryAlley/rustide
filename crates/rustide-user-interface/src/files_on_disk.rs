@@ -1,8 +1,10 @@
-//! Changing files that are not open, in all of them or in none, for global actions and for changes of several files (UNDOREDO-052, RENAME-032).
+//! Changing files on disk, their texts and their names, in all of them or in none, for global actions and for changes of several files (UNDOREDO-052,
+//! RENAME-032, RENAME-037).
 
 use std::{
+    collections::BTreeSet,
     future::ready,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -13,7 +15,7 @@ use gpui::BackgroundExecutor;
 use parking_lot::Mutex;
 use rustide_workspace::{FileChange, SolutionSaves, TextFileError};
 
-use crate::{ChangedFile, LeftFile, UndoDirection};
+use crate::{ChangedFile, FileRenameError, LeftFile, UndoDirection, file_rename::PlacedRename};
 
 /// How many files are written at the same time at most. Each waits for the disk most of the time.
 const MAXIMUM_WRITER_COUNT: usize = 8;
@@ -30,13 +32,15 @@ pub(crate) struct FileOnDisk {
 /// Files on disk that are changed all or none. Whoever changes them holds them for that long ([`crate::FilesInChange`]).
 ///
 /// Each file is replaced as a whole, and only while it holds the text that its change expects. So nothing is lost that another program has written, and when
-/// this process ends in the middle, every file has either its earlier text or the new one.
+/// this process ends in the middle, every file has either its earlier text or the new one. The names come after the texts, and never replace another file.
 #[derive(Debug, Clone)]
 pub(crate) struct FilesOnDisk {
     /// The files.
     pub(crate) files: Arc<[FileOnDisk]>,
     /// Which way their changes are gone through.
     pub(crate) direction: UndoDirection,
+    /// The files that get another name once all texts are written, open or not, in this order.
+    pub(crate) renames: Arc<[PlacedRename]>,
     /// How they are written.
     pub(crate) saves: SolutionSaves,
     /// Whether nobody wants it any more.
@@ -46,10 +50,19 @@ pub(crate) struct FilesOnDisk {
 /// Why files on disk were not changed.
 #[derive(Debug)]
 pub(crate) struct UnchangedFiles {
-    /// The file that could not be written, and why, or `None` when nobody wanted it any more.
-    pub(crate) cause: Option<(PathBuf, TextFileError)>,
+    /// What stopped it, or `None` when nobody wanted it any more.
+    pub(crate) cause: Option<DiskProblem>,
     /// The files that were written before and could not be put back.
     pub(crate) left: Vec<LeftFile>,
+}
+
+/// What stopped a change of files on disk.
+#[derive(Debug)]
+pub(crate) enum DiskProblem {
+    /// The file at the path could not be written.
+    Text(PathBuf, TextFileError),
+    /// A file could not get its name.
+    Rename(FileRenameError),
 }
 
 /// Files that several threads go through at the same time.
@@ -69,31 +82,69 @@ struct FileWork {
 }
 
 impl FilesOnDisk {
-    /// Goes through the changes of the files, several at the same time. When one cannot be written, or nobody wants it any more, those that were written are
-    /// put back.
+    /// Goes through the changes of the files, several at the same time, and then gives those their names that get another one. When one cannot be written or
+    /// renamed, or nobody wants it any more, everything is put back. It begins at once, because the caller has just asked whether it may. Whether the names can
+    /// be given is best looked at before that ([`PlacedRename::check_all`]), so that nothing is written in vain.
     ///
     /// # Errors
     ///
     /// Returns what stopped it.
     pub(crate) async fn write(&self, executor: &BackgroundExecutor) -> Result<(), UnchangedFiles> {
         let (written, mut failed) = self.go_through((0..self.files.len()).collect(), self.direction, executor).await;
-        if failed.is_empty() && written.len() == self.files.len() {
-            return Ok(());
+        if !failed.is_empty() || written.len() != self.files.len() {
+            failed.sort_by_key(|(place, _)| *place);
+            let left = self.put_back_at(written, executor).await;
+            let cause = failed.into_iter().next().and_then(|(place, error)| Some(DiskProblem::Text(self.path_at(place)?, error)));
+            return Err(UnchangedFiles { cause, left });
         }
-        failed.sort_by_key(|(place, _)| *place);
-        let left = self.put_back_at(written, executor).await;
-        let cause = failed.into_iter().next().and_then(|(place, error)| Some((self.path_at(place)?, error)));
+        let Err((renamed_count, cause)) = self.rename_all(executor).await else { return Ok(()) };
+        let left = self.put_back_from(renamed_count, executor).await;
         Err(UnchangedFiles { cause, left })
     }
 
-    /// Puts all files back, which were written before. Returns those that cannot be, such as because another program has written them since.
+    /// Puts all files back, which were written and renamed before. Returns those that cannot be, such as because another program has written them since.
     pub(crate) async fn put_back(&self, executor: &BackgroundExecutor) -> Vec<LeftFile> {
-        self.put_back_at((0..self.files.len()).collect(), executor).await
+        self.put_back_from(self.renames.len(), executor).await
     }
 
-    /// Returns the paths of the files, by which people know them.
+    /// Returns the paths of the files, by which people know them, with the old and the new ones of those that get another name.
     pub(crate) fn paths(&self) -> Vec<PathBuf> {
-        self.files.iter().map(|file| file.file.path().to_path_buf()).collect()
+        let written = self.files.iter().map(|file| file.file.path());
+        let renamed = self.renames.iter().flat_map(|rename| [rename.names().old_path(), rename.names().new_path()]);
+        let paths: BTreeSet<&Path> = written.chain(renamed).collect();
+        paths.into_iter().map(Path::to_path_buf).collect()
+    }
+
+    /// Gives the files their new names, one after the other.
+    ///
+    /// # Errors
+    ///
+    /// Returns how many have theirs, and what stopped it, or `None` when nobody wanted it any more.
+    async fn rename_all(&self, executor: &BackgroundExecutor) -> Result<(), (usize, Option<DiskProblem>)> {
+        for (place, rename) in self.renames.iter().enumerate() {
+            if self.is_given_up.load(Ordering::Relaxed) {
+                return Err((place, None));
+            }
+            let wanted = rename.clone();
+            executor.spawn(async move { wanted.make() }).await.map_err(|error| (place, Some(DiskProblem::Rename(error))))?;
+        }
+        Ok(())
+    }
+
+    /// Gives the first `renamed_count` files their old names again, and then puts all texts back. A file that keeps its new name keeps its text too.
+    async fn put_back_from(&self, renamed_count: usize, executor: &BackgroundExecutor) -> Vec<LeftFile> {
+        let mut left = Vec::new();
+        let mut kept_keys = Vec::new();
+        for rename in self.renames.iter().take(renamed_count).rev() {
+            let back = rename.reversed();
+            if let Err(error) = executor.spawn(async move { back.make() }).await {
+                kept_keys.push(rename.old_key());
+                left.push(LeftFile { path: rename.names().new_path().to_path_buf(), reason: format!("did not get its old name back, because {error}") });
+            }
+        }
+        let places = self.files.iter().enumerate().filter(|(_, file)| !kept_keys.contains(file.file.key())).map(|(place, _)| place).collect();
+        left.extend(self.put_back_at(places, executor).await);
+        left
     }
 
     /// Puts the files at `places` back, as [`Self::put_back`] does it.

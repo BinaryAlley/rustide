@@ -107,6 +107,12 @@ impl LoadedProject {
         Some((Self::new(self.path.clone(), project), new_sources))
     }
 
+    /// Returns whether the file at `path` is an item of the project that no pattern takes, so that an entry somewhere must name it.
+    pub(crate) fn has_by_entry(&self, path: &Path) -> bool {
+        self.project.items.iter().any(|item| is_same_path(Path::new(&item.path), path))
+            && ProjectPatterns::of(&self.path, &self.project).item_type_of(path).is_none()
+    }
+
     /// Returns the items for those of `files`, each given with the type of its item, that the project does not have yet.
     fn unknown_items<'files>(&self, files: impl Iterator<Item = (&'files Path, &'files str)>) -> Vec<ProjectItem> {
         // Most projects take none of the files, so this is collected for the first one that is taken.

@@ -396,7 +396,7 @@ impl ActionShell {
         for folder in folders.into_iter().chain([self.outside_folder(), settings]) {
             for entry in fs::read_dir(folder)? {
                 let path = entry?.path();
-                if path.extension().is_some_and(|extension| extension == "cs") {
+                if path.extension().is_some_and(|extension| extension == "cs") && path.is_file() {
                     on_disk.push((path.clone(), fs::read_to_string(&path)?));
                 }
             }

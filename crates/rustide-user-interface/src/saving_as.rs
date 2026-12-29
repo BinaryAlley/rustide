@@ -12,7 +12,7 @@ use rustide_platform::{PathDestination, is_same_path, plain_path, plain_path_on_
 
 use crate::{
     AgentPermissions, BreakpointService, CommandDispatcher, DELETE_FILES, DocumentEdits, DocumentEntry, DocumentError, DocumentSaveAs, DocumentWell,
-    FileAccess, MaybeStartingCommandHandler, PathDialog, SaveTarget, SolutionService, StatusMessage,
+    FileAccess, FilesInChange, GlobalActions, MaybeStartingCommandHandler, PathDialog, SaveTarget, SolutionService, StatusMessage,
     document_commands::{NOT_SAVED, SAVE_RESULT_NOTE, SAVED_MESSAGE, save_failure_message},
     document_editors::main_document_well,
     options_window::OptionsWindow,
@@ -151,6 +151,9 @@ pub(crate) fn save_to_file(document: DocumentEntry, target: SaveTarget, app: &mu
         let started = task_app.update(|start_app| {
             CommandDispatcher::run_for(start_app, origin, |origin_app| {
                 check_is_free(&document, &path, origin_app)?;
+                if FilesInChange::of(origin_app).rename_end(&destination).is_some() {
+                    return Err("another file is getting this name right now".to_owned());
+                }
                 let written_count = DocumentEdits::edit_count(origin_app, document.path());
                 Ok((document.save_as(SaveTarget { path: path.clone(), may_replace }, destination, origin_app), written_count))
             })
@@ -210,7 +213,12 @@ fn move_document(document: &DocumentEntry, path: &Path, take: Box<dyn FnOnce(&mu
     }
     check_is_free(document, path, app)?;
     let well = main_document_well(app).ok_or("no documents can be open")?;
+    // Its file can have got another name while it was written.
+    let document = &document.as_it_is_now(app);
     let old = document.path();
+    if !is_same_path(old, path) {
+        GlobalActions::note_saved_elsewhere(app, old);
+    }
     take(app);
     // They stand at the statements of the text as it is now, so they move before anybody forgets what was changed in it.
     if let Some(breakpoints) = BreakpointService::main(app) {
