@@ -49,7 +49,7 @@ use crate::{
     item_adding::NewSelection,
     menu_facts::MenuFacts,
     new_item_form::NewItemForm,
-    project_references::{SAVE_PROJECT_FILE, SelectedReference},
+    project_references::{SAVE_PROJECT_FILE, SelectedReference, needs_of_removing, remove_node},
     reference_column::{COLUMNS_SETTING, arranged_columns},
     reference_form::ReferenceForm,
     reference_rows::ReferenceRows,
@@ -265,6 +265,9 @@ impl SolutionExplorer {
             Ok(needing.read(needs_app).needs_of_confirming())
         };
         CommandDispatcher::set_agent_needs(app, CONFIRM_REFERENCES, Rc::new(needs));
+        let removing = explorer.clone();
+        let needs = move |arguments: &CommandArguments, needs_app: &App| needs_of_removing(removing.read(needs_app), arguments, needs_app);
+        CommandDispatcher::set_agent_needs(app, REMOVE, Rc::new(needs));
         if let Err(name) = SettingsRegistry::register(app, &COLUMNS_SETTING) {
             tracing::warn!(name, "the setting for the columns of the dialog for references is already registered");
         }
@@ -1233,11 +1236,7 @@ fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: 
             command,
             Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.add_project_reference(arguments, context))),
         ),
-        REMOVE => CommandDispatcher::register_maybe_starting(
-            app,
-            command,
-            Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.remove(arguments, context))),
-        ),
+        REMOVE => CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |arguments, run_app| remove_node(&adding, arguments, run_app))),
         CONFIRM_REFERENCES => {
             CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |_, run_app| adding.update(run_app, SolutionExplorer::confirm_references)))
         }

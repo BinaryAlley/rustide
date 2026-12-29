@@ -12,7 +12,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity};
-use rustide_commands::{CommandArguments, CommandOrigin};
+use rustide_commands::{AgentPermission, CommandArguments, CommandOrigin};
 use rustide_platform::{PathSet, is_same_path, normalize_lexically, plain_path};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DELETE_FILES, DocumentEntry, FileAccess, OpenSolutionSaves, Question, QuestionAnswer, QuestionKind, QuestionService,
@@ -24,6 +24,7 @@ use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, ProjectR
 use crate::{
     SolutionExplorer,
     file_operations::{FileOperationKind, OperationResult},
+    forwarded_commands::{can_uninstall_packages, needs_of_uninstalling, uninstall_package},
     item_creation::CreationEnd,
     reference_change::{NOT_CHANGED, ReferenceChange, ReferenceWork, project_name, projects_named_in},
     reference_facts::{add_projects, evaluated_references},
@@ -47,8 +48,8 @@ pub(crate) const SAVE_PROJECT_FILE: QuestionKind = QuestionKind {
     user_only: None,
 };
 
-/// What Remove says about everything but a reference to a project (REFS-023).
-const ONLY_REFERENCES: &str = "Only references to projects can be removed so far.";
+/// What Remove says about everything but a reference to a project and a package (REFS-023).
+const ONLY_REFERENCES: &str = "Only references to projects and packages can be removed so far.";
 
 /// What is known about the selected reference to a project: whether its project file names it itself (REFS-021).
 #[derive(Debug)]
@@ -220,13 +221,17 @@ impl SolutionExplorer {
         self.change_references(ReferenceChange { project: project.path, added: Vec::new(), removed: referenced, is_from_dialog: false }, context)
     }
 
-    /// Returns whether a reference to a project is selected.
+    /// Returns whether a reference to a project or a package is selected.
     pub(crate) fn is_reference_selected(&self) -> bool {
-        self.selected_reference.is_some()
+        self.selected_reference.is_some() || self.package_at(None).is_some()
     }
 
-    /// Returns whether Remove can take out what is selected: a reference to a project that the project file names itself, as far as is known (REFS-021).
+    /// Returns whether Remove can take out what is selected: a package, or a reference to a project that the project file names itself, as far as is known
+    /// (REFS-021, REFS-023).
     pub(crate) fn can_remove(&self, app: &App) -> bool {
+        if self.package_at(None).is_some() {
+            return can_uninstall_packages(app);
+        }
         self.check_can_operate(app).is_ok() && self.selected_reference.as_ref().is_some_and(|reference| !reference.is_from_elsewhere)
     }
 
@@ -377,6 +382,27 @@ impl SolutionExplorer {
         }
         context.notify();
     }
+}
+
+/// Removes what the node named by `arguments` stands for, or the selected one, in `explorer`: a reference to a project, or a package, which the feature with
+/// the NuGet windows uninstalls (REFS-020, REFS-023). Returns the number of the operation, if this started one.
+///
+/// # Errors
+///
+/// Returns why nothing is removed.
+pub(crate) fn remove_node(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
+    let key = arguments.get("node");
+    let Some(package) = explorer.read(app).package_at(key) else {
+        return explorer.update(app, |this, context| this.remove(arguments, context));
+    };
+    let project = explorer.read(app).project_file_of(key, app)?;
+    uninstall_package(&project, &package, app)
+}
+
+/// Returns what an agent needs to remove what the node named by `arguments` stands for, or the selected one, in `explorer`: for a package what uninstalling it
+/// needs, and Delete Files for everything else (REFS-023, REFS-051).
+pub(crate) fn needs_of_removing(explorer: &SolutionExplorer, arguments: &CommandArguments, app: &App) -> Result<Vec<&'static AgentPermission>, &'static str> {
+    explorer.package_at(arguments.get("node")).map_or_else(|| Ok(vec![&DELETE_FILES]), |package| needs_of_uninstalling(&package, app))
 }
 
 /// Returns the one of `projects` that `word` names, by its path or by its name in any letter case.

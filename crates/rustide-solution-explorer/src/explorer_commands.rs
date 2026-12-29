@@ -99,7 +99,7 @@ pub(crate) const SEARCH_REFERENCES: CommandId = CommandId::new("solution-explore
 pub(crate) const CONFIRM_REFERENCES: CommandId = CommandId::new("solution-explorer.confirm-references");
 /// Cancel in the dialog for references, Esc and closing its window (REFS-006).
 pub(crate) const CANCEL_REFERENCES: CommandId = CommandId::new("solution-explorer.cancel-references");
-/// Del and Remove on a reference to a project (REFS-020). Nothing else can be removed so far (REFS-023).
+/// Del and Remove on a reference to a project (REFS-020) and on a package. Nothing else can be removed so far (REFS-023).
 pub(crate) const REMOVE: CommandId = CommandId::new("solution-explorer.remove");
 /// Context menus: Delete.
 pub(crate) const DELETE: CommandId = CommandId::new("solution-explorer.delete");
@@ -341,6 +341,9 @@ const LONG_LABELS: [(&str, &str); 2] =
 /// What agents need for OK in the dialog for references (REFS-051).
 const CONFIRM_NEEDS: &str = "It needs Delete Files when a reference was unchecked, and nothing otherwise.";
 
+/// What agents need for Remove (REFS-023, REFS-051).
+const REMOVE_NEEDS: &str = "It needs what packages.uninstall needs for a package, and Delete Files for everything else.";
+
 /// The identifier returned for a suffix that names no command; tests check that every menu resolves.
 const UNKNOWN: CommandId = CommandId::new("solution-explorer.unknown");
 
@@ -486,7 +489,7 @@ fn reference_commands() -> [Command; 7] {
             .with_shortcut("Del")
             .with_icon("remove")
             .with_parameters(OPTIONAL_NODE_PARAMETERS)
-            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)])),
+            .with_agent_access(AgentAccess::DependsOnState { explanation: REMOVE_NEEDS }),
     ]
 }
 

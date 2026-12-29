@@ -1,13 +1,13 @@
 //! Behavior tests for installing, updating and uninstalling packages (NUGET-030 to NUGET-036, NUGET-053 to NUGET-058, NUGET-067, NUGET-090, NUGET-091).
 
-use std::fs;
+use std::{fs, path::Path};
 
-use rustide_commands::{CommandOrigin, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{
     PackageChange, PackageFailure, PackageIdentity, PackageLicense, PackageLicenseDemand, PreparePackageChangeOutcome, StillNeededPackage,
 };
 use rustide_user_interface::{
-    PackageRestoreEnd,
+    CommandDispatcher, MANAGE_PACKAGES, PackageRestoreEnd,
     fixtures::{switch_agent_permissions_on, switch_mcp},
 };
 use serde_json::Value;
@@ -155,6 +155,38 @@ fn uninstall_when_others_need_the_package_should_name_them() {
     assert_eq!(result, "succeeded", "{message}");
     assert!(message.contains("Beta") && message.contains("Sample.Other"), "{message}");
     assert!(!changing.project_text().contains("Alpha"));
+}
+
+/// Covers NUGET-092: in a window that has just opened the uninstalling waits until the packages are known, and a package that is not there is told then.
+#[test]
+fn uninstall_when_the_window_has_just_opened_should_wait_for_the_packages() {
+    for (package, is_there) in [("Alpha", true), ("Not.Listed", false)] {
+        // Arrange
+        let changing = ChangingShell::new(ShopHost::default()).expect("the shell starts");
+        let path = changing
+            .shell
+            .context
+            .read(|app| changing.shell.documents.read(app).active().map(|entry| entry.path().to_path_buf()))
+            .expect("the window has a tab");
+        let closed = changing.shell.context.update(|app| changing.shell.documents.update(app, |well, context| well.close(&path, context)));
+        changing.shell.settle();
+        changing.restore_as([PackageRestoreEnd::Succeeded]);
+
+        // Act
+        let project = changing.project_path().to_string_lossy().into_owned();
+        let outcome = changing.shell.context.update(|app| {
+            CommandDispatcher::run(MANAGE_PACKAGES, &CommandArguments::default().with("project", project), app);
+            CommandDispatcher::run(CommandId::new("packages.uninstall"), &CommandArguments::default().with("package", package), app)
+        });
+        changing.shell.settle();
+        changing.wait_for_end();
+
+        // Assert
+        assert!(closed.is_ok(), "case: {package}");
+        assert_eq!(outcome, CommandOutcome::Completed, "case: {package}");
+        assert_eq!(changing.project_text().contains("Alpha"), !is_there, "case: {package}");
+        assert_eq!(changing.tried_out().len(), usize::from(is_there), "case: {package}");
+    }
 }
 
 /// Covers NUGET-053: packages that are out of date are restored first. If that fails nothing is tried out.

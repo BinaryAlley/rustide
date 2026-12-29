@@ -7,11 +7,11 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext as _, Context, Entity, Global};
-use rustide_commands::CommandArguments;
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription};
+use rustide_commands::{CommandArguments, CommandOrigin, Guarded};
 use rustide_user_interface::{
     CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, Evaluations, ExitWork, FileAccess, QuestionService, RegistrationError, SolutionService,
-    package_turns, register_exit_work,
+    StatusMessage, package_turns, register_exit_work,
 };
 use rustide_workspace::{EvaluationWork, ProjectState};
 
@@ -24,7 +24,7 @@ use crate::{
     packages_commands::register_commands,
     packages_document::PackagesDocument,
     packages_options::PackagesOptions,
-    packages_permission::register_packages_permission,
+    packages_permission::{ASK_PACKAGE_SOURCES, register_packages_permission},
     packages_states::register_states,
     packages_window::PackagesWindow,
     planned_change::{ChangeKind, PlannedChange},
@@ -57,6 +57,21 @@ pub struct PackagesService {
     last_number: u64,
     /// Differs once the solution of the windows is closed.
     closing_count: u64,
+    /// What is uninstalled once the windows know their packages (NUGET-092).
+    waiting: Vec<WaitingUninstall>,
+}
+
+/// A package that is uninstalled as soon as its window knows which packages are installed.
+#[derive(Debug)]
+struct WaitingUninstall {
+    /// The window of the project.
+    window: Entity<PackagesWindow>,
+    /// What the command was given.
+    arguments: CommandArguments,
+    /// Who wants it.
+    origin: CommandOrigin,
+    /// Follows the window.
+    _following: Subscription,
 }
 
 /// The service of this application, for the commands that ask whether a window is open.
@@ -108,7 +123,7 @@ impl PackagesService {
         context.subscribe(&documents, |this, _, event: &DocumentWellEvent, event_context| this.follow(event, event_context)).detach();
         context.observe(&solution, |this, _, solution_context| this.follow_solution(solution_context)).detach();
         let closing_count = solution.read(context).closing_count();
-        Self { host, solution, documents, windows: Vec::new(), report: Rc::new(report), last_number: 0, closing_count }
+        Self { host, solution, documents, windows: Vec::new(), report: Rc::new(report), last_number: 0, closing_count, waiting: Vec::new() }
     }
 
     /// Checks that there is a window in `app` that the commands act on.
@@ -146,10 +161,13 @@ impl PackagesService {
     pub(crate) fn open(&mut self, named: Option<PathBuf>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let (project, folder) = self.project_of(named, context)?;
         FileAccess::now(context).check(&project, None)?;
-        if let Some(open) = self.windows.iter().find(|window| window.read(context).project() == project) {
+        if let Some(place) = self.windows.iter().position(|window| window.read(context).project() == project) {
+            // The next command acts on it, also before the document well has told that its tab is in front.
+            let open = self.windows.remove(place);
+            self.windows.push(open.clone());
             let path = open.read(context).path().to_path_buf();
             let origin = CommandDispatcher::origin(context);
-            open.clone().update(context, |window, window_context| window.used_by(origin, window_context));
+            open.update(context, |window, window_context| window.used_by(origin, window_context));
             return self.documents.update(context, |well, well_context| well.activate(&path, well_context)).map_err(|error| error.to_string());
         }
         self.host.update(context, |host, host_context| host.begin(folder.to_string_lossy().into_owned(), host_context));
@@ -166,13 +184,68 @@ impl PackagesService {
         Ok(())
     }
 
-    /// Begins the change `kind` in the window that was in front last, on behalf of whoever is behind this now (NUGET-030). It goes on in the background.
+    /// Begins the change `kind` in the window that was in front last, on behalf of whoever is behind this now (NUGET-030). It goes on in the background. A
+    /// named package that is to be uninstalled waits until the window knows which packages are installed (NUGET-092).
     ///
     /// # Errors
     ///
     /// Returns why nothing begins, as a sentence.
-    pub(crate) fn change(&self, kind: ChangeKind, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn change(&mut self, kind: ChangeKind, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let window = self.current().cloned().ok_or(NOT_OPEN)?;
+        if kind == ChangeKind::Uninstall && arguments.get("package").is_some() && window.read(context).installed().is_none() {
+            self.uninstall_later(window, arguments, context);
+            return Ok(());
+        }
+        self.change_in(&window, kind, arguments, context)
+    }
+
+    /// Uninstalls what `arguments` name in `window` once that knows its packages, for whoever is behind this now.
+    fn uninstall_later(&mut self, window: Entity<PackagesWindow>, arguments: &CommandArguments, context: &mut Context<'_, Self>) {
+        let following = context.observe(&window, |this, known, window_context| {
+            if known.read(window_context).installed().is_none() {
+                return;
+            }
+            let (ready, waiting): (Vec<_>, Vec<_>) = this.waiting.drain(..).partition(|uninstall| uninstall.window == known);
+            this.waiting = waiting;
+            for uninstall in ready {
+                this.uninstall_now(&uninstall, window_context);
+            }
+        });
+        let origin = CommandDispatcher::origin(context);
+        self.waiting.push(WaitingUninstall { window, arguments: arguments.clone(), origin, _following: following });
+    }
+
+    /// Uninstalls what has waited, or says why not. The command has ended long ago, so that the status bar is the place for that.
+    fn uninstall_now(&self, uninstall: &WaitingUninstall, context: &mut Context<'_, Self>) {
+        let service = context.entity();
+        let (window, arguments, origin) = (uninstall.window.clone(), uninstall.arguments.clone(), uninstall.origin);
+        context.defer(move |app| {
+            CommandDispatcher::run_for(app, origin, |origin_app| {
+                let begun = service.update(origin_app, |this, service_context| {
+                    if window.read(service_context).is_changing() {
+                        return Err("The packages of this project are being changed.".to_owned());
+                    }
+                    this.change_in(&window, ChangeKind::Uninstall, &arguments, service_context)
+                });
+                if let Err(reason) = begun {
+                    StatusMessage::set_guarded(origin_app, Guarded::new(reason, Some(&ASK_PACKAGE_SOURCES)));
+                }
+            });
+        });
+    }
+
+    /// Begins the change `kind` in `window`, on behalf of whoever is behind this now.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing begins, as a sentence.
+    fn change_in(
+        &self,
+        window: &Entity<PackagesWindow>,
+        kind: ChangeKind,
+        arguments: &CommandArguments,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
         let origin = CommandDispatcher::origin(context);
         let changes = kind.changes_in(window.read(context), arguments)?;
         let project = window.read(context).project().to_path_buf();
@@ -232,6 +305,7 @@ impl PackagesService {
             DocumentWellEvent::Closed(path) => {
                 if let Some(place) = self.place_of(path, context) {
                     let window = self.windows.remove(place);
+                    self.waiting.retain(|uninstall| uninstall.window != window);
                     window.update(context, |closed, window_context| closed.leave_change(window_context));
                     self.end_unneeded_host(context);
                     context.notify();
@@ -262,6 +336,7 @@ impl PackagesService {
         }
         // The windows go at once, so that no command acts on one whose tab is about to close.
         self.windows.retain(|window| !gone.iter().any(|path| window.read(context).path() == path));
+        self.waiting.retain(|uninstall| self.windows.contains(&uninstall.window));
         for path in gone {
             if let Err(error) = self.documents.update(context, |well, well_context| well.close(&path, well_context)) {
                 tracing::debug!(%error, "the tab of a NuGet window was closed already");

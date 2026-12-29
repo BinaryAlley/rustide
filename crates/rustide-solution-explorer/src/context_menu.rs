@@ -105,7 +105,7 @@ pub(crate) fn context_menu(facts: MenuFacts) -> Vec<MenuItem> {
         }
         NodeKind::DependencyGroup(DependencyGroupKind::Analyzers | DependencyGroupKind::Frameworks) => COLLAPSE_GROUP.to_vec(),
         NodeKind::Dependency(DependencyGroupKind::Packages) => {
-            [&[Run("update-packages"), Line, Dimmed("remove"), Line], COLLAPSE_GROUP, &[Line, Run("properties")]].concat()
+            [&[Run("update-packages"), Line, Run("remove"), Line], COLLAPSE_GROUP, &[Line, Run("properties")]].concat()
         }
         NodeKind::Dependency(DependencyGroupKind::Projects) => project_reference_menu(),
         NodeKind::UnloadedProjectText | NodeKind::Dependency(DependencyGroupKind::Analyzers | DependencyGroupKind::Frameworks) => Vec::new(),

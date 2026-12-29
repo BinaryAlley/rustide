@@ -1,12 +1,12 @@
 //! The rows of the context menus that other features carry out: running the tests of a node, starting its project and updating its packages. Each runs the
 //! command of that feature with the file of the node, and is dimmed while no such feature is installed (SECTX-045).
 
-use std::rc::Rc;
+use std::{path::Path, rc::Rc};
 
 use gpui::{App, Entity};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOutcome, PermissionNeed};
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, PermissionNeed};
 use rustide_user_interface::{CommandDispatcher, MANAGE_PACKAGES, RUN_PROGRAMS};
-use rustide_workspace::{NodeKey, NodeKind};
+use rustide_workspace::{DependencyGroupKind, NodeKey, NodeKind};
 
 use crate::{
     SolutionExplorer,
@@ -43,6 +43,8 @@ const START_ALONE: CommandId = CommandId::new("debug.start-without-debugging");
 const STEP_INTO: CommandId = CommandId::new("debug.step-into");
 /// Shows a page of the NuGet window. The feature with that window brings it.
 const SHOW_PACKAGES_PAGE: CommandId = CommandId::new("packages.show-page");
+/// Takes a package out of the project whose NuGet window is in front. The feature with that window brings it.
+const UNINSTALL_PACKAGE: CommandId = CommandId::new("packages.uninstall");
 
 /// What an agent needs to run something that runs programs the solution names.
 const RUNS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
@@ -156,6 +158,43 @@ fn update_packages(explorer: &Entity<SolutionExplorer>, arguments: &CommandArgum
     let path = explorer.read(app).project_file_of(arguments.get("node"), app)?;
     forward(MANAGE_PACKAGES, &CommandArguments::default().with("project", path.to_string_lossy()), app)?;
     forward(SHOW_PACKAGES_PAGE, &CommandArguments::default().with("page", "updates"), app)
+}
+
+/// Returns whether a feature is installed that takes packages out of projects.
+pub(crate) fn can_uninstall_packages(app: &App) -> bool {
+    CommandDispatcher::is_implemented(app, UNINSTALL_PACKAGE)
+}
+
+/// Returns what an agent needs to have the package `name` uninstalled: what the command that does it names (REFS-023).
+pub(crate) fn needs_of_uninstalling(name: &str, app: &App) -> Result<Vec<&'static AgentPermission>, &'static str> {
+    let Some(command) = CommandDispatcher::command(app, UNINSTALL_PACKAGE) else { return Ok(Vec::new()) };
+    CommandDispatcher::agent_needs(app, &command, &CommandArguments::default().with("package", name))
+}
+
+/// Uninstalls the package `name` from the project at `project` as the button of its NuGet window does, which opens for that and shows how it goes (REFS-023).
+///
+/// # Errors
+///
+/// Returns why nothing begins.
+pub(crate) fn uninstall_package(project: &Path, name: &str, app: &mut App) -> Result<Option<u64>, String> {
+    if !can_uninstall_packages(app) {
+        return Err("Nothing is installed that removes packages.".to_owned());
+    }
+    forward(MANAGE_PACKAGES, &CommandArguments::default().with("project", project.to_string_lossy()), app)?;
+    forward(UNINSTALL_PACKAGE, &CommandArguments::default().with("package", name), app)
+}
+
+impl SolutionExplorer {
+    /// Returns the name of the package that the node with the key `key`, or the selected one, stands for, if it is one.
+    pub(crate) fn package_at(&self, key: Option<&str>) -> Option<String> {
+        let node_id = self.node_or_selected(key).ok()?;
+        let node = self.shown_tree()?.node(node_id)?;
+        if node.kind() != NodeKind::Dependency(DependencyGroupKind::Packages) {
+            return None;
+        }
+        // The row has the version in parentheses after the name, which has no space itself.
+        node.text().split_whitespace().next().map(str::to_owned)
+    }
 }
 
 /// Selects the project that the node, a reference, refers to. A search that does not show it is cleared.

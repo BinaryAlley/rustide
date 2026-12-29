@@ -122,6 +122,17 @@ fn context_menu_when_node_is_a_reference_to_a_project_should_offer_remove() {
     assert!(items.contains(&MenuItem::Command(command_id("remove"))));
 }
 
+/// Covers REFS-023: a package can be removed.
+#[test]
+fn context_menu_when_node_is_a_package_should_offer_remove() {
+    // Act
+    let items = context_menu(MenuFacts::new(NodeKind::Dependency(DependencyGroupKind::Packages), false));
+
+    // Assert
+    assert_eq!(row_names(&items), ["update-packages", "remove", "collapse-all-descendants", "scope-to-this", "new-view", "properties"]);
+    assert!(items.contains(&MenuItem::Command(command_id("remove"))));
+}
+
 /// Covers REFS-023: only references can be removed so far, so Remove cannot be chosen for a project or a solution folder, and a project that is not loaded gets
 /// no references.
 #[test]

@@ -1128,7 +1128,6 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.rebuild-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.reload-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.reload-project-with-dependencies", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
-    ("solution-explorer.remove", &[PermissionNeed::Always(&DELETE_FILES)]),
     ("solution-explorer.resolve-errors", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.run-tests", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.start-new-instance", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -1238,6 +1237,8 @@ const DEPENDS_ON_STATE: &[&str] = &[
     "debug.confirm-startup-page",
     // Only a reference that was unchecked goes, which needs Delete Files (REFS-051).
     "solution-explorer.confirm-references",
+    // What packages.uninstall needs for a package, and Delete Files for everything else (REFS-023).
+    "solution-explorer.remove",
     "window.answer-question",
 ];
 
