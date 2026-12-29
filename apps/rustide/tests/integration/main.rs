@@ -140,6 +140,7 @@ mod rename_limits_for_agents;
 mod rename_meanwhile_for_agents;
 mod rename_shell;
 mod rename_undo_for_agents;
+mod renamed_type_files;
 mod saving_over_changes;
 mod saving_over_changes_for_agents;
 mod saving_shell;

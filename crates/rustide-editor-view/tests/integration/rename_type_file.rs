@@ -215,7 +215,7 @@ fn rename_when_the_file_cannot_have_the_name_should_disable_the_check_box() {
         // Arrange
         let mut shell = RenameShell::with_type_file(SAME).expect("the file opens");
         fs::write(shell.file("Hamper.cs"), "theirs").expect("the file can be written");
-        fs::create_dir(shell.file("Crate.cs")).expect("the folder can be made");
+        fs::create_dir_all(shell.file("Crate.cs")).expect("the folder can be made");
         if !is_left_on {
             shell.click_file();
         }

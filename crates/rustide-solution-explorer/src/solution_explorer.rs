@@ -190,13 +190,18 @@ impl SolutionExplorer {
         Self::register_tree_state(&explorer, app);
         Self::register_file_states(&explorer, app);
         Self::register_exit(&explorer, app);
+        Self::follow_renames(&explorer, app);
+        Ok(explorer)
+    }
+
+    /// Tells the explorer about files that are renamed anywhere in Rustide, so that a selected one stays selected (RENAME-037).
+    fn follow_renames(explorer: &Entity<Self>, app: &mut App) {
         let renamed = explorer.downgrade();
         RenamedFiles::follow(app, move |old, new, follower_app| {
             if let Some(follower) = renamed.upgrade() {
                 follower.update(follower_app, |this, _| this.note_renamed(old, new));
             }
         });
-        Ok(explorer)
     }
 
     /// Registers the state of the tree with the toolbar and the search box.

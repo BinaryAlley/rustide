@@ -34,7 +34,7 @@ fn name_when_an_entry_names_the_file_should_find_it() {
     ];
     for entry in entries {
         // Act
-        let is_named = ProjectEntries::parse(&project_with(entry), NAME).map(|entries| entries.name(folder, &folder.join(NAME)));
+        let is_named = ProjectEntries::parse(&project_with(entry), NAME).map(|parsed| parsed.name(folder, &folder.join(NAME)));
 
         // Assert
         assert_eq!(is_named, Ok(true), "case: {entry}");
@@ -58,7 +58,7 @@ fn name_when_no_entry_names_the_file_should_not_find_it() {
     ];
     for entry in entries {
         // Act
-        let is_named = ProjectEntries::parse(&project_with(entry), NAME).map(|entries| entries.name(folder, &folder.join(NAME)));
+        let is_named = ProjectEntries::parse(&project_with(entry), NAME).map(|parsed| parsed.name(folder, &folder.join(NAME)));
 
         // Assert
         assert_eq!(is_named, Ok(false), "case: {entry}");

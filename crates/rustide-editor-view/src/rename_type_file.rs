@@ -74,7 +74,7 @@ impl TypeFileObstacle {
     fn sentence(&self, destination: Option<&PathDestination>) -> TextByReader {
         let words = self.words();
         let mut characters = words.chars();
-        let capital = characters.next().map(|first| first.to_uppercase().to_string()).unwrap_or_default();
+        let capital = characters.next().map_or_default(|first| first.to_uppercase().to_string());
         let text = TextByReader::new(format!("{capital}{}.", characters.as_str()));
         let Some(path) = self.path() else { return text };
         let guarded = text.or_without(vec![path.to_path_buf()], FILE_IN_THE_WAY);
@@ -157,11 +157,22 @@ struct CheckedTypeFile {
     has_entry: Option<bool>,
 }
 
+/// What an answer said about the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypeFileKind {
+    /// What is renamed is no type.
+    NoType,
+    /// The file has the name of the type.
+    Same,
+    /// It has another one.
+    Different,
+}
+
 /// The check box about the file of a type in an open rename.
 #[derive(Debug)]
 pub(crate) struct TypeFileOption {
     /// What the last answer said about the file, or `None` before the first. It stays while the places are asked for again.
-    kind: Option<Option<RenameTypeFile>>,
+    kind: Option<TypeFileKind>,
     /// Whether the user wants the file renamed, whether it can be or not.
     is_wanted: bool,
     /// What the last check said. It stays while the next one is made, so that the box does not flicker.
@@ -178,20 +189,20 @@ impl TypeFileOption {
 
     /// Returns whether the box is shown.
     pub(crate) const fn is_shown(&self) -> bool {
-        matches!(self.kind, Some(Some(_)))
+        matches!(self.kind, Some(TypeFileKind::Same | TypeFileKind::Different))
     }
 
     /// Returns what stands beside the box.
     pub(crate) const fn label(&self) -> &'static str {
-        if matches!(self.kind, Some(Some(RenameTypeFile::Different))) { "Rename file (type does not match file name)" } else { "Rename symbol's file" }
+        if matches!(self.kind, Some(TypeFileKind::Different)) { "Rename file (type does not match file name)" } else { "Rename symbol's file" }
     }
 
     /// Returns what keeps the box off, as far as is known.
     fn obstacle(&self) -> Option<&TypeFileObstacle> {
         match self.kind {
-            Some(None) => Some(&TypeFileObstacle::NoType),
-            Some(Some(RenameTypeFile::Different)) => Some(&TypeFileObstacle::OtherName),
-            Some(Some(RenameTypeFile::Same)) => self.checked.as_ref()?.obstacle.as_ref(),
+            Some(TypeFileKind::NoType) => Some(&TypeFileObstacle::NoType),
+            Some(TypeFileKind::Different) => Some(&TypeFileObstacle::OtherName),
+            Some(TypeFileKind::Same) => self.checked.as_ref()?.obstacle.as_ref(),
             None => None,
         }
     }
@@ -242,13 +253,17 @@ impl TypeFileOption {
     }
 
     /// Takes over what an answer said about the file. Everything else is looked at again.
-    pub(crate) fn note_kind(&mut self, kind: Option<RenameTypeFile>) {
+    pub(crate) fn note_kind(&mut self, type_file: Option<RenameTypeFile>) {
+        let kind = match type_file {
+            None => TypeFileKind::NoType,
+            Some(RenameTypeFile::Same) => TypeFileKind::Same,
+            Some(RenameTypeFile::Different) => TypeFileKind::Different,
+        };
         self.kind = Some(kind);
         self.checking = None;
-        match (kind, &mut self.checked) {
-            (Some(RenameTypeFile::Same), Some(checked)) => checked.has_entry = None,
-            (Some(RenameTypeFile::Same), None) => {}
-            (Some(RenameTypeFile::Different) | None, checked) => *checked = None,
+        self.checked.take_if(|_| kind != TypeFileKind::Same);
+        if let Some(checked) = &mut self.checked {
+            checked.has_entry = None;
         }
     }
 
@@ -256,13 +271,13 @@ impl TypeFileOption {
     pub(crate) fn state(&self, is_searching: bool, access: &FileAccess) -> Value {
         let kind = self.kind.filter(|_| !is_searching);
         let name = kind.map(|known| match known {
-            None => "none",
-            Some(RenameTypeFile::Same) => "same",
-            Some(RenameTypeFile::Different) => "different",
+            TypeFileKind::NoType => "none",
+            TypeFileKind::Same => "same",
+            TypeFileKind::Different => "different",
         });
         let may_be_told = |checked: &&CheckedTypeFile| access.check_told_file(checked.rename.new_path(), Some(&checked.destination)).is_ok();
         match kind {
-            Some(Some(RenameTypeFile::Same)) => {
+            Some(TypeFileKind::Same) => {
                 let told = self.checked.as_ref().filter(|_| !self.is_being_checked()).filter(may_be_told);
                 json!({
                     "kind": name,
@@ -271,7 +286,7 @@ impl TypeFileOption {
                     "newPath": told.map(|checked| checked.rename.new_path().to_string_lossy()),
                 })
             }
-            Some(Some(RenameTypeFile::Different) | None) => json!({ "kind": name, "isOn": false, "isEnabled": false, "newPath": null }),
+            Some(TypeFileKind::Different | TypeFileKind::NoType) => json!({ "kind": name, "isOn": false, "isEnabled": false, "newPath": null }),
             None => json!({ "kind": null, "isOn": null, "isEnabled": null, "newPath": null }),
         }
     }
@@ -281,7 +296,7 @@ impl EditorView {
     /// Returns the question whether the file of this document can be called as the type is with `new_name`: that name and the last extension (RENAME-037).
     fn type_file_check(&self, new_name: Option<&str>, has_entry: Option<bool>, app: &App) -> TypeFileCheck {
         let old = self.file_path().to_path_buf();
-        let extension = old.extension().map(|extension| format!(".{}", extension.to_string_lossy())).unwrap_or_default();
+        let extension = old.extension().map_or_default(|extension| format!(".{}", extension.to_string_lossy()));
         let new = new_name.map_or_else(|| old.clone(), |name| old.with_file_name(format!("{name}{extension}")));
         let session = SolutionService::main(app).filter(|_| has_entry.is_none()).and_then(|solution| solution.read(app).session().cloned());
         TypeFileCheck { rename: FileRename::new(old, new), is_never_saved: !self.is_file_document(), session, has_entry }
@@ -290,7 +305,7 @@ impl EditorView {
     /// Looks in the background whether the file can have the name in the field, in place of an earlier check. A name that cannot be one, and none, ask about
     /// the name that the file has.
     pub(crate) fn check_type_file(&mut self, context: &mut Context<'_, Self>) {
-        let Some(option) = self.rename_box.as_ref().map(RenameBox::type_file).filter(|option| option.kind == Some(Some(RenameTypeFile::Same))) else { return };
+        let Some(option) = self.rename_box.as_ref().map(RenameBox::type_file).filter(|option| option.kind == Some(TypeFileKind::Same)) else { return };
         let has_entry = option.checked.as_ref().and_then(|checked| checked.has_entry);
         let name = self.rename_box.as_ref().map(|open| open.new_name.as_str()).filter(|name| !name.is_empty() && can_be_name(name));
         let check = self.type_file_check(name, has_entry, context);
@@ -299,9 +314,9 @@ impl EditorView {
             let checked = running.await;
             let taken = view.update(task_context, |this, update_context| {
                 if let Some(open) = this.rename_box.as_mut() {
-                    let option = open.type_file_mut();
-                    option.checked = Some(checked);
-                    option.checking = None;
+                    let shown = open.type_file_mut();
+                    shown.checked = Some(checked);
+                    shown.checking = None;
                 }
                 this.go_on_with_rename(update_context);
                 update_context.notify();
