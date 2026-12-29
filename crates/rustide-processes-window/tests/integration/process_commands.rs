@@ -1,7 +1,7 @@
 //! Integration tests for the commands of the window Processes, which work without the window (specs/debugger/processes-window.md).
 
 use rustide_commands::{CommandOrigin, CommandOutcome};
-use rustide_user_interface::{DETACHING_OBSTACLE, READ_PROGRAM_OUTPUT, RUN_PROGRAMS};
+use rustide_user_interface::{ClipboardHistory, DETACHING_OBSTACLE, READ_PROGRAM_OUTPUT, RUN_PROGRAMS};
 use serde_json::json;
 
 use crate::processes_shell::{NORTH, ProcessesShell, SOUTH};
@@ -38,6 +38,21 @@ fn copy_when_rows_are_selected_should_write_a_line_for_each() {
     let line = |process_id: &'static str, path: &'static str| vec![process_id, path, "Running", ".NET", "Default"];
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(lines, [line("40", "North.dll"), line("300", "South.dll")]);
+}
+
+/// Covers MENUBAR-057: what is copied here is in the history of the clipboard too.
+#[test]
+fn copy_when_rows_are_selected_should_record_the_text_in_the_history() {
+    // Arrange
+    let (shell, _programs) = ProcessesShell::with_two_programs().expect("both programs run");
+    shell.run("processes.select-all", &[]);
+
+    // Act
+    shell.run("processes.copy", &[]);
+
+    // Assert
+    let recorded: Vec<String> = shell.context.read(ClipboardHistory::texts).iter().map(|entry| entry.text.to_string()).collect();
+    assert_eq!(recorded, [shell.clipboard()]);
 }
 
 /// Covers PROCESSES-014 with DEBUGRUN-161: a terminated program leaves the session, and the other stays debugged.

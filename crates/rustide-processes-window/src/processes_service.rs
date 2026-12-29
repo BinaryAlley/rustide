@@ -3,7 +3,7 @@
 use std::mem;
 
 use gpui::{App, ClipboardItem, Context, Entity, Subscription};
-use rustide_user_interface::{ColumnSorting, DebugService, DebugServiceError, ListRows as _, ListSelection, SelectionChange, SortDirection};
+use rustide_user_interface::{ColumnSorting, DebugService, DebugServiceError, ListRows as _, ListSelection, SelectionChange, SortDirection, copy_to_clipboard};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -135,7 +135,7 @@ impl ProcessesService {
         if lines.is_empty() {
             return Err(NOTHING_SELECTED.to_owned());
         }
-        app.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        copy_to_clipboard(ClipboardItem::new_string(lines.join("\n")), app);
         Ok(())
     }
 
