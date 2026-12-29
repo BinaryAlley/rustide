@@ -16,9 +16,9 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_editor::StepId;
-use rustide_editor_view::{EditorView, TextInTab, TextInTabEditing};
+use rustide_editor_view::{EditorView, TextInTab, TextInTabEditing, ViewPlace};
 use rustide_platform::PathDestination;
-use rustide_text::{LineIndex, MergeBlock, MergeBlockKind, MergeSide, TextEncoding, TextPosition, TextVersion};
+use rustide_text::{LineIndex, MergeBlock, MergeBlockKind, MergeSide, TextComparison, TextEncoding, TextPosition, TextVersion};
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DocumentView, DocumentVisibility, DocumentWell, FileAccess, QuestionService, SEARCH_CLOSED_TO_AGENTS, SystemEncoding,
     TextPart, TextStep, TextSurfaceHandle, UndoDirection, to_color, to_pixels,
@@ -32,8 +32,12 @@ use crate::{
     compared_commits_commands::ended,
     history_window::run_command_later,
     merge_commands::{LOAD_MERGE_AGAIN, MERGE_KEY_CONTEXT, OTHER_REPOSITORY},
+    merge_editor_view::MergeControls,
+    merge_look::MergeLook,
+    merge_part::MergePart,
     merge_questions::{ACCEPT_ANSWER, AcceptMergeFacts, DISCARD_ANSWER, close_merge_question},
     merge_reading::{MergeReading, ReadMerge, check_can_merge, is_in_conflict},
+    merge_rows::MergeRows,
     merge_run::read_ordinary_file,
     repository_state::RepositoryState,
 };
@@ -46,28 +50,6 @@ const IS_ACCEPTING: &str = "The merge is being accepted.";
 
 /// What is said when nobody told how accepting ended: the question was cancelled, or the operation was dropped.
 const NOT_ACCEPTED: &str = "The merge was not accepted.";
-
-/// A part of the merge editor that can have the focus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MergePart {
-    /// The incoming text.
-    Incoming,
-    /// The result.
-    Result,
-    /// The current text.
-    Current,
-}
-
-impl MergePart {
-    /// Returns the name that the state has for it.
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Incoming => "incoming",
-            Self::Result => "result",
-            Self::Current => "current",
-        }
-    }
-}
 
 /// Whether open conflicts are asked about before a merge is accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,33 +87,22 @@ impl BarReason {
     }
 }
 
-/// The three editors.
-struct MergeEditors {
-    /// The incoming text.
-    incoming: Entity<EditorView>,
-    /// The result.
-    result: Entity<EditorView>,
-    /// The current text.
-    current: Entity<EditorView>,
-}
-
-impl MergeEditors {
-    /// Returns the editor of `part`.
-    const fn part(&self, part: MergePart) -> &Entity<EditorView> {
-        match part {
-            MergePart::Incoming => &self.incoming,
-            MergePart::Result => &self.result,
-            MergePart::Current => &self.current,
-        }
-    }
-}
-
 /// The versions and what is decided about them.
 pub(crate) struct LoadedMerge {
     /// What is decided about each block.
     pub(crate) result: MergeResult,
-    /// The editors that show the texts.
-    editors: MergeEditors,
+    /// Where the changed words of the upper texts are, with the incoming one at the left.
+    pub(crate) comparison: TextComparison,
+    /// How the three texts are laid out beside each other.
+    pub(crate) rows: MergeRows,
+    /// For which version of the layout and how many lines of the result that was worked out.
+    laid_out: Option<(u64, usize)>,
+    /// The editors that show the texts, in the order of [`MergePart::ALL`].
+    editors: [Entity<EditorView>; 3],
+    /// How far each was scrolled when they were brought together last.
+    seen_places: [Option<ViewPlace>; 3],
+    /// The line of the caret of each then.
+    seen_lines: [Option<LineIndex>; 3],
     /// The encoding of the current version (MERGEEDITOR-072).
     encoding: TextEncoding,
     /// What the file on disk holds for all that is known, or `None` when there is none.
@@ -142,48 +113,88 @@ pub(crate) struct LoadedMerge {
     seen: TextVersion,
     /// The block that was gone to last, with the caret of each part then. One without text cannot be told from the lines above by the caret alone.
     remembered: Option<(usize, [Option<TextPosition>; 3])>,
-    /// Tells of typing in the result.
-    _typing: Subscription,
+    /// Tell when an editor changes, is scrolled or moves its caret.
+    _following: [Subscription; 3],
 }
 
 impl LoadedMerge {
+    /// Returns the editor of `part`.
+    pub(crate) const fn editor(&self, part: MergePart) -> &Entity<EditorView> {
+        part.of(&self.editors)
+    }
+
     /// Returns the lines of the result that the block `index` has.
     pub(crate) fn result_lines(&self, index: usize, app: &App) -> Option<Range<LineIndex>> {
-        let text = self.editors.result.read(app).text_snapshot()?;
-        let range = self.result.range(index);
-        let (start, end) = (text.line_of(range.start), text.position_of(range.end));
-        let is_inside_line = end.offset_in_line.get() > 0 && range.start != range.end;
-        Some(start..if is_inside_line { LineIndex::new(end.line.get().saturating_add(1)) } else { end.line })
+        Some(self.result.lines(index, &self.editor(MergePart::Result).read(app).text_snapshot()?))
     }
 
     /// Returns where the caret of each part is.
     fn carets(&self, app: &App) -> [Option<TextPosition>; 3] {
-        [MergePart::Incoming, MergePart::Result, MergePart::Current].map(|part| self.editors.part(part).read(app).caret_position())
+        MergePart::ALL.map(|part| self.editor(part).read(app).caret_position())
+    }
+
+    /// Returns the line of the caret of each part.
+    fn caret_lines(&self, app: &App) -> [Option<LineIndex>; 3] {
+        self.carets(app).map(|caret| caret.map(|position| position.line))
+    }
+
+    /// Lays the texts out anew when lines were taken or written, or came or went (MERGEEDITOR-026, MERGEEDITOR-054). Returns whether it did.
+    fn lay_out(&mut self, app: &mut App) -> bool {
+        let Some(text) = self.editor(MergePart::Result).read(app).text_snapshot() else { return false };
+        let laid_out = Some((self.result.layout_version(), text.line_count()));
+        if self.laid_out == laid_out {
+            return false;
+        }
+        self.laid_out = laid_out;
+        self.rows = MergeRows::new(&self.result, &text);
+        for part in MergePart::ALL {
+            let rooms = self.rows.rooms(part).clone();
+            self.editor(part).clone().update(app, |editor, context| editor.set_row_rooms(rooms, context));
+        }
+        true
+    }
+
+    /// Scrolls and zooms the other texts to where that of `part` is when it was moved since they were brought together, or in any case after `None` was put
+    /// in the place of what is known (MERGEEDITOR-054).
+    fn scroll_together(&mut self, part: MergePart, app: &mut App) {
+        let Some(place) = self.editor(part).read(app).view_place() else { return };
+        if *part.of(&self.seen_places) == Some(place) {
+            return;
+        }
+        for other in MergePart::ALL.into_iter().filter(|other| *other != part) {
+            self.editor(other).clone().update(app, |editor, context| editor.take_view_place(place, context));
+        }
+        self.seen_places = MergePart::ALL.map(|each| self.editor(each).read(app).view_place());
+    }
+
+    /// Brings the other texts to where that of `part` is, whichever was moved last.
+    fn bring_together(&mut self, part: MergePart, app: &mut App) {
+        self.seen_places = [None; 3];
+        self.scroll_together(part, app);
+    }
+
+    /// Puts the carets of the other texts beside that of `part` when that has gone to another line, or always when `None` is known of it (MERGEEDITOR-054).
+    fn follow_caret(&mut self, part: MergePart, app: &mut App) {
+        let editor = self.editor(part).read(app);
+        let line = editor.caret_position().map(|position| position.line);
+        let Some(depth) = editor.caret_depth().filter(|_| *part.of(&self.seen_lines) != line) else { return };
+        for other in MergePart::ALL.into_iter().filter(|other| *other != part) {
+            self.editor(other).clone().update(app, |view, context| view.put_caret_at_depth(depth, context));
+        }
+        self.seen_lines = self.caret_lines(app);
     }
 
     /// Returns where the caret of `part` is among the blocks.
     fn place(&self, part: MergePart, app: &App) -> Option<ResultPlace> {
-        let own = |carets: &[Option<TextPosition>; 3]| {
-            let [incoming, result, current] = *carets;
-            match part {
-                MergePart::Incoming => incoming,
-                MergePart::Result => result,
-                MergePart::Current => current,
-            }
-        };
-        let caret = own(&self.carets(app))?;
+        let caret = self.editor(part).read(app).caret_position()?;
         if let Some((index, carets)) = &self.remembered
-            && own(carets) == Some(caret)
+            && *part.of(carets) == Some(caret)
         {
             return Some(ResultPlace::InBlock(*index));
         }
-        let side = match part {
-            MergePart::Incoming => MergeSide::Incoming,
-            MergePart::Current => MergeSide::Current,
-            MergePart::Result => {
-                let text = self.editors.result.read(app).text_snapshot()?;
-                return Some(self.result.place_at(text.offset_of(caret)));
-            }
+        let Some(side) = part.side() else {
+            let text = self.editor(part).read(app).text_snapshot()?;
+            return Some(self.result.place_at(text.offset_of(caret)));
         };
         let blocks = self.result.merge().blocks();
         let above = blocks.partition_point(|block| block.lines(side).end <= caret.line);
@@ -193,7 +204,7 @@ impl LoadedMerge {
 
     /// Takes over what was typed in the result since it was looked at last (MERGEEDITOR-040, MERGEEDITOR-042). Returns whether there was anything.
     fn note_typing(&mut self, app: &App) -> bool {
-        let editor = self.editors.result.read(app);
+        let editor = self.editor(MergePart::Result).read(app);
         let Some(model) = editor.model() else { return false };
         let version = model.version();
         if version == self.seen {
@@ -213,9 +224,8 @@ impl LoadedMerge {
 
     /// Takes over the version of the result's text after a change that [`Self::result`] is told in another way.
     fn follow_version(&mut self, app: &App) {
-        if let Some(model) = self.editors.result.read(app).model() {
-            self.seen = model.version();
-        }
+        let version = self.editor(MergePart::Result).read(app).model().map(|model| model.version());
+        self.seen = version.unwrap_or(self.seen);
     }
 }
 
@@ -269,6 +279,12 @@ pub(crate) struct MergeEditorTab {
     acceptance: Option<Acceptance>,
     /// Looks whether the file on disk is as it was.
     looking: Option<Task<()>>,
+    /// How the texts are arranged and what is marked in them.
+    pub(crate) look: MergeLook,
+    /// What the parts around the texts remember.
+    pub(crate) controls: MergeControls,
+    /// The block at the caret when the tab was drawn last, for the texts, which cannot be asked while they are drawn.
+    shown_block: Option<usize>,
     /// The part with the focus.
     part: MergePart,
     /// Whether that part takes the focus when it is drawn next.
@@ -315,6 +331,9 @@ impl MergeEditorTab {
             reading: None,
             acceptance: None,
             looking: None,
+            look: MergeLook::default(),
+            controls: MergeControls::default(),
+            shown_block: None,
             part: MergePart::Result,
             takes_focus: false,
             bar: None,
@@ -385,6 +404,68 @@ impl MergeEditorTab {
     /// Returns why the versions could not be read, or why the merge was not accepted.
     pub(crate) fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
+    }
+
+    /// Returns how the texts are arranged and what is marked in them.
+    pub(crate) const fn look(&self) -> &MergeLook {
+        &self.look
+    }
+
+    /// Returns the block that held the caret when the tab was drawn last.
+    pub(crate) const fn shown_block(&self) -> Option<usize> {
+        self.shown_block
+    }
+
+    /// Returns the path of the file from the repository's folder.
+    pub(crate) fn shown_path(&self) -> String {
+        self.place.to_shown_text()
+    }
+
+    /// Makes `tab` the active one.
+    pub(crate) fn activate(tab: &Entity<Self>, app: &mut App) {
+        let (documents, identifier) = (tab.read(app).documents.clone(), tab.read(app).identifier.clone());
+        let activated = documents.update(app, |well, context| well.activate(&identifier, context).is_ok());
+        tracing::trace!(is_active = activated.unwrap_or(false), "the tab of a merge was brought to the front");
+    }
+
+    /// Changes how the texts look with `change`. Nothing that was decided changes (MERGEEDITOR-014).
+    pub(crate) fn change_look(&mut self, change: impl FnOnce(&mut MergeLook), context: &mut Context<'_, Self>) {
+        change(&mut self.look);
+        self.give_looks(context);
+        self.note_change(context);
+    }
+
+    /// Gives each text what the layout says of it.
+    fn give_looks(&self, context: &mut Context<'_, Self>) {
+        let Some(merge) = &self.loaded else { return };
+        for part in MergePart::ALL {
+            let look = self.text_look(part, context);
+            merge.editor(part).update(context, |editor, editor_context| editor.set_look_in_tab(look, editor_context));
+        }
+    }
+
+    /// Follows the text of `part` after it was changed, was scrolled, or its caret was moved.
+    fn part_changed(&mut self, part: MergePart, context: &mut Context<'_, Self>) {
+        let Some(merge) = &mut self.loaded else { return };
+        if part == MergePart::Result && merge.note_typing(context) {
+            self.state_number = self.state_number.saturating_add(1);
+        }
+        if merge.lay_out(context) {
+            merge.bring_together(part, context);
+        }
+        merge.follow_caret(part, context);
+        merge.scroll_together(part, context);
+        context.notify();
+    }
+
+    /// Lays the texts out after a step that changed what is taken, with the text that has the focus staying where it is.
+    fn lay_out(&mut self, context: &mut Context<'_, Self>) {
+        let part = self.part;
+        if let Some(merge) = &mut self.loaded
+            && merge.lay_out(context)
+        {
+            merge.bring_together(part, context);
+        }
     }
 
     /// Returns the part with the focus.
@@ -461,6 +542,8 @@ impl MergeEditorTab {
             Ok(read) => {
                 let loaded = self.show(read, context);
                 self.loaded = Some(loaded);
+                self.give_looks(context);
+                self.lay_out(context);
                 self.bar = None;
                 self.is_refused = false;
                 if self.loaded.as_ref().is_some_and(|merge| !merge.result.merge().blocks().is_empty()) {
@@ -477,7 +560,7 @@ impl MergeEditorTab {
 
     /// Returns `read` with new editors that show it (MERGEEDITOR-012, MERGEEDITOR-055).
     fn show(&self, read: ReadMerge, context: &mut Context<'_, Self>) -> LoadedMerge {
-        let ReadMerge { incoming, current, result, text, fingerprint, destination } = read;
+        let ReadMerge { incoming, current, comparison, result, text, fingerprint, destination } = read;
         let (encoding, line_ending) = (current.encoding, current.line_ending);
         let mut create = |shown: TextFile, editing: TextInTabEditing| {
             let editor = TextInTab { path: self.file.clone(), text: shown, destination: Some(destination.clone()), editing }.create(context);
@@ -486,19 +569,26 @@ impl MergeEditorTab {
             }
             editor
         };
-        let editors = MergeEditors {
-            incoming: create(incoming, TextInTabEditing::ReadOnly),
-            result: create(TextFile { text, encoding, line_ending }, TextInTabEditing::Allowed),
-            current: create(current, TextInTabEditing::ReadOnly),
-        };
-        let typing = context.observe(&editors.result, |tab, _, observing| {
-            if tab.loaded.as_mut().is_some_and(|merge| merge.note_typing(observing)) {
-                tab.state_number = tab.state_number.saturating_add(1);
-            }
-            observing.notify();
-        });
-        let seen = editors.result.read(context).model().map(|model| model.version()).unwrap_or_default();
-        LoadedMerge { result, editors, encoding, fingerprint, destination, seen, remembered: None, _typing: typing }
+        let result_file = TextFile { text, encoding, line_ending };
+        let editors =
+            [create(incoming, TextInTabEditing::ReadOnly), create(result_file, TextInTabEditing::Allowed), create(current, TextInTabEditing::ReadOnly)];
+        let following = MergePart::ALL.map(|part| context.observe(part.of(&editors), move |tab: &mut Self, _, observing| tab.part_changed(part, observing)));
+        let seen = MergePart::Result.of(&editors).read(context).model().map(|model| model.version()).unwrap_or_default();
+        LoadedMerge {
+            result,
+            comparison,
+            rows: MergeRows::default(),
+            laid_out: None,
+            editors,
+            seen_places: [None; 3],
+            seen_lines: [None; 3],
+            encoding,
+            fingerprint,
+            destination,
+            seen,
+            remembered: None,
+            _following: following,
+        }
     }
 
     /// Takes note that something changed that the state tells.
@@ -516,7 +606,7 @@ impl MergeEditorTab {
         let merge = self.loaded.as_mut().ok_or_else(|| NOT_LOADED.to_owned())?;
         merge.note_typing(app);
         // What is typed after this is a step of its own (MERGEEDITOR-043).
-        merge.editors.result.update(app, |editor, _| editor.end_typing_run());
+        merge.editor(MergePart::Result).clone().update(app, |editor, _| editor.end_typing_run());
         Ok(merge)
     }
 
@@ -554,9 +644,10 @@ impl MergeEditorTab {
     fn carry_out(&mut self, click: PlannedClick, context: &mut Context<'_, Self>) -> Result<(), String> {
         let merge = self.loaded.as_mut().ok_or_else(|| NOT_LOADED.to_owned())?;
         let step = TextStep { name: click.name.clone(), version: merge.seen, edits: click.edits.clone() };
-        let taken = merge.editors.result.update(context, |editor, editor_context| editor.change_text(step, editor_context))?;
+        let taken = merge.editor(MergePart::Result).clone().update(context, |editor, editor_context| editor.change_text(step, editor_context))?;
         merge.result.note_click(click, taken);
         merge.follow_version(context);
+        self.lay_out(context);
         self.note_change(context);
         Ok(())
     }
@@ -577,8 +668,10 @@ impl MergeEditorTab {
         Ok(())
     }
 
-    /// Puts the caret of all three texts at the first line of the block `index`, which scroll only when it is not in view.
+    /// Puts the caret of all three texts at the first line of the block `index`. That with the focus scrolls only when it is not in view, and the others with
+    /// it.
     fn go_to_block(&mut self, index: usize, context: &mut Context<'_, Self>) {
+        let active = self.part;
         let Some(merge) = &mut self.loaded else { return };
         let first_line = |block: &MergeBlock, side: MergeSide| block.lines(side).start;
         let Some((incoming, current)) =
@@ -588,10 +681,13 @@ impl MergeEditorTab {
         };
         let result = merge.result_lines(index, context).map(|lines| lines.start);
         for (part, line) in [(MergePart::Incoming, Some(incoming)), (MergePart::Result, result), (MergePart::Current, Some(current))] {
-            if let Some(line) = line {
-                merge.editors.part(part).update(context, |editor, editor_context| editor.show_line(line, editor_context));
-            }
+            let Some(line) = line else { continue };
+            merge.editor(part).clone().update(context, |editor, editor_context| {
+                if part == active { editor.show_line(line, editor_context) } else { editor.put_caret_on_line(line, editor_context) }
+            });
         }
+        merge.bring_together(active, context);
+        merge.seen_lines = merge.caret_lines(context);
         merge.remembered = Some((index, merge.carets(context)));
         self.note_change(context);
     }
@@ -629,7 +725,7 @@ impl MergeEditorTab {
         self.check_acceptable()?;
         let merge = self.loaded.as_mut().ok_or_else(|| NOT_LOADED.to_owned())?;
         merge.note_typing(context);
-        let text = merge.editors.result.read(context).text_snapshot().ok_or_else(|| NOT_LOADED.to_owned())?;
+        let text = merge.editor(MergePart::Result).read(context).text_snapshot().ok_or_else(|| NOT_LOADED.to_owned())?;
         let (telling, ended) = async_channel::bounded(1);
         let accepted = AcceptedMerge {
             open_conflicts: merge.result.open_count(),
@@ -720,10 +816,27 @@ impl MergeEditorTab {
             Some(true) => self.look_at_file(context),
             Some(false) => {
                 self.bar = Some(BarReason::Ended);
+                self.close_when_nothing_was_done(context);
                 self.note_change(context);
             }
             None => {}
         }
+    }
+
+    /// Closes the tab, whose conflict has ended, when nothing was decided or typed in it. What was undone counts as nothing (MERGEEDITOR-067).
+    fn close_when_nothing_was_done(&mut self, context: &mut Context<'_, Self>) {
+        let Some(merge) = &mut self.loaded else { return };
+        merge.note_typing(context);
+        if merge.result.undo_count() > 0 {
+            return;
+        }
+        let (documents, identifier) = (self.documents.clone(), self.identifier.clone());
+        // Later, because the document well asks this tab while it closes it.
+        context.defer(move |app| {
+            if documents.update(app, |well, well_context| well.close(&identifier, well_context).is_err()).unwrap_or(true) {
+                tracing::debug!("the tab of an ended conflict was closed already");
+            }
+        });
     }
 
     /// Looks in the background whether the file on disk is as it was.
@@ -753,29 +866,6 @@ impl MergeEditorTab {
             UndoDirection::Undo => merge.undo_ids().collect(),
             UndoDirection::Redo => merge.redo_ids().collect(),
         }
-    }
-
-    /// Returns the heading of `part` with `text` above its editor (MERGEEDITOR-010).
-    fn part_with_heading(&self, part: MergePart, text: String, context: &Context<'_, Self>) -> AnyElement {
-        let theme = ActiveTheme::of(context);
-        let editor = self.loaded.as_ref().map(|merge| merge.editors.part(part).clone());
-        div()
-            .debug_selector(move || format!("merge-{}", part.name()))
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_none()
-                    .p(to_pixels(theme.metrics.git_history_gap_medium))
-                    .bg(to_color(theme.colors.tool_window_background))
-                    .text_color(to_color(theme.colors.text_primary))
-                    .child(text),
-            )
-            .child(div().flex_1().min_h_0().children(editor))
-            .into_any_element()
     }
 
     /// Returns the bar with why accepting is off and the link that reads the versions anew, or with what went wrong.
@@ -822,7 +912,7 @@ pub(crate) fn counts_text(result: &MergeResult) -> String {
 
 impl Focusable for MergeEditorTab {
     fn focus_handle(&self, app: &App) -> FocusHandle {
-        self.loaded.as_ref().map_or_else(|| self.focus_handle.clone(), |merge| merge.editors.part(self.part).focus_handle(app))
+        self.loaded.as_ref().map_or_else(|| self.focus_handle.clone(), |merge| merge.editor(self.part).focus_handle(app))
     }
 }
 
@@ -900,8 +990,8 @@ impl DocumentView for MergeEditorTab {
     fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
         self.visibility = Some(visibility);
         if let Some(merge) = &self.loaded {
-            for part in [MergePart::Incoming, MergePart::Result, MergePart::Current] {
-                merge.editors.part(part).update(context, |editor, editor_context| editor.set_visibility(visibility, editor_context));
+            for part in MergePart::ALL {
+                merge.editor(part).update(context, |editor, editor_context| editor.set_visibility(visibility, editor_context));
             }
             if !self.is_accepting() {
                 self.look_at_file(context);
@@ -922,7 +1012,7 @@ impl DocumentView for MergeEditorTab {
     }
 
     fn held_view(&self, _: &App) -> Option<AnyView> {
-        self.loaded.as_ref().map(|merge| merge.editors.part(self.part).clone().into())
+        self.loaded.as_ref().map(|merge| merge.editor(self.part).clone().into())
     }
 
     fn text_parts(&self, app: &App) -> Result<Vec<TextPart>, String> {
@@ -931,10 +1021,9 @@ impl DocumentView for MergeEditorTab {
             return Err(SEARCH_CLOSED_TO_AGENTS.to_owned());
         }
         let Some(merge) = &self.loaded else { return Ok(Vec::new()) };
-        let mut parts = vec![MergePart::Incoming, MergePart::Result, MergePart::Current];
+        let mut parts = MergePart::ALL;
         parts.sort_by_key(|part| *part != self.part);
-        let text_part =
-            |part: MergePart| TextPart { name: part.name(), surface: TextSurfaceHandle::new(merge.editors.part(part)), changes: None, joined: None };
+        let text_part = |part: MergePart| TextPart { name: part.name(), surface: TextSurfaceHandle::new(merge.editor(part)), changes: None, joined: None };
         Ok(parts.into_iter().map(text_part).collect())
     }
 
@@ -970,13 +1059,15 @@ impl DocumentView for MergeEditorTab {
         };
         let steps = steps.ok_or_else(|| format!("There is nothing to {}.", direction.word().to_lowercase()))?;
         if steps.text_count > 0 {
-            merge.editors.result.update(context, |editor, editor_context| editor.take_steps(direction, steps.text_count, editor_context))?;
+            let editor = merge.editor(MergePart::Result).clone();
+            editor.update(context, |view, view_context| view.take_steps(direction, steps.text_count, view_context))?;
         }
         let first = match direction {
             UndoDirection::Undo => merge.result.note_undone(steps.count),
             UndoDirection::Redo => merge.result.note_redone(steps.count),
         };
         merge.follow_version(context);
+        self.lay_out(context);
         // Where the text changed, its own steps have put the caret.
         if let Some(index) = first.filter(|_| steps.text_count == 0) {
             self.go_to_block(index, context);
@@ -990,36 +1081,25 @@ impl Render for MergeEditorTab {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         if let Some(merge) = &self.loaded {
             if self.takes_focus {
-                let handle = merge.editors.part(self.part).focus_handle(context);
+                let handle = merge.editor(self.part).focus_handle(context);
                 window.focus(&handle, context);
             } else {
-                let focused = [MergePart::Incoming, MergePart::Result, MergePart::Current]
-                    .into_iter()
-                    .find(|part| merge.editors.part(*part).focus_handle(context).contains_focused(window, context));
+                let focused = MergePart::ALL.into_iter().find(|part| merge.editor(*part).focus_handle(context).contains_focused(window, context));
                 self.part = focused.unwrap_or(self.part);
             }
             self.takes_focus = false;
         }
+        self.shown_block = self.current_block(context);
         let root = div().debug_selector(|| "merge-editor".to_owned()).key_context(MERGE_KEY_CONTEXT).size_full().flex().flex_col();
-        let bar = self.bar_element(context);
+        let (bar, over) = (self.bar_element(context), self.render_over(window, context));
         let Some(merge) = &self.loaded else {
             return root.track_focus(&self.focus_handle).children(bar);
         };
         let theme = ActiveTheme::of(context);
-        let counts = div()
-            .debug_selector(|| "merge-counts".to_owned())
-            .flex_none()
-            .p(to_pixels(theme.metrics.git_history_gap_medium))
-            .bg(to_color(theme.colors.tool_window_background))
-            .text_color(to_color(theme.colors.text_primary))
-            .child(counts_text(&merge.result));
-        let sides = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .child(self.part_with_heading(MergePart::Incoming, format!("Incoming: {}", self.name_of(MergeSide::Incoming)), context))
-            .child(self.part_with_heading(MergePart::Current, format!("Current: {}", self.name_of(MergeSide::Current)), context));
-        let result = self.part_with_heading(MergePart::Result, format!("Result: {}", self.place.to_shown_text()), context);
-        root.children(bar).child(counts).child(sides).child(result)
+        root.child(self.render_toolbar(&theme, context))
+            .children(bar)
+            .child(Self::render_counts(merge, &theme, context))
+            .child(self.render_texts(merge, &theme, context))
+            .children(over)
     }
 }

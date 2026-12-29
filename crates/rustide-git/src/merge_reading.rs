@@ -7,7 +7,7 @@ use std::{
 
 use rustide_editor_view::MAXIMUM_COMPARED_BYTES;
 use rustide_platform::PathDestination;
-use rustide_text::{EncodingDetection, LineMerge, TextSnapshot, TextVersion};
+use rustide_text::{EncodingDetection, LineMerge, TextComparison, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
 use rustide_user_interface::FileAccess;
 use rustide_workspace::{FileFingerprint, TextFile};
 
@@ -42,6 +42,8 @@ pub(crate) struct ReadMerge {
     pub(crate) incoming: TextFile,
     /// The current version.
     pub(crate) current: TextFile,
+    /// The incoming version at the left compared with the current one at the right, for the changed words (MERGEEDITOR-023).
+    pub(crate) comparison: TextComparison,
     /// The result before anything is decided.
     pub(crate) result: MergeResult,
     /// Its text.
@@ -70,10 +72,12 @@ impl MergeReading {
         let current = self.version(current_stage, "current")?.ok_or_else(|| deleted("current"))?;
         let common = self.version(IndexStage::Common, "common")?;
         let snapshot = |file: &TextFile| TextSnapshot::new(&file.text, TextVersion::default());
-        let merge = LineMerge::try_new(common.as_ref().map(snapshot).as_ref(), &snapshot(&incoming), &snapshot(&current), is_stopped)
-            .ok_or_else(|| "The merge editor was closed.".to_owned())?;
+        let closed = || "The merge editor was closed.".to_owned();
+        let (left, right) = (snapshot(&incoming), snapshot(&current));
+        let merge = LineMerge::try_new(common.as_ref().map(snapshot).as_ref(), &left, &right, is_stopped).ok_or_else(closed)?;
+        let comparison = TextComparison::try_new(&left, &right, WhiteSpaceAtEnds::Counted, is_stopped).ok_or_else(closed)?;
         let (result, text) = MergeResult::new(Arc::new(merge));
-        Ok(ReadMerge { incoming, current, result, text, fingerprint, destination })
+        Ok(ReadMerge { incoming, current, comparison, result, text, fingerprint, destination })
     }
 
     /// Returns the version that Git has at `stage`, which is called `called`, or `None` when it has none.

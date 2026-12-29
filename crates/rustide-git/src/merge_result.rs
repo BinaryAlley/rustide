@@ -4,7 +4,7 @@ use std::{mem, ops::Range, sync::Arc};
 
 use gpui::SharedString;
 use rustide_editor::StepId;
-use rustide_text::{ByteOffset, LineEnding, LineMerge, MergeBlock, MergeBlockKind, MergeSide, TextEdit};
+use rustide_text::{ByteOffset, LineEnding, LineIndex, LineMerge, MergeBlock, MergeBlockKind, MergeSide, TextEdit, TextSnapshot};
 
 use crate::{BlockChoice, BlockDirection, ResultPlace, TakenSides, segment_lengths::SegmentLengths};
 
@@ -39,6 +39,17 @@ pub struct SegmentState {
     pub is_open: bool,
     /// Whether somebody has written in it since it was last filled.
     pub is_edited: bool,
+    /// How many bytes at its start and at its end nobody has touched, once somebody has written in it.
+    pub untouched: Option<(usize, usize)>,
+}
+
+impl SegmentState {
+    /// Returns the state after the `length` bytes of the stretch were changed between `start` and `end`.
+    fn written(self, (start, end): (usize, usize), length: usize) -> Self {
+        let (above, below) = self.untouched.unwrap_or((length, length));
+        let untouched = (above.min(start), below.min(length.saturating_sub(end)));
+        Self { is_open: false, is_edited: true, untouched: Some(untouched), ..self }
+    }
 }
 
 /// How a stretch was before a step and is after it.
@@ -95,6 +106,8 @@ pub struct MergeResult {
     segments: Vec<SegmentState>,
     /// How long each of them is in the text.
     lengths: SegmentLengths,
+    /// Grows whenever other lines are taken or written, so that the texts are to be laid out anew. Typing on where something was written changes nothing here.
+    layout_version: u64,
     /// How many conflicts there are.
     conflict_count: usize,
     /// How many of them are open.
@@ -117,7 +130,7 @@ impl MergeResult {
         let mut text = merge.unchanged_text(0);
         let mut lengths = Vec::with_capacity(count.saturating_mul(2).saturating_add(1));
         let mut segments = Vec::with_capacity(lengths.capacity());
-        let unchanged = SegmentState { taken: TakenSides::Nothing, is_open: false, is_edited: false };
+        let unchanged = SegmentState { taken: TakenSides::Nothing, is_open: false, is_edited: false, untouched: None };
         lengths.push(text.len());
         segments.push(unchanged);
         for (index, block) in merge.blocks().iter().enumerate() {
@@ -126,7 +139,7 @@ impl MergeResult {
                 MergeBlockKind::Incoming | MergeBlockKind::Both => TakenSides::One(MergeSide::Incoming),
                 MergeBlockKind::Current => TakenSides::One(MergeSide::Current),
             };
-            segments.push(SegmentState { taken, is_open: block.kind == MergeBlockKind::Conflict, is_edited: false });
+            segments.push(SegmentState { taken, is_open: block.kind == MergeBlockKind::Conflict, ..unchanged });
             segments.push(unchanged);
             for piece in [taken_text(&merge, block, taken), merge.unchanged_text(index.saturating_add(1))] {
                 lengths.push(piece.len());
@@ -138,6 +151,7 @@ impl MergeResult {
             merge,
             segments,
             lengths: SegmentLengths::new(lengths),
+            layout_version: 0,
             conflict_count,
             open_count: conflict_count,
             incoming_count: 0,
@@ -153,6 +167,11 @@ impl MergeResult {
         &self.merge
     }
 
+    /// Returns a number that is another one whenever other lines are taken or written than before. The count of the lines can change without that.
+    pub const fn layout_version(&self) -> u64 {
+        self.layout_version
+    }
+
     /// Returns what is known of the block `index`.
     pub fn state(&self, index: usize) -> Option<SegmentState> {
         self.segments.get(segment_of(index)).copied()
@@ -161,6 +180,25 @@ impl MergeResult {
     /// Returns whether somebody has written in the unchanged lines above the block `index`, or below the last one (MERGEEDITOR-042).
     pub fn has_edit_above(&self, index: usize) -> bool {
         self.segments.get(index.saturating_mul(2)).is_some_and(|segment| segment.is_edited)
+    }
+
+    /// Returns the part of the text that was written there, from the first byte that somebody has touched to the last one, or `None` when nobody has. It is
+    /// empty where something was only removed.
+    pub fn edited_above(&self, index: usize) -> Option<Range<ByteOffset>> {
+        let segment = index.saturating_mul(2);
+        let (above, below) = self.segments.get(segment)?.untouched?;
+        let start = self.lengths.start(segment);
+        let first = start.saturating_add(above);
+        let end = start.saturating_add(self.lengths.length(segment)).saturating_sub(below).max(first);
+        Some(ByteOffset::new(first)..ByteOffset::new(end))
+    }
+
+    /// Returns the lines that the block `index` has in `text`, which is that of the result.
+    pub fn lines(&self, index: usize, text: &TextSnapshot) -> Range<LineIndex> {
+        let range = self.range(index);
+        let (start, end) = (text.line_of(range.start), text.position_of(range.end));
+        let is_inside_line = end.offset_in_line.get() > 0 && range.start != range.end;
+        start..if is_inside_line { LineIndex::new(end.line.get().saturating_add(1)) } else { end.line }
     }
 
     /// Returns where the block `index` is in the text of the result.
@@ -262,7 +300,7 @@ impl MergeResult {
             let segment = segment_of(*index);
             let Some((block, before)) = self.merge.blocks().get(*index).zip(self.segments.get(segment)) else { continue };
             let text = taken_text(&self.merge, block, *taken);
-            let after = SegmentState { taken: *taken, is_open: false, is_edited: false };
+            let after = SegmentState { taken: *taken, is_open: false, is_edited: false, untouched: None };
             changes.push(SegmentChange { segment, before: (*before, self.lengths.length(segment)), after: (after, text.len()) });
             edits.push(TextEdit::new(self.range(*index), text));
         }
@@ -295,7 +333,9 @@ impl MergeResult {
                     continue;
                 }
                 let Some(before) = self.segments.get(segment).copied() else { continue };
-                let after = (SegmentState { is_open: false, is_edited: true, ..before }, length.saturating_sub(removed).saturating_add(added));
+                let touched = start.max(from).saturating_sub(from);
+                let state = before.written((touched, touched.saturating_add(removed)), length);
+                let after = (state, length.saturating_sub(removed).saturating_add(added));
                 self.put(segment, after);
                 // From the bottom, so only the stretch noted last can be this one.
                 match changes.last_mut().filter(|known| known.segment == segment) {
@@ -393,6 +433,9 @@ impl MergeResult {
             .is_some_and(|block| !segment.is_multiple_of(2) && block.kind == MergeBlockKind::Conflict);
         let Some(known) = self.segments.get_mut(segment) else { return };
         let before = mem::replace(known, state);
+        if (before.taken, before.untouched) != (state.taken, state.untouched) {
+            self.layout_version = self.layout_version.saturating_add(1);
+        }
         if !is_conflict {
             return;
         }

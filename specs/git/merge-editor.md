@@ -217,6 +217,7 @@ lines in which a side differs from the common text. A block is a **conflict** or
   | `git.merge-show-conflicts-only`, `git.merge-show-word-differences` | — | the switches |
   | `git.merge-vertical-view`, `git.merge-horizontal-view`, `git.merge-mixed-view` | — | the layouts |
   | `git.merge-move-splitter` | `splitter`, `share` | gives what is before the splitter `first` or `second` that share of the room, from 0.05 to 0.95 (MERGEEDITOR-015) |
+  | `git.merge-show-options`, `git.merge-show-comparisons` | — | opens the menu of the gear, and that of "Compare" (MERGEEDITOR-020) |
   | `git.merge-focus-incoming`, `git.merge-focus-result`, `git.merge-focus-current` | — | moves the focus |
   | `git.accept-merge` | — | MERGEEDITOR-060 |
   | `git.load-merge-again` | — | MERGEEDITOR-065 |

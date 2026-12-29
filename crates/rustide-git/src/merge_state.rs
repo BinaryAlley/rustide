@@ -4,13 +4,14 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::App;
 use rustide_text::{LineIndex, MergeBlockKind, MergeSide};
-use rustide_user_interface::{StatePart, StateRegistry};
+use rustide_user_interface::{StatePart, StateRegistry, ToolbarItem, share_number, toolbar_state};
 use serde_json::{Value, json};
 
 use crate::{
     MergeResult, TakenSides,
     merge_commands::active_merge_tab,
     merge_editor_tab::{LoadedMerge, MergeEditorTab},
+    merge_look::MergeSplitter,
     side_name,
 };
 
@@ -18,7 +19,7 @@ use crate::{
 const MERGE_EDITOR: &str = "git.merge-editor";
 
 /// What agents read about the state.
-const DESCRIPTION: &str = "The merge editor in the active tab, or null. A file that is closed to the agent is only { withheld: true }. path is the file; incoming and current are what the two sides are called, empty when it is not known. isLoading is true while the versions are read, and problem says why they could not be, or why the merge was not accepted. bar is changed when the file has changed on the disk and ended when its conflict has ended elsewhere: git.accept-merge is off then, and git.load-merge-again reads the versions anew. conflictCount, openCount and the merged counts are the line above the texts. currentBlock is the number of the block at the caret, from 1, or null. focusedPart is incoming, result or current. blocks has them from firstBlock on out of blockCount: number is what the commands take as block, kind is conflict or the side that was merged by itself, taken the sides in the result in their order, and each of the lines is the first line and the one after the last, from 1, so that both are equal where there are none. The text of the result is that of the document. Parts with the same stateNumber belong together.";
+const DESCRIPTION: &str = "The merge editor in the active tab, or null. A file that is closed to the agent is only { withheld: true }. path is the file; incoming and current are what the two sides are called, empty when it is not known. isLoading is true while the versions are read, and problem says why they could not be, or why the merge was not accepted. bar is changed when the file has changed on the disk and ended when its conflict has ended elsewhere: git.accept-merge is off then, and git.load-merge-again reads the versions anew. conflictCount, openCount and the merged counts are the line above the texts. currentBlock is the number of the block at the caret, from 1, or null. layout is mixed, vertical or horizontal, and splitters has the share of the room before each of its two splitters. showsConflictsOnly and showsWordDifferences are the switches, and toolbar has the buttons with their menus. focusedPart is incoming, result or current. blocks has them from firstBlock on out of blockCount: number is what the commands take as block, kind is conflict or the side that was merged by itself, taken the sides in the result in their order, and each of the lines is the first line and the one after the last, from 1, so that both are equal where there are none. The text of the result is that of the document. Parts with the same stateNumber belong together.";
 
 /// Registers the state.
 ///
@@ -52,7 +53,11 @@ fn to_json(tab: &MergeEditorTab, part: StatePart, app: &App) -> Value {
         "takesAllIncoming": loaded.map(|merge| merge.result.heading(MergeSide::Incoming).name()),
         "takesAllCurrent": loaded.map(|merge| merge.result.heading(MergeSide::Current).name()),
         "currentBlock": tab.current_block(app).map(|index| index.saturating_add(1)),
-        "layout": "mixed",
+        "layout": tab.look().layout.name(),
+        "splitters": { "first": share_number(tab.look().share(MergeSplitter::First)), "second": share_number(tab.look().share(MergeSplitter::Second)) },
+        "showsConflictsOnly": tab.look().shows_conflicts_only,
+        "showsWordDifferences": tab.look().marks_words,
+        "toolbar": toolbar_state(&tab.toolbar_buttons(app).into_iter().flatten().map(ToolbarItem::Button).collect::<Vec<_>>(), app),
         "focusedPart": tab.part().name(),
         "stateNumber": tab.state_number(),
         "blockCount": count,

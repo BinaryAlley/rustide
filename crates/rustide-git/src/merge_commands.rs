@@ -5,13 +5,16 @@ use std::{path::Path, rc::Rc};
 use gpui::{App, AppContext as _, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_text::MergeSide;
-use rustide_user_interface::{CommandDispatcher, DocumentEntry, FileAccess, active_document};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, FileAccess, active_document, share_argument};
 
 use crate::{
     BlockChoice, BlockDirection, GitService,
     changes_questions::absolute_path,
     compared_commits_commands::ended,
-    merge_editor_tab::{MergeEditorTab, MergePart},
+    merge_editor_tab::MergeEditorTab,
+    merge_editor_view::MergeMenu,
+    merge_look::{MergeLayout, MergeSplitter},
+    merge_part::MergePart,
     merge_reading::check_can_merge,
 };
 
@@ -42,13 +45,58 @@ const BLOCK: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
-/// The commands that only change how the merge editor looks, with their labels. Nothing carries them out yet, which their controls show (AGENTS.md rule 30).
-const LOOKS: [(&str, &str); 5] = [
-    ("git.merge-show-conflicts-only", "Show Conflicts Only"),
-    ("git.merge-show-word-differences", "Show Word Diffs"),
-    ("git.merge-vertical-view", "Vertical View"),
-    ("git.merge-horizontal-view", "Horizontal View"),
-    ("git.merge-mixed-view", "Mixed View"),
+/// Accepts the merge (MERGEEDITOR-060). It is registered with the operations of Git.
+pub(crate) const ACCEPT_MERGE: CommandId = CommandId::new("git.accept-merge");
+
+/// Goes to the next block (MERGEEDITOR-050).
+pub(crate) const NEXT_DIFFERENCE: CommandId = CommandId::new("git.merge-next-difference");
+
+/// Goes to the previous block.
+pub(crate) const PREVIOUS_DIFFERENCE: CommandId = CommandId::new("git.merge-previous-difference");
+
+/// Goes to the next conflict.
+pub(crate) const NEXT_CONFLICT: CommandId = CommandId::new("git.merge-next-conflict");
+
+/// Goes to the previous conflict.
+pub(crate) const PREVIOUS_CONFLICT: CommandId = CommandId::new("git.merge-previous-conflict");
+
+/// Marks only conflicts, or every block (MERGEEDITOR-053).
+pub(crate) const SHOW_CONFLICTS_ONLY: CommandId = CommandId::new("git.merge-show-conflicts-only");
+
+/// Marks the changed words, or does not (MERGEEDITOR-024).
+pub(crate) const SHOW_WORD_DIFFERENCES: CommandId = CommandId::new("git.merge-show-word-differences");
+
+/// Puts the texts side by side (MERGEEDITOR-014).
+pub(crate) const VERTICAL_VIEW: CommandId = CommandId::new("git.merge-vertical-view");
+
+/// Puts them below each other.
+pub(crate) const HORIZONTAL_VIEW: CommandId = CommandId::new("git.merge-horizontal-view");
+
+/// Puts the result below the two others.
+pub(crate) const MIXED_VIEW: CommandId = CommandId::new("git.merge-mixed-view");
+
+/// Moves a splitter (MERGEEDITOR-015).
+pub(crate) const MOVE_SPLITTER: CommandId = CommandId::new("git.merge-move-splitter");
+
+/// Opens the menu of the gear (MERGEEDITOR-020).
+pub(crate) const SHOW_OPTIONS: CommandId = CommandId::new("git.merge-show-options");
+
+/// Opens the menu of "Compare".
+pub(crate) const SHOW_COMPARISONS: CommandId = CommandId::new("git.merge-show-comparisons");
+
+/// Gives the focus to the incoming text, the result and the current text.
+pub(crate) const FOCUS_COMMANDS: [CommandId; 3] =
+    [CommandId::new("git.merge-focus-incoming"), CommandId::new("git.merge-focus-result"), CommandId::new("git.merge-focus-current")];
+
+/// The input of [`MOVE_SPLITTER`].
+const SPLITTER_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter { name: "splitter", description: "Which splitter: first or second, from the top left on.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter {
+        name: "share",
+        description: "The share of the room that is before it, from 0.05 to 0.95. No part gets smaller than a twentieth.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
 ];
 
 /// Registers the commands, which open their tabs with `service`.
@@ -66,11 +114,8 @@ pub(crate) fn register_merge_commands(app: &mut App, service: &Entity<GitService
     CommandDispatcher::register(app, open, Some(run))?;
     register_moving(app)?;
     register_taking(app)?;
-    for (id, label, key, part) in [
-        ("git.merge-focus-incoming", "Focus Incoming", "Alt+1", MergePart::Incoming),
-        ("git.merge-focus-result", "Focus Result", "Alt+2", MergePart::Result),
-        ("git.merge-focus-current", "Focus Current", "Alt+3", MergePart::Current),
-    ] {
+    let focusing = [("Focus Incoming", "Alt+1"), ("Focus Result", "Alt+2"), ("Focus Current", "Alt+3")];
+    for ((id, (label, key)), part) in FOCUS_COMMANDS.into_iter().zip(focusing).zip(MergePart::ALL) {
         register_in_tab(app, in_merge_editor(id, label).with_shortcut(key), MergeEditorTab::is_loaded, move |tab, _, context| {
             tab.focus_part(part, context);
             Ok(())
@@ -78,8 +123,61 @@ pub(crate) fn register_merge_commands(app: &mut App, service: &Entity<GitService
     }
     let load = Command::new(LOAD_MERGE_AGAIN, "Load Again").with_agent_access(AgentAccess::Harmless);
     register_in_tab(app, load, MergeEditorTab::can_load_again, |tab, _, context| tab.load(context))?;
-    for (id, label) in LOOKS {
-        CommandDispatcher::register(app, in_merge_editor(id, label), None)?;
+    register_looks(app)
+}
+
+/// Returns the command that takes `side` of a block.
+pub(crate) const fn take_command(side: MergeSide) -> CommandId {
+    match side {
+        MergeSide::Incoming => CommandId::new("git.merge-take-incoming"),
+        MergeSide::Current => CommandId::new("git.merge-take-current"),
+    }
+}
+
+/// Returns the command that takes `side` of every conflict.
+pub(crate) const fn take_all_command(side: MergeSide) -> CommandId {
+    match side {
+        MergeSide::Incoming => CommandId::new("git.merge-take-all-incoming"),
+        MergeSide::Current => CommandId::new("git.merge-take-all-current"),
+    }
+}
+
+/// Registers the commands that change how the merge editor looks, and those that open its menus (MERGEEDITOR-014, MERGEEDITOR-020).
+fn register_looks(app: &mut App) -> Result<(), CommandError> {
+    for (id, label, layout) in [
+        (VERTICAL_VIEW, "Vertical View", MergeLayout::Vertical),
+        (HORIZONTAL_VIEW, "Horizontal View", MergeLayout::Horizontal),
+        (MIXED_VIEW, "Mixed View", MergeLayout::Mixed),
+    ] {
+        register_in_tab(app, in_merge_editor(id, label), MergeEditorTab::is_loaded, move |tab, _, context| {
+            tab.change_look(|look| look.arrange(layout), context);
+            Ok(())
+        })?;
+    }
+    register_in_tab(app, in_merge_editor(SHOW_CONFLICTS_ONLY, "Show Conflicts Only"), MergeEditorTab::is_loaded, |tab, _, context| {
+        tab.change_look(|look| look.shows_conflicts_only = !look.shows_conflicts_only, context);
+        Ok(())
+    })?;
+    register_in_tab(app, in_merge_editor(SHOW_WORD_DIFFERENCES, "Show Word Diffs"), MergeEditorTab::is_loaded, |tab, _, context| {
+        tab.change_look(|look| look.marks_words = !look.marks_words, context);
+        Ok(())
+    })?;
+    let moving = in_merge_editor(MOVE_SPLITTER, "Move Splitter").with_parameters(SPLITTER_PARAMETERS);
+    register_in_tab(app, moving, MergeEditorTab::is_loaded, |tab, arguments, context| {
+        let named = arguments.get("splitter").unwrap_or_default();
+        let splitter = MergeSplitter::ALL.into_iter().find(|splitter| splitter.name() == named);
+        let splitter = splitter.ok_or_else(|| format!("The splitter is first or second, not \"{named}\"."))?;
+        let share = share_argument(arguments)?;
+        tab.change_look(|look| look.move_splitter(splitter, share), context);
+        Ok(())
+    })?;
+    for (id, label, menu) in
+        [(SHOW_OPTIONS, "Merge Editor Options", MergeMenu::Options), (SHOW_COMPARISONS, "Compare Versions of the Merge", MergeMenu::Comparisons)]
+    {
+        register_in_tab(app, in_merge_editor(id, label), MergeEditorTab::is_loaded, move |tab, _, context| {
+            tab.want_menu(menu, context);
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -92,40 +190,33 @@ pub(crate) fn active_merge_tab(app: &App) -> Option<Entity<MergeEditorTab>> {
 /// Registers the commands that go from block to block (MERGEEDITOR-050).
 fn register_moving(app: &mut App) -> Result<(), CommandError> {
     for (id, label, key, direction, choice) in [
-        ("git.merge-next-difference", "Next Difference", "F8", BlockDirection::Next, BlockChoice::Every),
-        ("git.merge-previous-difference", "Previous Difference", "Shift+F8", BlockDirection::Previous, BlockChoice::Every),
-        ("git.merge-next-conflict", "Next Conflict", "F9", BlockDirection::Next, BlockChoice::Conflicts),
-        ("git.merge-previous-conflict", "Previous Conflict", "Shift+F9", BlockDirection::Previous, BlockChoice::Conflicts),
+        (NEXT_DIFFERENCE, "Next Difference", "F8", BlockDirection::Next, BlockChoice::Every),
+        (PREVIOUS_DIFFERENCE, "Previous Difference", "Shift+F8", BlockDirection::Previous, BlockChoice::Every),
+        (NEXT_CONFLICT, "Next Conflict", "F9", BlockDirection::Next, BlockChoice::Conflicts),
+        (PREVIOUS_CONFLICT, "Previous Conflict", "Shift+F9", BlockDirection::Previous, BlockChoice::Conflicts),
     ] {
-        register_in_tab(app, in_merge_editor(id, label).with_shortcut(key), MergeEditorTab::is_loaded, move |tab, _, context| {
-            tab.go_to_neighbor(direction, choice, context)
-        })?;
+        // The blocks that are no conflicts are not to be seen while only conflicts are shown (MERGEEDITOR-053).
+        let can_go = move |tab: &MergeEditorTab| tab.is_loaded() && (choice == BlockChoice::Conflicts || !tab.look().shows_conflicts_only);
+        register_in_tab(app, in_merge_editor(id, label).with_shortcut(key), can_go, move |tab, _, context| tab.go_to_neighbor(direction, choice, context))?;
     }
     Ok(())
 }
 
 /// Registers the commands that take a side of a block, or of every conflict (MERGEEDITOR-036, MERGEEDITOR-037).
 fn register_taking(app: &mut App) -> Result<(), CommandError> {
-    for (id, label, key, side) in
-        [("git.merge-take-incoming", "Take Incoming", "F10", MergeSide::Incoming), ("git.merge-take-current", "Take Current", "F11", MergeSide::Current)]
-    {
-        let command = in_merge_editor(id, label).with_shortcut(key).with_parameters(BLOCK);
+    for (label, key, side) in [("Take Incoming", "F10", MergeSide::Incoming), ("Take Current", "F11", MergeSide::Current)] {
+        let command = in_merge_editor(take_command(side), label).with_shortcut(key).with_parameters(BLOCK);
         register_in_tab(app, command, MergeEditorTab::is_loaded, move |tab, arguments, context| tab.toggle(block_argument(arguments)?, side, context))?;
     }
-    for (id, label, side) in
-        [("git.merge-take-all-incoming", "Take All Incoming", MergeSide::Incoming), ("git.merge-take-all-current", "Take All Current", MergeSide::Current)]
-    {
-        register_in_tab(app, in_merge_editor(id, label), MergeEditorTab::is_loaded, move |tab, _, context| tab.toggle_all(side, context))?;
+    for (label, side) in [("Take All Incoming", MergeSide::Incoming), ("Take All Current", MergeSide::Current)] {
+        register_in_tab(app, in_merge_editor(take_all_command(side), label), MergeEditorTab::is_loaded, move |tab, _, context| tab.toggle_all(side, context))?;
     }
     Ok(())
 }
 
 /// Returns the command `id` with `label`, whose keys work only in the merge editor.
-const fn in_merge_editor(id: &'static str, label: &'static str) -> Command {
-    Command::new(CommandId::new(id), label)
-        .with_shortcut_context(MERGE_KEY_CONTEXT)
-        .with_preferred_context(MERGE_KEY_CONTEXT)
-        .with_agent_access(AgentAccess::Harmless)
+const fn in_merge_editor(id: CommandId, label: &'static str) -> Command {
+    Command::new(id, label).with_shortcut_context(MERGE_KEY_CONTEXT).with_preferred_context(MERGE_KEY_CONTEXT).with_agent_access(AgentAccess::Harmless)
 }
 
 /// Registers `command`, which runs `run` with the merge editor in the active tab and is enabled while `can_run` says so of it.

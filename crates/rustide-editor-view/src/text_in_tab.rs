@@ -51,13 +51,12 @@ pub enum TextInTabEditing {
     ReadOnly,
 }
 
-/// How far a [`TextInTab`] is scrolled, and its zoom, for another one that shows the same place (MERGEEDITOR-054).
+/// How far down a [`TextInTab`] is scrolled, and its zoom, for another one that shows the same place (MERGEEDITOR-054).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewPlace {
     /// How far it is scrolled down, in heights of a row.
     top: f32,
-    /// How far it is scrolled right, in columns.
-    left: f32,
+
     /// Its zoom.
     zoom: ZoomLevel,
 }
@@ -119,16 +118,16 @@ impl EditorView {
         context.notify();
     }
 
-    /// Returns how far the text is scrolled, and its zoom, or `None` while it has no text.
+    /// Returns how far down the text is scrolled, and its zoom, or `None` while it has no text.
     pub fn view_place(&self) -> Option<ViewPlace> {
         let zoom = self.model().map(EditorModel::zoom)?;
-        Some(ViewPlace { top: self.scroll_top, left: self.scroll_left, zoom })
+        Some(ViewPlace { top: self.scroll_top, zoom })
     }
 
-    /// Scrolls and zooms to `place`, that of another text, as far as this one goes.
+    /// Scrolls down and zooms to `place`, that of another text, as far as this one goes. It stays where it is from the left to the right.
     pub fn take_view_place(&mut self, place: ViewPlace, context: &mut Context<'_, Self>) {
         self.take_zoom(place.zoom, context);
-        self.scroll_to(place.top, place.left);
+        self.scroll_to(place.top, self.scroll_left);
         context.notify();
     }
 
