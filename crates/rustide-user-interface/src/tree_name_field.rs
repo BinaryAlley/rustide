@@ -16,6 +16,9 @@ const MESSAGE_PRIORITY: usize = 2;
 /// How wide the border of [`dialog_text_box_frame`] is.
 const FRAME_BORDER: f32 = 1.0;
 
+/// How wide the border of a row of a tree is, inside of which its content is laid out.
+const ROW_BORDER: f32 = 1.0;
+
 /// The text field that a [`TreeView`](crate::TreeView) shows in the place of the name of one of its rows, while the owner has that name edited.
 ///
 /// The owner makes the field, gives it the focus, and does what its events mean. The tree draws it, also while its row is scrolled out of view, so that it
@@ -39,10 +42,11 @@ impl fmt::Debug for TreeNameField {
 }
 
 impl TreeNameField {
-    /// Returns the field in its row in a tree called `tree_name`: as wide as its text with some room, up to the edge of the tree, with the message below it.
+    /// Returns the field in its row in a tree called `tree_name`: as wide as its text with some room, up to the edge of the tree, with the message below it. It
+    /// begins at the upper edge of the row and covers the frame of the row there, so the row draws its frame below it.
     pub(crate) fn render(&self, tree_name: &str, theme: &Theme, window: &Window, app: &App) -> Div {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
-        let inset = to_pixels(metrics.dialog_text_box_text_inset);
+        let inset = to_pixels(metrics.tree_name_field_text_inset);
         let mut frame = dialog_text_box_frame(self.field.focus_handle(app).is_focused(window), theme);
         if self.message.is_some() {
             frame = frame.border_color(to_color(colors.options_wrong_input_border));
@@ -50,7 +54,7 @@ impl TreeNameField {
         let selector = format!("{tree_name}-name-field");
         let frame = frame
             .debug_selector(move || selector)
-            .h_full()
+            .h(to_pixels(metrics.tree_name_field_height))
             .w(self.width(theme, window, app))
             .max_w_full()
             .on_mouse_down(MouseButton::Left, |_, _, press_app| press_app.stop_propagation())
@@ -59,7 +63,9 @@ impl TreeNameField {
             .children(self.message.clone().map(|message| message_box(message, tree_name, theme, window)));
         // The frame stands around the place of the name, so that the text does not move when the field opens and closes.
         let before_the_text = inset + px(FRAME_BORDER);
-        div().flex_1().min_w_0().h_full().ml(-before_the_text).flex().flex_row().items_center().child(frame)
+        // A field that reaches the edge of the tree ends one frame behind it, where the row cuts it off.
+        let behind_the_edge = px(ROW_BORDER + FRAME_BORDER);
+        div().flex_1().min_w_0().self_start().mt(px(-ROW_BORDER)).ml(-before_the_text).mr(-behind_the_edge).flex().flex_row().child(frame)
     }
 
     /// Returns an element without a size that keeps the field in the window, where nobody sees it, unless `is_in_row` says that its row was drawn. It comes
@@ -90,11 +96,11 @@ impl TreeNameField {
             .child(self.field.clone())
     }
 
-    /// Returns how wide the field is with its frame: its text and its caret, the space at both sides of them, and as much room again for what is typed next.
+    /// Returns how wide the field is with its frame: its text, the space before it, and the room after it, in which the caret stands.
     fn width(&self, theme: &Theme, window: &Window, app: &App) -> Pixels {
         let metrics = &theme.metrics;
-        let text_and_caret = text_width(window, theme, self.field.read(app).text()).ceil() + to_pixels(metrics.editor_caret_width);
-        text_and_caret + to_pixels(metrics.dialog_text_box_text_inset) * 4.0
+        let text = text_width(window, theme, self.field.read(app).text()).ceil();
+        text + to_pixels(metrics.tree_name_field_text_inset) + to_pixels(metrics.tree_name_field_room) + px(FRAME_BORDER) * 2.0
     }
 }
 

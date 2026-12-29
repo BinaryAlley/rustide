@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rustide_debug_adapter::DebuggedThreadId;
 use rustide_host_protocol::{PROTOCOL_VERSION, ProtocolError};
 use rustide_text::TextError;
 
@@ -423,6 +424,15 @@ pub enum DebugSessionError {
     /// An expression of the user is being evaluated, and there is one at a time.
     #[error("the program is still working on the expression before")]
     AlreadyEvaluating,
+    /// The debugger has not listed the calls of the current thread yet, so no other thread can be chosen (DEBUGRUN-168).
+    #[error("the debugger is still listing the calls of the current thread")]
+    StillListingCalls,
+    /// The debugger has listed no such thread of the paused program.
+    #[error("the paused program has no thread with the number {thread_id}")]
+    NoSuchThread {
+        /// The number of the thread.
+        thread_id: DebuggedThreadId,
+    },
     /// The debugger never told a thread of the program, and it lets a program run on only by one of its threads.
     #[error("the debugger has not told any thread of the program")]
     NoThreadKnown,

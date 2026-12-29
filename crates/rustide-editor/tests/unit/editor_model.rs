@@ -3983,6 +3983,34 @@ fn set_row_gap_when_text_changes_above_should_keep_the_gap_below_its_line() {
     assert_eq!(editor.row_gap(), None);
 }
 
+/// Covers PEEK-021: the rows come without the gap, which stays at its line through edits, undoing and a change that was worked out before, and comes back.
+#[test]
+fn hide_row_gap_when_text_changes_should_keep_the_gap_out_of_the_rows_until_it_is_shown() {
+    // Arrange
+    let mut editor = model("one\ntwo\nthree\nfour\n");
+    editor.set_row_gap(Some((LineIndex::new(2), 4)));
+    let prepared = editor.text_to_change().change(vec![TextEdit::insert(ByteOffset::new(0), "zero\n")]).expect("the edit is valid");
+    let gap_of = |shown: &EditorModel| shown.outlining().display_map().gap().map(|gap| (gap.row.get(), gap.rows));
+
+    // Act
+    editor.hide_row_gap();
+    let hidden = (gap_of(&editor), editor.row_gap());
+    let is_taken = editor.takes(&prepared);
+    editor.set_selection(caret(0));
+    editor.insert_text("zero\n").expect("the insertion is valid");
+    let edited = (gap_of(&editor), editor.row_gap());
+    editor.undo().expect("the step can be undone");
+    let undone = (gap_of(&editor), editor.row_gap());
+    editor.show_row_gap();
+
+    // Assert
+    assert_eq!(hidden, (None, Some((LineIndex::new(2), 4))));
+    assert!(is_taken, "drawing the other pane costs no change that is worked out meanwhile");
+    assert_eq!(edited, (None, Some((LineIndex::new(3), 4))));
+    assert_eq!(undone, hidden);
+    assert_eq!(gap_of(&editor), Some((2, 4)));
+}
+
 /// Covers PEEK-004: a change worked out in the background before the gap came would bring the rows without it.
 #[test]
 fn set_row_gap_when_a_change_was_prepared_before_should_not_let_the_model_take_it() {

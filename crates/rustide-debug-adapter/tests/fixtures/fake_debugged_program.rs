@@ -239,7 +239,7 @@ fn answer(
             let process_id = behavior.lock().process_ids.pop_front().unwrap_or(PROCESS_ID);
             start_program(process, sequence, process_id, program)
         }
-        AdapterRequest::Threads => process.respond(sequence, command, &json!({"threads": [{"id": MAIN_THREAD, "name": "Main Thread"}]})).ok(),
+        AdapterRequest::Threads => list_threads(process, behavior, sequence),
         AdapterRequest::Resume { .. } => {
             process.send_event("continued", &continued).ok()?;
             process.respond(sequence, command, &continued).ok()
@@ -253,7 +253,9 @@ fn answer(
             process.respond(sequence, command, &json!({})).ok()?;
             process.send_event("stopped", &stopped("step")).ok()
         }
-        AdapterRequest::StackTrace { first_frame, frame_limit, .. } => list_frames(process, behavior, sequence, (*first_frame, *frame_limit), program),
+        AdapterRequest::StackTrace { thread_id, first_frame, frame_limit } => {
+            list_frames(process, behavior, sequence, (thread_id.get(), *first_frame, *frame_limit), program)
+        }
         AdapterRequest::ExceptionInfo { .. } => describe_exception(process, behavior, sequence),
         AdapterRequest::Scopes { .. } => {
             let scopes: Vec<Value> = {
@@ -296,15 +298,27 @@ fn start_program(process: &mut FakeAdapterProcess, sequence: u64, process_id: u3
     Some(())
 }
 
-/// Answers the request `sequence` for the frames from `first_frame` on, at most `frame_limit` of them or all for zero, as `behavior` says: with a body that
-/// the test gave, or with the frames that it holds or reads out of a text. An answer that is to come late is left to `program`.
+/// Answers the request `sequence` for the threads with those that `behavior` holds, or with the main thread when it holds none.
+fn list_threads(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, sequence: u64) -> Option<()> {
+    let given = behavior.lock().threads.clone();
+    let threads = if given.is_empty() { vec![json!({"id": MAIN_THREAD, "name": "Main Thread"})] } else { given };
+    process.respond(sequence, "threads", &json!({"threads": threads})).ok()
+}
+
+/// Answers the request `sequence` for the frames of the thread `thread_id` from `first_frame` on, at most `frame_limit` of them or all for zero, as `behavior`
+/// says: with a body that the test gave, or with the frames that it holds or reads out of a text. An answer that is to come late is left to `program`.
 fn list_frames(
     process: &mut FakeAdapterProcess,
     behavior: &Mutex<FakeBehavior>,
     sequence: u64,
-    (first_frame, frame_limit): (u32, u32),
+    (thread_id, first_frame, frame_limit): (i64, u32, u32),
     program: &mut ServedProgram,
 ) -> Option<()> {
+    let of_thread = behavior.lock().thread_frames.get(&thread_id).cloned();
+    if let Some(all) = of_thread {
+        let listed = part_of(&all, first_frame, frame_limit);
+        return process.respond(sequence, "stackTrace", &json!({"stackFrames": listed, "totalFrames": all.len()})).ok();
+    }
     let (late, given, all, from_text) = {
         let mut behavior = behavior.lock();
         (behavior.late_frames_body.take(), behavior.frames_body.clone(), behavior.frames.clone(), behavior.frames_from_text.clone())

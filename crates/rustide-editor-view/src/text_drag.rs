@@ -1,23 +1,25 @@
 //! Dragging selected text with the mouse (specs/editor/text-drag.md): the [`TextDrag`] that the editor of a document has while the button is down
 //! on selected text, and what it draws. The drop itself runs a command, as every action of the mouse does (AGENTS.md rule 22).
 
-use std::{iter, rc::Rc};
+use std::{iter, path::PathBuf, rc::Rc};
 
 use gpui::{
     AnyElement, App, Context, CursorStyle, Div, Entity, InteractiveElement as _, IntoElement as _, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Styled as _, Window, canvas, div, px,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Styled as _, WeakEntity, Window, canvas, div, px,
 };
 use rustide_commands::CommandArguments;
 use rustide_editor::{EditorModel, Selection, Selections, TextTransfer};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    CommandDispatcher, DRAG_THRESHOLD, DocumentVisibility, TextDropArea, cancellable_pointer_capture, copy_badge, text_drop_area_at, to_color,
+    ACTIVATE_DOCUMENT, CommandDispatcher, DRAG_THRESHOLD, DocumentVisibility, TextDropArea, cancellable_pointer_capture, copy_badge, document_tab_at,
+    text_drop_area_at, to_color,
 };
 use serde_json::{Value, json};
 
 use crate::{
     EditorView,
+    editor_commands::document_editor,
     editor_frame::{is_selected_at, shown_cell},
     editor_geometry::{EditorGeometry, to_float},
     editor_view::report,
@@ -32,11 +34,13 @@ use crate::{
 pub(crate) struct TextDrag {
     /// Whose text it is.
     source: DragSource,
+    /// The editor that the text is from, when it is that of another document (TEXTDRAG-034).
+    origin: Option<WeakEntity<EditorView>>,
     /// Where the button was pressed in the window.
     pressed_at: Point<Pixels>,
     /// What the press comes to when the pointer does not move.
     click: SelectionClick,
-    /// What the editor was like at the press. The drag is over when that changes.
+    /// What the editor that the text is from was like at the press. The drag is over when that changes.
     basis: DragBasis,
     /// Where the text is, once the pointer has moved far enough to take it along.
     moving: Option<MovingText>,
@@ -62,6 +66,8 @@ enum DragSource {
     Document,
     /// That of the peek view in the document, which is read-only.
     PeekView,
+    /// That of another document, over whose tab the text came here (TEXTDRAG-034).
+    OtherDocument,
 }
 
 impl DragSource {
@@ -70,14 +76,15 @@ impl DragSource {
         match self {
             Self::Document => "document",
             Self::PeekView => "peekView",
+            Self::OtherDocument => "otherDocument",
         }
     }
 
     /// Returns what becomes of the text when it is dropped while `modifiers` are held (TEXTDRAG-011). Out of the peek view it is always copied (TEXTDRAG-031).
     const fn transfer_with(self, modifiers: Modifiers) -> TextTransfer {
         match self {
-            Self::Document if !modifiers.control => TextTransfer::Move,
-            Self::Document | Self::PeekView => TextTransfer::Copy,
+            Self::Document | Self::OtherDocument if !modifiers.control => TextTransfer::Move,
+            Self::Document | Self::OtherDocument | Self::PeekView => TextTransfer::Copy,
         }
     }
 }
@@ -132,6 +139,18 @@ enum DragEnd {
     Drop(CommandArguments),
     /// This text is dropped on what takes it, and the editor keeps it (TEXTDRAG-033).
     Take(Rc<TextDropArea>, String),
+    /// The drag goes on in another document (TEXTDRAG-034).
+    Carry(Box<CarriedDrag>),
+}
+
+/// A drag that goes on in another document, whose tab the pointer has come to (TEXTDRAG-034).
+struct CarriedDrag {
+    /// The drag as it was in the document that it leaves.
+    drag: TextDrag,
+    /// The editor that it leaves.
+    from: Entity<EditorView>,
+    /// The path of the document that it goes on in.
+    to: PathBuf,
 }
 
 impl EditorView {
@@ -149,12 +168,12 @@ impl EditorView {
             let own_model = self.model();
             host.update(context, |view, host_context| {
                 let basis = view.drag_basis(own_model);
-                view.text_drag = Some(TextDrag { source: DragSource::PeekView, pressed_at, click, basis, moving: None });
+                view.text_drag = Some(TextDrag { source: DragSource::PeekView, origin: None, pressed_at, click, basis, moving: None });
                 host_context.notify();
             });
         } else {
             let basis = self.drag_basis(None);
-            self.text_drag = Some(TextDrag { source: DragSource::Document, pressed_at, click, basis, moving: None });
+            self.text_drag = Some(TextDrag { source: DragSource::Document, origin: None, pressed_at, click, basis, moving: None });
             context.notify();
         }
         true
@@ -186,13 +205,14 @@ impl EditorView {
     /// on the screen (TEXTDRAG-014, TEXTDRAG-043).
     fn current_text_drag(&self, app: &App) -> Option<&TextDrag> {
         let drag = self.text_drag.as_ref()?;
-        let peek_view = match drag.source {
-            DragSource::Document => None,
-            DragSource::PeekView if self.has_keyboard_inside() => self.embedded()?.editor.read(app).model(),
+        let basis = match drag.source {
+            DragSource::Document => self.drag_basis(None),
+            DragSource::PeekView if self.has_keyboard_inside() => self.drag_basis(self.embedded()?.editor.read(app).model()),
             DragSource::PeekView => return None,
+            DragSource::OtherDocument => drag.origin.as_ref()?.upgrade()?.read(app).drag_basis(None),
         };
         let is_wanted = self.visibility() == DocumentVisibility::Shown && self.followed_settings.is_on(EditorSwitch::DragAndDropTextEditing);
-        (is_wanted && drag.basis == self.drag_basis(peek_view)).then_some(drag)
+        (is_wanted && drag.basis == basis).then_some(drag)
     }
 
     /// Takes the drag out of the editor, which is drawn anew then, and returns it unless it is over already.
@@ -211,7 +231,8 @@ impl EditorView {
     }
 
     /// Follows the pointer with the button down: takes the text along once the pointer has moved far enough, scrolls near the edges, and finds the place
-    /// under the pointer (TEXTDRAG-001, TEXTDRAG-012, TEXTDRAG-013), or what takes the text there (TEXTDRAG-033).
+    /// under the pointer (TEXTDRAG-001, TEXTDRAG-012, TEXTDRAG-013), or what takes the text there (TEXTDRAG-033). Over the tab of another document the drag
+    /// leaves this one (TEXTDRAG-034).
     fn move_text_drag(&mut self, event: &MouseMoveEvent, window: &Window, context: &mut Context<'_, Self>) -> Option<DragEnd> {
         let mut drag = self.take_text_drag(context)?;
         if event.pressed_button != Some(MouseButton::Left) {
@@ -226,6 +247,11 @@ impl EditorView {
                 self.text_drag = Some(drag);
                 return None;
             }
+            if let Some(to) = self.other_document_at(event.position, drag.source, context) {
+                let transfer = drag.source.transfer_with(event.modifiers);
+                drag.moving = Some(MovingText { pointer: event.position, pane: None, under_pointer: None, place: None, transfer, drop_area: None });
+                return Some(DragEnd::Carry(Box::new(CarriedDrag { drag, from: context.entity(), to })));
+            }
             let pane = self.pane_at(event.position).map_or(last_pane, |under| under.pane);
             self.in_pane(pane, |view| view.scroll_near_edges(event.position));
             let under_pointer = self.place_under(event.position);
@@ -237,6 +263,27 @@ impl EditorView {
         None
     }
 
+    /// Returns the path of the document whose tab is at `position` in the window, when text of `source` can go on into it: any but this one (TEXTDRAG-034).
+    fn other_document_at(&self, position: Point<Pixels>, source: DragSource, app: &App) -> Option<PathBuf> {
+        if source == DragSource::PeekView {
+            return None;
+        }
+        document_tab_at(position, app).filter(|path| path != self.file_path())
+    }
+
+    /// Goes on with `drag`, which comes from the editor `from` of another document (TEXTDRAG-034). Text that comes back to its own document is its own again.
+    fn take_carried_drag(&mut self, mut drag: TextDrag, from: &Entity<Self>, context: &mut Context<'_, Self>) {
+        let origin = drag.origin.take().unwrap_or_else(|| from.downgrade());
+        if origin == context.weak_entity() {
+            drag.source = DragSource::Document;
+        } else {
+            drag.source = DragSource::OtherDocument;
+            drag.origin = Some(origin);
+        }
+        self.text_drag = Some(drag);
+        context.notify();
+    }
+
     /// Ends the drag with the release `event`: returns the click that it was, or the command that drops the text, or `None` where nothing can be dropped
     /// (TEXTDRAG-002, TEXTDRAG-011, TEXTDRAG-014, TEXTDRAG-033).
     fn release_text_drag(&mut self, event: &MouseUpEvent, window: &Window, context: &mut Context<'_, Self>) -> Option<DragEnd> {
@@ -245,7 +292,7 @@ impl EditorView {
             return self.click_of(&drag, context);
         }
         if let Some(area) = text_drop_area_at(event.position, None, window, context) {
-            return Some(DragEnd::Take(area, self.dragged_text(drag.source, context)?));
+            return Some(DragEnd::Take(area, self.dragged_text(&drag, context)?));
         }
         let transfer = drag.source.transfer_with(event.modifiers);
         let place = self.place_under(event.position).filter(|place| self.can_drop(*place, drag.source, transfer))?;
@@ -253,6 +300,7 @@ impl EditorView {
             DragSource::Document => arguments_for(self),
             // Without a path the text is taken from what has the keyboard, which is the peek view.
             DragSource::PeekView => CommandArguments::default().with("toPath", self.file_path().to_string_lossy()),
+            DragSource::OtherDocument => arguments_for(drag.origin?.upgrade()?.read(context)).with("toPath", self.file_path().to_string_lossy()),
         };
         let copy = if transfer == TextTransfer::Copy { "true" } else { "false" };
         let arguments = arguments.with("offset", place.offset.get().to_string()).with("copy", copy);
@@ -262,11 +310,13 @@ impl EditorView {
         }))
     }
 
-    /// Returns the text that is dragged out of `source`, as Copy takes it.
-    fn dragged_text(&self, source: DragSource, app: &App) -> Option<String> {
-        let model = match source {
+    /// Returns the text that `drag` takes along, as Copy takes it.
+    fn dragged_text(&self, drag: &TextDrag, app: &App) -> Option<String> {
+        let origin = drag.origin.as_ref().and_then(WeakEntity::upgrade);
+        let model = match drag.source {
             DragSource::Document => self.model(),
             DragSource::PeekView => self.embedded()?.editor.read(app).model(),
+            DragSource::OtherDocument => origin.as_ref()?.read(app).model(),
         };
         model.map(|dragged_from| dragged_from.copy().text)
     }
@@ -276,6 +326,8 @@ impl EditorView {
         let editor = match drag.source {
             DragSource::Document => context.entity(),
             DragSource::PeekView => self.embedded()?.editor.clone(),
+            // The pointer has moved to get here, so this was no click.
+            DragSource::OtherDocument => return None,
         };
         Some(DragEnd::Click(editor, drag.pressed_at, drag.click))
     }
@@ -309,7 +361,7 @@ impl EditorView {
     fn can_drop(&self, place: DropPlace, source: DragSource, transfer: TextTransfer) -> bool {
         match source {
             DragSource::Document => self.model().is_some_and(|model| !model.is_in_selection(place.offset, transfer)),
-            DragSource::PeekView => true,
+            DragSource::PeekView | DragSource::OtherDocument => true,
         }
     }
 
@@ -488,6 +540,19 @@ fn finish_drag(end: Option<DragEnd>, app: &mut App) {
             tracing::debug!(?outcome, "dragged text was dropped");
         }
         Some(DragEnd::Take(area, text)) => area.take(&text, app),
+        Some(DragEnd::Carry(carried)) => carry_drag(*carried, app),
         None => {}
+    }
+}
+
+/// Brings the document to the front whose tab `carried` has come to, and goes on with the drag there (TEXTDRAG-034). A document without a text ends it.
+fn carry_drag(carried: CarriedDrag, app: &mut App) {
+    let CarriedDrag { drag, from, to } = carried;
+    let path = to.to_string_lossy();
+    let outcome = CommandDispatcher::run(ACTIVATE_DOCUMENT, &CommandArguments::default().with("path", &*path), app);
+    tracing::debug!(?outcome, "text was dragged over the tab of a document");
+    match document_editor(Some(&path), app) {
+        Ok(editor) => editor.update(app, |view, context| view.take_carried_drag(drag, &from, context)),
+        Err(message) => tracing::debug!(message, "the document cannot take dragged text"),
     }
 }

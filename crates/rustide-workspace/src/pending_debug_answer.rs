@@ -47,6 +47,11 @@ pub(crate) enum AnswerPurpose {
         /// How often the session had paused when it asked.
         pause_count: u64,
     },
+    /// Asking for the threads of the paused program, to list them.
+    ListingThreads {
+        /// How often the session had paused when it asked.
+        pause_count: u64,
+    },
     /// Asking for the exception that the program paused at.
     DescribingException {
         /// How often the session had paused when it asked.

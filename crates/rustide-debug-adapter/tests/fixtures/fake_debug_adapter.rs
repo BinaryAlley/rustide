@@ -80,6 +80,10 @@ pub(crate) struct FakeBehavior {
     pub(crate) unanswered: HashSet<String>,
     /// The frames that a debugger which answers by itself lists for a paused thread, the newest first, each as the protocol writes it.
     pub(crate) frames: Vec<Value>,
+    /// The threads that a debugger which answers by itself lists, each as the protocol writes it; empty for the main thread alone.
+    pub(crate) threads: Vec<Value>,
+    /// The frames that a debugger which answers by itself lists for single threads in place of `frames`, by the thread's number.
+    pub(crate) thread_frames: BTreeMap<i64, Vec<Value>>,
     /// The frames that a debugger which answers by itself reads out of the text of an exception, each as the protocol writes it; empty when it reads none.
     pub(crate) frames_from_text: Vec<Value>,
     /// The body with which a debugger that answers by itself answers every request for frames, whatever part was asked for; `None` when it lists `frames`.
@@ -163,6 +167,17 @@ impl FakeDebugAdapter {
     /// protocol writes a frame. Until a test says so they list none.
     pub fn set_frames(&self, frames: Vec<Value>) {
         self.behavior.lock().frames = frames;
+    }
+
+    /// Makes the debuggers that answer by themselves list `threads`, each as the protocol writes a thread. Until a test says so they list the main thread.
+    pub fn set_threads(&self, threads: Vec<Value>) {
+        self.behavior.lock().threads = threads;
+    }
+
+    /// Makes the debuggers that answer by themselves list `frames` for the thread with the number `thread_id`, the newest first, in place of those of
+    /// [`FakeDebugAdapter::set_frames`].
+    pub fn set_frames_of_thread(&self, thread_id: i64, frames: Vec<Value>) {
+        self.behavior.lock().thread_frames.insert(thread_id, frames);
     }
 
     /// Makes the debuggers that answer by themselves read `frames` out of the text of an exception, each as the protocol writes a frame. They list the part

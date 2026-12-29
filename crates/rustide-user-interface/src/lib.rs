@@ -242,6 +242,7 @@ mod package_turns;
 mod path_dialog;
 mod pause_places;
 mod paused_call;
+mod paused_thread;
 mod pin;
 mod place_starter;
 mod pointed_values;
@@ -518,7 +519,7 @@ pub use document_commands::{
     save_document,
 };
 pub use document_editors::{
-    DocumentEditorFactory, DocumentOpener, NewDocumentOpener, active_document, main_document_well, open_document, register_document_editor,
+    DocumentEditorFactory, DocumentOpener, NewDocumentOpener, active_document, document_tab_at, main_document_well, open_document, register_document_editor,
     register_new_document_opener,
 };
 pub use document_edits::{DocumentEdits, DocumentEditsEvent, DocumentEditsFollower};
@@ -658,6 +659,7 @@ pub use path_dialog::PathDialog;
 pub use path_dialog::fail_path_dialogs;
 pub use pause_places::PausePlace;
 pub use paused_call::PausedCall;
+pub use paused_thread::PausedThread;
 pub use place_starter::{PlaceStart, PlaceStartCheck, PlaceStartEnablement, PlaceStarter, register_place_starter};
 pub use pointed_values::{
     PointedText, PointedValue, PointedValueFinder, PointedValuePresence, PointedValueSize, PointedValues, ValueEnding, ValueRequester, register_pointed_values,

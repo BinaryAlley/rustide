@@ -1105,12 +1105,29 @@ questions 17 to 23, question 6 of [breakpoints.md](breakpoints.md) and question 
     DEBUGRUN-153 says.
   - **Stack Frame** has the method of the current call. Its list has the calls of the paused thread, the newest first, and a
     choice does what DEBUGRUN-112 says (decision).
-  - **Thread** has the number of the paused thread, in brackets. Its list and the name of the thread come with the window
-    Threads; until then the box is in the not-implemented red (decision).
+  - **Thread** has the current thread: its number in brackets and its name, `[90944] Left Wing` (observed). A thread without
+    a name has `<No Name>` in its place (observed), and until the debugger has told the threads, the number stands alone.
+    - Its list opens below the box and is as wide as it, with rows of 19 px (observed). It has the threads of the current
+      program in the order in which the debugger tells them, 1,000 at most (limit: decision).
+    - The current thread has `> ` before its number. When that is not the thread in which the program stopped, the latter has
+      `* `. A mark moves its row to the right; there is no column for it (observed).
+    - The highlight begins at the current thread. Up and Down move it alone, Enter and a click choose, and Esc closes the
+      list and changes nothing (observed but for Enter).
+    - **A choice makes that thread the current one** until the program runs on: Stack Frame, Call Stack and everything about
+      variables follow it. Its newest call with a source becomes the current call, whose file opens (observed). A step is
+      then taken by the current thread (decision). The state `debug.session` goes on telling the pause: its `pauseCount` and
+      its `pausedThread` stay (decision). While the calls of a thread are being listed, no other thread can be chosen.
+    - `debug.choose-thread` chooses the thread with the number `thread`. The state `debug.threads` lists them: `id`, `name`
+      when the thread has one, `isCurrent` and `isStopped`, the last for the thread in which the program stopped.
+    - A name is a word of the program. An agent gets it with the permission of DEBUGRUN-082 alone; without it the state has
+      `withheld` in place of the names, and the box and its rows have the numbers alone (decision).
   - While the current program runs, Thread and Stack Frame are empty and dimmed (observed). A list that is open then closes.
-  - `debug.process-list` and `debug.stack-frame-list` open the lists and close them again. The row is the state
+  - `debug.process-list`, `debug.thread-list` and `debug.stack-frame-list` open the lists and close them again. The row is the state
     `shell.second-toolbar`. An agent that may not be told of the current call (DEBUGRUN-117) gets no text for it.
-  - The buttons that flag threads, and the box for lifecycle events, are left out until there are threads to flag (decision).
+  - **Three buttons** stand between Thread and Stack Frame (observed): one flags the current thread, one shows only flagged
+    threads, and one shows only the threads of the current program. None of them does anything yet, so they are in the
+    not-implemented red, and their tips name no shortcut (decision).
+  - The box for lifecycle events is left out (decision).
 
 ### Settings and automation
 
@@ -1301,7 +1318,7 @@ THEMEDARK-308 to THEMEDARK-312.
 - **Closing Rustide or the solution during a session** asks whether to stop it (inferred; DEBUGRUN-028).
 - **Building during a session** is not possible; the commands are dimmed (inferred). One that is run all the same
   fails, says that a program is being debugged, and builds nothing (decision).
-- **Several threads**: the frames shown are those of the thread that paused; changing it is stage 3.
+- **Several threads**: the frames shown are those of the thread that paused, until another one is chosen (DEBUGRUN-168).
 
 ## Out of scope
 

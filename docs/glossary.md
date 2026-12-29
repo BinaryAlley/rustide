@@ -61,7 +61,7 @@ this list (see `docs/technical/templates/RustConventions.md`).
   Like a hint it is no row and only moves the rows below it down.
 - **Embedded editor**: an editor that a feature puts into a row gap of another editor, its **host**, to show a file there (`EmbeddedEditor`). While its
   file is open in a document tab it **follows** that document's text; otherwise it reads the file itself. In a split editor it is in one pane, and
-  the other pane shows the row gap as an **empty room**.
+  the other pane has no row gap.
 - **Embedded box**: a view of a feature in such a row gap that is no editor (`EmbeddedBox`), such as a form about its line. An
   editor has one embedded thing at a time.
 - **Peek view**: the embedded editor of Peek Definition with the strip above it. Each definition peeked in it is an **entry**, shown as a dot.

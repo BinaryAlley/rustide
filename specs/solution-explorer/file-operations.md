@@ -285,10 +285,15 @@ operations must look and work the same.
 
 ### Renaming
 
-- **FILEOP-070** (stage 3) — **In place.** Rename (F2; capture) turns the node's name into a text field in its row, as
-  wide as the text with some room, up to the tree's edge, with the colors of THEMEDARK-283. The icon stays (observed).
-  It is the same text field as elsewhere, with its own undo (UNDOREDO-012). The name in the field begins where the name in
-  the row began, with the frame of the field around it (decision, 2026-12-29).
+- **FILEOP-070** (stage 3) — **In place.** Rename (F2; capture) turns the node's name into a text field in its row, with
+  the colors of THEMEDARK-283. The icon stays, and so do the frame and the fill of the selected row, although the field has
+  the keyboard (observed). It is the same text field as elsewhere, with its own undo (UNDOREDO-012).
+  - **Place** (observed 2026-12-29): the text begins at the same x as the name in the row did and stands 1 px higher. The
+    field begins 4 px left of the text, its frame of 1 px included. It is 17 px high, from the upper edge of the row, whose
+    frame it covers there, and leaves the rest of the row free below it.
+  - **Width** (observed 2026-12-29): the text and 7 px at its right, the frame included. It grows and shrinks with every
+    letter. At the right edge of the tree it is cut off without its right frame, and the text scrolls inside it with the
+    caret; the tree does not scroll to the side.
 - **FILEOP-071** (stage 3) — **Selected at first** is the name without the extension; for a name that begins with its
   only dot, such as `.gitignore`, and for folders, projects and solution folders, the whole text (observed for a file, a
   folder, a project and the solution). A project is edited as the tree shows it, without the extension of its file; the

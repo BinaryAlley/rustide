@@ -71,7 +71,7 @@ fn set_name_field_when_a_row_is_edited_should_leave_the_name_where_it_was() {
     // Arrange
     let mut context = TestAppContext::single();
     let (tree_view, _field, _presses, window) = tree_with_field(&mut context, 5, None);
-    let inset = px(Theme::dark().metrics.dialog_text_box_text_inset.get());
+    let inset = px(Theme::dark().metrics.tree_name_field_text_inset.get());
 
     // Act
     let frame = window.debug_bounds("tree-name-field").expect("the field is drawn");
@@ -83,6 +83,48 @@ fn set_name_field_when_a_row_is_edited_should_leave_the_name_where_it_was() {
     let border = px(1.0);
     assert_eq!(frame.left() + border + inset, name.left(), "{frame:?} around {name:?}");
     assert!(frame.right() > name.right(), "{frame:?} around {name:?}");
+}
+
+/// Covers FILEOP-070: the field begins at the upper edge of the row, over the frame that the selected row keeps, and leaves some of the row free below it.
+#[test]
+fn set_name_field_when_the_edited_row_is_selected_should_stand_at_the_top_of_the_row_and_keep_its_frame() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, _field, _presses, window) = tree_with_field(&mut context, 5, None);
+
+    // Act
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_selected(Some(EDITED_ROW), view_context)));
+    window.run_until_parked();
+
+    // Assert
+    let row = window.debug_bounds("tree-row-2").expect("the row is drawn");
+    let field = window.debug_bounds("tree-name-field").expect("the field is drawn");
+    assert_eq!(window.debug_bounds("tree-row-2-frame"), Some(row), "the frame of the row stays, around all of it");
+    assert_eq!(field.top(), row.top());
+    assert!(field.bottom() < row.bottom(), "{field:?} in {row:?}");
+}
+
+/// Covers FILEOP-070: the field is as wide as its text needs, and at the edge of the tree it is cut off without its right frame.
+#[test]
+fn set_text_when_the_name_is_longer_than_the_tree_is_wide_should_end_the_field_behind_the_edge() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (_tree_view, field, _presses, window) = tree_with_field(&mut context, 5, None);
+    let widths = ["", "R", "Row"].map(|text| {
+        window.update(|_, app| field.update(app, |edited, field_context| edited.set_text(text, field_context)));
+        window.run_until_parked();
+        window.debug_bounds("tree-name-field").map(|bounds| bounds.size.width)
+    });
+
+    // Act
+    window.update(|_, app| field.update(app, |edited, field_context| edited.set_text(&"Long".repeat(100), field_context)));
+    window.run_until_parked();
+
+    // Assert
+    let row = window.debug_bounds("tree-row-2").expect("the row is drawn");
+    let cut = window.debug_bounds("tree-name-field").expect("the field is drawn");
+    assert!(widths.is_sorted_by(|before, after| before < after), "it grows with every letter: {widths:?}");
+    assert_eq!(cut.right(), row.right() + px(1.0), "only its frame is behind the edge");
 }
 
 /// Covers FILEOP-084: while its row is out of view the field has the focus and takes what is typed, without being seen.

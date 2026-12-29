@@ -57,7 +57,7 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
     StateRegistry::register(
         app,
         "shell.second-toolbar",
-        "The second row of the main window's toolbar, in the form of shell.toolbar; empty while there is no such row. During a debugging session it has the boxes with the current program, its thread and its call. The call is left out for an AI agent that may not use its file.",
+        "The second row of the main window's toolbar, in the form of shell.toolbar; empty while there is no such row. During a debugging session it has the boxes with the current program, its thread and its call, and buttons for threads. The call is left out for an AI agent that may not use its file, and the name of the thread for one that may not read what programs write.",
         Rc::new(|reader_app| toolbar_state(&second_row_with_groups(reader_app), reader_app)),
     )?;
     TaskbarButton::register_state(app)?;

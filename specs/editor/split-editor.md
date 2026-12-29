@@ -236,8 +236,7 @@ split made by dragging; the capture does not show a split in half.
   that still has the keyboard when Enter is pressed zooms the pane of that box.
 - **A level that is refused** (EDITOR-042: outside 20 to 400, or no whole number) changes the zoom of neither pane.
 - **A peek view in a split editor whose panes have different zooms** (PEEK-020): its room is as many rows as the view
-  takes at the zoom of the pane that shows it (PEEK-004). The other pane shows the same rows empty (PEEK-021), as
-  high as its own zoom makes them (decision; open question 9). When the split is removed and the other pane stays,
+  takes at the zoom of the pane that shows it (PEEK-004). The other pane has no room for it (PEEK-021). When the split is removed and the other pane stays,
   the room becomes as many rows as the view takes at that pane's zoom.
 - **A press on the split button or on the divider** leaves the keyboard focus where it is, as a press on a toolbar
   button does (observed for the divider, open question 11): typing goes on in the pane that has the focus. Without a drag
@@ -332,7 +331,7 @@ y 93 to 114 of the captures, the text begins at y 115 and the editor ends at y 9
    Capture 2026-12-23-23-00-43.png. A single click on the button did nothing (2026-12-23-23-02-02.png), which matches
    SPLIT-003.
 9. With different zooms in the two panes, how high is the empty room of a peek view in the pane that does not show
-   the view: the same rows, as here, or the same height in pixels, which would take rows of its own for each pane?
+   the view? *Answered 2026-12-29:* it has none (PEEK-021).
 10. After Window > Split, which pane has the caret and the keyboard focus, and where does the divider stand?
     **Observed 2026-12-23:** The lower pane, the editor as it was. Its position box kept the caret (Ln: 150, Ch: 5),
     its caret was drawn, and the Down key pressed next moved that caret (Ln: 151) while the upper box stayed at

@@ -10,7 +10,8 @@ use std::{
 use async_channel::Receiver;
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent,
-    DebuggedThreadId, ExceptionBreaks, LaunchRequest, LeftOutEvent, OutputCategory, PauseReason, SourceFile, ThrownException, VariableScope, VariableSetId,
+    DebuggedThread, DebuggedThreadId, ExceptionBreaks, LaunchRequest, LeftOutEvent, OutputCategory, PauseReason, SourceFile, ThrownException, VariableScope,
+    VariableSetId,
 };
 use rustide_host_protocol::EvaluationStep;
 
@@ -37,6 +38,9 @@ use crate::{
 /// How many of the newest frames of the thread that paused a session asks the debugger for, and the most that it keeps of what the debugger lists
 /// (DEBUGRUN-056).
 pub const LISTED_FRAME_LIMIT: u32 = 1_000;
+
+/// The most threads of the paused program that a session keeps of what the debugger lists (DEBUGRUN-168).
+pub const LISTED_THREAD_LIMIT: usize = 1_000;
 
 /// The most characters of the path of a frame's source. One that has more counts as not known (DEBUGRUN-110).
 const LONGEST_SOURCE_PATH: usize = 4_096;
@@ -92,6 +96,12 @@ pub struct DebugSession {
     evaluations: EvaluationQueue,
     /// What is known of the frames of the thread that paused.
     frames: PausedFrames,
+    /// The threads of the paused program, once the debugger has listed them for this pause (DEBUGRUN-168).
+    listed_threads: Vec<DebuggedThread>,
+    /// Whether the debugger was asked for them in this pause.
+    has_asked_for_threads: bool,
+    /// The thread that was chosen in this pause in place of the one that paused.
+    chosen_thread: Option<DebuggedThreadId>,
     /// The search for the calls of the stopped program, while the debugger is asked for them again at an exception (DEBUGRUN-129).
     replaced_calls: Option<ReplacedCalls>,
     /// The number of the last pause in which no thread was known whose frames could be asked for, until one became known (DEBUGRUN-056).
@@ -180,6 +190,9 @@ impl DebugSession {
             variable_requests: Vec::new(),
             evaluations: EvaluationQueue::default(),
             frames: PausedFrames::Unknown,
+            listed_threads: Vec::new(),
+            has_asked_for_threads: false,
+            chosen_thread: None,
             replaced_calls: None,
             pause_without_thread: None,
             told_left_out: None,
@@ -293,6 +306,79 @@ impl DebugSession {
     /// the debugger has listed them. A pause of which no thread is known has the reason in place of the frames, until the debugger tells of one (DEBUGRUN-056).
     pub const fn frames(&self) -> &PausedFrames {
         &self.frames
+    }
+
+    /// Returns the threads of the paused program in the order in which the debugger lists them, each with its name in one line (DEBUGRUN-168): none while the
+    /// program is not paused, and until the debugger has answered to [`Self::list_threads`].
+    pub fn listed_threads(&self) -> &[DebuggedThread] {
+        &self.listed_threads
+    }
+
+    /// Returns the thread whose frames [`Self::frames`] are: the one that was chosen in this pause, or else the one that paused; `None` while the program is
+    /// not paused, and when the debugger named none.
+    pub fn current_thread(&self) -> Option<DebuggedThreadId> {
+        self.chosen_thread.or_else(|| self.stopped_thread())
+    }
+
+    /// Returns the thread in which the program has paused; `None` while it is not paused, and when the debugger named none.
+    pub const fn stopped_thread(&self) -> Option<DebuggedThreadId> {
+        if let DebugSessionState::Paused { thread_id, .. } = &self.state { *thread_id } else { None }
+    }
+
+    /// Returns whether another thread than the one that paused was chosen in this pause.
+    pub const fn has_chosen_thread(&self) -> bool {
+        self.chosen_thread.is_some()
+    }
+
+    /// Returns whether the threads of this pause can be asked for and were not. That is so once the frames are known, which are needed first.
+    pub fn should_list_threads(&self) -> bool {
+        let is_paused = matches!(self.state, DebugSessionState::Paused { .. });
+        is_paused && !self.is_resuming && !self.has_asked_for_threads && self.frames != PausedFrames::Unknown
+    }
+
+    /// Asks the debugger for the threads of the paused program (DEBUGRUN-168). [`DebugSessionEvent::ThreadsChanged`] tells that they are there. When the
+    /// debugger refuses, there are none in this pause.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugSessionError::NotPaused`] when the program is not paused.
+    pub fn list_threads(&mut self) -> Result<DebugSessionStep, DebugSessionError> {
+        if !matches!(self.state, DebugSessionState::Paused { .. }) {
+            return Err(DebugSessionError::NotPaused { state: self.state.clone() });
+        }
+        self.has_asked_for_threads = true;
+        let mut step = DebugSessionStep::default();
+        self.ask_about_pause(AdapterRequest::Threads, AnswerPurpose::ListingThreads { pause_count: self.pause_count }, &mut step);
+        Ok(step)
+    }
+
+    /// Makes `thread_id` the current thread until the program runs on, and asks the debugger for its frames, which [`DebugSessionEvent::FramesChanged`] tells
+    /// (DEBUGRUN-168). What was asked about variables is cancelled. The program stays in the same pause, and its next step is one of this thread. Nothing
+    /// changes when it is the current thread already.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugSessionError::NotPaused`] when the program is not paused, [`DebugSessionError::AlreadyResuming`] when it is to run on already,
+    /// [`DebugSessionError::StillListingCalls`] while the calls of a thread are being listed, and [`DebugSessionError::NoSuchThread`] when the debugger has
+    /// not listed the thread. Nothing changes then.
+    pub fn choose_thread(&mut self, thread_id: DebuggedThreadId) -> Result<DebugSessionStep, DebugSessionError> {
+        self.check_can_evaluate()?;
+        if self.current_thread() == Some(thread_id) {
+            return Ok(DebugSessionStep::default());
+        }
+        if !self.listed_threads.iter().any(|thread| thread.id == thread_id) {
+            return Err(DebugSessionError::NoSuchThread { thread_id });
+        }
+        if self.frames == PausedFrames::Unknown || self.has_yet_to_look_around() {
+            return Err(DebugSessionError::StillListingCalls);
+        }
+        self.cancel_variables();
+        self.chosen_thread = (self.stopped_thread() != Some(thread_id)).then_some(thread_id);
+        self.frames = PausedFrames::Unknown;
+        let mut step = DebugSessionStep::default();
+        step.events.push(DebugSessionEvent::FramesChanged);
+        self.ask_for_frames(thread_id, &mut step);
+        Ok(step)
     }
 
     /// Returns the name of the module that the frames call `module_id`, in one line (DEBUGRUN-050); `None` when the debugger has not told of it. A module that
@@ -780,19 +866,14 @@ impl DebugSession {
         }
     }
 
-    /// Returns the thread by which the paused program is let run: the one that paused, or one that the debugger told before.
+    /// Returns the thread by which the paused program is let run: the one that was chosen, the one that paused, or one that the debugger told before.
     ///
     /// # Errors
     ///
     /// Returns why the program cannot be let run now.
     fn thread_to_run_by(&self) -> Result<DebuggedThreadId, DebugSessionError> {
-        let DebugSessionState::Paused { thread_id: paused_thread, .. } = &self.state else {
-            return Err(DebugSessionError::NotPaused { state: self.state.clone() });
-        };
-        if self.is_resuming {
-            return Err(DebugSessionError::AlreadyResuming);
-        }
-        paused_thread.or_else(|| self.threads.first().copied()).ok_or(DebugSessionError::NoThreadKnown)
+        self.check_can_evaluate()?;
+        self.current_thread().or_else(|| self.threads.first().copied()).ok_or(DebugSessionError::NoThreadKnown)
     }
 
     /// Lets the paused program run by `thread_id` as `wish` says: at once, or as soon as the breakpoints where it stands were looked at. What was asked about
@@ -878,7 +959,7 @@ impl DebugSession {
         Ok(step)
     }
 
-    /// Checks that something can be evaluated.
+    /// Checks that the program is paused and stays so, by which something can be evaluated.
     ///
     /// # Errors
     ///
@@ -1040,7 +1121,8 @@ impl DebugSession {
             && self.is_resuming
         {
             let stopped = DebuggerStop { reason: *reason, thread_id: *thread_id, text: text.clone() };
-            self.left_pause = Some(LeftPause { stopped, elapsed_time: self.elapsed_time, exception: self.exception.clone() });
+            self.left_pause =
+                Some(LeftPause { stopped, elapsed_time: self.elapsed_time, exception: self.exception.clone(), chosen_thread: self.chosen_thread });
         }
         self.run_on(step);
         self.begin_look_for_standstill(step);
@@ -1049,14 +1131,15 @@ impl DebugSession {
     /// Takes that the program is in the pause `left` again, which it had left only in the words of the debugger, and asks anew for what the session no longer
     /// knows of it (DEBUGRUN-076).
     fn return_to(&mut self, left: LeftPause, step: &mut DebugSessionStep) {
-        let LeftPause { stopped: DebuggerStop { reason, thread_id, text }, elapsed_time, exception } = left;
+        let LeftPause { stopped: DebuggerStop { reason, thread_id, text }, elapsed_time, exception, chosen_thread } = left;
         self.standstill.end();
         self.state = DebugSessionState::Paused { reason, thread_id, text };
         self.elapsed_time = elapsed_time;
         let is_told = exception.is_some();
         self.exception = exception;
+        self.chosen_thread = chosen_thread;
         step.events.push(DebugSessionEvent::StateChanged);
-        self.ask_for_frames_of_pause(thread_id, step);
+        self.ask_for_frames_of_pause(chosen_thread.or(thread_id), step);
         if reason == PauseReason::Exception && !is_told {
             self.ask_for_exception(thread_id, step);
         }
@@ -1099,6 +1182,7 @@ impl DebugSession {
                 let frames = listed_frames(response);
                 self.take_frames(pause_count, frames, step);
             }
+            AnswerPurpose::ListingThreads { pause_count } => self.take_threads(pause_count, response, step),
             AnswerPurpose::DescribingException { pause_count } => {
                 if self.is_of_this_pause(pause_count)
                     && let AdapterResponse::Exception(thrown) = response
@@ -1136,6 +1220,17 @@ impl DebugSession {
         }
     }
 
+    /// Keeps the threads that `response` lists, at most [`LISTED_THREAD_LIMIT`], when they were asked for in the present pause (DEBUGRUN-168).
+    fn take_threads(&mut self, pause_count: u64, response: AdapterResponse, step: &mut DebugSessionStep) {
+        if self.is_of_this_pause(pause_count)
+            && let AdapterResponse::Threads(threads) = response
+        {
+            let kept = threads.into_iter().take(LISTED_THREAD_LIMIT);
+            self.listed_threads = kept.map(|thread| DebuggedThread { id: thread.id, name: in_one_line(&thread.name) }).collect();
+            step.events.push(DebugSessionEvent::ThreadsChanged);
+        }
+    }
+
     /// Keeps `frames` as what is known of the frames, when they are of the pause that the program is in: `pause_count` says after which pause they were
     /// asked for. At an exception the debugger is asked again when they are not the calls of the stopped program (DEBUGRUN-129).
     fn take_frames(&mut self, pause_count: u64, frames: PausedFrames, step: &mut DebugSessionStep) {
@@ -1159,10 +1254,13 @@ impl DebugSession {
     }
 
     /// Takes `frames`, an answer about the frames of the present pause, into the search for the calls of the stopped program, which only a pause at an
-    /// exception needs (DEBUGRUN-129).
+    /// exception needs, and only for the thread that threw it (DEBUGRUN-129).
     fn search_calls(&mut self, frames: PausedFrames) -> CallSearch {
         if let Some(replaced) = self.replaced_calls.take() {
             return replaced.take(frames);
+        }
+        if self.has_chosen_thread() {
+            return CallSearch::Over(frames);
         }
         let DebugSessionState::Paused { reason: PauseReason::Exception, thread_id, .. } = &self.state else { return CallSearch::Over(frames) };
         match thread_id.or_else(|| self.threads.first().copied()) {
@@ -1204,9 +1302,15 @@ impl DebugSession {
         step.events.push(DebugSessionEvent::StateChanged);
     }
 
-    /// Forgets the time, the frames and the exception, which hold only while the program stands still, and says so for the last two when they were known.
+    /// Forgets the time, the threads, the frames and the exception, which hold only while the program stands still, and says so for the last three when they
+    /// were known.
     fn forget_pause(&mut self, step: &mut DebugSessionStep) {
         self.elapsed_time = None;
+        self.has_asked_for_threads = false;
+        self.chosen_thread = None;
+        if !mem::take(&mut self.listed_threads).is_empty() {
+            step.events.push(DebugSessionEvent::ThreadsChanged);
+        }
         if self.frames != PausedFrames::Unknown {
             self.frames = PausedFrames::Unknown;
             step.events.push(DebugSessionEvent::FramesChanged);
@@ -1272,7 +1376,8 @@ impl DebugSession {
                 self.leave_exception_untold(pause_count, format!("The debugger did not tell the exception: {message}"), step);
             }
             // How far a step has come is not known then, which counts only when a breakpoint interrupts it. An evaluation takes its answers itself.
-            AnswerPurpose::CountingCalls { .. } | AnswerPurpose::Evaluating { .. } => {}
+            // Without the threads, the number of the current one is known all the same.
+            AnswerPurpose::CountingCalls { .. } | AnswerPurpose::Evaluating { .. } | AnswerPurpose::ListingThreads { .. } => {}
             AnswerPurpose::Deciding { decision } => self.take_decision_answer(decision, Err(message), step),
             AnswerPurpose::LookingForStandstill { look } => self.note_standstill(|standstill| standstill.take_refusal(look), step),
             AnswerPurpose::ListingScopes { pause_count, frame_id } => {

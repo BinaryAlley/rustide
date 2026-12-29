@@ -17,7 +17,7 @@ use crate::{
     open_menu::OpenMenu,
     row_argument::{CHARACTER_PARAMETER, FILE_PARAMETER, GROUP_PARAMETER, LINE_PARAMETER, RowArgument},
     words_dialog::open_words_dialog,
-    words_form::WordsPurpose,
+    words_form::{WordsForm, WordsPurpose},
 };
 
 /// Debug > Windows > Breakpoints: shows the window.
@@ -76,6 +76,10 @@ pub(crate) const ADD_TO_GROUP: CommandId = CommandId::new("breakpoints.add-to-gr
 pub(crate) const EDIT_LABELS: CommandId = CommandId::new("breakpoints.edit-labels");
 /// The dialogs: types into the text box.
 pub(crate) const SET_DIALOG_TEXT: CommandId = CommandId::new("breakpoints.set-dialog-text");
+/// The dialog for labels: Add (BREAKPOINT-069).
+pub(crate) const ADD_DIALOG_LABEL: CommandId = CommandId::new("breakpoints.add-dialog-label");
+/// The dialog for labels: the check box of one.
+pub(crate) const TOGGLE_DIALOG_LABEL: CommandId = CommandId::new("breakpoints.toggle-dialog-label");
 /// The dialogs: OK.
 pub(crate) const CONFIRM_DIALOG: CommandId = CommandId::new("breakpoints.confirm-dialog");
 /// The dialogs: Cancel.
@@ -135,6 +139,12 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[text_parameter(
 /// The input of [`SET_DIALOG_TEXT`].
 const DIALOG_TEXT_PARAMETERS: &[CommandParameter] =
     &[text_parameter("text", "What the text box of the open dialog holds then: the name of a group, or labels with commas between them. It has to be given.")];
+
+/// The input of [`TOGGLE_DIALOG_LABEL`].
+const DIALOG_LABEL_PARAMETERS: &[CommandParameter] = &[text_parameter(
+    "label",
+    "The label in the open dialog, whatever its capitals. A checked one is taken from the breakpoints then, and any other one is given to them. It has to be given.",
+)];
 
 /// The inputs of [`SORT`].
 const SORT_PARAMETERS: &[CommandParameter] = &[
@@ -366,6 +376,12 @@ fn register_dialog_commands(app: &mut App, view: &Entity<BreakpointsView>) -> Re
     let set_text = acting(view, |this, arguments, context| this.set_dialog_text(argument(arguments, "text")?, context));
     let text_command = Command::new(SET_DIALOG_TEXT, "Set Text of Breakpoints Dialog").with_parameters(DIALOG_TEXT_PARAMETERS);
     CommandDispatcher::register(app, text_command, Some(set_text))?;
+    let add_label = acting(view, |this, _, context| this.add_dialog_label(context));
+    CommandDispatcher::register(app, Command::new(ADD_DIALOG_LABEL, "Add Label in Breakpoints Dialog"), Some(add_label))?;
+    enable_when(app, view, &[ADD_DIALOG_LABEL], |this, asked_app| this.form(asked_app).is_some_and(WordsForm::can_add_label));
+    let toggle_label = acting(view, |this, arguments, context| this.toggle_dialog_label(argument(arguments, "label")?, context));
+    let toggle_command = Command::new(TOGGLE_DIALOG_LABEL, "Check or Uncheck Label in Breakpoints Dialog").with_parameters(DIALOG_LABEL_PARAMETERS);
+    CommandDispatcher::register(app, toggle_command, Some(toggle_label))?;
     let confirm = acting(view, |this, _, context| this.confirm_dialog(context));
     CommandDispatcher::register(app, Command::new(CONFIRM_DIALOG, "OK in Breakpoints Dialog"), Some(confirm))?;
     let cancel = acting(view, |this, _, context| this.close_dialog(context));

@@ -7,12 +7,13 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, Context, Entity, EventEmitter, Subscription};
+use gpui::{App, Context, Entity, EventEmitter, Pixels, Point, Subscription};
 use rustide_platform::{is_same_path, plain_path};
 use serde_json::{Value, json};
 
 use crate::{
     DocumentEntry, DocumentError, DocumentFocus, DocumentVisibility, OpenedAs, ReadingTurns, SettingsRegistry, SolutionService, TabLayout,
+    document_tab::TabBounds,
     document_well_settings::{INSERT_NEW_TABS_TO_THE_RIGHT, OPEN_NEW_FILES_AS_PREVIEW, PINNED_TABS_HAVE_THEIR_OWN_ROW},
     returning_document::ReturningDocument,
     tab_color::TabColor,
@@ -112,6 +113,8 @@ pub struct DocumentWell {
     tab_layout: TabLayout,
     /// The tabs as the tab strip last drew them.
     drawn: DrawnTabs,
+    /// Where the tab strip drew each tab in the last frame.
+    tab_places: TabBounds,
     /// Whether the list of every open document is open (DOCWELL-016).
     is_tab_list_open: bool,
     /// The hint shown the first time the tabs overflow one row.
@@ -133,6 +136,16 @@ impl DocumentWell {
     /// Creates an empty document well.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Returns where the tab strip draws each tab, which it keeps up to date.
+    pub(crate) fn tab_places(&self) -> TabBounds {
+        Rc::clone(&self.tab_places)
+    }
+
+    /// Returns the path of the document whose tab is drawn at `position` in the window of the tab strip.
+    pub(crate) fn tab_at(&self, position: Point<Pixels>) -> Option<PathBuf> {
+        self.tab_places.borrow().iter().find(|(_, bounds)| bounds.contains(&position)).map(|(path, _)| path.clone())
     }
 
     /// Returns the open documents in tab order.

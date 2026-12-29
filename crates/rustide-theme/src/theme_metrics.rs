@@ -621,6 +621,12 @@ pub struct ThemeMetrics {
     pub dialog_text_box_height: LogicalPixels,
     /// The space between the left border of a text box in a dialog and its text.
     pub dialog_text_box_text_inset: LogicalPixels,
+    /// The height of the field in which the name of a tree row is edited, its frame included (FILEOP-070).
+    pub tree_name_field_height: LogicalPixels,
+    /// The space between the frame of that field and its text.
+    pub tree_name_field_text_inset: LogicalPixels,
+    /// The space between the end of the text of that field and its right frame, the caret included.
+    pub tree_name_field_room: LogicalPixels,
     /// The width of the dialog that asks for a line number (GOTOLINE-002).
     pub go_to_line_dialog_width: LogicalPixels,
     /// The width of the dialog for a new item (FILEOP-021).
@@ -1090,6 +1096,14 @@ pub struct ThemeMetrics {
     pub breakpoints_search_box_width: LogicalPixels,
     /// The dialogs of the Breakpoints window (THEMEDARK-662).
     pub breakpoints_dialog_width: LogicalPixels,
+    /// The width of the dialog for the labels of breakpoints (THEMEDARK-663).
+    pub breakpoint_labels_dialog_width: LogicalPixels,
+    /// The space around the content of that dialog.
+    pub breakpoint_labels_inset: LogicalPixels,
+    /// The height of the list in that dialog, its border included.
+    pub breakpoint_labels_list_height: LogicalPixels,
+    /// The width of the button that adds a label there.
+    pub breakpoint_labels_add_width: LogicalPixels,
     /// The column of the Call Stack with the marks at the left of a row; Name has what is left (THEMEDARK-721, as the two below).
     pub call_stack_mark_width: LogicalPixels,
     /// Its column Language.

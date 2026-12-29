@@ -702,7 +702,9 @@ const SECOND_ROW: &str = "shell.second-toolbar";
 
 /// Returns the field `field` of the boxes Process, Thread and Stack Frame, or nothing while they are not there.
 fn boxes(shell: &BuildShell, field: &str) -> Vec<Value> {
-    shell.state(SECOND_ROW).as_array().into_iter().flatten().map(|item| item.get(field).cloned().unwrap_or_default()).collect()
+    let row = shell.state(SECOND_ROW);
+    let boxes = row.as_array().into_iter().flatten().filter(|item| item["kind"] == "dropDownBox");
+    boxes.map(|item| item.get(field).cloned().unwrap_or_default()).collect()
 }
 
 /// Covers DEBUGRUN-011, DEBUGRUN-168 and MAINWIN-052: the second row is there during a session alone. While the programs run it names the current one, and

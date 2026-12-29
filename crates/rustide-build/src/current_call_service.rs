@@ -28,7 +28,7 @@ static CURRENT_CALL: TextMarkKind = TextMarkKind {
 /// Shows the call of each frame that somebody makes the current one: it brings the document of the call to the front with the caret at the call, and marks it
 /// there until another frame is chosen, the program runs on or the session ends. The newest frame has no call but the next statement, which the
 /// [`NextStatementService`] shows. When code without a source threw the exception that the program is paused at, it makes the newest frame with a source the
-/// current one (DEBUGRUN-126).
+/// current one (DEBUGRUN-126), and so it does when somebody has chosen a thread (DEBUGRUN-168).
 pub(crate) struct CurrentCallService {
     /// The open documents.
     documents: Entity<DocumentWell>,
@@ -38,7 +38,7 @@ pub(crate) struct CurrentCallService {
     next_statement: Entity<NextStatementService>,
     /// The call that is shown.
     shown: Option<ShownCall>,
-    /// The number of the pause at an exception for which a frame was looked for already.
+    /// The number of the pause at an exception, or of the choice of a thread, for which a frame was looked for already.
     looked_for_in: Option<u64>,
 }
 
@@ -57,12 +57,13 @@ impl CurrentCallService {
         self.choose_frame_with_source(context);
     }
 
-    /// Makes the newest frame with a source the current one, once in each pause at an exception and only when the newest frame of all has none (DEBUGRUN-126).
+    /// Makes the newest frame with a source the current one, once in each pause at an exception (DEBUGRUN-126) and once for each thread that is chosen
+    /// (DEBUGRUN-168), and only when the newest frame of all has none.
     /// It does so for the one for whom the program was let run, so that an agent gets no file opened that it may not use (DEBUGRUN-081).
     fn choose_frame_with_source(&mut self, context: &mut Context<'_, Self>) {
         let debug = self.debug.read(context);
         let Some((pause, PausedFrames::Listed { frames, .. })) = debug.paused_frames() else { return };
-        if self.looked_for_in.is_some() || debug.thrown_exception().is_none() {
+        if self.looked_for_in.is_some() || (debug.thrown_exception().is_none() && !debug.is_thread_chosen()) {
             return;
         }
         // Somebody can have chosen another frame before the debugger told of the exception.

@@ -389,10 +389,23 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-068** (stage 1) — **Add to Breakpoint Group ▸** holds New breakpoint group... (operator's capture), which
   opens the dialog and puts the selected breakpoints into the group; below a separator a row for each group, with a check
   mark at the one that all selected breakpoints are in; and, when one of them is in a group, No group (decision).
-- **BREAKPOINT-069** (stage 1) — **Edit labels...** opens the dialog Edit Breakpoint Labels, with a text box that holds the
-  labels which all selected breakpoints have, a comma between two, and OK and Cancel (decision; no capture). OK gives every
-  one of them the labels in the box and takes from it those that were taken out of the box; its other labels stay. A label
-  is 1 to 100 characters without a comma or a line break; a breakpoint has at most 20, each once, whatever its capitals.
+- **BREAKPOINT-069** (stage 1) — **Edit labels...** opens the dialog Edit breakpoint labels (observed 2026-12-29, open
+  question 4), drawn in Rustide's theme (THEMEDARK-663). From the top: "New label:" with an empty text box that has the
+  focus and the button Add at its right; "Existing labels:" with a list of every label that a breakpoint has, by name, each
+  with a check box; OK and Cancel.
+  - **The check boxes** (observed for one breakpoint; decision for several): checked for a label that all selected
+    breakpoints have, filled for one that some of them have, unchecked for the others. A click on the check box, or Space on
+    the row that the arrow keys chose, takes a checked label away and gives any other one to all of them.
+  - **Add** puts the text into the list as the last label, checked, and empties the box (observed). A label that is in the
+    list already, whatever its capitals, is checked there. A comma stands between two labels (decision). Add is dimmed
+    while the box has no text that can be a label (observed for the empty box).
+  - **OK**, and Enter in the box, give a text in the box as Add does, and then every selected breakpoint the checked labels.
+    They take the unchecked ones from it, and leave a filled one as it is. Nothing changes before (all observed for one
+    breakpoint). OK is dimmed while the text in the box cannot be used.
+  - A label is 1 to 100 characters without a comma or a line break; a breakpoint has at most 20, each once, whatever its
+    capitals. A label that no breakpoint has any more is not in the list (decision).
+  - An agent finds in the list the labels of the breakpoints that it is given and those that were added in the dialog
+    (BREAKPOINT-076); for another one it is told that there is no such label.
 - **BREAKPOINT-070** (stage 1) — **Many breakpoints** (decision). With 10,000 breakpoints the list scrolls as with ten:
   only the rows in view are drawn, and every change of many at once costs one pass over them. Typing in a document with
   breakpoints marks the breakpoints of that document again and those of no other, during a debugging session as well as
@@ -476,6 +489,7 @@ those of [running-and-stepping.md](running-and-stepping.md).
   | `breakpoints.open-new-menu`, `breakpoints.open-columns-menu` | |
   | `breakpoints.add-to-new-group`, `breakpoints.add-to-group` | `group` for the second; an empty one means no group |
   | `breakpoints.set-dialog-text`, `breakpoints.confirm-dialog`, `breakpoints.cancel-dialog` | `text` for the first; for the dialogs of BREAKPOINT-067 and BREAKPOINT-069 |
+  | `breakpoints.add-dialog-label`, `breakpoints.toggle-dialog-label` | `label` for the second; Add and the check boxes of the dialog of BREAKPOINT-069 |
   | `breakpoints.export-shown`, `breakpoints.export-selected`, `breakpoints.import` | `path`, or nothing for the dialog. An existing file is not replaced by a path given here |
 
   The rows of the menu of the dot are `debug.edit-breakpoint-labels`, `debug.add-to-new-breakpoint-group`,
@@ -483,7 +497,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-075** (stage 1) — **The state** `breakpoints.window` (decision): the toolbar, the text of the search box, the
   columns in the order shown with their widths, the sorting, the first 200 rows and the number of all of them (`rowCount`;
   a search brings the others into reach), the text in place of rows, the menu of a row, and the open dialog with its text
-  and whether OK can be pressed. A row of a breakpoint has its file, line and character, the texts of its columns, its
+  and whether OK can be pressed, and in that of the labels whether Add can, the first 200 labels, each `on`, `some` or `off`, and
+  the number of them (`labelCount`). A row of a breakpoint has its file, line and character, the texts of its columns, its
   level, and whether it is enabled and selected; the row of a group has its name, whether all, some or none of its
   breakpoints are enabled, and whether it is open and selected. In `debug.breakpoints` a breakpoint has `labels` and `group` where it has any.
 - **BREAKPOINT-076** (stage 1) — **Agents in the window** (decision; BREAKPOINT-055). An agent finds in both states only the

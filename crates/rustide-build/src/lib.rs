@@ -76,6 +76,7 @@ mod startup_page_commands;
 mod startup_page_dialog;
 mod startup_state;
 mod symbol_checksums;
+mod thread_commands;
 mod waiting_place;
 mod work_kind;
 

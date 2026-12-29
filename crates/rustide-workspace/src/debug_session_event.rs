@@ -9,8 +9,10 @@ use crate::ExpressionAnswer;
 pub enum DebugSessionEvent {
     /// The session is in another state, or more is known of its program: read it from the session.
     StateChanged,
-    /// What the session knows of the frames of the thread that paused changed.
+    /// What the session knows of the frames of the current thread changed.
     FramesChanged,
+    /// What the session knows of the threads of the paused program changed.
+    ThreadsChanged,
     /// What the session knows of the exception that the program paused at changed.
     ExceptionChanged,
     /// What the session knows of breakpoints changed: which there are, or what the debugger says about one.

@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     mem,
     path::Path,
 };
@@ -13,13 +13,14 @@ use rustide_user_interface::{
     BreakpointId, BreakpointService, ColumnSorting, CommandDispatcher, DebugService, FileAccess, ListRows as _, ListSelection, ListedBreakpoint,
     SelectionChange, SettingsRegistry, drop_in_background,
 };
-use rustide_workspace::has_label;
+use serde_json::Value;
 
 use crate::{
     breakpoint_column::{BreakpointColumn, COLUMNS_SETTING},
     breakpoint_commands::needed_to_switch_on,
     breakpoint_glyph::{BreakpointGlyph, GlyphState},
     breakpoint_rows::{BreakpointRow, BreakpointRowKey, BreakpointRows, GroupNumbers, RowView, ShownBreakpoint},
+    label_row::{LabelCheck, LabelRow},
     open_menu::OpenMenu,
     words_form::{WordsForm, WordsOutcome, WordsPurpose},
 };
@@ -406,15 +407,62 @@ impl BreakpointsView {
         context.notify();
     }
 
-    /// Returns the labels that all of the breakpoints `ids` have.
-    pub(crate) fn shared_labels(&self, ids: &[BreakpointId], app: &App) -> Vec<String> {
+    /// Returns every label that a breakpoint has, by name, checked as the breakpoints `ids` have it (BREAKPOINT-069).
+    fn label_rows(&self, ids: &[BreakpointId], app: &App) -> Vec<LabelRow> {
         let wanted: HashSet<BreakpointId> = ids.iter().copied().collect();
-        let mut chosen = self.service.read(app).all().iter().filter(|listed| wanted.contains(&listed.id));
-        let mut shared = chosen.next().map_or_default(|first| first.breakpoint.labels.clone());
-        for listed in chosen {
-            shared.retain(|label| has_label(&listed.breakpoint.labels, label));
+        // The name in small letters, the name as it is written first, and how many of the wanted breakpoints have it.
+        let mut known: BTreeMap<String, (&str, usize)> = BTreeMap::new();
+        for listed in self.service.read(app).all() {
+            let is_wanted = wanted.contains(&listed.id);
+            for label in &listed.breakpoint.labels {
+                let (_, count) = known.entry(label.to_lowercase()).or_insert((label.as_str(), 0));
+                *count = count.saturating_add(usize::from(is_wanted));
+            }
         }
-        shared
+        known.into_values().map(|(label, count)| LabelRow::new(label.to_owned(), LabelCheck::of(count, wanted.len()))).collect()
+    }
+
+    /// Returns the labels, in small letters, of the breakpoints that an agent is given, or `None` for whoever is given all (BREAKPOINT-076).
+    fn labels_given(&self, app: &App) -> Option<HashSet<String>> {
+        if FileAccess::now(app).is_unrestricted() {
+            return None;
+        }
+        let service = self.service.read(app);
+        let mut usable = UsableFiles::now(service, app);
+        let given = service.all().iter().filter(|listed| usable.has(listed));
+        Some(given.flat_map(|listed| &listed.breakpoint.labels).map(|label| label.to_lowercase()).collect())
+    }
+
+    /// Returns the open dialog as state (BREAKPOINT-075), or `None` when none is open or it is about a breakpoint that is not given.
+    pub(crate) fn form_state(&self, app: &App) -> Option<Value> {
+        self.form(app).map(|form| form.state(self.labels_given(app).as_ref()))
+    }
+
+    /// Puts what the box of the dialog holds into its list of labels, checked (BREAKPOINT-069).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no dialog is open, or why the text is no label.
+    pub(crate) fn add_dialog_label(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.form(context).ok_or(NO_DIALOG)?;
+        let form = self.form.as_mut().ok_or(NO_DIALOG)?;
+        form.add_label()?;
+        context.notify();
+        Ok(())
+    }
+
+    /// Turns the check box of `label` in the dialog around (BREAKPOINT-069).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no dialog is open, or that it has no such label.
+    pub(crate) fn toggle_dialog_label(&mut self, label: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.form(context).ok_or(NO_DIALOG)?;
+        let given = self.labels_given(context);
+        let form = self.form.as_mut().ok_or(NO_DIALOG)?;
+        form.toggle_label(label, given.as_ref())?;
+        context.notify();
+        Ok(())
     }
 
     /// Returns the open dialog, unless it is about a breakpoint that is not given.
@@ -496,7 +544,7 @@ impl BreakpointsView {
     pub(crate) fn new_form(&self, purpose: WordsPurpose, ids: Vec<BreakpointId>, app: &App) -> WordsForm {
         let labels = match purpose {
             WordsPurpose::NewGroup => Vec::new(),
-            WordsPurpose::Labels => self.shared_labels(&ids, app),
+            WordsPurpose::Labels => self.label_rows(&ids, app),
         };
         WordsForm::new(purpose, ids, labels)
     }

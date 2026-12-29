@@ -48,6 +48,35 @@ fn state_when_an_agent_reads_it_should_say_nothing_of_other_files() {
     assert!(text.contains("Both") && !text.contains("Theirs") && !text.contains("Safe.cs"), "{text}");
 }
 
+/// Covers BREAKPOINT-069 and BREAKPOINT-076: the list of labels tells an agent nothing of a label that only breakpoints outside its folders have, while a
+/// person sees it, and the agent cannot check it. Adding the same label in the dialog is no different from adding a new one.
+#[test]
+fn edit_labels_when_an_agent_asks_should_say_nothing_of_the_labels_of_other_files() {
+    // Arrange
+    let shell = shell_with_one_outside("Theirs").expect("the shell can be set up");
+    let outside = shell.files.path("Outside/Safe.cs");
+    for (path, label) in [(shell.cart(), "ours"), (outside, "secret")] {
+        shell.run_at("debug.edit-breakpoint-labels", &path, 5);
+        shell.run("breakpoints.set-dialog-text", &[("text", label)]);
+        shell.run("breakpoints.confirm-dialog", &[]);
+    }
+    shell.run_at("debug.edit-breakpoint-labels", &shell.cart(), 5);
+    let labels = |state: &Value| state.pointer("/dialog/labels").cloned().unwrap_or_default();
+
+    // Act
+    let (told, seen) = (agent_state(&shell), shell.state("breakpoints.window"));
+    let toggled = ["secret", "missing"].map(|label| shell.run_for(AGENT, "breakpoints.toggle-dialog-label", &[("label", label)]));
+    shell.run_for(AGENT, "breakpoints.set-dialog-text", &[("text", "secret")]);
+    let added = shell.run_for(AGENT, "breakpoints.add-dialog-label", &[]);
+
+    // Assert
+    assert_eq!((labels(&told), told.pointer("/dialog/labelCount")), (json!([{ "label": "ours", "check": "on" }]), Some(&json!(1))));
+    assert_eq!(labels(&seen).as_array().map(Vec::len), Some(2));
+    assert!(matches!(&toggled[0], CommandOutcome::Failed { .. }) && toggled[0] == toggled[1], "{toggled:?}");
+    assert_eq!(added, CommandOutcome::Completed);
+    assert_eq!(labels(&agent_state(&shell)).as_array().map(Vec::len), Some(2));
+}
+
 /// Covers BREAKPOINT-076: a breakpoint and a group that an agent is not given are refused in the words for ones that do not exist.
 #[test]
 fn commands_when_an_agent_names_what_it_is_not_given_should_refuse_as_if_there_were_none() {

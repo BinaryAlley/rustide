@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     AgentPermissions, BreakpointService, ChosenFrame, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, DebuggedExpression,
     DebuggedModule, DebuggedProgram, DebuggedProgramEvent, DebuggedVariables, ExitFinisher, ExitWork, FileAccess, MarkNote, OutputService, PausedCall,
-    READ_PROGRAM_OUTPUT, RunPlace, StateRegistry, StatusMessage,
+    PausedThread, READ_PROGRAM_OUTPUT, RunPlace, StateRegistry, StatusMessage,
     frame_destinations::FrameDestinations,
     program_group::{ProgramAction, ProgramGroup, ProgramStanding, ProgramView},
     refresh_main_window_overlays, register_exit_work,
@@ -99,6 +99,10 @@ impl Global for MainDebug {}
 ///   one with [`DebugService::choose_frame`]. The observers are told, and read it with [`DebugService::current_frame`] (VARIABLES-060). Each choice is also
 ///   emitted as a [`ChosenFrame`], for what brings the source of the call into view. The service does not know which files an agent may use: a command that
 ///   chooses a call for somebody checks that first (DEBUGRUN-117).
+/// - The current thread is the one that paused, until a feature lets the user choose another one of [`DebugService::threads`] with
+///   [`DebugService::choose_thread`]. Its calls take the place of the others under a new number of [`DebugService::paused_frames`], so that whoever shows
+///   something of a call follows a chosen thread as it follows a pause. Whoever shows the threads has them listed with [`DebugService::list_threads`]
+///   (DEBUGRUN-168).
 /// - An agent is told nothing of a frame whose source lies outside the folders that it may use (DEBUGRUN-117). [`DebugService::check_frame_file`] is the one
 ///   place that decides it: at each pause the service finds out anew in the background where the paths of the frames lead, and until then every one counts as
 ///   outside. Whatever tells an agent something of a frame asks it each time. A message in the status bar that is about a frame is shown with
@@ -148,6 +152,9 @@ pub struct DebugService {
     last_end: Option<Value>,
     /// The starts of this session, or of the last one, whose programs or debuggers have ended, each with how far it had come, the latest last.
     outcomes: VecDeque<(u64, DebugProgress)>,
+    /// How often another thread was made the current one in this session. With each of them the calls and everything about them count as those of another
+    /// pause (DEBUGRUN-168).
+    thread_choices: u64,
     /// How many expressions were evaluated, which numbers them.
     expression_count: u64,
     /// Tells how much processor time the debugged program has used (DEBUGRUN-130).
@@ -192,6 +199,8 @@ struct DebugRun {
     /// For whom the program was let run before the step or Continue that the debugger has neither done nor refused yet, with the number of the pause that the
     /// program was in then.
     let_run_before: Option<(CommandOrigin, u64)>,
+    /// The number of the pause in which a thread was chosen last (DEBUGRUN-168).
+    thread_chosen_in: Option<u64>,
     /// The place of the call that was chosen among those of the paused thread, with the number of the pause that it was chosen in (VARIABLES-060).
     chosen_frame: Option<(u64, usize)>,
     /// Where the paths of the frames lead.
@@ -235,6 +244,7 @@ impl DebugService {
                 exception_breaks: None,
                 last_end: None,
                 outcomes: VecDeque::new(),
+                thread_choices: 0,
                 expression_count: 0,
                 processor_clock: Arc::new(processor_time_of),
                 _quit: quit,
@@ -423,18 +433,71 @@ impl DebugService {
     }
 
     /// Returns the number of the pause that the program is in, counted from one within the session, with what the debugger has told of the calls of
-    /// the paused thread so far, the newest first; `None` while the program is not paused. The observers of the service are told when the debugger
-    /// has listed the calls, so a feature that shows where the program is needs to ask the debugger nothing (DEBUGRUN-044, DEBUGRUN-050).
+    /// the current thread so far, the newest first; `None` while the program is not paused. The choice of another thread counts as another pause here, because
+    /// everything about the calls is another one then (DEBUGRUN-168); the state `debug.session` counts the stops alone. The observers of the service are told
+    /// when the debugger has listed the calls, so a feature that shows where the program is needs to ask the debugger nothing (DEBUGRUN-044, DEBUGRUN-050).
     pub fn paused_frames(&self) -> Option<(u64, &PausedFrames)> {
         let session = self.session()?;
-        matches!(session.state(), DebugSessionState::Paused { .. }).then(|| (self.group.pause_number(session.pause_count()), session.frames()))
+        matches!(session.state(), DebugSessionState::Paused { .. }).then(|| (self.view_number(session), session.frames()))
     }
 
-    /// Returns the number of the start of the current program and the thread that is paused, if the debugger has named one; `None` while the program is not
-    /// paused (DEBUGRUN-011, DEBUGRUN-167).
+    /// Returns the number of the start of the current program and its current thread, if the debugger has named one; `None` while the program is not paused
+    /// (DEBUGRUN-011, DEBUGRUN-167).
     pub fn paused_thread(&self) -> Option<(u64, Option<DebuggedThreadId>)> {
         let run = self.shown_run()?;
-        if let DebugSessionState::Paused { thread_id, .. } = run.session.state() { Some((run.number, *thread_id)) } else { None }
+        matches!(run.session.state(), DebugSessionState::Paused { .. }).then(|| (run.number, run.session.current_thread()))
+    }
+
+    /// Returns the threads of the paused program in the order in which the debugger lists them; none while the program is not paused, and until somebody has
+    /// had them listed with [`Self::list_threads`]. The names are what the program holds, so whoever tells an agent of them asks for the permission
+    /// [`READ_PROGRAM_OUTPUT`] (DEBUGRUN-168).
+    pub fn threads(&self) -> impl ExactSizeIterator<Item = PausedThread<'_>> {
+        let session = self.session();
+        let (current, stopped) = (session.and_then(DebugSession::current_thread), session.and_then(DebugSession::stopped_thread));
+        session.map_or_default(DebugSession::listed_threads).iter().map(move |thread| PausedThread {
+            id: thread.id,
+            name: &thread.name,
+            is_current: current == Some(thread.id),
+            is_stopped: stopped == Some(thread.id),
+        })
+    }
+
+    /// Has the debugger list the threads of the paused program, once in each pause and only when its calls are known. The observers are told when they are
+    /// there. Whoever shows threads calls this whenever the service tells of a change (DEBUGRUN-168).
+    pub fn list_threads(&mut self, context: &mut Context<'_, Self>) {
+        if self.session().is_some_and(DebugSession::should_list_threads)
+            && let Err(error) = self.command(DebugSession::list_threads, context)
+        {
+            tracing::debug!(%error, "the threads were not asked for");
+        }
+    }
+
+    /// Makes `thread_id` the current thread of the paused program until it runs on, whose calls the debugger lists then (DEBUGRUN-168). Everything about the
+    /// calls counts as that of another pause from now on. Nothing changes when it is the current thread already.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::choose_thread`] returns when the thread cannot be chosen.
+    pub fn choose_thread(&mut self, thread_id: DebuggedThreadId, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        let run = self.current_run_mut().filter(|run| run.session.has_begun()).ok_or(DebugServiceError::NoSession)?;
+        if run.session.current_thread() == Some(thread_id) {
+            return Ok(());
+        }
+        let step = run.session.choose_thread(thread_id)?;
+        run.thread_chosen_in = Some(run.session.pause_count());
+        run.chosen_frame = None;
+        run.pause_note = None;
+        run.destinations = FrameDestinations::default();
+        run.let_run_for = CommandDispatcher::origin(context);
+        let number = run.number;
+        self.thread_choices = self.thread_choices.saturating_add(1);
+        self.apply(number, step, context);
+        Ok(())
+    }
+
+    /// Returns whether somebody has chosen a thread in the pause that the program is in, also the one that it paused in (DEBUGRUN-168).
+    pub fn is_thread_chosen(&self) -> bool {
+        self.shown_run().is_some_and(|run| self.paused_thread().is_some() && run.thread_chosen_in == Some(run.session.pause_count()))
     }
 
     /// Returns the current call of the paused thread: the one that was chosen in this pause, or else the newest; `None` while the program is not paused and
@@ -648,10 +711,10 @@ impl DebugService {
     }
 
     /// Returns the exception that the program is paused at, or why the debugger did not tell it, as a sentence for the user; `None` while the program is not
-    /// paused at one, and until the debugger has answered (DEBUGRUN-060, DEBUGRUN-125). It is what the program holds, so whoever tells an agent of it asks for
-    /// the permission [`READ_PROGRAM_OUTPUT`].
+    /// paused at one, until the debugger has answered (DEBUGRUN-060, DEBUGRUN-125), and while another thread than the one that threw it is the current one. It
+    /// is what the program holds, so whoever tells an agent of it asks for the permission [`READ_PROGRAM_OUTPUT`].
     pub fn thrown_exception(&self) -> Option<Result<&ThrownException, &str>> {
-        let session = self.session()?;
+        let session = self.session().filter(|session| !session.has_chosen_thread())?;
         session.exception().map(Ok).or_else(|| session.untold_exception().map(Err))
     }
 
@@ -922,7 +985,7 @@ impl DebugService {
         self.write(OutputLineKind::Warning, text);
     }
 
-    /// Registers the states `debug.session` (DEBUGRUN-076) and `debug.programs` (DEBUGRUN-164).
+    /// Registers the states `debug.session` (DEBUGRUN-076), `debug.programs` (DEBUGRUN-164) and `debug.threads` (DEBUGRUN-168).
     ///
     /// # Errors
     ///
@@ -935,6 +998,13 @@ impl DebugService {
             "debug.programs",
             "The programs of the debugging session in the order of their start, none without a session. Each has the number of its start in debug.starts, the path and the name of the project, the path of the file that was started, its state (starting, running or paused) and whether it is the current program, which debug.session and everything else about the paused program is about. Once the debugger told it: the number and the name of the process. While paused: the reason. hasUnseenStop is there and true for a program that has stopped by itself while another one was shown: it becomes the current one when the session is to go on.",
             Rc::new(move |reader_app| listed.read(reader_app).programs_state()),
+        )?;
+        let of_threads = service.clone();
+        StateRegistry::register(
+            app,
+            "debug.threads",
+            "The threads of the current program while it is paused, in the order in which the debugger lists them, once it has done so: the number of each, its name when it has one, whether it is the current thread, whose calls are shown, and whether the program stopped in it. While the names are kept from AI agents, withheld says so instead and names the permission that the user can switch on.",
+            Rc::new(move |reader_app| of_threads.read(reader_app).threads_state(reader_app)),
         )?;
         StateRegistry::register(
             app,
@@ -959,11 +1029,16 @@ impl DebugService {
     fn current_pause(&self) -> Result<(u64, u64), DebugServiceError> {
         let run = self.shown_run().ok_or(DebugServiceError::NoSession)?;
         match run.session.state() {
-            DebugSessionState::Paused { .. } => Ok((run.number, self.group.pause_number(run.session.pause_count()))),
+            DebugSessionState::Paused { .. } => Ok((run.number, self.view_number(&run.session))),
             state @ (DebugSessionState::Starting | DebugSessionState::Running | DebugSessionState::Ended(_)) => {
                 Err(DebugSessionError::NotPaused { state: state.clone() }.into())
             }
         }
+    }
+
+    /// Returns the number that the present pause of `session`, that of the current program, has for whoever shows its calls ([`Self::paused_frames`]).
+    const fn view_number(&self, session: &DebugSession) -> u64 {
+        self.group.pause_number(session.pause_count()).saturating_add(self.thread_choices)
     }
 
     /// Returns the debugger and the current program of the session; `None` while there is no session.
@@ -1095,6 +1170,9 @@ impl DebugService {
             }
         });
         let begun_for = CommandDispatcher::origin(context);
+        if self.runs.is_empty() {
+            self.thread_choices = 0;
+        }
         self.group.add(number, self.current_run().map_or(0, |current| current.session.pause_count()));
         self.runs.push(DebugRun {
             _following: following,
@@ -1113,6 +1191,7 @@ impl DebugService {
             begun_for,
             let_run_for: begun_for,
             let_run_before: None,
+            thread_chosen_in: None,
             chosen_frame: None,
             destinations: FrameDestinations::default(),
             pause_note: None,
@@ -1382,7 +1461,7 @@ impl DebugService {
                 }
                 return true;
             }
-            DebugSessionEvent::FramesChanged | DebugSessionEvent::BreakpointsChanged => return true,
+            DebugSessionEvent::FramesChanged | DebugSessionEvent::ThreadsChanged | DebugSessionEvent::BreakpointsChanged => return true,
             DebugSessionEvent::Output { category, text } => {
                 self.write_program_text(number, category, &text);
                 if is_current {
@@ -1594,6 +1673,29 @@ impl DebugService {
     /// Returns the state `debug.programs` (DEBUGRUN-164).
     fn programs_state(&self) -> Value {
         json!({ "programs": self.programs().iter().map(program_state).collect::<Vec<_>>() })
+    }
+
+    /// Returns the state `debug.threads` (DEBUGRUN-168) for whoever reads it now. The names are what the program holds (DEBUGRUN-082).
+    fn threads_state(&self, app: &App) -> Value {
+        let mut withheld = None;
+        let threads: Vec<Value> = self
+            .threads()
+            .map(|thread| {
+                let mut state = Map::new();
+                state.insert("id".to_owned(), json!(thread.id.get()));
+                match thread.name_for_reader(app) {
+                    Ok(name) => state.extend((!name.is_empty()).then(|| ("name".to_owned(), json!(name)))),
+                    Err(reason) => withheld = Some(reason),
+                }
+                state.insert("isCurrent".to_owned(), json!(thread.is_current));
+                state.insert("isStopped".to_owned(), json!(thread.is_stopped));
+                Value::Object(state)
+            })
+            .collect();
+        let mut state = Map::new();
+        state.insert("threads".to_owned(), json!(threads));
+        state.extend(withheld.map(|reason| ("withheld".to_owned(), json!(reason))));
+        Value::Object(state)
     }
 }
 

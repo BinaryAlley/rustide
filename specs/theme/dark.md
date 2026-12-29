@@ -645,7 +645,10 @@ For the specs in [../debugger/](../debugger/running-and-stepping.md). Each is it
   (observed); File 300 px (decision).
 - **THEMEDARK-661** — Search box of the Breakpoints window: 296 px, narrower when there is less room (observed).
 - **THEMEDARK-662** — The dialogs of the Breakpoints window (BREAKPOINT-067, BREAKPOINT-069): 790 px wide (observed for New Breakpoint Group),
-  otherwise as the other dialogs with a text box (decision).
+  otherwise as the other dialogs with a text box (decision). Edit breakpoint labels has THEMEDARK-663.
+- **THEMEDARK-663** — Edit breakpoint labels (BREAKPOINT-069): 312 px wide, 12 px beside its content, the list 131 px high with
+  its border and rows of 19 px, Add 68 px wide (observed 2026-12-29). The product draws it in light colors; Rustide's has
+  those of its other dialogs, the list the border and the fill of THEMEDARK-185, the chosen row those of a tree (decision).
 - **THEMEDARK-680** — Breakpoint Settings, rows (operator's captures of 2026-12-24): 15 px above the first row and 21 px below the
   button; rows of the location, of a condition, of the message and of Continue code execution 22 px, that of Add condition
   24 px, those of the other check boxes 26 px, 5 px between the conditions and Actions, 10 px above the button.
