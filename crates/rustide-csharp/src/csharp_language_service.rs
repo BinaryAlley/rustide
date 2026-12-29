@@ -16,15 +16,15 @@ use rustide_host_protocol::{
     EntryAccessibility, FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
     InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
     InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
-    QuickActionChangesRequest, QuickActionsRequest, RenamePlacesRequest, RenameRequest, SymbolDescription, SymbolLocation, SymbolLocationOutcome,
-    SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation, UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome,
-    UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
+    ParameterInfoOutcome, ParameterInfoRequest, QuickActionChangesRequest, QuickActionsRequest, RenamePlacesRequest, RenameRequest, SymbolDescription,
+    SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation, UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind,
+    UnnecessaryCodeOutcome, UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, DescriptionPart, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InformationSection, InformationSectionKind,
     InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService, LanguageServiceError,
-    PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
+    PendingCallInformation, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
     PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingRename, PendingRenamePlaces,
     PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId, QuickActionListId, ReferenceCount, ReferenceSearch, RenameTarget, SemanticClassification,
     SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, UnnecessaryCode,
@@ -36,6 +36,7 @@ use rustide_workspace::{LanguageHostClient, PendingResponse, WorkspaceError};
 
 use crate::{
     automatic_formatting::AutomaticFormatting,
+    call_answer::call_information,
     csharp_reference_search::CSharpReferenceSearch,
     diagnostics_answer::document_diagnostics,
     edits_since_searches::EditsSinceSearches,
@@ -238,6 +239,23 @@ impl LanguageDocument for CSharpLanguageDocument {
                 DescribeSymbolOutcome::Described { description } => Ok(description.and_then(|description| information_of(&snapshot, description))),
                 DescribeSymbolOutcome::Cancelled => Err(LanguageServiceError::Outdated),
                 DescribeSymbolOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
+    fn describe_call(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, typed: Option<char>) -> PendingCallInformation {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let position = utf16_offset(snapshot, caret);
+        let ask = |request_id| MessageToHost::ParameterInfoRequest(ParameterInfoRequest { request_id, path, version, position, typed_character: typed });
+        let pending = self.host.request(ask);
+        let snapshot = snapshot.clone();
+        answer(pending, move |answered| {
+            let MessageFromHost::ParameterInfoResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                ParameterInfoOutcome::Described { call } => Ok(call.and_then(|call| call_information(&snapshot, call))),
+                ParameterInfoOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                ParameterInfoOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
             })
         })
     }

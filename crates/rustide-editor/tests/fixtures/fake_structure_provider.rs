@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
-use crate::{BraceStructureProvider, DeclaredName, NamedValue, NamedValueRoot, StructureProvider, StructureRegion};
+use crate::{ArgumentPlace, BraceStructureProvider, DeclaredName, NamedValue, NamedValueRoot, StructureProvider, StructureRegion};
 
 /// The words that begin a declaration for [`FakeStructureProvider`].
 const DECLARING_WORDS: [&str; 2] = ["class ", "void "];
@@ -15,7 +15,8 @@ const COMMENT_MARK: &str = "//";
 /// A [`StructureProvider`] that finds the regions by the braces, takes every line that begins with `class` or `void` for the beginning of a declaration of
 /// the word behind it, every line that ends with `;`, `{` or `}` for a place at which a program can pause, and everything from the first `//` of a line to its
 /// end for a comment, wherever that stands. Every word is a value, with the words and dots before it: that of a member of the object when it begins with `_`,
-/// and else that of a variable.
+/// and else that of a variable. Every comma between the brackets of a call ends an argument, unless it is in further round brackets, and arguments have no
+/// names.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FakeStructureProvider;
 
@@ -73,6 +74,35 @@ impl StructureProvider for FakeStructureProvider {
 
     fn expression_at(&self, snapshot: &TextSnapshot, position: ByteOffset) -> Option<Range<ByteOffset>> {
         self.named_value(snapshot, position, position).map(|value| value.range)
+    }
+
+    fn argument_place(&self, snapshot: &TextSnapshot, open: ByteOffset, caret: ByteOffset) -> Option<ArgumentPlace> {
+        let mut characters = snapshot.chars_after(open);
+        let closing = match characters.next()? {
+            '(' => ')',
+            '[' => ']',
+            '<' => '>',
+            _ => return None,
+        };
+        let mut offset = open.get().saturating_add(1);
+        let (mut nested, mut commas, mut index, mut has_text) = (0_usize, 0_usize, None, false);
+        for character in characters {
+            if index.is_none() && offset >= caret.get() {
+                index = Some(commas);
+            }
+            match character {
+                '(' => nested = nested.saturating_add(1),
+                ')' if nested > 0 => nested = nested.saturating_sub(1),
+                ',' if nested == 0 => commas = commas.saturating_add(1),
+                _ if character == closing || matches!(character, ';' | '}') => break,
+                _ => {}
+            }
+            has_text |= !character.is_whitespace();
+            offset = offset.saturating_add(character.len_utf8());
+        }
+        let index = index.or_else(|| (offset >= caret.get() && caret > open).then_some(commas))?;
+        let count = if has_text { commas.saturating_add(1) } else { 0 };
+        Some(ArgumentPlace { index, names: vec![None; count] })
     }
 
     fn comment_lines(&self, snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {

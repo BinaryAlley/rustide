@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustide_text::{ByteOffset, TextSnapshot};
 
-use crate::{DeclaredName, NamedValue, NavigationOutline, StructureRegion, TextBlock};
+use crate::{ArgumentPlace, DeclaredName, NamedValue, NavigationOutline, StructureRegion, TextBlock};
 
 /// The extension point that finds the structure of a text: its collapsible regions, for the outlining glyphs and the structure guides, its declarations, to
 /// which a search can be limited, and its comments, in which the Task List looks for tasks. A language service contributes one for its languages. It runs on
@@ -64,6 +64,14 @@ pub trait StructureProvider: Send + Sync {
     /// `Label`, or `None` when no name of a value is there, or when the provider knows none of this language (VARIABLES-134). It may parse the whole text for
     /// this: it is asked on a background thread, when the user wants to watch what is at the caret.
     fn expression_at(&self, _snapshot: &TextSnapshot, _position: ByteOffset) -> Option<Range<ByteOffset>> {
+        None
+    }
+
+    /// Returns which argument `caret` stands in of the call whose bracket opens at `open` in `snapshot`, or `None` when the caret is not between its brackets,
+    /// when no bracket opens there, or when the provider knows none of this language (PARAMINFO-007). A block of statements between the brackets is not inside
+    /// of the call. This is asked on the user interface thread, for each key and each movement of the caret while the box about the parameters is open, so the
+    /// provider reads no more than the brackets, and gives up on a call that is longer than any that a person writes.
+    fn argument_place(&self, _snapshot: &TextSnapshot, _open: ByteOffset, _caret: ByteOffset) -> Option<ArgumentPlace> {
         None
     }
 }

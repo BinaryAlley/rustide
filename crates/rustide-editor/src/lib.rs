@@ -2,6 +2,7 @@
 //! folding, indentation, the automatic closing of brackets and quotes, and the completion list's filtering and
 //! selection.
 
+mod argument_place;
 mod block_brackets;
 mod box_paste;
 mod brace_indentation_provider;
@@ -83,6 +84,7 @@ mod widest_line;
 mod word_lengths;
 mod zoom_level;
 
+pub use argument_place::{ArgumentName, ArgumentPlace, ArgumentSign};
 pub use brace_indentation_provider::BraceIndentationProvider;
 pub use brace_structure_provider::BraceStructureProvider;
 pub use bracket_level::BracketLevel;
