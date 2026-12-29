@@ -1,7 +1,7 @@
 //! Integration tests for the commands of the window Processes, which work without the window (specs/debugger/processes-window.md).
 
 use rustide_commands::{CommandOrigin, CommandOutcome};
-use rustide_user_interface::{READ_PROGRAM_OUTPUT, RUN_PROGRAMS};
+use rustide_user_interface::{DETACHING_OBSTACLE, READ_PROGRAM_OUTPUT, RUN_PROGRAMS};
 use serde_json::json;
 
 use crate::processes_shell::{NORTH, ProcessesShell, SOUTH};
@@ -11,7 +11,7 @@ use crate::processes_shell::{NORTH, ProcessesShell, SOUTH};
 fn commands_for_rows_when_none_is_selected_should_be_disabled() {
     // Arrange
     let (shell, _programs) = ProcessesShell::with_two_programs().expect("both programs run");
-    let ids = ["processes.copy", "processes.detach", "processes.terminate"];
+    let ids = ["processes.copy", "processes.terminate"];
 
     // Act
     let before = ids.map(|id| shell.is_enabled(id));
@@ -19,7 +19,7 @@ fn commands_for_rows_when_none_is_selected_should_be_disabled() {
     let after = ids.map(|id| shell.is_enabled(id));
 
     // Assert
-    assert_eq!((before, after), ([false; 3], [true; 3]));
+    assert_eq!((before, after), ([false; 2], [true; 2]));
 }
 
 /// Covers PROCESSES-013: each selected row is a line, in the order of the list, with its texts separated by tabs.
@@ -40,21 +40,38 @@ fn copy_when_rows_are_selected_should_write_a_line_for_each() {
     assert_eq!(lines, [line("40", "North.dll"), line("300", "South.dll")]);
 }
 
-/// Covers PROCESSES-014 with DEBUGRUN-161: a terminated program and a detached one leave the session, and the other stays debugged.
+/// Covers PROCESSES-014 with DEBUGRUN-161: a terminated program leaves the session, and the other stays debugged.
 #[test]
-fn detach_and_terminate_when_a_row_is_selected_should_leave_the_other_program_debugged() {
-    for command in ["processes.detach", "processes.terminate"] {
-        // Arrange
-        let (shell, _programs) = ProcessesShell::with_two_programs().expect("both programs run");
-        shell.run("processes.select-row", &[("processId", &NORTH.to_string())]);
+fn terminate_when_a_row_is_selected_should_leave_the_other_program_debugged() {
+    // Arrange
+    let (shell, _programs) = ProcessesShell::with_two_programs().expect("both programs run");
+    shell.run("processes.select-row", &[("processId", &NORTH.to_string())]);
 
-        // Act
-        let outcome = shell.run(command, &[]);
-        let is_alone = shell.wait_until(|waiting| waiting.programs() == [(SOUTH, "running".to_owned())]);
+    // Act
+    let outcome = shell.run("processes.terminate", &[]);
+    let is_alone = shell.wait_until(|waiting| waiting.programs() == [(SOUTH, "running".to_owned())]);
 
-        // Assert
-        assert_eq!((outcome, is_alone), (CommandOutcome::Completed, true), "{command}");
-    }
+    // Assert
+    assert_eq!((outcome, is_alone), (CommandOutcome::Completed, true));
+}
+
+/// Covers PROCESSES-014 and PROCESSES-020 with DEBUGRUN-161: Detach Process is not implemented. For a person and for an agent it says why, and the selected
+/// programs stay debugged.
+#[test]
+fn detach_when_rows_are_selected_should_say_why_it_is_not_implemented_and_change_nothing() {
+    // Arrange
+    let (shell, _programs) = ProcessesShell::with_two_programs().expect("both programs run");
+    shell.run("processes.select-all", &[]);
+    let before = shell.programs();
+
+    // Act
+    let as_agent = shell.run_for(CommandOrigin::Agent(None), &[RUN_PROGRAMS.name], "processes.detach", &[]);
+    let outcomes = [shell.run("processes.detach", &[]), as_agent];
+
+    // Assert
+    let is_told = |outcome: &CommandOutcome| matches!(outcome, CommandOutcome::NotImplemented { message } if message.contains(DETACHING_OBSTACLE));
+    assert!(outcomes.iter().all(is_told), "{outcomes:?}");
+    assert_eq!((before.len(), shell.programs()), (2, before));
 }
 
 /// Covers PROCESSES-014: with every row selected, all programs are ended.

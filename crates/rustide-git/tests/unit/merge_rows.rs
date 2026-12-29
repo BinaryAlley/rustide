@@ -39,7 +39,7 @@ impl Laid {
     /// Clicks the box of `side` at the first block.
     fn click(&mut self, side: MergeSide) {
         let click = self.result.plan_toggle(0, side).expect("the block has the box");
-        for edit in click.edits.iter().rev() {
+        for edit in click.edits().iter().rev() {
             self.text.replace_range(edit.range.start.get()..edit.range.end.get(), &edit.text);
         }
         self.result.note_click(click, None);
@@ -174,8 +174,8 @@ fn new_when_an_unchanged_line_is_changed_or_removed_should_stay_level() {
 #[test]
 fn blocks_in_when_there_are_thousands_should_return_those_in_view() {
     // Arrange
-    let text = |mark: &str| (0..5_000).map(|number| format!("{mark}{number}\nsame {number}\n")).collect::<String>();
-    let snapshot = |text: &str| TextSnapshot::new(text, TextVersion::default());
+    let text = |mark: &str| (0..5_000).flat_map(|number| [format!("{mark}{number}\n"), format!("same {number}\n")]).collect::<String>();
+    let snapshot = |content: &str| TextSnapshot::new(content, TextVersion::default());
     let merge = LineMerge::try_new(Some(&snapshot(&text("b"))), &snapshot(&text("i")), &snapshot(&text("c")), &AtomicBool::new(false));
     let (result, merged) = MergeResult::new(Arc::new(merge.expect("nobody stops the merge")));
     let rows = MergeRows::new(&result, &snapshot(&merged));

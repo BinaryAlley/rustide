@@ -1,5 +1,7 @@
 //! Unit tests for [`MarkedBlock`].
 
+use std::rc::Rc;
+
 use rustide_editor::{DisplayMap, RowRooms};
 use rustide_text::LineIndex;
 use rustide_theme::{Theme, ThemeColor};
@@ -76,7 +78,7 @@ fn part_in_view_when_a_room_is_higher_than_the_view_should_leave_only_what_is_se
 fn right_edge_width_when_boxes_are_there_should_take_the_place_of_the_scroll_bar() {
     // Arrange
     let metrics = Theme::dark().metrics;
-    let look = |box_strip, has_scroll_bar| TextInTabLook { blocks: std::rc::Rc::new(|_, _| Vec::new()), box_strip, has_scroll_bar, has_zoom_box: false };
+    let look = |box_strip, has_scroll_bar| TextInTabLook { blocks: Rc::new(|_, _| Vec::new()), box_strip, has_scroll_bar, has_zoom_box: false };
     let zoom = rustide_editor::ZoomLevel::NORMAL;
 
     // Act

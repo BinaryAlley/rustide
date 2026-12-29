@@ -180,16 +180,7 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
             }),
         )?;
     }
-    let asking: [(Command, SessionRequest); 4] = [
-        (continue_command(), DebugService::resume),
-        (stop_debugging_command(), DebugService::stop),
-        (break_all_command(), DebugService::pause),
-        (step_out_command(), |service, context| service.step(DebugStepKind::Out, context)),
-    ];
-    for (command, ask) in asking {
-        let id = command.id;
-        CommandDispatcher::register(app, command, Some(Rc::new(move |_, handler_app| ask_session(handler_app, id, ask))))?;
-    }
+    register_asking_commands(app)?;
     let restarted = starts.clone();
     CommandDispatcher::register_starting(app, restart_command(), Rc::new(move |_, handler_app| restarted.update(handler_app, StartService::restart)))?;
     CommandDispatcher::set_label(app, START, Rc::new(|label_app| start_label(resuming_phase(label_app)).into()));
@@ -214,7 +205,7 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
     CommandDispatcher::set_enablement(app, BREAK_ALL, Rc::new(DebugService::can_pause));
     CommandDispatcher::set_run_check(app, BREAK_ALL, Rc::new(|checked_app| check_has_work(checked_app, BREAK_ALL, DebugService::can_pause(checked_app))));
     register_program_commands(app)?;
-    register_commands_for_all(app, starts)?;
+    register_commands_for_all(app)?;
     CommandDispatcher::set_enablement(app, STOP_DEBUGGING, Rc::new(DebugService::can_stop));
     CommandDispatcher::set_run_check(
         app,
@@ -228,6 +219,25 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
         )?;
     }
     register_named_toolbar(app, NamedToolbar { command: DEBUG_TOOLBAR, groups: DEBUG_TOOLBAR_GROUPS, presence: Some(Rc::new(check_toolbar)) })
+}
+
+/// Adds the commands to `app` that only ask something of a session, and never start one.
+///
+/// # Errors
+///
+/// Returns a [`RegistrationError`] when one of them is registered already.
+fn register_asking_commands(app: &mut App) -> Result<(), RegistrationError> {
+    let asking: [(Command, SessionRequest); 4] = [
+        (continue_command(), DebugService::resume),
+        (stop_debugging_command(), DebugService::stop),
+        (break_all_command(), DebugService::pause),
+        (step_out_command(), |service, context| service.step(DebugStepKind::Out, context)),
+    ];
+    for (command, ask) in asking {
+        let id = command.id;
+        CommandDispatcher::register(app, command, Some(Rc::new(move |_, handler_app| ask_session(handler_app, id, ask))))?;
+    }
+    Ok(())
 }
 
 /// Lets Restart run only while there is a program and no start waits, so that pressed twice it starts once, and that it does not come between the starts of a

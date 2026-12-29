@@ -286,7 +286,8 @@ fn answer_when_requests_failed_before_should_count_failures_anew() {
     assert!(answer_everything(&fixture, &service), "the editor goes on asking");
 }
 
-/// Covers SYNTAX-083: a cancelled request is no failure. It is asked again without waiting for the second, also after more than three of them.
+/// Covers SYNTAX-083 and SYNTAX-093: a cancelled request is no failure. It is asked again without waiting for the second, also after more than three of them.
+/// That holds once the two requests without a pause are used up that a file gets when it is opened.
 #[test]
 fn answer_with_when_requests_were_cancelled_should_ask_again_as_soon_as_needed() {
     // Arrange
@@ -295,6 +296,15 @@ fn answer_with_when_requests_were_cancelled_should_ask_again_as_soon_as_needed()
     service.hold_answers();
     fixture.open("Shelf.cs", SAMPLE).expect("the file opens");
     assert!(wait_for_request(&fixture, &service), "the opened file was not asked for");
+    // A file that was just opened may be asked for twice without a pause, whatever is in view then. That is over after the first cancelled request.
+    service.answer_with(last_call(&service), Err(LanguageServiceError::Outdated));
+    fixture.settle();
+    assert!(wait_for_request(&fixture, &service), "the cancelled request was not made again");
+    for _ in 0..STEPS_WITHIN_A_SECOND {
+        pass_step(&fixture);
+    }
+    let of_the_opening = service.classify_calls().len();
+    assert!(of_the_opening <= 3, "the opening asked {of_the_opening} times");
 
     for number in 1..=4 {
         // Act
@@ -306,7 +316,7 @@ fn answer_with_when_requests_were_cancelled_should_ask_again_as_soon_as_needed()
         for _ in 0..STEPS_WITHIN_A_SECOND {
             pass_step(&fixture);
         }
-        assert_eq!(service.classify_calls().len(), number + 1, "cancelled {number} times");
+        assert_eq!(service.classify_calls().len(), of_the_opening + number, "cancelled {number} times");
         assert_eq!(service.pending_call_count(), 1, "cancelled {number} times");
     }
     assert!(answer_everything(&fixture, &service), "the editor goes on asking");

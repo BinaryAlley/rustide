@@ -28,7 +28,7 @@ use crate::{
     editor_context_menu::editor_context_menu,
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, horizontal_thumb, marked_part},
-    editor_painter::{ChangeMarkMetrics, EditorPaint, PaintedPlace, paint_editor, text_area},
+    editor_painter::{ChangeMarkMetrics, EditorPaint, PaintedPlace, ScrollBarPresence, paint_editor, text_area},
     embedded_editor::EMBEDDED_KEY_CONTEXT,
     followed_settings::EditorSwitch,
     invisible_characters::InvisibleCharacterMarks,
@@ -47,27 +47,22 @@ impl EditorView {
         self.follow_scroll_bar_marks(theme, window, context);
         self.uncover_caret();
         let Some(model) = self.model() else { return div().into_any_element() };
-        let font = editor_font(&theme.fonts, window, context);
-        let (zoom, snapshot) = (model.zoom(), model.snapshot());
-        let font_size = px(theme.fonts.editor_size.get() * zoom.factor());
-        let geometry = self.placed_geometry(model, &theme.metrics, character_width(&font, font_size, window), context);
+        let (font, font_size, geometry) = self.placed_font(model, theme, window, context);
         let viewport = self.viewport(theme, window);
         let frame = self.frame_of(model, &geometry, viewport);
-        let metrics = &theme.metrics;
-        let scroll_arrows = self.vertical_arrows(metrics, context);
+        let (metrics, scroll_arrows) = (&theme.metrics, self.vertical_arrows(&theme.metrics, context));
         let scroll_bar_rows = (geometry.rows_in(viewport.height), scroll_arrows.track(viewport.height).length);
         let (change_marks, scroll_bar_change_marks, mark_tooltips) =
             self.change_mark_frame(theme, model, (&frame, &geometry), &context.weak_entity(), scroll_bar_rows);
         let (rests, is_pane_with_focus) = (self.rests_beside_other_text(), self.holds_focused_pane() && !self.rests_in_comparison());
         let blocks = self.look_in_tab.as_ref().map_or_default(|look| blocks_in_frame(&look.blocks, model, &frame, (&geometry, viewport), context));
-        let mut text_colors = self.text_colors(model, &frame, (&geometry, viewport), &theme.colors);
-        text_colors.extend(text_colors_of(&blocks, &frame));
+        let of_marks = self.text_colors(model, &frame, (&geometry, viewport), &theme.colors);
         let paint = EditorPaint {
+            text_colors: of_marks.into_iter().chain(text_colors_of(&blocks, &frame)).collect(),
             blocks: (blocks, HatchMetrics::of(metrics)),
-            draws_scroll_bar: self.draws_scroll_bar(),
+            scroll_bar_presence: self.scroll_bar_presence(),
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
-            text_colors,
             faded: self.faded_columns(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
             invisible_characters: InvisibleCharacterMarks::in_frame(model, &frame, (&geometry, viewport), theme),
             diagnostic_lines: self.diagnostic_lines(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
@@ -96,9 +91,9 @@ impl EditorView {
             scroll_bar: (metrics.editor_scroll_bar_width.get(), metrics.editor_scroll_thumb_width.get()),
             scroll_arrows,
             scroll_caret_mark: metrics.editor_scroll_caret_mark.get(),
-            hint_font: (gpui::font(theme.fonts.user_interface_family), px(theme.fonts.reference_hint_size.get() * zoom.factor())),
+            hint_font: (gpui::font(theme.fonts.user_interface_family), px(theme.fonts.reference_hint_size.get() * model.zoom().factor())),
             scrolled_height: self.scrolled_height(),
-            rows: (self.scroll_top, self.offset_of_row(model.outlining().display_map().row_of_line(snapshot.line_of(model.selection().head)))),
+            rows: (self.scroll_top, self.offset_of_row(model.outlining().display_map().row_of_line(model.snapshot().line_of(model.selection().head)))),
             is_pane_with_focus,
             place: if self.drawn_over().is_some() { PaintedPlace::OverOtherText } else { PaintedPlace::Own },
             is_caret_shown: rests || (is_pane_with_focus && self.focus_handle.is_focused(window) && self.caret_blink.is_visible()),
@@ -130,9 +125,28 @@ impl EditorView {
         self.render_text_container(paint, scroll_bar_width, over_text, embedded_box, context)
     }
 
+    /// Returns `root` with `message` in place of the text, which is not there yet or cannot be shown.
+    fn render_message(&self, root: Div, message: String, theme: &Theme) -> Div {
+        root.track_focus(&self.focus_handle)
+            .key_context(KEY_CONTEXT)
+            .p(px(8.0))
+            .text_color(to_color(theme.colors.text_secondary))
+            .font_family(theme.fonts.user_interface_family)
+            .text_size(to_pixels(theme.fonts.user_interface_size))
+            .child(message)
+    }
+
     /// Returns whether the vertical scroll bar is drawn, which a feature can take away from a text of its tab (MERGEEDITOR-011).
-    fn draws_scroll_bar(&self) -> bool {
-        self.look_in_tab.as_ref().is_none_or(TextInTabLook::draws_scroll_bar)
+    fn scroll_bar_presence(&self) -> ScrollBarPresence {
+        if self.look_in_tab.as_ref().is_none_or(TextInTabLook::draws_scroll_bar) { ScrollBarPresence::Drawn } else { ScrollBarPresence::LeftOut }
+    }
+
+    /// Returns the font of the text and its size at the zoom of `model`, and where everything is with them.
+    fn placed_font(&self, model: &EditorModel, theme: &Theme, window: &Window, app: &mut App) -> (gpui::Font, Pixels, EditorGeometry) {
+        let font = editor_font(&theme.fonts, window, app);
+        let font_size = px(theme.fonts.editor_size.get() * model.zoom().factor());
+        let geometry = self.placed_geometry(model, &theme.metrics, character_width(&font, font_size, window), app);
+        (font, font_size, geometry)
     }
 
     /// Returns the check boxes of the blocks in view, over the text canvas (MERGEEDITOR-030).
@@ -246,7 +260,7 @@ impl EditorView {
         elements.extend(self.render_mark_note(model, paint, theme, window));
         elements.extend(self.render_statement_button(model, paint, theme, window, context));
         elements.extend(self.render_marked_block(&paint.geometry, theme));
-        if paint.draws_scroll_bar {
+        if paint.scroll_bar_presence == ScrollBarPresence::Drawn {
             elements.extend(self.render_vertical_arrows(scroll_bar_width, theme, context));
         }
         elements.extend(self.render_block_boxes(paint, theme));
@@ -701,14 +715,7 @@ impl Render for EditorView {
         let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface));
         let message = self.load_error().map(ToOwned::to_owned).or_else(|| self.model().is_none().then(|| format!("Opening {}...", self.file_path().display())));
         if let Some(message) = message {
-            return root
-                .track_focus(&self.focus_handle)
-                .key_context(KEY_CONTEXT)
-                .p(px(8.0))
-                .text_color(to_color(theme.colors.text_secondary))
-                .font_family(theme.fonts.user_interface_family)
-                .text_size(to_pixels(theme.fonts.user_interface_size))
-                .child(message);
+            return self.render_message(root, message, &theme);
         }
         self.follow_keyboard(window, context);
         if !self.zoom_field.0.focus_handle(context).is_focused(window) {

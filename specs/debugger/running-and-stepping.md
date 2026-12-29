@@ -222,7 +222,7 @@ The stages are shared by the three specs of this folder.
   enabled then): it builds, starts and pauses as Step Into does, under the same conditions, and an agent needs the same
   permission for it (DEBUGRUN-078). Step Out has nothing to step out of and stays disabled.
 - **DEBUGRUN-022** (stage 1) — **Stop Debugging** ends the program at once and without a question (observed). **Detach
-  All** lets it go on without the debugger (inferred), stage 3.
+  All** lets it go on without the debugger (inferred), stage 3; it is not implemented yet (DEBUGRUN-161).
 - **DEBUGRUN-085** (stage 1) — **Stop Debugging while the debugger is being started** and has not answered yet, when there is
   no session (DEBUGRUN-076), gives the start up (decision, answers open question 9: starting may take over a minute, and
   whoever started something can stop it). From the moment the debugger is being started, `debug.stop-debugging` is enabled,
@@ -1053,6 +1053,13 @@ questions 17 to 23, question 6 of [breakpoints.md](breakpoints.md) and question 
   question. A terminated one ends at once. A detached one runs on without the debugger, from its pause too; Rustide does not
   end it later. The debugger can refuse; the status bar says so then, and the program is debugged as before (decision). A
   console window that Rustide opened for it (DEBUGRUN-140) stays with it and closes with Rustide (DEBUGRUN-143).
+  - **Detaching is not implemented yet** (decision, 2026-12-29). Tried with the debugger that Rustide ships: it says that it
+    has let go of a program, but one that it has started itself ends then. Only one that it was attached to runs on. Rustide
+    only starts programs, so a detached program would be dead while Rustide says that it runs on. The commands are
+    therefore in the not-implemented red. Run by a key or an agent, they change nothing and say why: the debugger ends a program that it
+    has started when it lets go of it. Detaching waits for attaching to a program (`debug.attach-to-process`), or for a
+    debugger that can let go of one that it has started. What this requirement and others say of a detached program holds
+    from then on.
 - **DEBUGRUN-162** (stage 3) — **Output** has one text "Debug" for all (observed). What a program writes stands there as it
   comes, without a name. While a session has had two or more programs, each line that Rustide writes about one names its
   project, also the message of a breakpoint (BREAKPOINT-084; decision). Pieces of lines of two programs do not come into one line.
@@ -1062,7 +1069,7 @@ questions 17 to 23, question 6 of [breakpoints.md](breakpoints.md) and question 
   | Id | Label | Needs | What it does |
   |---|---|---|---|
   | `debug.choose-program` | Switch To Process | nothing, as Switch To Frame | makes the program the current one |
-  | `debug.detach-program` | Detach Process | Run Programs | DEBUGRUN-161 |
+  | `debug.detach-program` | Detach Process | Run Programs | not implemented (DEBUGRUN-161) |
   | `debug.terminate-program` | Terminate Process | Run Programs | DEBUGRUN-161 |
 
 - **DEBUGRUN-164** (stage 3) — **State `debug.programs`** (decision): `programs`, the debugged programs in the order of
@@ -1079,7 +1086,8 @@ questions 17 to 23, question 6 of [breakpoints.md](breakpoints.md) and question 
   is of the current program stay disabled.
 - **DEBUGRUN-166** (stage 3) — **Detach All and Terminate All** (labels observed; the rest is a decision, 2026-12-29), the rows
   of the menu Debug (DEBUGRUN-013), without a question. Both need Run Programs for an agent.
-  - **Detach All** lets go of every program of the session as DEBUGRUN-161 says of one. The session ends with the last. A
+  - **Detach All** is not implemented yet, for the reason in DEBUGRUN-161: its row is there during a session, in the red.
+    Once it is, it lets go of every program of the session as DEBUGRUN-161 says of one. The session ends with the last. A
     program whose debugger refuses stays debugged, and the status bar names it. While not every program of a start has been
     started, it is disabled and says so, because the debugger cannot let go of a program that it has not started.
   - **Terminate All** ends every program of the session at once. What a launch profile has not started yet is not started.

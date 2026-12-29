@@ -1448,8 +1448,12 @@ impl GitChangesWindow {
         if is_file {
             let path = arguments.get("path").unwrap_or_default().to_owned();
             let command = self.default_action(section, &path, context);
-            // A comparison is a preview anyway (COMPARE-013), and is that of the section (COMPARE-071).
-            let wanted = if command == OPEN_CHANGED_FILE { CommandArguments::default().with("path", path).with("preview", "true") } else { arguments };
+            // A comparison is a preview anyway (COMPARE-013), and is that of the section (COMPARE-071). A file is merged in one section only.
+            let wanted = match command {
+                OPEN_CHANGED_FILE => CommandArguments::default().with("path", path).with("preview", "true"),
+                MERGE_FILE => CommandArguments::default().with("path", path),
+                _ => arguments,
+            };
             run_command_later(context, command, wanted);
         } else {
             run_command_later(context, TOGGLE_CHANGES_NODE, arguments);

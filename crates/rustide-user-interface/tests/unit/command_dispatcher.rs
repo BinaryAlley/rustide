@@ -570,6 +570,24 @@ fn register_placeholder_when_no_feature_registers_the_id_should_list_the_command
     assert_eq!(outcome, CommandOutcome::NotImplemented { message: "Git Changes is not available in Rustide yet.".to_owned() });
 }
 
+/// Covers AGENTS.md rule 30 and DEBUGRUN-161: a command that names what stands in its way says it in its outcome and in the status bar.
+#[test]
+fn run_when_the_command_has_an_obstacle_should_say_what_it_is() {
+    // Arrange
+    let context = TestAppContext::single();
+    let id = CommandId::new("test.detach");
+    let command = Command::new(id, "Detach...").not_implemented().with_obstacle("The debugger cannot do it.");
+    context.update(|app| CommandDispatcher::register(app, command, None)).expect("the id is new");
+
+    // Act
+    let outcome = context.update(|app| CommandDispatcher::run(id, &CommandArguments::default(), app));
+
+    // Assert
+    let message = "Detach is not available in Rustide yet. The debugger cannot do it.";
+    assert_eq!(outcome, CommandOutcome::NotImplemented { message: message.to_owned() });
+    assert_eq!(context.read(StatusMessage::text).as_ref(), message);
+}
+
 /// Covers NOTDONE-005 and AGENTS.md rule 30: a command that works only with an argument so far runs with it. Without it, as from a key or a menu row, it says
 /// that it is not available, and its controls are marked.
 #[test]

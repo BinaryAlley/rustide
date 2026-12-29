@@ -22,8 +22,17 @@ pub(crate) struct FollowedConsole {
     pub(crate) has_moved: bool,
     /// Gives the window up when the startup hook stays silent, from when the program runs (DEBUGRUN-145).
     pub(crate) hook_limit: Option<Task<()>>,
-    /// Whether the program has ended, so that the window waits for a key.
-    pub(crate) has_program_ended: bool,
-    /// Whether the debugger has let go of the program, which goes on in the window without Rustide following it (DEBUGRUN-161).
-    pub(crate) is_detached: bool,
+    /// What has become of the program.
+    pub(crate) program: ConsoleProgram,
+}
+
+/// What has become of the program in a console window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConsoleProgram {
+    /// Rustide follows it.
+    Followed,
+    /// It has ended, so that the window waits for a key.
+    Ended,
+    /// The debugger has let go of it, and it goes on in the window without Rustide following it (DEBUGRUN-161).
+    Detached,
 }

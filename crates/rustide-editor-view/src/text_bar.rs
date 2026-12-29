@@ -87,7 +87,7 @@ impl TextBar {
                     .flex_none()
                     .cursor_pointer()
                     .text_color(to_color(theme.colors.link_text))
-                    .hover(|style| style.underline())
+                    .hover(gpui::Styled::underline)
                     .on_click(move |_, _, app| {
                         let outcome = CommandDispatcher::run(command, &arguments, app);
                         tracing::debug!(%command, ?outcome, "the link of a bar above a text was clicked");

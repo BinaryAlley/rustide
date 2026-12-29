@@ -63,13 +63,16 @@ impl LineMerge {
         text_of(&self.common, &block.common)
     }
 
-    /// Returns the unchanged lines above the block number `index`, counted from 0, or those below the last block. Each has the line ending that only one side
-    /// changed, and otherwise the current one.
+    /// Returns the unchanged lines above the block number `index`, counted from 0, or those below the last block; none for a later number. Each has the line
+    /// ending that only one side changed, and otherwise the current one.
     pub fn unchanged_text(&self, index: usize) -> String {
+        if index > self.blocks.len() {
+            return String::new();
+        }
         let above = index.checked_sub(1).and_then(|before| self.blocks.get(before));
         let start = |lines: fn(&MergeBlock) -> &Range<LineIndex>| above.map_or_default(|block| lines(block).end);
         let current_start = start(|block| &block.current);
-        let current_end = self.blocks.get(index).map_or(self.current.line_count(), |block| block.current.start.get());
+        let current_end = self.blocks.get(index).map_or_else(|| self.current.line_count(), |block| block.current.start.get());
         let count = current_end.saturating_sub(current_start.get());
         let current = self.current.lines_from(current_start).take(count);
         let incoming = self.incoming.lines_from(start(|block| &block.incoming));
@@ -238,13 +241,15 @@ fn without_common(comparison: &TextComparison) -> (TextSnapshot, Vec<FoundBlock>
     let mut passed = 0;
     let mut equal_lines = 0;
     let mut text = String::new();
+    let mut last_ending = "";
     let stops = differences.iter().map(|difference| (difference.version.start, difference.version.end));
     let end = (current.line_count(), current.line_count());
     for (stop, next) in stops.chain([end]) {
         let count = stop.saturating_sub(passed);
         for (line, ending) in current.lines_from(LineIndex::new(passed)).take(count) {
             text.extend(line.chunks());
-            text.push_str(ending.map_or("", LineEnding::as_str));
+            last_ending = ending.map_or("", LineEnding::as_str);
+            text.push_str(last_ending);
         }
         equal_lines += count;
         passed = next;
@@ -259,9 +264,8 @@ fn without_common(comparison: &TextComparison) -> (TextSnapshot, Vec<FoundBlock>
         }
     }
     if ends_in_difference {
-        // The last of the equal lines ends the common text, so it has no line ending there.
-        let length = text.strip_suffix("\r\n").or_else(|| text.strip_suffix(['\n', '\r'])).unwrap_or(&text).len();
-        text.truncate(length);
+        // The last of the equal lines ends the common text, so it has no line ending there. It may be the empty line that ends the current version already.
+        text.truncate(text.len().saturating_sub(last_ending.len()));
     }
     (TextSnapshot::new(&text, TextVersion::default()), blocks)
 }
@@ -269,7 +273,7 @@ fn without_common(comparison: &TextComparison) -> (TextSnapshot, Vec<FoundBlock>
 /// Returns `lines` of `text` with their line endings.
 fn text_of(text: &TextSnapshot, lines: &Range<LineIndex>) -> String {
     let offset = |line: LineIndex| text.line_start(line).unwrap_or_else(|| text.length());
-    text.text_in(offset(lines.start)..offset(lines.end)).map(String::from).unwrap_or_default()
+    text.text_in(offset(lines.start)..offset(lines.end)).map_or_default(String::from)
 }
 
 #[cfg(test)]

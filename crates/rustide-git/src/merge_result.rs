@@ -78,13 +78,30 @@ struct MergeStep {
 #[derive(Debug)]
 pub struct PlannedClick {
     /// What the step is called.
-    pub name: SharedString,
+    name: SharedString,
     /// The edits of the text, in order.
-    pub edits: Vec<TextEdit>,
+    edits: Vec<TextEdit>,
     /// The first block that changes.
-    pub first_block: usize,
+    first_block: usize,
     /// The stretches that change.
     changes: Vec<SegmentChange>,
+}
+
+impl PlannedClick {
+    /// Returns what the step is called.
+    pub const fn name(&self) -> &SharedString {
+        &self.name
+    }
+
+    /// Returns the edits of the text, in order.
+    pub fn edits(&self) -> &[TextEdit] {
+        &self.edits
+    }
+
+    /// Returns the first block that changes.
+    pub const fn first_block(&self) -> usize {
+        self.first_block
+    }
 }
 
 /// The steps that are undone or redone next.
@@ -292,11 +309,11 @@ impl MergeResult {
         Ok(self.plan(format!("{verb} {}", side_label(side)).into(), &changed))
     }
 
-    /// Returns the click called `name` that fills each block of `changed` with what is taken of it from then on. They are in order.
-    fn plan(&self, name: SharedString, changed: &[(usize, TakenSides)]) -> PlannedClick {
-        let mut edits = Vec::with_capacity(changed.len());
-        let mut changes = Vec::with_capacity(changed.len());
-        for (index, taken) in changed {
+    /// Returns the click called `name` that fills each block of `decided` with what is taken of it from then on. They are in order.
+    fn plan(&self, name: SharedString, decided: &[(usize, TakenSides)]) -> PlannedClick {
+        let mut edits = Vec::with_capacity(decided.len());
+        let mut changes = Vec::with_capacity(decided.len());
+        for (index, taken) in decided {
             let segment = segment_of(*index);
             let Some((block, before)) = self.merge.blocks().get(*index).zip(self.segments.get(segment)) else { continue };
             let text = taken_text(&self.merge, block, *taken);
@@ -304,7 +321,7 @@ impl MergeResult {
             changes.push(SegmentChange { segment, before: (*before, self.lengths.length(segment)), after: (after, text.len()) });
             edits.push(TextEdit::new(self.range(*index), text));
         }
-        PlannedClick { name, edits, first_block: changed.first().map_or(0, |(index, _)| *index), changes }
+        PlannedClick { name, edits, first_block: decided.first().map_or(0, |(index, _)| *index), changes }
     }
 
     /// Notes that `click` was made. `text_step` is the step in the history of the text, or `None` when that was the same already.

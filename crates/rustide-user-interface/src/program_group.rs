@@ -69,6 +69,15 @@ struct GroupMember {
     is_unseen: bool,
 }
 
+/// Which programs are paused when one of a session has stopped (OPTDEBUG-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BreakScope {
+    /// All of the session.
+    AllPrograms,
+    /// Only the one that has stopped.
+    StoppedProgram,
+}
+
 /// How the programs that are debugged in one session stop and go on together, and which of them is the current one (DEBUGRUN-152 to DEBUGRUN-158).
 ///
 /// It knows no debugger: whoever has the sessions tells it with [`Self::settle`] how the programs stand after everything that has happened, and does what it
@@ -85,8 +94,8 @@ pub(crate) struct ProgramGroup {
     is_held: bool,
     /// Whether the whole session is being ended, so that nothing has to be done any more.
     is_ending: bool,
-    /// Whether all programs are paused when one has stopped.
-    breaks_together: bool,
+    /// Which programs are paused when one has stopped.
+    break_scope: BreakScope,
     /// The number of the pause that is shown, in a session that has had several programs.
     pause_number: u64,
     /// The program whose pause was shown last, with the number that the pause has for that program.
@@ -102,7 +111,7 @@ impl ProgramGroup {
             has_several: false,
             is_held: false,
             is_ending: false,
-            breaks_together: true,
+            break_scope: BreakScope::AllPrograms,
             pause_number: 0,
             shown_pause: (0, 0),
         }
@@ -131,14 +140,14 @@ impl ProgramGroup {
 
     /// Makes all programs pause when one has stopped, or only that one, from the next stop on.
     pub(crate) const fn set_breaks_together(&mut self, breaks_together: bool) {
-        self.breaks_together = breaks_together;
+        self.break_scope = if breaks_together { BreakScope::AllPrograms } else { BreakScope::StoppedProgram };
     }
 
     /// Adds the program of the start `number`. The first one begins a session and is the current one. `current_pause_count` says how often the current program
     /// has paused.
     pub(crate) fn add(&mut self, number: u64, current_pause_count: u64) {
         if self.members.is_empty() {
-            *self = Self { current: number, breaks_together: self.breaks_together, ..Self::new() };
+            *self = Self { current: number, break_scope: self.break_scope, ..Self::new() };
         } else if !self.has_several {
             self.has_several = true;
             self.pause_number = current_pause_count;
@@ -230,7 +239,7 @@ impl ProgramGroup {
         if !self.is_held && actions.is_empty() && self.does_current_stand(views) {
             self.is_held = true;
         }
-        if self.is_held && self.breaks_together {
+        if self.is_held && self.break_scope == BreakScope::AllPrograms {
             for view in views.iter().filter(|view| view.standing == ProgramStanding::Running { can_be_paused: true }) {
                 if let Some(member) = self.member(view.number)
                     && !member.is_asked

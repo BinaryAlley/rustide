@@ -5,12 +5,13 @@ use std::rc::Rc;
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
 use rustide_user_interface::{
-    ColumnSorting, CommandDispatcher, CommandHandler, DebugService, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, SelectionChange, SortDirection, register_column_commands,
+    ColumnSorting, CommandDispatcher, CommandHandler, DETACHING_OBSTACLE, DebugService, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, SelectionChange, SortDirection,
+    register_column_commands,
 };
 
 use crate::{
     process_column::{ProcessColumn, arranged_columns},
-    processes_service::{ProcessesService, ProgramRequest},
+    processes_service::ProcessesService,
 };
 
 /// Shows the window.
@@ -25,7 +26,7 @@ pub(crate) const SORT: CommandId = CommandId::new("processes.sort");
 const COPY: CommandId = CommandId::new("processes.copy");
 /// Context menu: Select All.
 const SELECT_ALL: CommandId = CommandId::new("processes.select-all");
-/// Toolbar and context menu: Detach Process.
+/// Toolbar and context menu: Detach Process, which does nothing yet (DEBUGRUN-161).
 pub(crate) const DETACH: CommandId = CommandId::new("processes.detach");
 /// Toolbar and context menu: Terminate Process.
 pub(crate) const TERMINATE: CommandId = CommandId::new("processes.terminate");
@@ -78,18 +79,15 @@ pub(crate) fn register_commands(app: &mut App, service: &Entity<ProcessesService
         .with_shortcut_context(PROCESSES_KEY_CONTEXT)
         .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]));
     CommandDispatcher::register(app, copy_command, Some(acting(service, |this, _, context| this.copy(context))))?;
-    let requests: [(Command, ProgramRequest); 2] = [
-        (Command::new(DETACH, "Detach Process").with_icon("detach-all"), DebugService::detach_program),
-        (Command::new(TERMINATE, "Terminate Process").with_icon("terminate-process"), DebugService::terminate_program),
-    ];
-    for (command, request) in requests {
-        let ask = acting(service, move |this, _, context| this.ask_for_selected(request, context));
-        CommandDispatcher::register(app, command.with_agent_access(RUNS_PROGRAMS), Some(ask))?;
-    }
-    for id in [COPY, DETACH, TERMINATE] {
+    let terminate = Command::new(TERMINATE, "Terminate Process").with_icon("terminate-process").with_agent_access(RUNS_PROGRAMS);
+    let ask = acting(service, |this, _, context| this.ask_for_selected(DebugService::terminate_program, context));
+    CommandDispatcher::register(app, terminate, Some(ask))?;
+    for id in [COPY, TERMINATE] {
         let read = service.clone();
         CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| read.read(enabled_app).has_selected()));
     }
+    let detach = Command::new(DETACH, "Detach Process").with_icon("detach-all").with_agent_access(RUNS_PROGRAMS);
+    CommandDispatcher::register(app, detach.not_implemented().with_obstacle(DETACHING_OBSTACLE), None)?;
     let later = Command::new(DETACH_WHEN_STOPPED, "Detach when debugging stopped").with_agent_access(RUNS_PROGRAMS);
     CommandDispatcher::register(app, later.not_implemented(), None)?;
     register_column_commands(app, arranged_columns(), |_| {})

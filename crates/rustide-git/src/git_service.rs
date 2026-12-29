@@ -2272,7 +2272,7 @@ impl GitService {
             arguments = arguments.with("oldPath", pending.old.to_string_lossy().into_owned()).with("path", pending.new.to_string_lossy().into_owned());
         }
         let part = self.chosen_part(command, &arguments, context)?;
-        let merge = self.chosen_merge(command, context)?;
+        let merge = Self::chosen_merge(command, context)?;
         let wanted = WantedOperation {
             command,
             arguments,
@@ -2289,7 +2289,7 @@ impl GitService {
     }
 
     /// Returns the result of the merge editor in the active tab when `command` accepts it (MERGEEDITOR-060).
-    fn chosen_merge(&self, command: OperationCommand, context: &mut Context<'_, Self>) -> Result<Option<Arc<AcceptedMerge>>, String> {
+    fn chosen_merge(command: OperationCommand, context: &mut Context<'_, Self>) -> Result<Option<Arc<AcceptedMerge>>, String> {
         if command != OperationCommand::AcceptMerge {
             return Ok(None);
         }

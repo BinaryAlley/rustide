@@ -35,7 +35,7 @@ pub(crate) struct EditorPaint {
     /// The blocks that the feature marks in whose tab the text is, with the sizes of what is in their room (MERGEEDITOR-023).
     pub(crate) blocks: (Vec<FrameBlock>, HatchMetrics),
     /// Whether the vertical scroll bar is drawn.
-    pub(crate) draws_scroll_bar: bool,
+    pub(crate) scroll_bar_presence: ScrollBarPresence,
     /// The margin with notes, while there is one (GITLINK-040).
     pub(crate) notes_margin: Option<NotesMargin>,
     /// Where its differences are in the vertical scroll bar, each from its top to its bottom, and the thickness of the border of these
@@ -124,6 +124,15 @@ pub(crate) enum PaintedPlace {
     Own,
     /// Over the editor of the other text of a comparison, which has the margins and the scroll bar: the removed lines (COMPARE-053).
     OverOtherText,
+}
+
+/// Whether an editor has a vertical scroll bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScrollBarPresence {
+    /// It has.
+    Drawn,
+    /// The feature in whose tab the text is has taken it away (MERGEEDITOR-011).
+    LeftOut,
 }
 
 /// The sizes of the change marks, in logical pixels before the zoom, from the theme (EDITOR-133).
@@ -221,15 +230,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
             window.paint_quad(fill(rectangle(geometry.text_left, row.top, area_width, geometry.line_height), to_color(colors.collapsed_row_fill)));
         }
         if let Some(top) = paint.frame.caret_line_top {
-            let border = paint.caret_line_border;
-            window.paint_quad(quad(
-                rectangle(geometry.text_left, top, area_width - geometry.text_left, geometry.line_height),
-                px(0.0),
-                gpui::transparent_black(),
-                gpui::Edges { top: px(border), bottom: px(border), left: px(1.0), right: px(1.0) },
-                to_color(colors.caret_line_border),
-                BorderStyle::Solid,
-            ));
+            paint_caret_line(rectangle(geometry.text_left, top, area_width - geometry.text_left, geometry.line_height), paint, window);
         }
         let text_bounds = rectangle(geometry.text_left, 0.0, area_width, f32::from(area.size.height));
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| paint_searched_area(paint, &at, window));
@@ -254,9 +255,22 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
             }
         }
     });
-    if paint.draws_scroll_bar {
+    if paint.scroll_bar_presence == ScrollBarPresence::Drawn {
         paint_scroll_bar(bounds, area, paint, window);
     }
+}
+
+/// Paints the border around the line of the caret, which is at `bounds`.
+fn paint_caret_line(bounds: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window) {
+    let border = paint.caret_line_border;
+    window.paint_quad(quad(
+        bounds,
+        px(0.0),
+        gpui::transparent_black(),
+        gpui::Edges { top: px(border), bottom: px(border), left: px(1.0), right: px(1.0) },
+        to_color(paint.colors.caret_line_border),
+        BorderStyle::Solid,
+    ));
 }
 
 /// Paints `rectangles` in `color`, without what is left of the text, which begins at `text_left`.

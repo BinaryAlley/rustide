@@ -5,8 +5,14 @@ use serde_json::{Value, json};
 
 use crate::processes_shell::{NORTH, ProcessesShell, SOUTH, list, press_on};
 
-/// Covers PROCESSES-001, PROCESSES-002, PROCESSES-003 and PROCESSES-004: Ctrl+D, P opens the window with its toolbar and its columns, and without a session it
-/// has no row.
+/// Returns the commands of the controls in the field `field` of `state` that are told as implemented.
+fn implemented(state: &Value, field: &str) -> Vec<Value> {
+    let controls = list(state, field);
+    controls.iter().filter(|control| control.get("isImplemented") == Some(&json!(true))).filter_map(|control| control.get("command").cloned()).collect()
+}
+
+/// Covers PROCESSES-001, PROCESSES-002, PROCESSES-003 and PROCESSES-004: Ctrl+D, P opens the window with its toolbar, in which only Terminate Process is
+/// implemented, and its columns, and without a session it has no row.
 #[test]
 fn window_when_opened_by_its_shortcut_should_have_the_columns_and_the_toolbar() {
     // Arrange
@@ -26,6 +32,7 @@ fn window_when_opened_by_its_shortcut_should_have_the_columns_and_the_toolbar() 
     assert_eq!(texts("columns", "heading"), ["", "Name", "ID", "Path", "State", "Debugging", "Connection"]);
     let commands: Vec<Value> = texts("toolbar", "command").into_iter().filter(|command| !command.is_null()).collect();
     assert_eq!(commands, ["processes.detach", "processes.terminate", "debug.attach-to-process"]);
+    assert_eq!(implemented(&state, "toolbar"), ["processes.terminate"]);
     assert_eq!(state.get("sorting"), Some(&json!({"column": "name", "direction": "up"})));
 }
 
@@ -70,7 +77,8 @@ fn row_when_double_clicked_and_with_enter_should_become_the_current_program() {
     assert_eq!((shell.rows("isSelected"), shell.current()), (json!([false, true]), Some(SOUTH)));
 }
 
-/// Covers PROCESSES-012: a right click on a row selects it and opens the menu, whose rows are in the observed order.
+/// Covers PROCESSES-012: a right click on a row selects it and opens the menu, whose rows are in the observed order, those about detaching and attaching as not
+/// implemented.
 #[test]
 fn context_menu_when_a_row_is_right_clicked_should_open_for_that_row() {
     // Arrange
@@ -87,6 +95,7 @@ fn context_menu_when_a_row_is_right_clicked_should_open_for_that_row() {
     let expected =
         ["processes.copy", "processes.select-all", "processes.detach", "processes.terminate", "processes.detach-when-stopped", "debug.attach-to-process"];
     assert_eq!(commands, expected);
+    assert_eq!(implemented(&state, "contextMenu"), ["processes.copy", "processes.select-all", "processes.terminate"]);
 }
 
 /// Covers PROCESSES-004 and PROCESSES-010: the row of a program that ends goes away with its selection, and the selected row of the other stays selected.

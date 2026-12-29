@@ -42,6 +42,6 @@ impl DebuggedProgram {
     /// Returns the file name of the process, or that of the file that was started until the debugger has told the process, in one line (PROCESSES-003).
     pub fn process_file_name(&self) -> String {
         let told = self.process_name.as_deref().filter(|name| !name.is_empty()).unwrap_or(&self.path);
-        in_one_line(&Path::new(told).file_name().map_or(told.into(), |name| name.to_string_lossy()))
+        in_one_line(&Path::new(told).file_name().map_or_else(|| told.into(), |name| name.to_string_lossy()))
     }
 }

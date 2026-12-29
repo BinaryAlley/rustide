@@ -22,7 +22,7 @@ use rustide_debug_console::fixtures::{FakeConsoleWindow, FakeConsoleWindows};
 use rustide_editor_view::register_text_editor;
 use rustide_host_protocol::BuildOutcome;
 use rustide_theme::{ThemeColor, ThemeColors};
-use rustide_user_interface::{CommandDispatcher, DebugService, PlaceStarter, RunPlace, Setting, SettingsRegistry};
+use rustide_user_interface::{CommandDispatcher, DETACHING_OBSTACLE, DebugService, DebugServiceError, PlaceStarter, RunPlace, Setting, SettingsRegistry};
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
 
@@ -110,7 +110,7 @@ impl SeveralPrograms {
     /// Waits until both debuggers were started, and returns their programs.
     fn next_programs(&self) -> Result<(FakeDebuggedProgram, FakeDebuggedProgram), String> {
         let counts = [&self.debugging.fake_adapter, &self.zeta_adapter].map(FakeDebugAdapter::start_count);
-        let begun = self.debugging.shell.wait_until(|waiting| listed(waiting, "processId").iter().flat_map(Value::as_u64).count() == 2);
+        let begun = self.debugging.shell.wait_until(|waiting| listed(waiting, "processId").iter().filter_map(Value::as_u64).count() == 2);
         if !begun {
             return Err(format!("not both are debugged ({counts:?}): {}", self.debugging.look()));
         }
@@ -119,9 +119,24 @@ impl SeveralPrograms {
         Ok((alpha, zeta))
     }
 
+    /// Waits until the first debugger of `adapter` was started, which happens only while the shell works, and returns its program.
+    fn first_program(&self, adapter: &FakeDebugAdapter) -> Option<FakeDebuggedProgram> {
+        self.debugging.shell.wait_until(|_| adapter.start_count() > 0).then(|| adapter.next_program()).flatten()
+    }
+
+    /// Waits until the debugger of `program` was asked to start it, which happens only while the shell works.
+    fn wait_for_launch(&self, program: &FakeDebuggedProgram) -> bool {
+        self.debugging.shell.wait_until(|_| program.requests().iter().any(|request| matches!(request, AdapterRequest::Launch(_))))
+    }
+
     /// Waits until the programs are in `states`.
     fn wait_for(&self, states: [&str; 2]) -> bool {
         self.debugging.shell.wait_until(|waiting| listed(waiting, "state") == states)
+    }
+
+    /// Lets go of the program with the process `process_id` through the service, because no command does it yet (DEBUGRUN-161).
+    fn detach(&self, process_id: u32) -> Result<(), DebugServiceError> {
+        detach_in(&self.debugging.shell, process_id)
     }
 
     /// Returns the numbers of the processes that are debugged.
@@ -139,6 +154,13 @@ impl SeveralPrograms {
 fn choose(shell: &BuildShell, text: &str) -> Result<(), String> {
     fs::write(shell.path_of("Shop.slnLaunch.user"), text).map_err(|error| error.to_string())?;
     choose_both(shell, text)
+}
+
+/// Lets go of the program of `shell` with the process `process_id` through the service.
+fn detach_in(shell: &BuildShell, process_id: u32) -> Result<(), DebugServiceError> {
+    let detached = shell.context.update(|app| DebugService::global(app).update(app, |service, context| service.detach_program(process_id, context)));
+    shell.context.run_until_parked();
+    detached
 }
 
 /// Returns the field `field` of each program in the state `debug.programs`.
@@ -218,8 +240,8 @@ fn start_when_the_first_program_is_still_being_started_should_let_the_second_wai
 
     // Act
     several.begin(START).expect("the build succeeds");
-    let alpha = several.debugging.fake_adapter.next_program().expect("the debugger of Alpha is started");
-    let is_asked = alpha.wait_for_request(|request| matches!(request, AdapterRequest::Launch(_))).is_some();
+    let alpha = several.first_program(&several.debugging.fake_adapter).expect("the debugger of Alpha is started");
+    let is_asked = several.wait_for_launch(&alpha);
     several.debugging.shell.settle();
 
     // Assert
@@ -314,8 +336,8 @@ fn stop_debugging_when_a_program_is_still_being_started_should_end_all_and_start
         let silent = if is_first_silent { &several.debugging.fake_adapter } else { &several.zeta_adapter };
         silent.leave_unanswered("launch");
         several.begin(START).expect("the build succeeds");
-        let program = silent.next_program().expect("the debugger is started");
-        let is_asked = program.wait_for_request(|request| matches!(request, AdapterRequest::Launch(_))).is_some();
+        let program = several.first_program(silent).expect("the debugger is started");
+        let is_asked = several.wait_for_launch(&program);
 
         // Act
         let outcome = several.debugging.shell.run(STOP_DEBUGGING);
@@ -356,7 +378,8 @@ fn session_commands_when_several_programs_are_debugged_should_move_all() {
     }
 }
 
-/// Covers DEBUGRUN-163, DEBUGRUN-153 and DEBUGRUN-161: the commands act on the program whose process they are given.
+/// Covers DEBUGRUN-163, DEBUGRUN-153 and DEBUGRUN-161: the commands act on the program whose process they are given, and the start of one that the service lets
+/// go of is told as detached.
 #[test]
 fn program_commands_when_given_a_process_should_act_on_that_program() {
     // Arrange
@@ -366,14 +389,14 @@ fn program_commands_when_given_a_process_should_act_on_that_program() {
     // Act
     let chosen = run(shell, CHOOSE_PROGRAM, &[("processId", "200")]);
     let current = several.current();
-    let detached = run(shell, DETACH_PROGRAM, &[("processId", "200")]);
+    let detached = several.detach(200);
     let is_let_go = shell.wait_until(|waiting| of_starts(waiting, "state") == ["running", "detached"]);
     let left = several.processes();
     let terminated = run(shell, TERMINATE_PROGRAM, &[("processId", "100")]);
     let has_ended = several.debugging.wait_for_session("stopped");
 
     // Assert
-    assert_eq!([chosen, detached, terminated], [const { CommandOutcome::Completed }; 3]);
+    assert_eq!((detached, [chosen, terminated]), (Ok(()), [const { CommandOutcome::Completed }; 2]));
     assert_eq!((current, left), (json!(200), vec![json!(100)]));
     assert!(is_let_go && has_ended, "{}", several.debugging.look());
     assert!(zeta.requests().contains(&AdapterRequest::Disconnect { should_end_program: false }), "{:?}", zeta.requests());
@@ -390,7 +413,7 @@ fn program_commands_when_there_is_no_such_program_should_fail_and_change_nothing
     let shell = &several.debugging.shell;
     let before = shell.state("debug.programs");
 
-    for command in [CHOOSE_PROGRAM, DETACH_PROGRAM, TERMINATE_PROGRAM] {
+    for command in [CHOOSE_PROGRAM, TERMINATE_PROGRAM] {
         // Act
         let without_session = run(&idle.shell, command, &[("processId", "100")]);
         let is_enabled = [idle.shell.is_enabled(command), shell.is_enabled(command)];
@@ -402,6 +425,31 @@ fn program_commands_when_there_is_no_such_program_should_fail_and_change_nothing
         assert!(refused.iter().all(|outcome| !failure(outcome).is_empty()), "{command}: {refused:?}");
         assert!(failure(&refused[2]).contains('7'), "{command}: {:?}", refused[2]);
         assert_eq!(shell.state("debug.programs"), before, "{command}");
+    }
+}
+
+/// Covers DEBUGRUN-161, DEBUGRUN-163, DEBUGRUN-166 and AGENTS.md rule 30: the commands that let go of programs are not implemented. Run by a person or an agent
+/// they say why, ask the debuggers nothing and leave both programs debugged.
+#[test]
+fn detach_commands_when_run_should_say_why_they_are_not_implemented_and_change_nothing() {
+    // Arrange
+    let (several, alpha, zeta) = SeveralPrograms::running().expect("both run");
+    let shell = &several.debugging.shell;
+    let before = several.debugging.look();
+
+    for (command, arguments) in [(DETACH_PROGRAM, &[("processId", "200")][..]), (DETACH_ALL, &[])] {
+        // Act
+        let outcomes = [run(shell, command, arguments), several.debugging.run_as_allowed_agent(command)];
+        shell.settle();
+
+        // Assert
+        let is_told = |outcome: &CommandOutcome| matches!(outcome, CommandOutcome::NotImplemented { message } if message.contains(DETACHING_OBSTACLE));
+        assert!(outcomes.iter().all(is_told), "{command}: {outcomes:?}");
+        assert!(shell.status_bar().contains(DETACHING_OBSTACLE), "{command}: the status bar says: {}", shell.status_bar());
+        assert!(!shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new(command))), "{command}");
+        assert_eq!(several.debugging.look(), before, "{command}");
+        let is_let_go = |program: &FakeDebuggedProgram| program.requests().iter().any(|request| matches!(request, AdapterRequest::Disconnect { .. }));
+        assert_eq!([&alpha, &zeta].map(is_let_go), [false, false], "{command}");
     }
 }
 
@@ -452,7 +500,7 @@ fn restart_when_a_program_was_detached_should_not_start_a_second_copy() {
         let shell = &several.debugging.shell;
         let clock = move |_: u32| still_runs.then_some(Duration::ZERO);
         shell.context.update(|app| DebugService::global(app).update(app, |service, _| service.set_processor_clock(Arc::new(clock))));
-        run(shell, DETACH_PROGRAM, &[("processId", "200")]);
+        several.detach(200).expect("the debugger is asked");
         let is_let_go = shell.wait_until(|_| several.processes() == [json!(100)]);
 
         // Act
@@ -504,13 +552,13 @@ fn detach_when_the_program_has_a_console_window_should_leave_the_window_open() {
     let (window, _program) = shell.start_with_window().expect("the program runs with a window");
 
     // Act
-    let detached = run(&shell.debugging.shell, DETACH_PROGRAM, &[("processId", "100")]);
+    let detached = detach_in(&shell.debugging.shell, 100);
     let has_ended = shell.debugging.wait_for_session("stopped");
     let next: Option<(FakeConsoleWindow, FakeDebuggedProgram)> = shell.start_with_window().ok();
     shell.debugging.shell.settle();
 
     // Assert
-    assert_eq!((detached, has_ended, next.is_some()), (CommandOutcome::Completed, true, true));
+    assert_eq!((detached, has_ended, next.is_some()), (Ok(()), true, true));
     assert!(!window.is_let_go(), "the window of the detached program was closed");
 }
 
@@ -542,51 +590,46 @@ fn continue_when_the_current_program_runs_and_another_is_paused_should_let_that_
     }
 }
 
-/// Covers DEBUGRUN-166: Detach All lets all programs run on without the debugger, and Terminate All ends them; both end the session.
+/// Covers DEBUGRUN-166: Terminate All ends all programs, and with the service, because no command does it yet, all are let go of; both end the session.
 #[test]
-fn commands_for_all_programs_when_several_are_debugged_should_act_on_each() {
-    for (command, expected) in [(DETACH_ALL, "detached"), (TERMINATE_ALL, "ended")] {
+fn acting_on_all_programs_when_several_are_debugged_should_act_on_each() {
+    for (is_detaching, expected) in [(true, "detached"), (false, "ended")] {
         // Arrange
         let (several, _alpha, _zeta) = SeveralPrograms::running().expect("both run");
         let shell = &several.debugging.shell;
-        let can_run = shell.wait_until(|waiting| waiting.is_enabled(command));
+        let can_run = shell.wait_until(|waiting| waiting.is_enabled(TERMINATE_ALL));
 
         // Act
-        let outcome = shell.run(command);
+        let is_done = if is_detaching {
+            shell.context.update(|app| DebugService::global(app).update(app, DebugService::detach_all)).is_ok()
+        } else {
+            shell.run(TERMINATE_ALL) == CommandOutcome::Completed
+        };
         let is_over = several.debugging.wait_for_session("stopped");
 
         // Assert
-        assert!(can_run && is_over, "{command}: {}", several.debugging.look());
-        assert_eq!(outcome, CommandOutcome::Completed, "{command}");
-        assert_eq!(of_starts(shell, "state"), [expected, expected], "{command}");
+        assert!(can_run && is_done && is_over, "{expected}: {}", several.debugging.look());
+        assert_eq!(of_starts(shell, "state"), [expected, expected]);
     }
 }
 
-/// Covers DEBUGRUN-166 and DEBUGRUN-078: without a session they fail and say so, while a program is still being started Detach All waits for it, and an agent
-/// needs Run Programs for both.
+/// Covers DEBUGRUN-166 and DEBUGRUN-078: without a session Terminate All fails and says so, Detach All, which is not implemented, says that at any time, and an
+/// agent needs Run Programs for both.
 #[test]
 fn commands_for_all_programs_when_they_cannot_run_should_fail_and_change_nothing() {
     // Arrange
     let idle = DebuggingShell::new().expect("the shell can be set up");
     let (several, _alpha, _zeta) = SeveralPrograms::running().expect("both run");
-    let starting = SeveralPrograms::new().expect("the shell can be set up");
-    starting.zeta_adapter.leave_unanswered("launch");
-    starting.begin(START).expect("the build succeeds");
-    let _alpha_beside = starting.debugging.fake_adapter.next_program().expect("the debugger of Alpha is started");
-    let _zeta_beside = starting.zeta_adapter.next_program().expect("the debugger of Zeta is started");
 
-    for command in [DETACH_ALL, TERMINATE_ALL] {
-        // Act
-        let without_session = idle.shell.run(command);
-        let as_agent = several.debugging.run_as_agent(command);
+    // Act
+    let without_session = [DETACH_ALL, TERMINATE_ALL].map(|command| idle.shell.run(command));
+    let as_agent = [DETACH_ALL, TERMINATE_ALL].map(|command| several.debugging.run_as_agent(command));
 
-        // Assert
-        assert!(failure(&without_session).contains("stopped"), "{command}: {without_session:?}");
-        assert!(!idle.shell.is_enabled(command) && is_refused(&as_agent), "{command}: {as_agent:?}");
-        assert_eq!(several.processes(), [json!(100), json!(200)], "{command}");
-    }
-    let too_early = starting.debugging.shell.run(DETACH_ALL);
-    assert!(failure(&too_early).contains("not every program"), "{too_early:?}");
+    // Assert
+    assert!(matches!(without_session[0], CommandOutcome::NotImplemented { .. }), "{without_session:?}");
+    assert!(failure(&without_session[1]).contains("stopped") && !idle.shell.is_enabled(TERMINATE_ALL), "{without_session:?}");
+    assert!(as_agent.iter().all(is_refused), "{as_agent:?}");
+    assert_eq!(several.processes(), [json!(100), json!(200)]);
 }
 
 /// Covers DEBUGRUN-149 and DEBUGRUN-152: after a start of several programs the state tells of the window of each, with its start and its project, and at the
@@ -716,7 +759,7 @@ fn process_list_when_its_second_row_is_clicked_should_make_that_program_the_curr
     // Arrange
     let (mut several, _alpha, _zeta) = SeveralPrograms::running().expect("both programs run");
     let mut window = several.debugging.shell.open_window();
-    let is_open = |several: &SeveralPrograms| boxes(&several.debugging.shell, "isOpen")[0].clone();
+    let is_open = |seen: &SeveralPrograms| boxes(&seen.debugging.shell, "isOpen")[0].clone();
 
     // Act
     several.debugging.shell.run("debug.process-list");

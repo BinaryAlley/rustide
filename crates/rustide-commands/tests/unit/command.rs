@@ -75,6 +75,20 @@ fn with_result_note_when_called_should_say_where_the_result_is_read() {
     assert_eq!((command.result_note, with_one.result_note), (None, Some("Read the state test.saves.")));
 }
 
+/// Covers AGENTS.md rule 30 and DEBUGRUN-161: a command that does nothing yet can say why, and stays marked as not implemented.
+#[test]
+fn with_obstacle_when_called_should_say_why_the_command_does_nothing_yet() {
+    // Arrange
+    let command = Command::new(CommandId::new("test.detach"), "Detach").not_implemented();
+
+    // Act
+    let with_one = command.clone().with_obstacle("The debugger cannot do it.");
+
+    // Assert
+    assert_eq!((command.obstacle, with_one.obstacle), (None, Some("The debugger cannot do it.")));
+    assert_eq!(with_one.availability, CommandAvailability::NotImplemented);
+}
+
 /// The parameters of the test command: a required path and an optional node.
 const PARAMETERS: &[CommandParameter] = &[
     CommandParameter { name: "path", description: "The solution file.", kind: ParameterKind::Path, is_required: true },

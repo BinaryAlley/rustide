@@ -23,9 +23,10 @@ fn merging() -> Result<(GitLinkShell, String), Box<dyn Error>> {
     let git = GitLinkShell::with_repository(files, Vec::new())?;
     let path = git.shell.folder().join("src").join("Clash.cs");
     fs::create_dir_all(git.shell.folder().join("src"))?;
-    fs::write(&path, "class Clash\n{\n    int one;\n}\n")?;
+    // The field has a value, so that a program can pause there.
+    fs::write(&path, "class Clash\n{\n    int one = 1;\n}\n")?;
     for (stage, name) in [(IndexStage::Common, "one"), (IndexStage::Ours, "ours"), (IndexStage::Theirs, "theirs")] {
-        git.reader.answer_committed_file(stage.name(), FILE, Some(&format!("class Clash\n{{\n    int {name};\n}}\n")));
+        git.reader.answer_committed_file(stage.name(), FILE, Some(&format!("class Clash\n{{\n    int {name} = 1;\n}}\n")));
     }
     let path = path.to_string_lossy().into_owned();
     git.shell.run("git.merge-file", &[("path", &path)]);

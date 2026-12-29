@@ -15,7 +15,7 @@ use crate::{
 const NOTHING_SELECTED: &str = "No process is selected.";
 
 /// What a command asks of the debugging session for the program with the given process.
-pub(crate) type ProgramRequest = fn(&mut DebugService, u32, &mut Context<'_, DebugService>) -> Result<(), DebugServiceError>;
+type ProgramRequest = fn(&mut DebugService, u32, &mut Context<'_, DebugService>) -> Result<(), DebugServiceError>;
 
 /// The debugged programs, the rows for them and those that are selected. Which program is the current one belongs to the [`DebugService`].
 #[derive(Debug)]
@@ -86,8 +86,8 @@ impl ProcessesService {
         let earlier = mem::replace(&mut self.rows, ProcessRows::of(&self.programs, self.sorting));
         // The keys go on from the row that is selected last, so that is the one from which they went on before.
         let last = self.selection.current_selected(&earlier);
-        let selected: Vec<u64> = self.selection.positions(&earlier).into_iter().filter_map(|position| earlier.key_at(position)).collect();
-        let in_order = selected.into_iter().filter(|key| Some(*key) != last).chain(last);
+        let selected = self.selection.positions(&earlier).into_iter().filter_map(|position| earlier.key_at(position));
+        let in_order = selected.filter(|key| Some(*key) != last).chain(last);
         let kept: Vec<u64> = in_order.filter(|key| self.rows.can_be_selected(*key)).collect();
         drop(self.selection.clear());
         for key in kept {

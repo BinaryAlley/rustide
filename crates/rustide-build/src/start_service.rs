@@ -202,7 +202,7 @@ impl StartService {
     /// # Errors
     ///
     /// Returns what [`Self::start`] returns in the same cases.
-    fn start_to(&mut self, place: RunPlace, context: &mut Context<'_, Self>) -> Result<u64, String> {
+    fn start_to(&mut self, place: &RunPlace, context: &mut Context<'_, Self>) -> Result<u64, String> {
         self.start_item(StartKind::WithDebugger { should_stop_at_entry: false }, Some(place), context)
     }
 
@@ -317,7 +317,7 @@ impl StartService {
             }
             Err(cause) => {
                 for (number, _) in waiting {
-                    let name = self.starts.iter().find(|start| start.number == number).map(|start| start.item.name.clone()).unwrap_or_default();
+                    let name = self.starts.iter().find(|start| start.number == number).map_or_default(|start| start.item.name.clone());
                     self.give_up(number, cause.clone().within(&format!("{name} was not started again: "), "."), context);
                 }
                 self.tell_of_profile(context);
@@ -405,7 +405,7 @@ impl StartService {
     /// # Errors
     ///
     /// Returns why nothing is built and nothing starts.
-    fn start_item(&mut self, kind: StartKind, place: Option<RunPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
+    fn start_item(&mut self, kind: StartKind, place: Option<&RunPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let planned = self.plan(kind, place.is_some(), context)?;
         self.build_and_start(planned, place, context)
     }
@@ -416,12 +416,12 @@ impl StartService {
     /// # Errors
     ///
     /// Returns why nothing is built and nothing starts.
-    fn build_and_start(&mut self, planned: Vec<PlannedStart>, place: Option<RunPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
+    fn build_and_start(&mut self, planned: Vec<PlannedStart>, place: Option<&RunPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let build_number = self.build.update(context, BuildService::build_solution)?;
         let first = self.last_number.saturating_add(1);
         self.run = StartRun::default();
         for start in planned {
-            let own_place = if start.kind == StartKind::WithoutDebugger { None } else { place.clone().map(WaitingPlace::new) };
+            let own_place = if start.kind == StartKind::WithoutDebugger { None } else { place.cloned().map(WaitingPlace::new) };
             let number = self.add_start(start.item, start.kind, own_place, Some(build_number), context);
             if let Some(reason) = start.refusal
                 && let Some(added) = self.starts.iter_mut().find(|added| added.number == number)
@@ -1139,7 +1139,7 @@ fn register_starting_to_a_place(app: &mut App, starts: &Entity<StartService>) ->
                 service.plan(StartKind::WithDebugger { should_stop_at_entry: false }, true, asked_app)?;
                 service.build.read(asked_app).check_may_build(asked_app)
             }),
-            start: Rc::new(move |place, start_app| started.update(start_app, |service, context| service.start_to(place, context))),
+            start: Rc::new(move |place, start_app| started.update(start_app, |service, context| service.start_to(&place, context))),
         },
     )
 }
