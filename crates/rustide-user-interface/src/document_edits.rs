@@ -100,12 +100,12 @@ impl DocumentEdits {
         }
     }
 
-    /// Lets what is known of the edits of the document at `from` go with it, whose file was renamed to `to`.
+    /// Lets what is known of the edits of the document at `from`, or of every document below that folder, go with it, which was renamed to `to`.
     pub(crate) fn follow_rename(app: &mut App, from: &Path, to: &Path) {
         let edits = app.default_global::<Self>();
-        move_value(&mut edits.edit_counts, from, to);
-        move_value(&mut edits.edited_by_agents, from, to);
-        move_value(&mut edits.holding_text_of_agents, from, to);
+        edits.edit_counts.rename(from, to);
+        edits.edited_by_agents.rename(from, to);
+        edits.holding_text_of_agents.rename(from, to);
     }
 
     /// Forgets who has edited the document at `path`, which was closed.
@@ -153,14 +153,5 @@ impl DocumentEdits {
 impl fmt::Debug for DocumentEdits {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("DocumentEdits").field("follower_count", &self.followers.len()).finish_non_exhaustive()
-    }
-}
-
-/// Moves what `values` has for `from` to `to`, in place of what it has there.
-fn move_value<Value>(values: &mut PathMap<Value>, from: &Path, to: &Path) {
-    let moved = values.remove(from);
-    values.remove(to);
-    if let Some(value) = moved {
-        values.insert(to, value);
     }
 }

@@ -72,6 +72,22 @@ fn follow_rename_when_a_document_has_edits_should_have_them_by_the_new_path() {
     assert_eq!((mapped, log.map(new, position, 0).line), ([5, 7], 7));
 }
 
+/// Covers FILEOP-080: the edits of every document below a renamed folder are known by the new paths.
+#[test]
+fn follow_rename_when_a_folder_is_renamed_should_have_the_edits_below_it_by_the_new_paths() {
+    // Arrange
+    let [old, new] = ["/shop/data/deep/Customer.cs", "/shop/kept/deep/Customer.cs"].map(Path::new);
+    let mut log = EditLog::default();
+    log.record(old, &[lines_inserted(0, 2)]);
+    let position = SourcePosition { line: 5, column: None };
+
+    // Act
+    log.follow_rename(Path::new("/shop/data"), Path::new("/shop/kept"));
+
+    // Assert
+    assert_eq!([old, new].map(|path| log.map(path, position, 0).line), [5, 7]);
+}
+
 #[test]
 fn map_when_the_replaced_text_ends_before_it_starts_should_leave_the_position() {
     // Arrange

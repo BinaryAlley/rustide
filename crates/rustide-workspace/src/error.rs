@@ -992,6 +992,17 @@ pub enum EntryRenameError {
     },
 }
 
+/// Why a file or folder cannot get another name (FILEOP-082). The text is the one the user sees.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RenamePlanError {
+    /// Another file names it, or something below it, and would have to follow.
+    #[error("This would change {}, which Rustide cannot do yet.", name_of(path))]
+    WouldChange {
+        /// That file: the solution file, a project file or one that projects import.
+        path: PathBuf,
+    },
+}
+
 /// Why the references to packages in a project file could not be changed (NUGET-057). The texts are the ones the user sees.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PackageReferencesError {

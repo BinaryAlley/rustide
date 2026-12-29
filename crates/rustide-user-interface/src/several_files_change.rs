@@ -257,7 +257,7 @@ impl SeveralFilesChange {
         wait_for_unknown_documents(app).await;
         if let Some(rename) = &placed {
             // Nobody can read the file while it is held.
-            wait_until_opened(rename.names().old_path(), &rename.old_key(), app).await;
+            wait_until_opened(rename, app).await;
         }
         let SortedFiles { open, closed, hold, detection, rename } = app.update(|hold_app| self.sort(&wanted, placed, hold_app))?;
         let (in_documents, on_disk, _hold) = match self.handling {
@@ -319,7 +319,7 @@ impl SeveralFilesChange {
         }
         let rename = placed.map(|rename| FollowedRename::new(rename, app)).transpose()?;
         FollowedRename::check_all(rename.as_slice(), app)?;
-        let hold = hold_files(&closed, rename.as_ref(), app)?;
+        let hold = hold_files(&closed, rename.as_slice(), app)?;
         Ok(SortedFiles { open, closed, hold, detection: SystemEncoding::detection(app), rename })
     }
 
@@ -399,7 +399,8 @@ impl SeveralFilesChange {
             Ok::<_, FileChangesError>((saves, under_way, writing))
         })?;
         let renames = rename.iter().map(|followed| followed.placed.clone()).collect();
-        let on_disk = FilesOnDisk { files: files.into(), direction: UndoDirection::Redo, renames, saves, is_given_up: Arc::clone(&self.is_given_up) };
+        let on_disk =
+            FilesOnDisk { files: files.into(), direction: UndoDirection::Redo, renames, saves, is_given_up: Arc::clone(&self.is_given_up), is_patient: false };
         let changed = self.write_and_change(documents, (&on_disk, rename.as_ref()), app).await;
         // It is told in any case, since it can have read the files in between.
         tell_of(&on_disk, app).await;
@@ -543,19 +544,30 @@ impl SeveralFilesChange {
     }
 }
 
-/// Holds the files `closed` and both names of the one that `rename` renames, so that nobody else in Rustide reads or changes them.
+/// Holds both names of each file and folder that `renames` renames, so that nobody else in Rustide reads or changes them.
 ///
 /// # Errors
 ///
 /// Returns which one somebody else has.
-fn hold_files(closed: &[Arc<WantedFile>], rename: Option<&FollowedRename>, app: &mut App) -> Result<FileHold, FileChangesError> {
+pub(crate) fn hold_names(renames: &[FollowedRename], app: &mut App) -> Result<FileHold, FileChangesError> {
+    hold_files(&[], renames, app)
+}
+
+/// Holds the files `closed` and both names of those that `renames` renames, so that nobody else in Rustide reads or changes them.
+///
+/// # Errors
+///
+/// Returns which one somebody else has.
+fn hold_files(closed: &[Arc<WantedFile>], renames: &[FollowedRename], app: &mut App) -> Result<FileHold, FileChangesError> {
     let files_in_change = FilesInChange::of(app);
     let is_busy = |key: &FileKey| files_in_change.try_hold_keys(vec![FileKey::clone(key)]).is_err();
     if let Some(busy) = closed.iter().find(|file| is_busy(&file.key)) {
         return Err(busy.in_the_way(BUSY));
     }
-    let placed = rename.map(|followed| &followed.placed);
-    let names = placed.into_iter().flat_map(|known| [(known.old_key(), known.names().old_path()), (known.new_key(), known.names().new_path())]);
+    let names = renames
+        .iter()
+        .map(|followed| &followed.placed)
+        .flat_map(|known| [(known.old_key(), known.names().old_path()), (known.new_key(), known.names().new_path())]);
     let (renamed, paths): (Vec<_>, Vec<_>) = names.unzip();
     if let Some((_, path)) = renamed.iter().zip(paths).find(|(key, _)| is_busy(key)) {
         return Err(FileRenameError::Document { path: path.to_path_buf(), reason: BUSY }.into());
@@ -606,7 +618,7 @@ fn check(files: Vec<FileEdits>, access: &FileAccess, handling: ClosedFileHandlin
 }
 
 /// Waits until it is known of every open document which file it shows.
-async fn wait_for_unknown_documents(app: &mut AsyncApp) {
+pub(crate) async fn wait_for_unknown_documents(app: &mut AsyncApp) {
     let is_unknown = |entry: &DocumentEntry, read_app: &App| entry.is_loading(read_app) && entry.destination(read_app).is_none();
     while let Some(entry) = app.update(|read_app| open_documents(read_app).into_iter().find(|entry| is_unknown(entry, read_app))) {
         opened(&entry, app).await;
@@ -614,7 +626,7 @@ async fn wait_for_unknown_documents(app: &mut AsyncApp) {
 }
 
 /// Returns the error that says why files on disk were not written.
-fn not_written(UnchangedFiles { cause, left }: UnchangedFiles) -> FileChangesError {
+pub(crate) fn not_written(UnchangedFiles { cause, left }: UnchangedFiles) -> FileChangesError {
     let error = cause.map_or(FileChangesError::GivenUp, |problem| match problem {
         DiskProblem::Rename(error) => error.into(),
         DiskProblem::Text(path, error) => {
@@ -630,7 +642,7 @@ fn not_written(UnchangedFiles { cause, left }: UnchangedFiles) -> FileChangesErr
 }
 
 /// Returns `cause`, with the files `left` that could not be put back, if there are any.
-fn with_left(cause: FileChangesError, left: Vec<LeftFile>) -> FileChangesError {
+pub(crate) fn with_left(cause: FileChangesError, left: Vec<LeftFile>) -> FileChangesError {
     if left.is_empty() { cause } else { FileChangesError::NotPutBack { cause: Box::new(cause), left } }
 }
 

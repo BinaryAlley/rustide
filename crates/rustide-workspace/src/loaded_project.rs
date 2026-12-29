@@ -8,7 +8,7 @@ use std::{
 };
 
 use rustide_host_protocol::{EvaluatedProject, ProjectItem};
-use rustide_platform::{PathMap, is_same_path, normalize_lexically};
+use rustide_platform::{PathMap, is_same_path, normalize_lexically, path_after_rename};
 
 use crate::{
     ChangedFiles, ProjectChange, ProjectContents, ProjectModel,
@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// The type of the item that is an empty folder.
-const FOLDER_ITEM: &str = "Folder";
+pub(crate) const FOLDER_ITEM: &str = "Folder";
 
 /// A project as the language host evaluated it, with the items added since, which a session shares with its clones and reads like the evaluation.
 #[derive(Debug)]
@@ -96,9 +96,14 @@ impl LoadedProject {
         for (path, item_type) in patterns.take_from(files.gone()) {
             gone.insert(path, item_type);
         }
-        let is_gone = |item: &ProjectItem| gone.get(Path::new(&item.path)).is_some_and(|item_type| *item_type == item.item_type);
-        let new_items = self.unknown_items(patterns.take_from(files.present()).into_iter());
-        let is_any_gone = !gone.is_empty() && self.items.iter().any(is_gone);
+        let is_gone = |item: &ProjectItem| {
+            let path = Path::new(&item.path);
+            let is_gone_folder = item.item_type == FOLDER_ITEM && files.gone_folders().iter().any(|folder| is_same_path(folder, path));
+            is_gone_folder || gone.get(path).is_some_and(|item_type| *item_type == item.item_type)
+        };
+        let new_folders = files.present_folders().iter().filter(|path| patterns.take_files_in(path)).map(|path| (path.as_path(), FOLDER_ITEM));
+        let new_items = self.unknown_items(patterns.take_from(files.present()).into_iter().chain(new_folders));
+        let is_any_gone = !(gone.is_empty() && files.gone_folders().is_empty()) && self.items.iter().any(is_gone);
         if new_items.is_empty() && !is_any_gone {
             return None;
         }
@@ -114,6 +119,14 @@ impl LoadedProject {
     /// Returns whether the file at `path` is an item of the project that no pattern takes, so that an entry somewhere must name it.
     pub(crate) fn has_by_entry(&self, path: &Path) -> bool {
         self.items.contains(path) && ProjectPatterns::of(&self.path, self).item_type_of(path).is_none()
+    }
+
+    /// Returns whether a file below the folder at `folder` is an item of the project that no pattern takes, so that an entry somewhere must name it. A folder
+    /// without files is no such item: Rustide may have made it.
+    pub(crate) fn has_by_entry_below(&self, folder: &Path) -> bool {
+        let patterns = ProjectPatterns::of(&self.path, self);
+        let is_below = |item: &ProjectItem| path_after_rename(Path::new(&item.path), folder, folder).is_some();
+        self.items.iter().any(|item| item.item_type != FOLDER_ITEM && is_below(item) && patterns.item_type_of(Path::new(&item.path)).is_none())
     }
 
     /// Returns the items for those of `files`, each given with the type of its item, that the project does not have yet.

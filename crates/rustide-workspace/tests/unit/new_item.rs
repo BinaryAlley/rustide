@@ -8,7 +8,7 @@ use std::{
 use proptest::prelude::*;
 use rustide_text::{EncodingDetection, TextEncoding};
 
-use crate::{FailureReason, FileOperationError, NewItem, NewItemNameError, TextFile};
+use crate::{FailureReason, FileOperationError, NewItem, NewItemNameError, TextFile, item_name_of};
 
 /// The line break new files get on this system.
 const LINE_BREAK: &str = if cfg!(windows) { "\r\n" } else { "\n" };
@@ -388,4 +388,32 @@ fn create_as_when_utf8_is_not_detected_should_sign_other_characters() {
         let read = created.file.and_then(|path| TextFile::read_as(&path, detection).ok()).expect("the file is text");
         assert_eq!((read.text.as_str(), read.encoding), (contents, expected), "{name}, detects UTF-8: {detects_utf8}");
     }
+}
+
+/// Covers FILEOP-073 and FILEOP-075: what is typed for one name is taken without the spaces around it, and refused with the reason that is shown.
+#[test]
+fn item_name_of_when_typed_should_return_the_name_or_the_reason() {
+    let forbidden = |character| Err(NewItemNameError::ForbiddenCharacter { character });
+    let cases = [
+        ("Order.cs", Ok("Order.cs")),
+        ("  My Order.cs ", Ok("My Order.cs")),
+        (".gitignore", Ok(".gitignore")),
+        ("", Err(NewItemNameError::Empty)),
+        ("   ", Err(NewItemNameError::Empty)),
+        (".", Err(NewItemNameError::Empty)),
+        (" .. ", Err(NewItemNameError::Empty)),
+        ("Data/Order.cs", forbidden('/')),
+        ("Data\\Order.cs", forbidden('\\')),
+        ("Order?.cs", forbidden('?')),
+        ("Order.", Err(NewItemNameError::TrailingDot)),
+        ("con.cs", Err(NewItemNameError::Reserved)),
+    ];
+    for (typed, expected) in cases {
+        // Act
+        let name = item_name_of(typed);
+
+        // Assert
+        assert_eq!(name, expected, "typed: {typed:?}");
+    }
+    assert_eq!(item_name_of(&"a".repeat(256)), Err(NewItemNameError::TooLong));
 }

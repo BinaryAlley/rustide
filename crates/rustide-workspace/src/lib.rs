@@ -172,6 +172,7 @@ mod remembered_list;
 mod remembered_package_choices;
 mod remembered_tabs;
 mod remembered_watches;
+mod rename_plan;
 mod replaced_calls;
 mod repository_finder;
 mod run_destination;
@@ -263,7 +264,8 @@ pub use error::{
     AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, EntryRenameError, FileEditsError, FileOperationError, HostMessageError,
     LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, PackageReferencesError, ProjectAdditionError,
     ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError,
-    SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
+    RenamePlanError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError,
+    WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -314,7 +316,7 @@ pub use name_changes::NameChanges;
 pub use name_renames::{ConfigurationRenames, NameRenames};
 pub use navigation_history::NavigationHistory;
 pub use navigation_place::NavigationPlace;
-pub use new_item::{NewItem, check_item_name};
+pub use new_item::{NewItem, check_item_name, item_name_of};
 pub use node_id::NodeId;
 pub use node_key::NodeKey;
 pub use node_kind::{DependencyGroupKind, NodeKind};
@@ -362,6 +364,7 @@ pub use remembered_documents::RememberedDocuments;
 pub use remembered_package_choices::RememberedPackageChoices;
 pub use remembered_tabs::{RememberedTab, RememberedTabs};
 pub use remembered_watches::{LONGEST_WATCH, MOST_WATCHES, RememberedWatches};
+pub use rename_plan::RenamePlan;
 pub use repository_finder::RepositoryFinder;
 pub use run_destination::RunDestination;
 pub use search_query::SearchQuery;

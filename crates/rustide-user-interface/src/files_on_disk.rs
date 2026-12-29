@@ -9,16 +9,23 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use gpui::BackgroundExecutor;
 use parking_lot::Mutex;
-use rustide_workspace::{FileChange, SolutionSaves, TextFileError};
+use rustide_workspace::{FailureReason, FileChange, SolutionSaves, TextFileError};
 
 use crate::{ChangedFile, FileRenameError, LeftFile, UndoDirection, file_rename::PlacedRename};
 
 /// How many files are written at the same time at most. Each waits for the disk most of the time.
 const MAXIMUM_WRITER_COUNT: usize = 8;
+
+/// How long Rustide waits before it tries again to give a file its name that another program uses.
+const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(100);
+
+/// How often it tries again, so that it gives up after a second (FILEOP-181).
+const FURTHER_TRY_COUNT: usize = 10;
 
 /// A file on disk with what one or several actions did to it.
 #[derive(Debug, Clone)]
@@ -45,6 +52,8 @@ pub(crate) struct FilesOnDisk {
     pub(crate) saves: SolutionSaves,
     /// Whether nobody wants it any more.
     pub(crate) is_given_up: Arc<AtomicBool>,
+    /// Whether a name that another program is in the way of is tried again for a second (FILEOP-181).
+    pub(crate) is_patient: bool,
 }
 
 /// Why files on disk were not changed.
@@ -125,10 +134,32 @@ impl FilesOnDisk {
             if self.is_given_up.load(Ordering::Relaxed) {
                 return Err((place, None));
             }
-            let wanted = rename.clone();
-            executor.spawn(async move { wanted.make() }).await.map_err(|error| (place, Some(DiskProblem::Rename(error))))?;
+            self.make_name(rename.clone(), executor).await.map_err(|error| (place, Some(DiskProblem::Rename(error))))?;
         }
         Ok(())
+    }
+
+    /// Makes `rename`, and tries it again for a second while another program is in the way, if that is wanted.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file has its old name still.
+    async fn make_name(&self, rename: PlacedRename, executor: &BackgroundExecutor) -> Result<(), FileRenameError> {
+        let further_try_count = if self.is_patient { FURTHER_TRY_COUNT } else { 0 };
+        let make = || {
+            let wanted = rename.clone();
+            executor.spawn(async move { wanted.make() })
+        };
+        let mut outcome = make().await;
+        for _ in 0..further_try_count {
+            let can_pass = matches!(&outcome, Err(FileRenameError::Failed { reason: FailureReason::InUse | FailureReason::InUseOrNoPermission, .. }));
+            if !can_pass {
+                break;
+            }
+            executor.timer(TIME_BETWEEN_TRIES).await;
+            outcome = make().await;
+        }
+        outcome
     }
 
     /// Gives the first `renamed_count` files their old names again, and then puts all texts back. A file that keeps its new name keeps its text too.
@@ -136,8 +167,7 @@ impl FilesOnDisk {
         let mut left = Vec::new();
         let mut kept_keys = Vec::new();
         for rename in self.renames.iter().take(renamed_count).rev() {
-            let back = rename.reversed();
-            if let Err(error) = executor.spawn(async move { back.make() }).await {
+            if let Err(error) = self.make_name(rename.reversed(), executor).await {
                 kept_keys.push(rename.old_key());
                 left.push(LeftFile { path: rename.names().new_path().to_path_buf(), reason: format!("did not get its old name back, because {error}") });
             }

@@ -7,13 +7,13 @@ use std::{
 };
 
 use rustide_host_protocol::ProjectEvaluationOutcome;
-use rustide_platform::{PathMap, PathSet, is_in_rustide_folder, is_same_path, normalize_lexically};
+use rustide_platform::{PathMap, PathSet, is_in_rustide_folder, is_same_path, normalize_lexically, path_after_rename};
 
 use crate::{
-    ChangedFiles, FileKind, FileNestingChoice, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectRevision, SolutionEntry, SolutionFile,
-    SolutionNode, SolutionTree, is_build_file,
+    ChangedFiles, EntryRename, FileKind, FileNestingChoice, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectRevision, SolutionEntry,
+    SolutionFile, SolutionNode, SolutionTree, TextFile, is_build_file,
     name_order::NameOrder,
-    project_entries::{EntriesProblem, ProjectEntries},
+    project_entries::{EntriesProblem, ProjectEntries, read_text},
     project_tree_builder::add_project_contents,
     solution_tree::SharedFiles,
 };
@@ -234,29 +234,82 @@ impl SolutionSession {
     /// the file. Of a project that was never evaluated only its own file is known. It reads the project files, so it belongs on a background thread, with a
     /// clone of the session.
     pub fn has_entry_for(&self, path: &Path) -> bool {
-        let Some(name) = path.file_name().map(|name| name.to_string_lossy().into_owned()) else { return false };
+        self.file_with_entry_for(path).is_some()
+    }
+
+    /// Returns the file that has the entry of which [`Self::has_entry_for`] tells: a project file, or one that a project imports.
+    fn file_with_entry_for(&self, path: &Path) -> Option<PathBuf> {
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        let read = |file: &Path| ProjectEntries::read(file, &name);
+        let names = |entries: &ProjectEntries, project_path: &Path| entries.name(project_path.parent().unwrap_or(project_path), path);
+        self.file_that(read, names, |project| project.has_by_entry(path))
+    }
+
+    /// Returns the file that has an entry for the folder at `path` or for something below it, as [`Self::has_entry_for`] says it for a file.
+    fn file_with_entry_below(&self, path: &Path) -> Option<PathBuf> {
+        // Nothing can have this name, so whatever would follow differs from what is there.
+        let rename = EntryRename::new(path.to_path_buf(), "/".to_owned());
+        let read = |file: &Path| {
+            let Some(content) = read_text(file)? else { return Ok(None) };
+            Ok(rename.is_name_in(&content.text)?.then_some(content))
+        };
+        let names =
+            |content: &Option<TextFile>, project_path: &Path| content.as_ref().is_some_and(|file| !matches!(rename.change(project_path, &file.text), Ok(None)));
+        self.file_that(read, names, |project| project.has_by_entry_below(path))
+    }
+
+    /// Returns the first project file, or file that a project imports, for which `names` says yes, given what `read` found in it and the path of the project;
+    /// or the file of a project as it was evaluated for which `is_evaluated` does. One that is there and cannot be read counts too. Each file is read once.
+    fn file_that<Content>(
+        &self,
+        read: impl Fn(&Path) -> Result<Content, EntriesProblem>,
+        names: impl Fn(&Content, &Path) -> bool,
+        is_evaluated: impl Fn(&LoadedProject) -> bool,
+    ) -> Option<PathBuf> {
         // Every project of a solution can import the same files.
-        let mut read: PathMap<Result<ProjectEntries, EntriesProblem>> = PathMap::default();
-        self.project_states.iter().any(|(project_path, state)| {
+        let mut contents: PathMap<Result<Content, EntriesProblem>> = PathMap::default();
+        let mut states: Vec<(&Path, &ProjectState)> = self.project_states.iter().map(|(path, state)| (path.as_ref(), state)).collect();
+        states.sort_unstable_by_key(|(path, _)| *path);
+        states.into_iter().find_map(|(project_path, state)| {
             let evaluated = state.last_evaluated();
-            if evaluated.is_some_and(|project| project.has_by_entry(path)) {
-                return true;
-            }
-            let folder = project_path.parent().unwrap_or(project_path);
             let imported = evaluated.and_then(|project| project.input_files.as_deref()).unwrap_or_default().iter().map(Path::new);
-            [project_path.as_ref()].into_iter().chain(imported).any(|file| {
-                if !read.contains(file) {
-                    read.insert(file, ProjectEntries::read(file, &name));
+            let naming = [project_path].into_iter().chain(imported).find(|file| {
+                if !contents.contains(file) {
+                    contents.insert(file, read(file));
                 }
-                match read.get(file) {
-                    Some(Ok(entries)) => entries.name(folder, path),
+                match contents.get(file) {
+                    Some(Ok(content)) => names(content, project_path),
                     Some(Err(EntriesProblem::Unreadable)) => true,
                     // The conditions of a project look for files of every kind.
                     Some(Err(EntriesProblem::NotAProject)) => is_same_path(file, project_path),
                     None => false,
                 }
-            })
+            });
+            naming.or_else(|| evaluated.is_some_and(|project| is_evaluated(project)).then_some(project_path)).map(Path::to_path_buf)
         })
+    }
+
+    /// Returns a file that would have to change when the file at `path`, or the folder when `is_folder`, got another name, because it names that or something
+    /// below it: the solution file, a project file or a file that a project imports (FILEOP-082). It reads them, so it belongs on a background thread.
+    pub(crate) fn file_that_names(&self, path: &Path, is_folder: bool) -> Option<PathBuf> {
+        let is_within = |file: &Path| path_after_rename(file, path, path).is_some();
+        let mut in_solution = self.solution.project_paths();
+        SolutionEntry::collect_file_paths(self.solution.entries(), &mut in_solution);
+        in_solution.push(self.solution.path().to_path_buf());
+        if in_solution.iter().any(|file| is_within(file)) {
+            return Some(self.solution.path().to_path_buf());
+        }
+        let has_input = |project: &LoadedProject| project.input_files.iter().flatten().any(|input| is_within(Path::new(input)));
+        let importing = self.project_states.iter().find(|(_, state)| state.last_evaluated().is_some_and(|project| has_input(project)));
+        if let Some((project_path, _)) = importing {
+            return Some(project_path.to_path_buf());
+        }
+        if is_folder { self.file_with_entry_below(path) } else { self.file_with_entry_for(path) }
+    }
+
+    /// Returns the projects as they were evaluated last, as far as they ever were.
+    pub(crate) fn evaluated_projects(&self) -> impl Iterator<Item = &LoadedProject> {
+        self.project_states.values().filter_map(ProjectState::last_evaluated).map(Arc::as_ref)
     }
 
     /// Returns whether the solution file is still the one that `earlier`, a clone of this session, has.

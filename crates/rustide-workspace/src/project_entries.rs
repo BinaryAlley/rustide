@@ -59,18 +59,7 @@ impl ProjectEntries {
     ///
     /// Returns why they are not known.
     pub(crate) fn read(path: &Path, name: &str) -> Result<Self, EntriesProblem> {
-        match TextFile::read(path) {
-            Ok(file) => Self::parse(&file.text, name),
-            Err(TextFileError::NotText { .. }) => Err(EntriesProblem::NotAProject),
-            Err(error) => {
-                let is_nothing = path.is_dir() || path.try_exists().is_ok_and(|is_there| !is_there);
-                if is_nothing {
-                    return Ok(Self::default());
-                }
-                tracing::warn!(%error, "a project file cannot be read, so it counts as naming a file");
-                Err(EntriesProblem::Unreadable)
-            }
-        }
+        read_text(path)?.map_or_else(|| Ok(Self::default()), |file| Self::parse(&file.text, name))
     }
 
     /// Reads the entries that can be about a file called `name` from `text`.
@@ -102,6 +91,27 @@ impl ProjectEntries {
                 starts.into_iter().flatten().any(|start| is_same_path(&resolve_path(start, written), path))
             }
         })
+    }
+}
+
+/// Reads the project file, or the file that projects import, at `path`. It is `None` when nothing is there. This reads the disk, so it belongs on a background
+/// thread.
+///
+/// # Errors
+///
+/// Returns why its text is not known.
+pub(crate) fn read_text(path: &Path) -> Result<Option<TextFile>, EntriesProblem> {
+    match TextFile::read(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(TextFileError::NotText { .. }) => Err(EntriesProblem::NotAProject),
+        Err(error) => {
+            let is_nothing = path.is_dir() || path.try_exists().is_ok_and(|is_there| !is_there);
+            if is_nothing {
+                return Ok(None);
+            }
+            tracing::warn!(%error, "a project file cannot be read, so it counts as naming a file");
+            Err(EntriesProblem::Unreadable)
+        }
     }
 }
 

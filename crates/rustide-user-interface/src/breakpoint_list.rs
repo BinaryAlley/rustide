@@ -7,7 +7,7 @@ use std::{
     slice,
 };
 
-use rustide_platform::is_same_path;
+use rustide_platform::{is_same_path, path_after_rename};
 use rustide_workspace::{BreakpointId, DocumentEdit};
 
 use crate::ListedBreakpoint;
@@ -90,12 +90,14 @@ impl BreakpointList {
         has_changed
     }
 
-    /// Takes that the file at `old` is the one at `new` now, and returns whether it has any breakpoints.
+    /// Takes that the file or folder at `old` is the one at `new` now, and returns whether it has any breakpoints, or a file below it has.
     pub(crate) fn rename(&mut self, old: &Path, new: &Path) -> bool {
         let mut has_changed = false;
-        for listed in self.all.iter_mut().filter(|listed| is_at(&listed.breakpoint.path, old)) {
-            listed.breakpoint.path = new.to_path_buf();
-            has_changed = true;
+        for listed in &mut self.all {
+            if let Some(path) = path_after_rename(&listed.breakpoint.path, old, new) {
+                listed.breakpoint.path = path;
+                has_changed = true;
+            }
         }
         if has_changed {
             self.sort();

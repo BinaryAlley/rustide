@@ -9,7 +9,7 @@ use rustide_platform::is_same_path;
 
 use crate::{
     EntryRenameError, LoadedProject, TextInsertions,
-    project_entries::{ITEM_GROUP, NAMING_ATTRIBUTES, TIE},
+    project_entries::{EntriesProblem, ITEM_GROUP, NAMING_ATTRIBUTES, TIE},
     project_references::{in_attribute, is_for_msbuild_alone, without_escapes},
     solution_file::resolve_path,
     xml_elements::{XmlElements, list_parts, unescape_xml},
@@ -76,6 +76,34 @@ impl EntryRename {
         }
         let changed = edits.finish();
         Ok((changed != text).then_some(changed))
+    }
+
+    /// Returns whether an entry in `text`, that of a project file or of a file that projects import, has the old name in a path, wherever that path leads. When
+    /// none has, [`Self::change`] changes nothing in the text for any project, so that it need not be asked for each.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EntriesProblem::NotAProject`] when the text has the name and is no valid XML.
+    pub(crate) fn is_name_in(&self, text: &str) -> Result<bool, EntriesProblem> {
+        let name = self.old.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        // Most files do not have the name at all. Characters that are written by their numbers can hide it.
+        if !text.contains(['%', '&']) && !text.to_lowercase().contains(&name) {
+            return Ok(false);
+        }
+        let elements = XmlElements::of(text);
+        elements.check().map_err(|_| EntriesProblem::NotAProject)?;
+        let has_name = |place: Range<usize>| {
+            let mut parts = list_parts(elements.source(place)).into_iter();
+            // What follows a property can be a name too.
+            parts.any(|part| plain(part).split([SEPARATORS[0], SEPARATORS[1], ')']).any(|written| self.is_old_name(written.trim())))
+        };
+        let is_entry = |parent: Option<usize>| parent.and_then(|index| elements.get(index)).is_some_and(|group| group.name == ITEM_GROUP);
+        Ok(elements.all().filter(|(_, element)| is_entry(element.parent)).any(|(index, _)| {
+            let attributes = NAMING_ATTRIBUTES.iter().chain([&TIE]).filter_map(|attribute| elements.attribute_place(index, attribute));
+            let ties = elements.children(index).filter(|(_, child)| child.name == TIE);
+            let tie_places = ties.filter_map(|(_, child)| Some(child.tag.end..child.end_tag.as_ref()?.start));
+            attributes.chain(tie_places).any(has_name)
+        }))
     }
 
     /// Returns the changes of the entry at `index` of `elements` in a project whose folder is `folder`, or `None` when only MSBuild can tell them.

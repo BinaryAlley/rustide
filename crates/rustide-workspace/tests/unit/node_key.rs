@@ -30,3 +30,24 @@ fn from_when_text_is_a_key_text_should_give_back_the_same_key() {
     assert_eq!(parsed, key);
     assert_eq!(parsed.to_string(), "solution/project");
 }
+
+/// Covers FILEOP-080: the node itself and everything below it get new keys, and what only begins alike does not.
+#[test]
+fn after_rename_when_keys_are_below_the_node_or_not_should_change_only_those_below() {
+    // Arrange
+    let project = NodeKey::new("project|Shop.csproj");
+    let (old, new) = (project.child("Models"), project.child("Data"));
+    let cases = [
+        ("itself", old.clone(), Some(new.clone())),
+        ("below", old.child("Old").child("Order.cs"), Some(new.child("Old").child("Order.cs"))),
+        ("beside", project.child("ModelsOfOthers"), None),
+        ("above", project, None),
+    ];
+    for (case, key, expected) in cases {
+        // Act
+        let after = key.after_rename(&old, &new);
+
+        // Assert
+        assert_eq!(after, expected, "case: {case}");
+    }
+}

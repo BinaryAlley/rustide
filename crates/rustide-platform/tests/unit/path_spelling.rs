@@ -10,7 +10,7 @@ use proptest::{collection, prelude::*, sample::select};
 use tempfile::TempDir;
 
 use crate::{
-    is_same_path, normalize_lexically,
+    is_same_path, normalize_lexically, path_after_rename,
     path_spelling::{go_up_as_linux_does, plain_by_text},
     plain_path, plain_path_on_disk, small_letter, with_own_separators,
 };
@@ -241,5 +241,26 @@ fn small_letter_when_a_letter_has_no_pair_should_leave_it() {
 
         // Assert
         assert_eq!(small, expected, "{letter}");
+    }
+}
+
+/// Covers FILEOP-078: what is at or below a renamed path has another one afterwards, and nothing else, also not what only begins with the same letters.
+#[test]
+fn path_after_rename_when_asked_should_move_only_what_is_at_or_below_the_old_path() {
+    let (old, new) = (Path::new("/work/Models"), Path::new("/work/Entities"));
+    let cases = [
+        ("/work/Models", Some("/work/Entities")),
+        ("/work/Models/Order.cs", Some("/work/Entities/Order.cs")),
+        ("/work/Models/Deep/Order.cs", Some("/work/Entities/Deep/Order.cs")),
+        ("/work/ModelsOld/Order.cs", None),
+        ("/work", None),
+        ("/other/Models", None),
+    ];
+    for (path, expected) in cases {
+        // Act
+        let renamed = path_after_rename(Path::new(path), old, new);
+
+        // Assert
+        assert_eq!(renamed, expected.map(PathBuf::from), "case: {path}");
     }
 }

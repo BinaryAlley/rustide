@@ -1,6 +1,7 @@
 //! Unit tests for [`LoadedProject`].
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     ptr, slice,
     sync::Arc,
@@ -219,4 +220,28 @@ fn can_be_started_when_projects_are_of_each_kind_should_tell_programs_web_and_te
         // Assert
         assert_eq!(can_be_started, expected, "case: {case}");
     }
+}
+
+/// Covers FILEOP-012 and FILEOP-080: a folder without files that was renamed is there under its new name alone, as far as the patterns reach.
+#[test]
+fn following_when_an_empty_folder_was_renamed_should_show_the_new_one() {
+    // Arrange
+    let disk = tempfile::tempdir().expect("a folder can be made");
+    let [old, new, left_out] = ["Old", "New", "obj"].map(|name| disk.path().join(name));
+    for made in [&new, &left_out] {
+        fs::create_dir(made).expect("the folder can be made");
+    }
+    let mut evaluation = evaluation_of(&[]);
+    evaluation.item_patterns = vec![ItemPattern { item_type: "Compile".to_owned(), includes: vec!["**/*.cs".to_owned()], excludes: vec!["obj/**".to_owned()] }];
+    let empty = LoadedProject::new(disk.path().join("App.csproj"), evaluation);
+    let project = empty.with_items(&[], slice::from_ref(&old)).expect("the project takes the folder");
+    let files = ChangedFiles::new([], []).with_folders_on_disk([&old, &new, &left_out].map(PathBuf::as_path));
+
+    // Act
+    let followed = project.following(&files);
+
+    // Assert
+    let (after, new_sources) = followed.expect("the project changes");
+    let items: Vec<PathBuf> = after.items.iter().map(|item| PathBuf::from(&item.path)).collect();
+    assert_eq!((items, new_sources), (vec![new], Vec::new()));
 }

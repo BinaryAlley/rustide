@@ -57,12 +57,7 @@ impl NewItem {
     ///
     /// Returns what is wrong with the name when it cannot be used.
     pub fn folder(name: &str) -> Result<Self, NewItemNameError> {
-        let name = name.trim();
-        if name == ".." {
-            return Err(NewItemNameError::Empty);
-        }
-        check_item_name(name)?;
-        Ok(Self { folders: vec![name.to_owned()], file_name: None })
+        Ok(Self { folders: vec![item_name_of(name)?.to_owned()], file_name: None })
     }
 
     /// Returns the item that `entry` names.
@@ -175,6 +170,20 @@ fn write_new_file(path: &Path, (contents, detection): (&str, EncodingDetection))
         tracing::warn!(?path, %error, "a file that could not be written stays");
     }
     written
+}
+
+/// Returns the name for one file or folder that `typed`, what a person typed for it, means. Spaces around it do not count, and separators cannot be in it. It
+/// is quick enough to ask with every key.
+///
+/// # Errors
+///
+/// Returns what is wrong with the name when it cannot be used (FILEOP-075).
+pub fn item_name_of(typed: &str) -> Result<&str, NewItemNameError> {
+    let name = typed.trim();
+    if name == ".." {
+        return Err(NewItemNameError::Empty);
+    }
+    check_item_name(name).map(|()| name)
 }
 
 /// Checks that `name` can be the name of a file or folder on every system (FILEOP-075).

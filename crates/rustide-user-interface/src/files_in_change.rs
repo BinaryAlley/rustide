@@ -17,7 +17,8 @@ pub(crate) type FileKey = Arc<str>;
 ///
 /// It keeps an editor and the disk from holding two versions of a file. Whoever wants to change a file that is not open holds it first, on the user interface
 /// thread and after having looked that no document has it. An editor that opens it from then on waits, before it reads the file, until the change is done
-/// ([`FilesInChange::settled`]). Two that want to change the same file come one after the other for the same reason.
+/// ([`FilesInChange::settled`]). Two that want to change the same file come one after the other for the same reason. While a folder is being renamed,
+/// everything below it is held too, and so is everything below its new name.
 ///
 /// Files are known by where their paths lead ([`PathDestination`]), so that links hide nothing. Clones know the same files.
 #[derive(Debug, Clone, Default)]
@@ -77,16 +78,20 @@ impl FilesInChange {
         self.try_hold_with_renames(keys, Vec::new())
     }
 
-    /// Holds the files with the keys `keys` as [`Self::try_hold`] does, and those with the keys `renamed`, which are the old and the new names of files that
-    /// are being renamed. The document of such a file can be open. Saving it waits until this ends ([`Self::rename_end`]), so that the old file is not made
-    /// again.
+    /// Holds the files with the keys `keys` as [`Self::try_hold`] does, and those with the keys `renamed`, which are the old and the new names of files and
+    /// folders that are being renamed. The document of such a file, or of one in such a folder, can be open. Saving it waits until this ends
+    /// ([`Self::rename_end`]), so that the old file is not made again.
     ///
     /// # Errors
     ///
     /// Returns what [`Self::try_hold`] does.
     pub(crate) fn try_hold_with_renames(&self, mut keys: Vec<FileKey>, renamed: Vec<FileKey>) -> Result<FileHold, Receiver<()>> {
         let mut held = self.held.lock();
-        if let Some(busy) = keys.iter().chain(&renamed).find_map(|key| held.get(key)) {
+        if let Some(busy) = keys.iter().chain(&renamed).find_map(|key| holder(&held, key)) {
+            return Err(busy.free.clone());
+        }
+        // A folder cannot get another name while something below it is being changed.
+        if let Some((_, busy)) = held.iter().find(|(key, _)| renamed.iter().any(|folder| key.starts_with(folder.as_ref()))) {
             return Err(busy.free.clone());
         }
         let (open, free) = async_channel::bounded(1);
@@ -100,7 +105,7 @@ impl FilesInChange {
     /// Returns what is closed when the rename ends that `destination` is a name of, if there is one.
     pub(crate) fn rename_end(&self, destination: &PathDestination) -> Option<Receiver<()>> {
         let key = destination.path().map(file_key)?;
-        self.held.lock().get(&key).filter(|file| file.is_renamed).map(|file| file.free.clone())
+        holder(&self.held.lock(), &key).filter(|file| file.is_renamed).map(|file| file.free.clone())
     }
 
     /// Waits until nobody holds the file that `destination` leads to. An editor calls it right before it reads its file.
@@ -113,7 +118,7 @@ impl FilesInChange {
 
     /// Returns what is closed when the file `key` is free, if somebody holds it.
     fn holder_of(&self, key: &FileKey) -> Option<Receiver<()>> {
-        self.held.lock().get(key).map(|file| file.free.clone())
+        holder(&self.held.lock(), key).map(|file| file.free.clone())
     }
 }
 
@@ -124,6 +129,16 @@ impl Drop for FileHold {
             held.remove(key);
         }
     }
+}
+
+/// Returns how the file `key` is held in `held`: by itself, or because a folder above it is being renamed.
+fn holder<'held>(held: &'held HashMap<FileKey, HeldFile>, key: &str) -> Option<&'held HeldFile> {
+    if held.is_empty() {
+        return None;
+    }
+    // The key of a folder is what those of everything below it begin with.
+    held.get(key)
+        .or_else(|| key.match_indices(END_OF_NAME).filter_map(|(end, name_end)| held.get(key.get(..end + name_end.len())?)).find(|file| file.is_renamed))
 }
 
 /// Returns what tells the file at `path`, which holds no links, from others.
