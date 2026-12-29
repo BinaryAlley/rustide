@@ -105,6 +105,10 @@ pub struct ErrorListService {
     filter_changes: Vec<FilterChange>,
     /// The keys of the groups that are collapsed (ERRORLIST-021).
     collapsed: HashSet<u64>,
+    /// Where the entry selected last stands, for when it goes (ERRORLIST-027).
+    kept_place: Option<KeptPlace>,
+    /// The entry that was selected because it took the place of one that has gone. The next key goes to it instead of on from it (ERRORLIST-027).
+    unvisited: Option<ErrorListEntryId>,
     /// The entries whose details are shown (ERRORLIST-029). A round lets go of those that are gone.
     detailed: HashSet<ErrorListEntryId>,
     /// The open documents, once the shell has them.
@@ -127,6 +131,17 @@ pub struct ErrorListService {
     is_round_outdated: bool,
     /// Follow the settings, and once the shell has them the documents, the solution and where the user works.
     subscriptions: Vec<Subscription>,
+}
+
+/// Where the entry selected last stood when the rows were looked at last.
+#[derive(Debug, Clone, Copy)]
+struct KeptPlace {
+    /// The entry.
+    entry: ErrorListEntryId,
+    /// The position of its row.
+    position: usize,
+    /// Whether it was found while typing.
+    is_live: bool,
 }
 
 impl ErrorListService {
@@ -351,6 +366,7 @@ impl ErrorListService {
             // Until it is worked out what is shown of the entries that stay, none are: those that the user has hidden must not show in between.
             let nothing = plain_rows(ErrorListSnapshot::default(), context);
             drop_in_background((this.list.clear(), this.selection.clear(), this.arranged.replace(nothing)), context);
+            (this.kept_place, this.unvisited) = (None, None);
             this.arrange_afresh(context);
             this.catch_up_at_once(context);
         });
@@ -389,7 +405,34 @@ impl ErrorListService {
         let rows = self.rows(context);
         let replaced = self.selection.select(&rows, key, change);
         drop_in_background((replaced, rows), context);
+        self.unvisited = None;
+        self.follow_selected(context);
         context.notify();
+    }
+
+    /// Takes note of where the entry selected last stands. When it was found while typing and has gone, and nothing else is selected, this selects the entry
+    /// that has taken its place, or the last one when there is none below (ERRORLIST-027). It is called whenever there are other rows.
+    fn follow_selected(&mut self, context: &mut Context<'_, Self>) {
+        let rows = self.rows(context);
+        if let Some(key) = self.selection.current(&rows) {
+            self.kept_place = rows.position(key).and_then(|position| {
+                let listed = rows.entry_at(position)?;
+                Some(KeptPlace { entry: listed.id, position, is_live: listed.is_live() })
+            });
+        } else if let Some(gone) = self.kept_place.take().filter(|kept| kept.is_live && rows.snapshot().entry(kept.entry).is_none())
+            && !self.selection.keys().any(|key| rows.position(key).is_some())
+        {
+            let entry_in = |position: usize| Some((rows.entry_at(position)?, position));
+            let below = (gone.position..rows.row_count()).find_map(entry_in);
+            let in_its_place = below.or_else(|| (0..gone.position.min(rows.row_count())).rev().find_map(entry_in));
+            if let Some((listed, position)) = in_its_place {
+                self.kept_place = Some(KeptPlace { entry: listed.id, position, is_live: listed.is_live() });
+                self.unvisited = Some(listed.id);
+                let replaced = self.selection.select(&rows, ErrorRowKey::Entry(listed.id), SelectionChange::Only);
+                drop_in_background(replaced, context);
+            }
+        }
+        drop_in_background(rows, context);
     }
 
     /// Returns the key of the group that commands call `identity`, or that there is none.
@@ -445,6 +488,8 @@ impl ErrorListService {
             let rows = this.rows(context);
             let replaced = this.selection.select_all(&rows);
             drop_in_background((replaced, rows), context);
+            this.unvisited = None;
+            this.follow_selected(context);
             context.notify();
         });
     }
@@ -466,14 +511,16 @@ impl ErrorListService {
     }
 
     /// Returns the entry shown after the one selected last, or before it unless `is_forward`, that has a place. Without one selected it is the first or the
-    /// last of them. `None` means that there is no further one (ERRORLIST-027).
+    /// last of them. When that one was selected only because it took the place of an entry that has gone, it is itself the next one. `None` means that there
+    /// is no further one (ERRORLIST-027).
     pub(crate) fn entry_beside(app: &App, is_forward: bool) -> Option<ErrorListEntryId> {
         let service = Self::global_if_any(app)?.read(app);
         let rows = service.rows(app);
         let from = service.selection.current(&rows).and_then(|key| rows.position(key));
         let with_place = |position: usize| rows.entry_at(position).filter(|listed| listed.entry.place.is_some()).map(|listed| listed.id);
         if is_forward {
-            (from.map_or(0, |position| position.saturating_add(1))..rows.row_count()).find_map(with_place)
+            let is_unvisited = from.and_then(|position| rows.entry_at(position)).is_some_and(|listed| service.unvisited == Some(listed.id));
+            (from.map_or(0, |position| position.saturating_add(usize::from(!is_unvisited)))..rows.row_count()).find_map(with_place)
         } else {
             (0..from.unwrap_or_else(|| rows.row_count())).rev().find_map(with_place)
         }
@@ -580,6 +627,8 @@ impl ErrorListService {
             filters: ErrorFilters::default(),
             filter_changes: Vec::new(),
             collapsed: HashSet::new(),
+            kept_place: None,
+            unvisited: None,
             detailed: HashSet::new(),
             documents: None,
             active_path: None,
@@ -607,6 +656,7 @@ impl ErrorListService {
     /// Shows the entries that were published.
     fn follow_entries(&mut self, context: &mut Context<'_, Self>) {
         if self.is_plain() {
+            self.follow_selected(context);
             context.notify();
         } else if self.round.is_some() {
             self.is_round_outdated = true;
@@ -656,6 +706,7 @@ impl ErrorListService {
         if self.is_plain() {
             drop_in_background(self.arranged.take(), context);
             WINDOW_TITLE.clone_into(&mut self.title);
+            self.follow_selected(context);
         } else {
             self.start_round(context);
         }
@@ -691,6 +742,7 @@ impl ErrorListService {
                 this.detailed.retain(|id| listed.entry(*id).is_some());
                 let shown = (!this.is_plain()).then_some(rows);
                 drop_in_background(mem::replace(&mut this.arranged, shown), update_context);
+                this.follow_selected(update_context);
                 if this.is_round_outdated {
                     this.start_round(update_context);
                 }
