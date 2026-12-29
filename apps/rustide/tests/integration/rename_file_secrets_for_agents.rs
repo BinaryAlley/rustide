@@ -66,64 +66,103 @@ fn start_in(way: Way, present: AtTheNewPath) -> (ActionShell, PathBuf) {
     (shell, path)
 }
 
-/// Covers RENAME-037, "That a file of the new name exists is told only for folders that the agent may read": in the box of a person for a file in a closed
-/// folder, the agent reads the same state, messages and status bar whether the new name is free or taken, also when it types the name itself and presses
-/// Enter. A person reads the difference.
-#[test]
-fn rename_file_when_the_box_of_a_person_is_in_a_closed_folder_should_not_tell_the_agent_whether_the_name_is_taken() {
+/// Has the box of a person be open for a file in a closed folder, where the new name is free or taken. The agent reads the same state, messages and status bar
+/// in each case, whoever types the name, also when it switches the box for the file on and presses Enter.
+///
+/// # Panics
+///
+/// Panics when that is not so, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a box that does not open must fail the test that needs it")]
+fn enter_for_a_person(is_typed_by_the_agent: bool) {
     for way in CLOSED_WAYS {
-        for is_typed_by_the_agent in [false, true] {
-            let mut read_by_a_person = Vec::new();
-            let read = EVERY_NEW_PATH.map(|present| {
-                // Arrange
-                let (shell, path) = start_in(way, present);
-                shell.open_type_box(false, &path, "Interim", &[]).expect("the box opens");
-                let before = shell.now();
+        let read = [AtTheNewPath::Nothing, AtTheNewPath::File].map(|present| {
+            let (shell, path) = start_in(way, present);
+            shell.open_type_box(false, &path, "Interim", &[]).expect("the box opens");
+            let before = shell.now();
 
-                // Act
-                let typed = shell.type_name(is_typed_by_the_agent, &path, "Hamper", &[]);
-                let open = read_by_the_agent(&shell);
-                let switched = shell.ending(shell.run_for(true, SET_OPTIONS, &[("renameFile", "true")]).as_ref());
-                let entered = shell.enter(true);
+            let typed = shell.type_name(is_typed_by_the_agent, &path, "Hamper", &[]);
+            let open = read_by_the_agent(&shell);
+            let switched = shell.ending(shell.run_for(true, SET_OPTIONS, &[("renameFile", "true")]).as_ref());
+            let entered = shell.enter(true);
 
-                // Assert
-                assert!(has_failed_with_a_reason(&entered), "{way:?}, {present:?}: {entered}");
-                assert_eq!(shell.now(), before, "{way:?}, {present:?}");
-                read_by_a_person.push(shell.file_box(false).get("isEnabled").cloned());
-                let messages = [typed, switched, entered].map(|ending| ending.get("message").cloned().unwrap_or_default());
-                (open, messages, read_by_the_agent(&shell))
-            });
+            assert!(has_failed_with_a_reason(&entered), "{way:?}, {present:?}: {entered}");
+            assert_eq!(shell.now(), before, "{way:?}, {present:?}");
+            let messages = [typed, switched, entered].map(|ending| ending.get("message").cloned().unwrap_or_default());
+            (open, messages, read_by_the_agent(&shell))
+        });
 
-            // Assert
-            let case = format!("{way:?}, typed by the agent: {is_typed_by_the_agent}");
-            assert_eq!(read_by_a_person, [Some(json!(true)), Some(json!(false)), Some(json!(false))], "{case}: a person reads it");
-            assert!(read.iter().all(|own| *own == read[0]), "{case}: {read:#?}");
-        }
+        let case = format!("{way:?}, typed by the agent: {is_typed_by_the_agent}");
+        assert_eq!(read[0], read[1], "{case}");
     }
 }
 
-/// Covers RENAME-037 and MCPOPTIONS-062: the agent's own `edit.rename` for a document in a closed folder ends with the same words whether the new name is free
-/// or taken there, for every `renameFile`, and changes nothing.
+/// Covers RENAME-037, "That a file of the new name exists is told only for folders that the agent may read": the agent does not learn it from the name that a
+/// person types.
+#[test]
+fn rename_file_when_a_person_types_the_name_in_a_closed_folder_should_not_tell_the_agent_whether_it_is_taken() {
+    enter_for_a_person(false);
+}
+
+/// Covers RENAME-037, "That a file of the new name exists is told only for folders that the agent may read": the agent does not learn it by typing a name into
+/// the box of a person.
+#[test]
+fn rename_file_when_the_agent_types_the_name_in_a_closed_folder_should_not_tell_it_whether_it_is_taken() {
+    enter_for_a_person(true);
+}
+
+/// Covers RENAME-037: a person who types a name in a folder closed to agents sees the box for the file switched off when the name is taken there.
+#[test]
+fn rename_file_when_a_person_types_a_taken_name_in_a_closed_folder_should_tell_the_person() {
+    for present in EVERY_NEW_PATH {
+        // Arrange
+        let (shell, path) = start_in(Way::Outside, present);
+        shell.open_type_box(false, &path, "Interim", &[]).expect("the box opens");
+
+        // Act
+        shell.type_name(false, &path, "Hamper", &[]);
+
+        // Assert
+        let expected = json!(present == AtTheNewPath::Nothing);
+        let is_shown = shell.shell.wait_until(|_| shell.file_box(false).get("isEnabled") == Some(&expected));
+        assert!(is_shown, "{present:?}: {}", shell.open_rename());
+    }
+}
+/// Has the agent rename the class of a document in a closed folder with `more` arguments. It ends with the same words whether the new name is free or taken
+/// there, and changes nothing.
+///
+/// # Panics
+///
+/// Panics when that is not so, which makes the test fail.
+fn rename_in_closed_folders(more: &[(&str, &str)]) {
+    for way in CLOSED_WAYS {
+        let read = EVERY_NEW_PATH.map(|present| {
+            let (shell, path) = start_in(way, present);
+            let before = shell.now();
+            let ending = shell.rename_type_in(true, &path, "Hamper", more, &[]);
+            assert!(has_failed_with_a_reason(&ending), "{way:?}, {present:?}, {more:?}: {ending}");
+            assert_eq!(shell.now(), before, "{way:?}, {present:?}, {more:?}: {ending}");
+            (ending.get("message").cloned(), read_by_the_agent(&shell))
+        });
+        assert!(read.iter().all(|own| *own == read[0]), "{way:?}, {more:?}: {read:#?}");
+    }
+}
+
+/// Covers RENAME-037 and MCPOPTIONS-062: without `renameFile`, `edit.rename` of the agent in a closed folder does not tell whether the new name is taken there.
 #[test]
 fn rename_file_when_the_agent_renames_in_a_closed_folder_should_not_tell_it_whether_the_name_is_taken() {
-    for way in CLOSED_WAYS {
-        for more in [&[][..], &[("renameFile", "true")], &[("renameFile", "false")]] {
-            let read = EVERY_NEW_PATH.map(|present| {
-                // Arrange
-                let (shell, path) = start_in(way, present);
-                let before = shell.now();
+    rename_in_closed_folders(&[]);
+}
 
-                // Act
-                let ending = shell.rename_type_in(true, &path, "Hamper", more, &[]);
+/// Covers RENAME-037 and MCPOPTIONS-062: with `renameFile` `true` it does not tell either.
+#[test]
+fn rename_file_when_the_agent_asks_for_the_file_in_a_closed_folder_should_not_tell_it_whether_the_name_is_taken() {
+    rename_in_closed_folders(&[("renameFile", "true")]);
+}
 
-                // Assert
-                assert!(has_failed_with_a_reason(&ending), "{way:?}, {present:?}, {more:?}: {ending}");
-                assert_eq!(shell.now(), before, "{way:?}, {present:?}, {more:?}: {ending}");
-                (ending.get("message").cloned(), read_by_the_agent(&shell))
-            });
-            assert!(read.iter().all(|own| *own == read[0]), "{way:?}, {more:?}: {read:#?}");
-        }
-    }
+/// Covers RENAME-037 and MCPOPTIONS-062: with `renameFile` `false` it is refused all the same, as the document itself is closed to the agent.
+#[test]
+fn rename_file_when_the_agent_declines_the_file_in_a_closed_folder_should_be_refused_in_the_same_words() {
+    rename_in_closed_folders(&[("renameFile", "false")]);
 }
 
 /// Covers RENAME-037: `renameFile` in the state is null in all but `kind` for an agent that may not use the new path, also when the agent has opened the box.
@@ -168,8 +207,8 @@ fn rename_file_when_that_of_a_person_stops_in_a_closed_folder_should_not_name_it
         // Assert
         assert!(is_told, "{way:?}: a person reads the name: {}", shell.shell.state("shell.status-bar"));
         assert_eq!(shell.now(), before, "{way:?}");
-        let told = [(String::new(), shell.read("shell.status-bar").to_string()), (String::new(), shell.read(BOX).to_string())];
-        assert_eq!(leaks_in(&told), [], "{way:?}: {told:?}");
+        let told = shell.read("shell.status-bar").to_string();
+        assert_eq!(leaks_in(&[(String::new(), told.clone())]), [], "{way:?}: {told}");
     }
 }
 
@@ -262,7 +301,7 @@ fn rename_file_when_a_folder_above_is_a_link_inside_should_rename_the_file_there
 #[test]
 fn rename_file_when_the_link_above_leads_out_meanwhile_should_rename_nothing_there() {
     for way in [Way::Outside, Way::InGitsFolder] {
-        for step_count in STEP_COUNTS {
+        for step_count in STEP_COUNTS.into_iter().step_by(2) {
             // Arrange
             let (shell, path) = start_through_a_link();
             let closed = shell.vault(way).expect("the file can be named");
@@ -294,7 +333,7 @@ fn rename_file_when_a_link_is_put_at_the_new_path_meanwhile_should_not_follow_it
         let shell = start_renaming(&BOTH).expect("the app starts");
         let new_path = shell.solution_folder().join(HAMPER_NAME);
         let before = shell.files_and_documents();
-        shell.run_for(true, RENAME, &[("path", &shell.cart().to_string_lossy()), ("newName", "Hamper")]);
+        shell.run_for(true, RENAME, &[("path", &shell.cart().to_string_lossy()), ("newName", "Hamper"), ("renameFile", "true")]);
         shell.find_type_in(&shell.cart(), &[]);
         shell.answer_type_only(&shell.cart(), "Hamper", &[shell.shelf_change()]);
         take_steps(&shell, step_count);

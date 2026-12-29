@@ -12,35 +12,50 @@ use crate::{
     rename_shell::{RenameBox as _, Renames as _, start_renaming},
 };
 
-/// Returns names that a class may have and no file: those that Windows reserves for devices, and one that is too long with its extension.
-fn names_for_no_file() -> Vec<String> {
-    ["Con", "con", "PRN", "aux", "Nul", "COM1", "Lpt9"].into_iter().map(str::to_owned).chain([253, 512].map(|length| "a".repeat(length))).collect()
+/// Names that a class may have and that Windows reserves for devices, so that no file may have them.
+const DEVICES: [&str; 7] = ["Con", "con", "PRN", "aux", "Nul", "COM1", "Lpt9"];
+
+/// Has the agent rename the class to `name`, which no file may have. The class alone is renamed, which needs no permission, and `renameFile` `true` fails with
+/// the reason and changes nothing.
+///
+/// # Panics
+///
+/// Panics when that is not so, which makes the test fail.
+#[expect(clippy::expect_used, reason = "an app that does not start must fail the test that needs it")]
+fn rename_to_a_name_for_no_file(name: &str) {
+    let (shell, asking) = (start_renaming(&[]).expect("the app starts"), start_renaming(&BOTH).expect("the app starts"));
+    let before = asking.untouched();
+
+    let ending = shell.rename_type_in(true, &shell.cart(), name, &[], &[]);
+    let ending_of_asking = asking.rename_type_in(true, &asking.cart(), name, &[("renameFile", "true")], &[]);
+
+    let now = shell.now();
+    assert_eq!(now.document(CART_NAME), Some((CART.replace("Cart", name).as_str(), true)), "{name}: {ending}");
+    assert_eq!(named(&now, CART_NAME), Some(CART), "{name}: {ending}");
+    assert!(has_failed_with_a_reason(&ending_of_asking), "{name}: {ending_of_asking}");
+    assert_eq!(asking.untouched(), before, "{name}: {ending_of_asking}");
 }
 
-/// Covers RENAME-037 and FILEOP-075: with a name that no file may have, the box is off. The class alone is renamed then, which needs no permission, and
-/// `renameFile` `true` fails with the reason and changes nothing.
+/// Covers RENAME-037 and FILEOP-075: a name that Windows reserves for devices renames the class alone. This test fails on purpose until that is repaired: the
+/// whole rename is refused, because the path of the device counts as one that the agent may not use.
 #[test]
-fn rename_file_when_no_file_may_have_the_name_should_leave_the_file_alone_or_fail() {
-    for name in names_for_no_file() {
-        // Arrange
-        let (shell, asking) = (start_renaming(&[]).expect("the app starts"), start_renaming(&BOTH).expect("the app starts"));
-        let before = asking.untouched();
+fn rename_file_when_the_name_is_that_of_a_device_should_leave_the_file_alone_or_fail() {
+    for name in DEVICES {
+        rename_to_a_name_for_no_file(name);
+    }
+}
 
-        // Act
-        let ending = shell.rename_type_in(true, &shell.cart(), &name, &[], &[]);
-        let ending_of_asking = asking.rename_type_in(true, &asking.cart(), &name, &[("renameFile", "true")], &[]);
-
-        // Assert
-        let now = shell.now();
-        assert_eq!(now.document(CART_NAME), Some((CART.replace("Cart", &name).as_str(), true)), "{name}: {ending}");
-        assert_eq!(named(&now, CART_NAME), Some(CART), "{name}: {ending}");
-        assert!(has_failed_with_a_reason(&ending_of_asking), "{name}: {ending_of_asking}");
-        assert_eq!(asking.untouched(), before, "{name}: {ending_of_asking}");
+/// Covers RENAME-037 and FILEOP-075: a name that is too long for a file with its extension renames the class alone. This test fails on purpose until that is
+/// repaired: the whole rename is refused, because a path that the disk cannot have counts as one that the agent may not use.
+#[test]
+fn rename_file_when_the_name_is_too_long_for_a_file_should_leave_the_file_alone_or_fail() {
+    for length in [253, 512] {
+        rename_to_a_name_for_no_file(&"a".repeat(length));
     }
 }
 
 /// Covers RENAME-037: in the box, a name that no file may have switches the check box off and disables it, for a person and for the agent, whose Enter then
-/// needs no permission.
+/// needs no permission. This test fails on purpose until that is repaired: the agent reads null, and its Enter is refused, for the reason of the test above.
 #[test]
 fn rename_file_when_no_file_may_have_the_name_in_the_box_should_be_off_and_disabled() {
     for name in ["Con", "lpt1"] {
@@ -132,13 +147,12 @@ fn rename_file_when_the_name_has_unusual_characters_should_rename_all_or_nothing
 /// changed, and is not taken for one of the two.
 #[test]
 fn rename_file_when_the_value_is_neither_true_nor_false_should_be_refused() {
+    // Arrange
     let long = "true".repeat(10_000);
+    let (shell, with_a_box) = (start_renaming(&BOTH).expect("the app starts"), start_renaming(&BOTH).expect("the app starts"));
+    with_a_box.open_type_box(true, &with_a_box.cart(), "Hamper", &[]).expect("the box opens");
+    let (before, file_box) = (shell.untouched(), with_a_box.file_box(false));
     for value in ["", " ", "True", "TRUE", "FALSE", "1", "0", "yes", "no", "on", "null", " true", "false ", "true\0", "\"true\"", "tr\u{202E}ue", &long] {
-        // Arrange
-        let (shell, with_a_box) = (start_renaming(&BOTH).expect("the app starts"), start_renaming(&BOTH).expect("the app starts"));
-        with_a_box.open_type_box(true, &with_a_box.cart(), "Hamper", &[]).expect("the box opens");
-        let (before, file_box) = (shell.untouched(), with_a_box.file_box(false));
-
         // Act
         let ending = shell.rename_cart(true, &[("renameFile", value)], &[]);
         let ending_in_the_box = with_a_box.ending(with_a_box.run_for(true, SET_OPTIONS, &[("renameFile", value)]).as_ref());
@@ -146,7 +160,7 @@ fn rename_file_when_the_value_is_neither_true_nor_false_should_be_refused() {
         // Assert
         let case: String = value.chars().take(20).collect();
         assert!(has_failed_with_a_reason(&ending) && has_failed_with_a_reason(&ending_in_the_box), "{case:?}: {ending}, {ending_in_the_box}");
-        assert_eq!((shell.untouched(), shell.service.rename_places_calls().len()), (before, 0), "{case:?}: {ending}");
+        assert_eq!((&shell.untouched(), shell.service.rename_places_calls().len()), (&before, 0), "{case:?}: {ending}");
         assert_eq!(with_a_box.file_box(false), file_box, "{case:?}: {ending_in_the_box}");
     }
 }

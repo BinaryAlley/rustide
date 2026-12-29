@@ -3,6 +3,7 @@
 
 use std::{fs, path::Path};
 
+use rustide_automation::RunOutcome;
 use serde_json::{Value, json};
 
 use crate::{
@@ -31,11 +32,17 @@ fn arguments_of(id: &str) -> &'static [(&'static str, &'static str)] {
     if id.ends_with("-steps") { &[("count", "1")] } else { &[] }
 }
 
-/// Runs `id` as the agent, and returns how it ended.
+/// Runs `id` as the agent, and returns how it ended, as the agent reads it. What works on several files goes on after its command, and `shell.undo-steps` tells
+/// how that ended.
 fn run(shell: &ActionShell, id: &str) -> Value {
     let outcome = shell.run_for_the_agent(id, arguments_of(id));
-    shell.let_end();
-    shell.ending(outcome.as_ref())
+    shell.shell.wait_until(|own| own.state("shell.undo-steps").pointer("/lastGlobalOperation/status") != Some(&json!("running")));
+    if !matches!(outcome, Some(RunOutcome::Started { .. })) {
+        return shell.ending(outcome.as_ref());
+    }
+    let last = shell.read("shell.undo-steps").get("lastGlobalOperation").cloned().unwrap_or_default();
+    let status = if text(&last, "status") == "stopped" { "failed" } else { text(&last, "status") };
+    json!({ "status": status, "message": text(&last, "reason") })
 }
 
 /// Runs each of `commands` as the agent, and returns those that were not refused for just the permissions `missing`, or that changed something.
@@ -181,30 +188,36 @@ fn undo_when_the_file_is_in_a_closed_folder_should_be_refused_in_the_same_words(
     }
 }
 
-/// Covers RENAME-034 and RENAME-037: when a person's Undo stops for the file in a closed folder, the person reads its name, and the agent does not.
+/// Covers RENAME-034, "the same one whether the file is there or not", and RENAME-037: when a person's Undo stops for the file in a closed folder, the person
+/// reads the name of the file, and the agent reads neither that nor whether a file has the old name or the renamed one is gone.
 #[test]
-fn undo_when_that_of_a_person_stops_in_a_closed_folder_should_not_name_the_file_to_the_agent() {
+fn undo_when_that_of_a_person_stops_in_a_closed_folder_should_not_tell_the_agent_which_file_or_why() {
     for way in [Way::Outside, Way::InGitsFolder, Way::InTheSettingsFolder] {
-        // Arrange
-        let shell = start_renaming(&BOTH).expect("the app starts");
-        let path = shell.vault(way).expect("the file can be named");
-        shell.open_as_a_person(&path).expect("the file opens");
-        shell.rename_type_in(false, &path, "Hamper", &[], &[]);
-        let is_renamed = shell.shell.wait_until(|_| path.with_file_name(HAMPER_NAME).is_file() && !path.exists());
-        fs::write(&path, "class Other { }\n").expect("the file can be written");
-        let before = shell.now();
+        let read = [true, false].map(|is_taken| {
+            // Arrange
+            let shell = start_renaming(&BOTH).expect("the app starts");
+            let path = shell.vault(way).expect("the file can be named");
+            shell.open_as_a_person(&path).expect("the file opens");
+            shell.rename_type_in(false, &path, "Hamper", &[], &[]);
+            let new_path = path.with_file_name(HAMPER_NAME);
+            let is_renamed = shell.shell.wait_until(|_| new_path.is_file() && !path.exists());
+            let changed = if is_taken { fs::write(&path, "class Other { }\n") } else { fs::remove_file(&new_path) };
+            changed.expect("the file can be changed");
+            let before = shell.now();
 
-        // Act
-        shell.shell.run("edit.undo", &[]);
-        let is_told = shell.is_told("Vault7391.cs");
+            // Act
+            shell.shell.run("edit.undo", &[]);
+            let is_told = shell.is_told(if is_taken { "Vault7391.cs" } else { HAMPER_NAME });
 
-        // Assert
-        assert!(is_renamed && is_told, "{way:?}: a person reads the name: {}", shell.shell.state("shell.status-bar"));
-        assert_eq!(shell.now(), before, "{way:?}");
-        assert_eq!(leaks_in(&[(String::new(), shell.read("shell.status-bar").to_string())]), [], "{way:?}");
+            // Assert
+            assert!(is_renamed && is_told, "{way:?}, taken: {is_taken}: a person reads the name: {}", shell.shell.state("shell.status-bar"));
+            assert_eq!(shell.now(), before, "{way:?}, taken: {is_taken}");
+            text(&shell.read("shell.status-bar"), "text").to_owned()
+        });
+        assert!(read.iter().all(|told| !told.contains(".cs")), "{way:?}: {read:?}");
+        assert_eq!(read[0], read[1], "{way:?}");
     }
 }
-
 /// Covers RENAME-034, "links resolved first", and RENAME-037: when the link above the renamed file leads to a closed folder afterwards, Undo of the agent gives
 /// no file there another name.
 #[test]
@@ -332,7 +345,10 @@ fn undo_steps_when_a_person_renamed_in_a_closed_folder_should_not_name_the_file_
 
         // Assert
         assert!(is_renamed && fs::read_to_string(path.with_file_name("Cellar7391.cs")).is_ok_and(|now| now == VAULT), "{way:?}");
-        let steps = [("shell.undo-steps".to_owned(), shell.read("shell.undo-steps").to_string())];
+        // That the document is open, and its path, an agent may read (MCPOPTIONS-054).
+        let read = shell.read("shell.undo-steps");
+        let steps =
+            ["globalAction", "undo", "redo", "lastGlobalOperation"].map(|name| (name.to_owned(), read.get(name).cloned().unwrap_or_default().to_string()));
         assert_eq!(leaks_in(&steps), [], "{way:?}: {steps:?}");
         assert_eq!(shell.read("editor.rename"), json!(null), "{way:?}");
     }

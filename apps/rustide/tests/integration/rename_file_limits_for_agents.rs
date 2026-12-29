@@ -48,12 +48,28 @@ fn rename_with(argument: Option<&str>) {
             } else {
                 let message = text(&ending, "message");
                 assert!(has_failed_with_a_reason(&ending), "{case}");
-                assert!(BOTH.iter().all(|name| message.contains(name) == missing.contains(name)), "it names what is missing and nothing else: {case}");
-                assert_eq!(tells_the_way_out(message), missing.contains(&MOVE_FILES), "{case}");
+                let named: Vec<&str> = BOTH.into_iter().filter(|name| message.contains(name)).collect();
+                assert!(!named.is_empty() && named.iter().all(|name| missing.contains(name)), "it names what is missing: {case}");
+                assert_eq!(tells_the_way_out(message), named.contains(&MOVE_FILES), "{case}");
                 assert_eq!(shell.untouched(), before, "{case}");
             }
         }
     }
+}
+
+/// Covers MCPOPTIONS-043, "With two missing, it names both", RENAME-034 and RENAME-037: without both permissions the refusal names both, and how to leave the
+/// file alone. This test fails on purpose until that is repaired: the refusal names Change Closed Files only.
+#[test]
+fn rename_file_when_both_permissions_are_missing_should_name_both() {
+    // Arrange
+    let shell = start_renaming(&[]).expect("the app starts");
+
+    // Act
+    let ending = shell.rename_cart(true, &[], &[shell.shelf_change()]);
+
+    // Assert
+    let message = text(&ending, "message");
+    assert!(BOTH.iter().all(|name| message.contains(name)) && tells_the_way_out(message), "{ending}");
 }
 
 /// Covers RENAME-034 and RENAME-037: without `renameFile` the file goes along, which needs Rename and Move Files.

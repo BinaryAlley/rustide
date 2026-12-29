@@ -13,6 +13,7 @@ use rustide_user_interface::fixtures::switch_agent_permissions_on;
 use serde_json::{Value, json};
 
 use crate::{
+    edit_shell::wait_for_the_end_of_the_language_host,
     mcp_shell::text,
     quick_action_shell::{ADDED, ActionShell, CART, SHELF, Standing},
     rename_shell::{APPLY, BOX, CLOSED_FILES, MOVE_FILES, RENAME, RenameBox as _, Renames as _, SET_NAME, class_of, start_renaming},
@@ -148,7 +149,7 @@ impl RenamesTypeFiles for ActionShell {
             self.answer_type_only(file, new_name, others);
         }
         // The disk is asked about the new name on another thread.
-        self.shell.wait_until(|_| !self.file_box(false).get("isEnabled").is_none_or(Value::is_null));
+        self.shell.wait_until(|_| self.open_rename().is_null() || !self.file_box(false).get("isEnabled").is_none_or(Value::is_null));
         self.shell.settle();
         self.ending(outcome.as_ref())
     }
@@ -213,6 +214,8 @@ pub(crate) fn start_with_a_project(permissions: &[&str], items: &str) -> Result<
         return Err(format!("the solution did not open: {outcome:?}").into());
     }
     wait_until_loaded(&shell.shell.context, &shell.shell.workbench);
+    // What the status bar says of the host would come over what it says of the rename.
+    wait_for_the_end_of_the_language_host(&shell.shell.context, &shell.solution_folder())?;
     shell.shell.settle();
     shell.open_as_a_person(&shell.cart())?;
     Ok((shell, project))

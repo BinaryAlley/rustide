@@ -112,7 +112,7 @@ fn rename_file_when_something_comes_in_the_way_before_enter_should_change_nothin
 
             // Act
             let ending = shell.enter(is_by_the_agent);
-            let is_told = shell.is_told("Nothing was renamed");
+            let is_told = if is_by_the_agent { text(&ending, "message").contains("Nothing was renamed") } else { shell.is_told("Nothing was renamed") };
 
             // Assert
             let case = format!("{obstacle:?}, by the agent: {is_by_the_agent}: {ending}, {}", shell.shell.state("shell.status-bar"));
