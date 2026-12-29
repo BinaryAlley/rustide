@@ -8,11 +8,11 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription};
-use rustide_commands::{CommandArguments, CommandOrigin, Guarded};
+use rustide_commands::{CommandArguments, CommandOrigin, Guarded, MenuItem};
 use rustide_host_protocol::PackageChange;
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, Evaluations, ExitWork, FileAccess, QuestionService, RegistrationError, SolutionService,
-    StatusMessage, package_turns, register_exit_work,
+    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, Evaluations, ExitWork, FileAccess, GroupPlace, MANAGE_SOLUTION_PACKAGES, MenuGroup,
+    QuestionService, RegistrationError, SolutionService, StatusMessage, package_turns, register_exit_work, register_menu_group,
 };
 use rustide_workspace::{EvaluationWork, ProjectState};
 
@@ -28,11 +28,12 @@ use crate::{
     packages_options::PackagesOptions,
     packages_permission::{ASK_PACKAGE_SOURCES, register_packages_permission},
     packages_states::register_states,
-    packages_window::PackagesWindow,
-    planned_change::{ChangeKind, PlannedChange},
+    packages_window::{PackagesSubject, PackagesWindow},
+    planned_change::{ChangeKind, NOT_KNOWN, PlannedChange},
     planned_changes::PlannedChanges,
     preview_question::PREVIEW_CHANGES,
     project_file_writer::check_saved,
+    solution_change::{ProjectChanges, solution_changes},
     source_commands::register_source_changes,
     source_pages::register_source_pages,
     source_settings::SourceSettings,
@@ -46,6 +47,28 @@ pub(crate) const NOT_OPEN: &str = "No NuGet window is open.";
 
 /// Why no window can be opened.
 const NO_SOLUTION: &str = "No solution is open.";
+
+/// Why the packages of a project cannot be changed.
+const NOTHING_RESTORED: &str = "The project has no package references that Rustide can restore.";
+
+/// What a command changes, before it is planned.
+enum WantedChanges {
+    /// In the project of the window.
+    Project(Vec<PackageChange>),
+    /// In each project that is checked in the window of the solution.
+    Solution(Vec<ProjectChanges>),
+}
+
+impl WantedChanges {
+    /// Returns what a command of `kind` with `arguments` changes in `window`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing can be changed, as a sentence.
+    fn of(window: &PackagesWindow, kind: ChangeKind, arguments: &CommandArguments) -> Result<Self, String> {
+        if window.is_solution() { solution_changes(window, kind, arguments).map(Self::Solution) } else { kind.changes_in(window, arguments).map(Self::Project) }
+    }
+}
 
 /// The open NuGet windows, and the one among them that the commands act on: the one that was in front last.
 #[derive(Debug)]
@@ -110,6 +133,7 @@ pub fn register_packages_window(
     SourceSettings::register(app, Arc::clone(&options.connect), solution.clone(), service.read(app).host.clone())?;
     register_source_pages(app)?;
     register_source_changes(app)?;
+    register_packages_menus(app)?;
     let ending = service.clone();
     let finish = Rc::new(move |exiting_app: &mut App| {
         let ending_host = ending.read(exiting_app).host.clone();
@@ -121,6 +145,16 @@ pub fn register_packages_window(
     });
     register_exit_work(app, ExitWork { name: "NuGet windows", limit: EXIT_PATIENCE, finish })?;
     Ok(service)
+}
+
+/// Adds the row of the solution to the menus Project and Tools (NUGET-093).
+fn register_packages_menus(app: &mut App) -> Result<(), RegistrationError> {
+    let groups: [(&str, &[&str]); 2] = [("packages.project-menu", &["Project"]), ("packages.tools-menu", &["Tools", "NuGet Package Manager"])];
+    for (id, menu) in groups {
+        let items = vec![MenuItem::Command(MANAGE_SOLUTION_PACKAGES)];
+        register_menu_group(app, MenuGroup { id, menu, place: GroupPlace::new(100), items })?;
+    }
+    Ok(())
 }
 
 impl PackagesService {
@@ -171,8 +205,24 @@ impl PackagesService {
     /// Returns that there is no such project, or that an agent may not use it.
     pub(crate) fn open(&mut self, named: Option<PathBuf>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let (project, folder) = self.project_of(named, context)?;
-        FileAccess::now(context).check(&project, None)?;
-        if let Some(place) = self.windows.iter().position(|window| window.read(context).project() == project) {
+        self.show(PackagesSubject::Project(project), &folder, context)
+    }
+
+    /// Opens the window of the solution, or puts it in front when it is open already (NUGET-093).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no solution is open, or that an agent may not use it.
+    pub(crate) fn open_solution(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let solution = self.solution.read(context).session().ok_or(NO_SOLUTION)?.solution();
+        let (file, folder) = (solution.path().to_path_buf(), solution.folder().to_path_buf());
+        self.show(PackagesSubject::Solution(file), &folder, context)
+    }
+
+    /// Opens the window of `subject` in the solution of `folder`, or puts it in front.
+    fn show(&mut self, subject: PackagesSubject, folder: &Path, context: &mut Context<'_, Self>) -> Result<(), String> {
+        FileAccess::now(context).check(subject.file(), None)?;
+        if let Some(place) = self.windows.iter().position(|window| *window.read(context).subject() == subject) {
             // The next command acts on it, also before the document well has told that its tab is in front.
             let open = self.windows.remove(place);
             self.windows.push(open.clone());
@@ -186,7 +236,7 @@ impl PackagesService {
         let path = PathBuf::from(format!("nuget:{}", self.last_number));
         let origin = CommandDispatcher::origin(context);
         let (host, solution) = (self.host.clone(), self.solution.clone());
-        let window = context.new(|window_context| PackagesWindow::new(path, project, (&host, &solution), origin, window_context));
+        let window = context.new(|window_context| PackagesWindow::new(path, subject, (&host, &solution), origin, window_context));
         self.windows.push(window.clone());
         let view = context.new(|view_context| PackagesDocument::new(&window, view_context));
         let entry = DocumentEntry::new(&view, context);
@@ -203,7 +253,8 @@ impl PackagesService {
     /// Returns why nothing begins, as a sentence.
     pub(crate) fn change(&mut self, kind: ChangeKind, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let window = self.current().cloned().ok_or(NOT_OPEN)?;
-        if kind == ChangeKind::Uninstall && arguments.get("package").is_some() && window.read(context).installed().is_none() {
+        let is_known = window.read(context).is_solution() || window.read(context).installed().is_some();
+        if kind == ChangeKind::Uninstall && arguments.get("package").is_some() && !is_known {
             self.uninstall_later(window, arguments, context);
             return Ok(());
         }
@@ -258,10 +309,17 @@ impl PackagesService {
         context: &mut Context<'_, Self>,
     ) -> Result<(), String> {
         let origin = CommandDispatcher::origin(context);
-        let changes = kind.changes_in(window.read(context), arguments)?;
+        if kind != ChangeKind::UpdateChecked {
+            // An agent learns nothing about the packages of a project outside its folders, not even by a refusal (NUGET-100).
+            for project in window.read(context).checked_project_files() {
+                FileAccess::now(context).check(project, None)?;
+            }
+        }
+        // Whoever asks for something that cannot be done is told that before anything else.
+        let wanted = WantedChanges::of(window.read(context), kind, arguments)?;
         let turns = package_turns(context).ok_or("Packages cannot be restored here, so they cannot be changed either.")?;
         turns.check(context)?;
-        let plan = self.plan_of(window.read(context), changes, origin, context)?;
+        let plan = self.plan_of(window.read(context), wanted, origin, context)?;
         for file in plan.files() {
             FileAccess::now(context).check(file, None)?;
             check_saved(file, context)?;
@@ -275,22 +333,52 @@ impl PackagesService {
             this.follow_change(run.clone(), origin, window_context);
         });
         let (host, solution, report) = (self.host.clone(), self.solution.clone(), Rc::clone(&self.report));
-        let work = PackageChangeWork { plan: PlannedChanges::of_project(plan), run, cancelled, host, solution, turns, report };
+        let work = PackageChangeWork { plan, run, cancelled, host, solution, turns, report };
         let app: &mut App = context;
         app.spawn(async move |task_app| work.carry_out(task_app).await).detach();
         Ok(())
     }
 
-    /// Returns the plan of `changes` in the project of `window`, which `origin` wants.
-    fn plan_of(&self, window: &PackagesWindow, changes: Vec<PackageChange>, origin: CommandOrigin, app: &App) -> Result<PlannedChange, String> {
+    /// Returns the plan of `wanted` in the window `window`, which `origin` wants.
+    fn plan_of(&self, window: &PackagesWindow, wanted: WantedChanges, origin: CommandOrigin, app: &App) -> Result<PlannedChanges, String> {
         let session = self.solution.read(app).session().ok_or(NO_SOLUTION)?;
-        let project = window.project().to_path_buf();
-        let evaluated = session.project_state(&project).and_then(ProjectState::last_evaluated);
-        let (evaluated, restore) = evaluated
-            .and_then(|evaluated| evaluated.restore.as_ref().map(|restore| (evaluated, restore)))
-            .ok_or("The project has no package references that Rustide can restore.")?;
-        let central = CentralVersions::of(session, &project, evaluated, &changes);
-        Ok(PlannedChange { project, project_name: window.project_name(), restore_folder: restore.folder.clone(), central, changes, origin })
+        let projects: Vec<(PathBuf, String, Vec<PackageChange>)> = match wanted {
+            WantedChanges::Project(changes) => {
+                let project = window.project().ok_or(NOT_OPEN)?.to_path_buf();
+                vec![(project, window.project_name().unwrap_or_default(), changes)]
+            }
+            WantedChanges::Solution(changes) => {
+                let packages = window.solution_packages().ok_or(NOT_KNOWN)?;
+                let named =
+                    |(place, changes): ProjectChanges| packages.projects().get(place).map(|project| (project.path.clone(), project.name.clone(), changes));
+                changes.into_iter().filter_map(named).collect()
+            }
+        };
+        let mut evaluations = Vec::new();
+        for (project, name, _) in &projects {
+            let evaluated = session.project_state(project).and_then(ProjectState::last_evaluated);
+            let evaluated = evaluated.and_then(|evaluated| evaluated.restore.as_ref().map(|restore| (evaluated.as_ref(), restore)));
+            evaluations.push(evaluated.ok_or_else(
+                || {
+                    if window.is_solution() { format!("{name}: {NOTHING_RESTORED}") } else { NOTHING_RESTORED.to_owned() }
+                },
+            )?);
+        }
+        if let [(project, name, changes)] = projects.as_slice()
+            && let [(evaluated, restore)] = evaluations.as_slice()
+        {
+            let central = CentralVersions::of(session, project, evaluated, changes);
+            let (restore_folder, project_name) = (restore.folder.clone(), name.clone());
+            let part = PlannedChange { project: project.to_path_buf(), project_name, restore_folder, central, changes: changes.to_vec(), origin };
+            return Ok(PlannedChanges::of_project(part));
+        }
+        let concerned: Vec<_> = projects.iter().zip(&evaluations).map(|((_, _, changes), (evaluated, _))| (*evaluated, changes.as_slice())).collect();
+        let centrals = CentralVersions::of_all(session, &concerned);
+        let restore_folders: Vec<String> = evaluations.iter().map(|(_, restore)| restore.folder.clone()).collect();
+        let parts = projects.into_iter().zip(centrals).zip(restore_folders).map(|(((project, project_name, changes), central), restore_folder)| {
+            PlannedChange { project, project_name, restore_folder, central, changes, origin }
+        });
+        Ok(PlannedChanges::of_solution(parts.collect(), session.clone(), origin))
     }
 
     /// Returns the project at `named`, or the only one, with the folder of its solution.
@@ -346,7 +434,7 @@ impl PackagesService {
         let is_other = solution.closing_count() != self.closing_count;
         self.closing_count = solution.closing_count();
         let has_project = |window: &Entity<PackagesWindow>| {
-            !is_other && solution.session().is_some_and(|session| session.project_state(window.read(context).project()).is_some())
+            !is_other && solution.session().is_some_and(|session| window.read(context).project().is_none_or(|project| session.project_state(project).is_some()))
         };
         let gone: Vec<PathBuf> = self.windows.iter().filter(|window| !has_project(window)).map(|window| window.read(context).path().to_path_buf()).collect();
         for window in self.windows.clone() {

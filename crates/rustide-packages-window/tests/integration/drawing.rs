@@ -293,3 +293,32 @@ fn open_link_when_an_agent_has_no_permission_should_refuse() {
     // Assert
     assert!(!matches!(outcome, CommandOutcome::Completed), "{outcome:?}");
 }
+
+/// Covers NUGET-093, NUGET-095 and NUGET-096: the window of the solution has a fourth page and the table, whose rows check their project. The rows of the list
+/// have no buttons.
+#[test]
+fn render_when_the_window_of_the_solution_is_open_should_draw_the_table_of_projects() {
+    // Arrange
+    let (shell, mut window) = drawn(ShopHost::default()).expect("the window opens");
+    let is_drawn_for_a_project = ["packages-page-consolidate", "packages-projects"].map(|selector| part(&mut window, selector).is_some());
+    shell.run("packages.manage-solution", &[]);
+    shell.settle();
+    shell.run("packages.select-package", &[("package", "Alpha")]);
+    draw(&shell, &mut window);
+
+    // Act
+    click(&shell, &mut window, "packages-project-1");
+    let after_a_row = shell.state("/checkedProjectCount");
+    click(&shell, &mut window, "packages-all-projects");
+    let after_the_heading = shell.state("/checkedProjectCount");
+
+    // Assert
+    assert_eq!(is_drawn_for_a_project, [false, false]);
+    assert_eq!(after_a_row, 1);
+    assert!(after_the_heading.as_u64() > Some(1), "{after_the_heading}");
+    let parts = ["packages-projects", "packages-project-0", "packages-installed-version", "packages-uninstall", "packages-page-consolidate"];
+    let [table, first, installed, uninstall, page] = parts.map(|selector| part(&mut window, selector).expect(selector));
+    assert!(page.bottom() < table.top() && first.top() > table.top() && first.bottom() < table.bottom());
+    assert!(table.bottom() < installed.top() && installed.right() < uninstall.left());
+    assert!(part(&mut window, "packages-row-1-uninstall").is_none());
+}

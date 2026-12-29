@@ -1953,6 +1953,14 @@ pub struct ThemeMetrics {
     pub packages_details_inset: LogicalPixels,
     /// The width of the labels in the details (NUGET-021, NUGET-026).
     pub packages_label_width: LogicalPixels,
+    /// The height of the table of the projects with its heading (NUGET-096).
+    pub packages_projects_height: LogicalPixels,
+    /// The height of a row of that table (NUGET-096).
+    pub packages_project_row_height: LogicalPixels,
+    /// The width of its columns Version and Installed (NUGET-096).
+    pub packages_project_version_width: LogicalPixels,
+    /// The width of its column Package Level (NUGET-096).
+    pub packages_project_level_width: LogicalPixels,
     /// The width of the border between the list and the details (NUGET-006).
     pub packages_splitter_width: LogicalPixels,
     /// The room below a paragraph of a README (NUGET-026).

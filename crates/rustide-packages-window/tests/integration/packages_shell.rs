@@ -192,7 +192,7 @@ impl PackagesShell {
     pub(crate) fn settle(&self) {
         self.wait_until(|shell| {
             let is_loading = |pointer| shell.state(pointer) == true;
-            shell.state("/project").is_string() && !is_loading("/isLoading") && !is_loading("/isLoadingUpdates") && !is_loading("/selected/isLoading")
+            shell.state("/document").is_string() && !is_loading("/isLoading") && !is_loading("/isLoadingUpdates") && !is_loading("/selected/isLoading")
         });
     }
 

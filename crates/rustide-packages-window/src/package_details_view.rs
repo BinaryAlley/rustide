@@ -24,8 +24,12 @@ use crate::{
     packages_permission::ASK_PACKAGE_SOURCES,
     packages_view_commands::{INSTALL, SHOW_PREVIEW, TOGGLE_PREVIEW, UNINSTALL, UPDATE},
     packages_window::PackagesWindow,
+    planned_change::ChangeKind,
+    project_table_view::ProjectTableView,
     shown_pictures::ShownPictures,
     shown_row::{RowChange, change_of, installed_list, obstacle_text, weakness_text},
+    solution_change::solution_changes,
+    solution_packages::version_count,
     view_parts::{action_link, bold, change_button, icon_button_when, labelled_check_box, line, on_click, run, web_link, with_argument},
 };
 
@@ -43,6 +47,8 @@ pub(crate) struct PackageDetailsView {
     version_list: Option<(Entity<MenuPopup>, Subscription)>,
     /// The README or the license.
     text: Entity<PackageTextView>,
+    /// The table of the projects in the window of the solution.
+    projects: Entity<ProjectTableView>,
     /// How far the page Package Details is scrolled.
     scroll: ScrollHandle,
     /// Its scroll bar.
@@ -88,6 +94,7 @@ impl PackageDetailsView {
             version_box: ToolbarButtonBounds::default(),
             version_list: None,
             text,
+            projects: context.new(|table_context| ProjectTableView::new(shown, table_context)),
             scroll: ScrollHandle::new(),
             bar: ListScrollBar::default(),
             pictures: ShownPictures::default(),
@@ -236,6 +243,49 @@ impl PackageDetailsView {
             .into_any_element()
     }
 
+    /// Draws the table of the projects, and below it the version in use and the chosen one with the buttons for the checked projects (NUGET-023, NUGET-096).
+    fn render_solution_versions(&self, selection: &PackageSelection, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+        let theme = ActiveTheme::of(context);
+        let metrics = &theme.metrics;
+        let shown = self.shown.read(context);
+        let uses = shown.solution_packages().map_or_default(|packages| packages.uses_of(&selection.name));
+        let installed = match version_count(uses) {
+            0 => "Not installed".into(),
+            1 => harmless_line(selection.installed_version.as_deref().unwrap_or_default()),
+            _ => "Several versions".into(),
+        };
+        let can_change = |kind| solution_changes(shown, kind, &CommandArguments::default()).is_ok();
+        let [uninstall_focus, install_focus] = &self.button_focus;
+        let package = with_argument("package", &selection.name);
+        let with_version = package.with("version", selection.chosen_version.as_deref().unwrap_or_default());
+        let uninstall_action = (UNINSTALL, with_argument("package", &selection.name));
+        let uninstall = change_button(("Uninstall", "packages-uninstall"), uninstall_action, can_change(ChangeKind::Uninstall), uninstall_focus, context);
+        let install = change_button(("Install", "packages-install"), (INSTALL, with_version), can_change(ChangeKind::Install), install_focus, context);
+        let row = |label: &'static str| {
+            let label = bold(label).flex_none().w(to_pixels(metrics.packages_label_width));
+            div().flex().items_center().gap(to_pixels(metrics.packages_control_gap)).child(label)
+        };
+        let in_use = div()
+            .debug_selector(|| "packages-installed-version".to_owned())
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .px(px(metrics.dialog_text_box_text_inset.get()))
+            .border_1()
+            .border_color(to_color(theme.colors.dialog_text_box_border))
+            .child(installed);
+        let trouble = selection.versions_trouble.as_ref().map(|trouble| div().line_clamp(3).child(harmless_line(&trouble.to_string())));
+        div()
+            .flex()
+            .flex_col()
+            .gap(to_pixels(metrics.packages_control_gap))
+            .child(self.projects.clone())
+            .child(row("Installed:").child(in_use).child(uninstall))
+            .child(row("Version:").child(self.render_version_box(window, context)).child(install))
+            .children(trouble)
+            .into_any_element()
+    }
+
     /// Draws the box in which a version is typed or chosen (NUGET-022).
     fn render_version_box(&self, window: &Window, context: &Context<'_, Self>) -> Div {
         let bounds_cell = Rc::clone(&self.version_box);
@@ -334,6 +384,8 @@ impl Render for PackageDetailsView {
         let heading = self.render_heading(window, context);
         let whole = div().id("packages-details").debug_selector(|| "packages-details".to_owned()).size_full().overflow_hidden();
         let Some(selection) = self.shown.read(context).selection() else { return whole };
+        let is_solution = self.shown.read(context).is_solution();
+        let versions = if is_solution { self.render_solution_versions(selection, window, context) } else { self.render_versions(selection, window, context) };
         whole
             .px(inset)
             .pt(to_pixels(theme.metrics.packages_control_gap))
@@ -341,7 +393,7 @@ impl Render for PackageDetailsView {
             .flex_col()
             .gap(to_pixels(theme.metrics.packages_control_gap))
             .children(heading)
-            .child(self.render_versions(selection, window, context))
+            .child(versions)
             .child(line(context))
             .child(self.render_options(window, context))
             .child(line(context))

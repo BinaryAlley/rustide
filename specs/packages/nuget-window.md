@@ -285,10 +285,10 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   message names it.
 - **NUGET-100** (stage 2) — **For agents** the permissions are those of the window of a project. An agent may not change a project, or a central file, outside of
   the folders that it may use: if one of the checked projects is there, the whole change is refused before anything begins. The states name such a project only by its name,
-  without its path and its packages.
+  without its path and its packages: a package that such a project has is there without its version, and without its name when no other project has it.
 - **NUGET-101** (stage 2) — **State and commands of this window.** `packages.window` has `isSolution`, which is `true` here, where `project` is `null`, `consolidateCount`, and
   `checkedProjectCount`. `packages.projects` has the table of the selected package: for each project `name`, `path`, `isChecked`, `version`, `installed` and `level`, and
-  at most 1,000 projects, with `leftOutCount` for the others. `packages.check-project`
+  `projectCount`. It is long and read in parts (LONGSTATE-011). `packages.window` also has `projectTroubles`, the projects whose packages cannot be read. `packages.check-project`
   and `packages.check-all-projects` change the check boxes. In this window `packages.install`, `packages.update` and `packages.uninstall` act on the checked
   projects of the selected package; one that names another package is refused.
 - **NUGET-102** (stage 2) — **Speed.** Reading, bringing together and comparing the packages of the projects happens in the background, for at most eight projects at a time.

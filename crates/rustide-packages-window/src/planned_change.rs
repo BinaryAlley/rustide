@@ -23,7 +23,7 @@ use crate::{
 const MOST_PENDING_BATCHES: NonZeroU32 = NonZeroU32::MIN.saturating_add(15);
 
 /// What is said while the installed packages are not known.
-const NOT_KNOWN: &str = "The installed packages are not known yet.";
+pub(crate) const NOT_KNOWN: &str = "The installed packages are not known yet.";
 
 /// A change that is carried out in the background.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,7 +246,7 @@ pub(crate) fn refusal_text(refusal: &PackageChangeRefusal) -> String {
 }
 
 /// Returns why the reference to the package `name` cannot be changed, as a sentence (NUGET-036, NUGET-057).
-fn obstacle_text(name: &str, obstacle: PackageObstacle) -> String {
+pub(crate) fn obstacle_text(name: &str, obstacle: PackageObstacle) -> String {
     match obstacle {
         PackageObstacle::FromSdk => format!("The .NET SDK brings {name} along, so the project cannot change or remove it."),
         PackageObstacle::SomeFrameworks => {

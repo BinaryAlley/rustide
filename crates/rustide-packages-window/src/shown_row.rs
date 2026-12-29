@@ -72,7 +72,7 @@ impl<'window> ShownRow<'window> {
             deprecation: None,
             worst_weakness: None,
             obstacle: entry.and_then(InstalledEntry::obstacle),
-            change: entry.map_or(RowChange::Install, change_of),
+            change: if window.is_solution() { RowChange::None } else { entry.map_or(RowChange::Install, change_of) },
         }
     }
 
@@ -92,7 +92,8 @@ impl<'window> ShownRow<'window> {
             deprecation: news.and_then(|known| known.deprecation.as_ref()),
             worst_weakness: news.and_then(worst_weakness),
             obstacle: entry.obstacle(),
-            change: change_of(entry),
+            // In the window of the solution the projects are chosen in the details first (NUGET-094).
+            change: if window.is_solution() { RowChange::None } else { change_of(entry) },
         }
     }
 }

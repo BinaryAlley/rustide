@@ -7,13 +7,15 @@ use rustide_workspace::PackageReferences;
 
 use crate::{package_news::PackageNews, package_version_number::PackageVersionNumber};
 
-/// A package of the project.
+/// A package of the project, or of the projects of the solution together.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InstalledEntry {
     /// The name in lowercase: two names that differ only in the case of their letters are the same.
     pub(crate) key: String,
     /// The package.
     pub(crate) package: InstalledPackage,
+    /// The version from which an update leads away: the one in use, or in the solution the lowest one that a project can change (NUGET-094).
+    pub(crate) oldest_version: Option<String>,
 }
 
 impl InstalledEntry {
@@ -37,6 +39,14 @@ impl InstalledEntry {
         let reference = references.iter().find(|reference| reference.name.to_lowercase() == self.key);
         let named = reference.and_then(|named| named.version.as_deref()).or_else(|| version_range.as_deref().map(without_open_end))?;
         (!named.is_empty() && !PackageReferences::is_plain_version(named)).then(|| named.to_owned())
+    }
+
+    /// Returns the version that the project or its central file names, and whether that is a range. `named` is what the project file itself has. A package that
+    /// comes with others is named by nobody.
+    pub(crate) fn named_version(&self, named: Option<&str>) -> (Option<String>, bool) {
+        let InstalledPackageLevel::TopLevel { version_range, .. } = &self.package.level else { return (None, false) };
+        let text = named.or_else(|| version_range.as_deref().map(without_open_end)).or(self.package.version.as_deref());
+        (text.map(str::to_owned), text.is_some_and(|version| !version.is_empty() && !PackageReferences::is_plain_version(version)))
     }
 
     /// Returns the package with its version, or `None` when it has no plain one, as before the first restore of a range.
@@ -83,10 +93,20 @@ impl InstalledPackages {
         Self::of(references.iter().map(package).collect())
     }
 
+    /// Creates the list of the packages of all projects together from `entries`, which has each once.
+    pub(crate) fn merged(entries: Vec<InstalledEntry>, left_out_count: u32, is_restored: bool) -> Self {
+        Self { left_out_count, is_restored, ..Self::of_entries(entries) }
+    }
+
     /// Creates the list with `packages`, each once.
     fn of(packages: Vec<InstalledPackage>) -> Self {
-        let entries = packages.into_iter().map(|package| InstalledEntry { key: package.name.to_lowercase(), package });
-        let (mut listed, transitive): (Vec<_>, Vec<_>) = entries.partition(InstalledEntry::is_top_level);
+        let entry = |package: InstalledPackage| InstalledEntry { key: package.name.to_lowercase(), oldest_version: package.version.clone(), package };
+        Self::of_entries(packages.into_iter().map(entry).collect())
+    }
+
+    /// Creates the list with `entries`, each once.
+    fn of_entries(entries: Vec<InstalledEntry>) -> Self {
+        let (mut listed, transitive): (Vec<_>, Vec<_>) = entries.into_iter().partition(InstalledEntry::is_top_level);
         listed.extend(transitive);
         let mut places = HashMap::with_capacity(listed.len());
         listed.retain(|entry| {
@@ -137,7 +157,7 @@ impl InstalledPackages {
         if !entry.is_top_level() || entry.obstacle() == Some(PackageObstacle::FromSdk) {
             return None;
         }
-        news.get(&entry.key)?.update_of(entry.package.version.as_deref()?, should_include_prerelease)
+        news.get(&entry.key)?.update_of(entry.oldest_version.as_deref()?, should_include_prerelease)
     }
 }
 

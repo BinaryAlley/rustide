@@ -1,11 +1,14 @@
 //! The commands of the NuGet windows (NUGET-071). All of them work without a window of the operating system. None of their arguments is declared as required: a
 //! command that misses one refuses with its own message.
 
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, Guarded, ParameterKind, PermissionNeed};
-use rustide_user_interface::{AgentPermissions, CommandDispatcher, CommandHandler, MANAGE_PACKAGES};
+use rustide_user_interface::{AgentPermissions, CommandDispatcher, CommandHandler, MANAGE_PACKAGES, MANAGE_SOLUTION_PACKAGES, SolutionState};
 
 use crate::{
     package_change_run::NOT_CHANGING,
@@ -50,6 +53,11 @@ pub(crate) const CHECK_UPDATE: CommandId = CommandId::new("packages.check-update
 /// The check box above the updates.
 pub(crate) const CHECK_ALL_UPDATES: CommandId = CommandId::new("packages.check-all-updates");
 
+/// The check box of a project in the table of the solution.
+pub(crate) const CHECK_PROJECT: CommandId = CommandId::new("packages.check-project");
+/// The check box in the heading of that table.
+pub(crate) const CHECK_ALL_PROJECTS: CommandId = CommandId::new("packages.check-all-projects");
+
 /// Cancels the change of the packages.
 const CANCEL_CHANGE: CommandId = CommandId::new("packages.cancel-change");
 
@@ -71,7 +79,12 @@ const PROJECT_PARAMETERS: &[CommandParameter] =
     &[parameter("project", "The path of the project file, absolute or relative to the solution's folder. Without it, it is the only project of the solution.")];
 
 /// The input of [`SHOW_PAGE`].
-const PAGE_PARAMETERS: &[CommandParameter] = &[parameter("page", "browse, installed or updates. It has to be given.")];
+const PAGE_PARAMETERS: &[CommandParameter] =
+    &[parameter("page", "browse, installed or updates, and in the window of the solution also consolidate. It has to be given.")];
+
+/// The input of [`CHECK_PROJECT`].
+const TABLE_PARAMETERS: &[CommandParameter] =
+    &[parameter("project", "The path of the project file, absolute or relative to the solution's folder. It has to be given.")];
 
 /// The input of [`SEARCH`].
 const TEXT_PARAMETERS: &[CommandParameter] = &[parameter(
@@ -133,11 +146,25 @@ pub(crate) fn register_commands(app: &mut App, service: &Entity<PackagesService>
     });
     let manage = Command::new(MANAGE_PACKAGES, "Manage NuGet Packages of Project").with_icon(PACKAGES_ICON).with_parameters(PROJECT_PARAMETERS);
     CommandDispatcher::register(app, manage, Some(open))?;
+    register_solution_commands(app, service)?;
     register_list_commands(app, service)?;
     register_source_commands(app, service)?;
     register_details_commands(app, service)?;
     register_view_commands(app, service)?;
     register_change_commands(app, service)
+}
+
+/// Registers the command that opens the window of the solution, and those of its table of projects (NUGET-101).
+fn register_solution_commands(app: &mut App, service: &Entity<PackagesService>) -> Result<(), CommandError> {
+    let opened = service.clone();
+    let open: CommandHandler = Rc::new(move |_, handler_app| opened.update(handler_app, PackagesService::open_solution));
+    let manage = Command::new(MANAGE_SOLUTION_PACKAGES, "Manage NuGet Packages for Solution...").with_icon(PACKAGES_ICON);
+    CommandDispatcher::register(app, manage, Some(open))?;
+    CommandDispatcher::set_enablement(app, MANAGE_SOLUTION_PACKAGES, Rc::new(|enabled_app| SolutionState::folder(enabled_app).is_some()));
+    let check = acting(service, |this, arguments, context| this.check_project(Path::new(argument(arguments, "project")?), context));
+    register(app, Command::new(CHECK_PROJECT, "Check Project for Package").with_parameters(TABLE_PARAMETERS), check)?;
+    let check_all = acting(service, |this, _, context| this.check_all_projects(context));
+    register(app, Command::new(CHECK_ALL_PROJECTS, "Check All Projects for Package"), check_all)
 }
 
 /// Returns the input of the command that makes a change of `kind`.
@@ -172,13 +199,12 @@ fn register_change_commands(app: &mut App, service: &Entity<PackagesService>) ->
 /// Registers the commands for the pages and their lists.
 fn register_list_commands(app: &mut App, service: &Entity<PackagesService>) -> Result<(), CommandError> {
     let show_page = acting(service, |this, arguments, context| {
-        let page = PackagePage::from_name(argument(arguments, "page")?).ok_or("page must be browse, installed or updates.")?;
+        let page = PackagePage::from_name(argument(arguments, "page")?).ok_or("page must be browse, installed, updates or consolidate.")?;
         let origin = CommandDispatcher::origin(context);
         if page == PackagePage::Browse {
             AgentPermissions::check_going_on_for(context, origin, &[&ASK_PACKAGE_SOURCES])?;
         }
-        this.show_page(page, origin, context);
-        Ok(())
+        this.show_page(page, origin, context)
     });
     let browse_needs =
         AgentAccess::NeedsPermissions(&[PermissionNeed::ForArgument { permission: &ASK_PACKAGE_SOURCES, parameter: "page", values: &["browse"] }]);
@@ -237,13 +263,14 @@ fn register_source_commands(app: &mut App, service: &Entity<PackagesService>) ->
 /// Registers the commands for the selected package.
 fn register_details_commands(app: &mut App, service: &Entity<PackagesService>) -> Result<(), CommandError> {
     let select = acting(service, |this, arguments, context| this.select(argument(arguments, "package")?, CommandDispatcher::origin(context), context));
-    let explanation = "Selecting an installed package on the page Installed needs no permission; on the other pages it needs Ask Package Sources.";
+    let explanation =
+        "Selecting an installed package on the pages Installed and Consolidate needs no permission; on the other pages it needs Ask Package Sources.";
     let command = Command::new(SELECT_PACKAGE, "Select NuGet Package").with_parameters(PACKAGE_PARAMETERS);
     register(app, command.with_agent_access(AgentAccess::DependsOnState { explanation }), select)?;
     let selected = service.clone();
     let needs = move |_: &CommandArguments, needs_app: &App| {
         let page = selected.read(needs_app).current().map(|window| window.read(needs_app).page());
-        Ok(if matches!(page, None | Some(PackagePage::Installed)) { Vec::new() } else { vec![&ASK_PACKAGE_SOURCES] })
+        Ok(if page.is_none_or(PackagePage::is_local) { Vec::new() } else { vec![&ASK_PACKAGE_SOURCES] })
     };
     CommandDispatcher::set_agent_needs(app, SELECT_PACKAGE, Rc::new(needs));
     let choose = acting(service, |this, arguments, context| this.choose_version(argument(arguments, "version")?, CommandDispatcher::origin(context), context));

@@ -652,7 +652,8 @@ pub use output_viewport::OutputViewport;
 pub use outside_text::outside_text;
 pub use overflowing_toolbar::{OverflowingToolbar, overflowing_toolbar};
 pub use package_restore::{
-    MANAGE_PACKAGES, RESTORE_PACKAGES, RestoreReminder, restore_packages, restore_packages_after_change, set_restore_reminder, with_restore_refusal,
+    MANAGE_PACKAGES, MANAGE_SOLUTION_PACKAGES, RESTORE_PACKAGES, RestoreReminder, restore_packages, restore_packages_after_change, set_restore_reminder,
+    with_restore_refusal,
 };
 pub use package_turns::{PackageRestoreEnd, PackageTurn, PackageTurns, package_turns, set_package_turns};
 pub use path_dialog::PathDialog;
