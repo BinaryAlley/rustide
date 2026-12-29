@@ -83,9 +83,13 @@ says below how background work is kept apart from what is timed.
   resulting frame has been drawn, including the event's dispatch and draw; the scroll position is checked to have moved on the
   large file. A step drops a frame when it takes longer than one 60 Hz frame (16.67 ms); the budget is zero dropped frames.
 
-### `editor-host` — `editor.typing.unresponsive_host_p99_ms`
+### `editor-host` — `editor.typing.unresponsive_host_p99_ms`, `editor.opening.colors_asked_ms`
 
-The same large-file typing measurement, but C# files get a `FakeLanguageService` whose `classify` answers are held and never
+**Opening.** The harness opens the large file with a `FakeLanguageService` and lets its virtual clock go on in steps of 5 ms until
+the service has been asked to classify something. The time on that clock is the pause that the editor makes on its own
+(SYNTAX-093), without any work, so it is the same on every machine. What the language host then needs is not part of it.
+
+**Typing.** The same large-file typing measurement, but C# files get a `FakeLanguageService` whose `classify` answers are held and never
 arrive. After opening the file, the harness settles the editor until a classify request is pending (`classify_calls` is not
 empty), then types 120 keystrokes the same way. The 99th percentile of the keystroke-to-frame times is compared with 16 ms:
 completing frames while the language service owes an answer shows that the typing path does not wait for the host.

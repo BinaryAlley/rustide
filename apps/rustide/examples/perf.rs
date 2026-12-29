@@ -505,7 +505,22 @@ fn measure_memory_profiler() -> anyhow::Result<MeasurementOutput> {
     Ok(output)
 }
 
-/// Measures typing on the large reference file while a language service never answers its classification requests.
+/// Returns how long, on the virtual clock, the editor waits after opening a file before it asks `language_service` for colors (SYNTAX-093).
+fn wait_until_colors_are_asked(shell: &EditorShell, language_service: &FakeLanguageService) -> anyhow::Result<Duration> {
+    let mut waited = Duration::ZERO;
+    for _ in 0..VIRTUAL_CLOCK_STEPS {
+        if !language_service.classify_calls().is_empty() {
+            return Ok(waited);
+        }
+        shell.context.executor().advance_clock(VIRTUAL_CLOCK_STEP);
+        shell.context.run_until_parked();
+        waited += VIRTUAL_CLOCK_STEP;
+    }
+    bail!("the unresponsive language service received no classify request before typing")
+}
+
+/// Measures how soon the large reference file is asked about once it is open, and typing in it while a language service never answers its classification
+/// requests.
 fn measure_editor_host(options: &Options) -> anyhow::Result<MeasurementOutput> {
     let language_service = Arc::new(FakeLanguageService::default());
     language_service.hold_answers();
@@ -514,14 +529,13 @@ fn measure_editor_host(options: &Options) -> anyhow::Result<MeasurementOutput> {
     let mut shell = EditorShell::new(Some(service), false)?;
     let text = read_text(&options.large_file)?;
     shell.open_file(&options.large_file)?;
+    let waited = wait_until_colors_are_asked(&shell, &language_service)?;
     shell.settle();
-    if language_service.classify_calls().is_empty() {
-        bail!("the unresponsive language service received no classify request before typing");
-    }
     let samples = type_at_positions(&mut shell, &options.large_file, &text, LARGE_TYPING_POSITIONS)?;
     let p99 = percentile_99(&samples)?;
     let mut output = MeasurementOutput::default();
     output.set("editor.typing.unresponsive_host_p99_ms", p99);
+    output.set("editor.opening.colors_asked_ms", waited.as_secs_f64() * 1_000.0);
     Ok(output)
 }
 

@@ -276,6 +276,7 @@ fn parse_budgets_when_given_the_repository_file_should_read_every_budget() {
     for required in [
         "editor.typing.p99_ms",
         "editor.typing.unresponsive_host_p99_ms",
+        "editor.opening.colors_asked_ms",
         "editor.scrolling.dropped_frames",
         "git.ui_thread_state_work_ms",
         "git.save_to_row_ms",
