@@ -1,8 +1,9 @@
 //! The [`DebuggedProgram`] type.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rustide_debug_adapter::PauseReason;
+use rustide_workspace::in_one_line;
 
 use crate::DebugPhase;
 
@@ -29,4 +30,12 @@ pub struct DebuggedProgram {
     pub is_current: bool,
     /// Whether it has stopped by itself while another program was shown, and is shown when the session is to go on (DEBUGRUN-156).
     pub has_unseen_stop: bool,
+}
+
+impl DebuggedProgram {
+    /// Returns the file name of the process, or that of the file that was started until the debugger has told the process, in one line (PROCESSES-003).
+    pub fn process_file_name(&self) -> String {
+        let told = self.process_name.as_deref().filter(|name| !name.is_empty()).unwrap_or(&self.path);
+        in_one_line(&Path::new(told).file_name().map_or(told.into(), |name| name.to_string_lossy()))
+    }
 }

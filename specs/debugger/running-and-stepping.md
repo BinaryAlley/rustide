@@ -1045,7 +1045,7 @@ questions 17 to 23, question 6 of [breakpoints.md](breakpoints.md) and question 
     program whose debugger refuses stays debugged, and the status bar names it. While not every program of a start has been
     started, it is disabled and says so, because the debugger cannot let go of a program that it has not started.
   - **Terminate All** ends every program of the session at once. What a launch profile has not started yet is not started.
-- **DEBUGRUN-167** (stage 3) â€” **The other look of the next statement** (observed; the words are ours). When a pause is shown whose
+- **DEBUGRUN-167** (stage 3) — **The other look of the next statement** (observed; the words are ours). When a pause is shown whose
   program or thread is another one than that of the pause shown before it in the session, also after the choice of another
   program, the statement of DEBUGRUN-040 has a light brown fill in place of the yellow, and the arrow a small blue mark at its
   lower right (THEMEDARK-723). The tip of the arrow says that it is another program or thread. The first pause of a

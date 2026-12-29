@@ -1006,6 +1006,16 @@ pub struct ThemeMetrics {
     pub call_stack_language_width: LogicalPixels,
     /// The search box in its toolbar.
     pub call_stack_search_box_width: LogicalPixels,
+    /// The column of the window Processes with the mark of the current program; Path has what the others leave (THEMEDARK-724, as the four below).
+    pub processes_mark_width: LogicalPixels,
+    /// Its column Name.
+    pub processes_name_width: LogicalPixels,
+    /// Its column ID.
+    pub processes_id_width: LogicalPixels,
+    /// Its column State.
+    pub processes_state_width: LogicalPixels,
+    /// Its columns Debugging and Connection.
+    pub processes_kind_width: LogicalPixels,
     /// The space above the first row of the box Breakpoint Settings (THEMEDARK-680, as the six below).
     pub breakpoint_box_top: LogicalPixels,
     /// The space below its button.

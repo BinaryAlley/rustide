@@ -294,6 +294,17 @@ fn dark_when_called_should_size_the_call_stack_as_measured() {
     assert!(metrics.call_stack_mark_width < metrics.call_stack_language_width, "the marks need the least room");
 }
 
+/// Covers THEMEDARK-724: the mark of the window Processes needs the least room, and a name gets more than the short texts.
+#[test]
+fn dark_when_called_should_size_the_window_processes_by_its_texts() {
+    // Act
+    let metrics = Theme::dark().metrics;
+
+    // Assert
+    let short = [metrics.processes_id_width, metrics.processes_state_width, metrics.processes_kind_width];
+    assert!(short.iter().all(|width| *width > metrics.processes_mark_width && *width < metrics.processes_name_width), "{short:?}");
+}
+
 /// Covers THEMEDARK-640 to THEMEDARK-642: the columns and the boxes of Exception Settings are as wide as measured, and the box of a row fits the row.
 #[test]
 fn dark_when_called_should_size_exception_settings_as_measured() {

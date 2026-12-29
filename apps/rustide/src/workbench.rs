@@ -29,6 +29,7 @@ use rustide_memory_profiler_window::{MemoryProfilerService, register_memory_prof
 use rustide_new_project::{ProjectCreationOptions, register_new_project, register_project_creation};
 use rustide_output_window::OutputWindow;
 use rustide_platform::{can_show_console_window, local_state_folder, show_console_window, system_code_page, windows_bring_an_icon};
+use rustide_processes_window::register_processes_window;
 use rustide_project_properties::register_project_properties;
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
@@ -166,6 +167,7 @@ impl Workbench {
         register_breakpoints(app, &solution, &documents, &docking, configuration_folder)?;
         register_exception_settings_window(app, &docking)?;
         register_call_stack_window(app, &docking)?;
+        register_processes_window(app, &docking)?;
         register_variables_windows(app, &documents, &docking)?;
         register_immediate_window(app, &docking)?;
         // It follows the debugging sessions by itself.
