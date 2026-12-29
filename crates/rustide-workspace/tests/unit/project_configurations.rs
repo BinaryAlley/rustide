@@ -53,6 +53,22 @@ fn parse_when_property_groups_are_conditioned_should_gather_their_pairs() {
     assert_eq!(configurations.platforms(), ["AnyCPU", "x64"]);
 }
 
+/// Covers PROJPROP-033: a value for one configuration alone takes the other one away from neither the page nor a build.
+#[test]
+fn parse_when_only_conditions_name_configurations_should_keep_the_usual_ones() {
+    for (named, expected) in [("Release", &["Debug", "Release"][..]), ("Staging", &["Debug", "Release", "Staging"])] {
+        // Arrange
+        let text = format!("<Project><PropertyGroup Condition=\"'$(Configuration)|$(Platform)'=='{named}|AnyCPU'\" /></Project>");
+
+        // Act
+        let configurations = ProjectConfigurations::parse(&text).expect("the project text is valid");
+
+        // Assert
+        assert_eq!(configurations.configurations(), expected, "{named}");
+        assert_eq!(configurations.platforms(), ["AnyCPU"], "{named}");
+    }
+}
+
 #[test]
 fn parse_when_text_is_not_xml_should_return_an_error() {
     // Act

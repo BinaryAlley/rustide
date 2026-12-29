@@ -1,6 +1,6 @@
 //! The [`ProjectConfigurations`] type: the configurations and platforms that a project file names.
 
-use std::{fs, path::Path};
+use std::{fs, mem, path::Path};
 
 use quick_xml::{
     Reader, XmlVersion,
@@ -56,6 +56,7 @@ impl ProjectConfigurations {
         let mut property_text = String::new();
         let mut configurations: Vec<String> = Vec::new();
         let mut platforms: Vec<String> = Vec::new();
+        let mut lists_configurations = false;
         loop {
             let event = reader.read_event().map_err(|error| format!("at byte {}: {error}", reader.error_position()))?;
             match event {
@@ -87,6 +88,7 @@ impl ProjectConfigurations {
                         if let Some(target) = target {
                             extend_unique(target, &property_text);
                         }
+                        lists_configurations |= property == "Configurations";
                     }
                     property_text.clear();
                 }
@@ -95,10 +97,14 @@ impl ProjectConfigurations {
             }
         }
         let defaults = Self::default();
-        Ok(Self::new(
-            if configurations.is_empty() { defaults.configurations } else { configurations },
-            if platforms.is_empty() { defaults.platforms } else { platforms },
-        ))
+        if !lists_configurations {
+            // A condition says something about one configuration, and takes none of the usual ones away.
+            let conditioned = mem::replace(&mut configurations, defaults.configurations);
+            for name in &conditioned {
+                extend_unique(&mut configurations, name);
+            }
+        }
+        Ok(Self::new(configurations, if platforms.is_empty() { defaults.platforms } else { platforms }))
     }
 
     /// Creates configurations from the names `configurations` and `platforms`, as a project file lists them.
