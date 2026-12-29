@@ -14,12 +14,11 @@ use gpui::{BackgroundExecutor, Task};
 use parking_lot::Mutex;
 use regex::Regex;
 use rustide_text::{ByteOffset, TextSnapshot};
-use rustide_text_search::{SearchedParts, TextPattern};
+use rustide_text_search::{FileText, SearchedParts, TextPattern};
 use rustide_workspace::SourcePosition;
 
 use crate::{
     edited_files::{EditedFile, EditedFiles},
-    file_text::FileText,
     file_to_search::FileToSearch,
     files_to_search::FilesToSearch,
     line_cursor::LineCursor,

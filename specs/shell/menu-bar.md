@@ -377,9 +377,9 @@ The File menu names the active document in some items; this spec writes it as Cu
   | Refactor | Rename... (F2) — Encapsulate Field... (Ctrl+R, E), Extract Interface... (Ctrl+R, I), Remove Parameters... (Ctrl+R, V), Reorder Parameters... (Ctrl+R, O) |
 
   Where Rustide and the product differ, or the menu depends on what is open:
-  - Three rows show no shortcut until they work (decision, 2026-12-19): Go To File, because Ctrl+Shift+T is Word
-    Transpose in the editor (EDITOR-111), and Next subword and Previous subword, whose keys EDITOR-115 leaves free until
-    then. A shortcut shown on a red row is never one that does something else where the row can be used.
+  - Go To File shows no shortcut, because Ctrl+Shift+T is Word Transpose in the editor (EDITOR-111; decision, 2026-12-29).
+    Next subword and Previous subword show none until they work, because EDITOR-115 leaves their keys free until then
+    (decision, 2026-12-19). A shortcut shown on a red row is never one that does something else where the row can be used.
   - Set End of Line Sequence and Set Indentation have no rows yet, so they are red.
   - Rows the product did not show, from the documentation: Hide Selection, first in Outlining, with a selection
     (inferred), and Start Automatic Outlining `edit.start-automatic-outlining`, in place of Stop Outlining while

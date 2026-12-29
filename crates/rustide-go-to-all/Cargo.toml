@@ -1,0 +1,43 @@
+[package]
+name = "rustide-go-to-all"
+description = "Go To All: the box that finds the files, types, members and lines of text of the open solution by a part of their name."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+async-channel.workspace = true
+gpui.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+rustide-commands.workspace = true
+rustide-editor.workspace = true
+rustide-editor-view.workspace = true
+rustide-host-protocol.workspace = true
+rustide-platform.workspace = true
+rustide-text.workspace = true
+rustide-text-search.workspace = true
+rustide-theme.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+rustide-platform = { workspace = true, features = ["fixtures"] }
+rustide-testkit.workspace = true
+rustide-user-interface = { workspace = true, features = ["fixtures"] }
+rustide-workspace = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

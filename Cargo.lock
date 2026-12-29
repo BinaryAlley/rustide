@@ -4765,6 +4765,7 @@ dependencies = [
  "rustide-exception-settings-window",
  "rustide-find-in-files",
  "rustide-git",
+ "rustide-go-to-all",
  "rustide-heap-snapshot",
  "rustide-host-protocol",
  "rustide-immediate-window",
@@ -5136,6 +5137,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustide-go-to-all"
+version = "0.0.0"
+dependencies = [
+ "async-channel",
+ "gpui",
+ "parking_lot",
+ "regex",
+ "rustide-commands",
+ "rustide-editor",
+ "rustide-editor-view",
+ "rustide-host-protocol",
+ "rustide-platform",
+ "rustide-testkit",
+ "rustide-text",
+ "rustide-text-search",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "rustide-heap-snapshot"
 version = "0.0.0"
 dependencies = [
@@ -5436,6 +5462,7 @@ dependencies = [
  "regex",
  "regex-syntax",
  "rustide-text",
+ "tempfile",
  "tracing",
 ]
 

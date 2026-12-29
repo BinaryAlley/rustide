@@ -35,6 +35,7 @@ rustide-editor-view.workspace = true
 rustide-error-list-window.workspace = true
 rustide-exception-settings-window.workspace = true
 rustide-find-in-files.workspace = true
+rustide-go-to-all.workspace = true
 rustide-immediate-window.workspace = true
 rustide-memory-profiler-window.workspace = true
 rustide-new-project.workspace = true

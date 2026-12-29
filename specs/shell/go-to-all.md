@@ -24,14 +24,15 @@ Each requirement names its source: **observed**, **documented**, **inferred** or
   | Command | Menu row (MENUBAR-031) | Shortcut | Filter |
   |---|---|---|---|
   | `edit.go-to-all` | Go To All... | Ctrl+T and Ctrl+, (both observed) | none |
-  | `edit.go-to-file` | Go To File... | Ctrl+Shift+T (observed) | files |
+  | `edit.go-to-file` | Go To File... | Ctrl+Shift+T (observed); none in Rustide for now, see below | files |
   | `edit.go-to-type` | Go To Type... | Ctrl+1, Ctrl+T (observed) | types |
   | `edit.go-to-member` | Go To Member... | Alt+\\ | members |
   | `edit.go-to-text` | Go To Text... | Shift+Alt+F | text |
 
   Go To Recent File... and Go To Symbol... of the menu stay not implemented (decision: the list of recent files is what the
   empty box shows, GOTOALL-005, and symbols are types and members together). Without a solution the commands are disabled
-  (decision).
+  (decision). Ctrl+Shift+T swaps words in the editor (EDITOR-111), and one key cannot do both, so Go To File shows no
+  shortcut (decision, 2026-12-29).
 - **GOTOALL-002** — **The box** (observed, 2026-12-25-03-20-35.png) is a window of its own over the main window, without a
   system title bar, 790 × 495 px, in the middle of the main window. It can be moved by its upper edge and resized, and
   keeps its size and place (inferred). It has the keyboard focus, in its text field, as soon as it opens. From top to
@@ -150,6 +151,23 @@ Each requirement names its source: **observed**, **documented**, **inferred** or
   ([reading-long-state.md](reading-long-state.md)), and whether the search is still going on. The commands of GOTOALL-001
   take the text as an argument; others choose a row and go to it. An agent can so find a type by name without the box being
   drawn.
+- **GOTOALL-020** — **One box, used by one at a time** (decision, 2026-12-29). A person and the agents share one box. While a
+  person has it open, a command of an agent that would change it is refused, so that nobody's typing is disturbed; reading
+  its state is always possible. A command of an agent works without a window being drawn, and what it left is replaced when a
+  person opens the box.
+- **GOTOALL-021** — **What an agent may read** (decision, 2026-12-29; AGENTS.md rule 63). Files outside the folders that are open
+  to an agent are not among the rows, their number, the names of projects or the preview that it reads, whoever searched. Where
+  something was held back, the state says so, and does not say whether there are more rows. A word that was taken from a
+  document which the agent may not read is not told either.
+- **GOTOALL-022** — **Where the names come from** (decision, 2026-12-29). The language host lists the types and members that the
+  source files of the solution declare, by their syntax alone, so without waiting for a build or for the meaning of the code. It
+  tells them in batches, holds back while the frontend has not taken those before, and can be cancelled. The list has a
+  revision: who names the revision it has is told only the files that changed since. Rustide keeps the list, brings it up
+  to date when the box opens and when the code changes while it is open, and searches in it itself, so that no key waits
+  for the language host.
+- **GOTOALL-023** — **Closed files and open ones** (decision, 2026-12-29). Lines of text are searched in the open documents as
+  they are, saved or not, and in the other files as they are on disk. Binary files, hidden files and files on another
+  computer are passed over, as in [../search/find-in-files.md](../search/find-in-files.md).
 
 ## Measurements
 

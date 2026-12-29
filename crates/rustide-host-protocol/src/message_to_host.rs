@@ -2,11 +2,7 @@
 
 use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
-    CompletionRequest, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest,
-    DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, FindReferencesRequest, FormatRequest,
-    HighlightSymbolRequest, InheritanceMarginRequest, ListProjectKindsRequest, OpenWorkspaceRequest, ParameterInfoRequest, ProjectPropertiesRequest, QuickActionChangesRequest,
-    QuickActionsRequest, ReadExpressionRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SourceFilesAddedNotification,
-    SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
+    CompletionRequest, CountReferencesRequest, CreateProjectRequest, DeclarationsTakenNotification, DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest, ListDeclarationsRequest, ListProjectKindsRequest, OpenWorkspaceRequest, ParameterInfoRequest, ProjectPropertiesRequest, QuickActionChangesRequest, QuickActionsRequest, ReadExpressionRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.
@@ -57,6 +53,10 @@ pub enum MessageToHost {
     FindReferencesRequest(FindReferencesRequest),
     /// See [`ReferencesTakenNotification`].
     ReferencesTakenNotification(ReferencesTakenNotification),
+    /// See [`ListDeclarationsRequest`].
+    ListDeclarationsRequest(ListDeclarationsRequest),
+    /// See [`DeclarationsTakenNotification`].
+    DeclarationsTakenNotification(DeclarationsTakenNotification),
     /// See [`UnnecessaryCodeRequest`].
     UnnecessaryCodeRequest(UnnecessaryCodeRequest),
     /// See [`DiagnosticsRequest`].

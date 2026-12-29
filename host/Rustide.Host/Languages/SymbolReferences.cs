@@ -24,23 +24,12 @@ internal sealed class SymbolReferences(ulong requestId, Action<ReferencesFoundNo
     // How long a batch waits for more places, so that a slow search does not become a message for each place.
     private static readonly TimeSpan BatchDelay = TimeSpan.FromMilliseconds(200);
 
-    private readonly Lock _lock = new();
-    private readonly PendingBatches _pendingBatches = new(MaximumPendingBatchCount);
-    private TaskCompletionSource _taken = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>How fast the batches are taken.</summary>
+    public BatchPace Pace { get; } = new(MaximumPendingBatchCount);
 
     /// <summary>Takes note that the frontend has taken <paramref name="batchCount"/> batches.</summary>
     /// <param name="batchCount">The number of batches, more than were sent if the frontend miscounts.</param>
-    public void Take(uint batchCount)
-    {
-        TaskCompletionSource taken;
-        lock (_lock)
-        {
-            _pendingBatches.Take(batchCount);
-            taken = _taken;
-            _taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        }
-        taken.SetResult();
-    }
+    public void Take(uint batchCount) => Pace.Take(batchCount);
 
     /// <summary>Finds and tells the places that use the symbol named at <paramref name="position"/>. To be called once.</summary>
     /// <param name="document">The document.</param>
@@ -130,13 +119,10 @@ internal sealed class SymbolReferences(ulong requestId, Action<ReferencesFoundNo
         List<FoundReference> batch = new(MaximumBatchPlaceCount);
         while (await ReadBatchAsync(found, batch, definitions.HasUntold, cancellationToken).ConfigureAwait(false))
         {
-            await WaitUntilTakenAsync(cancellationToken).ConfigureAwait(false);
+            await Pace.WaitUntilTakenAsync(cancellationToken).ConfigureAwait(false);
             IReadOnlyList<ReferencePlace> places = await DescribeAsync(batch, definitions, projectNames, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            lock (_lock)
-            {
-                _pendingBatches.Add();
-            }
+            Pace.Add();
             send(new ReferencesFoundNotification(requestId, definitions.TakeUntold(), places));
             batch.Clear();
         }
@@ -170,24 +156,6 @@ internal sealed class SymbolReferences(ulong requestId, Action<ReferencesFoundNo
             // It has waited long enough.
         }
         return batch.Count > 0 || hasUntoldDefinition;
-    }
-
-    /// <summary>Waits until one more batch may be on its way.</summary>
-    private async Task WaitUntilTakenAsync(CancellationToken cancellationToken)
-    {
-        while (true)
-        {
-            Task taken;
-            lock (_lock)
-            {
-                if (!_pendingBatches.IsFull)
-                {
-                    return;
-                }
-                taken = _taken.Task;
-            }
-            await taken.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
     }
 
     private static async Task<IReadOnlyList<ReferencePlace>> DescribeAsync(

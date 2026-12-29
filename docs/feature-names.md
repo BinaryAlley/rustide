@@ -14,3 +14,4 @@ Solution Explorer, Error List or Output are used as they are and are not listed.
 | Memory Profiler | The document that takes snapshots of the objects of a running program, compares them and shows what keeps an object in memory. |
 | Recovering unsaved work | The copies of documents with unsaved changes, and the dialog that offers them after a crash. "AutoRecover" is only the label of its settings. |
 | Code Coverage | The marks, the tool window and the options that show which lines ran in the last test run. |
+| Go To All | The box that finds the files, types, members and lines of text of the solution by a part of their name. "Code Search" is only its heading. |

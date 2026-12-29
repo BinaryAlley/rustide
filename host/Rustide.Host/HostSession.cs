@@ -18,7 +18,8 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
     private readonly Lock _requestsLock = new();
     private readonly Dictionary<ulong, CancellationTokenSource> _cancellationByRequest = [];
     private readonly List<Task> _requestTasks = [];
-    private readonly Dictionary<ulong, SymbolReferences> _referencesByRequest = [];
+    // How fast the frontend takes the batches of each request that tells its answer in several of them.
+    private readonly Dictionary<ulong, BatchPace> _pacesByRequest = [];
     private readonly LanguageWorkspace _workspace = new();
 
     /// <summary>
@@ -37,7 +38,7 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         lock (_requestsLock)
         {
             // Nobody can say any more that a batch was taken, so a search that holds back would never end.
-            foreach (ulong requestId in _referencesByRequest.Keys)
+            foreach (ulong requestId in _pacesByRequest.Keys)
             {
                 _cancellationByRequest.GetValueOrDefault(requestId)?.Cancel();
             }
@@ -148,7 +149,13 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
                 StartRequest(request.RequestId, cancellationToken => AnswerFindReferencesAsync(request, cancellationToken), readsDocuments: true);
                 break;
             case ReferencesTakenNotification taken:
-                TakeReferences(taken);
+                TakeBatches(taken.RequestId, taken.BatchCount);
+                break;
+            case ListDeclarationsRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerListDeclarationsAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case DeclarationsTakenNotification taken:
+                TakeBatches(taken.RequestId, taken.BatchCount);
                 break;
             case WorkspaceClosedNotification:
                 _workspace.CloseSolution();
@@ -467,7 +474,7 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         SymbolReferences references = new(request.RequestId, output.Write);
         lock (_requestsLock)
         {
-            _referencesByRequest.Add(request.RequestId, references);
+            _pacesByRequest.Add(request.RequestId, references.Pace);
         }
         FindReferencesOutcome outcome;
         try
@@ -482,21 +489,47 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         {
             lock (_requestsLock)
             {
-                _referencesByRequest.Remove(request.RequestId);
+                _pacesByRequest.Remove(request.RequestId);
             }
         }
         output.Write(new FindReferencesResponse(request.RequestId, outcome));
     }
 
-    private void TakeReferences(ReferencesTakenNotification taken)
+    private async Task AnswerListDeclarationsAsync(ListDeclarationsRequest request, CancellationToken cancellationToken)
     {
-        SymbolReferences? references;
+        SolutionDeclarations declarations = new(request.RequestId, output.Write);
         lock (_requestsLock)
         {
-            references = _referencesByRequest.GetValueOrDefault(taken.RequestId);
+            _pacesByRequest.Add(request.RequestId, declarations.Pace);
         }
-        // The last batches of a search are said to be taken when it has ended already.
-        references?.Take(taken.BatchCount);
+        ListDeclarationsOutcome outcome;
+        try
+        {
+            outcome = await _workspace.ListDeclarationsAsync(request.KnownRevision, declarations, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new ListDeclarationsOutcome.Failed(exception.Message);
+        }
+        finally
+        {
+            lock (_requestsLock)
+            {
+                _pacesByRequest.Remove(request.RequestId);
+            }
+        }
+        output.Write(new ListDeclarationsResponse(request.RequestId, outcome));
+    }
+
+    private void TakeBatches(ulong requestId, uint batchCount)
+    {
+        BatchPace? pace;
+        lock (_requestsLock)
+        {
+            pace = _pacesByRequest.GetValueOrDefault(requestId);
+        }
+        // The last batches of a request are said to be taken when it has ended already.
+        pace?.Take(batchCount);
     }
 
     /// <summary>

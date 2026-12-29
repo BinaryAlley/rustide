@@ -49,6 +49,8 @@ impl Future for PendingEvaluation {
             | MessageFromHost::SymbolLocationResponse(_)
             | MessageFromHost::ReferencesFoundNotification(_)
             | MessageFromHost::FindReferencesResponse(_)
+            | MessageFromHost::DeclarationsFoundNotification(_)
+            | MessageFromHost::ListDeclarationsResponse(_)
             | MessageFromHost::UnnecessaryCodeResponse(_)
             | MessageFromHost::DiagnosticsResponse(_)
             | MessageFromHost::QuickActionsResponse(_)

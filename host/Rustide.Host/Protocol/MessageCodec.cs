@@ -57,6 +57,8 @@ internal static class MessageCodec
             FormatResponse => ("formatResponse", ProtocolJsonContext.Default.FormatResponse),
             ReferencesFoundNotification => ("referencesFoundNotification", ProtocolJsonContext.Default.ReferencesFoundNotification),
             FindReferencesResponse => ("findReferencesResponse", ProtocolJsonContext.Default.FindReferencesResponse),
+            DeclarationsFoundNotification => ("declarationsFoundNotification", ProtocolJsonContext.Default.DeclarationsFoundNotification),
+            ListDeclarationsResponse => ("listDeclarationsResponse", ProtocolJsonContext.Default.ListDeclarationsResponse),
             BuildStartedNotification => ("buildStartedNotification", ProtocolJsonContext.Default.BuildStartedNotification),
             ProjectBuildStartedNotification => ("projectBuildStartedNotification", ProtocolJsonContext.Default.ProjectBuildStartedNotification),
             BuildOutputNotification => ("buildOutputNotification", ProtocolJsonContext.Default.BuildOutputNotification),
@@ -128,6 +130,8 @@ internal static class MessageCodec
                 "formatRequest" => body.Deserialize(ProtocolJsonContext.Default.FormatRequest),
                 "findReferencesRequest" => body.Deserialize(ProtocolJsonContext.Default.FindReferencesRequest),
                 "referencesTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.ReferencesTakenNotification),
+                "listDeclarationsRequest" => body.Deserialize(ProtocolJsonContext.Default.ListDeclarationsRequest),
+                "declarationsTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.DeclarationsTakenNotification),
                 "buildSolutionRequest" => body.Deserialize(ProtocolJsonContext.Default.BuildSolutionRequest),
                 "buildOutputTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.BuildOutputTakenNotification),
                 "discoverTestsRequest" => body.Deserialize(ProtocolJsonContext.Default.DiscoverTestsRequest),
@@ -184,7 +188,7 @@ internal static class MessageCodec
                 throw new InvalidMessageException("the field `typedCharacter` is not one character");
             }
             if (message is BuildSolutionRequest { MaximumParallelProjectCount: 0 } or BuildSolutionRequest { MaximumPendingBatchCount: 0 } or BuildOutputTakenNotification { BatchCount: 0 }
-                or ReferencesTakenNotification { BatchCount: 0 })
+                or ReferencesTakenNotification { BatchCount: 0 } or DeclarationsTakenNotification { BatchCount: 0 })
             {
                 throw new InvalidMessageException("a number that must be at least 1 is 0");
             }

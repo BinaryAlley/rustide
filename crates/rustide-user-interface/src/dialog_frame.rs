@@ -26,6 +26,34 @@ pub fn dialog_frame(title: SharedString, give_up: &DialogGiveUp, content: Div, w
     frame_around(title_bar, content, (colors.dialog_fill, colors.dialog_border), window, app)
 }
 
+/// Returns the frame of a dialog for something that the user does in between, such as finding a place: like [`dialog_frame`], with `buttons` left of the close
+/// button, each made by [`dialog_title_button`], and in the colors `fill` and `border` (GOTOALL-002).
+pub fn dialog_frame_with_buttons(
+    (title, buttons): (SharedString, Vec<Stateful<Div>>),
+    give_up: &DialogGiveUp,
+    content: Div,
+    (fill, border): (ThemeColor, ThemeColor),
+    window: &Window,
+    app: &App,
+) -> Div {
+    let theme = ActiveTheme::of(app);
+    let on_close = Rc::clone(give_up);
+    let close_button = dialog_title_button(("dialog-close", "close"), window, app).on_click(move |_, _, click_app| on_close(click_app));
+    let title_bar = title_bar(&theme)
+        .pl(px(theme.metrics.dialog_title_inset.get()))
+        .bg(to_color(theme.colors.dialog_title_bar_fill))
+        .child(div().flex_1().min_w_0().truncate().child(title))
+        .children(buttons)
+        .child(close_button);
+    frame_around(title_bar, content, (fill, border), window, app)
+}
+
+/// Returns a button for the title bar of a dialog, called `name`, with the icon `icon_name`.
+pub fn dialog_title_button((name, icon_name): (&'static str, &'static str), window: &Window, app: &App) -> Stateful<Div> {
+    let theme = ActiveTheme::of(app);
+    title_button((name, icon_name), theme.metrics.dialog_title_bar_height, &theme, window)
+}
+
 /// Returns the frame of a dialog that is as large as a window of its own, such as the one for new projects (NEWPROJ-003): like [`dialog_frame`], but without a
 /// title and a title bar that can be seen, with a border in the accent color, and with a button that maximizes it and makes it as large as before again. Its
 /// content says in a heading what it is for.

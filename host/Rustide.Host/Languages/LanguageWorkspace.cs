@@ -51,6 +51,10 @@ internal sealed class LanguageWorkspace : IDisposable
     private readonly Dictionary<DocumentId, AwaitedComparison> _awaitedComparisons = [];
     private bool _isComparing;
     private Task _comparisons = Task.CompletedTask;
+    // The solution as it was when its declarations were last told whole, for telling only what changed since (GOTOALL-022).
+    private ListedDeclarations? _listedDeclarations;
+    // It begins anywhere, so that a revision of a host that ran before is not taken for one of this host.
+    private ulong _lastDeclarationsRevision = (ulong)Random.Shared.NextInt64();
 
     /// <summary>Creates a workspace with no solution and no open document.</summary>
     public LanguageWorkspace()
@@ -959,6 +963,50 @@ internal sealed class LanguageWorkspace : IDisposable
     }
 
     /// <summary>
+    /// Tells the types and members that the source files of the solution declare, through <paramref name="declarations"/> while it
+    /// reads them (GOTOALL-022): all of them, or only those of the files that changed since <paramref name="knownRevision"/>. It goes by the
+    /// texts as they are when it is called, holds no lock while it reads, and leaves the processor to other requests that need it.
+    /// </summary>
+    /// <param name="knownRevision">The revision of the list that the frontend has, or <see langword="null"/>.</param>
+    /// <param name="declarations">The list to tell, which is new.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>That everything was told; or cancelled when no solution is open or the request was cancelled.</returns>
+    public async Task<ListDeclarationsOutcome> ListDeclarationsAsync(ulong? knownRevision, SolutionDeclarations declarations, CancellationToken cancellationToken)
+    {
+        Solution? solution;
+        Solution? known;
+        lock (_lock)
+        {
+            solution = _solution;
+            known = _listedDeclarations is { } listed && listed.Revision == knownRevision ? listed.Solution : null;
+        }
+        if (solution is null)
+        {
+            return new ListDeclarationsOutcome.Cancelled();
+        }
+        // The documents are read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            await BackgroundWork.RunBesideAsync(() => declarations.TellAsync(solution, known, cancellationToken)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new ListDeclarationsOutcome.Cancelled();
+        }
+        lock (_lock)
+        {
+            _lastDeclarationsRevision++;
+            // Another solution may have been opened meanwhile. Then nothing can be told as a change of this one.
+            if (_solution?.Id == solution.Id)
+            {
+                _listedDeclarations = new ListedDeclarations(_lastDeclarationsRevision, solution);
+            }
+            return new ListDeclarationsOutcome.Completed(_lastDeclarationsRevision, IsWhole: known is null);
+        }
+    }
+
+    /// <summary>
     /// Finds the code of the open document at <paramref name="path"/> that does nothing (SYNTAX-085 to SYNTAX-087). It reads the
     /// texts as they are when it is called, holds no lock while it analyzes them, and gives way to other work
     /// (<see cref="BackgroundWork"/>).
@@ -1675,6 +1723,7 @@ internal sealed class LanguageWorkspace : IDisposable
         _solutionWorkspace?.Dispose();
         _solutionWorkspace = null;
         _solution = null;
+        _listedDeclarations = null;
         _lastTexts.Clear();
         _awaitedComparisons.Clear();
     }

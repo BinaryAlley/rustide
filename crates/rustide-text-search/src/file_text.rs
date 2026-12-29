@@ -17,7 +17,7 @@ const MAXIMUM_PREPARED_LENGTH: usize = 64 * 1024 * 1024;
 
 /// What reading a file for a search gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum FileText {
+pub enum FileText {
     /// Its text.
     Text(String),
     /// Nothing, because the file holds no text. It is left out without a word (FINDFILES-012).
@@ -28,7 +28,7 @@ pub(crate) enum FileText {
 
 impl FileText {
     /// Reads the file at `path`, of any size, in the encoding that `detection` finds. It blocks, so it runs off the user interface thread.
-    pub(crate) fn read(path: &Path, detection: EncodingDetection) -> Self {
+    pub fn read(path: &Path, detection: EncodingDetection) -> Self {
         match read_bytes(path) {
             Ok(Some(bytes)) => Self::decode(path, &bytes, detection),
             Ok(None) => Self::Binary,

@@ -3,12 +3,12 @@
 use std::{fmt, mem, rc::Rc};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    SharedString, Size, Styled as _, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, anchored, deferred, div, point, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
+    Render, SharedString, Size, Styled as _, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, anchored, deferred, div, point, px, size,
 };
 use rustide_platform::NativeWindow;
 
-use crate::{CommandDispatcher, DialogError, WindowActivation, options_window::OptionsWindow, program_window_options};
+use crate::{CommandDispatcher, DialogError, DialogPlace, WindowActivation, options_window::OptionsWindow, program_window_options};
 
 /// Above everything that a window draws, its menus and lists included.
 const BLOCKER_PRIORITY: usize = usize::MAX;
@@ -26,7 +26,8 @@ type DialogOpener = Box<dyn FnOnce(u64, AnyWindowHandle, &mut App)>;
 ///
 /// - The title, and what happens when the user gives up. That closes the dialog, by a command like every other change (AGENTS.md rule 22).
 /// - The size, worked out in the window that the dialog opens over, so that texts can be measured. The user can change it when the dialog is opened with
-///   [`ModalDialog::open_resizable`].
+///   [`ModalDialog::open_resizable`]. One that is opened with [`ModalDialog::open_beside_work`] can be anywhere, so that it opens where the user left it: the
+///   view asks [`ModalDialog::place_of`] when its window was moved, and the feature keeps the answer.
 /// - The view. Its [`Render`] returns [`crate::dialog_frame`] with the content inside. The buttons are [`crate::DialogButton`]s; a key listener on the frame
 ///   asks [`crate::DialogKey::of`] what a key means, and [`crate::move_focus`] goes around the controls.
 ///
@@ -35,6 +36,8 @@ type DialogOpener = Box<dyn FnOnce(u64, AnyWindowHandle, &mut App)>;
 /// - [`ModalDialog::open`] returns at once, before the window is there. The dialog can be closed from that moment on.
 /// - The dialog opens centered over the dialog that is open already, or else over the window the user works in, and never larger than the screen. Dialogs can
 ///   open over dialogs; only the last one takes clicks and keys.
+/// - A press on another window brings the dialog to the front. For a dialog opened with [`ModalDialog::open_beside_work`] it is giving up instead
+///   (GOTOALL-017).
 /// - The window closes only through [`ModalDialog::close`], or with all others when Rustide exits. Giving up only calls the feature's function, also when the
 ///   window could not be opened, or every window that it could open over has closed before.
 /// - A key that is held down is none of the keys that close a dialog, so the key that opened it cannot close it (QUESTION-026). A control that is clicked has
@@ -112,7 +115,8 @@ impl ModalDialog {
         measure: impl FnOnce(&Window, &App) -> Size<Pixels> + 'static,
         build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
     ) -> Result<Option<Self>, DialogError> {
-        Self::open_window(app, DialogWindow { title, give_up, smallest: None, measure, build })
+        let place = move |window: &Window, over_app: &App| DialogPlace::in_middle(measure(window, over_app));
+        Self::open_window(app, DialogWindow { title, give_up, smallest: None, closes_outside: false, place, build })
     }
 
     /// Opens a dialog like [`ModalDialog::open`], with edges and corners that the user can drag, down to the size `smallest` or that of a smaller screen.
@@ -128,7 +132,36 @@ impl ModalDialog {
         measure: impl FnOnce(&Window, &App) -> Size<Pixels> + 'static,
         build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
     ) -> Result<Option<Self>, DialogError> {
-        Self::open_window(app, DialogWindow { title, give_up, smallest: Some(smallest), measure, build })
+        let place = move |window: &Window, over_app: &App| DialogPlace::in_middle(measure(window, over_app));
+        Self::open_window(app, DialogWindow { title, give_up, smallest: Some(smallest), closes_outside: false, place, build })
+    }
+
+    /// Opens a dialog like [`ModalDialog::open_resizable`] for something that the user does in between: it opens at the `place` where they left it, and gives
+    /// up at a press on another window (GOTOALL-002, GOTOALL-017). A place that is on no screen any more is moved onto one.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`ModalDialog::check_can_open`] returns. Nothing has changed then, and nothing is called.
+    pub fn open_beside_work<V: Render>(
+        app: &mut App,
+        title: SharedString,
+        give_up: DialogGiveUp,
+        smallest: Size<Pixels>,
+        place: DialogPlace,
+        build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
+    ) -> Result<Option<Self>, DialogError> {
+        Self::open_window(app, DialogWindow { title, give_up, smallest: Some(smallest), closes_outside: true, place: move |_: &Window, _: &App| place, build })
+    }
+
+    /// Returns where the dialog in `window` is now, or `None` before it has settled there and when `window` is that of no dialog.
+    pub fn place_of(window: &Window, app: &mut App) -> Option<DialogPlace> {
+        let handle = window.window_handle();
+        let over = app.try_global::<OpenDialogs>()?.stack.iter().find_map(|dialog| match dialog.stage {
+            DialogStage::Open { window: opened, over } if opened == handle => Some(over),
+            DialogStage::Open { .. } | DialogStage::Waiting { .. } | DialogStage::Opening { .. } => None,
+        })?;
+        let middle = over.update(app, |_, over_window, _| over_window.bounds().center()).ok()?;
+        Some(DialogPlace { size: window.viewport_size(), offset: window.bounds().center() - middle })
     }
 
     /// Brings the dialog to the front, once its window is open.
@@ -144,14 +177,24 @@ impl ModalDialog {
         activate(window, app);
     }
 
+    /// Does what a press on a window means that waits for a dialog.
+    fn press_outside(app: &mut App) {
+        let give_up = app.default_global::<OpenDialogs>().stack.last().and_then(|dialog| dialog.press_outside.clone());
+        match give_up {
+            Some(give_up) => give_up(app),
+            None => Self::bring_last_to_front(app),
+        }
+    }
+
     /// Opens the window of `dialog` once its turn has come. Returns `None` when there is no main window. Every dialog opens here, so this is where one is
     /// refused (OPTIONS-005).
     fn open_window<V: Render>(
         app: &mut App,
-        dialog: DialogWindow<impl FnOnce(&Window, &App) -> Size<Pixels> + 'static, impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static>,
+        dialog: DialogWindow<impl FnOnce(&Window, &App) -> DialogPlace + 'static, impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static>,
     ) -> Result<Option<Self>, DialogError> {
         Self::check_can_open(app)?;
         let give_up = Rc::clone(&dialog.give_up);
+        let press_outside = dialog.closes_outside.then(|| Rc::clone(&give_up));
         let open: DialogOpener = Box::new(move |number, over, opener_app| dialog.open(number, over, opener_app));
         let (windows, active) = (app.windows(), app.active_window());
         let dialogs = app.default_global::<OpenDialogs>();
@@ -161,7 +204,7 @@ impl ModalDialog {
         dialogs.last_number += 1;
         let number = dialogs.last_number;
         let asked_in = dialogs.closed_over.or(active);
-        dialogs.stack.push(OpenDialog { number, asked_in, stage: DialogStage::Waiting { open, give_up } });
+        dialogs.stack.push(OpenDialog { number, asked_in, press_outside, stage: DialogStage::Waiting { open, give_up } });
         app.refresh_windows();
         // The window that asks may be handling the click that led here, and can only be measured after that.
         app.defer(OpenDialogs::open_next);
@@ -271,14 +314,21 @@ impl OpenDialogs {
 }
 
 /// A dialog that has been opened and not been closed.
-#[derive(Debug)]
 struct OpenDialog {
     /// Its number.
     number: u64,
     /// The window the user worked in when the dialog was asked for.
     asked_in: Option<AnyWindowHandle>,
+    /// What a press on another window does, when it is not only bringing the dialog to the front.
+    press_outside: Option<DialogGiveUp>,
     /// How far its window is.
     stage: DialogStage,
+}
+
+impl fmt::Debug for OpenDialog {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("OpenDialog").field("number", &self.number).field("stage", &self.stage).finish_non_exhaustive()
+    }
 }
 
 impl OpenDialog {
@@ -332,29 +382,36 @@ struct DialogWindow<M, B> {
     give_up: DialogGiveUp,
     /// The smallest size that the user can give the window; `None` when its size is fixed.
     smallest: Option<Size<Pixels>>,
-    /// Works out the size.
-    measure: M,
+    /// Whether a press on another window is giving up.
+    closes_outside: bool,
+    /// Works out the size and the place.
+    place: M,
     /// Creates the view.
     build: B,
 }
 
-impl<M: FnOnce(&Window, &App) -> Size<Pixels>, B> DialogWindow<M, B> {
-    /// Opens the window of the dialog `number`, centered over the window `over`. It has no title bar of the operating system; the view draws its own.
+impl<M: FnOnce(&Window, &App) -> DialogPlace, B> DialogWindow<M, B> {
+    /// Opens the window of the dialog `number` over the window `over`, in its middle or where its place says. It has no title bar of the operating system; the
+    /// view draws its own.
     fn open<V: Render>(self, number: u64, over: AnyWindowHandle, app: &mut App)
     where
         B: FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
     {
-        let Self { title, give_up, smallest, measure, build } = self;
+        let Self { title, give_up, smallest, place, build, .. } = self;
         let placed = over.update(app, |_, window, over_app| {
-            let display = window.display(over_app);
+            let wanted = place(window, over_app);
+            let middle = window.bounds().center() + wanted.offset;
+            let display = over_app.displays().into_iter().find(|display| display.bounds().contains(&middle)).or_else(|| window.display(over_app));
             let screen = display.as_ref().map(|display| display.visible_bounds().size);
             let fit = |wanted: Size<Pixels>| screen.map_or(wanted, |screen| wanted.min(&screen));
             // The operating system makes the active window the dialog's parent.
             window.activate_window();
-            let dialog_size = fit(measure(window, over_app));
-            (Bounds::centered_at(window.bounds().center(), dialog_size), smallest.map(fit), display.map(|display| display.id()))
+            let centered = Bounds::centered_at(middle, fit(wanted.size));
+            // In the middle of its window it is where the user looks. Elsewhere it could be out of sight, when the windows or the screens are others by now.
+            let bounds = display.as_ref().filter(|_| wanted.offset != point(px(0.0), px(0.0))).map_or(centered, |on| moved_into(centered, on.visible_bounds()));
+            (bounds, bounds.center() - window.bounds().center(), smallest.map(fit), display.map(|display| display.id()))
         });
-        let Ok((bounds, window_min_size, display_id)) = placed else {
+        let Ok((bounds, offset, window_min_size, display_id)) = placed else {
             tracing::debug!("the window that asked closed before its dialog opened");
             finish_without_window(number, over, &give_up, app);
             return;
@@ -385,10 +442,12 @@ impl<M: FnOnce(&Window, &App) -> Size<Pixels>, B> DialogWindow<M, B> {
         app.spawn(async move |task_app| {
             let opened = opening.await;
             // Windows tells the window that it has changed while this runs, so nothing of the app is borrowed meanwhile.
-            let placement =
-                opened.as_ref().ok().and_then(|handle| task_app.update(|placing_app| native_placement((*handle).into(), over, bounds.size, placing_app)));
-            if let Some((dialog, asking, width, height)) = placement
-                && let Err(error) = dialog.center_content_over(asking, width, height)
+            let placement = opened
+                .as_ref()
+                .ok()
+                .and_then(|handle| task_app.update(|placing_app| native_placement((*handle).into(), over, (bounds.size, offset), placing_app)));
+            if let Some((dialog, asking, shift, content)) = placement
+                && let Err(error) = dialog.center_content_over(asking, shift, content.0, content.1)
             {
                 tracing::debug!(%error, "a dialog stays where it opened");
             }
@@ -409,6 +468,13 @@ impl<M: FnOnce(&Window, &App) -> Size<Pixels>, B> DialogWindow<M, B> {
         })
         .detach();
     }
+}
+
+/// Returns `bounds` moved no further than it takes to be inside `screen`, with its upper left corner first.
+fn moved_into(bounds: Bounds<Pixels>, screen: Bounds<Pixels>) -> Bounds<Pixels> {
+    let last = screen.bottom_right() - point(bounds.size.width, bounds.size.height);
+    let origin = point(bounds.origin.x.min(last.x).max(screen.origin.x), bounds.origin.y.min(last.y).max(screen.origin.y));
+    Bounds { origin, ..bounds }
 }
 
 /// Records that the dialog `number` has no window, and gives up for the user, who cannot see it.
@@ -445,23 +511,31 @@ fn activate(window: Option<AnyWindowHandle>, app: &mut App) {
     }
 }
 
-/// Returns the windows of the system for `dialog` and the window `over` that asked, and the size of the dialog's content in physical pixels, when the dialog's
-/// window did not open with the size `expected`. Windows draws an invisible frame around a window without a title bar of its own, which the pinned gpui counts
-/// as part of the content while it opens the window.
-fn native_placement(dialog: AnyWindowHandle, over: AnyWindowHandle, expected: Size<Pixels>, app: &mut App) -> Option<(NativeWindow, NativeWindow, i32, i32)> {
+/// Returns the windows of the system for `dialog` and the window `over` that asked, and how far from its middle the dialog goes and how large its content is in
+/// physical pixels, when the dialog's window did not open with the size `expected`. Windows draws an invisible frame around a window without a title bar of its
+/// own, which the pinned gpui counts as part of the content while it opens the window.
+fn native_placement(
+    dialog: AnyWindowHandle,
+    over: AnyWindowHandle,
+    (expected, offset): (Size<Pixels>, Point<Pixels>),
+    app: &mut App,
+) -> Option<(NativeWindow, NativeWindow, (i32, i32), (i32, i32))> {
     let asking = over.update(app, |_, window, _| NativeWindow::of(window)).ok()??;
     dialog
         .update(app, |_, window, _| {
             let content = expected.to_device_pixels(window.scale_factor());
-            (window.viewport_size() != expected)
-                .then(|| NativeWindow::of(window).map(|native| (native, asking, content.width.into(), content.height.into())))?
+            let shift = size(offset.x, offset.y).to_device_pixels(window.scale_factor());
+            (window.viewport_size() != expected).then(|| {
+                NativeWindow::of(window)
+                    .map(|native| (native, asking, (shift.width.into(), shift.height.into()), (content.width.into(), content.height.into())))
+            })?
         })
         .ok()?
 }
 
 /// Returns what keeps the mouse away from everything in `window` while another window has the dialog, for the root element of every window, dialogs included.
-/// A press brings the dialog to the front. Releases and moves get through, so a drag that was under way ends as usual. Keys are stopped for all windows at
-/// once, by the main window.
+/// A press brings the dialog to the front, or closes one that is opened with [`ModalDialog::open_beside_work`]. Releases and moves get through, so a drag that
+/// was under way ends as usual. Keys are stopped for all windows at once, by the main window.
 pub(crate) fn modal_blocker(window: &Window, app: &App) -> Option<AnyElement> {
     if !ModalDialog::blocks(window, app) {
         return None;
@@ -469,7 +543,7 @@ pub(crate) fn modal_blocker(window: &Window, app: &App) -> Option<AnyElement> {
     let viewport = window.viewport_size();
     let blocker = div().id("modal-blocker").w(viewport.width).h(viewport.height).occlude().capture_any_mouse_down(|_, _, press_app| {
         press_app.stop_propagation();
-        ModalDialog::bring_last_to_front(press_app);
+        ModalDialog::press_outside(press_app);
     });
     Some(deferred(anchored().position(point(px(0.0), px(0.0))).child(blocker)).with_priority(BLOCKER_PRIORITY).into_any_element())
 }

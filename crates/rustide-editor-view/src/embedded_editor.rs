@@ -21,7 +21,7 @@ use crate::{
     EditorView,
     compared_editor::{ComparedRole, LoneText},
     editor_geometry::{EditorGeometry, RowSize, rows_to_hold, to_float},
-    editor_view::{STRUCTURE_DELAY, TextSource},
+    editor_view::{PlaceToShow, STRUCTURE_DELAY, TextSource},
     embedded_drag::EmbeddedEdges,
     embedded_part::EmbeddedPart,
     kept_view::KeptView,
@@ -121,11 +121,20 @@ struct InsideHost {
     /// What the one may do who asked for it, on whose behalf the file is read.
     access: FileAccess,
     /// The place to show as soon as the text is there.
-    place: Option<SourcePosition>,
+    place: Option<ShownPlace>,
     /// Where the block begins that the bar marks, in the text at a version (PEEK-008).
     marked_block: Option<(ByteOffset, TextVersion)>,
     /// The document whose text is shown in place of the file's.
     followed: Option<FollowedSource>,
+}
+
+/// The place that an editor is opened for, and how it is shown.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ShownPlace {
+    /// With its line second from the top, below which its block is marked (PEEK-005, PEEK-008).
+    SecondLine(SourcePosition),
+    /// With so many UTF-16 code units selected, near the middle (GOTOALL-013).
+    Middle(SourcePosition, u32),
 }
 
 /// The document whose text an embedded editor shows, or the embedded editor that read the file first.
@@ -213,8 +222,27 @@ impl Embedding {
     /// Returns what an editor has that is embedded in `host`, reads its file with `access` and shows `place`.
     fn inside(host: WeakEntity<EditorView>, access: FileAccess, place: SourcePosition) -> Self {
         Self {
-            inside: Some(InsideHost { host: Some(host), compared: None, access, place: Some(place), marked_block: None, followed: None }),
+            inside: Some(InsideHost {
+                host: Some(host),
+                compared: None,
+                access,
+                place: Some(ShownPlace::SecondLine(place)),
+                marked_block: None,
+                followed: None,
+            }),
             ..Self::default()
+        }
+    }
+
+    /// Returns what an editor has that shows a file beside other work, reads it with `access` and shows `place`.
+    pub(crate) fn preview(access: FileAccess, place: ShownPlace) -> Self {
+        Self { inside: Some(InsideHost { host: None, compared: None, access, place: Some(place), marked_block: None, followed: None }), ..Self::default() }
+    }
+
+    /// Lets the editor show `place` when it is asked next.
+    pub(crate) fn set_place(&mut self, place: ShownPlace) {
+        if let Some(inside) = self.inside.as_mut() {
+            inside.place = Some(place);
         }
     }
 
@@ -228,7 +256,7 @@ impl Embedding {
         self.inside.is_some()
     }
 
-    /// Returns whether this is an editor embedded in another editor.
+    /// Returns whether this is an editor embedded in another editor, or a preview.
     pub(crate) fn is_peeked(&self) -> bool {
         self.inside.as_ref().is_some_and(|inside| inside.compared.is_none())
     }
@@ -295,6 +323,7 @@ impl Embedding {
                 format!("This shows {file} as it would be after the change. It cannot be edited here.")
             }
             Some(_) => format!("This is an earlier version of {file}, which cannot be changed. Edit the text at the right."),
+            None if inside.host.is_none() => format!("The preview shows {file} read-only. Go to the file to edit it."),
             None => format!("The peek view shows {file} read-only. Promote it to a document to edit it."),
         })
     }
@@ -790,19 +819,29 @@ impl EditorView {
     }
 
     /// Puts the caret of an embedded editor at the place it was opened for, once, with that line second from the top, and marks the block there (PEEK-005,
-    /// PEEK-008). A place past the end of the text is in the last line.
+    /// PEEK-008). A preview has the name there selected, near the middle (GOTOALL-013). A place past the end of the text is in the last line.
     pub(crate) fn show_embedded_place(&mut self) {
         if self.model().is_none() {
             return;
         }
-        let Some(place) = self.embedding.inside.as_mut().and_then(|inside| inside.place.take()) else { return };
+        let Some(shown) = self.embedding.inside.as_mut().and_then(|inside| inside.place.take()) else { return };
+        let (ShownPlace::SecondLine(place) | ShownPlace::Middle(place, _)) = shown;
         let Ok(model) = self.model_mut() else { return };
         let snapshot = model.snapshot();
         let index = |number: u32| usize::try_from(number).unwrap_or(usize::MAX).saturating_sub(1);
         let line = LineIndex::new(index(place.line)).min(snapshot.last_line());
         let line_text = snapshot.line_text(line).unwrap_or_default();
-        let in_line = TextSnapshot::new(&line_text, TextVersion::default()).offset_of_utf16(place.column.map_or(0, index));
-        let offset = ByteOffset::new(snapshot.line_start(line).unwrap_or_default().get().saturating_add(in_line.get())).min(snapshot.length());
+        let column = place.column.map_or(0, index);
+        let offset_at = |unit: usize| {
+            let in_line = TextSnapshot::new(&line_text, TextVersion::default()).offset_of_utf16(unit);
+            ByteOffset::new(snapshot.line_start(line).unwrap_or_default().get().saturating_add(in_line.get())).min(snapshot.length())
+        };
+        let offset = offset_at(column);
+        if let ShownPlace::Middle(_, length) = shown {
+            model.set_selection(Selection::new(offset, offset_at(column.saturating_add(usize::try_from(length).unwrap_or(usize::MAX)))));
+            self.show_place(PlaceToShow::CaretAlwaysInMiddle);
+            return;
+        }
         model.set_selection(Selection::new(offset, offset));
         let version = model.version();
         let row = model.outlining().display_map().row_of_line(line);

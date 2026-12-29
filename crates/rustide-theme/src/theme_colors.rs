@@ -67,6 +67,14 @@ pub struct ThemeColors {
     pub check_box_hover_fill: ThemeColor,
     /// The border of a check box under the pointer (THEMEDARK-120).
     pub check_box_hover_border: ThemeColor,
+    /// The fill of the box of Go To All (GOTOALL-002).
+    pub go_to_all_fill: ThemeColor,
+    /// The border of the box of Go To All (GOTOALL-002).
+    pub go_to_all_border: ThemeColor,
+    /// The fill of the row of Go To All that is selected or under the pointer (GOTOALL-011).
+    pub go_to_all_row_fill: ThemeColor,
+    /// The border of the selected row of Go To All (GOTOALL-011).
+    pub go_to_all_selected_row_border: ThemeColor,
     /// The fill of a dialog that is as large as a window of its own (specs/shell/new-project.md, Measurements).
     pub wide_dialog_fill: ThemeColor,
     /// The fill behind a list whose rows are cards (specs/shell/new-project.md, Measurements).

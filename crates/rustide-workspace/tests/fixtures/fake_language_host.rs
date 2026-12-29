@@ -281,6 +281,8 @@ impl FakeHostProcess {
                 | MessageToHost::SymbolLocationRequest(_)
                 | MessageToHost::FindReferencesRequest(_)
                 | MessageToHost::ReferencesTakenNotification(_)
+                | MessageToHost::ListDeclarationsRequest(_)
+                | MessageToHost::DeclarationsTakenNotification(_)
                 | MessageToHost::UnnecessaryCodeRequest(_)
                 | MessageToHost::DiagnosticsRequest(_)
                 | MessageToHost::QuickActionsRequest(_)
