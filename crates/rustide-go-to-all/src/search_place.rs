@@ -55,5 +55,5 @@ impl SearchReach {
 
 /// Returns whether `file` belongs to the project whose file is at `project`.
 fn is_in_project(file: &SolutionFile, project: &Path) -> bool {
-    file.project.as_ref().is_some_and(|named| named.path == project)
+    file.project.iter().chain(&file.further_projects).any(|named| named.path == project)
 }

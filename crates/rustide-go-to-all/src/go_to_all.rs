@@ -840,3 +840,7 @@ async fn take_declarations(client: &LanguageHostClient, index: &DeclarationIndex
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/go_to_all.rs"]
+mod tests;

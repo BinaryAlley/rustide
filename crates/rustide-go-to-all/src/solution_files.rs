@@ -28,6 +28,8 @@ pub(crate) struct SolutionFile {
     pub(crate) place: String,
     /// The project that holds it, the first when several do.
     pub(crate) project: Option<Arc<NamedProject>>,
+    /// The other projects that it is linked into.
+    pub(crate) further_projects: Vec<Arc<NamedProject>>,
 }
 
 /// Every file of the solution once, in the order of the paths, with the project files and the solution file itself.
@@ -61,14 +63,17 @@ impl SolutionFiles {
             }
         }
         found.sort_by(|(one, _), (other, _)| one.cmp(other));
-        let mut files = Self { files: Vec::with_capacity(found.len()), folder, positions: PathMap::default() };
+        let (mut once, mut positions): (Vec<SolutionFile>, _) = (Vec::with_capacity(found.len()), PathMap::default());
         for (_, file) in found {
-            if !files.positions.contains(&file.path) {
-                files.positions.insert(&file.path, files.files.len());
-                files.files.push(Arc::new(file));
+            match positions.get(&file.path).and_then(|position: &usize| once.get_mut(*position)) {
+                Some(known) => known.further_projects.extend(file.project),
+                None => {
+                    positions.insert(&file.path, once.len());
+                    once.push(file);
+                }
             }
         }
-        files
+        Self { files: once.into_iter().map(Arc::new).collect(), folder, positions }
     }
 
     /// Returns the file at `path`, if it is one of the solution.
@@ -94,7 +99,7 @@ impl SolutionFiles {
 fn named_file(path: &Path, folder: &Path, project: Option<Arc<NamedProject>>) -> (String, SolutionFile) {
     let place = path.strip_prefix(folder).unwrap_or(path).display().to_string();
     let name = path.file_name().map_or_else(|| place.clone(), |name| name.to_string_lossy().into_owned());
-    (place.to_lowercase(), SolutionFile { path: path.to_path_buf(), name, place, project })
+    (place.to_lowercase(), SolutionFile { path: path.to_path_buf(), name, place, project, further_projects: Vec::new() })
 }
 
 #[cfg(test)]

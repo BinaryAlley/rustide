@@ -74,6 +74,9 @@ fn center_content_over_when_called_should_give_the_content_its_size_in_the_middl
         let (_, content) = window.rectangles().expect("the window exists");
         assert_eq!((content.right - content.left, content.bottom - content.top), (336, 292), "style {style:#x}");
         assert_eq!(middle_of(content), (500, 420), "style {style:#x}");
+        window.center_content_over(over, (40, -30), 336, 292).expect("the window exists");
+        let (_, moved) = window.rectangles().expect("the window exists");
+        assert_eq!(middle_of(moved), (540, 390), "style {style:#x}: beside the middle (GOTOALL-002)");
     }
 }
 

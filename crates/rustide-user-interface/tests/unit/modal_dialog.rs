@@ -13,7 +13,7 @@ use gpui::{
 use rustide_commands::CommandOrigin;
 use rustide_theme::Theme;
 
-use crate::{ActiveTheme, CommandDispatcher, DialogError, DialogGiveUp, ModalDialog, dialog_frame, options_window::OptionsWindow};
+use crate::{ActiveTheme, CommandDispatcher, DialogError, DialogGiveUp, DialogPlace, ModalDialog, dialog_frame, options_window::OptionsWindow};
 
 /// The titles of the dialogs that the user gave up, in order.
 type GivenUp = Rc<RefCell<Vec<String>>>;
@@ -297,4 +297,33 @@ fn to_string_when_the_options_window_keeps_a_dialog_from_opening_should_name_tha
 
     // Assert
     assert!(message.contains("Options window"), "{message}");
+}
+
+/// Covers GOTOALL-002 and GOTOALL-017: a dialog beside the work has the size asked for, says where it is, and gives up at a press outside, which an ordinary
+/// one does not.
+#[test]
+fn open_beside_work_when_another_window_is_pressed_should_give_up() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let main = open_main_window(&mut context);
+    let titles = GivenUp::default();
+    let recorded = Rc::clone(&titles);
+    let give_up: DialogGiveUp = Rc::new(move |_| recorded.borrow_mut().push("Beside".to_owned()));
+    let place = DialogPlace::in_middle(size(px(300.0), px(200.0)));
+    let shown = Rc::clone(&give_up);
+    let build = move |_: &mut Window, _: &mut Context<'_, FeatureDialog>| FeatureDialog { title: "Beside".into(), give_up: shown };
+    let opened = context.update(|app| ModalDialog::open_beside_work(app, "Beside".into(), give_up, size(px(100.0), px(100.0)), place, build));
+    context.run_until_parked();
+    let windows = windows_besides(&[main], &context);
+    let [window] = windows.as_slice() else { panic!("one dialog is open: {windows:?}") };
+
+    // Act
+    let place_now = window.update(&mut context, |_, dialog, app| ModalDialog::place_of(dialog, app)).ok().flatten();
+    let place_of_main = main.update(&mut context, |_, over, app| ModalDialog::place_of(over, app)).ok().flatten();
+    context.update(ModalDialog::press_outside);
+
+    // Assert
+    assert!(matches!(opened, Ok(Some(_))), "{opened:?}");
+    assert_eq!((place_now.map(|now| now.size), place_of_main), (Some(place.size), None));
+    assert_eq!(*titles.borrow(), ["Beside"]);
 }

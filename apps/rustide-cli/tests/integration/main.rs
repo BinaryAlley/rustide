@@ -34,6 +34,7 @@ mod formatting_over_mcp;
 mod git_folder_over_mcp;
 mod git_over_mcp;
 mod git_while_exiting;
+mod go_to_all_over_mcp;
 mod hostile_input;
 mod last_zoom_over_mcp;
 mod later_work_over_mcp;

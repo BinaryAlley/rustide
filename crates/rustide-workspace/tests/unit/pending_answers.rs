@@ -1,8 +1,8 @@
 //! Unit tests for [`PendingAnswers`].
 
 use rustide_host_protocol::{
-    CancelRequestNotification, FindReferencesOutcome, FindReferencesRequest, FindReferencesResponse, MessageFromHost, MessageToHost,
-    ReferencesFoundNotification, ReferencesTakenNotification, RequestId, Utf16Offset,
+    CancelRequestNotification, DeclarationsTakenNotification, FindReferencesOutcome, FindReferencesRequest, FindReferencesResponse, MessageFromHost,
+    MessageToHost, ReferencesFoundNotification, ReferencesTakenNotification, RequestId, Utf16Offset,
 };
 
 use crate::{
@@ -159,6 +159,28 @@ fn take_references_when_the_host_runs_should_tell_that_one_batch_was_taken() {
     let is_taken = matches!(
         &message,
         Some(MessageToHost::ReferencesTakenNotification(ReferencesTakenNotification { request_id, batch_count }))
+            if *request_id == pending.request_id() && batch_count.get() == 1
+    );
+    assert!(is_taken, "received: {message:?}");
+}
+
+/// Covers GOTOALL-022.
+#[test]
+fn take_declarations_when_the_host_runs_should_tell_that_one_batch_was_taken() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let pending = find_references(&client);
+    let mut host = host_with_request(&fake_host, pending.request_id());
+
+    // Act
+    client.take_declarations(pending.request_id());
+
+    // Assert
+    let message = host.receive();
+    let is_taken = matches!(
+        &message,
+        Some(MessageToHost::DeclarationsTakenNotification(DeclarationsTakenNotification { request_id, batch_count }))
             if *request_id == pending.request_id() && batch_count.get() == 1
     );
     assert!(is_taken, "received: {message:?}");
