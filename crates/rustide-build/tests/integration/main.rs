@@ -60,6 +60,7 @@ mod next_statement_without_an_end;
 mod other_calls;
 mod output_lines;
 mod real_debugger_options;
+mod real_debugger_several_programs;
 mod real_host;
 mod restarting;
 mod restore_options_page;

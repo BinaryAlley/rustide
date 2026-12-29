@@ -24,6 +24,7 @@ mod project_choices_file;
 mod real_debugger;
 mod real_debugger_breakpoints;
 mod real_debugger_columns;
+mod real_debugger_detaching;
 mod real_debugger_exceptions;
 mod real_debugger_expressions;
 mod real_debugger_plans;

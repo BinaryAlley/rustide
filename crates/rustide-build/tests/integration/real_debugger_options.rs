@@ -76,20 +76,20 @@ const CALL_LINE: u64 = 35;
 const NEXT_LINE: u64 = 36;
 
 /// Returns the .NET SDK's program: the one `RUSTIDE_DOTNET` names, or else `dotnet` on the search path.
-fn dotnet() -> PathBuf {
+pub(crate) fn dotnet() -> PathBuf {
     env::var_os("RUSTIDE_DOTNET").map_or_else(|| PathBuf::from("dotnet"), PathBuf::from)
 }
 
-/// Builds [`PROGRAM`] in `folder` as `configuration` and returns the assembly.
+/// Builds `program` in `folder` as `configuration` and returns the assembly.
 ///
 /// # Errors
 ///
 /// Returns what went wrong, with what the build wrote.
-fn build_program(folder: &Path, configuration: &str) -> Result<PathBuf, String> {
+pub(crate) fn build_program(program: &str, folder: &Path, configuration: &str) -> Result<PathBuf, String> {
     let project =
         "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>";
     let written = fs::create_dir_all(folder)
-        .and_then(|()| fs::write(folder.join("Program.cs"), PROGRAM))
+        .and_then(|()| fs::write(folder.join("Program.cs"), program))
         .and_then(|()| fs::write(folder.join("Shop.App.csproj"), project))
         .and_then(|()| fs::write(folder.join("nuget.config"), "<configuration><packageSources><clear /></packageSources></configuration>"));
     written.map_err(|error| format!("the project could not be written: {error}"))?;
@@ -132,7 +132,7 @@ impl RealShell {
     fn new(configuration: &str) -> Result<Self, String> {
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         let project_folder = folder.path().join("App");
-        let assembly = build_program(&project_folder, configuration)?;
+        let assembly = build_program(PROGRAM, &project_folder, configuration)?;
         let target = StartTarget {
             command: dotnet().to_string_lossy().into_owned(),
             arguments: vec![assembly.to_string_lossy().into_owned()],
