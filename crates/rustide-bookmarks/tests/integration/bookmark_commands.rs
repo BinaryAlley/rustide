@@ -23,7 +23,7 @@ fn toggle_when_the_caret_is_in_a_document_should_set_and_remove_the_bookmark() {
     // Assert
     assert_eq!((without_document, shell.offers("edit.toggle-bookmark").0), (false, true));
     assert_eq!((set, removed), (CommandOutcome::Completed, CommandOutcome::Completed));
-    assert_eq!(there, [("Bookmark 1".to_owned(), 2), ("Bookmark 2".to_owned(), 5)]);
+    assert_eq!(there, [("Bookmark1".to_owned(), 2), ("Bookmark2".to_owned(), 5)]);
     assert_eq!(shell.lines(), [2]);
 }
 
@@ -306,6 +306,26 @@ fn margin_when_a_line_has_a_bookmark_should_show_its_icon() {
     // Assert
     assert!(marked > without, "the scroll bar shows no mark: {without} and {marked}");
     assert_eq!(removed, without);
+}
+
+/// Covers BOOKMARK-010: a bookmark that is off has another icon than one that is on, and both have the same mark in the scroll bar.
+#[test]
+fn margin_when_a_bookmark_is_switched_off_should_keep_its_mark() {
+    // Arrange
+    let mut shell = BookmarksShell::new().expect("the shell sets up");
+    shell.open("Cart.cs");
+    let mut window = shell.open_window();
+    shell.set("Cart.cs", &[5]);
+    draw(&mut window);
+    let on = window.update(|drawn, _| drawn.painted_quads().len());
+
+    // Act
+    shell.run_at("edit.enable-bookmark", "Cart.cs", 5);
+    draw(&mut window);
+
+    // Assert
+    let off = window.update(|drawn, _| drawn.painted_quads().len());
+    assert_eq!((shell.enabled(), off), (vec![false], on));
 }
 
 /// Covers BOOKMARK-023: when the file has fewer lines by now, the caret goes to its end.

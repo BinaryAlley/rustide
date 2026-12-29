@@ -340,6 +340,7 @@ pub(crate) fn homeless(severity: Severity, description: &str) -> ErrorListEntry 
         description: Override::Fixed(description.to_owned()),
         project: Override::Fixed(None),
         place: Override::Fixed(None),
+        explanation: Override::Fixed(None),
         ..ErrorListEntryOverrides::default()
     })
 }

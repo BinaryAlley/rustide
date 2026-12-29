@@ -25,6 +25,12 @@ pub trait ListRows: Clone + Send + 'static {
         true
     }
 
+    /// Returns the row that the row `key` is a part of, which is itself for most. A click on a further line of a row is a click on that row, and it has the
+    /// fill of the selection when that row is selected.
+    fn part_of(&self, key: Self::Key) -> Self::Key {
+        key
+    }
+
     /// Returns whether the user can drag the row `key` to another place in the list, before or behind another such row. What stands below it up to the next one
     /// goes with it, as the members below a value do ([`crate::ColumnListPointerEvent::RowDropped`]).
     fn can_be_moved(&self, _key: Self::Key) -> bool {

@@ -662,10 +662,20 @@ For the specs in [../debugger/](../debugger/running-and-stepping.md). Each is it
 
 ### Bookmarks
 
-For [../editor/bookmarks.md](../editor/bookmarks.md). Nothing was measured; all of it is a decision.
+For [../editor/bookmarks.md](../editor/bookmarks.md).
 
-- **THEMEDARK-810** — The mark of a bookmark in the scroll bar: #3F7DAA, the blue of its icon, darkened. The columns of the
-  Bookmarks window: Name 260 px, File 420 px and Line 60 px.
+- **THEMEDARK-810** — The mark of a bookmark in the scroll bar: #C0C4C0 (measured, 2026-12-29-18-16-45.png). The columns of
+  the Bookmarks window: Bookmark 260 px and File Location 420 px (decision), Line Number 82 px (measured,
+  2026-12-29-18-17-06.png).
+
+### Clipboard history
+
+For MENUBAR-060 in [../shell/menu-bar.md](../shell/menu-bar.md). Measured in 2026-12-29-18-13-51.png.
+
+- **THEMEDARK-811** — The list: border #ACACAC, fill and selected row as in menus (#2E2E2E and #3D3D3D) without a frame
+  around the row; at least 358 px wide, rows 22 px high with 5 px above the first and below the last, their text 40 px
+  from the border. The tab with its title is 22 px high, its text 12 px from its border. The box with the whole text has
+  the fill #424242 and stands 2 px beside the list.
 
 ### Code coverage
 

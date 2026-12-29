@@ -29,6 +29,7 @@ fn error(description: &str, line: u32) -> ErrorListEntry {
         place: Some(place),
         tool: None,
         help_address: None,
+        explanation: None,
     }
 }
 

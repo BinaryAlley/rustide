@@ -27,6 +27,7 @@ fn entry(line: u32) -> ErrorListEntry {
         place: Some(EntryPlace { path: PathBuf::from(FILE), start: Some(position), end: Some(position) }),
         tool: None,
         help_address: None,
+        explanation: None,
     }
 }
 

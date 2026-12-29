@@ -43,6 +43,7 @@ fn built(code: &str, file: &str, line: u32) -> ErrorListEntry {
         place: Some(EntryPlace { path: file.into(), start: Some(SourcePosition { line, column: Some(1) }), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     }
 }
 

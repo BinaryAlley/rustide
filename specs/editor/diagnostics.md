@@ -403,3 +403,18 @@ DIAG-020 and DIAG-023 follow the observation since, and entries keep moving at o
      An arrow puts the caret at the start of the previous or next error or warning, in the order of the text, and goes round at the ends:
      up from line 1 went to the last one. The severity of the one reached gets a frame in the bar (2026-12-28-00-32-28.png,
      2026-12-28-00-32-30.png, 2026-12-28-00-32-31.png). **There is no menu**: neither a left nor a right click opened one.
+7. Where does F8 go when the entry it stands at is gone?
+   **Observed 2026-12-29** (captures in `plan/inspiration/observer-2026-12-29/`), with the Error List sorted as it
+   comes, errors before warnings. F8 keeps the selection of the Error List as its place, not the caret: from the last
+   entry it went round to the first.
+   - **Repaired:** F8 stood at an error in line 25; the text was mended. The entry went, and the entry that took its
+     place in the list, an error in line 26, was the selected one at once; the caret stayed in line 25
+     (2026-12-29-18-11-45.png). F8 then went to the entry *after* that one, a warning in line 15
+     (2026-12-29-18-11-49.png). So the error in line 26, which nobody had been shown, was passed over.
+   - **Replaced:** at an error in line 20 a slip was typed that made two other errors in the same line of it. F8 stayed
+     in that line, at the second of the two as it seems, and the next F8 went to line 25 (2026-12-29-18-11-20.png,
+     2026-12-29-18-11-25.png, 2026-12-29-18-11-27.png, 2026-12-29-18-11-28.png).
+   - F8 puts the caret before the marked text and gives the marked text a blue ground; it selects nothing, so typing
+     does not replace it.
+   - *Settled 2026-12-29:* ERRORLIST-027. The selection moves as observed, but F8 then goes to the entry that has taken
+     the place and does not pass it over.

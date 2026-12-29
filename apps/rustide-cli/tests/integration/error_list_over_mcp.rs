@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 
 use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, tool_call, tool_result};
 
-/// A description of two lines.
-const ODD: &str = "odd\nand more of it";
+/// The description of the entry with an explanation.
+const ODD: &str = "odd";
 
 /// Returns the entry `description` of `severity`, at the line 2 of the file at `path`.
 fn entry(severity: Severity, description: &str, path: PathBuf) -> ErrorListEntry {
@@ -28,6 +28,7 @@ fn entry(severity: Severity, description: &str, path: PathBuf) -> ErrorListEntry
         place: Some(EntryPlace { path, start: Some(SourcePosition { line: 2, column: Some(3) }), end: None }),
         tool: None,
         help_address: None,
+        explanation: (description == ODD).then(|| "and more of it".to_owned()),
     }
 }
 

@@ -18,11 +18,11 @@ const CLEAR_IN_DOCUMENT: CommandId = CommandId::new("edit.clear-all-bookmarks-in
 /// What an agent needs, since nothing brings the bookmarks back.
 const CANNOT_BE_UNDONE: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]);
 
-/// The answer that removes them.
-const YES: QuestionAnswer = QuestionAnswer { id: "yes", permissions: &[&DISCARD_UNSAVED_WORK], is_default: false, is_way_out: false };
+/// The answer that removes bookmarks. It loses something, so it is not the default (QUESTION-020).
+pub(crate) const YES: QuestionAnswer = QuestionAnswer { id: "yes", permissions: &[&DISCARD_UNSAVED_WORK], is_default: false, is_way_out: false };
 
-/// The answer that leaves them. It is the default, since the other one loses something (QUESTION-020).
-const NO: QuestionAnswer = QuestionAnswer { id: "no", permissions: &[], is_default: true, is_way_out: true };
+/// The answer that leaves them.
+pub(crate) const NO: QuestionAnswer = QuestionAnswer { id: "no", permissions: &[], is_default: true, is_way_out: true };
 
 /// Whether all bookmarks are removed.
 const CLEAR_QUESTION: QuestionKind = QuestionKind {

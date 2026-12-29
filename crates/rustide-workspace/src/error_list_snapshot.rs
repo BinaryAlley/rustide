@@ -14,6 +14,8 @@ pub struct ErrorListSnapshot {
     entries: Arc<[ListedEntry]>,
     /// Where each entry is in `entries`.
     positions: Arc<HashMap<ErrorListEntryId, usize>>,
+    /// The positions of the entries whose descriptions have several lines, in order, each with how many further lines it and those before it have.
+    further_lines: Arc<[(usize, usize)]>,
     /// How many of the entries there are of each severity.
     listed: SeverityCounts,
     /// How many more were reported than the list keeps.
@@ -85,7 +87,21 @@ impl ErrorListSnapshot {
             listed.add(listed_entry.entry.severity, 1);
         }
         let positions = entries.iter().enumerate().map(|(position, listed_entry)| (listed_entry.id, position)).collect();
-        Self { entries: entries.into(), positions: Arc::new(positions), listed, left_out, run_number, has_reports, sources }
+        let mut line_count = 0_usize;
+        let of_entry = |(position, listed_entry): (usize, &ListedEntry)| {
+            let further = listed_entry.entry.further_line_count();
+            line_count = line_count.saturating_add(further);
+            (further > 0).then_some((position, line_count))
+        };
+        let further_lines = entries.iter().enumerate().filter_map(of_entry).collect();
+        Self { entries: entries.into(), positions: Arc::new(positions), further_lines, listed, left_out, run_number, has_reports, sources }
+    }
+
+    /// Returns how many lines the descriptions of the entries before `position` have below their first ones, all together (ERRORLIST-004). It takes no longer
+    /// for many entries than for few.
+    pub fn further_lines_before(&self, position: usize) -> usize {
+        let count = self.further_lines.partition_point(|(of_entry, _)| *of_entry < position);
+        count.checked_sub(1).and_then(|last| self.further_lines.get(last)).map_or(0, |(_, lines)| *lines)
     }
 
     /// Returns the snapshot of a list that shows the same sources and was emptied.

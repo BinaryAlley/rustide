@@ -829,3 +829,16 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
       in which they stood.
     - **A pinned tab** went to the first place and stayed there. Whether pinned tabs alone can fill the row was not
       tried.
+20. What happens when selected text is dragged over the tab of another document or of a tool window?
+    **Observed 2026-12-29** (captures in `plan/inspiration/observer-2026-12-29/`):
+    - **Over the tab of another document** that document comes to the front at once: it was in view in the first
+      capture, taken less than a second after the pointer had come there (2026-12-29-18-22-17.png). The exact time was
+      not measured. The button stays held, and the drag goes on.
+    - **In that document** a caret of its own shows where the text would go, while the document's caret stays
+      (2026-12-29-18-22-54.png). Letting go moves the text there, selected, and takes it out of the first document; both
+      are changed then (2026-12-29-18-22-56.png, 2026-12-29-18-22-57.png).
+    - **Esc** ends the drag and moves nothing; the document reached stays in front (2026-12-29-18-22-24.png).
+    - **Over the tab of a hidden tool window** on the strip at the bottom (Error List) nothing happened within 2.5 s
+      (2026-12-29-18-22-45.png).
+    - The tab of a tool window that is docked beside others was not tried: in the layout at hand such a tab would have
+      shown a window that is not to be looked at.

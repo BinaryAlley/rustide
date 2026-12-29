@@ -138,6 +138,7 @@ impl LinkedFiles {
                 place: Some(EntryPlace { path, start: None, end: None }),
                 tool: None,
                 help_address: None,
+                explanation: None,
             });
         }
         source.publish();

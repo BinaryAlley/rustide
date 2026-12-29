@@ -58,6 +58,7 @@ fn application_with_places_in(path: &Path) -> Result<(TestAppContext, String), S
         place: Some(EntryPlace { path: path.to_path_buf(), start: Some(SourcePosition { line: 30, column: Some(4) }), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     });
     source.publish();
     context.run_until_parked();

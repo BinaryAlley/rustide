@@ -54,6 +54,7 @@ fn built(load: &SampleSolutionLoad) -> ErrorListEntry {
         place: Some(EntryPlace { path, start: Some(SourcePosition { line: 1, column: Some(1) }), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     }
 }
 

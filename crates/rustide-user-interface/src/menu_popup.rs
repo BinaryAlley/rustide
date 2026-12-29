@@ -4,9 +4,9 @@
 use std::{cmp::Reverse, fmt, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Div, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Pixels, Point, Render, ScrollHandle, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
-    anchored, canvas, deferred, div, point, px, size, transparent_black, uniform_list,
+    AnyElement, App, AvailableSpace, Bounds, Context, Div, ElementId, EventEmitter, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, ScrollStrategy, SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _,
+    StyledText, UnderlineStyle, UniformListScrollHandle, Window, anchored, canvas, deferred, div, point, px, size, transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, MenuItem};
 use rustide_editor::ZoomLevel;
@@ -88,6 +88,8 @@ pub struct MenuPopup {
     panel_scrolls: Vec<ScrollHandle>,
     /// The text in which the menu has opened at the caret, if it has.
     over_text: Option<TextUnderMenu>,
+    /// The title on a tab above the menu, if it has one. Its rows are numbered then.
+    title: Option<&'static str>,
     /// What stands beside the selected row.
     side: Option<MenuSide>,
     /// The number of the link in there that the keys are at, if they have gone to one.
@@ -209,6 +211,7 @@ impl MenuPopup {
             press_beside: None,
             panel_scrolls: vec![ScrollHandle::new()],
             over_text: None,
+            title: None,
             side: None,
             link: None,
         }
@@ -266,6 +269,7 @@ impl MenuPopup {
             press_beside: None,
             panel_scrolls: vec![ScrollHandle::new()],
             over_text: None,
+            title: None,
             side: None,
             link: None,
         }
@@ -306,6 +310,14 @@ impl MenuPopup {
     pub fn over_text(mut self, line_top: Pixels, type_text: impl Fn(&str, &mut Window, &mut App) + 'static, app: &App) -> Self {
         self.over_text = Some(TextUnderMenu { line_top, type_text: Rc::new(type_text) });
         self.mark_first_row(app);
+        self
+    }
+
+    /// Returns a menu over a text as a list with `title` on a tab above it, whose rows are numbered (MENUBAR-060): the label of each begins with its access
+    /// key, which is underlined and chooses the row. Any other character does nothing. What stands beside the menu is level with the selected row.
+    #[must_use]
+    pub const fn with_title(mut self, title: &'static str) -> Self {
+        self.title = Some(title);
         self
     }
 
@@ -569,8 +581,12 @@ impl MenuPopup {
             "escape" if self.close_submenu() => {}
             _ => {
                 let Some(typed) = typed_text(event) else { return false };
-                self.dismiss(window, context);
-                (text.type_text)(typed, window, context);
+                if self.title.is_none() {
+                    self.dismiss(window, context);
+                    (text.type_text)(typed, window, context);
+                } else if let Some(row) = self.row_with_access_key(typed).filter(|row| actions.get(*row) == Some(&RowAction::Run)) {
+                    self.choose((self.open_path.len(), row), window, context);
+                }
                 return true;
             }
         }
@@ -589,6 +605,36 @@ impl MenuPopup {
         }
     }
 
+    /// Returns where `rows` go, in a menu that is at least as wide as one with a title when it has one.
+    fn geometry_of(&self, rows: &[ResolvedRow], theme: &Theme, window: &Window) -> MenuGeometry {
+        let shapes: Vec<MenuRowShape> =
+            rows.iter().map(|row| if row.action == RowAction::Separator { MenuRowShape::Separator } else { MenuRowShape::Item }).collect();
+        let longest_label = rows.iter().map(|row| f32::from(text_width(window, theme, &row.label))).fold(0.0, f32::max);
+        let longest_shortcut =
+            rows.iter().filter_map(|row| row.shortcut.as_ref()).map(|shortcut| f32::from(text_width(window, theme, shortcut))).fold(0.0, f32::max);
+        let geometry = MenuGeometry::new(&shapes, longest_label, longest_shortcut, &theme.metrics);
+        let missing_width = theme.metrics.titled_menu_least_width.get() - geometry.width;
+        if self.title.is_none() || missing_width <= 0.0 {
+            return geometry;
+        }
+        MenuGeometry::new(&shapes, longest_label + missing_width, longest_shortcut, &theme.metrics)
+    }
+
+    /// Returns where a menu of the size `panel` goes in a window of the size `window`. For a submenu, `parent` is the place of its parent menu and the top of
+    /// its row in there. The tab with a title stands above the place.
+    fn place_of(&self, parent: Option<(Bounds<Pixels>, Pixels)>, panel: Size<Pixels>, theme: &Theme, window: Size<Pixels>) -> Bounds<Pixels> {
+        match (parent, &self.over_text) {
+            (None, Some(text)) => {
+                let above = if self.title.is_some() { title_rise(theme) } else { px(0.0) };
+                let whole = place_beside_line(self.origin, text.line_top, size(panel.width, panel.height + above), window);
+                Bounds::new(point(whole.left(), whole.top() + above), size(panel.width, whole.size.height - above))
+            }
+            (Some((parent_place, row_top)), _) => submenu_place(parent_place, row_top, panel, window),
+            (None, None) if self.is_above => menu_place(point(self.origin.x, self.origin.y - panel.height), panel, window),
+            (None, None) => menu_place(self.origin, panel, window),
+        }
+    }
+
     /// Returns the menu at `depth`. For a submenu, `parent` is the place of its parent menu and the top of its row in there.
     fn render_panel(
         &self,
@@ -600,29 +646,16 @@ impl MenuPopup {
     ) -> Option<PlacedMenu> {
         let items = self.items_at_depth(depth)?;
         let rows: Vec<ResolvedRow> = items.iter().map(|item| resolve_row(item, depth > 0, context)).collect();
-        let shapes: Vec<MenuRowShape> =
-            rows.iter().map(|row| if row.action == RowAction::Separator { MenuRowShape::Separator } else { MenuRowShape::Item }).collect();
-        let longest_label = rows.iter().map(|row| f32::from(text_width(window, theme, &row.label))).fold(0.0, f32::max);
-        let longest_shortcut =
-            rows.iter().filter_map(|row| row.shortcut.as_ref()).map(|shortcut| f32::from(text_width(window, theme, shortcut))).fold(0.0, f32::max);
-        let geometry = MenuGeometry::new(&shapes, longest_label, longest_shortcut, &theme.metrics);
+        let geometry = self.geometry_of(&rows, theme, window);
         let open_index = self.open_path.get(depth).copied();
         let window_size = window.viewport_size();
-        let panel_size = size(px(geometry.width), px(geometry.height).min(window_size.height));
-        let place = match (parent, &self.over_text) {
-            (None, Some(text)) => place_beside_line(self.origin, text.line_top, panel_size, window_size),
-            (parent, _) => match parent {
-                Some((parent_place, row_top)) => submenu_place(parent_place, row_top, panel_size, window_size),
-                None if self.is_above => menu_place(point(self.origin.x, self.origin.y - panel_size.height), panel_size, window_size),
-                None => menu_place(self.origin, panel_size, window_size),
-            },
-        };
+        let place = self.place_of(parent, size(px(geometry.width), px(geometry.height).min(window_size.height)), theme, window_size);
         let scroll = self.panel_scrolls.get(depth).filter(|_| place.size.height < px(geometry.height));
         let scrolled = scroll.map_or(px(0.0), |scroll| scroll.offset().y);
         let open_row_top = open_index.and_then(|index| geometry.row_tops.get(index)).map(|top| px(*top) + scrolled);
         let mut row_elements = Vec::with_capacity(rows.len() + 1);
         for (index, (row, top)) in rows.iter().zip(geometry.row_tops.iter().copied()).enumerate() {
-            let placement = RowPlacement { depth, index, top, look: self.row_look(depth, index, open_index) };
+            let placement = RowPlacement { depth, index, top, look: self.row_look(depth, index, open_index), is_numbered: self.title.is_some() };
             let row_element = if row.action == RowAction::Separator {
                 // The line of a menu over a text begins where the text of its rows does.
                 let line_left = geometry.label_left - if self.over_text.is_some() { 0.0 } else { 4.0 };
@@ -633,8 +666,9 @@ impl MenuPopup {
             row_elements.push(row_element);
         }
         let marked = self.highlight.row().filter(|_| self.side.is_some() && depth == self.open_path.len());
-        if let Some(top) = marked.and_then(|row| geometry.row_tops.get(row)) {
-            row_elements.push(render_side_arrow(*top, theme, window));
+        let marked_top = marked.and_then(|row| geometry.row_tops.get(row)).copied();
+        if let Some(top) = marked_top.filter(|_| self.title.is_none()) {
+            row_elements.push(render_side_arrow(top, theme, window));
         }
         let frame = render_panel_frame(depth, geometry.width, place.size.height.into(), theme);
         let panel = if let Some(scroll) = scroll {
@@ -644,8 +678,9 @@ impl MenuPopup {
         } else {
             frame.children(row_elements)
         };
-        let first_row_top = px(geometry.row_tops.first().copied().unwrap_or_default());
-        Some(PlacedMenu { panel: panel.into_any_element(), place, open_row_top, first_row_top })
+        let beside_row = marked_top.filter(|_| self.title.is_some()).map(|top| px(top) + scrolled);
+        let side_top = beside_row.unwrap_or_else(|| px(geometry.row_tops.first().copied().unwrap_or_default()));
+        Some(PlacedMenu { panel: panel.into_any_element(), place, open_row_top, side_top })
     }
 
     /// Returns how the row `index` of the menu at `depth` is highlighted, in which the submenu of the row `open_index` is open.
@@ -722,7 +757,7 @@ impl MenuPopup {
             is_implemented: CommandDispatcher::is_implemented(context, choice.command),
             tooltip: None,
         };
-        let placement = RowPlacement { depth: 0, index, top: 1.0, look };
+        let placement = RowPlacement { depth: 0, index, top: 1.0, look, is_numbered: false };
         div()
             .relative()
             .h(px(theme.metrics.menu_row_height.get()))
@@ -740,7 +775,7 @@ impl MenuPopup {
         window: &Window,
         context: &Context<'_, Self>,
     ) -> AnyElement {
-        let RowPlacement { depth, index, top, look } = *placement;
+        let RowPlacement { depth, index, top, look, .. } = *placement;
         let colors = &theme.colors;
         let metrics = &theme.metrics;
         let inner_left = HIGHLIGHT_INSET - 1.0;
@@ -807,8 +842,8 @@ struct PlacedMenu {
     place: Bounds<Pixels>,
     /// The top of the row whose submenu is open, from the top of the panel.
     open_row_top: Option<Pixels>,
-    /// The top of its first row, from the top of the panel.
-    first_row_top: Pixels,
+    /// The top of the row that the box beside the menu is level with, from the top of the panel.
+    side_top: Pixels,
 }
 
 /// Where a row goes and how it is drawn.
@@ -822,6 +857,8 @@ struct RowPlacement {
     top: f32,
     /// How it is highlighted.
     look: RowLook,
+    /// Whether its label begins with its number, which is underlined.
+    is_numbered: bool,
 }
 
 /// How a row is highlighted.
@@ -840,19 +877,45 @@ fn render_row_content(row: &ResolvedRow, placement: &RowPlacement, geometry: &Me
     let (inner_left, RowPlacement { depth, index, .. }) = (HIGHLIGHT_INSET - 1.0, *placement);
     let factor = theme.metrics.zoom_factor;
     let top = px(theme.metrics.menu_row_text_top.get());
-    let text_at = |left: f32, text: SharedString| div().absolute().left(px(left - inner_left - 2.0)).top(top).whitespace_nowrap().child(text);
+    let text_at = |left: f32, text: AnyElement| div().absolute().left(px(left - inner_left - 2.0)).top(top).whitespace_nowrap().child(text);
     let is_enabled = row.action != RowAction::Disabled;
     let icon = row
         .icon
         .map(|name| render_row_icon(name, is_enabled, row.is_implemented, theme, window).left(px(ICON_LEFT * factor - inner_left - 1.0 - 1.0)).top(top));
-    let shortcut = row.shortcut.clone().map(|shortcut| text_at(geometry.shortcut_left, shortcut));
+    let shortcut = row.shortcut.clone().map(|shortcut| text_at(geometry.shortcut_left, shortcut.into_any_element()));
+    let label = if placement.is_numbered { with_first_underlined(&row.label) } else { row.label.clone().into_any_element() };
     let arrow = (row.action == RowAction::OpenSubmenu)
         .then(|| render_submenu_arrow(row.is_implemented, theme, window).right(px((ARROW_RIGHT - 8.0) * factor - HIGHLIGHT_INSET)).top(top));
     icon.into_iter()
-        .chain([text_at(geometry.label_left, row.label.clone()).debug_selector(move || format!("menu-{depth}-label-{index}"))])
+        .chain([text_at(geometry.label_left, label).debug_selector(move || format!("menu-{depth}-label-{index}"))])
         .chain(shortcut)
         .chain(arrow)
         .collect()
+}
+
+/// Returns `label` with a line under its first character.
+fn with_first_underlined(label: &SharedString) -> AnyElement {
+    let underlined = HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.0), ..UnderlineStyle::default() }), ..HighlightStyle::default() };
+    let first = label.chars().next().map_or(0, char::len_utf8);
+    StyledText::new(label.clone()).with_highlights([(0..first, underlined)]).into_any_element()
+}
+
+/// Returns how far the tab with the title rises above its menu, whose upper border the two share.
+fn title_rise(theme: &Theme) -> Pixels {
+    px(theme.metrics.titled_menu_tab_height.get() - 1.0)
+}
+
+/// Returns the tab with `title` that stands above a menu.
+fn render_title(title: &'static str, theme: &Theme) -> Div {
+    popup_panel(theme)
+        .debug_selector(|| "menu-title".to_owned())
+        .h(px(theme.metrics.titled_menu_tab_height.get()))
+        .px(px(theme.metrics.titled_menu_tab_inset.get()))
+        .flex()
+        .items_center()
+        .shadow_none()
+        .text_color(to_color(theme.colors.text_primary))
+        .child(title)
 }
 
 /// Returns the box of the menu panel at `depth`, `width` by `height` with its border included.
@@ -990,7 +1053,12 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
 impl Render for MenuPopup {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
-        let theme = if self.over_text.is_some() { theme.of_quick_action_menu() } else { theme }.over_text_at(self.zoom.factor());
+        let theme = match (self.title, &self.over_text) {
+            (Some(_), _) => theme.of_titled_menu(),
+            (None, Some(_)) => theme.of_quick_action_menu(),
+            (None, None) => theme,
+        };
+        let theme = theme.over_text_at(self.zoom.factor());
         let entity = context.entity().downgrade();
         let press_beside = self.press_beside.clone();
         let backdrop = popup_backdrop(window, move |event, mouse_window, app| {
@@ -1008,10 +1076,16 @@ impl Render for MenuPopup {
         let mut parent = None;
         let mut depth = 0;
         let mut last_menu = None;
-        while let Some(PlacedMenu { panel, place, open_row_top, first_row_top }) = self.render_panel(depth, parent, &theme, window, context) {
+        while let Some(PlacedMenu { panel, place, open_row_top, side_top }) = self.render_panel(depth, parent, &theme, window, context) {
             // The place is inside the window already, so there is nothing left to snap; without it, gpui may turn a panel over that ends at the window's edge.
             root = root.child(deferred(anchored().position(place.origin).snap_to_window().child(panel)).with_priority(2 + depth));
-            last_menu = Some((place, first_row_top));
+            if let Some(title) = self.title.filter(|_| depth == 0) {
+                let above = point(place.left(), place.top() - title_rise(&theme));
+                root = root.child(deferred(anchored().position(above).child(render_title(title, &theme))).with_priority(3));
+            }
+            let gap = if self.title.is_some() { px(theme.metrics.titled_menu_side_gap.get() + 1.0) } else { px(0.0) };
+            let with_gap = Bounds::new(point(place.left() - gap, place.top()), size(place.size.width + gap * 2.0, place.size.height));
+            last_menu = Some((with_gap, side_top));
             let Some(row_top) = open_row_top else { break };
             parent = Some((place, row_top));
             depth += 1;
@@ -1023,15 +1097,15 @@ impl Render for MenuPopup {
     }
 }
 
-/// Returns `side`, whose link number `link` is marked, beside a menu: its place, and the top of its first row in there.
-fn render_side(side: &MenuSide, (menu, first_row_top): (Bounds<Pixels>, Pixels), link: Option<usize>, window: &mut Window, app: &mut App) -> AnyElement {
+/// Returns `side`, whose link number `link` is marked, beside a menu: its place, and the top of the row in there that `side` is level with.
+fn render_side(side: &MenuSide, (menu, side_top): (Bounds<Pixels>, Pixels), link: Option<usize>, window: &mut Window, app: &mut App) -> AnyElement {
     let (room, upper_edge) = (window.viewport_size(), to_pixels(ActiveTheme::of(app).metrics.menu_strip_height));
     // The box takes the presses, which would close the menu beneath it.
     let mut content = div().occlude().child(side.render(room_beside(menu, upper_edge, room), link, window, app)).into_any_element();
     let placed = canvas(
         move |_, prepaint_window, prepaint_app| {
             let taken = content.layout_as_root(size(AvailableSpace::MaxContent, AvailableSpace::MaxContent), prepaint_window, prepaint_app);
-            let origin = place_beside_menu(menu, menu.top() + first_row_top, upper_edge, taken, room);
+            let origin = place_beside_menu(menu, menu.top() + side_top, upper_edge, taken, room);
             content.prepaint_at(origin, prepaint_window, prepaint_app);
             content
         },

@@ -392,6 +392,7 @@ fn snapshot_when_entries_and_edits_have_hostile_places_should_keep_every_entry_w
                 place: Some(place),
                 tool: Some(String::new()),
                 help_address: Some("javascript:alert(1)".to_owned()),
+                explanation: None,
             };
             list.add("Build", entry);
         }

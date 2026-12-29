@@ -101,6 +101,10 @@ pub struct ThemeColors {
     pub menu_border: ThemeColor,
     /// The shadow on the right and bottom of menus, next to the border.
     pub menu_shadow: ThemeColor,
+    /// The border of a menu with a title (THEMEDARK-811).
+    pub titled_menu_border: ThemeColor,
+    /// The fill of the box beside such a menu, which has the whole text of the selected row.
+    pub titled_menu_side_fill: ThemeColor,
     /// The frame of the glyph of the quick actions while the pointer is on it or its menu is open. Its fill is that of menus.
     pub quick_action_border: ThemeColor,
     /// The frame of the arrow in the row of the quick actions that has a preview beside it.

@@ -215,6 +215,7 @@ struct FrameColumns {
 ///   list the rows that are there then. Which keys fold is up to the owner, which sees every key first. An owner whose rows do something else when they are
 ///   activated hears of a click on the arrow by itself ([`Self::with_fold_clicks`]).
 /// - Rows that cannot be selected ([`ListRows::can_be_selected`]) can stand anywhere, such as further lines about the row above them. The keys pass over them.
+///   One can be a part of another row ([`ListRows::part_of`]): then it is filled with that row, and a click on it is a click on that row.
 /// - A cell can have a check box ([`ListCell::with_check`]). A click on it changes nothing itself either: the owner runs its command
 ///   ([`ColumnListEvent::CheckClicked`]), and the box shows what the cell says after that.
 /// - Its rows can stand in groups inside each other: the owner gives it the rows that are shown, with a cell across all columns for each group
@@ -1328,7 +1329,7 @@ impl<R: ListRows> ColumnList<R> {
         let with_keys = range.filter_map(|position| list.rows.key_at(position).map(|key| (position, key)));
         with_keys
             .map(|(position, key)| {
-                let is_selected = selection.contains(key) && !list.text_box.as_ref().is_some_and(|text_box| text_box.key == key);
+                let is_selected = selection.contains(list.rows.part_of(key)) && !list.text_box.as_ref().is_some_and(|text_box| text_box.key == key);
                 let fill = is_selected.then_some(selected_fill);
                 if let Some(draw) = list.card {
                     let outline = (is_selected && is_focused).then(|| dotted_outline(to_color(theme.colors.focus_outline)).top_0().left_0());
@@ -1578,6 +1579,7 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns the empty row `key` at `position`, which tells the owner what the mouse does on it. Its height is up to the caller.
     fn render_row(&self, entity: &Entity<Self>, (position, key): (usize, R::Key)) -> Stateful<Div> {
         let (name, clicked, menu, hovered) = (self.name, entity.clone(), entity.clone(), entity.clone());
+        let key = self.rows.part_of(key);
         let can_be_selected = self.rows.can_be_selected(key);
         div()
             .id(ElementId::Integer(u64::try_from(position).unwrap_or(u64::MAX)))

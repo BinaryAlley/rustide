@@ -4,10 +4,7 @@ use std::{collections::HashMap, mem, path::Path};
 
 use rustide_workspace::{ErrorListSnapshot, ListedEntry, NodeId, Severity, SolutionNode};
 
-use crate::{
-    ErrorColumn, ErrorGroup, ErrorRowKey, FileKey, ScopeFiles, SortValue, contains_ignoring_capitals, error_details::detail_lines,
-    error_list_view::ErrorListView,
-};
+use crate::{ErrorColumn, ErrorGroup, ErrorRowKey, FileKey, ScopeFiles, SortValue, contains_ignoring_capitals, error_list_view::ErrorListView};
 
 /// A row as the arrangement keeps it.
 #[derive(Debug, Clone, Copy)]
@@ -16,6 +13,13 @@ enum ArrangedRow {
     Entry(usize),
     /// The group at this position among the groups.
     Group(usize),
+    /// A further line of the description of an entry.
+    Line {
+        /// The position of the entry in the snapshot.
+        entry: usize,
+        /// Which line it is, from 1 on.
+        line: usize,
+    },
     /// A line of the details of an entry.
     Detail {
         /// The position of the entry in the snapshot.
@@ -109,11 +113,16 @@ impl ErrorListArrangement {
         }
     }
 
-    /// Adds the row of the entry at `position` of `snapshot`, and below it the lines of its details if `view` shows them (ERRORLIST-029).
+    /// Adds the row of the entry at `position` of `snapshot`, and below it the further lines of its description while `view` shows that column (ERRORLIST-004)
+    /// and the lines of its details if `view` shows them (ERRORLIST-029).
     fn add_entry(&mut self, position: usize, snapshot: &ErrorListSnapshot, view: &ErrorListView) {
         self.rows.push(ArrangedRow::Entry(position));
+        if view.showing.columns.contains(&ErrorColumn::Description) {
+            let further = snapshot.further_lines_before(position.saturating_add(1)).saturating_sub(snapshot.further_lines_before(position));
+            self.rows.extend((1..=further).map(|line| ArrangedRow::Line { entry: position, line }));
+        }
         let Some(listed) = snapshot.entries().get(position).filter(|listed| view.showing.detailed.contains(&listed.id)) else { return };
-        let lines = detail_lines(&listed.entry.description);
+        let lines: Vec<String> = listed.entry.explanation_lines().into_iter().map(str::to_owned).collect();
         self.rows.extend((0..lines.len()).map(|line| ArrangedRow::Detail { entry: position, line }));
         self.details.insert(position, lines);
     }
@@ -123,6 +132,7 @@ impl ErrorListArrangement {
         match row {
             ArrangedRow::Entry(position) => snapshot.entries().get(position).map(|listed| ErrorRowKey::Entry(listed.id)),
             ArrangedRow::Group(index) => self.groups.get(index).map(|group| ErrorRowKey::Group(group.key)),
+            ArrangedRow::Line { entry, line } => snapshot.entries().get(entry).map(|listed| ErrorRowKey::Line { entry: listed.id, line }),
             ArrangedRow::Detail { entry, line } => snapshot.entries().get(entry).map(|listed| ErrorRowKey::Detail { entry: listed.id, line }),
         }
     }
@@ -152,10 +162,12 @@ impl ErrorListArrangement {
         &self.groups
     }
 
-    /// Returns the position in the snapshot of the entry in the row at `position`, or `None` for the row of a group and for a line of details.
-    pub(crate) fn entry_at(&self, position: usize) -> Option<usize> {
+    /// Returns the position in the snapshot of the entry in the row at `position`, with which line of its description stands there, counted from 0, or `None`
+    /// for the row of a group and for a line of details.
+    pub(crate) fn entry_line_at(&self, position: usize) -> Option<(usize, usize)> {
         match *self.rows.get(position)? {
-            ArrangedRow::Entry(in_snapshot) => Some(in_snapshot),
+            ArrangedRow::Entry(in_snapshot) => Some((in_snapshot, 0)),
+            ArrangedRow::Line { entry, line } => Some((entry, line)),
             ArrangedRow::Group(_) | ArrangedRow::Detail { .. } => None,
         }
     }
@@ -164,14 +176,14 @@ impl ErrorListArrangement {
     pub(crate) fn detail_at(&self, position: usize) -> Option<(usize, &str)> {
         match *self.rows.get(position)? {
             ArrangedRow::Detail { entry, line } => Some((entry, self.details.get(&entry)?.get(line)?)),
-            ArrangedRow::Entry(_) | ArrangedRow::Group(_) => None,
+            ArrangedRow::Entry(_) | ArrangedRow::Group(_) | ArrangedRow::Line { .. } => None,
         }
     }
 
     /// Returns the group whose row is at `position`, or `None` for every other row.
     pub(crate) fn group_at(&self, position: usize) -> Option<&ErrorGroup> {
         match *self.rows.get(position)? {
-            ArrangedRow::Entry(_) | ArrangedRow::Detail { .. } => None,
+            ArrangedRow::Entry(_) | ArrangedRow::Line { .. } | ArrangedRow::Detail { .. } => None,
             ArrangedRow::Group(index) => self.groups.get(index),
         }
     }

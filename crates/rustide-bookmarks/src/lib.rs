@@ -17,6 +17,7 @@ mod bookmarks_state;
 mod bookmarks_view;
 mod bookmarks_window;
 mod clearing;
+mod deleting;
 mod row_argument;
 mod window_commands;
 

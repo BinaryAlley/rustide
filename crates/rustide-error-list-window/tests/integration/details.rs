@@ -1,26 +1,37 @@
 //! Integration tests for the details of an entry (ERRORLIST-029).
 
+use gpui::px;
 use rustide_commands::CommandOutcome;
-use rustide_workspace::Severity;
+use rustide_workspace::{ErrorListEntry, Severity};
 use serde_json::{Value, json};
 
 use crate::error_list_shell::{
-    COPY, ENTRIES_STATE, ErrorListShell, ORDERS, SELECT_ALL, bounds_of, cell_selector, click, double_click, heading_selector, homeless, located, numbered,
-    press, row_selector, selector,
+    COPY, ENTRIES_STATE, ErrorListShell, ORDERS, SELECT_ALL, bounds_of, cell_selector, click, heading_selector, homeless, located, look_of, numbered, press,
+    row_selector, selector,
 };
 
 /// The command that shows and hides the details.
 const TOGGLE: &str = "error-list.toggle-details";
 
-/// A description of three lines.
-const CONFLICT: &str = "found conflicts\n  Alpha 1.0\n  Beta 2.0";
+/// The description of an error whose explanation has three lines.
+const CONFLICT: &str = "there is a conflict";
 
-/// Another one, of two lines.
-const DOUBT: &str = "very doubtful\nsee above";
+/// The description of a warning whose explanation has two lines.
+const DOUBT: &str = "this is doubtful";
 
-/// Returns the shell with an error that says [`CONFLICT`], an error with one short line, and a warning that says [`DOUBT`], in this order.
+/// Returns an entry of `severity` that says `description` and came with `explanation`.
+fn explained(severity: Severity, description: &str, explanation: &str) -> ErrorListEntry {
+    ErrorListEntry { explanation: Some(explanation.to_owned()), ..homeless(severity, description) }
+}
+
+/// Returns the error that says [`CONFLICT`].
+fn conflict() -> ErrorListEntry {
+    explained(Severity::Error, CONFLICT, "found conflicts\n  Alpha 1.0\n  Beta 2.0")
+}
+
+/// Returns the shell with an error that says [`CONFLICT`], an error without an explanation, and a warning that says [`DOUBT`], in this order.
 fn shell() -> Result<ErrorListShell, String> {
-    ErrorListShell::with_entries([homeless(Severity::Error, CONFLICT), homeless(Severity::Error, "short"), homeless(Severity::Warning, DOUBT)])
+    ErrorListShell::with_entries([conflict(), homeless(Severity::Error, "short"), explained(Severity::Warning, DOUBT, "very doubtful\nsee above")])
 }
 
 /// Runs the command for the entry that says `text`, and lets the list show it.
@@ -41,7 +52,7 @@ fn triangle(index: usize) -> &'static str {
     selector(format!("{}-fold", row_selector(index)))
 }
 
-/// Covers ERRORLIST-029 and ERRORLIST-061: the lines of the description stand below its row until the command runs again, for several entries at once.
+/// Covers ERRORLIST-029 and ERRORLIST-061: the explanation stands below the row of its entry until the command runs again, for several entries at once.
 #[test]
 fn toggle_details_when_run_should_show_and_hide_the_lines() {
     // Arrange
@@ -63,21 +74,25 @@ fn toggle_details_when_run_should_show_and_hide_the_lines() {
     assert_eq!(rows(&shell), ["-", "-", "-", "very doubtful", "see above"]);
 }
 
-/// Covers ERRORLIST-029 and ERRORLIST-061: an entry with nothing more to show, one that is not there and none at all are refused.
+/// Covers ERRORLIST-029 and ERRORLIST-061: an entry without an explanation, also when its message has several lines or a very long one, one that is not there
+/// and none at all are refused.
 #[test]
 fn toggle_details_when_there_are_none_should_say_so() {
     // Arrange
     let shell = shell().expect("the shell can be set up");
+    let long = "long ".repeat(100);
+    shell.publish([homeless(Severity::Message, "two\nlines"), homeless(Severity::Message, &long), explained(Severity::Message, "blank", " \n")]);
 
     // Act
-    let outcomes = [toggle(&shell, "short"), shell.run(TOGGLE, &[("entry", "999999")]), shell.run(TOGGLE, &[])];
+    let of_entries = ["short", "two\nlines", &long, "blank"].map(|text| toggle(&shell, text));
+    let outcomes: Vec<CommandOutcome> = of_entries.into_iter().chain([shell.run(TOGGLE, &[("entry", "999999")]), shell.run(TOGGLE, &[])]).collect();
 
     // Assert
     assert!(outcomes.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { message } if !message.is_empty())), "{outcomes:?}");
     assert!(shell.entries().iter().all(|entry| entry.get("isShowingDetails") != Some(&json!(true))));
 }
 
-/// Covers ERRORLIST-029: only entries with more to show have the triangle, before the glyph. A click on it shows and hides the lines, selects nothing and
+/// Covers ERRORLIST-029: only entries with an explanation have the triangle, before the glyph. A click on it shows and hides the lines, selects nothing and
 /// opens nothing.
 #[test]
 fn triangle_when_clicked_should_show_and_hide_the_details() {
@@ -123,22 +138,28 @@ fn left_and_right_when_pressed_should_turn_the_details() {
     }
 }
 
-/// Covers ERRORLIST-029: the lines cannot be selected. A click leaves the selection, and the keys pass over them in both directions.
+/// Covers ERRORLIST-029: the lines belong to their entry. A click on one selects it, its fill covers them, and the keys pass over them in both directions.
 #[test]
-fn details_when_shown_should_be_passed_over_by_the_keys() {
+fn details_when_shown_should_be_a_part_of_their_entry() {
     // Arrange
     let mut shell = shell().expect("the shell can be set up");
     let mut window = shell.open_window();
     toggle(&shell, CONFLICT);
     toggle(&shell, DOUBT);
-    shell.select(CONFLICT, "only");
+    shell.select("short", "only");
+    window.run_until_parked();
+    let plain = look_of(&mut window, row_selector(2)).0;
 
     // Act
-    double_click(&mut window, row_selector(2));
+    click(&mut window, row_selector(2));
     let after_click = (shell.selected(), rows(&shell).len());
+    let fills = [0, 1, 2, 3, 4].map(|index| look_of(&mut window, row_selector(index)).0);
 
     // Assert
     assert_eq!(after_click, (vec![CONFLICT.to_owned()], 8));
+    let [entry, first, second, third, other] = fills;
+    assert_eq!((first, second, third, other), (entry, entry, entry, plain));
+    assert_ne!(entry, plain, "the entry has no fill");
     for (key, expected) in [("down", "short"), ("up", CONFLICT), ("end", DOUBT), ("end", DOUBT), ("down", DOUBT), ("up", "short"), ("home", CONFLICT)] {
         press(&mut window, key);
         assert_eq!(shell.selected(), [expected], "key: {key}");
@@ -206,17 +227,19 @@ fn details_when_entries_come_and_go_should_stay_with_their_entry_only() {
     shell.publish([homeless(Severity::Message, "added")]);
     let after_adding = rows(&shell).len();
     shell.source.begin_run(2);
-    shell.publish([homeless(Severity::Error, CONFLICT)]);
+    shell.publish([conflict()]);
 
     // Assert
     assert_eq!((after_adding, rows(&shell)), (7, vec!["-".to_owned()]));
 }
 
-/// Covers ERRORLIST-029: a line goes across all columns, further right than the glyph of its entry, and is as tall as a row.
+/// Covers ERRORLIST-029: a line goes across all columns, begins left of the middle of the glyph of its entry, is as tall as a row, and is not wrapped however
+/// long it is.
 #[test]
 fn details_when_drawn_should_go_across_the_columns() {
     // Arrange
-    let mut shell = ErrorListShell::with_entries([homeless(Severity::Error, &format!("{} end", "wide ".repeat(40)))]).expect("the shell can be set up");
+    let wide = explained(Severity::Error, "short", &format!("{} end", "wide ".repeat(400)));
+    let mut shell = ErrorListShell::with_entries([wide]).expect("the shell can be set up");
     let mut window = shell.open_window();
 
     // Act
@@ -227,21 +250,23 @@ fn details_when_drawn_should_go_across_the_columns() {
     // Assert
     let [entry, line] = [0, 1].map(|index| bounds_of(&mut window, row_selector(index)));
     let text = bounds_of(&mut window, selector(format!("{}-text", cell_selector(1, "severity"))));
-    assert_eq!((line.size, line.top()), (entry.size, entry.bottom()));
-    assert!(text.left() >= bounds_of(&mut window, heading_selector("code")).left(), "{text:?}");
-    assert!(text.right() > bounds_of(&mut window, heading_selector("code")).right(), "{text:?}");
+    assert_eq!((line.size, line.top(), rows(&shell).len()), (entry.size, entry.bottom(), 2));
+    let mark = bounds_of(&mut window, triangle(0));
+    assert!(text.left() > mark.left() && text.left() < bounds_of(&mut window, heading_selector("code")).left(), "{text:?}, triangle {mark:?}");
+    assert!(text.right() > bounds_of(&mut window, heading_selector("project")).left(), "{text:?}");
+    assert!(text.right() <= line.right() + px(1.0), "{text:?}, {line:?}");
 }
 
 /// Covers ERRORLIST-029 and ERRORLIST-040: with 10,000 entries only the rows in view are drawn, those of details among them.
 #[test]
 fn details_when_there_are_many_entries_should_draw_only_the_rows_in_view() {
     // Arrange
-    let long = vec!["a line"; 5_000].join("\n");
-    let first = located(Severity::Error, "Alpha", ORDERS, 1, &long);
+    let explanation = Some(vec!["a line"; 5_000].join("\n"));
+    let first = ErrorListEntry { explanation, ..located(Severity::Error, "Alpha", ORDERS, 1, "first of all") };
     let mut shell = ErrorListShell::with_entries(numbered(9_999).chain([first])).expect("the shell can be set up");
     let window = shell.open_window();
     let id = shell.part(0, 1).first().and_then(|entry| entry.get("id")).map_or_default(Value::to_string);
-    let is_first = shell.part(0, 1).first().and_then(|entry| entry.get("description")) == Some(&json!(long));
+    let is_first = shell.part(0, 1).first().and_then(|entry| entry.get("description")) == Some(&json!("first of all"));
 
     // Act
     let outcome = shell.run(TOGGLE, &[("entry", &id)]);

@@ -30,6 +30,7 @@ fn entry(severity: Severity, description: &str, path: &Path, line: u32) -> Error
         place: Some(EntryPlace { path: path.to_path_buf(), start: Some(SourcePosition { line, column: Some(1) }), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     }
 }
 
@@ -408,6 +409,129 @@ fn report_document_when_the_file_comes_into_projects_should_list_it_with_the_pro
         let listed: Vec<_> = entries(&shell).iter().map(|shown| (shown["description"].clone(), shown["project"].clone())).collect();
         assert_eq!(listed, [(json!("live"), expected)], "case: {case}");
     }
+}
+
+/// The command that goes to the next entry.
+const NEXT: &str = "error-list.next-entry";
+
+/// The command that goes to the previous entry.
+const PREVIOUS: &str = "error-list.previous-entry";
+
+/// Tells `shell` that the open document of [`EDITED`] has the errors `messages`, each on a line of its own that its first character names, from `a` on.
+fn report_errors(shell: &FileCommandShell, messages: &[&str]) {
+    let text = "a\nb\nc\nd\n";
+    let error = |message: &&str| {
+        let start = message.chars().next().and_then(|first| text.find(first)).unwrap_or_default();
+        Diagnostic {
+            range: ByteOffset::new(start)..ByteOffset::new(start + 1),
+            severity: DiagnosticSeverity::Error,
+            id: "CS1002".into(),
+            message: (*message).into(),
+            help_address: None,
+        }
+    };
+    let found = Arc::new(DocumentDiagnostics { diagnostics: messages.iter().map(error).collect(), omitted_count: 0, is_syntax_only: false });
+    let snapshot = TextSnapshot::new(text, TextVersion::default());
+    shell.context.update(|app| ErrorListService::report_document(app, Path::new(EDITED), snapshot, found));
+    shell.context.executor().advance_clock(MOMENT);
+    shell.settle();
+}
+
+/// The file of the document with these errors.
+const EDITED: &str = "/shop/Edited.cs";
+
+/// Runs `command` in `shell` and returns what is selected then. Whether the file can be opened does not matter here.
+fn selected_after(shell: &FileCommandShell, command: &'static str) -> String {
+    shell.run(command, &[]);
+    shell.settle();
+    selected(shell).concat()
+}
+
+/// Covers ERRORLIST-027: when the selected entry is mended, the one that takes its place is selected at once, or the last one when there is none below. The
+/// next key goes to that one, which was not shown yet, and then on; the key for the other direction goes to the one before it. It is the same in a list that is
+/// sorted, and when other errors have come in the place of the one.
+#[test]
+fn next_entry_when_the_selected_entry_has_gone_should_go_to_the_one_in_its_place() {
+    let all = ["a1", "b1", "c1", "d1"];
+    let cases: [(&str, usize, &[&str], &str, &str, [&str; 2]); 5] = [
+        ("mended", 2, &["a1", "c1", "d1"], "c1", NEXT, ["c1", "d1"]),
+        ("mended, then back", 2, &["a1", "c1", "d1"], "c1", PREVIOUS, ["a1", "a1"]),
+        ("the last one", 4, &["a1", "b1", "c1"], "c1", NEXT, ["c1", "c1"]),
+        ("two in its place", 2, &["a1", "b2", "b3", "c1", "d1"], "b2", NEXT, ["b2", "b3"]),
+        ("another one mended", 2, &["a1", "b1", "d1"], "b1", NEXT, ["d1", "d1"]),
+    ];
+    for (name, steps, left, in_its_place, command, expected) in cases {
+        for is_sorted in [false, true] {
+            // Arrange
+            let (shell, _source) = shell_with(Vec::new()).expect("the shell can be set up");
+            if is_sorted {
+                shell.run("error-list.sort", &[("column", "line"), ("direction", "up")]);
+            }
+            report_errors(&shell, &all);
+            for _ in 0..steps {
+                selected_after(&shell, NEXT);
+            }
+
+            // Act
+            report_errors(&shell, left);
+            let moved_to = selected(&shell).concat();
+            let gone_to = [selected_after(&shell, command), selected_after(&shell, command)];
+
+            // Assert
+            assert_eq!((moved_to.as_str(), gone_to.each_ref().map(String::as_str)), (in_its_place, expected), "case: {name}, sorted: {is_sorted}");
+        }
+    }
+}
+
+/// Covers ERRORLIST-027: an entry that the user selects by hand is one that they have seen, also when it had taken the place of another one before.
+#[test]
+fn next_entry_when_the_user_has_selected_the_entry_should_go_on_from_it() {
+    // Arrange
+    let (shell, _source) = shell_with(Vec::new()).expect("the shell can be set up");
+    report_errors(&shell, &["a1", "b1", "c1"]);
+    selected_after(&shell, NEXT);
+    report_errors(&shell, &["b1", "c1"]);
+    let moved_to = selected(&shell).concat();
+
+    // Act
+    shell.run("error-list.select-entry", &[("entry", &id_of(&shell, "b1"))]);
+    let gone_to = selected_after(&shell, NEXT);
+
+    // Assert
+    assert_eq!((moved_to.as_str(), gone_to.as_str()), ("b1", "c1"));
+}
+
+/// Covers ERRORLIST-027 and ERRORLIST-031: nothing is selected in the place of an entry while others are still selected, when a filter hides it, or when a
+/// build has replaced it.
+#[test]
+fn selection_when_nothing_should_take_the_place_of_the_entry_should_not_move() {
+    // Arrange
+    let project = Path::new("/shop/Shop.Core.csproj");
+    let (shell, source) = shell_with(vec![entry(Severity::Warning, "built", Path::new("/shop/Other.cs"), 1)]).expect("the shell can be set up");
+    report_errors(&shell, &["a1", "b1", "c1"]);
+    let select = |text: &str, selection: &str| shell.run("error-list.select-entry", &[("entry", &id_of(&shell, text)), ("selection", selection)]);
+
+    // Act
+    select("a1", "only");
+    select("b1", "toggle");
+    report_errors(&shell, &["a1", "c1"]);
+    let beside_others = selected(&shell);
+    select("c1", "only");
+    shell.run("error-list.toggle-errors", &[]);
+    shell.settle();
+    let while_hidden = selected(&shell);
+    shell.run("error-list.toggle-errors", &[]);
+    shell.settle();
+    let shown_again = selected(&shell);
+    select("built", "only");
+    source.begin_run(2);
+    source.finish_project(project, EarlierEntries::Remove);
+    source.publish();
+    shell.settle();
+
+    // Assert
+    assert_eq!((beside_others, while_hidden, shown_again), (vec!["a1".to_owned()], Vec::new(), vec!["c1".to_owned()]));
+    assert_eq!((descriptions(&shell), selected(&shell)), (vec!["a1".to_owned(), "c1".to_owned()], Vec::new()));
 }
 
 /// Covers DIAG-055 and ERRORLIST-060: the command chooses the sources at once, the state names them, and a name that is none is refused.

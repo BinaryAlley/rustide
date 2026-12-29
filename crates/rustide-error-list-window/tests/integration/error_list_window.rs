@@ -228,8 +228,8 @@ fn columns_when_the_window_gets_wider_should_widen_the_description_only() {
     assert!((project - file).abs() <= 1.0 && file < description, "project: {project}, file: {file}, description: {description}");
 }
 
-/// Covers ERRORLIST-003 and ERRORLIST-004: what each column shows, with the file's name alone and line breaks as spaces, and nothing where nothing is known.
-/// That `\r\n` is one line break, and so one space, is how such files are read everywhere else.
+/// Covers ERRORLIST-003 and ERRORLIST-004: what each column shows, with the file's name alone and each line of a message below the one before, and nothing
+/// where nothing is known. That `\r\n` is one line break is how such files are read everywhere else.
 #[test]
 fn rows_when_drawn_should_show_what_is_known_of_each_entry() {
     // Arrange
@@ -246,12 +246,12 @@ fn rows_when_drawn_should_show_what_is_known_of_each_entry() {
 
     // Assert
     let expected = [
-        ("severity", ["error", "warning", "message"]),
-        ("code", ["CS0103", "CS0103", "MSB4011"]),
-        ("description", ["first line second line", "windows line break", "a hint"]),
-        ("project", ["Shop", "Shop", ""]),
-        ("file", ["Orders.cs", "Orders.cs", ""]),
-        ("line", ["12", "7", ""]),
+        ("severity", ["error", "", "warning", "", "message"]),
+        ("code", ["CS0103", "", "CS0103", "", "MSB4011"]),
+        ("description", ["first line", "second line", "windows", "line break", "a hint"]),
+        ("project", ["Shop", "", "Shop", "", ""]),
+        ("file", ["Orders.cs", "", "Orders.cs", "", ""]),
+        ("line", ["12", "", "7", "", ""]),
     ];
     for (column, texts) in expected {
         assert_eq!(shell.cells(column), texts, "column: {column}");

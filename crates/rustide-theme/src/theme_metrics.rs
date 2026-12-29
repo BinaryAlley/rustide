@@ -145,6 +145,20 @@ pub struct ThemeMetrics {
     pub menu_trailing_space: LogicalPixels,
     /// A menu separator's slot.
     pub menu_separator_height: LogicalPixels,
+    /// The space between the border of a menu and its first and last rows.
+    pub menu_vertical_padding: LogicalPixels,
+    /// How high the tab with the title of a menu is (THEMEDARK-811, as the five below).
+    pub titled_menu_tab_height: LogicalPixels,
+    /// How far the title is from the border of its tab.
+    pub titled_menu_tab_inset: LogicalPixels,
+    /// How wide a menu with a title is at least.
+    pub titled_menu_least_width: LogicalPixels,
+    /// The room before the rows of such a menu, in place of the icon column.
+    pub titled_menu_icon_column: LogicalPixels,
+    /// The space between the border of such a menu and its first and last rows.
+    pub titled_menu_vertical_padding: LogicalPixels,
+    /// The space between such a menu and the box beside it.
+    pub titled_menu_side_gap: LogicalPixels,
     /// A menu's shadow.
     pub menu_shadow: LogicalPixels,
     /// The height of the tab strip of a tool window group (DOCK-005).
@@ -1929,6 +1943,14 @@ pub struct ThemeMetrics {
 }
 
 impl ThemeMetrics {
+    /// Returns the metrics with those of a menu with a title in the place of those of other menus (THEMEDARK-811).
+    pub(crate) const fn of_titled_menu(mut self) -> Self {
+        self.menu_icon_column = self.titled_menu_icon_column;
+        self.menu_vertical_padding = self.titled_menu_vertical_padding;
+        self.menu_shortcut_gap = self.quick_action_menu_label_gap;
+        self
+    }
+
     /// Returns the metrics with those of the menu of the quick actions in the place of those of other menus (QUICKACT-007).
     pub(crate) const fn of_quick_action_menu(mut self) -> Self {
         self.menu_row_height = self.quick_action_menu_row_height;
@@ -1973,6 +1995,7 @@ impl ThemeMetrics {
             &mut self.menu_icon_column,
             &mut self.menu_trailing_space,
             &mut self.menu_separator_height,
+            &mut self.menu_vertical_padding,
             &mut self.tooltip_height,
             &mut self.tooltip_line_height,
             &mut self.tooltip_text_inset,

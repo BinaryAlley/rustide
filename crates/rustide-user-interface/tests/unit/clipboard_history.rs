@@ -36,9 +36,9 @@ fn copy_to_clipboard_when_texts_are_copied_should_record_the_newest_first() {
     assert_eq!(context.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("second"));
 }
 
-/// Covers MENUBAR-057: a text copied again is there once, as the newest, with its number and with what the clipboard says about it now.
+/// Covers MENUBAR-057: a text copied again is there twice, with numbers of their own and with what the clipboard says about each.
 #[test]
-fn copy_to_clipboard_when_the_text_is_recorded_already_should_move_it_to_the_front() {
+fn copy_to_clipboard_when_the_text_is_recorded_already_should_record_it_again() {
     // Arrange
     let context = recording();
     copy(&context, "first");
@@ -49,9 +49,37 @@ fn copy_to_clipboard_when_the_text_is_recorded_already_should_move_it_to_the_fro
     context.read(|app| copy_to_clipboard(ClipboardItem::new_string_with_metadata("first".to_owned(), "mark".to_owned()), app));
 
     // Assert
-    assert_eq!(recorded(&context), ["first", "second"]);
-    let newest = context.read(ClipboardHistory::texts).into_iter().next().expect("two texts are recorded");
-    assert_eq!((Some(newest.number), newest.metadata.as_deref()), (number, Some("mark")));
+    assert_eq!(recorded(&context), ["first", "second", "first"]);
+    let texts = context.read(ClipboardHistory::texts);
+    let newest = texts.first().expect("three texts are recorded");
+    assert_ne!(Some(newest.number), number);
+    assert_eq!((newest.metadata.as_deref(), texts.last().and_then(|oldest| oldest.metadata.as_deref())), (Some("mark"), None));
+}
+
+/// Covers MENUBAR-062: a text that was chosen is on the clipboard with what the clipboard said about it, and first in the history. Those that were above it
+/// stand at the end in their order, and all keep their numbers. A number that is not there changes nothing.
+#[test]
+fn choose_when_a_text_is_chosen_should_turn_the_history_round() {
+    // Arrange
+    let context = recording();
+    copy(&context, "one");
+    context.read(|app| copy_to_clipboard(ClipboardItem::new_string_with_metadata("two".to_owned(), "mark".to_owned()), app));
+    for text in ["three", "four"] {
+        copy(&context, text);
+    }
+    let number = context.read(ClipboardHistory::texts).get(2).map_or(0, |entry| entry.number);
+
+    // Act
+    context.read(|app| ClipboardHistory::choose(app, u64::MAX));
+    let untouched = (recorded(&context), context.read_from_clipboard().and_then(|item| item.text()));
+    context.read(|app| ClipboardHistory::choose(app, number));
+
+    // Assert
+    assert_eq!(untouched, (["four", "three", "two", "one"].map(str::to_owned).to_vec(), Some("four".to_owned())));
+    assert_eq!(recorded(&context), ["two", "one", "four", "three"]);
+    assert_eq!(context.read(ClipboardHistory::texts).first().map(|entry| entry.number), Some(number));
+    let item = context.read_from_clipboard().expect("the clipboard has the text");
+    assert_eq!((item.text().as_deref(), item.metadata().map(String::as_str)), (Some("two"), Some("mark")));
 }
 
 /// Covers MENUBAR-057: an empty text is not recorded.

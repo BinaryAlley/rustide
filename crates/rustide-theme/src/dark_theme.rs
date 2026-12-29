@@ -78,6 +78,8 @@ const fn dark_colors() -> ThemeColors {
         menu_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         menu_border: ThemeColor::rgb(0x42, 0x42, 0x42),
         menu_shadow: ThemeColor::rgb(0x16, 0x16, 0x16),
+        titled_menu_border: ThemeColor::rgb(0xAC, 0xAC, 0xAC),            // THEMEDARK-811
+        titled_menu_side_fill: ThemeColor::rgb(0x42, 0x42, 0x42),         // THEMEDARK-811
         quick_action_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),           // QUICKACT-004
         quick_action_arrow_border: ThemeColor::rgb(0x64, 0x56, 0xBF),     // QUICKACT-010
         quick_action_heading_line: ThemeColor::rgb(0xA0, 0xA0, 0xA0),     // QUICKACT-010
@@ -492,7 +494,7 @@ const fn dark_colors() -> ThemeColors {
         breakpoint_no_fill: ThemeColor::rgba(0x00, 0x00, 0x00, 0x00),        // THEMEDARK-309
         breakpoint_disabled_border: ThemeColor::rgb(0x8A, 0x8A, 0x8A),       // THEMEDARK-611
         breakpoint_scroll_bar: ThemeColor::rgb(0x9B, 0x3B, 0x45),            // THEMEDARK-611
-        bookmark_scroll_bar: ThemeColor::rgb(0x3F, 0x7D, 0xAA),              // THEMEDARK-810
+        bookmark_scroll_bar: ThemeColor::rgb(0xC0, 0xC4, 0xC0),              // THEMEDARK-810
         breakpoint_box_focused_fill: ThemeColor::rgb(0x00, 0x1F, 0x33),      // THEMEDARK-310
         breakpoint_box_fill: ThemeColor::rgb(0x25, 0x25, 0x25),              // THEMEDARK-310
         line_note_text: ThemeColor::rgb(0x96, 0x96, 0x96),                   // THEMEDARK-620
@@ -608,6 +610,13 @@ const fn dark_metrics() -> ThemeMetrics {
         menu_shortcut_gap: LogicalPixels::new(38.0),
         menu_trailing_space: LogicalPixels::new(20.0),
         menu_separator_height: LogicalPixels::new(5.0),
+        menu_vertical_padding: LogicalPixels::new(2.0),
+        titled_menu_tab_height: LogicalPixels::new(22.0),
+        titled_menu_tab_inset: LogicalPixels::new(12.0),
+        titled_menu_least_width: LogicalPixels::new(358.0),
+        titled_menu_icon_column: LogicalPixels::new(35.0),
+        titled_menu_vertical_padding: LogicalPixels::new(5.0),
+        titled_menu_side_gap: LogicalPixels::new(2.0),
         menu_shadow: LogicalPixels::new(4.0),
         tab_strip_height: LogicalPixels::new(20.0),
         tab_pull_distance: LogicalPixels::new(20.0),
@@ -1066,7 +1075,7 @@ const fn dark_metrics() -> ThemeMetrics {
         exception_settings_name_box_width: LogicalPixels::new(400.0),
         bookmarks_name_width: LogicalPixels::new(260.0),
         bookmarks_file_width: LogicalPixels::new(420.0),
-        bookmarks_line_width: LogicalPixels::new(60.0),
+        bookmarks_line_width: LogicalPixels::new(82.0),
         breakpoints_name_width: LogicalPixels::new(218.0),
         breakpoints_labels_width: LogicalPixels::new(204.0),
         breakpoints_condition_width: LogicalPixels::new(237.0),

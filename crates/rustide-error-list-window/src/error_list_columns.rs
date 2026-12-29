@@ -8,11 +8,11 @@ use rustide_user_interface::{
     severity_icon, severity_name,
 };
 
-/// How many steps the lines of the details are indented, which puts them behind the glyph of their entry.
-const DETAIL_LEVEL: usize = 4;
+/// How many steps the lines of the details are indented, which makes them begin a little left of the glyph of their entry (ERRORLIST-029).
+const DETAIL_LEVEL: usize = 1;
 
 /// The same while the entries stand in groups, where the columns begin further right.
-const GROUPED_DETAIL_LEVEL: usize = 6;
+const GROUPED_DETAIL_LEVEL: usize = 3;
 
 /// The columns with the commands that arrange them as the mouse does (ERRORLIST-061, LISTCOL-011).
 pub(crate) const ARRANGED_COLUMNS: ArrangedColumns = ArrangedColumns {
@@ -43,8 +43,8 @@ pub(crate) fn error_list_content(metrics: &ThemeMetrics) -> ColumnListContent<Er
 }
 
 /// Returns the cells of the row at `position`, in the order of the columns. The row of a group has its name and its number, in bold and with its expander,
-/// across all columns, as in the Task List (ERRORLIST-021), and a line of details goes across them too. What an entry does not have is empty. The text that was
-/// searched for stands out.
+/// across all columns, as in the Task List (ERRORLIST-021), and a line of details goes across them too. What an entry does not have is empty. A further line of
+/// a description stands in its column and nothing beside it (ERRORLIST-004). The text that was searched for stands out.
 fn cells(rows: &ErrorListRows, position: usize) -> Vec<ListCell> {
     if let Some(group) = rows.group_at(position) {
         let expansion = if group.is_expanded { RowExpansion::Expanded } else { RowExpansion::Collapsed };
@@ -52,10 +52,17 @@ fn cells(rows: &ErrorListRows, position: usize) -> Vec<ListCell> {
     }
     if let Some((_, line)) = rows.detail_at(position) {
         let level = if rows.groups().is_empty() { DETAIL_LEVEL } else { GROUPED_DETAIL_LEVEL };
-        return across_the_columns(ListCell::text(line).at_level(level).with_search(rows.search()));
+        return across_the_columns(ListCell::text(line).at_level(level));
     }
-    let Some(listed) = rows.entry_at(position) else { return Vec::new() };
+    let Some((listed, line)) = rows.entry_line_at(position) else { return Vec::new() };
+    let described = || ListCell::text(listed.entry.description_lines().get(line).copied().unwrap_or_default()).with_search(rows.search());
     let cell = |column: ErrorColumn| {
+        if column == ErrorColumn::Description {
+            return described();
+        }
+        if line > 0 {
+            return ListCell::text("");
+        }
         if column == ErrorColumn::Severity {
             return ListCell::icon(severity_icon(listed.entry.severity), severity_name(listed.entry.severity)).in_tree(rows.details_of(listed));
         }
@@ -81,7 +88,7 @@ fn full_text(rows: &ErrorListRows, position: usize, column: &'static str) -> Opt
     if let Some((_, line)) = rows.detail_at(position) {
         return Some(line.to_owned().into());
     }
-    let entry = &rows.entry_at(position)?.entry;
+    let entry = &rows.entry_line_at(position)?.0.entry;
     match ErrorColumn::from_id(column)? {
         ErrorColumn::Description => Some(SharedString::from(entry.description.clone())),
         ErrorColumn::Path | ErrorColumn::File => entry.place.as_ref().map(|place| SharedString::from(place.path.display().to_string())),

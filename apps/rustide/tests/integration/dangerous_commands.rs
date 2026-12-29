@@ -1417,6 +1417,7 @@ type DecidedAnswers = Option<&'static [(&'static str, &'static [&'static AgentPe
 
 /// Every kind of question a feature can ask, with what its answers need from agents. A new kind fails until it is decided here.
 const QUESTIONS: &[(&str, DecidedAnswers)] = &[
+    ("bookmarks.delete-folders", Some(&[("yes", &[&DISCARD_UNSAVED_WORK]), ("no", &[])])),
     ("breakpoints.delete-shown", None),
     ("build.remove-active-name", Some(&[("remove", &[&DELETE_FILES, &OPEN_SOLUTIONS]), ("cancel", &[])])),
     ("build.remove-name", Some(&[("remove", &[&DELETE_FILES]), ("cancel", &[])])),

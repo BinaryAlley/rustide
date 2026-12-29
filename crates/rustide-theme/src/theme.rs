@@ -32,6 +32,15 @@ impl Theme {
         self
     }
 
+    /// Returns the theme for a menu with a title and numbered rows, such as the clipboard history (MENUBAR-060, THEMEDARK-811).
+    #[must_use]
+    pub fn of_titled_menu(mut self) -> Self {
+        self.metrics = self.metrics.of_titled_menu();
+        self.colors.highlight_border = self.colors.highlight_fill;
+        self.colors.menu_border = self.colors.titled_menu_border;
+        self
+    }
+
     /// Returns the theme for a box that lies over a text whose zoom makes it `factor` times as large, and for the lists of that box: they grow and shrink with
     /// the text (QUICKFIND-039). Borders keep their width, but for those of the completion list (COMPLETION-109).
     #[must_use]

@@ -30,11 +30,10 @@ pub(crate) const NEW_FOLDER: CommandId = CommandId::new("bookmarks.new-folder");
 /// Switches a bookmark, or all in a folder.
 pub(crate) const SET_ENABLED: CommandId = CommandId::new("bookmarks.set-enabled");
 /// Switches what is selected.
-pub(crate) const SWITCH_SELECTED: CommandId = CommandId::new("bookmarks.switch-selected");
+const SWITCH_SELECTED: CommandId = CommandId::new("bookmarks.switch-selected");
 /// Goes to a bookmark.
 pub(crate) const GO_TO: CommandId = CommandId::new("bookmarks.go-to");
-/// Toolbar and menu of a row: Delete.
-pub(crate) const DELETE: CommandId = CommandId::new("bookmarks.delete");
+
 /// Menu of a row: Rename.
 pub(crate) const RENAME: CommandId = CommandId::new("bookmarks.rename");
 /// Closes the text box with a name.
@@ -115,13 +114,13 @@ const fn text_parameter(name: &'static str, description: &'static str) -> Comman
 }
 
 /// Returns a command whose shortcut works in the window alone, where it goes before that of any command that works everywhere.
-const fn in_window(id: CommandId, label: &'static str, shortcut: &'static str) -> Command {
+pub(crate) const fn in_window(id: CommandId, label: &'static str, shortcut: &'static str) -> Command {
     Command::new(id, label).with_shortcut(shortcut).with_shortcut_context(BOOKMARKS_KEY_CONTEXT).with_preferred_context(BOOKMARKS_KEY_CONTEXT)
 }
 
 /// Returns the command that shows the window.
 pub(crate) const fn show_command() -> Command {
-    Command::new(SHOW_BOOKMARKS, "Bookmark Window").with_shortcut("Ctrl+W, B").with_icon("bookmark")
+    Command::new(SHOW_BOOKMARKS, "Bookmark Window").with_shortcut("Ctrl+W, B").with_icon("bookmarks-window")
 }
 
 /// Registers the commands that act on `view`. They open files in `documents`.
@@ -148,7 +147,7 @@ fn acting(
 }
 
 /// Enables the commands `ids` while a row of `view` is selected.
-fn enable_when_selected(app: &mut App, view: &Entity<BookmarksView>, ids: &[CommandId]) {
+pub(crate) fn enable_when_selected(app: &mut App, view: &Entity<BookmarksView>, ids: &[CommandId]) {
     for id in ids {
         let read = view.clone();
         CommandDispatcher::set_enablement(app, *id, Rc::new(move |asked_app| read.read(asked_app).current(asked_app).is_some()));
@@ -188,10 +187,8 @@ fn register_row_commands(app: &mut App, view: &Entity<BookmarksView>) -> Result<
     CommandDispatcher::register(app, Command::new(SET_ENABLED, "Enable or Disable Bookmarks").with_parameters(SWITCH_PARAMETERS), Some(set_enabled))
 }
 
-/// Registers the commands for the selected rows, which are disabled while none is selected.
+/// Registers the command that switches the selected rows, which is disabled while none is selected.
 fn register_selected_commands(app: &mut App, view: &Entity<BookmarksView>) -> Result<(), CommandError> {
-    let delete = acting(view, |this, _, context| this.delete_selected(context));
-    CommandDispatcher::register(app, in_window(DELETE, "Delete", "Del").with_icon("remove"), Some(delete))?;
     let switch = acting(view, |this, _, context| {
         let ids = this.bookmarks_of(&this.selected(context), context);
         if ids.is_empty() {
@@ -213,7 +210,7 @@ fn register_selected_commands(app: &mut App, view: &Entity<BookmarksView>) -> Re
         if are_all_on { "Disable".into() } else { "Enable".into() }
     };
     CommandDispatcher::set_label(app, SWITCH_SELECTED, Rc::new(label));
-    enable_when_selected(app, view, &[DELETE, SWITCH_SELECTED]);
+    enable_when_selected(app, view, &[SWITCH_SELECTED]);
     Ok(())
 }
 

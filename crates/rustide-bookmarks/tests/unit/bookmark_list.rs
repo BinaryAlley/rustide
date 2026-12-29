@@ -134,7 +134,7 @@ fn new_name_when_some_have_numbers_should_count_on_from_the_highest() {
     // Arrange
     let mut list = BookmarkList::default();
     let empty = list.new_name(|_| true);
-    for (line, name) in [(1, "Bookmark 2"), (2, "Bookmark 9"), (3, "Bookmark x"), (4, "Bookmark 4294967295")] {
+    for (line, name) in [(1, "Bookmark2"), (2, "Bookmark 9"), (3, "Bookmark x"), (4, "Bookmark4294967295")] {
         list.add(bookmark(FILE, at(line, 1), name));
     }
 
@@ -143,7 +143,7 @@ fn new_name_when_some_have_numbers_should_count_on_from_the_highest() {
     let known_in_part = list.new_name(|known| known.place.line == 1);
 
     // Assert
-    assert_eq!((&*empty, &*without_the_highest, &*known_in_part), ("Bookmark 1", "Bookmark 10", "Bookmark 3"));
+    assert_eq!((&*empty, &*without_the_highest, &*known_in_part), ("Bookmark1", "Bookmark10", "Bookmark3"));
 }
 
 /// Covers BOOKMARK-044: folders are numbered, and no two are called the same, whatever the capitals.
@@ -156,13 +156,13 @@ fn add_folder_when_the_name_is_taken_or_unusable_should_refuse_it() {
     let long = "a".repeat(101);
 
     // Act
-    let refused = ["later", "folder 1", "", "one\ntwo", &long].map(|name| list.add_folder(Some(name)).is_err());
+    let refused = ["later", "folder1", "", "one\ntwo", &long].map(|name| list.add_folder(Some(name)).is_err());
     let renamed = (list.rename_folder(first, "LATER").is_err(), list.rename_folder(later, "LATER"));
 
     // Assert
     assert_eq!(refused, [true; 5]);
     assert_eq!(renamed, (true, Ok(())));
-    assert_eq!(list.folders().iter().map(|folder| &*folder.name).collect::<Vec<_>>(), ["Folder 1", "LATER"]);
+    assert_eq!(list.folders().iter().map(|folder| &*folder.name).collect::<Vec<_>>(), ["Folder1", "LATER"]);
 }
 
 /// Covers BOOKMARK-045: bookmarks are put behind another one, also when that one goes with them, or first.
@@ -187,21 +187,23 @@ fn place_when_bookmarks_are_moved_should_put_them_behind_the_one_that_is_named()
     }
 }
 
-/// Covers BOOKMARK-042 and BOOKMARK-044: those in folders stand behind the others, and come back behind them when their folder is deleted.
+/// Covers BOOKMARK-042 and BOOKMARK-044: those in folders stand behind the others, and go with their folder, but no others.
 #[test]
-fn remove_folder_when_it_has_bookmarks_should_leave_them() {
+fn remove_folders_when_they_have_bookmarks_should_remove_those_too() {
     // Arrange
     let (mut list, ids) = list_with(&[1, 2, 3]);
-    let folder = list.add_folder(None).expect("there is room");
+    let [folder, other] = [(); 2].map(|()| list.add_folder(None).expect("there is room"));
     list.place(&ids.iter().take(1).copied().collect(), Some(folder), None);
+    list.place(&ids.iter().skip(1).take(1).copied().collect(), Some(other), None);
     let inside = names(&list);
 
     // Act
-    list.remove_folder(folder);
+    list.remove_folders(&HashSet::from([folder]));
 
     // Assert
-    assert_eq!(inside, ["2", "3", "1"]);
-    assert_eq!((names(&list), list.folders().is_empty()), (vec!["2".to_owned(), "3".to_owned(), "1".to_owned()], true));
+    assert_eq!(inside, ["3", "1", "2"]);
+    assert_eq!((names(&list), lines(&list)), (vec!["3".to_owned(), "2".to_owned()], vec![2, 3]));
+    assert_eq!(list.folders().iter().map(|kept| kept.id).collect::<Vec<_>>(), [other]);
 }
 
 /// Covers BOOKMARK-045: a folder is put before another one, behind all, or stays before itself.

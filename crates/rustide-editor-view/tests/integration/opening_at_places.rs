@@ -47,6 +47,7 @@ fn ways_to(fixture: &EditorFixture, path: &Path, line: u32, column: u32) -> Resu
         place: Some(EntryPlace { path: path.to_path_buf(), start: Some(SourcePosition { line, column: Some(column) }), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     });
     source.publish();
     fixture.settle();

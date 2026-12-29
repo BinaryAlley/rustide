@@ -75,12 +75,20 @@ impl BookmarkRow {
         }
     }
 
-    /// Returns what the check box of the row says.
+    /// Returns whether all of what the row stands for is on, or some, or none.
     pub(crate) const fn check(&self) -> CheckState {
         match self {
             Self::Bookmark { bookmark, .. } if bookmark.is_enabled => CheckState::Checked,
             Self::Bookmark { .. } => CheckState::Unchecked,
             Self::Folder { check, .. } => *check,
+        }
+    }
+
+    /// Returns what the check box of the row says: that of a folder is checked while a bookmark in it is on (BOOKMARK-042).
+    pub(crate) const fn shown_check(&self) -> CheckState {
+        match self.check() {
+            CheckState::Checked | CheckState::Mixed => CheckState::Checked,
+            CheckState::Unchecked => CheckState::Unchecked,
         }
     }
 

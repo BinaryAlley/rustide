@@ -13,7 +13,10 @@ use rustide_platform::is_same_path;
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 use rustide_user_interface::{DocumentEntry, DocumentWell, TextMarkKind, TextSurfaceHandle};
 
-use crate::bookmark_service::{BookmarkService, ChangedBookmarks};
+use crate::{
+    bookmark::Bookmark,
+    bookmark_service::{BookmarkService, ChangedBookmarks},
+};
 
 /// A bookmark that is on. It lies over the icon of a breakpoint.
 static ENABLED: TextMarkKind = TextMarkKind {
@@ -21,7 +24,7 @@ static ENABLED: TextMarkKind = TextMarkKind {
     order: 12,
     fill: |colors| colors.breakpoint_no_fill,
     border: None,
-    scroll_bar: Some(|colors| colors.bookmark_scroll_bar),
+    scroll_bar: None,
     text: None,
     margin_icon: Some("bookmark"),
 };
@@ -32,9 +35,20 @@ static DISABLED: TextMarkKind = TextMarkKind {
     order: 12,
     fill: |colors| colors.breakpoint_no_fill,
     border: None,
-    scroll_bar: Some(|colors| colors.bookmark_scroll_bar),
+    scroll_bar: None,
     text: None,
     margin_icon: Some("bookmark-disabled"),
+};
+
+/// The place of any bookmark in the scroll bar, where it lies under the mark of a breakpoint, unlike its icon.
+static IN_SCROLL_BAR: TextMarkKind = TextMarkKind {
+    id: "editor.bookmark-in-scroll-bar",
+    order: 9,
+    fill: |colors| colors.breakpoint_no_fill,
+    border: None,
+    scroll_bar: Some(|colors| colors.bookmark_scroll_bar),
+    text: None,
+    margin_icon: None,
 };
 
 /// The marks of the application, which live as long as it does.
@@ -104,11 +118,15 @@ impl BookmarkMarks {
     fn mark(&self, path: &Path, surface: &TextSurfaceHandle, context: &mut Context<'_, Self>) {
         let Some(text) = surface.text_snapshot(context) else { return };
         let service = self.service.read(context);
-        let ranges_of = |is_enabled: bool| -> Vec<Range<ByteOffset>> {
-            let wanted = service.list().in_file(path).filter(|(_, bookmark)| bookmark.is_enabled == is_enabled);
+        let ranges_of = |is_wanted: fn(&Bookmark) -> bool| -> Vec<Range<ByteOffset>> {
+            let wanted = service.list().in_file(path).filter(|(_, bookmark)| is_wanted(bookmark));
             wanted.filter_map(|(_, bookmark)| range_of_line(bookmark.place.line, &text)).collect()
         };
-        let places = [(&ENABLED, ranges_of(true)), (&DISABLED, ranges_of(false))];
+        let places = [
+            (&ENABLED, ranges_of(|bookmark| bookmark.is_enabled)),
+            (&DISABLED, ranges_of(|bookmark| !bookmark.is_enabled)),
+            (&IN_SCROLL_BAR, ranges_of(|_| true)),
+        ];
         for (kind, ranges) in places {
             if ranges.is_empty() {
                 surface.set_marks(kind, None, context);

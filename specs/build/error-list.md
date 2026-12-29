@@ -63,8 +63,15 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   Widths are decisions. Severity is one of Error, Warning and Message (public documentation).
 - **ERRORLIST-004** (stage 1) — **Rows** are all 20 px tall and show one line of text (decision; the product breaks a
   long description onto as many lines as it needs, makes that row taller and centers the other cells in it, observed,
-  but rows of one height keep tens of thousands of entries quick). Text that does not fit ends with "...". Line breaks
-  in a description show as a space. There are no lines between rows; a thin line separates the headings (THEMEDARK-215).
+  but rows of one height keep tens of thousands of entries quick). Text that does not fit ends with "...". There are no
+  lines between rows; a thin line separates the headings (THEMEDARK-215).
+  **A message of several lines shows all of them** (observed 2026-12-29): the first in the row of the entry, with the
+  other cells, and each further one below it in the column Description, in a row of its own height (decision, for the
+  same reason; the product makes one row taller). They belong to the entry: a click on one selects it, a double-click
+  opens it, the fill of the selection covers them all, and the keys go over them to the next entry. They are no entries:
+  they are not counted, and what is copied has a space for each line break. White space at the end and empty lines at
+  the beginning are left out. At most 500 lines and 10,000 characters are shown, "..." below them says that there is
+  more (decision). While the column Description is hidden there is only the row of the entry.
 - **ERRORLIST-005** (stage 1) — **Empty texts**, centered at the top of the list in the dimmer gray of THEMEDARK-019
   (decision): "Build the solution to see its errors and warnings here." before the first build, "No errors, warnings or
   messages." after a build without any, and "No entry matches the filters." when filters hide all entries. Without a
@@ -165,20 +172,29 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   used last, as in FINDFILES-035, and for this one until another is used; they have commands of their own,
   `error-list.next-location` and `error-list.previous-location`, so that Ctrl+Shift+F12 is always for the Error List
   (decision, 2026-12-28).
+  **When the entry goes:** when an entry that was found while typing is the selected one and goes, because it was mended,
+  the entry that takes its place in the list is selected at once, or the last one when there is none below; the caret
+  stays (observed 2026-12-29). The next F8 goes **to that entry**, which nobody has been shown yet, and only the one after
+  it goes on (decision; the product passes it over). Shift+F8 goes to the one before it, and choosing an entry by hand
+  makes the keys go on from there as ever. While other entries are still selected, and when only a filter hides the
+  entry, nothing is selected in its place. Entries that a new build replaces leave no selection, as ERRORLIST-031 says
+  (decision).
 - **ERRORLIST-028** (stage 1) — **Tooltip**: resting the pointer on a description or file that is cut off shows the
   whole text, or the full path, wrapped at 600 px (decision; the product cuts nothing off, so it shows none, observed).
   The text is passed through unchanged, but a row shows at most its first 1,000 characters and the tooltip 10,000
   (decision, 2026-12-19).
-- **ERRORLIST-029** (stage 3) — **Details**: a triangle before the glyph opens, under the row, the whole description on
-  as many lines as it needs, with the further lines of the message and the places it names (public documentation:
-  published screenshot for the triangle; the content is inferred). Only entries whose text has more to show have the
-  triangle: those with several lines, or with more than 120 characters. A line of the details goes across all columns
-  and is as tall as a row; a longer one goes on in the next after a space, and at most the first 10,000 characters are
-  shown, as in the tooltip. The places are those that the lines name themselves, as plain text. The lines cannot be
-  selected, are not copied, and the keys pass over them. A click on the triangle selects nothing; Right shows and Left
-  hides the details of the entry selected last, also while the column of the glyph is hidden. Several entries can show
-  their details. They stay while the entry does, through sorting, filters and groups, and are not kept when Rustide
-  ends (decision, 2026-12-29).
+- **ERRORLIST-029** (stage 3) — **Details**: a triangle before the glyph opens, under the row, the explanation that
+  belongs to the rule which found the entry (observed 2026-12-29). Only entries that came with an explanation have the
+  triangle: those of code analyzers can, those of the compilers and a message of several lines have none (observed). The
+  text begins left of the glyph and goes across all columns. It is not wrapped (observed): it stands on one line, or on
+  as many as it has itself, each as tall as a row, and one that does not fit ends with "..." and has a tooltip with all
+  of it (decision; the product lets the list be scrolled sideways). The limits of ERRORLIST-004 hold here too. A click on
+  the details selects the entry, whose fill covers them (observed); they are not copied, and the keys go over them. A
+  click on the triangle selects nothing; Right shows and Left hides the details of the entry selected last (observed),
+  also while the column of the glyph is hidden. Several entries can show their details. They stay while the entry does,
+  through sorting, filters and groups, and are not kept when Rustide ends (decision, 2026-12-29). Nothing that Rustide
+  runs gives an explanation yet, because the language host runs no code analyzers; until it does, no entry has the
+  triangle.
 - **ERRORLIST-030** (stage 2) — **Code link**: clicking a code, or F1 with an entry selected, opens its documentation
   page in the operating system's browser, when the entry came with an address or the code is one of the .NET compilers',
   SDK's or package manager's (public documentation for both ways). Other codes are plain text (decision). Nothing is
@@ -275,7 +291,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   toolbar, the columns, the rows on the screen with the text of each cell, the text of an empty list, the line about
   entries that were left out, and the context menu. The scope, order, filters, grouping and search of ERRORLIST-060 join
   the entries' state with the stage that brings them (decision, 2026-12-19). The row of a group has its text as `group`
-  and a line of details has it as `details`, whichever columns are shown. An agent that is not told a description
+  and a line of details has it as `details`, whichever columns are shown. A further line of a message (ERRORLIST-004) has
+  its text as the description and says `isFurtherLine`. An agent that is not told a description
   (MCPOPTIONS-054) is not told its details either: a line that a person has open has the reason in their place, and
   `error-list.toggle-details` refuses such an entry (decision, 2026-12-29).
 - **ERRORLIST-062** (stage 1) — The toolbar's controls are listed with command, tooltip, whether each is enabled and
@@ -351,3 +368,26 @@ product is still open.
    tooltip, as the operator confirmed (ERRORLIST-004).
 5. While a build runs, the product adds three dots to the window's title and tab, "Error List ...". Should Rustide?
    Default: no; the status bar shows the build.
+6. How do the details of an entry look, and which entries have them (ERRORLIST-029)?
+   **Observed 2026-12-29** (dark theme, 100%; captures in `plan/inspiration/observer-2026-12-29/`), with five errors of
+   the compiler, a warning of the compiler, a warning of a code analyzer (CA1822) and a warning of the build with three
+   lines:
+   - **Which have a triangle:** only the warning of the analyzer. Its details are the longer explanation that belongs to
+     the rule, not the text of the row. The compiler's entries have none. The message with three lines has none either:
+     its row shows all three lines and is 49 px high, 15 px from line to line, the other cells centered
+     (2026-12-29-18-09-12.png).
+   - **The triangle** stands in the first, narrow column, left of the glyph of the severity: closed an outline pointing
+     right, about 5 × 8 px from x = 27 (the window begins at x = 7); open a filled one of 6 × 6 px whose right angle is
+     at the lower right, #D6D6D6 (2026-12-29-18-09-34.png, 2026-12-29-18-09-33.png).
+   - **The details** stand under the row and belong to it: row and details are one block of 49 px, 20 px for the row and
+     29 for the one line of details. The text begins at x = 48, left of the glyph, in the ordinary font and color, and
+     goes across all columns. It does not wrap: in a narrower window it is cut off at the edge, and the list can be
+     scrolled sideways (2026-12-29-18-09-59.png).
+   - **Selection:** a click on the triangle opens the details and selects nothing (2026-12-29-18-09-19.png). Left and
+     Right then did nothing, and the first Down selected the first entry. A click on the row or on the details selects
+     the entry, and the fill #3D3D3D covers both (2026-12-29-18-09-38.png). The pointer stays an arrow over the details.
+   - **Keys:** with the entry selected Left hides the details and Right shows them again; Down goes over them to the
+     next entry (2026-12-29-18-09-34.png, 2026-12-29-18-09-35.png, 2026-12-29-18-09-37.png).
+   - *Settled 2026-12-29:* ERRORLIST-004 and ERRORLIST-029 follow this. Before, a message of several lines or of more
+     than 120 characters had the triangle, and the details repeated the message.
+   - Not looked at: what copying an entry with its details open gives, and an entry with a very long text of one line.

@@ -45,6 +45,7 @@ impl LiveReport {
             place: Some(EntryPlace { path: path.to_path_buf(), start: position(diagnostic.range.start), end: position(diagnostic.range.end) }),
             tool: None,
             help_address: diagnostic.help_address.as_deref().map(str::to_owned),
+            explanation: None,
         }
     }
 }

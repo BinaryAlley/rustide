@@ -361,6 +361,7 @@ fn add_messages(shell: &FolderShell, names: &[&str]) -> Result<Vec<String>, &'st
             place: Some(EntryPlace { path, start: Some(SourcePosition { line: 1, column: None }), end: None }),
             tool: None,
             help_address: None,
+            explanation: None,
         });
     }
     source.publish();

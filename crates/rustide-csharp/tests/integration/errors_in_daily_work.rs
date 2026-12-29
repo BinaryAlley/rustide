@@ -245,6 +245,7 @@ fn open_file_when_the_path_is_spelled_with_other_capitals_should_list_an_error_o
         place: Some(EntryPlace { path: shell.shell.path_of("Use.cs"), start: Some(start), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     });
     source.publish();
     let spelled = shell.shell.path_of("Use.cs").to_string_lossy().to_uppercase();
