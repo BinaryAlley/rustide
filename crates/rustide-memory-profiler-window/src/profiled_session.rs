@@ -11,6 +11,8 @@ pub(crate) enum SessionOrigin {
     Attached,
     /// Rustide debugs it (MEMPROF-010).
     Debugged,
+    /// There is no program, because the snapshot was opened from a file (MEMPROF-102).
+    File,
 }
 
 /// Whether the program can still be asked.
@@ -41,7 +43,7 @@ impl ProfiledSession {
     /// Returns whether the program can still be asked.
     pub(crate) fn connection(&self) -> SessionConnection {
         match self.memory.check_can_take() {
-            Err(MemorySessionError::ProgramEnded) => SessionConnection::Ended,
+            Err(MemorySessionError::ProgramEnded | MemorySessionError::FromFile) => SessionConnection::Ended,
             Err(MemorySessionError::Detached) => SessionConnection::Detached,
             _ => SessionConnection::Attached,
         }
@@ -63,6 +65,7 @@ impl ProfiledSession {
         let origin = match self.origin {
             SessionOrigin::Attached => "attached",
             SessionOrigin::Debugged => "debugged",
+            SessionOrigin::File => "file",
         };
         let connection = match self.connection() {
             SessionConnection::Attached => "attached",

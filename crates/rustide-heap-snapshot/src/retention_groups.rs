@@ -153,9 +153,7 @@ impl RetentionGroups {
         }
         meter.finish();
         let mut members = NumberGroupsBuffer::by_key(&keys, groups.len(), progress)?;
-        for member in &mut members.members {
-            *member = read(&chosen, *member);
-        }
+        members.members = collected(members.members.iter().map(|member| read(&chosen, *member)), chosen.len())?.into();
         let size = |group: &RetentionGroup| (group.total.bytes, group.total.object_count);
         groups.sort_by(|left, right| size(right).cmp(&size(left)).then(left.entry.cmp(&right.entry)));
         Ok(Self { groups, members })

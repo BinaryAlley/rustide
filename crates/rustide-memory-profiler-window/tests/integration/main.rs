@@ -16,6 +16,7 @@ mod profiler_window;
 mod programs;
 mod shop_language;
 mod similar_retention;
+mod snapshot_files;
 mod snapshots;
 mod source_limits_for_agents;
 mod tables;

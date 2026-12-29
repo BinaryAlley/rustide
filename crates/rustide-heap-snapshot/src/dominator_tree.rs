@@ -1,8 +1,8 @@
 //! The [`DominatorTree`] type.
 
 use crate::{
-    AnalysisProgress, HeapObjects, HeapRoots, HeapSnapshotError, NumberGroups, ObjectNumber, ObjectSet, ObjectSizes, RootKind, SnapshotPart, TypeNumber,
-    TypeTotal,
+    AnalysisProgress, HeapObjects, HeapRoots, HeapSnapshotError, NumberArray, NumberGroups, ObjectNumber, ObjectSet, ObjectSizes, RootKind, SnapshotPart,
+    TypeNumber, TypeTotal,
     analysis_progress::WorkMeter,
     dominator_search::DominatorSearch,
     memory_room::{collected, filled, push_into},
@@ -306,13 +306,13 @@ pub enum DirectDominator {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DominatorTreeBuffer {
     /// The direct dominator of each object. The number of objects stands for the roots, and the largest number for an object that nothing holds.
-    pub dominators: Vec<u32>,
+    pub dominators: NumberArray<u32>,
     /// The held objects in the order of the tree.
-    pub order: Vec<u32>,
+    pub order: NumberArray<u32>,
     /// For each place in the order, where what its object retains ends.
-    pub ends: Vec<u32>,
+    pub ends: NumberArray<u32>,
     /// The retained size of each object in bytes.
-    pub retained_sizes: Vec<u64>,
+    pub retained_sizes: NumberArray<u64>,
 }
 
 impl DominatorTreeBuffer {
@@ -356,19 +356,19 @@ impl DominatorTreeBuffer {
     fn arrange(search: &SearchOrder, dominators: &[u32], sizes: &ObjectSizes<'_>, meter: &mut WorkMeter<'_>) -> Result<Self, HeapSnapshotError> {
         let (count, held_count) = (sizes.object_count(), search.held_count());
         let last = to_number(held_count);
-        let (dominator_entries, order, ends) = (filled(UNHELD, count)?, filled(0, held_count)?, filled(0, held_count)?);
-        let mut buffer = Self { dominators: dominator_entries, order, ends, retained_sizes: filled(0, count)? };
+        let (mut dominator_entries, mut order, mut ends) = (filled(UNHELD, count)?, filled(0, held_count)?, filled(0, held_count)?);
+        let mut retained_sizes = filled(0, count)?;
         // First how many objects each retains, itself included.
         let mut places = filled(1_u32, held_count.saturating_add(1))?;
         for number in (1..=last).rev() {
             let (object, dominator) = (read(&search.objects, number), read(dominators, number));
             let retained_count = read(&places, number).saturating_add(read(&places, dominator));
             write(&mut places, dominator, retained_count);
-            let size = buffer.add_size(object, sizes.size_of(ObjectNumber::new(object)));
+            let size = add_size(&mut retained_sizes, object, sizes.size_of(ObjectNumber::new(object)));
             let holder = if dominator == 0 { to_number(count) } else { read(&search.objects, dominator) };
-            write(&mut buffer.dominators, object, holder);
+            write(&mut dominator_entries, object, holder);
             if dominator != 0 {
-                buffer.add_size(holder, size);
+                add_size(&mut retained_sizes, holder, size);
             }
             meter.advance(1)?;
         }
@@ -380,19 +380,19 @@ impl DominatorTreeBuffer {
             let end = place.saturating_add(read(&places, number));
             write(&mut places, dominator, end);
             write(&mut places, number, place.saturating_add(1));
-            write(&mut buffer.order, place, read(&search.objects, number));
-            write(&mut buffer.ends, place, end);
+            write(&mut order, place, read(&search.objects, number));
+            write(&mut ends, place, end);
             meter.advance(1)?;
         }
-        Ok(buffer)
+        Ok(Self { dominators: dominator_entries.into(), order: order.into(), ends: ends.into(), retained_sizes: retained_sizes.into() })
     }
+}
 
-    /// Adds `size` to the retained size of `object`, which it returns.
-    fn add_size(&mut self, object: u32, size: u64) -> u64 {
-        let Some(sum) = self.retained_sizes.get_mut(to_place(object)) else { return 0 };
-        *sum = sum.saturating_add(size);
-        *sum
-    }
+/// Adds `size` to the one of `object` in `retained_sizes`, which it returns.
+fn add_size(retained_sizes: &mut [u64], object: u32, size: u64) -> u64 {
+    let Some(sum) = retained_sizes.get_mut(to_place(object)) else { return 0 };
+    *sum = sum.saturating_add(size);
+    *sum
 }
 
 /// Checks that a part of a snapshot is as long as those that it belongs to.

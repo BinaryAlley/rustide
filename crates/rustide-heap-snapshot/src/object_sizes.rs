@@ -1,7 +1,7 @@
 //! The [`ObjectSizes`] type.
 
 use crate::{
-    AnalysisProgress, HeapSnapshotError, ObjectNumber, SnapshotPart,
+    AnalysisProgress, HeapSnapshotError, NumberArray, ObjectNumber, SnapshotPart,
     memory_room::{push_into, room_for},
     numbers::{to_number, to_place},
 };
@@ -96,11 +96,11 @@ impl<'snapshot> ObjectSizes<'snapshot> {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ObjectSizesBuffer {
     /// The size of each object, or the largest number for a large one.
-    pub sizes: Vec<u32>,
+    pub sizes: NumberArray<u32>,
     /// The objects with large sizes, in order.
-    pub large_objects: Vec<u32>,
+    pub large_objects: NumberArray<u32>,
     /// Their sizes.
-    pub large_sizes: Vec<u64>,
+    pub large_sizes: NumberArray<u64>,
 }
 
 impl ObjectSizesBuffer {
@@ -111,21 +111,21 @@ impl ObjectSizesBuffer {
     /// Returns a [`HeapSnapshotError`] when all sizes together are too large, there is too little memory, or `progress` is canceled.
     pub fn new(sizes: &[u64], progress: &AnalysisProgress) -> Result<Self, HeapSnapshotError> {
         let mut meter = progress.begin(sizes.len())?;
-        let mut buffer = Self { sizes: room_for(sizes.len())?, large_objects: Vec::new(), large_sizes: Vec::new() };
+        let (mut short_sizes, mut large_objects, mut large_sizes) = (room_for(sizes.len())?, Vec::new(), Vec::new());
         let mut total = 0_u64;
         for (place, size) in sizes.iter().enumerate() {
             let short = u32::try_from(*size).unwrap_or(LARGE);
             if short == LARGE {
-                push_into(&mut buffer.large_objects, to_number(place))?;
-                push_into(&mut buffer.large_sizes, *size)?;
+                push_into(&mut large_objects, to_number(place))?;
+                push_into(&mut large_sizes, *size)?;
             }
-            buffer.sizes.push(short);
+            short_sizes.push(short);
             total = total.saturating_add(*size);
             meter.advance(1)?;
         }
         check_total(total)?;
         meter.finish();
-        Ok(buffer)
+        Ok(Self { sizes: short_sizes.into(), large_objects: large_objects.into(), large_sizes: large_sizes.into() })
     }
 
     /// Returns the sizes. Arrays that were worked out by this crate fit together; others are checked by [`ObjectSizes::new`].

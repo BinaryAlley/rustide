@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::{
-    AnalysisProgress, HeapSnapshotError, ObjectAddresses, ObjectNumber, ObjectSizes, ObjectSizesBuffer, SnapshotPart, TypeNumber,
+    AnalysisProgress, HeapSnapshotError, NumberArray, ObjectAddresses, ObjectNumber, ObjectSizes, ObjectSizesBuffer, SnapshotPart, TypeNumber,
     number_groups::check_numbers,
     numbers::{to_count, to_number, to_place},
 };
@@ -110,7 +110,7 @@ pub struct HeapObjectsBuffer {
     /// The address of each object.
     addresses: Arc<ObjectAddresses>,
     /// The type of each object.
-    types: Vec<u32>,
+    types: NumberArray<u32>,
     /// The size of each object.
     sizes: ObjectSizesBuffer,
     /// How many types there are.
@@ -125,11 +125,12 @@ impl HeapObjectsBuffer {
     /// Returns the errors of [`HeapObjects::new`].
     pub fn new(
         addresses: Arc<ObjectAddresses>,
-        types: Vec<u32>,
+        types: impl Into<NumberArray<u32>>,
         sizes: ObjectSizesBuffer,
         type_count: usize,
         progress: &AnalysisProgress,
     ) -> Result<Self, HeapSnapshotError> {
+        let types = types.into();
         HeapObjects::new(addresses.as_slice(), &types, sizes.as_sizes(), type_count, progress)?;
         Ok(Self { addresses, types, sizes, type_count })
     }
@@ -137,6 +138,16 @@ impl HeapObjectsBuffer {
     /// Returns the objects.
     pub fn as_objects(&self) -> HeapObjects<'_> {
         HeapObjects { addresses: self.addresses.as_slice(), types: &self.types, sizes: self.sizes.as_sizes(), type_count: self.type_count }
+    }
+
+    /// Returns the address of each object by its number.
+    pub fn addresses(&self) -> &[u64] {
+        self.addresses.as_slice()
+    }
+
+    /// Returns the arrays with the size of each object, to be written to a file.
+    pub const fn size_arrays(&self) -> &ObjectSizesBuffer {
+        &self.sizes
     }
 
     /// Returns the type of each object by its number.

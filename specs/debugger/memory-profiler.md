@@ -133,6 +133,8 @@ Each stage is useful by itself.
   heading and that of a row have Show Columns with a check mark for each shown column. The first column, Type or Name, says
   what a row is and cannot be hidden. It takes the rest of the width and never gets narrower than about 200 pixels, so that
   it can be read in a narrow document too; the list then scrolls to the side (decision, 2026-12-25).
+  The dominators and the groups of similar objects have theirs in `memory-profiler.dominator-columns` and
+  `memory-profiler.similar-retention-columns` (decision, 2026-12-29).
 
 ### Choosing a program
 
@@ -267,6 +269,9 @@ Each stage is useful by itself.
   that of MEMPROF-041 with a line that says why.
 - **MEMPROF-045** (stage 2) — **With a snapshot of another session**, such as one before a change to the code, from a file (documented P15):
   always by type, matched by the full name of the type and its assembly without its version (decision).
+  The snapshot comes into the session with **Add from File** in the bar of the session, by `memory-profiler.add-file`, and is
+  a tile like the others. The events of the runtime tell no assembly, so types are the same when their full names are, and a
+  type without a name is never the same as another. The one that was taken first is the older one (decision, 2026-12-29).
 
 ### One snapshot: the list of types
 
@@ -405,10 +410,13 @@ Each stage is useful by itself.
 - **MEMPROF-070** (stage 2) — **The view** (documented P6; picture P23): a chart at the left, a tree at the right. The tree has
   Type, with the number of objects of a group, Retained Bytes and Retained Objects. Dominators of one type below the same
   parent are one row, such as "String × 37,000" (picture P23). The first row is the whole set.
+  Opening a row below which nothing is, with Enter or a double click, opens its objects (decision, 2026-12-29).
 - **MEMPROF-071** (stage 2) — **The chart** is made of rings around the size of the whole: each ring is one level of the tree,
   the angle of an arc is the size that it retains (documented P6). Buttons above it change it into bars below each other
   with the same meaning (documented P6, P23). Arcs below half a degree are drawn together as one gray arc (decision). The
   colors come from the theme, and the tree shows the same color at the row (picture P23).
+  The chart has at most eight levels, and what is too small to be seen stands together in one gray part at the end of its
+  level. The colors go by the place in the chart and mean nothing else (decision, 2026-12-29).
 - **MEMPROF-072** (stage 2) — **Chart and tree go together** (documented P6): a click on an arc selects its row in the tree,
   opened down to it, and the reverse. Only This Path leaves the rows from the top to the selected one. Double-click makes
   an arc or a row the middle of the chart; a click on the middle goes one level back.
@@ -502,10 +510,17 @@ Each stage is useful by itself.
     questions come again (QUESTION-022).
   - **Closing the solution** asks nothing about snapshots: the document shows no file, so it stays with them
     (RECENTSLN-008; decision, 2026-12-25).
+  A snapshot is written to its file when everything about it is known, as the last stage of its work, which can be canceled
+  as the others. One whose retained sizes are missing for lack of memory, or whose file cannot be written, stays in memory,
+  and only then closing asks (decision, 2026-12-29).
 - **MEMPROF-101** (stage 2) — **Kept for a while** (documented P21). Snapshots of closed sessions stay in that folder. The oldest
   go first when all together are larger than `memory-profiler.storage-limit` (at first 20 GB; 0 keeps none), and those
   that were not opened for `memory-profiler.storage-days` (at first 30) go too. `memory-profiler.storage-folder` moves the
   folder. The document without a session lists them, with program, date and size (decision).
+  The document without a session lists them below the programs, and `memory-profiler.open-kept` opens one. Only files with
+  the names that Rustide gives (`snapshot-`, three numbers and `.rtsnapshot`) are listed or deleted, so that the folder can be
+  one of the user with other files. What is open stays. The limits are looked at after the settings were read at the start, and
+  after each snapshot. The three settings are on no page of the options window yet (decision, 2026-12-29).
 - **MEMPROF-107** (stage 1) — **Free space**: before a snapshot Rustide checks the drive, and refuses when less than 1 GB is
   free. That is before the program is asked for anything. While events arrive Rustide checks again after each 64 MB that it has
   written, and stops when less than 1 GB is left. 1 GB is 1,024 MB of 1,024 KB, and exactly that much is enough. The tile says that too
@@ -513,6 +528,10 @@ Each stage is useful by itself.
 - **MEMPROF-102** (stage 2) — **Save As** writes one snapshot to one file with the ending `.rtsnapshot`, which Rustide opens like
   any file, also on another computer or system (documented P21 for giving it to others). It holds the names of types and
   fields, and values when they were taken, which the dialog says (decision).
+  The dialog for a new file is that of the operating system and can say nothing more, so the status bar says it after the file
+  was written. **Save As...** is in the menu of a tile (`memory-profiler.save-snapshot`), and a link below the programs opens a
+  file (`memory-profiler.open-file`). A snapshot from a file has a document of its own without a program; deleting it there
+  leaves the file of the user alone (decision, 2026-12-29).
 - **MEMPROF-103** (stage 2) — **`.gcdump` files** open as a snapshot (N1, N6). They can lack generations, and their roots are
   groups with names (N6); the views that need more are dimmed. Files of versions before 8 are refused with a line that says
   so (N6 for the versions; decision).
@@ -609,6 +628,7 @@ Each stage is useful by itself.
   All roots hang below one that is made up, and an object that two of them hold is directly below it (decision).
 - **MEMPROF-123** (stage 2) — **The file** begins with a name, a version and a table of its parts, each with its place, length,
   number of entries and a checksum. An unknown version is refused; an unknown part is skipped (decision).
+  The format is that of ADR 0009.
 - **MEMPROF-124** (stage 1 for the stream, stage 2 for files) — **Nothing that arrives is believed**, neither from a program nor
   from a file (decision; as `rustide-process-diagnostics` does). Every place and length is checked against the size of the
   file before it is used, every number of an object or a type against how many there are; the starts of references must
@@ -703,6 +723,7 @@ Each stage is useful by itself.
   person either.
 - **MEMPROF-146** (stage 2) — **Files of an agent** are only in the folders it may use, for opening and saving (AGENTS.md rule
   63). The folder of MEMPROF-101 is closed to it as a folder; it reaches those snapshots through the commands (decision).
+  A path that a command gets has to end with `.rtsnapshot` (decision, 2026-12-29).
 
 - **MEMPROF-147** (stage 1) — **What each command needs from an agent** (decision, 2026-12-25). The permission is looked at before
   anything else, so a refusal is the same whatever the arguments are and whatever is open (MCPOPTIONS-040).

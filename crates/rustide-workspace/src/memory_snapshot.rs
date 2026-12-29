@@ -1,8 +1,11 @@
 //! The [`MemorySnapshot`] and [`MemorySnapshotState`] types.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
-use crate::{KeptHeap, MemorySnapshotError, MemorySnapshotId, MemorySnapshotProgress, snapshot_work::SnapshotWork};
+use crate::{KeptHeap, MemorySnapshotError, MemorySnapshotId, MemorySnapshotProgress, snapshot_file::SnapshotFile, snapshot_work::SnapshotWork};
 
 /// A snapshot of the memory of a program: a tile in the list (MEMPROF-030).
 #[derive(Debug)]
@@ -25,6 +28,12 @@ pub struct MemorySnapshot {
     pub(crate) missing_before: Option<u64>,
     /// Why the last attempt to work out the retained sizes all the same has failed, if it has.
     pub(crate) attempt_error: Option<MemorySnapshotError>,
+    /// When it was taken.
+    pub(crate) taken_at: SystemTime,
+    /// Its file, if it has one.
+    pub(crate) file: Option<Arc<SnapshotFile>>,
+    /// Whether it was opened from a file, so that its types have other numbers than those of the session.
+    pub(crate) is_opened: bool,
 }
 
 /// Whether a snapshot is ready.
@@ -72,6 +81,26 @@ impl MemorySnapshot {
     /// Returns why the last attempt to work out the retained sizes all the same has failed, which leaves the snapshot as it was (MEMPROF-125).
     pub const fn attempt_error(&self) -> Option<&MemorySnapshotError> {
         self.attempt_error.as_ref()
+    }
+
+    /// Returns when it was taken.
+    pub const fn taken_at(&self) -> SystemTime {
+        self.taken_at
+    }
+
+    /// Returns whether it is in a file, so that nothing is lost when its session is closed (MEMPROF-100).
+    pub const fn is_in_file(&self) -> bool {
+        self.file.is_some()
+    }
+
+    /// Returns whether it was opened from a file (MEMPROF-045, MEMPROF-102).
+    pub const fn is_opened(&self) -> bool {
+        self.is_opened
+    }
+
+    /// Returns whether deleting it deletes a file. That of the user stays.
+    pub fn is_file_deleted(&self) -> bool {
+        self.file.as_ref().is_some_and(|file| file.is_kept())
     }
 
     /// Returns the heap, as soon as the snapshot can be opened.

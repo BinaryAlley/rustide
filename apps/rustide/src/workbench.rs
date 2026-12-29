@@ -193,7 +193,11 @@ impl Workbench {
 
 /// Starts the profiler that reaches the programs of this computer.
 fn real_profiler() -> MemoryProfiler {
-    MemoryProfiler::start(env::temp_dir())
+    let profiler = MemoryProfiler::start(env::temp_dir());
+    if let Some(folder) = local_state_folder() {
+        profiler.set_default_storage_folder(folder.join("memory-snapshots"));
+    }
+    profiler
 }
 
 /// Registers what adds projects to the open solution of `solution` and creates new ones, with hosts that are started with `host_options`.
@@ -272,7 +276,7 @@ pub fn start_desktop(
     WindowLayout::follow(app, &workbench.docking);
     SolutionDocuments::start(app, &workbench.solution, &workbench.documents);
     UnsavedWork::start(app, &workbench.solution, &workbench.documents);
-    workbench.memory_profiler.read(app).start();
+    workbench.memory_profiler.update(app, |profiler, context| profiler.start(context));
     let layout_loaded = WindowLayout::loaded(app);
     // Read while the layout is, so that the main window hardly ever waits for it.
     let icon_loaded = if windows_bring_an_icon() { ProgramIcon::load(app, assets_folder()) } else { Task::ready(()) };

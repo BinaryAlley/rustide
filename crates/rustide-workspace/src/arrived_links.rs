@@ -102,7 +102,7 @@ impl ArrivedLinks {
         let holders = references.as_groups().reversed(object_count, progress)?;
         let pinned = ObjectSet::of_chosen(object_count, self.pinned.into_iter().map(Ok))?;
         let unknown_address_count = resolved.unknown_address_count.saturating_add(self.lost_root_count);
-        Ok(KeptLinks { references, holders, roots, pinned, static_fields: self.static_fields, distances, unknown_address_count })
+        Ok(KeptLinks { references, holders, roots, pinned, static_fields: self.static_fields, distances: distances.into(), unknown_address_count })
     }
 
     /// Takes in `root`, unless it holds nothing.

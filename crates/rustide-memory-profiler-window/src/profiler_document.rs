@@ -4,27 +4,29 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Task, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
-use rustide_commands::{CommandId, Guarded};
+use rustide_commands::{CommandArguments, CommandId, Guarded};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DocumentView, READ_PROGRAM_OUTPUT, SplitAxis, ToolWindowTab, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout,
-    ViewSplitStyle, command_tooltip, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
+    ViewSplitStyle, command_tooltip, group_digits, local_time_text, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
 };
 use serde_json::{Map, Value, json};
 
 use crate::{
+    command_link::command_link,
     dominator_view::DominatorView,
     holding_view::{DrawnObject, HoldingView},
     memory_analysis::{MemoryAnalysis, NO_SESSION, TITLE},
     overview_view::OverviewView,
-    profiled_session::{ProfiledSession, SessionConnection},
+    profiled_session::{ProfiledSession, SessionConnection, SessionOrigin},
     profiler_commands::{DETACH, MOVE_SPLITTER, PROFILER_ICON},
     profiler_view::ProfilerView,
     program_list::{NOT_LISTED, ProgramList},
     similar_view::SimilarView,
     snapshot_commands::{SHOW_COMPARISON, SHOW_OBJECTS, SHOW_TYPES, SHOW_WHAT_HOLDS_IT, TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON},
+    snapshot_files::{ADD_FILE, OPEN_FILE, OPEN_KEPT, kept_name},
     snapshot_list::SnapshotList,
     table_kind::TableKind,
     table_view::TableView,
@@ -157,7 +159,7 @@ impl ProfilerDocument {
     }
 
     /// Returns the choice of a program: what this is for, the list, and what is not in it (MEMPROF-004, MEMPROF-011, MEMPROF-012).
-    fn render_programs(&self, programs: &ProgramList, theme: &Theme) -> AnyElement {
+    fn render_programs(&self, programs: &ProgramList, theme: &Theme, app: &App) -> AnyElement {
         let gap = to_pixels(theme.metrics.list_cell_inset);
         let line = |selector: &'static str, text: String| div().debug_selector(|| selector.to_owned()).flex_none().p(gap).child(text);
         let problem = programs.problem().map(|text| line("memory-profiler-problem", text.to_owned()));
@@ -170,7 +172,30 @@ impl ProfilerDocument {
             .children(problem)
             .child(div().flex_1().min_h_0().child(self.table.clone()))
             .child(note)
+            .children(self.render_kept(theme, app))
+            .child(div().flex_none().flex().p(gap).child(command_link(OPEN_FILE, "link", "Open a snapshot file...", CommandArguments::default(), theme, app)))
             .into_any_element()
+    }
+
+    /// Returns the kept snapshots of earlier sessions below the programs, each with its program, when it was taken and its size, if there are any
+    /// (MEMPROF-101).
+    fn render_kept(&self, theme: &Theme, app: &App) -> Option<AnyElement> {
+        let kept = &self.analysis.read(app).kept;
+        if kept.is_empty() {
+            return None;
+        }
+        let gap = to_pixels(theme.metrics.list_cell_inset);
+        let rows = kept.iter().map(|stored| {
+            let name = kept_name(stored);
+            let link = command_link(OPEN_KEPT, &name, &stored.name, CommandArguments::default().with("kept", &name), theme, app);
+            let facts =
+                format!("{}, {}, {} bytes", stored.program, local_time_text(stored.taken_at).unwrap_or_default(), group_digits(&stored.bytes.to_string()));
+            div().flex().gap(gap).child(link).child(div().truncate().text_color(to_color(theme.colors.text_secondary)).child(facts))
+        });
+        let list = div().id("memory-profiler-kept").debug_selector(|| "memory-profiler-kept".to_owned()).flex_1().min_h_0().overflow_y_scroll().px(gap);
+        let heading = div().flex_none().p(gap).child("Snapshots of earlier sessions");
+        let part = div().flex_1().min_h_0().flex().flex_col().border_t_1().border_color(to_color(theme.colors.pane_border));
+        Some(part.child(heading).child(list.children(rows)).into_any_element())
     }
 }
 
@@ -178,6 +203,7 @@ impl ProfilerDocument {
 fn render_session_bar(session: &ProfiledSession, theme: &Theme, app: &App) -> AnyElement {
     let program = session.memory.program();
     let ending = match session.connection() {
+        _ if session.origin == SessionOrigin::File => " (from a file)",
         SessionConnection::Attached => "",
         SessionConnection::Detached => " (detached)",
         SessionConnection::Ended => " (ended)",
@@ -205,7 +231,8 @@ fn session_items(session: &ProfiledSession, app: &App) -> Vec<ToolbarItem> {
     let tooltip = session.take_refusal().unwrap_or_else(|| TAKE_SNAPSHOT_TOOLTIP.to_owned());
     let take = ToolbarButton::new(TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON, tooltip).with_text("Take Snapshot");
     let detach = session.can_detach().then(|| ToolbarButton::new(DETACH, "detach-all", command_tooltip(DETACH, app)).with_text("Detach"));
-    [Some(take), detach].into_iter().flatten().map(ToolbarItem::Button).collect()
+    let add = ToolbarButton::new(ADD_FILE, "compare", command_tooltip(ADD_FILE, app)).with_text("Add from File");
+    [Some(take), Some(add), detach].into_iter().flatten().map(ToolbarItem::Button).collect()
 }
 
 /// Returns the views that the present subject of `analysis` can have, and the comparison at the end while there is one
@@ -297,8 +324,12 @@ impl Render for ProfilerDocument {
         let theme = ActiveTheme::of(context);
         let analysis = self.analysis.read(context);
         let bar = analysis.session().map(|session| render_session_bar(session, &theme, context));
-        let programs = analysis.programs().map(|programs| self.render_programs(programs, &theme));
+        let programs = analysis.programs().map(|programs| self.render_programs(programs, &theme, context));
         let session = analysis.session().map(|_| self.render_session(&theme, context));
+        let file_text = analysis.file_text.clone().map(|text| {
+            let line = div().debug_selector(|| "memory-profiler-file".to_owned()).p(to_pixels(theme.metrics.list_cell_inset));
+            line.child(text)
+        });
         div()
             .id("memory-profiler")
             .debug_selector(|| "memory-profiler".to_owned())
@@ -310,6 +341,7 @@ impl Render for ProfilerDocument {
             .text_color(to_color(theme.colors.text_primary))
             .children(bar)
             .children(programs)
+            .children(file_text)
             .children(session)
     }
 }

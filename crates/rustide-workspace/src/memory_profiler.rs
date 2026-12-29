@@ -8,13 +8,19 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use rustide_heap_snapshot::AnalysisProgress;
+use rustide_platform::{CheckedSave, ExpectedFile, write_whole_file_if_allowed};
 use rustide_process_diagnostics::SessionClock;
 
 use crate::{
-    MemorySession, ProfiledProgram, ProgramListing,
+    MemorySession, MemorySnapshotError, OpenedSnapshot, ProfiledProgram, ProgramListing, SnapshotCopy, SnapshotFileError, SnapshotStorageLimits,
+    StoredSnapshot,
     memory_tools::{MemoryTools, ProcessMemory},
+    read_snapshot::read_snapshot,
     snapshot_budget::SnapshotBudget,
+    snapshot_file::SnapshotFile,
     snapshot_folder::delete_leftovers,
+    snapshot_storage::SnapshotStorage,
 };
 
 /// The Memory Profiler: lists the running .NET programs and begins a session for one. Clones are the same profiler, and there is one for each running Rustide,
@@ -34,6 +40,8 @@ pub(crate) struct ProfilerCore {
     pub(crate) tools: MemoryTools,
     /// What the sessions may keep and do together.
     pub(crate) budget: Arc<SnapshotBudget>,
+    /// Where snapshots are kept.
+    pub(crate) storage: SnapshotStorage,
     /// The folder for temporary files.
     temporary_folder: PathBuf,
     /// The thread that deletes what a crash has left, until somebody has waited for it.
@@ -53,7 +61,7 @@ impl MemoryProfiler {
         let folder = temporary_folder.clone();
         let cleaning = thread::Builder::new().name("snapshot leftovers".to_owned()).spawn(move || delete_leftovers(&folder));
         let cleaning = cleaning.inspect_err(|error| tracing::warn!(%error, "leftovers of heap snapshots stay")).ok();
-        Self { core: Arc::new(ProfilerCore { tools, budget, temporary_folder, cleaning: Mutex::new(cleaning) }) }
+        Self { core: Arc::new(ProfilerCore { tools, budget, storage: SnapshotStorage::default(), temporary_folder, cleaning: Mutex::new(cleaning) }) }
     }
 
     /// Starts to list the running .NET programs of the user. This Rustide is not among them, and neither are the processes for whose numbers `is_left_out`
@@ -66,6 +74,77 @@ impl MemoryProfiler {
     /// goes.
     pub fn begin_session(&self, program: ProfiledProgram, clock: &SessionClock) -> MemorySession {
         MemorySession::new(Arc::clone(&self.core), program, clock.clone())
+    }
+
+    /// Tells where snapshots are kept when the user chose no other folder. Without this and without a choice none is kept.
+    pub fn set_default_storage_folder(&self, folder: PathBuf) {
+        self.core.storage.set_default_folder(folder);
+    }
+
+    /// Returns where snapshots are kept when the user chose no other folder.
+    pub fn default_storage_folder(&self) -> Option<PathBuf> {
+        self.core.storage.default_folder()
+    }
+
+    /// Writes `copy` to the file at `path` as a whole, or not at all (MEMPROF-102). Right before the file takes its place, `check` tells whether it still may.
+    /// This belongs on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemorySnapshotError`] when the file cannot be written, `check` has a reason against it, or `progress` is canceled.
+    pub fn save_snapshot(
+        &self,
+        copy: &SnapshotCopy,
+        path: &Path,
+        check: &dyn Fn() -> Result<(), String>,
+        progress: &AnalysisProgress,
+    ) -> Result<(), MemorySnapshotError> {
+        let unwritable = |reason: String| MemorySnapshotError::from(SnapshotFileError::Unwritable { reason });
+        check().map_err(unwritable)?;
+        let content = copy.write_in(self.core.clean_temporary_folder(), progress)?;
+        let saved = write_whole_file_if_allowed(None, path, content.bytes(), ExpectedFile::Anything, check);
+        match saved.map_err(|error| unwritable(error.to_string()))? {
+            CheckedSave::InPlace => Ok(()),
+            _ => Err(unwritable(check().err().unwrap_or_else(|| "it was not allowed any more".to_owned()))),
+        }
+    }
+
+    /// Keeps snapshots as `limits` say from now on (MEMPROF-101). Nothing is deleted before [`Self::clean_storage`] or the next snapshot.
+    pub fn set_storage(&self, limits: SnapshotStorageLimits) {
+        self.core.storage.set_limits(limits);
+    }
+
+    /// Deletes the kept snapshots that the limits do not allow. This belongs on a background thread.
+    pub fn clean_storage(&self) {
+        self.core.storage.clean();
+    }
+
+    /// Returns the kept snapshots, the one that was taken last at the beginning (MEMPROF-101). This belongs on a background thread.
+    pub fn stored_snapshots(&self) -> Vec<StoredSnapshot> {
+        self.core.storage.list()
+    }
+
+    /// Opens the snapshot in the file at `path` (MEMPROF-102). This reads all of it once to check it, so it belongs on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemorySnapshotError`] when there is no snapshot in it, it is damaged or too large, or `progress` is canceled (MEMPROF-124).
+    pub fn open_snapshot(&self, path: &Path, progress: &AnalysisProgress) -> Result<OpenedSnapshot, MemorySnapshotError> {
+        let file = self.core.storage.open(path)?;
+        let budget = &self.core.budget;
+        let (heap, mut description) = read_snapshot(&file, |objects, references| budget.reserve(objects, references).map(Arc::new), progress)?;
+        if let Some(name) = SnapshotFile::later_name(path).filter(|_| file.is_kept()) {
+            description.name = name;
+        }
+        Ok(OpenedSnapshot { heap, description, file })
+    }
+
+    /// Begins a session with the snapshot `opened` and without a program that could be asked (MEMPROF-102).
+    pub fn begin_session_with(&self, opened: OpenedSnapshot) -> MemorySession {
+        let mut session = MemorySession::new(Arc::clone(&self.core), opened.description.profiled_program(), SessionClock::start());
+        session.leave_program();
+        session.add_opened(opened);
+        session
     }
 
     /// Returns whether `program` has ended, also when another program has got its number since. This asks the operating system, so it belongs on a background

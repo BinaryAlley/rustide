@@ -119,6 +119,7 @@ mod node_key;
 mod node_kind;
 mod open_decision;
 mod open_expression;
+mod opened_snapshot;
 mod ordered_json;
 mod output_block;
 mod output_entry;
@@ -158,6 +159,7 @@ mod project_properties;
 mod project_references;
 mod project_revision;
 mod project_tree_builder;
+mod read_snapshot;
 mod recent_solution_change;
 mod recent_solutions_file;
 mod recovered_save;
@@ -190,7 +192,12 @@ mod slnx_addition;
 mod slnx_edits;
 mod slnx_reader;
 mod snapshot_budget;
+mod snapshot_description;
+mod snapshot_file;
+mod snapshot_file_table;
 mod snapshot_folder;
+mod snapshot_part_kind;
+mod snapshot_storage;
 mod snapshot_taker;
 mod snapshot_work;
 mod solution_configurations;
@@ -218,6 +225,7 @@ mod text_lines;
 mod unfinished_output;
 mod unhandled_exception;
 mod window_layout_file;
+mod written_snapshot;
 mod xml_elements;
 
 #[cfg(any(test, feature = "fixtures"))]
@@ -262,7 +270,8 @@ pub use error::{
     AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError,
     LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, PackageReferencesError, ProjectAdditionError,
     ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError,
-    SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
+    SettingsFileError, SharedBreakpointsFileError, SnapshotFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError,
+    WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -317,6 +326,7 @@ pub use new_item::{NewItem, check_item_name};
 pub use node_id::NodeId;
 pub use node_key::NodeKey;
 pub use node_kind::{DependencyGroupKind, NodeKind};
+pub use opened_snapshot::{OpenedSnapshot, SnapshotCopy};
 pub use output_block::OUTPUT_TAB_SIZE;
 pub use output_entry::OutputEntry;
 pub use output_limits::OutputLimits;
@@ -369,6 +379,7 @@ pub use severity::Severity;
 pub use shared_breakpoints_file::{SharedBreakpoints, SharedBreakpointsFile, shared_breakpoints_file_name};
 pub use shared_error_list::SharedErrorList;
 pub use similar_retention::SimilarRetention;
+pub use snapshot_storage::{SnapshotStorageLimits, StoredSnapshot};
 pub use solution_configurations::{ProjectMapping, ProjectSelection, SolutionConfigurations};
 pub use solution_entry::SolutionEntry;
 pub use solution_file::SolutionFile;

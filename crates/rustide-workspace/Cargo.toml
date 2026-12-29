@@ -13,6 +13,7 @@ fixtures = ["dep:rustide-testkit", "dep:tempfile", "rustide-process-diagnostics/
 
 [dependencies]
 async-channel.workspace = true
+bytemuck.workspace = true
 futures-channel.workspace = true
 getrandom.workspace = true
 hmac.workspace = true

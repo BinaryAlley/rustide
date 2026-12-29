@@ -13,7 +13,7 @@ use rustide_process_diagnostics::SessionClock;
 use rustide_user_interface::{ActiveTheme, ListSelection, group_digits};
 use rustide_workspace::{
     KeptHeap, MemoryComparison, MemoryProfiler, MemorySession, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId, ProfiledProgram,
-    ProgramListingEvent,
+    ProgramListingEvent, StoredSnapshot,
 };
 
 use crate::{
@@ -24,6 +24,7 @@ use crate::{
     profiler_view::ProfilerView,
     program_list::ProgramList,
     shown_table::ShownTable,
+    storage_settings::apply_storage,
     table_content::TableContent,
     table_kind::TableKind,
     table_menu::TableMenu,
@@ -50,9 +51,17 @@ pub(crate) struct MemoryAnalysis {
     /// The identifier of its document.
     pub(crate) path: PathBuf,
     /// The profiler.
-    profiler: MemoryProfiler,
+    pub(crate) profiler: MemoryProfiler,
     /// The running programs, until one is chosen.
     pub(crate) programs: Option<ProgramList>,
+    /// The kept snapshots of earlier sessions, for a document without one (MEMPROF-101).
+    pub(crate) kept: Vec<StoredSnapshot>,
+    /// The task that lists them.
+    pub(crate) listing_kept: Option<Task<()>>,
+    /// What stands in place of a session while its snapshot is read from a file, or why it could not be.
+    pub(crate) file_text: Option<String>,
+    /// The work that reads a file.
+    pub(crate) reading: Option<BackgroundWork>,
     /// The session, once there is one.
     pub(crate) session: Option<ProfiledSession>,
     /// The snapshots that are chosen for a comparison, at most two, the one that was chosen first at the beginning (MEMPROF-040).
@@ -96,9 +105,13 @@ impl MemoryAnalysis {
         let mut trail = Trail::default();
         trail.open(None, block);
         let metrics = ActiveTheme::of(context).metrics;
-        Self {
+        let mut analysis = Self {
             path,
             profiler,
+            kept: Vec::new(),
+            listing_kept: None,
+            file_text: None,
+            reading: None,
             programs: Some(programs),
             session: None,
             chosen: Vec::new(),
@@ -115,11 +128,13 @@ impl MemoryAnalysis {
             chart_form: ChartForm::default(),
             chart_share: metrics.memory_profiler_chart_fraction,
             groups_share: metrics.memory_profiler_groups_fraction,
-        }
+        };
+        analysis.list_kept(context);
+        analysis
     }
 
     /// Lets go of all tables, because the document was closed or began something else.
-    fn release_tables(&mut self, app: &mut App) {
+    pub(crate) fn release_tables(&mut self, app: &mut App) {
         self.opening = None;
         for block in mem::take(&mut self.trail).into_blocks() {
             block.release(app);
@@ -150,6 +165,7 @@ impl MemoryAnalysis {
     pub(crate) fn list_programs(&mut self, context: &mut Context<'_, Self>) {
         if let Some(programs) = &mut self.programs {
             programs.list_again(Self::list(&self.profiler, context));
+            self.list_kept(context);
             context.notify();
         }
     }
@@ -197,6 +213,11 @@ impl MemoryAnalysis {
     pub(crate) fn begin_session(&mut self, program: ProfiledProgram, origin: SessionOrigin, clock: &SessionClock, context: &mut Context<'_, Self>) {
         let watching = (origin == SessionOrigin::Attached).then(|| self.watch(program.clone(), context));
         let memory = self.profiler.begin_session(program, clock);
+        self.follow_memory(memory, origin, watching, context);
+    }
+
+    /// Makes `memory` the session, whose program came to it by `origin` and is looked at by `watching`, and follows its news.
+    pub(crate) fn follow_memory(&mut self, memory: MemorySession, origin: SessionOrigin, watching: Option<Task<()>>, context: &mut Context<'_, Self>) {
         let arriving = memory.news();
         let news = context.spawn(async move |analysis, task_context| {
             while let Ok(news) = arriving.recv().await {
@@ -259,6 +280,7 @@ impl MemoryAnalysis {
     pub(crate) fn check_can_detach(&self) -> Result<(), String> {
         let session = self.session.as_ref().ok_or(NOT_IN_SESSION)?;
         match (session.origin, session.connection()) {
+            (SessionOrigin::File, _) => Err("The snapshot comes from a file, so there is no program to let go of.".to_owned()),
             (SessionOrigin::Debugged, _) => Err("The program is debugged, so the debugger lets go of it.".to_owned()),
             (_, SessionConnection::Ended) => Err("The program has ended.".to_owned()),
             (_, SessionConnection::Detached) => Err("Rustide has let go of the program already.".to_owned()),
@@ -282,9 +304,11 @@ impl MemoryAnalysis {
         self.session.as_ref().map_or(&[], |session| session.memory.snapshots())
     }
 
-    /// Returns how many snapshots there are that can be opened and how large they are, or `None` without any (MEMPROF-100).
+    /// Returns how many snapshots there are that can be opened but are in no file, so that closing loses them, and how large they are, or `None` without any
+    /// (MEMPROF-100).
     pub(crate) fn kept_snapshots_text(&self) -> Option<String> {
-        let sizes: Vec<u64> = self.snapshots().iter().filter_map(MemorySnapshot::heap).map(|heap| heap.total().bytes).collect();
+        let sizes: Vec<u64> =
+            self.snapshots().iter().filter(|snapshot| !snapshot.is_in_file()).filter_map(MemorySnapshot::heap).map(|heap| heap.total().bytes).collect();
         let bytes = group_digits(&sizes.iter().fold(0, |sum: u64, size| sum.saturating_add(*size)).to_string());
         match sizes.len() {
             0 => None,
@@ -327,6 +351,7 @@ impl MemoryAnalysis {
     ///
     /// Returns why that is not possible now.
     pub(crate) fn take_snapshot(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        apply_storage(&self.profiler, context);
         self.session_to_change()?.take_snapshot().map_err(|error| sentence(&error))?;
         context.notify();
         Ok(())
@@ -454,8 +479,11 @@ impl MemoryAnalysis {
     /// Returns the two chosen snapshots, the older one first, once there are two (MEMPROF-040).
     pub(crate) fn chosen_pair(&self) -> Option<[&MemorySnapshot; 2]> {
         let [first, second] = <[MemorySnapshotId; 2]>::try_from(self.chosen.as_slice()).ok()?;
-        // A later snapshot has a larger number.
-        Some([self.snapshot(first.min(second)).ok()?, self.snapshot(first.max(second)).ok()?])
+        let (first, second) = (self.snapshot(first).ok()?, self.snapshot(second).ok()?);
+        // A later snapshot of the session has a larger number, but one from a file can have been taken before.
+        let has_opened = first.is_opened() || second.is_opened();
+        let is_in_order = if has_opened { (first.taken_at(), first.id()) < (second.taken_at(), second.id()) } else { first.id() < second.id() };
+        Some(if is_in_order { [first, second] } else { [second, first] })
     }
 
     /// Checks the box of the snapshot `id`, or takes that back. A third one takes the place of the one that was checked first (MEMPROF-040).

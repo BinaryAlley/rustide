@@ -50,7 +50,7 @@ fn by_key_and_reversed_when_the_memory_is_refused_should_return_the_error() {
     // Arrange
     let progress = AnalysisProgress::default();
     let too_many = usize::MAX / 8;
-    let empty = NumberGroupsBuffer { starts: vec![0], members: Vec::new() };
+    let empty = NumberGroupsBuffer { starts: vec![0].into(), members: Vec::new().into() };
 
     // Act
     let refused =

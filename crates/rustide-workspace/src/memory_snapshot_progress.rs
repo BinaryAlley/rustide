@@ -19,6 +19,8 @@ pub enum MemorySnapshotStage {
     LinkingObjects,
     /// It is worked out what holds each object, and with it the retained sizes.
     FindingHolders,
+    /// The snapshot is written to the file in which it is kept.
+    WritingFile,
 }
 
 /// How far the work on a snapshot is.

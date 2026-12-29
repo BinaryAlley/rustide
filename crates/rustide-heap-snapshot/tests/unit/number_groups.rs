@@ -47,19 +47,19 @@ fn new_when_arrays_do_not_fit_together_should_say_what_is_wrong() {
 #[test]
 fn reversed_when_called_should_tell_in_which_groups_each_member_is() {
     // Arrange
-    let buffer = NumberGroupsBuffer { starts: vec![0, 3, 4, 5], members: vec![2, 1, 2, 2, 0] };
+    let buffer = NumberGroupsBuffer { starts: vec![0, 3, 4, 5].into(), members: vec![2, 1, 2, 2, 0].into() };
 
     // Act
     let reversed = buffer.as_groups().reversed(3, &AnalysisProgress::default());
 
     // Assert
-    assert_eq!(reversed, Ok(NumberGroupsBuffer { starts: vec![0, 1, 2, 5], members: vec![2, 0, 0, 0, 1] }));
+    assert_eq!(reversed, Ok(NumberGroupsBuffer { starts: vec![0, 1, 2, 5].into(), members: vec![2, 0, 0, 0, 1].into() }));
 }
 
 #[test]
 fn reversed_when_canceled_should_return_canceled() {
     // Arrange
-    let buffer = NumberGroupsBuffer { starts: vec![0, 1], members: vec![0] };
+    let buffer = NumberGroupsBuffer { starts: vec![0, 1].into(), members: vec![0].into() };
     let progress = AnalysisProgress::default();
     progress.cancel();
 
@@ -76,7 +76,7 @@ fn by_key_when_called_should_put_equal_keys_together_in_their_order() {
     let groups = NumberGroupsBuffer::by_key(&[1, 0, 1, 3], 4, &AnalysisProgress::default());
 
     // Assert
-    assert_eq!(groups, Ok(NumberGroupsBuffer { starts: vec![0, 1, 3, 3, 4], members: vec![1, 0, 2, 3] }));
+    assert_eq!(groups, Ok(NumberGroupsBuffer { starts: vec![0, 1, 3, 3, 4].into(), members: vec![1, 0, 2, 3].into() }));
 }
 
 #[test]

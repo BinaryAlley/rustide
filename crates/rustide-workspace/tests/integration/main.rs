@@ -44,6 +44,7 @@ mod running_to_a_place;
 mod sample_solution_folder;
 mod settings_file;
 mod shared_breakpoints_file;
+mod snapshot_storage;
 mod solution_file;
 mod solution_file_fixture;
 mod solution_load;

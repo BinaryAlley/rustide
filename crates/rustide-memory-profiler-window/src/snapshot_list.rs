@@ -23,6 +23,7 @@ use crate::{
         SELECT_SNAPSHOT, TAKE_SNAPSHOT, WORK_OUT_RETAINED_SIZES,
     },
     snapshot_facts::{SnapshotSizes, left_out_text, problem_text, progress_text, sizes_before, standstill_text},
+    snapshot_files::SAVE_SNAPSHOT,
     trail_view::render_trail,
 };
 
@@ -310,6 +311,7 @@ fn tile_menu(snapshot: &MemorySnapshot, is_chosen: bool) -> Vec<MenuItem> {
         Some(row(CHOOSE_SNAPSHOT, "Compare").with_check_mark(is_chosen).available_when(can_open)),
         Some(row(BEGIN_RENAME, "Rename")),
         work_out,
+        Some(row(SAVE_SNAPSHOT, "Save As...").available_when(snapshot.heap().is_some_and(|heap| heap.unknown_address_count().is_some()))),
         cancel,
         Some(row(DELETE_SNAPSHOT, "Delete")),
     ];

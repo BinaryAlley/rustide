@@ -222,3 +222,13 @@ fn with_expansion_when_called_should_keep_the_expansion_and_leave_other_cells_wi
     assert_eq!((group.expansion(), group.is_under_group()), (RowExpansion::Collapsed, false));
     assert_eq!((place.expansion(), place.is_under_group()), (RowExpansion::None, true));
 }
+
+/// Covers MEMPROF-070: a row has the mark with the color of its part of the chart, and other cells have none.
+#[test]
+fn with_chart_mark_when_a_place_is_given_should_keep_it() {
+    // Act
+    let cell = ListCell::text("Order").with_chart_mark(3);
+
+    // Assert
+    assert_eq!((cell.chart_mark(), ListCell::text("Order").chart_mark()), (Some(3), None));
+}

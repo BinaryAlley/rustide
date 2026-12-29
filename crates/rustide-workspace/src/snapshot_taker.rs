@@ -7,7 +7,7 @@ use rustide_heap_snapshot::{DominatorTreeBuffer, HeapSnapshotError};
 use rustide_process_diagnostics::{HeapSnapshotEvent, SessionClock, ToldHeap};
 
 use crate::{
-    MemorySessionNews, MemorySnapshotError, MemorySnapshotStage, ProfiledProgram,
+    KeptHeap, MemorySessionNews, MemorySnapshotError, MemorySnapshotStage, ProfiledProgram,
     arrived_links::ArrivedLinks,
     arrived_objects::{ArrivedObjects, CountedObjects},
     kept_heap::{KeptLinks, KeptObjects, KeptTree},
@@ -16,6 +16,7 @@ use crate::{
     memory_tools::ProcessMemory,
     memory_watch::MemoryWatch,
     snapshot_budget::WorkSlot,
+    snapshot_description::SnapshotDescription,
     snapshot_folder::SnapshotFolder,
     snapshot_work::SnapshotWork,
 };
@@ -31,6 +32,8 @@ pub(crate) struct SnapshotTaker {
     pub(crate) news: Sender<MemorySessionNews>,
     /// The right to work on a snapshot.
     pub(crate) slot: WorkSlot,
+    /// What a person sees of the snapshot, as far as it is known before, if it can be kept (MEMPROF-100).
+    pub(crate) description: Option<SnapshotDescription>,
 }
 
 /// What a runtime has told, with the folder in which its file is. The file goes before the folder.
@@ -51,9 +54,10 @@ impl SnapshotTaker {
     }
 
     /// Works out the retained sizes of a snapshot that has all the rest, whether enough memory is free or not (MEMPROF-125).
-    pub(crate) fn work_out_retained_sizes(self, objects: &KeptObjects, links: &KeptLinks) {
+    pub(crate) fn work_out_retained_sizes(self, objects: &Arc<KeptObjects>, links: &Arc<KeptLinks>) {
         let tree = KeptTree::work_out(objects, links, self.work.analysis());
         let end = tree.map(|tree| SnapshotEnd::Complete(Arc::new(tree))).map_err(MemorySnapshotError::from);
+        let end = end.and_then(|end| self.store((objects, links), end, self.description.clone()));
         self.end(end);
     }
 
@@ -72,7 +76,35 @@ impl SnapshotTaker {
             self.tell(SnapshotNews::Opened { process_bytes, standstill, objects });
         })?;
         self.tell(SnapshotNews::Linked(Arc::clone(&links)));
-        self.find_holders(&objects, &links, &watch)
+        let end = self.find_holders(&objects, &links, &watch)?;
+        let standstill = u64::try_from(standstill.as_millis()).ok();
+        let description = self.description.clone().map(|known| SnapshotDescription { process_bytes, standstill, ..known });
+        self.store((&objects, &links), end, description)
+    }
+
+    /// Writes a snapshot that has ended as `end` to a file that stays, with `description`, when everything about it is known (MEMPROF-100). One that cannot be
+    /// written stays in memory, and closing its document asks.
+    fn store(
+        &self,
+        (objects, links): (&Arc<KeptObjects>, &Arc<KeptLinks>),
+        end: SnapshotEnd,
+        description: Option<SnapshotDescription>,
+    ) -> Result<SnapshotEnd, MemorySnapshotError> {
+        let (SnapshotEnd::Complete(tree), Some(description)) = (&end, description) else { return Ok(end) };
+        if self.core.storage.folder().is_none() {
+            return Ok(end);
+        }
+        self.work.begin_stage(MemorySnapshotStage::WritingFile);
+        let heap = KeptHeap { objects: Arc::clone(objects), links: Some(Arc::clone(links)), tree: Some(Arc::clone(tree)) };
+        match self.core.storage.keep(&heap, &description, self.work.analysis()) {
+            Ok(Some((heap, file))) => Ok(SnapshotEnd::Stored { heap, file }),
+            Ok(None) => Ok(end),
+            Err(_) if self.work.analysis().is_canceled() => Err(HeapSnapshotError::Canceled.into()),
+            Err(error) => {
+                tracing::warn!(%error, "a heap snapshot is not kept in a file");
+                Ok(end)
+            }
+        }
     }
 
     /// Has the runtime of `program` tell its objects into a new file.
@@ -148,7 +180,7 @@ impl SnapshotTaker {
 
     /// Ends the work and then tells the session about `end`, so that it can take the next snapshot when it knows.
     fn end(self, end: Result<SnapshotEnd, MemorySnapshotError>) {
-        let Self { core, work, news, slot } = self;
+        let Self { core, work, news, slot, .. } = self;
         let number = work.number();
         drop((slot, work, core));
         let end = end.unwrap_or_else(|error| {
