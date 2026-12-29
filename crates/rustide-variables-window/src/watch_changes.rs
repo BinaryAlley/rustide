@@ -3,11 +3,10 @@
 use std::mem;
 
 use gpui::{App, Context};
-use rustide_user_interface::{DebugPhase, DebugService, EffectsRule, SelectionChange, drop_in_background};
+use rustide_user_interface::{DebugPhase, DebugService, EffectsRule, SelectionChange};
 use rustide_workspace::{LONGEST_WATCH, MOST_WATCHES, characters_in_one_line};
 
 use crate::{
-    node_numbers::NodeId,
     variable_row::VariableRowKey,
     variables_service::VariablesService,
     variables_window_kind::VariablesWindowKind,
@@ -22,8 +21,14 @@ const ONLY_WITHOUT_RUNNING: &str = "The program is running. Watches can be chang
 /// Why a watch is not evaluated without a pause.
 const ONLY_IN_A_PAUSE: &str = "An expression can be evaluated only while the program is paused.";
 
+/// The most watches that are pasted at once (VARIABLES-113).
+const MOST_PASTED: usize = 100;
+
+/// Why nothing is added to a full window.
+const NO_ROOM: &str = "The window has room for 1,000 watches, and these would be more.";
+
 /// Why nothing is done with a row that is no watch.
-const ONLY_A_WATCH: &str = "Only a watch can be changed, moved, removed or evaluated, not a member of its value.";
+pub(crate) const ONLY_A_WATCH: &str = "Only a watch can be changed, moved, removed or evaluated, not a member of its value.";
 
 impl VariablesService {
     /// Returns the Watch that was used last.
@@ -42,9 +47,35 @@ impl VariablesService {
         let count = self.watches.lists.of(number).len();
         let index = before.map_or(Ok(count), |row| self.watch_index(number, row))?;
         if count >= MOST_WATCHES {
-            return Err("The window has 1,000 watches, and there is no room for more.".to_owned());
+            return Err(NO_ROOM.to_owned());
         }
-        self.insert_watch((number, index), expression, context);
+        self.insert_watches((number, index), vec![expression], context);
+        Ok(())
+    }
+
+    /// Adds a watch for each line on the clipboard with something in it to the end of the window `number`, and selects the first of them (VARIABLES-113).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was added: the program runs, there is no text on the clipboard, it has too many lines or a too long one, or the window has no room
+    /// for all.
+    pub(crate) fn paste_watches(&mut self, number: WatchNumber, context: &mut Context<'_, Self>) -> Result<(), String> {
+        check_lists_can_change(context)?;
+        let text = context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+        let filled = text.split(['\r', '\n']).filter(|line| !characters_in_one_line(line).all(char::is_whitespace));
+        let lines: Vec<&str> = filled.take(MOST_PASTED.saturating_add(1)).collect();
+        if lines.is_empty() {
+            return Err("There is no text on the clipboard.".to_owned());
+        }
+        if lines.len() > MOST_PASTED {
+            return Err("The text on the clipboard has more than 100 lines, so nothing was added.".to_owned());
+        }
+        let count = self.watches.lists.of(number).len();
+        if count.saturating_add(lines.len()) > MOST_WATCHES {
+            return Err(NO_ROOM.to_owned());
+        }
+        let expressions = lines.into_iter().map(expression_of).collect::<Result<Vec<String>, String>>()?;
+        self.insert_watches((number, count), expressions, context);
         Ok(())
     }
 
@@ -63,7 +94,7 @@ impl VariablesService {
         let expression = expression_of(text)?;
         let changed = self.watches.lists.of_mut(number).remove(index);
         self.let_go_of_watch(WatchPlace { window: number, id: changed.id }, context);
-        self.insert_watch((number, index), expression, context);
+        self.insert_watches((number, index), vec![expression], context);
         Ok(())
     }
 
@@ -82,7 +113,7 @@ impl VariablesService {
         // The rows below the one that was taken out have moved up.
         let index = to.map_or(list.len(), |place| if place > from { place.saturating_sub(1) } else { place });
         list.insert(index, moved);
-        self.finish_change(number, Some(id), context);
+        self.finish_change(number, VariableRowKey::Variable(id), context);
         Ok(())
     }
 
@@ -135,7 +166,7 @@ impl VariablesService {
     }
 
     /// Returns where the watch is in the list of the window `number` that has the row `key`.
-    fn index_of_key(&self, number: WatchNumber, key: VariableRowKey) -> Option<usize> {
+    pub(crate) fn index_of_key(&self, number: WatchNumber, key: VariableRowKey) -> Option<usize> {
         self.watches.lists.of(number).iter().position(|watch| VariableRowKey::Variable(watch.id) == key)
     }
 
@@ -143,7 +174,7 @@ impl VariablesService {
     fn selected_watches(&self, number: WatchNumber) -> Result<Vec<usize>, String> {
         let view = self.view(VariablesWindowKind::Watch(number));
         let selected = view.selection.positions(&view.rows);
-        if selected.is_empty() {
+        if selected.into_iter().all(|position| position >= view.rows.filled_count()) {
             return Err("No watch is selected.".to_owned());
         }
         let list = self.watches.lists.of(number).iter().enumerate();
@@ -151,26 +182,28 @@ impl VariablesService {
         if indexes.is_empty() { Err(ONLY_A_WATCH.to_owned()) } else { Ok(indexes) }
     }
 
-    /// Puts a new watch of `expression` at `index` in the list of the window `number`, dims those with effects there, and selects the new one (VARIABLES-087).
-    fn insert_watch(&mut self, (number, index): (WatchNumber, usize), expression: String, context: &mut Context<'_, Self>) {
+    /// Puts new watches of `expressions` at `index` in the list of the window `number`, dims those with effects there, and selects the first of the new ones
+    /// (VARIABLES-087).
+    fn insert_watches(&mut self, (number, index): (WatchNumber, usize), expressions: Vec<String>, context: &mut Context<'_, Self>) {
         let is_of_newest_call = self.frame.as_ref().is_some_and(|frame| frame.is_newest);
-        let watch = self.watches.create(expression, if self.is_paused { WatchNeed::Run } else { WatchNeed::Look });
-        let (id, list) = (watch.id, self.watches.lists.of_mut(number));
+        let need = if self.is_paused { WatchNeed::Run } else { WatchNeed::Look };
+        let added: Vec<Watch> = expressions.into_iter().map(|expression| self.watches.create(expression, need)).collect();
+        let (first, list) = (added.first().map(|watch| watch.id), self.watches.lists.of_mut(number));
         for other in list.iter_mut() {
             other.leave_if_effectful(is_of_newest_call);
         }
-        list.insert(index, watch);
-        self.finish_change(number, Some(id), context);
+        list.splice(index..index, added);
+        self.finish_change(number, first.map_or(VariableRowKey::Empty, VariableRowKey::Variable), context);
     }
 
     /// Takes the watches at `indexes`, which go up, out of the list of the window `number`, and selects what takes the place of the first one, or else the
-    /// last.
+    /// last, or the empty row.
     fn take_watches_away(&mut self, number: WatchNumber, indexes: &[usize], context: &mut Context<'_, Self>) {
         let list = mem::take(self.watches.lists.of_mut(number));
         let (removed, kept): (Vec<_>, Vec<_>) = list.into_iter().enumerate().partition(|(index, _)| indexes.binary_search(index).is_ok());
         let kept: Vec<Watch> = kept.into_iter().map(|(_, watch)| watch).collect();
         let place = indexes.first().copied().unwrap_or_default().min(kept.len().saturating_sub(1));
-        let next = kept.get(place).map(|watch| watch.id);
+        let next = kept.get(place).map_or(VariableRowKey::Empty, |watch| VariableRowKey::Variable(watch.id));
         *self.watches.lists.of_mut(number) = kept;
         for (_, watch) in removed {
             self.let_go_of_watch(WatchPlace { window: number, id: watch.id }, context);
@@ -178,24 +211,21 @@ impl VariablesService {
         self.finish_change(number, next, context);
     }
 
-    /// Lets go of the evaluation and the open rows of the watch that was at `place`.
+    /// Lets go of the evaluation, the open rows and the text box of the watch that was at `place`.
     fn let_go_of_watch(&mut self, place: WatchPlace, context: &mut Context<'_, Self>) {
         self.abandon_watch(place, context);
+        if self.watch_box(place.window).is_some_and(|open| open.key == VariableRowKey::Variable(place.id)) {
+            self.close_box(place.window, context);
+        }
         self.watch_views.of_mut(place.window).expanded.remove(&place.id);
     }
 
-    /// Keeps and shows the list of the window `number` as it is now, has what is new in it evaluated, and selects the watch `selected`, or nothing.
-    fn finish_change(&mut self, number: WatchNumber, selected: Option<NodeId>, context: &mut Context<'_, Self>) {
+    /// Keeps and shows the list of the window `number` as it is now, has what is new in it evaluated, and selects the row `selected`.
+    fn finish_change(&mut self, number: WatchNumber, selected: VariableRowKey, context: &mut Context<'_, Self>) {
         self.remember_watches();
         self.evaluate_next(context);
         self.show_watch_windows([number], context);
-        let view = self.watch_views.of_mut(number);
-        let released = match selected {
-            Some(id) => view.selection.select(&view.rows, VariableRowKey::Variable(id), SelectionChange::Only),
-            None => view.selection.clear(),
-        };
-        drop_in_background(released, context);
-        self.use_window(VariablesWindowKind::Watch(number));
+        self.select_key(VariablesWindowKind::Watch(number), selected, SelectionChange::Only, context);
     }
 }
 
@@ -204,7 +234,7 @@ impl VariablesService {
 /// # Errors
 ///
 /// Returns that the program runs.
-fn check_lists_can_change(app: &App) -> Result<(), String> {
+pub(crate) fn check_lists_can_change(app: &App) -> Result<(), String> {
     match DebugService::phase(app) {
         DebugPhase::Stopped | DebugPhase::Paused => Ok(()),
         DebugPhase::Starting | DebugPhase::Running => Err(ONLY_WITHOUT_RUNNING.to_owned()),

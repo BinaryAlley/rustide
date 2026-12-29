@@ -47,6 +47,14 @@ impl VariablesWindowKind {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
+    /// Returns which Watch the window is, if it is one.
+    pub(crate) const fn watch(self) -> Option<WatchNumber> {
+        match self {
+            Self::Watch(number) => Some(number),
+            Self::Locals | Self::Autos => None,
+        }
+    }
+
     /// Returns what the tab and the title bar say.
     pub(crate) const fn title(self) -> &'static str {
         match self {

@@ -6,13 +6,19 @@ use rustide_user_interface::{CellTone, ColumnListContent, ColumnWidth, ListCell,
 
 use crate::{
     variable_column::VariableColumn,
-    variable_row::{RowContent, VariableRow},
+    variable_row::{RowContent, VariableRow, VariableRowKey},
     variable_rows::VariableRows,
 };
 
 /// The most characters of a text that a cell is given. It is more than a cell lays out, so that the cell still says that there are more, and so little that a
 /// text of a megabyte is as quick to draw as any other.
 const MOST_CHARACTERS_OF_A_CELL: usize = 2_000;
+
+/// What the tooltip of the button says that evaluates a watch again (VARIABLES-117).
+const EVALUATE_AGAIN: &str = "Evaluate this expression again. This runs code of the program and can change it.";
+
+/// What the tooltip of a dimmed watch says that has this button.
+const OUT_OF_DATE: &str = "This value is of an earlier moment. The button in the Value column evaluates the expression again.";
 
 /// Returns the columns, as wide as `metrics` say, and what the list shows in them.
 pub(crate) fn variables_content(metrics: &ThemeMetrics) -> ColumnListContent<VariableRows> {
@@ -67,10 +73,17 @@ fn cell(row: &VariableRow, column: VariableColumn, is_hexadecimal: bool) -> List
         (false, false) => CellTone::Usual,
     };
     let shown = ListCell::text(&row.shown_text(column, is_hexadecimal, MOST_CHARACTERS_OF_A_CELL)).with_tone(tone);
-    if column != VariableColumn::Name {
-        let button = row.watch.filter(|_| is_value).and_then(|mark| mark.button);
-        return if let Some(icon) = button { shown.with_button(icon) } else { shown };
+    if row.key == VariableRowKey::Empty {
+        return shown.italic();
     }
+    let waits = row.watch.is_some_and(|mark| mark.is_out_of_date && mark.button.is_some());
+    let shown = if waits { shown.explained(OUT_OF_DATE) } else { shown };
+    if column != VariableColumn::Name {
+        let Some(button) = row.watch.filter(|_| is_value).and_then(|mark| mark.button) else { return shown };
+        let with_button = shown.with_button(button.icon).with_button_explained(EVALUATE_AGAIN);
+        return if button.is_usable { with_button } else { with_button.with_dimmed_button() };
+    }
+    let shown = if row.is_dimmed { shown.with_dimmed_icons() } else { shown };
     let expansion = match row.is_expanded {
         Some(true) => RowExpansion::Expanded,
         Some(false) => RowExpansion::Collapsed,

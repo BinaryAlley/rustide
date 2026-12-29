@@ -165,7 +165,8 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   Del on a member does nothing. Esc in the text box leaves everything as it was; while the completion list is open, it closes only that list.
   Enter and a double click on a watch's name open its text box, and Right and Left open and close the row (decision).
 - **VARIABLES-113** — **Paste** adds a watch for each line of the clipboard that is not empty, at the end and in their order, and selects the first of them
-  (observed for two lines). Of a text with more than 100 such lines nothing is added, and the status bar says so (decision).
+  (observed for two lines). Of a text with more than 100 such lines nothing is added, and the status bar says so (decision). The same holds when the window has no room for all of them
+  or one of them is too long (VARIABLES-119).
 - **VARIABLES-114** — **Dropping** (observed): selected text of an editor, dropped on the list, is added at the end as VARIABLES-113 says, and the editor keeps
   the text, the selection and the focus. A row of Locals, Autos or another Watch adds its whole expression.
 - **VARIABLES-115** — **Expressions with effects.** Those with a call, an assignment, `++`, `--`, `await` or the creation of an object count as such; the
@@ -198,9 +199,14 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   | `watch.change` | `row`, `expression`, `window` | gives the watch another expression; an empty one removes it (VARIABLES-083) | Run Programs |
   | `watch.evaluate` | `row`, `window` | evaluates the watch again, as its button does | Run Programs |
   | `watch.move` | `row`, `before`, `window` | moves the watch before the row `before`, or to the end | Read Program Output |
-  | `watch.remove` | `row`, `window` | removes the watch, or without `row` all that are selected (VARIABLES-084) | Read Program Output |
+  | `watch.remove` | `row`, `window` | removes the watch, or without `row` all that are selected (VARIABLES-084); Del | Read Program Output |
+  | `watch.paste` | `window` | adds the lines of the clipboard as watches (VARIABLES-113); Ctrl+V | Run Programs, Read the Clipboard |
+  | `watch.edit` | `row`, `text`, `window` | opens the text box of the watch `row`, or of the selected one, with `text` in it, or with its whole expression selected; F2 | Run Programs, Read Program Output |
+  | `watch.apply-edit` | `window` | does what Enter does in the open text box (VARIABLES-131) | Run Programs |
+  | `watch.cancel-edit` | `window` | does what Esc does there | Read Program Output |
 
   - While the program runs, all of them but the first refuse and say so (VARIABLES-089). `watch.evaluate` also refuses without a pause, and while the watch is being evaluated on request.
+  - The empty last row has the id `new`. It can be selected and its text box opened; it is neither copied nor removed, and Select All leaves it out.
   - A row that is no watch, but a member below one, is refused. A changed expression makes another watch of the row: its value, what was open below it and its `id` are gone.
 - **VARIABLES-125** — **What is out of date, exactly** (decision). A value belongs to one moment: a pause, a current frame, and what the program holds then. When one of the three
   changes, every value is dimmed until it is evaluated for the new moment. Watches with effects, and those that took too long, stay dimmed and have their button. The watch whose own
@@ -219,6 +225,15 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   nothing can be remembered, they last until a solution is opened or closed. What is added while the stored ones are still being read comes after them.
 - **VARIABLES-130** — **Expressions as text** (decision). The 4,096 characters of VARIABLES-119 are counted as the language service counts them, in UTF-16 units. Spaces around an expression are left out. An empty one is refused.
   The names of watches show marks that turn the direction of writing as nothing (VARIABLES-067).
+- **VARIABLES-131** — **The text box in a row** (decision). A window has at most one. It belongs to its row, not to the drawing of it: answers of the debugger that change the rows leave its text, its
+  caret and the focus alone. It stays open when the focus goes elsewhere. It closes, and what was typed is gone, when another one is opened in the window, when its watch is removed or changed in
+  another way, when the program runs on, and when the solution is opened or closed. Then the list has the focus again if the box had it.
+  - Enter with the expression as it was closes the box and evaluates nothing, so that a look at the expression runs no code. Enter in an empty box of the empty row closes it. What is refused, such as
+    an expression that is too long, leaves the box open, and the status bar says why.
+  - The state has the empty row as `emptyRow` (`id`, `name`, `isSelected`; null while it is not there), not among `rows`, and the open box as `textBox` (`row`, `text`; null without one).
+  - An agent that opens a box takes the focus from nobody. While a box is open that a person opened, an agent can neither open another one in that window nor apply or cancel it.
+- **VARIABLES-132** — **Dragging a watch** (decision). It goes with what is open below it. A line between two watches shows where it lands; Esc gives the drag up, and so does the removal of the
+  dragged watch. Members and the empty row cannot be dragged.
 
 ### Quick look
 

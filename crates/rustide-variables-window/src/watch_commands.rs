@@ -5,26 +5,56 @@ use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, READ_PROGRAM_OUTPUT, RUN_PROGRAMS};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS};
 
-use crate::{variables_service::VariablesService, watch_number::WatchNumber, window_commands::row_argument};
+use crate::{
+    variables_service::VariablesService,
+    watch_number::WatchNumber,
+    window_commands::{COPY, SELECT_ALL, row_argument},
+};
 
 /// Adds a watch.
 const ADD: CommandId = CommandId::new("watch.add");
 /// Gives a watch another expression.
 const CHANGE: CommandId = CommandId::new("watch.change");
+/// Opens the text box of a watch.
+pub(crate) const EDIT: CommandId = CommandId::new("watch.edit");
+/// Does what Enter does in that box.
+pub(crate) const APPLY_EDIT: CommandId = CommandId::new("watch.apply-edit");
+/// Does what Esc does in that box.
+pub(crate) const CANCEL_EDIT: CommandId = CommandId::new("watch.cancel-edit");
 /// Evaluates a watch again.
 pub(crate) const EVALUATE: CommandId = CommandId::new("watch.evaluate");
 /// Moves a watch.
-const MOVE: CommandId = CommandId::new("watch.move");
+pub(crate) const MOVE: CommandId = CommandId::new("watch.move");
 /// Removes watches.
 const REMOVE: CommandId = CommandId::new("watch.remove");
+/// Adds what is on the clipboard.
+const PASTE: CommandId = CommandId::new("watch.paste");
+
+/// The key context of the four windows, where the shortcuts for watches work. It stands beside that of all windows with variables.
+pub(crate) const WATCH_KEY_CONTEXT: &str = "Watch";
+
+/// What the rows of the Edit menu do in the four windows (VARIABLES-124).
+pub(crate) const EDIT_MENU_COMMANDS: &[(CommandId, CommandId)] = &[
+    (CommandId::new("edit.copy"), COPY),
+    (CommandId::new("edit.paste"), PASTE),
+    (CommandId::new("edit.delete"), REMOVE),
+    (CommandId::new("edit.select-all"), SELECT_ALL),
+];
 
 /// What an agent needs for a command that has an expression evaluated, which runs code of the program (VARIABLES-121).
 const RUNS_PROGRAM: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
 
 /// What an agent needs for a command that only changes the list, and tells by whether it is done what is in it (VARIABLES-121).
 const READS_PROGRAM: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]);
+
+/// What an agent needs to open a text box, whose text can be evaluated then by a person who presses Enter.
+const RUNS_AND_READS_PROGRAM: AgentAccess =
+    AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&RUN_PROGRAMS)]);
+
+/// What an agent needs to have what is on the clipboard evaluated.
+const RUNS_CLIPBOARD: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&READ_THE_CLIPBOARD)]);
 
 /// The argument that names a window.
 const WINDOW: CommandParameter = parameter("window", "The window: watch-1, watch-2, watch-3 or watch-4. Without it, the Watch that was used last.");
@@ -34,6 +64,13 @@ const ROW: CommandParameter = parameter("row", "The id of the row of a watch, as
 
 /// The argument that names the watch to remove.
 const ROW_TO_REMOVE: CommandParameter = parameter("row", "The id of the row of a watch, as the state debug.watch-1 has it. Without it, all selected ones.");
+
+/// The argument that names the row whose text box opens.
+const ROW_TO_EDIT: CommandParameter =
+    parameter("row", "The id of the row of a watch, as the state debug.watch-1 has it, or new for the empty row. Without it, the selected one.");
+
+/// The argument with what stands in the text box at first.
+const TEXT: CommandParameter = parameter("text", "What stands in the text box, with the caret at its end. Without it, the whole expression, selected.");
 
 /// The argument that names the watch before which another one comes.
 const BEFORE: CommandParameter = parameter("before", "The id of the row of the watch before which it comes. Without it, it comes to the end.");
@@ -67,7 +104,29 @@ pub(crate) fn register_watch_commands(app: &mut App, service: &Entity<VariablesS
     CommandDispatcher::register(app, move_command, Some(move_to))?;
     let remove = acting(service, |this, number, arguments, context| this.remove_watches(number, arguments.get("row"), context));
     let remove_command = Command::new(REMOVE, "Remove Watch").with_parameters(&[ROW_TO_REMOVE, WINDOW]).with_agent_access(READS_PROGRAM);
-    CommandDispatcher::register(app, remove_command, Some(remove))
+    CommandDispatcher::register(app, in_watch(remove_command, "Del"), Some(remove))?;
+    let paste = acting(service, |this, number, _, context| this.paste_watches(number, context));
+    let paste_command = Command::new(PASTE, "Paste into Watch").with_parameters(&[WINDOW]).with_agent_access(RUNS_CLIPBOARD);
+    CommandDispatcher::register(app, in_watch(paste_command, "Ctrl+V"), Some(paste))?;
+    register_box_commands(app, service)
+}
+
+/// Registers the commands of the text box in a row (VARIABLES-131).
+fn register_box_commands(app: &mut App, service: &Entity<VariablesService>) -> Result<(), CommandError> {
+    let edit = acting(service, |this, number, arguments, context| this.edit_watch(number, arguments.get("row"), arguments.get("text"), context));
+    let edit_command = Command::new(EDIT, "Edit Watch").with_parameters(&[ROW_TO_EDIT, TEXT, WINDOW]).with_agent_access(RUNS_AND_READS_PROGRAM);
+    CommandDispatcher::register(app, in_watch(edit_command, "F2"), Some(edit))?;
+    let apply = acting(service, |this, number, _, context| this.apply_edit(number, context));
+    let apply_command = Command::new(APPLY_EDIT, "Apply Edited Watch").with_parameters(&[WINDOW]).with_agent_access(RUNS_PROGRAM);
+    CommandDispatcher::register(app, apply_command, Some(apply))?;
+    let cancel = acting(service, |this, number, _, context| this.cancel_edit(number, context));
+    let cancel_command = Command::new(CANCEL_EDIT, "Cancel Editing of Watch").with_parameters(&[WINDOW]).with_agent_access(READS_PROGRAM);
+    CommandDispatcher::register(app, cancel_command, Some(cancel))
+}
+
+/// Returns `command` with `shortcut`, which works in the four windows and goes before others of the same keys there.
+const fn in_watch(command: Command, shortcut: &'static str) -> Command {
+    command.with_shortcut(shortcut).with_shortcut_context(WATCH_KEY_CONTEXT).with_preferred_context(WATCH_KEY_CONTEXT)
 }
 
 /// Returns a handler that does `work` on `service` with the Watch that the arguments name and the arguments.

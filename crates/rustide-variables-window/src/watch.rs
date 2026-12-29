@@ -71,13 +71,22 @@ struct WatchResult {
     icon: &'static str,
 }
 
+/// The button at the right of a watch's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WatchButton {
+    /// The icon.
+    pub(crate) icon: &'static str,
+    /// Whether it can do something now, because the program is paused.
+    pub(crate) is_usable: bool,
+}
+
 /// What the row of a watch shows beyond a variable's (VARIABLES-095).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WatchMark {
     /// The icon.
     pub(crate) icon: &'static str,
-    /// The icon of the button that evaluates it again, when the row has it (VARIABLES-087).
-    pub(crate) button: Option<&'static str>,
+    /// The button that evaluates it again, when the row has it (VARIABLES-087).
+    pub(crate) button: Option<WatchButton>,
     /// Whether it says what is wrong with the expression.
     pub(crate) is_error: bool,
     /// Whether what it shows is of an earlier moment.
@@ -191,9 +200,10 @@ impl Watch {
     pub(crate) fn mark(&self, is_paused: bool, is_evaluating: bool) -> WatchMark {
         let kind = self.result.as_ref().map(|result| result.kind);
         let waits = !self.is_current && (self.waits_for_request() || self.standing == WatchStanding::HasLastValue);
+        let has_button = !is_evaluating && (waits || matches!(kind, Some(ResultKind::Error | ResultKind::Skipped)));
         WatchMark {
             icon: self.result.as_ref().map_or("completion-local", |result| result.icon),
-            button: (!is_evaluating && (waits || matches!(kind, Some(ResultKind::Error | ResultKind::Skipped)))).then_some("refresh"),
+            button: has_button.then_some(WatchButton { icon: "refresh", is_usable: is_paused }),
             is_error: kind == Some(ResultKind::Error),
             is_out_of_date: self.has_result() && !(self.is_current && is_paused),
             has_effects: self.has_effects == Some(true),

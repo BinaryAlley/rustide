@@ -1,16 +1,16 @@
 //! The [`VariablesWindow`] type and the registration of the windows (specs/debugger/variables.md).
 
-use std::rc::Rc;
+use std::{mem, rc::Rc};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, SharedString, Styled as _, Subscription, Window, div,
+    App, AppContext as _, Context, ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Pixels, Point, Render, SharedString, Styled as _, Subscription, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, ColumnListPointerEvent, CommandDispatcher, DefaultPlace, DockingService, DocumentWell,
     GroupPlace, ListRows as _, MenuPopup, MenuPopupEvent, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry, ToolWindowEntry,
-    dim_headings_while_running, follow_column_setting, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    TypingReceiver, dim_headings_while_running, follow_column_setting, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Map, Value, json};
 
@@ -18,17 +18,21 @@ use crate::{
     pointed_variable::{KEEP_EXPANDED_OPEN, register_values},
     value_box::register_value_state,
     variable_column::{COLUMNS_SETTING, VariableColumn},
-    variable_row::{VariableRow, VariableRowKey},
+    variable_row::{ADD_ITEM, VariableRow, VariableRowKey},
     variable_rows::VariableRows,
     variables_columns::variables_content,
     variables_service::{HEXADECIMAL, VariablesService},
     variables_toolbar::toolbar_items,
     variables_view::VariablesView,
     variables_window_kind::VariablesWindowKind,
-    watch_commands::{EVALUATE, register_watch_commands},
+    watch_commands::{EDIT, EDIT_MENU_COMMANDS, EVALUATE, MOVE, register_watch_commands},
+    watch_number::WatchNumber,
     watching::begin_watching,
     window_commands::{SELECT_ROW, TOGGLE_ROW, VARIABLES_KEY_CONTEXT, context_menu, register_commands},
 };
+
+/// The key contexts of the windows with watches: the one of all windows with variables, and [`WATCH_KEY_CONTEXT`].
+const KEY_CONTEXTS_OF_WATCH: &str = "Variables Watch";
 
 /// Adds Locals, Autos and Watch 1 to Watch 4 to `app`: their settings, their commands, their states, such as `debug.locals` and `debug.watch-1`, and the tool
 /// windows in `docking`, which Debug > Windows shows; what keeps the watches with the open solution; and the box with the value at the pointer, with its state
@@ -54,6 +58,7 @@ pub fn register_variables_windows(app: &mut App, documents: &Entity<DocumentWell
         StateRegistry::register_long(app, state, description, Rc::new(move |reader_app, part| shown.read(reader_app).state(part, reader_app)))
             .map_err(|id| RegistrationError::DuplicateState { id })?;
         let entry = tool_window(ToolWindowEntry::new(kind.title(), &window, app), DefaultPlace::BelowDocuments(GroupPlace::new(kind.place())));
+        let entry = if kind.watch().is_some() { entry.with_edit_commands(EDIT_MENU_COMMANDS) } else { entry };
         register_tool_window(app, docking, kind.tool_window(), entry.closed_at_first(), kind.show_command())?;
     }
     begin_watching(app, &service, docking)
@@ -72,6 +77,10 @@ struct VariablesWindow {
     list: Entity<ColumnList<VariableRows>>,
     /// The row that was selected last when the list was refreshed, to show it once another is.
     selected: Option<VariableRowKey>,
+    /// Takes the first character that is typed in the empty row, in a window with watches.
+    typing_receiver: Option<Entity<TypingReceiver>>,
+    /// The focus of the text box that was open when the window was drawn last.
+    box_focus: Option<FocusHandle>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// Where a context menu was asked for by a right-click or a key. It is opened at the next render, where a window is at hand.
@@ -90,13 +99,25 @@ impl VariablesWindow {
         let focus_handle = context.focus_handle();
         let columns = variables_content(&ActiveTheme::of(context).metrics);
         let (selecting, list_focus) = (service.clone(), focus_handle.clone());
-        let list =
-            context.new(|_| ColumnList::new(kind.name(), columns, VariableRows::default(), move |app| &selecting.read(app).view(kind).selection, list_focus));
+        let list = context.new(|_| {
+            ColumnList::new(kind.name(), columns, VariableRows::default(), move |app| &selecting.read(app).view(kind).selection, list_focus).with_opened_cells()
+        });
         let subscriptions = [
             context.observe(service, |this, _, observer_context| this.refresh(observer_context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<VariableRowKey>, list_context| this.handle_list_event(*event, list_context)),
             context.subscribe(&list, |this, _, event: &ColumnListPointerEvent<VariableRowKey>, list_context| match event {
                 ColumnListPointerEvent::ButtonClicked { key, .. } => this.run_on_row(EVALUATE, *key, &[], list_context),
+                ColumnListPointerEvent::CellOpened { key, column } => {
+                    if *column == VariableColumn::Name.id() && this.can_be_edited(*key, list_context) {
+                        this.run_on_row(EDIT, *key, &[], list_context);
+                    } else {
+                        this.toggle(*key, list_context);
+                    }
+                }
+                ColumnListPointerEvent::RowDropped { key, before } => {
+                    let place = before.map(|other| ("before", other.to_text()));
+                    this.run_on_row(MOVE, *key, place.as_slice(), list_context);
+                }
                 // There are no groups and no links, and the list was not asked to tell the rest.
                 ColumnListPointerEvent::ExpanderClicked(_)
                 | ColumnListPointerEvent::LinkClicked { .. }
@@ -106,12 +127,18 @@ impl VariablesWindow {
             dim_headings_while_running(&list, context),
         ];
         let column_subscriptions = follow_column_setting(&list, COLUMNS_SETTING, context);
+        let typing_receiver = kind.watch().map(|number| {
+            let typed_into = service.clone();
+            context.new(|_| TypingReceiver::new(move |text, app| type_into(&typed_into, number, text, app)))
+        });
         Self {
             kind,
             service: service.clone(),
             docking: docking.clone(),
             list,
             selected: None,
+            typing_receiver,
+            box_focus: None,
             context_menu: None,
             pending_context_menu: None,
             focus_handle,
@@ -125,10 +152,18 @@ impl VariablesWindow {
         let view = self.service.read(context).view(self.kind);
         let (rows, message) = (view.rows.clone(), view.message.clone().map(SharedString::from));
         let selected = view.selection.current(&rows);
-        let is_moved = selected != self.selected;
+        let open = self.kind.watch().and_then(|number| self.service.read(context).watch_box(number));
+        let text_box = open.map(|open| (open.key, VariableColumn::Name.id(), open.field.clone()));
+        // The empty row moves down with each watch that is added, and the user goes on typing there.
+        let shown = self.list.read(context);
+        let place = shown.rows().position(VariableRowKey::Empty).filter(|_| selected == Some(VariableRowKey::Empty));
+        let is_pushed_down =
+            place.is_some_and(|before| rows.position(VariableRowKey::Empty) != Some(before) && shown.rows_on_screen(context).contains(&before));
+        let is_moved = selected != self.selected || is_pushed_down;
         self.selected = selected;
         self.list.update(context, |list, list_context| {
             list.set_rows(rows, message, list_context);
+            list.set_text_box(text_box, list_context);
             if let Some(key) = selected.filter(|_| is_moved) {
                 list.scroll_to(key, list_context);
             }
@@ -139,7 +174,7 @@ impl VariablesWindow {
     /// Reacts to the mouse and the keys in the list by running the commands that these stand for (AGENTS.md rule 22). They run after the current update.
     fn handle_list_event(&mut self, event: ColumnListEvent<VariableRowKey>, context: &mut Context<'_, Self>) {
         match event {
-            ColumnListEvent::Selected { key, change } => self.run_on_row(SELECT_ROW, key, &[("selection", change.name())], context),
+            ColumnListEvent::Selected { key, change } => self.run_on_row(SELECT_ROW, key, &[("selection", change.name().to_owned())], context),
             ColumnListEvent::Activated(key) => self.toggle(key, context),
             ColumnListEvent::ContextMenuRequested { key, position } => {
                 // A click on one of several selected rows keeps them all.
@@ -159,9 +194,9 @@ impl VariablesWindow {
     }
 
     /// Runs `command` on the row `key` of this window with `more` arguments, after the current update.
-    fn run_on_row(&self, command: CommandId, key: VariableRowKey, more: &[(&'static str, &'static str)], context: &mut Context<'_, Self>) {
+    fn run_on_row(&self, command: CommandId, key: VariableRowKey, more: &[(&'static str, String)], context: &mut Context<'_, Self>) {
         let of_row = CommandArguments::default().with("row", key.to_text()).with("window", self.kind.name());
-        let arguments = more.iter().fold(of_row, |arguments, (name, value)| arguments.with(*name, *value));
+        let arguments = more.iter().fold(of_row, |arguments, (name, value)| arguments.with(*name, value.as_str()));
         context.defer(move |app| {
             let outcome = CommandDispatcher::run(command, &arguments, app);
             tracing::debug!(%command, ?outcome, "variables window");
@@ -173,6 +208,26 @@ impl VariablesWindow {
         let can_open = self.view(context).rows.row_of(key).is_some_and(VariableRow::can_be_opened);
         if can_open {
             self.run_on_row(TOGGLE_ROW, key, &[], context);
+        }
+    }
+
+    /// Returns whether the name in the row `key` can be typed: in the empty row and in that of a watch.
+    fn can_be_edited(&self, key: VariableRowKey, app: &App) -> bool {
+        key == VariableRowKey::Empty || self.view(app).rows.row_of(key).is_some_and(|row| row.watch.is_some())
+    }
+
+    /// Gives the focus to the text box that a person has just opened, and back to the list when the box that had it is gone. This runs while the window is
+    /// drawn.
+    fn follow_box_focus(&mut self, window: &Window, context: &mut Context<'_, Self>) {
+        let Some(number) = self.kind.watch() else { return };
+        let (wanted, drawn) = self.service.update(context, |service, service_context| {
+            let wanted = service.take_wanted_focus(number, service_context);
+            (wanted, service.watch_box(number).map(|open| open.field.focus_handle(service_context)))
+        });
+        let left = mem::replace(&mut self.box_focus, drawn).filter(|before| self.box_focus.as_ref() != Some(before));
+        let has_lost_it = left.is_some_and(|before| window.focused(context) == Some(before));
+        if let Some(handle) = wanted.or_else(|| has_lost_it.then(|| self.focus_handle.clone())) {
+            window.defer(context, move |later_window, app| later_window.focus(&handle, app));
         }
     }
 
@@ -203,6 +258,12 @@ impl VariablesWindow {
         }
         let view = self.view(context);
         let selected = view.selection.current_selected(&view.rows).and_then(|key| view.rows.row_of(key));
+        let is_plain_enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
+        if let Some(key) = selected.map(|row| row.key).filter(|key| is_plain_enter && self.can_be_edited(*key, context)) {
+            self.run_on_row(EDIT, key, &[], context);
+            context.stop_propagation();
+            return;
+        }
         let turned = match (event.keystroke.key.as_str(), selected.and_then(|row| row.is_expanded)) {
             ("right", Some(false)) | ("left", Some(true)) if !event.keystroke.modifiers.modified() => selected.map(|row| row.key),
             (_, _) => None,
@@ -233,6 +294,15 @@ impl VariablesWindow {
         }
         let view = self.view(app);
         insert_rows(&mut state, view, part);
+        if let Some(number) = self.kind.watch() {
+            let empty_row = view.rows.has_empty_row().then(|| {
+                let key = VariableRowKey::Empty;
+                json!({ "id": key.to_text(), "name": ADD_ITEM, "isSelected": view.selection.contains(key) })
+            });
+            let text_box = service.watch_box(number).map(|open| json!({ "row": open.key.to_text(), "text": open.field.read(app).text() }));
+            state.insert("emptyRow".to_owned(), json!(empty_row));
+            state.insert("textBox".to_owned(), json!(text_box));
+        }
         state.insert("isFetching".to_owned(), json!(service.is_window_fetching(self.kind)));
         state.insert("contextMenu".to_owned(), menu_rows_state(&context_menu(service, self.kind), app));
         state.insert("isContextMenuOpen".to_owned(), json!(self.context_menu.is_some()));
@@ -253,25 +323,60 @@ impl Render for VariablesWindow {
         }
         if self.focus_handle.is_focused(window) {
             // The shortcuts of the rows act on the window that has the focus.
-            self.service.update(context, |service, _| service.use_window(self.kind));
+            self.service.update(context, |service, service_context| {
+                service.use_window(self.kind);
+                service.select_empty_row(self.kind, service_context);
+            });
         }
+        self.follow_box_focus(window, context);
+        // While somebody types, the shortcuts of the rows are keys of the text box.
+        let is_typing = self.box_focus.as_ref().is_some_and(|field| field.is_focused(window));
+        let key_context = match (is_typing, self.kind.watch()) {
+            (true, _) => "",
+            (false, Some(_)) => KEY_CONTEXTS_OF_WATCH,
+            (false, None) => VARIABLES_KEY_CONTEXT,
+        };
+        let typing = self.typing_receiver.clone().map(|receiver| {
+            let typed_in = self.focus_handle.clone();
+            let take = move |bounds, (), text_window: &mut Window, app: &mut App| {
+                text_window.handle_input(&typed_in, ElementInputHandler::new(bounds, receiver), app);
+            };
+            canvas(|_, _, _| {}, take).absolute().size_full()
+        });
         div()
             .id(self.kind.name())
             .track_focus(&self.focus_handle)
-            .key_context(VARIABLES_KEY_CONTEXT)
+            .when(!is_typing, |area| area.key_context(key_context))
             .flex()
             .flex_col()
             .size_full()
             .on_key_down(context.listener(Self::key_down))
             .child(tool_window_toolbar(toolbar_items(&ActiveTheme::of(context).metrics, self.kind.tool_window()), context))
-            .child(div().flex_1().min_h_0().child(self.list.clone()))
+            .child(div().relative().flex_1().min_h_0().children(typing).child(self.list.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
+    }
+}
+
+/// Takes `text`, which was typed in the window `number` of `service` while the list had the focus: in the empty row it opens the text box (VARIABLES-080), and
+/// what comes before the box has the focus goes there too.
+fn type_into(service: &Entity<VariablesService>, number: WatchNumber, text: &str, app: &mut App) {
+    let this = service.read(app);
+    if let Some(open) = this.watch_box(number).filter(|open| open.key == VariableRowKey::Empty) {
+        let field = open.field.clone();
+        field.update(app, |typed_into, field_context| typed_into.type_text(text, field_context));
+        return;
+    }
+    let view = this.view(VariablesWindowKind::Watch(number));
+    if view.selection.current_selected(&view.rows) == Some(VariableRowKey::Empty) {
+        let arguments = CommandArguments::default().with("row", VariableRowKey::Empty.to_text()).with("text", text).with("window", number.name());
+        let outcome = CommandDispatcher::run(EDIT, &arguments, app);
+        tracing::debug!(?outcome, "typed in the empty row of a watch window");
     }
 }
 
 /// Adds the rows of `view` that are in `part` to `state`, with how many there are and what stands in their place.
 pub(crate) fn insert_rows(state: &mut Map<String, Value>, view: &VariablesView, part: StatePart) {
-    let count = view.rows.row_count();
+    let count = view.rows.filled_count();
     state.insert("rows".to_owned(), Value::Array(part.read_items((part.start()..count).map_while(|position| row_state(view, position)))));
     state.insert("rowCount".to_owned(), json!(count));
     state.insert("firstRow".to_owned(), json!(part.start()));

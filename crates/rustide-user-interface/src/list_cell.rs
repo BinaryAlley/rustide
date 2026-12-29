@@ -33,6 +33,17 @@ enum TextClick {
     Link,
 }
 
+/// How the text of a cell and what stands beside it differ from those of other cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct CellLook {
+    /// Whether the text is in italics.
+    is_italic: bool,
+    /// Whether the arrow and the icon before the text are dimmed.
+    has_dimmed_icons: bool,
+    /// Whether the button is dimmed.
+    has_dimmed_button: bool,
+}
+
 /// What a row of a [`crate::ColumnList`] shows in one column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListCell {
@@ -68,6 +79,10 @@ pub struct ListCell {
     button: Option<&'static str>,
     /// Whether the text stands at the right of its column.
     is_aligned_right: bool,
+    /// What a tooltip of the button says, if there is anything to say.
+    button_explanation: Option<SharedString>,
+    /// How the text and what stands beside it differ from those of other cells.
+    look: CellLook,
     /// The color of the text.
     tone: CellTone,
     /// What a click on the text is for.
@@ -96,6 +111,8 @@ impl ListCell {
             leading_icon: None,
             button: None,
             is_aligned_right: false,
+            button_explanation: None,
+            look: CellLook::default(),
             tone: CellTone::Usual,
             text_click: TextClick::Row,
             explanation: None,
@@ -238,6 +255,34 @@ impl ListCell {
     #[must_use]
     pub const fn with_button(mut self, icon: &'static str) -> Self {
         self.button = Some(icon);
+        self
+    }
+
+    /// Returns the cell with `explanation` as the tooltip of its button ([`Self::with_button`]).
+    #[must_use]
+    pub fn with_button_explained(mut self, explanation: impl Into<SharedString>) -> Self {
+        self.button_explanation = Some(explanation.into());
+        self
+    }
+
+    /// Returns the cell with its button dimmed, as one that can do nothing now. A click on it is still told.
+    #[must_use]
+    pub const fn with_dimmed_button(mut self) -> Self {
+        self.look.has_dimmed_button = true;
+        self
+    }
+
+    /// Returns the cell with the arrow that folds its row and the icon before its text dimmed, as those of a row whose text is faded.
+    #[must_use]
+    pub const fn with_dimmed_icons(mut self) -> Self {
+        self.look.has_dimmed_icons = true;
+        self
+    }
+
+    /// Returns the cell with its text in italics, as one that stands for something that is not there yet.
+    #[must_use]
+    pub const fn italic(mut self) -> Self {
+        self.look.is_italic = true;
         self
     }
 
@@ -392,6 +437,26 @@ impl ListCell {
     /// Returns the name of the icon of the button behind the text.
     pub(crate) const fn button(&self) -> Option<&'static str> {
         self.button
+    }
+
+    /// Returns what the tooltip of the button says, if there is anything to say.
+    pub(crate) const fn button_explanation(&self) -> Option<&SharedString> {
+        self.button_explanation.as_ref()
+    }
+
+    /// Returns whether the button is dimmed.
+    pub(crate) const fn has_dimmed_button(&self) -> bool {
+        self.look.has_dimmed_button
+    }
+
+    /// Returns whether the arrow and the icon before the text are dimmed.
+    pub(crate) const fn has_dimmed_icons(&self) -> bool {
+        self.look.has_dimmed_icons
+    }
+
+    /// Returns whether the text is in italics.
+    pub(crate) const fn is_italic(&self) -> bool {
+        self.look.is_italic
     }
 
     /// Returns whether the text stands at the right of its column.

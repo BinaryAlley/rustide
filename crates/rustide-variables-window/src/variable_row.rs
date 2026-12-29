@@ -19,10 +19,18 @@ pub(crate) enum VariableRowKey {
     Note(NodeId),
     /// The last row, which says that the frame has more variables than are listed.
     FrameNote,
+    /// The empty last row of a window with watches, in which another one is typed (VARIABLES-080).
+    Empty,
 }
 
 /// What commands and states call [`VariableRowKey::FrameNote`].
 const FRAME_NOTE: &str = "frame-note";
+
+/// What commands and states call [`VariableRowKey::Empty`].
+const EMPTY: &str = "new";
+
+/// What the empty row says.
+pub(crate) const ADD_ITEM: &str = "Add item to watch";
 
 /// What a row shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +68,9 @@ impl VariableRowKey {
         if text == FRAME_NOTE {
             return Some(Self::FrameNote);
         }
+        if text == EMPTY {
+            return Some(Self::Empty);
+        }
         match text.split_once('-') {
             None => NodeId::from_text(text).map(Self::Variable),
             Some((id, "more")) => NodeId::from_text(id).map(Self::More),
@@ -75,6 +86,7 @@ impl VariableRowKey {
             Self::More(id) => format!("{}-more", id.to_text()),
             Self::Note(id) => format!("{}-note", id.to_text()),
             Self::FrameNote => FRAME_NOTE.to_owned(),
+            Self::Empty => EMPTY.to_owned(),
         }
     }
 }

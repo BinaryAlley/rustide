@@ -1083,9 +1083,13 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("variables.toggle-row", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("view.terminal", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("watch.add", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.apply-edit", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.cancel-edit", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("watch.change", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.edit", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("watch.evaluate", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("watch.move", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("watch.paste", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
     ("watch.remove", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
 ];
 

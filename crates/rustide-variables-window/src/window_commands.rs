@@ -23,7 +23,7 @@ pub(crate) const SELECT_ROW: CommandId = CommandId::new("variables.select-row");
 /// Opens or closes a row.
 pub(crate) const TOGGLE_ROW: CommandId = CommandId::new("variables.toggle-row");
 /// Context menu: Copy.
-const COPY: CommandId = CommandId::new("variables.copy");
+pub(crate) const COPY: CommandId = CommandId::new("variables.copy");
 /// Context menu: Edit Value (stage 2).
 const EDIT_VALUE: CommandId = CommandId::new("variables.edit-value");
 /// Context menu: Copy Value.
@@ -31,7 +31,7 @@ const COPY_VALUE: CommandId = CommandId::new("variables.copy-value");
 /// Context menu: Add Watch (stage 2).
 const ADD_WATCH: CommandId = CommandId::new("variables.add-watch");
 /// Context menu: Select All.
-const SELECT_ALL: CommandId = CommandId::new("variables.select-all");
+pub(crate) const SELECT_ALL: CommandId = CommandId::new("variables.select-all");
 /// Context menu: Insert Conditional Breakpoint (stage 3).
 const INSERT_CONDITIONAL_BREAKPOINT: CommandId = CommandId::new("variables.insert-conditional-breakpoint");
 /// Context menu: Insert Tracepoint (stage 3).

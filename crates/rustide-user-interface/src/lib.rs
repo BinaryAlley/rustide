@@ -263,6 +263,7 @@ mod replacing_solution;
 mod resize_edges;
 mod returning_document;
 mod returning_tabs;
+mod row_drag;
 mod row_highlight;
 mod run_place;
 mod running_place;

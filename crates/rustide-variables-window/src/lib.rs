@@ -25,6 +25,7 @@ mod variables_view;
 mod variables_window;
 mod variables_window_kind;
 mod watch;
+mod watch_box;
 mod watch_changes;
 mod watch_commands;
 mod watch_lists;

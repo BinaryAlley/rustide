@@ -12,7 +12,7 @@ use crate::{
     member_list::PART,
     node_numbers::NodeId,
     pause_variables::PauseVariables,
-    variable_row::{RowContent, VariableRow, VariableRowKey},
+    variable_row::{ADD_ITEM, RowContent, VariableRow, VariableRowKey},
     watch::Watch,
 };
 
@@ -58,6 +58,8 @@ pub(crate) struct WatchRows<'source> {
     pub(crate) is_evaluating: &'source dyn Fn(&Watch) -> bool,
     /// Whether the program is still in the pause that the current values are of.
     pub(crate) is_paused: bool,
+    /// Whether the list cannot be changed, so that there is no empty row (VARIABLES-089).
+    pub(crate) is_locked: bool,
     /// The rows that are open, with how many parts of their members are wanted.
     pub(crate) expanded: &'source HashMap<NodeId, u32>,
     /// Whether whole numbers are shown in hexadecimal.
@@ -184,6 +186,9 @@ impl VariableRows {
                 row.watch = Some(watch.mark(source.is_paused, is_evaluating));
             }
         }
+        if !source.is_locked {
+            rows.push(VariableRow::sentence(VariableRowKey::Empty, 0, ADD_ITEM.to_owned()));
+        }
         (Self::placed(rows, source.is_hexadecimal), missing)
     }
 
@@ -204,6 +209,24 @@ impl VariableRows {
         }
         let rows = self.0.rows.iter().map(|row| VariableRow { is_dimmed: true, ..row.clone() });
         Self::placed(rows.collect(), self.0.is_hexadecimal)
+    }
+
+    /// Returns whether the last row is the empty one, in which another watch is typed.
+    pub(crate) fn has_empty_row(&self) -> bool {
+        self.0.rows.last().is_some_and(|row| row.key == VariableRowKey::Empty)
+    }
+
+    /// Returns how many rows there are beside the empty one.
+    pub(crate) fn filled_count(&self) -> usize {
+        self.row_count().saturating_sub(usize::from(self.has_empty_row()))
+    }
+
+    /// Returns the same rows without the empty one.
+    pub(crate) fn without_empty_row(&self) -> Self {
+        if !self.has_empty_row() {
+            return self.clone();
+        }
+        Self::placed(self.0.rows.iter().take(self.filled_count()).cloned().collect(), self.0.is_hexadecimal)
     }
 
     /// Returns `rows` with their places.
@@ -248,5 +271,13 @@ impl ListRows for VariableRows {
 
     fn position(&self, key: VariableRowKey) -> Option<usize> {
         self.0.positions.get(&key).copied()
+    }
+
+    fn can_be_moved(&self, key: VariableRowKey) -> bool {
+        self.has_empty_row() && self.row_of(key).is_some_and(|row| row.watch.is_some())
+    }
+
+    fn stands_behind_all(&self, position: usize) -> bool {
+        self.key_at(position) == Some(VariableRowKey::Empty)
     }
 }

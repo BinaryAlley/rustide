@@ -24,6 +24,7 @@ mod column_list_check;
 mod column_list_columns;
 mod column_list_look;
 mod column_list_order;
+mod column_list_rows;
 mod column_list_sorting;
 mod command_dispatcher;
 mod comparison_keys;

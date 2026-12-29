@@ -49,6 +49,7 @@ pub(crate) fn begin_watching(app: &mut App, service: &Entity<VariablesService>, 
         this.watches.services = Some(WatchServices { expressions, docking: docking.clone(), memory, _subscriptions: subscriptions });
         this.follow_docking(context);
         this.follow_solution(context);
+        this.show_watches(context);
     });
     let finishing = service.clone();
     let finish = Rc::new(move |finish_app: &mut App| {
@@ -246,6 +247,7 @@ impl VariablesService {
             watches: self.watches.lists.of(window),
             is_evaluating: &is_shown_running,
             is_paused: self.is_paused,
+            is_locked: self.watches.is_locked,
             expanded: &self.watch_views.of(window).expanded,
             is_hexadecimal: self.is_hexadecimal(),
         };
@@ -297,6 +299,7 @@ impl VariablesService {
             self.abandon_watch(place, context);
         }
         self.watches.lists = PerWatch::default();
+        self.watches.boxes = PerWatch::default();
         self.watch_views = PerWatch::<VariablesView>::default();
         self.watches.solution = folder.zip(self.watches.services.as_ref()).map(|(folder, services)| {
             let stored = services.memory.read(folder.clone());

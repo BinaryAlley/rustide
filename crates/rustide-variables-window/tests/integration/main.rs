@@ -11,3 +11,4 @@ mod watch_evaluation;
 mod watch_lists;
 mod watch_memory;
 mod watch_shell;
+mod watch_typing;

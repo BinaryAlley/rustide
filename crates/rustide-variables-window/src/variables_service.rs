@@ -345,15 +345,29 @@ impl VariablesService {
     pub(crate) fn select(&mut self, kind: VariablesWindowKind, text: &str, change: SelectionChange, context: &mut Context<'_, Self>) -> Result<(), String> {
         let view = self.view_mut(kind);
         let key = view.row_called(text)?.key;
-        let released = view.selection.select(&view.rows, key, change);
-        self.after_selecting(kind, released, context);
+        self.select_key(kind, key, change, context);
         Ok(())
     }
 
-    /// Selects all rows of the window `kind`.
+    /// Selects the row `key` in the window `kind`, in the way `change` says.
+    pub(crate) fn select_key(&mut self, kind: VariablesWindowKind, key: VariableRowKey, change: SelectionChange, context: &mut Context<'_, Self>) {
+        let view = self.view_mut(kind);
+        let released = view.selection.select(&view.rows, key, change);
+        self.after_selecting(kind, released, context);
+    }
+
+    /// Selects the empty row of the window `kind` when it has no other and nothing is selected, because the window has the focus now (VARIABLES-080).
+    pub(crate) fn select_empty_row(&mut self, kind: VariablesWindowKind, context: &mut Context<'_, Self>) {
+        let view = self.view(kind);
+        if view.rows.has_empty_row() && view.rows.filled_count() == 0 && view.selection.current(&view.rows).is_none() {
+            self.select_key(kind, VariableRowKey::Empty, SelectionChange::Only, context);
+        }
+    }
+
+    /// Selects all rows of the window `kind` but the empty one.
     pub(crate) fn select_all(&mut self, kind: VariablesWindowKind, context: &mut Context<'_, Self>) {
         let view = self.view_mut(kind);
-        let released = view.selection.select_all(&view.rows);
+        let released = view.selection.select_all(&view.rows.without_empty_row());
         self.after_selecting(kind, released, context);
     }
 
@@ -369,7 +383,9 @@ impl VariablesService {
         let VariableRow { key, is_expanded, is_dimmed, .. } = *self.view(list).row_called(text)?;
         let id = match (key, is_expanded) {
             (VariableRowKey::Variable(id), Some(_)) | (VariableRowKey::More(id), _) => id,
-            (VariableRowKey::Variable(_) | VariableRowKey::Note(_) | VariableRowKey::FrameNote, _) => return Err("This row has nothing inside.".to_owned()),
+            (VariableRowKey::Variable(_) | VariableRowKey::Note(_) | VariableRowKey::FrameNote | VariableRowKey::Empty, _) => {
+                return Err("This row has nothing inside.".to_owned());
+            }
         };
         let watch = self.watch_with(list, key);
         self.check_can_change(watch, is_dimmed)?;
@@ -397,7 +413,7 @@ impl VariablesService {
                 // The other window can have opened the row further already.
                 *parts = given.max(*parts).saturating_add(1);
             }
-            VariableRowKey::Variable(_) | VariableRowKey::Note(_) | VariableRowKey::FrameNote => {
+            VariableRowKey::Variable(_) | VariableRowKey::Note(_) | VariableRowKey::FrameNote | VariableRowKey::Empty => {
                 if expanded.remove(&id).is_none() {
                     expanded.insert(id, 1);
                 }
@@ -491,6 +507,7 @@ impl VariablesService {
     /// Takes what the session tells: asks for the variables when there is another current frame, dims the rows when the program runs on, and forgets everything
     /// with the session (VARIABLES-007).
     fn follow_session(&mut self, context: &mut Context<'_, Self>) {
+        self.follow_phase(context);
         if DebugService::phase(context) == DebugPhase::Stopped {
             if self.frame.is_some() || self.refusal.is_some() || self.awaits_frames {
                 self.forget_everything(context);
