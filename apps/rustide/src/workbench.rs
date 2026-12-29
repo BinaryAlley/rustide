@@ -29,6 +29,7 @@ use rustide_memory_profiler_window::{MemoryProfilerService, register_memory_prof
 use rustide_new_project::{ProjectCreationOptions, register_new_project, register_project_creation};
 use rustide_output_window::OutputWindow;
 use rustide_platform::{can_show_console_window, local_state_folder, show_console_window, system_code_page, windows_bring_an_icon};
+use rustide_project_properties::register_project_properties;
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_task_list_window::register_task_list_window;
@@ -155,6 +156,7 @@ impl Workbench {
         register_error_list_window(app, &solution, &docking)?;
         register_task_list_window(app, &solution, &documents, &docking)?;
         register_projects(app, &solution, &host_options)?;
+        register_project_properties(app, &solution, &documents)?;
         let output_window = OutputWindow::create(app)?;
         OutputWindow::register_tool_window(&output_window, &docking, app)?;
         let configuration_folder = configuration_folder(app);

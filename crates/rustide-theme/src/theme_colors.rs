@@ -849,4 +849,20 @@ pub struct ThemeColors {
     pub diagnostic_pointer_line: ThemeColor,
     /// The splitter between the graphs and the tabs (THEMEDARK-739).
     pub diagnostic_splitter: ThemeColor,
+    /// The fill of the search box of the page with the properties of a project (PROJPROP-002).
+    pub project_properties_search_fill: ThemeColor,
+    /// The background of the row in the navigation that was clicked last.
+    pub project_properties_chosen_section_fill: ThemeColor,
+    /// The lines below the headings and between the sections.
+    pub project_properties_line: ThemeColor,
+    /// The fill of the lists and text boxes.
+    pub project_properties_box_fill: ThemeColor,
+    /// Their border, and that of the search box.
+    pub project_properties_box_border: ThemeColor,
+    /// The bar beside a row that the project file sets.
+    pub project_properties_set_bar: ThemeColor,
+    /// The bar beside what an expression comes to.
+    pub project_properties_result_bar: ThemeColor,
+    /// The background of the row under the pointer, and of the one with the focus.
+    pub project_properties_row_hover_fill: ThemeColor,
 }

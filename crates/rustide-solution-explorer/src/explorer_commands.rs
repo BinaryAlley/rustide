@@ -21,7 +21,8 @@ pub(crate) const COLLAPSE_ALL: CommandId = CommandId::new("solution-explorer.col
 pub(crate) const SHOW_ALL_FILES: CommandId = CommandId::new("solution-explorer.show-all-files");
 /// Toolbar: File Nesting.
 pub(crate) const FILE_NESTING: CommandId = CommandId::new("solution-explorer.file-nesting");
-/// Toolbar and context menus: Properties.
+/// Toolbar and context menus: Properties, which opens the page of a project (PROJPROP-001). The feature with these pages brings it; while there is none,
+/// [`properties_placeholder`] stands for it.
 pub(crate) const PROPERTIES: CommandId = CommandId::new("solution-explorer.properties");
 /// Toolbar: Preview Selected Items.
 pub(crate) const PREVIEW_SELECTED_ITEMS: CommandId = CommandId::new("solution-explorer.preview-selected-items");
@@ -242,14 +243,13 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 64] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 63] = [
     ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
     ("solution-explorer.show-all-files", "Show All Files", None, Some("show-all-files")),
     ("solution-explorer.file-nesting", "File Nesting", None, Some("file-nesting")),
-    ("solution-explorer.properties", "Properties", Some("Alt+Enter"), Some("wrench")),
     ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
     ("solution-explorer.rebuild-solution", "Rebuild Solution", None, None),
     ("solution-explorer.clean-solution", "Clean Solution", None, None),
@@ -463,6 +463,11 @@ pub(crate) const fn build_solution_placeholder() -> Command {
 /// Returns the command that stands for [`CONFIGURE_STARTUP_PROJECTS`] until a feature that starts programs is registered (REFS-040).
 pub(crate) const fn configure_startup_projects_placeholder() -> Command {
     Command::new(CONFIGURE_STARTUP_PROJECTS, "Configure Startup Projects...").with_icon("gear")
+}
+
+/// Returns the command that stands for [`PROPERTIES`] until a feature with the properties of projects is registered (PROJPROP-001).
+pub(crate) const fn properties_placeholder() -> Command {
+    Command::new(PROPERTIES, "Properties").with_shortcut("Alt+Enter").with_icon("wrench")
 }
 
 /// Returns the command that stands for [`RESTORE_PACKAGES`] until a feature that restores packages is registered (RESTORE-022).

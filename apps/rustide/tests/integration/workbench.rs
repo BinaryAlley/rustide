@@ -121,6 +121,7 @@ const STATES: &[&str] = &[
     "options.window",
     "output.text",
     "packages.restore",
+    "project-properties.pages",
     "quick-find.boxes",
     "quick-find.incremental-search",
     "shell.docking",

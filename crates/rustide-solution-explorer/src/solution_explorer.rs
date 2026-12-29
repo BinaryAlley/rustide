@@ -18,10 +18,11 @@ use rustide_platform::is_same_path;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MenuGroup, MenuPopup, MenuPopupEvent,
     NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast, QuestionService, REOPEN_DOCUMENTS,
-    RegistrationError, RenamedFiles, SelectedItems, SelectedKind, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders, SolutionService,
-    StartupMark, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem,
-    TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work,
-    register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window, tool_window_toolbar, toolbar_state,
+    RegistrationError, RenamedFiles, SelectedItems, SelectedKind, SelectedProject, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders,
+    SolutionService, StartupMark, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
+    ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line,
+    register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window,
+    tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -36,7 +37,7 @@ use crate::{
         EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES,
         REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM,
         SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE,
-        build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands, restore_packages_placeholder,
+        build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::ExplorerTree,
@@ -196,13 +197,13 @@ impl SolutionExplorer {
         Ok(explorer)
     }
 
-    /// Registers what stands for the commands of other features in the menus until those bring them (BUILD-005, RESTORE-022, REFS-040).
+    /// Registers what stands for the commands of other features in the menus until those bring them (BUILD-005, RESTORE-022, REFS-040, PROJPROP-001).
     ///
     /// # Errors
     ///
     /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
     fn register_placeholders(app: &mut App) -> Result<(), CommandError> {
-        for placeholder in [build_solution_placeholder(), restore_packages_placeholder(), configure_startup_projects_placeholder()] {
+        for placeholder in [build_solution_placeholder(), restore_packages_placeholder(), configure_startup_projects_placeholder(), properties_placeholder()] {
             CommandDispatcher::register_placeholder(app, placeholder)?;
         }
         Ok(())
@@ -1178,6 +1179,8 @@ fn handler_for_selection(id: CommandId, explorer: Entity<SolutionExplorer>) -> O
             explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context))?;
             let project = explorer.read(app).selection_saving.as_ref().and_then(SelectionSaving::project);
             ProjectUsedLast::select(app, project);
+            let own = explorer.read(app).path_to_open(None, OpenedNode::Project).ok();
+            SelectedProject::select(app, own);
             preview_selected_file(&explorer, app);
             Ok(())
         }),

@@ -153,6 +153,13 @@ impl ProjectProperties {
         self.without_where(name, |scope| !matches!(scope, PropertyScope::Condition(_)))
     }
 
+    /// Returns the file without the entries for the property `name` that are for `pair` alone. A group that becomes empty goes too.
+    #[must_use]
+    pub fn without_pair_value(&self, name: &str, pair: &ConfigurationPair) -> Self {
+        let wanted = PropertyScope::Pair(pair.clone());
+        self.without_where(name, |scope| is_same_scope(scope, &wanted))
+    }
+
     /// Returns what the file does at `event`.
     pub fn event(&self, event: BuildEvent) -> BuildEventEntry {
         let file = XmlElements::of(&self.text);

@@ -4774,6 +4774,7 @@ dependencies = [
  "rustide-output-window",
  "rustide-platform",
  "rustide-process-diagnostics",
+ "rustide-project-properties",
  "rustide-quick-find",
  "rustide-solution-explorer",
  "rustide-syntax",
@@ -5290,6 +5291,21 @@ dependencies = [
  "rustide-process-diagnostics",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "rustide-project-properties"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-host-protocol",
+ "rustide-platform",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
  "tracing",
 ]
 

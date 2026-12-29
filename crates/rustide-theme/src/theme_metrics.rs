@@ -615,6 +615,48 @@ pub struct ThemeMetrics {
     pub startup_page_button_size: LogicalPixels,
     /// How far the parts of a choice stand to the right of its round button.
     pub startup_page_indent: LogicalPixels,
+    /// The height of the search box of the page with the properties of a project (PROJPROP-002).
+    pub project_properties_search_height: LogicalPixels,
+    /// How far that box and the navigation stand from the edges of the page.
+    pub project_properties_margin: LogicalPixels,
+    /// The width of the navigation, right of which the settings begin.
+    pub project_properties_navigation_width: LogicalPixels,
+    /// The height of the row of a category in the navigation.
+    pub project_properties_category_height: LogicalPixels,
+    /// The height of the row of a section there.
+    pub project_properties_section_height: LogicalPixels,
+    /// How far the rows of sections are indented there.
+    pub project_properties_section_indent: LogicalPixels,
+    /// The height of the large heading of a category in the settings.
+    pub project_properties_heading_height: LogicalPixels,
+    /// How far right of the names of the sections the rows begin.
+    pub project_properties_rows_start: LogicalPixels,
+    /// About how high a row is, which stays in view when the settings are scrolled to their end.
+    pub project_properties_row_height: LogicalPixels,
+    /// The width of the lists and text boxes.
+    pub project_properties_box_width: LogicalPixels,
+    /// The height of a text box with one line.
+    pub project_properties_text_box_height: LogicalPixels,
+    /// The height of one with several.
+    pub project_properties_several_lines_height: LogicalPixels,
+    /// The height of a drop-down list.
+    pub project_properties_list_height: LogicalPixels,
+    /// The width at which descriptions wrap.
+    pub project_properties_description_width: LogicalPixels,
+    /// The width of the bar beside a row that the project file sets.
+    pub project_properties_set_bar_width: LogicalPixels,
+    /// The width of the bar beside what an expression comes to.
+    pub project_properties_result_bar_width: LogicalPixels,
+    /// The height of that bar.
+    pub project_properties_result_height: LogicalPixels,
+    /// How far the parts of a row stand from its bar.
+    pub project_properties_box_indent: LogicalPixels,
+    /// The gap between parts of a row that stand beside each other, and around those that stand below each other.
+    pub project_properties_gap: LogicalPixels,
+    /// The gap between parts of a row that stand below each other.
+    pub project_properties_line_gap: LogicalPixels,
+    /// The width and the height of the gear and of the question mark of a row.
+    pub project_properties_gear_size: LogicalPixels,
     /// The width at which the dialog for references to projects opens (REFS-001).
     pub reference_dialog_width: LogicalPixels,
     /// The height at which that dialog opens.
