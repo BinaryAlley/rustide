@@ -488,7 +488,7 @@ Row 15 of the Edit menu. No capture shows more than the row, and no public page 
   | — | | | | |
   | 7 | Choose Toolbox Items... | | none | none yet |
   | — | | | | |
-  | 8 | NuGet Package Manager ▸ | | none | none yet |
+  | 8 | NuGet Package Manager ▸ | | none | Manage NuGet Packages for Solution... `packages.manage-solution` (NUGET-093) |
   | — | | | | |
   | 9 | Create GUID | | none | none yet |
   | 10 | Error Lookup | | none | none yet |

@@ -187,7 +187,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   | Command | Does | Needs |
   |---|---|---|
   | `packages.manage` | opens the window of a project | none |
-  | `packages.show-page` | shows Browse, Installed or Updates | Sources for Browse |
+  | `packages.manage-solution` | opens the window of the solution (NUGET-093) | none |
+  | `packages.show-page` | shows Browse, Installed or Updates, and Consolidate in the window of the solution | Sources for Browse |
+  | `packages.check-project`, `packages.check-all-projects` | check boxes of the table of projects (NUGET-096) | none |
   | `packages.search`, `packages.include-prerelease`, `packages.choose-source`, `packages.refresh`, `packages.load-more` | as they say | Sources |
   | `packages.show-rows` | says which rows are in view, whose pictures are then loaded | none |
   | `packages.toggle-group`, `packages.toggle-options` | folds and unfolds | none |
@@ -248,8 +250,51 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **NUGET-089** (stage 1) — **Which rows are in view** the window finds out itself while it is drawn and loads their pictures on behalf of whoever used the
   window last: drawing it never counts as a person who goes on (NUGET-072).
 
-### How it works
+**The window of the solution, in detail** (decisions, 2026-12-30, where nothing else is said)
 
+- **NUGET-093** (stage 2) — **Opening it.** The command `packages.manage-solution` opens the one window of the solution, or brings it to the front. It stands
+  in the context menu of the solution (SECTX-010), as the only row of Tools > NuGet Package Manager, and in the Project menu, where it is dimmed without a
+  solution. The window stands beside those of the projects, stays while the solution is open, and has no color of a project.
+- **NUGET-094** (stage 2) — **What its lists hold.** Browse, Installed and Updates have each package once, whatever number of projects use it.
+  - The row shows the highest version in use, as a top-level package if a project names it itself, and otherwise as a transitive one (observed 2026-12-29 for
+    the version). A package can be changed as long as one of its projects can change it.
+  - Updates has a package when one of the projects that name it has a lower version than the latest one. Update Checked updates it in each of these.
+  - The rows have no buttons to install, update or remove (observed 2026-12-29): the projects are chosen at the right.
+  - What is new about a package is asked for the version that the row shows.
+  - A project that is still being loaded is waited for. One whose packages cannot be read is named in a line above the list, and the others are listed.
+    Only when none can be read does the reason stand in the place of the list.
+- **NUGET-095** (stage 2) — **Consolidate** is the fourth page and only in this window. It lists the packages of which projects that name them themselves, or
+  get them through others, use different versions, as long as at least one names the package itself. The number of these packages stands at the name of the page, and nothing when there are none. The
+  version chosen at first is the highest one in use.
+- **NUGET-096** (stage 2) — **The table of projects** has every project of the solution whose packages are known, in the order of their names, and scrolls.
+  - The columns Version, Installed and Package Level are empty for a project without the package.
+  - Which projects are checked at first depends on the page: on Consolidate all that name the package themselves (observed 2026-12-29), on Updates those that name it
+    in a lower version than the latest, on the others none (observed 2026-12-29). Selecting another package or page begins anew.
+  - The check box in the heading checks all projects, or none if all are checked.
+  - "Installed:" has the version in use, or says that there are several.
+- **NUGET-097** (stage 2) — **What the buttons do.** Install brings the chosen version to each checked project: the package is installed where the project does
+  not name it, and updated where it does in another version. A checked project that has that version already is left as it is. Uninstall takes the
+  package out of each checked project that names it itself. A button is disabled when it would change no project. If one of the checked projects
+  cannot be changed, such as for a condition (NUGET-057), nothing is, and the message names the project.
+- **NUGET-098** (stage 2) — **One change for all projects.** It is tried out for each project, with the changes of the other projects it builds on in place. There is one
+  preview, with the changes under the name of each project, one question about the licenses, in which each package stands once, one restore and
+  one message at the end. The files of all projects and their central files are written, or none: if one cannot be written, or the restore fails, each file that was
+  written gets its former text back (NUGET-055). A central file that several of the projects follow is changed once.
+- **NUGET-099** (stage 2) — **When the solution changes meanwhile.** A project that is added, changed or removed is followed in the lists without asking for the packages
+  of the others again. If a project of a running change is removed from the solution before the files are written, nothing is written, and the
+  message names it.
+- **NUGET-100** (stage 2) — **For agents** the permissions are those of the window of a project. An agent may not change a project, or a central file, outside of
+  the folders that it may use: if one of the checked projects is there, the whole change is refused before anything begins. The states name such a project only by its name,
+  without its path and its packages.
+- **NUGET-101** (stage 2) — **State and commands of this window.** `packages.window` has `isSolution`, which is `true` here, where `project` is `null`, `consolidateCount`, and
+  `checkedProjectCount`. `packages.projects` has the table of the selected package: for each project `name`, `path`, `isChecked`, `version`, `installed` and `level`, and
+  at most 1,000 projects, with `leftOutCount` for the others. `packages.check-project`
+  and `packages.check-all-projects` change the check boxes. In this window `packages.install`, `packages.update` and `packages.uninstall` act on the checked
+  projects of the selected package; one that names another package is refused.
+- **NUGET-102** (stage 2) — **Speed.** Reading, bringing together and comparing the packages of the projects happens in the background, for at most eight projects at a time.
+  Only the rows in view are drawn, in the list and in the table.
+
+### How it works
 All of this is decided (2026-12-29). The messages are defined in `crates/rustide-host-protocol`, with the meaning of
 each field.
 
@@ -439,6 +484,8 @@ each field.
   - **Central versions** (decision, 2026-12-30). An update is tried out with the new version also for the other projects that follow the central file, which the
     request names in `centralProjectPaths`, as far as this project builds on them; otherwise their old version would stand against it. An installation of
     a package that the central file names is tried out with the version there.
+  - **Several projects at once** (decision, 2026-12-30). One request tries out one project. The changes that other projects get in the same change stand in
+    `otherProjects`, as far as this one builds on these projects, and count as made. A project there that the notes of this one do not know changes nothing.
   - **The configuration files count as they are now**, not as they were at the last restore, because the restore afterwards reads them too.
   - **Trouble with a source** ends as `source` with its trouble, as for the other requests, not as `failed`.
   - **A project with a `packages.config`** is `notSupported`, whether it was restored or not.
@@ -466,7 +513,7 @@ each field.
   and of its notes come from the frontend, which knows them from evaluating. The version of the protocol is 30, which
   the messages about the properties of a project, the parameters of a call and the list of all declarations came with too;
   `listPackageFilesRequest` came with version 33. With version 35 evaluating a project says which central file it follows (`centralVersionsFile`),
-  `preparePackageChangeRequest` has `centralProjectPaths`, and central versions and ranges are no obstacles any more.
+  `preparePackageChangeRequest` has `centralProjectPaths` and `otherProjects`, and central versions and ranges are no obstacles any more.
 - **NUGET-064** (stage 1) — **What is refused**, before anything is asked or downloaded: `notRestored`; `notSupported`, a project
   without package references; `obstacle`, with the package and the case of NUGET-057; `notInstalled`, to update or uninstall
   something that is not a top-level package; `alreadyInstalled`, to install one that is. A transitive package can be installed
@@ -489,6 +536,7 @@ each field.
   | installed packages; packages that a change affects | 10,000 of each |
   | versions of a package | 5,000 |
   | owners; vulnerabilities; reasons of a deprecation; packages named as needing another | 32 of each |
+  | other projects in a change, and projects that follow the same central file | 10,000 of each |
   | frameworks | 100 |
   | dependencies of a version, for all frameworks together | 1,000 |
   | the time for asking a source | 100,000 milliseconds |
