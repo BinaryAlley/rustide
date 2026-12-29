@@ -30,7 +30,7 @@ fn run_when_an_agent_works_with_the_watches_should_need_the_permissions() {
     let first = |state: &Value| rows_in(state).into_iter().next().unwrap_or_default();
     let has_value = paused.wait_until(|waiting| text_in(&first(&waiting.shell.state(WATCH)), "value") == "\"axolotl\"");
     let read = read_over(&paused, &client, WATCH, None);
-    let removed = run_over(&paused, &client, "watch.remove", &[("row", &text_in(&first(&read), "id")), ("window", "watch-1")]);
+    let removed = run_over(&paused, &client, "watch.remove", &[("row", text_in(&first(&read), "id")), ("window", "watch-1")]);
 
     // Assert
     let is_done = |outcome: &Option<RunOutcome>| matches!(outcome, Some(RunOutcome::Completed { .. }));
