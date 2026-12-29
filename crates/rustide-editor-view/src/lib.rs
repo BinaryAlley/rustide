@@ -117,6 +117,7 @@ mod quick_action_failures;
 mod quick_action_glyph;
 mod quick_action_help;
 mod quick_action_menu;
+mod quick_action_new_name;
 mod quick_action_preview;
 mod quick_action_preview_box;
 mod quick_actions;

@@ -4,13 +4,13 @@
 use std::{collections::HashSet, path::Path};
 
 use rustide_host_protocol::{
-    QuickAction as ProtocolQuickAction, QuickActionChangesOutcome, QuickActionDiagnostic as ProtocolQuickActionDiagnostic,
+    NewNamePlace, QuickAction as ProtocolQuickAction, QuickActionChangesOutcome, QuickActionDiagnostic as ProtocolQuickActionDiagnostic,
     QuickActionKind as ProtocolQuickActionKind, QuickActionListId as ProtocolQuickActionListId, QuickActionNumber,
     QuickActionObstacle as ProtocolQuickActionObstacle, QuickActionsOutcome,
 };
 use rustide_language::{
-    LanguageServiceError, QuickAction, QuickActionChanges, QuickActionDiagnostic, QuickActionId, QuickActionKind, QuickActionList, QuickActionListId,
-    QuickActionObstacle,
+    ChangedFile, ChangedPlace, LanguageServiceError, NewName, QuickAction, QuickActionChanges, QuickActionDiagnostic, QuickActionId, QuickActionKind,
+    QuickActionList, QuickActionListId, QuickActionObstacle, Utf16Place,
 };
 use rustide_text::TextSnapshot;
 
@@ -52,10 +52,16 @@ pub(crate) fn action_list(snapshot: &TextSnapshot, outcome: QuickActionsOutcome)
 ///
 /// Returns [`LanguageServiceError::Outdated`] for a cancelled request, and [`LanguageServiceError::Failed`] when the host failed or when the changes are
 /// refused: a path is not absolute or comes twice, an entry does not say which text it is for, edits are out of order or do not fit the text of the document,
-/// or there are more than the limits allow.
+/// there are more than the limits allow, or the place of a new name cannot be right.
 pub(crate) fn action_changes(path: &Path, snapshot: &TextSnapshot, outcome: QuickActionChangesOutcome) -> Result<QuickActionChanges, LanguageServiceError> {
     match outcome {
-        QuickActionChangesOutcome::Changes { files, .. } => accepted_files(path, snapshot, files).map(QuickActionChanges::Files).map_err(refused),
+        QuickActionChangesOutcome::Changes { files, new_name, .. } => {
+            let files = accepted_files(path, snapshot, files).map_err(refused)?;
+            Ok(match new_name {
+                Some(place) => QuickActionChanges::FilesWithNewName { new_name: accepted_name(path, snapshot, &files, place).map_err(refused)?, files },
+                None => QuickActionChanges::Files(files),
+            })
+        }
         QuickActionChangesOutcome::Nothing {} => Ok(QuickActionChanges::Nothing),
         QuickActionChangesOutcome::NotPossible { reason } => Ok(QuickActionChanges::NotPossible(match reason {
             ProtocolQuickActionObstacle::Files => QuickActionObstacle::Files,
@@ -67,6 +73,26 @@ pub(crate) fn action_changes(path: &Path, snapshot: &TextSnapshot, outcome: Quic
         QuickActionChangesOutcome::Cancelled {} => Err(LanguageServiceError::Outdated),
         QuickActionChangesOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
     }
+}
+
+/// Returns `place` as that of the name that a change of `files` makes, or why it is refused: it is in none of them, or outside the new text of the document at
+/// `path`, which has the text `snapshot` before the change.
+fn accepted_name(path: &Path, snapshot: &TextSnapshot, files: &[ChangedFile], place: NewNamePlace) -> Result<NewName, String> {
+    let NewNamePlace { path: named, position } = place;
+    let file = files.iter().find(|file| file.path == Path::new(&named)).ok_or_else(|| "the new name is in a file that does not change".to_owned())?;
+    if file.path == path && usize::try_from(position.get()).is_ok_and(|units| units >= length_after(snapshot, &file.edits)) {
+        return Err(format!("the place {position} of the new name does not fit the new text"));
+    }
+    Ok(NewName { path: file.path.clone(), position: Utf16Place::new(position.get()) })
+}
+
+/// Returns how many UTF-16 code units the text of `snapshot` has after `edits`, which fit it.
+fn length_after(snapshot: &TextSnapshot, edits: &[ChangedPlace]) -> usize {
+    let units = |place: Utf16Place| usize::try_from(place.get()).unwrap_or(usize::MAX);
+    edits.iter().fold(snapshot.utf16_of(snapshot.length()), |length, edit| {
+        let replaced = units(edit.range.end).saturating_sub(units(edit.range.start));
+        length.saturating_sub(replaced).saturating_add(edit.text.encode_utf16().count())
+    })
 }
 
 /// Returns `list` as the host knows it.

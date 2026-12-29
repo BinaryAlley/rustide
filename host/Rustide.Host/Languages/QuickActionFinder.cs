@@ -278,7 +278,7 @@ internal sealed class QuickActionFinder(Document document, bool isLoose, TextSpa
         if (children.Count == 0
             && (!action.NestedActions.IsEmpty
                 || (QuickActionProviders.MayChangeMoreThanTexts(provider)
-                    && await QuickActionChanges.WorkOutAsync(action, document.Project.Solution, QuickActionChanges.NothingIsOpen, log, cancellationToken).ConfigureAwait(false)
+                    && await QuickActionChanges.WorkOutAsync(action, document.Project.Solution, QuickActionChanges.NothingIsOpen, askedPath: null, log, cancellationToken).ConfigureAwait(false)
                         is not QuickActionChangesOutcome.Changes)))
         {
             return null;

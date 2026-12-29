@@ -284,6 +284,27 @@ public sealed class HostSessionOfferedQuickActionsTests(QuickActionsSolution sol
         Assert.Contains("Extract method", offered.Actions.Select(OfferedActions.TitleOf));
     }
 
+    /// <summary>Covers QUICKACT-028: an action that makes a method tells where its name is called in the new text, and one that makes no name tells none.</summary>
+    [Fact]
+    public async Task RunAsync_WhenAnActionMakesAName_ShouldTellWhereItIsInTheNewText()
+    {
+        // Arrange
+        const string Code = "namespace App;\r\n\r\ninternal sealed class Use\r\n{\r\n    public int Run(int first)\r\n    {\r\n        first += 2;\r\n        return first;\r\n    }\r\n}\r\n";
+        uint start = (uint)Code.IndexOf("first += 2;", StringComparison.Ordinal);
+        OfferedActions offered = await OfferedActions.AtAsync(solution, Code, start, start + (uint)"first += 2;".Length);
+
+        // Act
+        JsonNode changes = await offered.ChangesOfAsync("Extract method");
+        JsonNode nameless = await (await OfferedActions.AtAsync(solution, UnusedVariable)).ChangesOfAsync("Remove unused variable");
+
+        // Assert
+        JsonNode place = changes["newName"]!;
+        string text = OfferedActions.Apply(Code, Assert.Single(changes["files"]!.AsArray())!["edits"]!);
+        Assert.Equal(solution.UsePath, place["path"]!.GetValue<string>());
+        Assert.StartsWith("NewMethod(first)", text[(int)place["position"]!.GetValue<uint>()..], StringComparison.Ordinal);
+        Assert.Null(nameless["newName"]);
+    }
+
     /// <summary>Covers QUICKACT-001 and QUICKACT-023: nothing is offered on a blank line.</summary>
     [Fact]
     public async Task RunAsync_WhenTheLineIsBlank_ShouldListNothing()

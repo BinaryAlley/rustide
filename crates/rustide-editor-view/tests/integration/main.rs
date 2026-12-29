@@ -82,6 +82,7 @@ mod previewed_changes;
 mod previewed_changes_edge_cases;
 mod quick_action_edge_cases;
 mod quick_action_menu;
+mod quick_action_new_name;
 mod quick_action_preview;
 mod quick_actions;
 mod quick_actions_at_pointer;
