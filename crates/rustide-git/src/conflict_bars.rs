@@ -53,7 +53,7 @@ impl ConflictBars {
         if self.known_state.as_ref().is_some_and(|known| Arc::ptr_eq(known, &state)) {
             return;
         }
-        let files = state.snapshot().map(files_to_merge).unwrap_or_default();
+        let files = state.snapshot().map_or_default(files_to_merge);
         self.known_state = Some(state);
         if self.files != files {
             self.closed.retain(|closed| files.contains(closed));

@@ -8,12 +8,12 @@ use rustide_debug_adapter::{
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_user_interface::{DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggedExpression, DebuggedProgramEvent, RunPlace};
-use rustide_workspace::{BreakpointAction, BreakpointMessage, BreakpointSettings, DebugStepKind, ExpressionAnswer, SourcePosition};
+use rustide_workspace::{BreakpointAction, BreakpointMessage, BreakpointSettings, DebugStepKind, ExpressionAnswer, HELD_OUTPUT_PATIENCE, SourcePosition};
 use serde_json::{Value, json};
 
 use crate::{
     breakpoint_service::{BreakpointShell, told_lines},
-    debug_service::{DebuggedShell, start},
+    debug_service::{DebuggedShell, has_arrived, start},
 };
 
 /// The process of the program Alpha, which is started first.
@@ -326,6 +326,7 @@ fn resume_when_the_other_program_has_stopped_by_itself_too_should_show_that_firs
 
     // Act
     let first = two.go_on();
+    let is_listed = two.wait_for_call("Zeta.Main");
     let shown = (two.current(), two.each("state"), two.call(), two.each("hasUnseenStop"));
     let resumes = [&two.alpha, &two.zeta].map(|program| count(program, is_resume));
     let second = two.go_on();
@@ -334,6 +335,7 @@ fn resume_when_the_other_program_has_stopped_by_itself_too_should_show_that_firs
     assert_eq!(waiting, [Value::Null, json!(true)]);
     assert_eq!((first, second), (Ok(()), Ok(())));
     assert_eq!((shown.0, shown.1, shown.3), (json!(ZETA), vec![json!("paused"), json!("paused")], vec![Value::Null, Value::Null]));
+    assert!(is_listed, "{:?}", shown.2);
     assert_eq!((shown.2.as_deref(), resumes), (Some("Zeta.Main"), [0, 0]));
     assert!(two.wait_for(["running", "running"]), "{}", two.state());
 }
@@ -345,7 +347,7 @@ fn take_event_when_the_pause_comes_after_continue_should_let_the_program_run_on(
     let two = TwoPrograms::new().expect("both programs run");
     two.zeta_adapter.leave_unanswered("pause");
     two.alpha.pause("breakpoint");
-    let was_asked = two.zeta.wait_for_request(|request| matches!(request, AdapterRequest::Pause { .. })).is_some();
+    let was_asked = two.debugged.wait_until(|_| count(&two.zeta, |request| matches!(request, AdapterRequest::Pause { .. })) == 1);
     assert!(was_asked && two.wait_for_call("Alpha.Main"), "{}", two.state());
     two.go_on().expect("Alpha is paused");
     assert!(two.wait_for(["running", "running"]), "{}", two.state());
@@ -440,7 +442,7 @@ fn take_event_when_a_debugger_breaks_down_while_it_pauses_should_lose_only_its_p
     let two = TwoPrograms::new().expect("both programs run");
     two.zeta_adapter.leave_unanswered("pause");
     two.alpha.pause("breakpoint");
-    let was_asked = two.zeta.wait_for_request(|request| matches!(request, AdapterRequest::Pause { .. })).is_some();
+    let was_asked = two.debugged.wait_until(|_| count(&two.zeta, |request| matches!(request, AdapterRequest::Pause { .. })) == 1);
 
     // Act
     two.zeta.crash();
@@ -554,7 +556,10 @@ fn take_event_when_both_programs_write_should_keep_their_lines_apart_and_name_th
 
     // Act
     two.alpha.write("stdout", "from alpha");
-    let has_alpha = two.debugged.wait_for_line("from alpha").is_some();
+    // A line that has not ended is shown once nothing has followed it for a moment.
+    let has_come = has_arrived(&two.debugged, &two.alpha, 71);
+    two.debugged.shell.context.executor().advance_clock(HELD_OUTPUT_PATIENCE);
+    let has_alpha = has_come && two.debugged.wait_for_line("from alpha").is_some();
     two.zeta.write("stdout", "from zeta\n");
     let has_zeta = two.debugged.wait_for_line("from zeta").is_some();
     two.zeta.report("thread", json!({"reason": "exited", "threadId": 9}));

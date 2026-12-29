@@ -37,7 +37,7 @@ fn merging(repository: &TestRepository) -> GitShell {
     shell.open_solution(&repository.folder());
     shell.finish_reading();
     shell.run("git.merge-file", &[("path", &repository.path("a.txt").to_string_lossy())]);
-    shell.wait_until("the versions are read", |waiting| merge(waiting)["blockCount"] == json!(1));
+    shell.wait_until("the versions are read", |waiting| merge(waiting).get("blockCount") == Some(&json!(1)));
     shell
 }
 
@@ -159,7 +159,7 @@ fn close_when_the_merge_is_not_accepted_should_ask_and_follow_the_answer() {
 fn bars(shell: &GitShell) -> Value {
     shell.context.read(|app| {
         let editor = active_document(app).and_then(|entry| entry.view().clone().downcast::<EditorView>().ok());
-        editor.map(|view| view.read(app).state(app)["bars"].clone()).unwrap_or_default()
+        editor.and_then(|view| view.read(app).state(app).get("bars").cloned()).unwrap_or_default()
     })
 }
 
@@ -208,12 +208,15 @@ fn accept_merge_when_the_file_cannot_be_staged_should_stay_and_work_later() {
     shell.wait_until("Git has given up", |waiting| merge(waiting)["problem"].is_string());
     let (told, count) = (merge(&shell), unmerged(&shell));
     fs::remove_file(&lock).expect("the lock can be removed");
-    shell.run("git.accept-merge", &[]);
+    // The repository is read again after what went wrong, and one operation runs at a time.
+    shell.finish_reading();
+    let again = shell.run("git.accept-merge", &[]);
     shell.finish_reading();
 
     // Assert
     assert_eq!((&told["blocks"][0]["taken"], &told["bar"]), (&json!(["incoming"]), &Value::Null), "{told}");
     assert_eq!(count, Some(json!(1)));
+    assert!(!matches!(again, CommandOutcome::Failed { .. }), "{again:?}");
     assert_eq!((unmerged(&shell), merge(&shell)), (Some(json!(0)), Value::Null));
     assert_eq!(text_on_disk(&repository), "one\nTWO topic\nthree\n");
 }

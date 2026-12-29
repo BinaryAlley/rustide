@@ -10,7 +10,7 @@ use std::{
 use async_channel::Receiver;
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent,
-    DebuggedThreadId, ExceptionBreaks, LaunchRequest, LeftOutEvent, OutputCategory, PauseReason, SourceFile, ThrownException, VariableSetId,
+    DebuggedThreadId, ExceptionBreaks, LaunchRequest, LeftOutEvent, OutputCategory, PauseReason, SourceFile, ThrownException, VariableScope, VariableSetId,
 };
 use rustide_host_protocol::EvaluationStep;
 
@@ -134,7 +134,7 @@ pub struct DebugSession {
     /// Whether the user wants the program to pause, so that it does not go on from a breakpoint.
     is_pause_wanted: bool,
     /// Whether the debugger was asked to let go of the program, and has neither done nor refused it.
-    is_detaching: bool,
+    hold: ProgramHold,
     /// The exceptions that the program is to pause at, once they were chosen (DEBUGRUN-065).
     exception_breaks: Option<ExceptionBreaks>,
     /// How the program ended, once the debugger has told that it did.
@@ -200,7 +200,7 @@ impl DebugSession {
             left_pause: None,
             step_goal: None,
             is_pause_wanted: false,
-            is_detaching: false,
+            hold: ProgramHold::Kept,
             exception_breaks: None,
             program_exit: None,
             last_pause_reason: None,
@@ -269,7 +269,7 @@ impl DebugSession {
 
     /// Returns whether the debugger was asked to let go of the program ([`Self::detach`]) and has neither done nor refused it.
     pub const fn is_detaching(&self) -> bool {
-        self.is_detaching
+        matches!(self.hold, ProgramHold::BeingReleased)
     }
 
     /// Returns whether the program stands still because of the debugger, which says that it runs (DEBUGRUN-130). The state stays that of a running program.
@@ -738,12 +738,12 @@ impl DebugSession {
             return Err(DebugSessionError::NotRunning { state: self.state.clone() });
         }
         let mut step = DebugSessionStep::default();
-        if self.is_detaching {
+        if self.is_detaching() {
             return Ok(step);
         }
         self.evaluations.end(EvaluationEnd::RanOn, Some(&self.client), &mut step);
         let has_cancelled = self.cancel_variables();
-        self.is_detaching = true;
+        self.hold = ProgramHold::BeingReleased;
         self.ask(AdapterRequest::Disconnect { should_end_program: false }, AnswerPurpose::Detaching { has_cancelled }, &mut step);
         Ok(step)
     }
@@ -1109,11 +1109,8 @@ impl DebugSession {
                 }
             }
             AnswerPurpose::ListingScopes { pause_count, frame_id } => {
-                if self.is_of_this_pause(pause_count) {
-                    let scopes =
-                        if let AdapterResponse::Scopes(scopes) = response { Ok(scopes) } else { Err("The debugger did not list the scopes.".to_owned()) };
-                    step.events.push(DebugSessionEvent::ScopesListed { frame_id, scopes });
-                }
+                let listed = if let AdapterResponse::Scopes(scopes) = response { Ok(scopes) } else { Err("The debugger did not list the scopes.".to_owned()) };
+                self.tell_scopes(pause_count, frame_id, listed, step);
             }
             AnswerPurpose::ListingVariables { pause_count, set, first } => {
                 if self.is_of_this_pause(pause_count) {
@@ -1246,7 +1243,7 @@ impl DebugSession {
                 self.end_as_failed(format!("The debugger could not start the program: {message}"), step);
             }
             AnswerPurpose::Detaching { has_cancelled } => {
-                self.is_detaching = false;
+                self.hold = ProgramHold::Kept;
                 if has_cancelled && matches!(self.state, DebugSessionState::Paused { .. }) {
                     step.events.push(DebugSessionEvent::VariablesCancelled);
                 }
@@ -1279,10 +1276,7 @@ impl DebugSession {
             AnswerPurpose::Deciding { decision } => self.take_decision_answer(decision, Err(message), step),
             AnswerPurpose::LookingForStandstill { look } => self.note_standstill(|standstill| standstill.take_refusal(look), step),
             AnswerPurpose::ListingScopes { pause_count, frame_id } => {
-                if self.is_of_this_pause(pause_count) {
-                    let scopes = Err(format!("The debugger could not list the scopes: {message}"));
-                    step.events.push(DebugSessionEvent::ScopesListed { frame_id, scopes });
-                }
+                self.tell_scopes(pause_count, frame_id, Err(format!("The debugger could not list the scopes: {message}")), step);
             }
             AnswerPurpose::ListingVariables { pause_count, set, first } => {
                 if self.is_of_this_pause(pause_count) {
@@ -1301,6 +1295,13 @@ impl DebugSession {
             AnswerPurpose::SettingExceptionBreaks => {
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The debugger did not take the exceptions to pause at: {message}") });
             }
+        }
+    }
+
+    /// Tells the `scopes` of the frame `frame_id`, or why there are none, when the pause `pause_count` is the present one.
+    fn tell_scopes(&self, pause_count: u64, frame_id: CallFrameId, scopes: Result<Vec<VariableScope>, String>, step: &mut DebugSessionStep) {
+        if self.is_of_this_pause(pause_count) {
+            step.events.push(DebugSessionEvent::ScopesListed { frame_id, scopes });
         }
     }
 
@@ -1352,7 +1353,7 @@ impl DebugSession {
 
     /// Takes that the debugger says that debugging is over: the program has ended, unless the debugger is letting go of it, of which its answer tells.
     fn take_end_of_debugging(&mut self, step: &mut DebugSessionStep) {
-        if !self.is_detaching || self.program_exit.is_some() {
+        if !self.is_detaching() || self.program_exit.is_some() {
             self.end(self.exited(), step);
         }
     }
@@ -1756,6 +1757,15 @@ const fn is_sign_of_life(event: &DebugAdapterEvent) -> bool {
         | DebugAdapterEvent::Terminated
         | DebugAdapterEvent::AdapterStopped { .. } => true,
     }
+}
+
+/// Whether the debugger holds the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProgramHold {
+    /// It does, or has never had it.
+    Kept,
+    /// It was asked to let go of it (DEBUGRUN-161).
+    BeingReleased,
 }
 
 /// How far handing the program to the debugger has come. The debugger says that it is ready to be told what to set before the program starts, and it

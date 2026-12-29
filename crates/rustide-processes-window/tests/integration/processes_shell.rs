@@ -10,7 +10,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, px, size};
-use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin, CommandOutcome, CommandParameter, ParameterKind};
 use rustide_debug_adapter::{
     LaunchRequest,
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
@@ -199,6 +199,10 @@ impl ProcessesShell {
     }
 }
 
+/// The parameter of `debug.choose-program`, as DEBUGRUN-163 has it.
+const CHOICE_PARAMETERS: &[CommandParameter] =
+    &[CommandParameter { name: "processId", description: "The number of the program's process.", kind: ParameterKind::Text, is_required: true }];
+
 /// Registers `debug.choose-program` as the feature that starts programs does, which is not in these tests (DEBUGRUN-163).
 fn register_choice(app: &mut App) -> Result<(), String> {
     let choose = |arguments: &CommandArguments, handler_app: &mut App| {
@@ -206,7 +210,7 @@ fn register_choice(app: &mut App) -> Result<(), String> {
         let chosen = DebugService::global(handler_app).update(handler_app, |service, context| service.choose_program(process_id, context));
         chosen.map_err(|error| error.to_string())
     };
-    let command = Command::new(CommandId::new("debug.choose-program"), "Switch To Process");
+    let command = Command::new(CommandId::new("debug.choose-program"), "Switch To Process").with_parameters(CHOICE_PARAMETERS);
     CommandDispatcher::register(app, command, Some(Rc::new(choose))).map_err(|error| error.to_string())
 }
 

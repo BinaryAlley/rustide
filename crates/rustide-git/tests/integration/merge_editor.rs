@@ -87,8 +87,8 @@ pub(crate) fn state(changes: &ChangesWindow) -> Value {
 pub(crate) fn result_text(changes: &ChangesWindow) -> String {
     changes.git.shell.context.read(|app| {
         let entry = active_document(app).expect("a tab is active");
-        let editor = entry.main_view(app).downcast::<EditorView>().ok().expect("the tab holds the result");
-        editor.read(app).text_snapshot().map(|text| text.to_text()).unwrap_or_default()
+        let editor = entry.main_view(app).downcast::<EditorView>().expect("the tab holds the result");
+        editor.read(app).text_snapshot().map_or_default(|text| text.to_text())
     })
 }
 
@@ -101,9 +101,9 @@ pub(crate) fn result_text(changes: &ChangesWindow) -> String {
 pub(crate) fn type_at(changes: &mut ChangesWindow, offset: usize, text: &str) -> Result<(), String> {
     let typed = changes.git.shell.context.update(|app| {
         let entry = active_document(app).expect("a tab is active");
-        let editor = entry.main_view(app).downcast::<EditorView>().ok().expect("the tab holds the result");
+        let editor = entry.main_view(app).downcast::<EditorView>().expect("the tab holds the result");
         editor.update(app, |view, context| {
-            let version = view.model().map(|model| model.version()).unwrap_or_default();
+            let version = view.model().map_or_default(rustide_editor::EditorModel::version);
             let edits = vec![TextEdit::new(ByteOffset::new(offset)..ByteOffset::new(offset), text.to_owned())];
             view.change_text(TextStep { name: "Typing".into(), version, edits }, context).map(drop)
         })
@@ -127,8 +127,9 @@ pub(crate) fn take_step(changes: &mut ChangesWindow, direction: UndoDirection) -
 /// Returns the sides that are taken of the block `number`, and whether it is open.
 pub(crate) fn decided(changes: &ChangesWindow, number: usize) -> (Value, Value) {
     let told = state(changes);
-    let block = &told["blocks"][number.saturating_sub(1)];
-    (block["taken"].clone(), block["isOpen"].clone())
+    let block = told.get("blocks").and_then(|blocks| blocks.get(number.saturating_sub(1)));
+    let part = |name: &str| block.and_then(|found| found.get(name)).cloned().unwrap_or_default();
+    (part("taken"), part("isOpen"))
 }
 
 /// Covers MERGEEDITOR-001, MERGEEDITOR-013, MERGEEDITOR-051, MERGEEDITOR-052 and MERGEEDITOR-081: the tab opens with the differences merged that are no
@@ -148,7 +149,7 @@ fn merge_file_when_both_sides_changed_a_file_should_open_the_merged_text() {
     assert_eq!((&told["incoming"], &told["current"]), (&json!("topic"), &json!("main")), "{told}");
     assert_eq!((&told["conflictCount"], &told["openCount"], &told["currentBlock"]), (&json!(1), &json!(1), &json!(1)), "{told}");
     assert_eq!(told["merged"], json!({ "incoming": 1, "current": 1, "both": 0 }));
-    let kinds: Vec<&Value> = told["blocks"].as_array().map(|blocks| blocks.iter().map(|block| &block["kind"]).collect()).unwrap_or_default();
+    let kinds: Vec<&Value> = told["blocks"].as_array().map_or_default(|blocks| blocks.iter().map(|block| &block["kind"]).collect());
     assert_eq!(kinds, [&json!("conflict"), &json!("current"), &json!("incoming")]);
     let is_dirty = changes.git.shell.context.read(|app| active_document(app).is_some_and(|entry| entry.is_dirty(app)));
     assert!(is_dirty, "the merge is not accepted yet");

@@ -33,7 +33,7 @@ fn create(fixture: &EditorFixture, text: &str, editing: TextInTabEditing) -> Res
 fn insert(fixture: &EditorFixture, editor: &Entity<EditorView>, text: &str, name: &'static str) -> Result<(), String> {
     fixture.context.update(|app| {
         editor.update(app, |view, context| {
-            let version = view.model().map(|model| model.version()).unwrap_or_default();
+            let version = view.model().map_or_default(rustide_editor::EditorModel::version);
             let edits = vec![TextEdit::new(ByteOffset::new(0)..ByteOffset::new(0), text.to_owned())];
             view.change_text(TextStep { name: name.into(), version, edits }, context).map(drop)
         })

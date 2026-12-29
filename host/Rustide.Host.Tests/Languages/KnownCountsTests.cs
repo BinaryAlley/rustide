@@ -9,7 +9,7 @@ namespace Rustide.Host.Tests.Languages;
 /// <summary>Tests for <see cref="KnownCounts"/>: what is still known of a counted name after edits (REFHINT-017).</summary>
 public sealed class KnownCountsTests : IDisposable
 {
-    private const string ShelfText = "namespace Models;\n\npublic class Shelf\n{\n    public int Size;\n    public void Fill() { }\n}\n";
+    private const string ShelfText = "namespace Models;\n\npublic class Shelf\n{\n    public int Size { get; set; }\n    public void Fill() { }\n}\n";
     private const string UseText = "namespace Models;\n\npublic class Use\n{\n    int Read(Shelf shelf) { return shelf.Size; }\n}\n";
     private const uint Limit = 10;
 

@@ -224,7 +224,7 @@ impl LoadedMerge {
 
     /// Takes over the version of the result's text after a change that [`Self::result`] is told in another way.
     fn follow_version(&mut self, app: &App) {
-        let version = self.editor(MergePart::Result).read(app).model().map(|model| model.version());
+        let version = self.editor(MergePart::Result).read(app).model().map(rustide_editor::EditorModel::version);
         self.seen = version.unwrap_or(self.seen);
     }
 }
@@ -509,7 +509,7 @@ impl MergeEditorTab {
         }
         check_can_merge(snapshot, &self.place)?;
         let operation = snapshot.ongoing_operation.as_ref();
-        let names = operation.map(|ongoing| [ongoing.incoming.clone(), ongoing.current.clone()]).unwrap_or_default();
+        let names = operation.map_or_default(|ongoing| [ongoing.incoming.clone(), ongoing.current.clone()]);
         let reading = MergeReading {
             reader: service.repository_reader(),
             guard: service.reading_guard(),
@@ -573,7 +573,7 @@ impl MergeEditorTab {
         let editors =
             [create(incoming, TextInTabEditing::ReadOnly), create(result_file, TextInTabEditing::Allowed), create(current, TextInTabEditing::ReadOnly)];
         let following = MergePart::ALL.map(|part| context.observe(part.of(&editors), move |tab: &mut Self, _, observing| tab.part_changed(part, observing)));
-        let seen = MergePart::Result.of(&editors).read(context).model().map(|model| model.version()).unwrap_or_default();
+        let seen = MergePart::Result.of(&editors).read(context).model().map_or_default(rustide_editor::EditorModel::version);
         LoadedMerge {
             result,
             comparison,
@@ -617,14 +617,13 @@ impl MergeEditorTab {
     /// Returns why nothing changed: there is no such block or box, or the file is closed to an agent.
     pub(crate) fn toggle(&mut self, index: Option<usize>, side: MergeSide, context: &mut Context<'_, Self>) -> Result<(), String> {
         let merge = self.changing(context)?;
-        let click = match index {
-            Some(named) => merge.result.plan_toggle(named, side)?,
-            None => {
-                let index = self.current_block(context).ok_or_else(|| "The caret is in no difference.".to_owned())?;
-                self.loaded.as_ref().ok_or_else(|| NOT_LOADED.to_owned())?.result.plan_toggle(index, side)?
-            }
+        let click = if let Some(named) = index {
+            merge.result.plan_toggle(named, side)?
+        } else {
+            let at_caret = self.current_block(context).ok_or_else(|| "The caret is in no difference.".to_owned())?;
+            self.loaded.as_ref().ok_or_else(|| NOT_LOADED.to_owned())?.result.plan_toggle(at_caret, side)?
         };
-        let block = click.first_block;
+        let block = click.first_block();
         self.carry_out(click, context)?;
         self.go_to_block(block, context);
         Ok(())
@@ -643,7 +642,7 @@ impl MergeEditorTab {
     /// Does what `click` says, as one step.
     fn carry_out(&mut self, click: PlannedClick, context: &mut Context<'_, Self>) -> Result<(), String> {
         let merge = self.loaded.as_mut().ok_or_else(|| NOT_LOADED.to_owned())?;
-        let step = TextStep { name: click.name.clone(), version: merge.seen, edits: click.edits.clone() };
+        let step = TextStep { name: click.name().clone(), version: merge.seen, edits: click.edits().to_vec() };
         let taken = merge.editor(MergePart::Result).clone().update(context, |editor, editor_context| editor.change_text(step, editor_context))?;
         merge.result.note_click(click, taken);
         merge.follow_version(context);
@@ -898,7 +897,7 @@ impl MergeEditorTab {
     }
 }
 
-/// Returns the line of counts of `result`, such as "5 Conflicts (5 Remaining) | 3 AutoMerged (Incoming: 1, Current: 1, Both: 1)" (MERGEEDITOR-052).
+/// Returns the line of counts of `result`, such as "5 Conflicts (5 Remaining) | 3 `AutoMerged` (Incoming: 1, Current: 1, Both: 1)" (MERGEEDITOR-052).
 pub(crate) fn counts_text(result: &MergeResult) -> String {
     let conflicts = if result.conflict_count() == 1 { "Conflict" } else { "Conflicts" };
     let [incoming, current, both] = [MergeBlockKind::Incoming, MergeBlockKind::Current, MergeBlockKind::Both].map(|kind| result.count_of(kind));
@@ -951,11 +950,11 @@ impl DocumentView for MergeEditorTab {
         let question = close_merge_question(&facts, CommandDispatcher::origin(app));
         let asking = view.downgrade();
         let answered = move |answer: &'static str, answer_app: &mut App| {
-            let Some(tab) = asking.upgrade() else { return };
+            let Some(asked) = asking.upgrade() else { return };
             match answer {
                 ACCEPT_ANSWER => {
-                    let accepting = tab.update(answer_app, |this, context| this.accept(MergeQuestion::Decided, context));
-                    let told = tab.downgrade();
+                    let accepting = asked.update(answer_app, |this, context| this.accept(MergeQuestion::Decided, context));
+                    let told = asked.downgrade();
                     answer_app
                         .spawn(async move |task_context: &mut AsyncApp| {
                             let Err(reason) = accepting.await else { return };
@@ -968,7 +967,7 @@ impl DocumentView for MergeEditorTab {
                         .detach();
                 }
                 DISCARD_ANSWER => {
-                    let (documents, identifier) = (tab.read(answer_app).documents.clone(), tab.read(answer_app).identifier.clone());
+                    let (documents, identifier) = (asked.read(answer_app).documents.clone(), asked.read(answer_app).identifier.clone());
                     if documents.update(answer_app, |well, context| well.close(&identifier, context).is_err()).unwrap_or(true) {
                         tracing::debug!("the tab of a discarded merge was closed already");
                     }

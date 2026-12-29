@@ -140,7 +140,7 @@ fn serve_mcp_when_an_agent_merges_a_file_should_decide_and_accept() {
     session.call(&[("command_git_refresh", json!({}))]);
     session.wait_until(|state| state.pointer("/fileCounts/unmerged") == Some(&json!(1)));
     let file = json!({ "path": repository.path("app/clash.txt").to_string_lossy() });
-    let read_merge = || session.call(&[("state_git_merge-editor", json!({}))]).into_iter().next().map(|(state, _)| state).unwrap_or_default();
+    let read_merge = || session.call(&[("state_git_merge-editor", json!({}))]).into_iter().next().map_or_default(|(state, _)| state);
 
     // Act
     let opening = session.call(&[("command_git_merge-file", file)]);

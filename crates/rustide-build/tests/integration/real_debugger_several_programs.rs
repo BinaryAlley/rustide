@@ -84,7 +84,7 @@ fn real_debugger_when_one_of_two_paused_programs_is_detached_should_let_it_run_o
     // Arrange
     let shell = start_both().expect("both programs run");
     let processes = listed(&shell, "processId");
-    let zeta = processes.get(1).map(ToString::to_string).unwrap_or_default();
+    let zeta = processes.get(1).map_or_default(ToString::to_string);
 
     // Act
     shell.run(BREAK_ALL);
@@ -113,7 +113,7 @@ fn real_debugger_when_one_of_two_paused_programs_is_detached_should_let_it_run_o
 fn real_debugger_when_one_of_two_programs_is_terminated_should_end_it_alone_and_the_other_with_the_session() {
     // Arrange
     let shell = start_both().expect("both programs run");
-    let alpha = listed(&shell, "processId").first().map(ToString::to_string).unwrap_or_default();
+    let alpha = listed(&shell, "processId").first().map_or_default(ToString::to_string);
 
     // Act
     let terminated = run(&shell, "debug.terminate-program", &[("processId", &alpha)]);

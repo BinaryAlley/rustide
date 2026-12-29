@@ -297,7 +297,7 @@ impl MergeEditorTab {
         let view = context.weak_entity();
         let blocks: BlockSource = Rc::new(move |lines: Range<LineIndex>, app: &App| {
             let tab = view.upgrade();
-            tab.map(|known| known.read(app).marked_blocks(part, &lines, &view, app)).unwrap_or_default()
+            tab.map_or_default(|known| known.read(app).marked_blocks(part, &lines, &view, app))
         });
         TextInTabLook {
             blocks,
@@ -318,7 +318,7 @@ impl MergeEditorTab {
                 return None;
             }
             let colors = MergeBlockColors::new(part, block, state, &theme.colors);
-            let words = part.side().filter(|_| self.look.marks_words).map(|side| changed_words(merge, side, placed, lines)).unwrap_or_default();
+            let words = part.side().filter(|_| self.look.marks_words).map_or_default(|side| changed_words(merge, side, placed, lines));
             let check_box = part.side().filter(|side| block.offers(*side)).map(|side| block_box(index, side, state, (view, &theme)));
             let outline = (self.shown_block() == Some(index)).then_some(theme.colors.merge_block_border);
             Some(MarkedBlock { words, outline, check_box, ..marked(placed, &colors, theme.colors.merge_taken_word) })
@@ -386,11 +386,11 @@ fn block_box(index: usize, side: MergeSide, state: SegmentState, (view, theme): 
 /// Returns the box in the heading of `side`, which looks as `state` says (MERGEEDITOR-037).
 fn heading_box(side: MergeSide, state: HeadingBox, theme: &Theme, context: &Context<'_, MergeEditorTab>) -> Div {
     let name = SharedString::from(format!("merge-box-all-{}", crate::side_name(side)));
-    let (size, color) = (theme.metrics.merge_heading_box, theme.colors.merge_box_border);
+    let (box_length, color) = (theme.metrics.merge_heading_box, theme.colors.merge_box_border);
     let selector = name.to_string();
     let drawn = match state {
-        HeadingBox::Empty | HeadingBox::Ticked => outlined_check_box(state == HeadingBox::Ticked, name, (size, size), color, color),
-        HeadingBox::Partial => mixed_check_box(name, (size, size), color, color),
+        HeadingBox::Empty | HeadingBox::Ticked => outlined_check_box(state == HeadingBox::Ticked, name, (box_length, box_length), color, color),
+        HeadingBox::Partial => mixed_check_box(name, (box_length, box_length), color, color),
     };
     let tab = context.weak_entity();
     drawn
@@ -406,9 +406,9 @@ fn heading_box(side: MergeSide, state: HeadingBox, theme: &Theme, context: &Cont
 fn run_in_tab(tab: &WeakEntity<MergeEditorTab>, command: CommandId, arguments: CommandArguments, app: &mut App) {
     let view = tab.clone();
     app.defer(move |later| {
-        let Some(tab) = view.upgrade() else { return };
-        if active_merge_tab(later).as_ref() != Some(&tab) {
-            MergeEditorTab::activate(&tab, later);
+        let Some(merging) = view.upgrade() else { return };
+        if active_merge_tab(later).as_ref() != Some(&merging) {
+            MergeEditorTab::activate(&merging, later);
         }
         let outcome = CommandDispatcher::run(command, &arguments, later);
         tracing::debug!(%command, ?outcome, "merge editor command");

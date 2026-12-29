@@ -121,7 +121,7 @@ fn listed_frames(debug: &DebugService) -> &[CallFrame] {
 
 /// Returns the rows of the box Process: the debugged programs in the order of their start. One whose process is not known yet cannot be chosen.
 pub(crate) fn process_rows(app: &App) -> Vec<ToolbarListRow> {
-    let programs = DebugService::main(app).map(|debug| debug.read(app).programs()).unwrap_or_default();
+    let programs = DebugService::main(app).map_or_default(|debug| debug.read(app).programs());
     let rows = programs.iter().map(|program| {
         let arguments = CommandArguments::default().with("processId", program.process_id.map_or_default(|process_id| process_id.to_string()));
         choice_row(program.process_label(), program.is_current, CHOOSE_PROGRAM, arguments)
@@ -164,7 +164,7 @@ fn boxes(service: &Entity<ConfigurationService>, app: &App) -> Vec<ToolbarItem> 
     }
     let Some(main) = DebugService::main(app) else { return Vec::new() };
     let (debug, state, metrics) = (main.read(app), service.read(app), ActiveTheme::of(app).metrics);
-    let process = debug.programs().iter().find(|program| program.is_current).map(|program| program.process_label()).unwrap_or_default();
+    let process = debug.programs().iter().find(|program| program.is_current).map_or_default(rustide_user_interface::DebuggedProgram::process_label);
     let thread = debug.paused_thread().and_then(|(_, thread_id)| thread_id).map_or_default(|thread_id| format!("[{}]", thread_id.get()));
     let process_box = ToolbarDropDownBox::new(PROCESS_LIST, process, "Process", metrics.session_box_width)
         .with_label("Process:", "debug-process-box")

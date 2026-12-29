@@ -109,13 +109,23 @@ impl SeveralPrograms {
     /// Waits until both debuggers were started, and returns their programs.
     fn next_programs(&self) -> Result<(FakeDebuggedProgram, FakeDebuggedProgram), String> {
         let counts = [&self.debugging.fake_adapter, &self.zeta_adapter].map(FakeDebugAdapter::start_count);
-        let begun = self.debugging.shell.wait_until(|waiting| listed(waiting, "processId").iter().flat_map(Value::as_u64).count() == 2);
+        let begun = self.debugging.shell.wait_until(|waiting| listed(waiting, "processId").iter().filter_map(Value::as_u64).count() == 2);
         if !begun {
             return Err(format!("not both are debugged ({counts:?}): {}", self.debugging.look()));
         }
         let alpha = self.debugging.fake_adapter.next_program().ok_or("Alpha has no debugger")?;
         let zeta = self.zeta_adapter.next_program().ok_or("Zeta has no debugger")?;
         Ok((alpha, zeta))
+    }
+
+    /// Waits until the first debugger of `adapter` was started, which happens only while the shell works, and returns its program.
+    fn first_program(&self, adapter: &FakeDebugAdapter) -> Option<FakeDebuggedProgram> {
+        self.debugging.shell.wait_until(|_| adapter.start_count() > 0).then(|| adapter.next_program()).flatten()
+    }
+
+    /// Waits until the debugger of `program` was asked to start it, which happens only while the shell works.
+    fn wait_for_launch(&self, program: &FakeDebuggedProgram) -> bool {
+        self.debugging.shell.wait_until(|_| program.requests().iter().any(|request| matches!(request, AdapterRequest::Launch(_))))
     }
 
     /// Waits until the programs are in `states`.
@@ -176,8 +186,8 @@ fn start_when_the_first_program_is_still_being_started_should_let_the_second_wai
 
     // Act
     several.begin(START).expect("the build succeeds");
-    let alpha = several.debugging.fake_adapter.next_program().expect("the debugger of Alpha is started");
-    let is_asked = alpha.wait_for_request(|request| matches!(request, AdapterRequest::Launch(_))).is_some();
+    let alpha = several.first_program(&several.debugging.fake_adapter).expect("the debugger of Alpha is started");
+    let is_asked = several.wait_for_launch(&alpha);
     several.debugging.shell.settle();
 
     // Assert
@@ -272,8 +282,8 @@ fn stop_debugging_when_a_program_is_still_being_started_should_end_all_and_start
         let silent = if is_first_silent { &several.debugging.fake_adapter } else { &several.zeta_adapter };
         silent.leave_unanswered("launch");
         several.begin(START).expect("the build succeeds");
-        let program = silent.next_program().expect("the debugger is started");
-        let is_asked = program.wait_for_request(|request| matches!(request, AdapterRequest::Launch(_))).is_some();
+        let program = several.first_program(silent).expect("the debugger is started");
+        let is_asked = several.wait_for_launch(&program);
 
         // Act
         let outcome = several.debugging.shell.run(STOP_DEBUGGING);
@@ -530,8 +540,8 @@ fn commands_for_all_programs_when_they_cannot_run_should_fail_and_change_nothing
     let starting = SeveralPrograms::new().expect("the shell can be set up");
     starting.zeta_adapter.leave_unanswered("launch");
     starting.begin(START).expect("the build succeeds");
-    let _alpha_beside = starting.debugging.fake_adapter.next_program().expect("the debugger of Alpha is started");
-    let _zeta_beside = starting.zeta_adapter.next_program().expect("the debugger of Zeta is started");
+    let _alpha_beside = starting.first_program(&starting.debugging.fake_adapter).expect("the debugger of Alpha is started");
+    let _zeta_beside = starting.first_program(&starting.zeta_adapter).expect("the debugger of Zeta is started");
 
     for command in [DETACH_ALL, TERMINATE_ALL] {
         // Act
@@ -674,7 +684,7 @@ fn process_list_when_its_second_row_is_clicked_should_make_that_program_the_curr
     // Arrange
     let (mut several, _alpha, _zeta) = SeveralPrograms::running().expect("both programs run");
     let mut window = several.debugging.shell.open_window();
-    let is_open = |several: &SeveralPrograms| boxes(&several.debugging.shell, "isOpen")[0].clone();
+    let is_open = |seen: &SeveralPrograms| boxes(&seen.debugging.shell, "isOpen")[0].clone();
 
     // Act
     several.debugging.shell.run("debug.process-list");

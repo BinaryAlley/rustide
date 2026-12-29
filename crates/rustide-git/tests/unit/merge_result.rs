@@ -39,7 +39,7 @@ impl Merging {
     /// Returns the text of the block `index`.
     fn block_text(&self, index: usize) -> String {
         let range = self.result.range(index);
-        self.text()[range.start.get()..range.end.get()].to_owned()
+        self.text().get(range.start.get()..range.end.get()).expect("the block is in the text").to_owned()
     }
 
     /// Clicks the box of `side` at the block `index`.
@@ -65,14 +65,18 @@ impl Merging {
 
     /// Undoes the newest `count` steps.
     fn undo(&mut self, count: usize) -> Option<usize> {
-        let steps = self.result.steps_to_undo(count).expect("there are so many steps");
+        let found = self.result.steps_to_undo(count);
+        assert!(found.is_some(), "there are so many steps");
+        let steps = found?;
         assert!(self.model.undo_steps(steps.text_count).is_ok(), "the text goes back");
         self.result.note_undone(steps.count)
     }
 
     /// Redoes the `count` steps undone last.
     fn redo(&mut self, count: usize) -> Option<usize> {
-        let steps = self.result.steps_to_redo(count).expect("there are so many steps");
+        let found = self.result.steps_to_redo(count);
+        assert!(found.is_some(), "there are so many steps");
+        let steps = found?;
         assert!(self.model.redo_steps(steps.text_count).is_ok(), "the text goes forward");
         self.result.note_redone(steps.count)
     }
@@ -181,7 +185,7 @@ fn plan_all_when_there_are_no_conflicts_should_fail() {
     let planned = merging.result.plan_all(MergeSide::Incoming);
 
     // Assert
-    assert!(planned.is_err());
+    assert_eq!(planned.map(|click| click.first_block()), Err("There are no conflicts.".to_owned()));
 }
 
 /// Covers MERGEEDITOR-040, MERGEEDITOR-041.

@@ -1148,7 +1148,7 @@ fn lines_with(debugged: &DebuggedShell, words: &[&str]) -> Vec<String> {
 
 /// Lets the debugger tell of the end of the thread `thread_id`, and returns whether that is in the output, which shows that everything before it has arrived.
 /// The clock of the application stands still meanwhile.
-fn has_arrived(debugged: &DebuggedShell, program: &FakeDebuggedProgram, thread_id: i64) -> bool {
+pub(crate) fn has_arrived(debugged: &DebuggedShell, program: &FakeDebuggedProgram, thread_id: i64) -> bool {
     program.report("thread", json!({ "reason": "exited", "threadId": thread_id }));
     debugged.wait_for_line(&format!("Thread {thread_id} has ended.")).is_some()
 }

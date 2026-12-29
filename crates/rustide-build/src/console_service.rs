@@ -14,7 +14,10 @@ use rustide_user_interface::{
 use rustide_workspace::LateEnvironment;
 use serde_json::{Map, Value, json};
 
-use crate::{build_options::ConsoleOpener, followed_console::FollowedConsole};
+use crate::{
+    build_options::ConsoleOpener,
+    followed_console::{ConsoleProgram, FollowedConsole},
+};
 
 /// Whether the console window of a debugged program closes when the session ends (OPTDEBUG-033).
 pub(crate) const CLOSE_CONSOLE: Setting<bool> = Setting {
@@ -125,7 +128,7 @@ impl ConsoleService {
             Ok(window) => {
                 // One of an earlier session that still waits for a key would be one more that the user has to close (DEBUGRUN-143).
                 let of_session = &self.of_session;
-                self.consoles.retain(|console| console.is_detached || of_session.iter().any(|start| start.number == console.number));
+                self.consoles.retain(|console| console.program == ConsoleProgram::Detached || of_session.iter().any(|start| start.number == console.number));
                 self.follow(number, name, window, context);
                 // The program can run by now, and even have ended.
                 self.follow_session(context);
@@ -156,8 +159,7 @@ impl ConsoleService {
             is_process_told: false,
             has_moved: false,
             hook_limit: None,
-            has_program_ended: false,
-            is_detached: false,
+            program: ConsoleProgram::Followed,
         });
         context.notify();
     }
@@ -184,7 +186,7 @@ impl ConsoleService {
         let Some(index) = self.consoles.iter().position(|console| console.number == number) else { return };
         let console = self.consoles.remove(index);
         context.notify();
-        if console.has_program_ended {
+        if console.program == ConsoleProgram::Ended {
             return;
         }
         let line = if console.has_moved {
@@ -212,7 +214,7 @@ impl ConsoleService {
         let Some(index) = self.consoles.iter().position(|console| console.number == number) else { return };
         let console = self.consoles.remove(index);
         // What the hook says of a program that has ended helps nobody any more.
-        if console.has_program_ended {
+        if console.program == ConsoleProgram::Ended {
             context.notify();
         } else {
             self.tell_missing(number, &console.name, reason, context);
@@ -238,7 +240,7 @@ impl ConsoleService {
         let debug = self.debug.read(context);
         let is_given_up = |number| matches!(debug.progress_of(number), Some(DebugProgress::NotStarted { .. }) | None);
         self.opening.retain(|(number, _)| !is_given_up(*number));
-        let running = self.consoles.iter().filter(|console| !console.has_program_ended && !console.is_detached);
+        let running = self.consoles.iter().filter(|console| console.program == ConsoleProgram::Followed);
         let news: Vec<(u64, Option<DebugProgress>)> = running.map(|console| (console.number, debug.progress_of(console.number))).collect();
         for (number, progress) in news {
             match progress {
@@ -254,7 +256,7 @@ impl ConsoleService {
                 Some(DebugProgress::Detached { process_id }) => {
                     self.tell_process(number, process_id);
                     if let Some(console) = self.consoles.iter_mut().find(|console| console.number == number) {
-                        console.is_detached = true;
+                        console.program = ConsoleProgram::Detached;
                         console.hook_limit = None;
                     }
                 }
@@ -292,7 +294,7 @@ impl ConsoleService {
     fn end(&mut self, number: u64, exit_code: Option<i64>, context: &mut Context<'_, Self>) {
         let closes = SettingsRegistry::get(context, &CLOSE_CONSOLE);
         let Some(console) = self.consoles.iter_mut().find(|console| console.number == number) else { return };
-        console.has_program_ended = true;
+        console.program = ConsoleProgram::Ended;
         console.hook_limit = None;
         if console.window.messages.try_send(MessageToConsoleHost::Ended { exit_code, closes }).is_err() {
             tracing::debug!("the console host was gone before its program had ended");
@@ -333,7 +335,7 @@ impl ConsoleService {
         let mut state = Map::new();
         state.insert("isOpen".to_owned(), json!(true));
         state.insert("startNumber".to_owned(), json!(console.number));
-        state.insert("hasProgramEnded".to_owned(), json!(console.has_program_ended));
+        state.insert("hasProgramEnded".to_owned(), json!(console.program == ConsoleProgram::Ended));
         state.insert(name.to_owned(), value);
         state
     }

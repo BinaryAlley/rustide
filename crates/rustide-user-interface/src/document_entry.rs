@@ -209,8 +209,7 @@ impl DocumentEntry {
         let written_view = view.clone();
         let closing_view = view.clone();
         let renewed_view = view.clone();
-        let followed_view = view.clone();
-        let [line_view, selection_view] = [(); 2].map(|()| view.clone());
+        let [followed_view, line_view, selection_view] = [(); 3].map(|()| view.clone());
         let [counted_view, named_view, versioned_view, stepped_view, listed_view, observed_view] = [(); 6].map(|()| view.clone());
         Self {
             path: view.read(app).path().to_path_buf(),

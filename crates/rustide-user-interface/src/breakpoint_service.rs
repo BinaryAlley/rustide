@@ -771,7 +771,7 @@ impl BreakpointService {
         }
         DebugService::global(context).update(context, |debug, debug_context| {
             for (source, breakpoints) in changed {
-                debug.set_breakpoints(source, breakpoints, debug_context);
+                debug.set_breakpoints(&source, &breakpoints, debug_context);
             }
         });
     }

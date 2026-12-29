@@ -14,7 +14,7 @@ use crate::{
 /// Returns the button of `command` in the toolbar as the state tells it.
 fn button(changes: &ChangesWindow, command: &str) -> Value {
     let told = state(changes);
-    let buttons = told["toolbar"].as_array().cloned().unwrap_or_default();
+    let buttons = told.get("toolbar").and_then(Value::as_array).cloned().unwrap_or_default();
     buttons.into_iter().find(|button| button["command"] == json!(command)).unwrap_or_default()
 }
 

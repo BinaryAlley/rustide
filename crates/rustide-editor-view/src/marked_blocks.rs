@@ -203,9 +203,9 @@ impl FrameBlock {
             };
             elements.push(placed.debug_selector(move || selector).into_any_element());
         }
-        let size = LogicalPixels::new(side);
+        let box_length = LogicalPixels::new(side);
         let selector = name.to_string();
-        let drawn = outlined_check_box(is_checked, name, (size, size), colors.merge_box_border, colors.merge_box_border)
+        let drawn = outlined_check_box(is_checked, name, (box_length, box_length), colors.merge_box_border, colors.merge_box_border)
             .debug_selector(move || selector)
             .absolute()
             .left(px(left + (width - side) / 2.0))

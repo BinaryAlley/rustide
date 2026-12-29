@@ -46,7 +46,7 @@ fn to_json(tab: &MergeEditorTab, part: StatePart, app: &App) -> Value {
         "isLoading": tab.is_reading(),
         "isAccepting": tab.is_accepting(),
         "problem": tab.problem(),
-        "bar": tab.bar().map(|reason| reason.name()),
+        "bar": tab.bar().map(super::merge_editor_tab::BarReason::name),
         "conflictCount": loaded.map(|merge| merge.result.conflict_count()),
         "openCount": loaded.map(|merge| merge.result.open_count()),
         "merged": loaded.map(|merge| merged_to_json(&merge.result)),

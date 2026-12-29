@@ -759,10 +759,10 @@ impl DebugService {
         if self.exception_breaks.as_ref() == Some(&breaks) {
             return;
         }
-        self.exception_breaks = Some(breaks.clone());
         for number in self.numbers() {
             self.tell_session(number, |session| session.set_exception_breaks(breaks.clone()), context);
         }
+        self.exception_breaks = Some(breaks);
     }
 
     /// Asks the debugger to let the paused program run on (DEBUGRUN-075), and all others that are paused. When another program has stopped by itself and was
@@ -790,7 +790,7 @@ impl DebugService {
     pub fn run_to(&mut self, place: &RunPlace, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
         let destination = destination_of(place, context);
         let for_others = destination.clone();
-        self.let_run(None, |session| session.run_to(destination), Some(for_others), context)
+        self.let_run(None, |session| session.run_to(destination), Some(&for_others), context)
     }
 
     /// Asks the debugger to pause the running program (DEBUGRUN-024). In a session of several programs all that run are paused, and the one that was started
@@ -825,9 +825,9 @@ impl DebugService {
     }
 
     /// Sets the breakpoints of `source` that are on to `breakpoints`, in place of the file's earlier ones. Nothing happens when no debugger is there.
-    pub(crate) fn set_breakpoints(&mut self, source: SourceFile, breakpoints: Vec<LineBreakpoint>, context: &mut Context<'_, Self>) {
+    pub(crate) fn set_breakpoints(&mut self, source: &SourceFile, breakpoints: &[LineBreakpoint], context: &mut Context<'_, Self>) {
         for number in self.numbers() {
-            self.tell_session(number, |session| session.set_breakpoints(source.clone(), breakpoints.clone()), context);
+            self.tell_session(number, |session| session.set_breakpoints(source.clone(), breakpoints.to_vec()), context);
         }
     }
 
@@ -890,8 +890,8 @@ impl DebugService {
         self.group.end();
         let current = self.group.current();
         // The current one goes last, so that no other one is shown for a moment, and the session has ended as that one has.
-        let others: Vec<u64> = self.numbers().into_iter().filter(|number| *number != current).collect();
-        for number in others.into_iter().chain([current]) {
+        let others = self.numbers().into_iter().filter(|number| *number != current);
+        for number in others.chain([current]) {
             self.tell_session(number, DebugSession::stop, context);
         }
     }
@@ -1113,7 +1113,7 @@ impl DebugService {
             pause_note: None,
         });
         for (source, lines) in breakpoints {
-            self.tell_session(number, |session| session.set_breakpoints(source, lines), context);
+            self.tell_session(number, |begun| begun.set_breakpoints(source, lines), context);
         }
         self.apply(number, step, context);
         if let Some(telling) = set {
@@ -1150,7 +1150,7 @@ impl DebugService {
         &mut self,
         step: Option<DebugStepKind>,
         command: impl FnOnce(&mut DebugSession) -> Result<DebugSessionStep, DebugSessionError>,
-        place: Option<RunDestination>,
+        place: Option<&RunDestination>,
         context: &mut Context<'_, Self>,
     ) -> Result<(), DebugServiceError> {
         let let_run_for = CommandDispatcher::origin(context);
@@ -1165,8 +1165,8 @@ impl DebugService {
         run.told.ask(step);
         self.group.let_go();
         // All are told before anything is done with what follows, so that none counts as one that stands while the others run on.
-        for other in self.runs.iter_mut().filter(|run| run.number != current) {
-            let told = match (other.session.state(), &place) {
+        for other in self.runs.iter_mut().filter(|other| other.number != current) {
+            let told = match (other.session.state(), place) {
                 (DebugSessionState::Paused { .. }, Some(destination)) => other.session.run_to(destination.clone()).ok(),
                 (DebugSessionState::Paused { .. }, None) => other.session.resume().ok(),
                 (DebugSessionState::Starting | DebugSessionState::Running, Some(destination)) => Some(other.session.set_destination(destination.clone())),
@@ -1298,8 +1298,8 @@ impl DebugService {
         let following = context.spawn(async move |service, task_context| {
             let found = finding.await;
             let taking = service.update(task_context, |this, update_context| {
-                if let Some(run) = this.run_of_mut(number) {
-                    run.destinations.take(pause, found);
+                if let Some(followed) = this.run_of_mut(number) {
+                    followed.destinations.take(pause, found);
                     update_context.notify();
                 }
             });
@@ -1307,8 +1307,8 @@ impl DebugService {
                 tracing::debug!("the paths of the frames were followed after Rustide had let go of the debugging session");
             }
         });
-        if let Some(run) = self.run_of_mut(number) {
-            run.destinations = FrameDestinations::following(pause, following);
+        if let Some(followed) = self.run_of_mut(number) {
+            followed.destinations = FrameDestinations::following(pause, following);
         }
     }
 
@@ -1393,8 +1393,7 @@ impl DebugService {
                 self.write_about(number, OutputLineKind::BuildMessage, format!("Thread {thread_id} has ended."));
             }
             DebugSessionEvent::MessageLeftOut { length } => {
-                let text = format!("A message of the debugger was too long ({length} bytes) and was left out.");
-                self.write_about(number, OutputLineKind::Warning, text);
+                self.write_about(number, OutputLineKind::Warning, format!("A message of the debugger was too long ({length} bytes) and was left out."));
             }
             DebugSessionEvent::DeepMessageLeftOut => {
                 self.write_about(number, OutputLineKind::Warning, "A message of the debugger was nested too deeply and was left out.".to_owned());
@@ -1503,7 +1502,7 @@ impl DebugService {
             }
             DebugSessionState::Ended(end) => end.clone(),
         };
-        let Some(ended) = self.runs.iter().position(|run| run.number == number).map(|index| self.runs.remove(index)) else { return };
+        let Some(ended) = self.runs.iter().position(|candidate| candidate.number == number).map(|index| self.runs.remove(index)) else { return };
         let ToldEnd { progress, kind, status, output } = ended.outcome(&end);
         if self.runs.is_empty()
             && let Some(last_end) = ended.session.has_begun().then(|| last_end_state(number, &end)).flatten()
