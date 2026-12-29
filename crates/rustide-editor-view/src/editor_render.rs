@@ -708,6 +708,7 @@ impl Render for EditorView {
             let information = self.render_information(&theme, window, context);
             return div().size_full().child(lines).children(self.context_menu.as_ref().map(|(popup, _)| popup.clone())).children(information);
         }
+        let text_bars = self.render_text_bars(&theme, window, context);
         let navigation_bar = self.render_navigation_bar(&theme, window, context);
         let panes = self.render_panes(&theme, window, context);
         let navigation_popup = self.render_navigation_popup(&theme, window, context);
@@ -717,6 +718,7 @@ impl Render for EditorView {
         let inheritance_menu = self.inheritance_menu.as_ref().map(|(popup, _)| popup.clone());
         let text_drag = self.render_text_drag(&theme, window, context);
         self.with_drag_keys(root, context)
+            .children(text_bars)
             .children(navigation_bar)
             .children(panes)
             .children(self.render_split_drag(context))

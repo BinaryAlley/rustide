@@ -312,6 +312,42 @@ fn place_at_when_the_offset_is_in_a_block_or_above_one_should_tell_which() {
     assert_eq!(places, [ResultPlace::AboveBlock(0), ResultPlace::InBlock(0), ResultPlace::AboveBlock(1)]);
 }
 
+/// Covers MERGEEDITOR-042: what is written between two blocks is known from its first to its last byte, and until it is undone.
+#[test]
+fn edited_above_when_somebody_writes_between_blocks_should_return_what_was_written() {
+    // Arrange
+    let mut merging = Merging::of_three_blocks();
+    let before = merging.result.edited_above(1);
+
+    // Act
+    merging.write(5, 5, "xy");
+    let written = [0, 1, 2, 3].map(|index| merging.result.edited_above(index));
+    merging.undo(1);
+
+    // Assert
+    assert_eq!(before, None);
+    assert_eq!(written, [None, Some(ByteOffset::new(5)..ByteOffset::new(7)), None, None]);
+    assert_eq!(merging.result.edited_above(1), None);
+}
+
+/// Covers MERGEEDITOR-026: the lines of a block follow what is taken, and the number of the layout changes with them.
+#[test]
+fn lines_when_both_sides_are_taken_should_have_a_line_more() {
+    // Arrange
+    let mut merging = Merging::of_three_blocks();
+    let lines = |known: &Merging| [0, 1].map(|index| known.result.lines(index, &known.model.snapshot())).map(|lines| (lines.start.get(), lines.end.get()));
+    let (before, version) = (lines(&merging), merging.result.layout_version());
+
+    // Act
+    merging.click(0, MergeSide::Incoming);
+    merging.click(0, MergeSide::Current);
+
+    // Assert
+    assert_eq!(before, [(1, 2), (3, 4)]);
+    assert_eq!(lines(&merging), [(1, 3), (4, 5)]);
+    assert_ne!(merging.result.layout_version(), version);
+}
+
 proptest! {
     /// Covers MERGEEDITOR-043, MERGEEDITOR-075: whatever is clicked and written, the blocks stay where their text is, and undoing all of it gives the start back.
     #[test]

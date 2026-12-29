@@ -3,9 +3,9 @@
 use std::{fs, io};
 
 use rustide_commands::CommandOutcome;
-use rustide_editor_view::register_text_editor;
+use rustide_editor_view::{EditorView, register_text_editor};
 use rustide_git::fixtures::TestRepository;
-use rustide_user_interface::{StateRegistry, active_document};
+use rustide_user_interface::{DocumentView as _, StateRegistry, active_document};
 use serde_json::{Value, json};
 
 use crate::git_shell::GitShell;
@@ -153,6 +153,114 @@ fn close_when_the_merge_is_not_accepted_should_ask_and_follow_the_answer() {
         assert_eq!(text_on_disk(&repository), expected, "{given}");
         assert!(question(&shell).get("kind").is_none_or(Value::is_null), "{given}: nothing more is asked");
     }
+}
+
+/// Returns the bars that the text editor in the active tab has above its text.
+fn bars(shell: &GitShell) -> Value {
+    shell.context.read(|app| {
+        let editor = active_document(app).and_then(|entry| entry.view().clone().downcast::<EditorView>().ok());
+        editor.map(|view| view.read(app).state(app)["bars"].clone()).unwrap_or_default()
+    })
+}
+
+/// Covers MERGEEDITOR-005: a file in conflict has the bar in the text editor until it is closed or the conflict is resolved.
+#[test]
+fn conflict_bar_when_a_file_is_in_conflict_should_lead_to_the_merge_editor() {
+    for is_closed in [true, false] {
+        // Arrange
+        let repository = repository_in_conflict().expect("git works");
+        let mut shell = merging(&repository);
+        shell.run("git.merge-take-current", &[]);
+        let path = repository.path("a.txt").to_string_lossy().into_owned();
+        shell.run("file.open-file", &[("path", &path)]);
+        shell.wait_until("the text is there", |waiting| bars(waiting).as_array().is_some_and(|shown| !shown.is_empty()));
+        let shown = bars(&shell);
+
+        // Act
+        if is_closed {
+            shell.run("git.close-conflict-bar", &[("path", &path)]);
+        } else {
+            shell.run("git.merge-file", &[("path", &path)]);
+            shell.run("git.accept-merge", &[]);
+            shell.finish_reading();
+            shell.run("file.open-file", &[("path", &path)]);
+        }
+
+        // Assert
+        assert_eq!(shown[0]["link"], json!("Open Merge Editor"), "{shown}");
+        assert_eq!(shown[0]["linkRuns"]["command"], json!("git.merge-file"), "{shown}");
+        assert_eq!(bars(&shell), json!([]), "closed: {is_closed}");
+    }
+}
+
+/// Covers MERGEEDITOR-062: when Git cannot stage the file, the tab stays with everything decided and says why, and another try goes well.
+#[test]
+fn accept_merge_when_the_file_cannot_be_staged_should_stay_and_work_later() {
+    // Arrange
+    let repository = repository_in_conflict().expect("git works");
+    let mut shell = merging(&repository);
+    shell.run("git.merge-take-incoming", &[]);
+    let lock = repository.path(".git/index.lock");
+    fs::write(&lock, "").expect("the lock can be written");
+
+    // Act
+    shell.run("git.accept-merge", &[]);
+    shell.wait_until("Git has given up", |waiting| merge(waiting)["problem"].is_string());
+    let (told, count) = (merge(&shell), unmerged(&shell));
+    fs::remove_file(&lock).expect("the lock can be removed");
+    shell.run("git.accept-merge", &[]);
+    shell.finish_reading();
+
+    // Assert
+    assert_eq!((&told["blocks"][0]["taken"], &told["bar"]), (&json!(["incoming"]), &Value::Null), "{told}");
+    assert_eq!(count, Some(json!(1)));
+    assert_eq!((unmerged(&shell), merge(&shell)), (Some(json!(0)), Value::Null));
+    assert_eq!(text_on_disk(&repository), "one\nTWO topic\nthree\n");
+}
+
+/// Covers MERGEEDITOR-065: Load Again reads the versions of a file that has changed on the disk, without what was decided, and it can be accepted then.
+#[test]
+fn load_merge_again_when_the_file_has_changed_should_begin_anew() {
+    // Arrange
+    let repository = repository_in_conflict().expect("git works");
+    let mut shell = merging(&repository);
+    shell.run("git.merge-take-incoming", &[]);
+    repository.write("a.txt", "written by somebody else\n").expect("the file can be written");
+    shell.run("git.accept-merge", &[]);
+    shell.wait_until("the tab has looked at the file", |waiting| merge(waiting)["bar"] == json!("changed"));
+    shell.finish_reading();
+
+    // Act
+    let outcome = shell.run("git.load-merge-again", &[]);
+    shell.wait_until("the versions are read", |waiting| merge(waiting)["bar"].is_null() && merge(waiting)["isLoading"] == json!(false));
+    let told = merge(&shell);
+    shell.run("git.merge-take-current", &[]);
+    shell.run("git.accept-merge", &[]);
+    shell.finish_reading();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!((&told["openCount"], &told["blocks"][0]["taken"]), (&json!(1), &json!([])), "{told}");
+    assert_eq!(text_on_disk(&repository), "one\nTWO main\nthree\n");
+}
+
+/// Covers MERGEEDITOR-013 and MERGEEDITOR-064: exiting with an open merge asks first, and Cancel leaves the tab as it was.
+#[test]
+fn exit_when_a_merge_is_open_should_ask_first() {
+    // Arrange
+    let repository = repository_in_conflict().expect("git works");
+    let mut shell = merging(&repository);
+    shell.run("git.merge-take-current", &[]);
+
+    // Act
+    shell.run("file.exit", &[]);
+    let asked = question(&shell);
+    answer(&mut shell, "cancel");
+
+    // Assert
+    assert_eq!(asked["kind"], json!("documents.save-changes-before-exit"), "{asked}");
+    assert_eq!(merge(&shell)["blocks"][0]["taken"], json!(["current"]));
+    assert_eq!(unmerged(&shell), Some(json!(1)));
 }
 
 /// Covers MERGEEDITOR-062, MERGEEDITOR-065 and MERGEEDITOR-066: a file that has changed since the versions were read is not written and not staged, and the tab

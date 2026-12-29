@@ -4,13 +4,17 @@
 use std::time::Duration;
 
 use gpui::px;
-use rustide_git::{ChangeKind, ChangeSection, ConflictKind, GitOperation, RepositoryPath};
+use rustide_git::{
+    ChangeKind, ChangeSection, ConflictKind, GitOperation, OngoingOperation, OngoingOperationKind, RepositoryPath, Stash, fixtures::RepositorySnapshotOverrides,
+};
+use rustide_testkit::Override;
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
 use crate::{
     changes_window::{
-        ChangesWindow, MESSAGE_BOX, entries, header, in_conflict, joined, modified, row_part, row_selector, sample_files, sample_rows, staged, tree,
+        ChangesWindow, MESSAGE_BOX, entries, header, in_conflict, joined, modified, row_part, row_selector, sample_files, sample_rows, snapshot_of, staged,
+        tree,
     },
     git_shell::{changed, work_folder, work_path},
 };
@@ -541,6 +545,64 @@ fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_s
     assert_eq!(rows, expected);
     assert!(chosen, "the menu holds Stage");
     assert_eq!(started(&changes), Some(("stage", vec!["clash.txt".to_owned()])));
+}
+
+/// Covers GITCONFLICT-020: a file that one side deleted has no merge editor in its menu, and its rows say what becomes of the file.
+#[test]
+fn context_menu_when_a_side_deleted_the_file_should_offer_to_keep_or_delete_it() {
+    let cases = [
+        (ConflictKind::DeletedByIncoming, ["Open", "Compare Current (main)", "View Incoming (harvest)", "Keep File (main)", "Delete File (harvest)", "Stage"]),
+        (ConflictKind::DeletedByCurrent, ["Open", "View Current (main)", "Compare Incoming (harvest)", "Delete File (main)", "Keep File (harvest)", "Stage"]),
+    ];
+    for (conflict, expected) in cases {
+        // Arrange
+        let operation = OngoingOperation { kind: OngoingOperationKind::Merge, step: None, current: "main".to_owned(), incoming: "harvest".to_owned() };
+        let snapshot = snapshot_of(RepositorySnapshotOverrides {
+            ongoing_operation: Override::Fixed(Some(operation)),
+            files: Override::Fixed(vec![changed("clash.txt", ChangeSection::Unmerged, ChangeKind::InConflict(conflict))]),
+            ..RepositorySnapshotOverrides::default()
+        });
+        let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+        let row = changes.index_of("unmerged", "clash.txt").expect("the row is there");
+
+        // Act
+        changes.right_click(row_selector("unmerged", row));
+
+        // Assert
+        assert_eq!(context_rows(&changes), expected, "{conflict:?}");
+    }
+}
+
+/// Covers GITCONFLICT-020: in a conflict from applying stashed changes the sides are "Ours" and "Theirs".
+#[test]
+fn context_menu_when_the_conflict_is_from_a_stash_should_name_ours_and_theirs() {
+    // Arrange
+    let stash = Stash {
+        id: "3f1c2a".to_owned(),
+        subject: "On main: mine".to_owned(),
+        message: "mine".to_owned(),
+        branch: "main".to_owned(),
+        date: "2026-12-21 09:29:03 +0200".to_owned(),
+        timestamp: 1_800_000_000,
+        place: "stash@{0}".to_owned(),
+        base_commit: "16908a".to_owned(),
+        file_count: 1,
+    };
+    let snapshot = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(None),
+        stashes: Override::Fixed(vec![stash]),
+        files: Override::Fixed(vec![in_conflict("clash.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+    let row = changes.index_of("unmerged", "clash.txt").expect("the row is there");
+
+    // Act
+    changes.right_click(row_selector("unmerged", row));
+
+    // Assert
+    let rows = context_rows(&changes);
+    assert!(rows.contains(&"Keep Current (Ours)".to_owned()) && rows.contains(&"Take Incoming (Theirs)".to_owned()), "{rows:?}");
 }
 
 /// Covers GITCHANGES-052 and THEMEDARK-167: the row under the pointer has the fill of the Git changes tree across the row, and no other row has it.

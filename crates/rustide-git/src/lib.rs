@@ -66,6 +66,7 @@ mod compared_commits_tab;
 mod compared_commits_view;
 mod compared_files_layout;
 mod compared_versions;
+mod conflict_bars;
 mod difference_commands;
 mod files_section;
 mod git_commands;

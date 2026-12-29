@@ -55,6 +55,7 @@ use crate::{
     compare_conflict::register_compare_conflict,
     compared_commits_commands::register_compared_commits,
     compared_commits_state::register_compared_commits_state,
+    conflict_bars::register_conflict_bars,
     difference_commands::register_undo_difference,
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, COMMIT_FILES, NEEDS_COMMIT, REFRESH, RESTORE_DELETED_BRANCH, SET_COMMIT_MESSAGE},
     git_menu::register_git_menu,
@@ -917,6 +918,7 @@ impl GitService {
         register_compare_with_previous(app, service)?;
         register_compare_conflict(app, service)?;
         register_merge_commands(app, service)?;
+        register_conflict_bars(app, service)?;
         register_undo_difference(app, service)?;
         register_peek_difference(app, service)?;
         register_compared_commits(app, service)?;

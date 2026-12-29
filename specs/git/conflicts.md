@@ -100,6 +100,12 @@ Stages, sources and example names are explained in [shared-behavior.md](shared-b
   | Delete File (harvest) | Keep File (harvest) |
   | — | — |
   | Stage | Stage |
+
+  "View" is for the side without the file and shows beside each other the common version and that nothing is left of it.
+  A file that only one side has after a renaming has the menu of a file that the other side deleted. A conflict counts as
+  one from stashed changes when no operation is in progress and there is a stash, which Git keeps after a conflict
+  (decisions of 2026-12-29).
+
 - **GITCONFLICT-021** (stage 1) — **Stage** says that the conflict is resolved with the file as it is on disk, which is
   how Git itself is told (public documentation of Git). If the file still holds conflict markers, Stage is refused in
   stage 1, with a message that names the first line that has one; from stage 2 on, when there are questions

@@ -37,7 +37,8 @@ lines in which a side differs from the common text. A block is a **conflict** or
   (decision for all but the deleted file).
 - **MERGEEDITOR-005** — A file in conflict that is open in the text editor shows a bar above its text: one sentence that
   the file holds conflicts, the link "Open Merge Editor" and a cross that closes the bar. The bar goes when the conflict
-  is resolved.
+  is resolved. One that was closed comes back only with another conflict of the file (decision). The state of the editor
+  has it among its `bars`.
 - **MERGEEDITOR-006** — The tab does not come back when a solution is opened again (decision, settled on 2026-12-29: what
   was decided is not kept, MERGEEDITOR-064, and a double click in Git Changes opens the file again).
 
@@ -221,6 +222,7 @@ lines in which a side differs from the common text. A block is a **conflict** or
   | `git.merge-focus-incoming`, `git.merge-focus-result`, `git.merge-focus-current` | — | moves the focus |
   | `git.accept-merge` | — | MERGEEDITOR-060 |
   | `git.load-merge-again` | — | MERGEEDITOR-065 |
+  | `git.close-conflict-bar` | `path` | closes the bar of MERGEEDITOR-005 |
 
   The result is edited, undone and saved by the commands that every document has.
 - **MERGEEDITOR-081** — The state `git.merge-editor` has the file, the names of both sides, whether it is loading, the

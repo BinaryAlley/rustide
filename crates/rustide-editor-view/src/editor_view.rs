@@ -1966,6 +1966,7 @@ impl EditorView {
                     "completionMode": completion_mode_name(app),
                     "completionList": self.completion_state(),
                     "navigationBar": self.navigation_bar_state(app),
+                    "bars": self.text_bars_state(app),
                 })
             }
         };

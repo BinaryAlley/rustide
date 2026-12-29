@@ -1,13 +1,15 @@
 //! Integration tests for the tab of the merge editor: opening, taking sides, typing, undoing and moving about (specs/git/merge-editor.md).
 
-use rustide_commands::CommandOutcome;
+use gpui::App;
+use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_editor_view::{EditorView, register_text_editor};
 use rustide_git::{
-    ChangeKind, ChangeSection, ConflictKind, IndexStage, OngoingOperation, OngoingOperationKind, RepositorySnapshot, fixtures::RepositorySnapshotOverrides,
+    ChangeKind, ChangeSection, CommittedVersion, ConflictKind, IndexStage, OngoingOperation, OngoingOperationKind, RepositorySnapshot,
+    fixtures::RepositorySnapshotOverrides,
 };
 use rustide_testkit::Override;
-use rustide_text::{ByteOffset, TextEdit};
-use rustide_user_interface::{DocumentView as _, StateRegistry, TextStep, UndoDirection, active_document};
+use rustide_text::{ByteOffset, TextEdit, TextError};
+use rustide_user_interface::{CommandDispatcher, DocumentView as _, StateRegistry, TextStep, UndoDirection, active_document};
 use serde_json::{Value, json};
 
 use crate::{
@@ -17,7 +19,7 @@ use crate::{
 };
 
 /// The common version.
-const COMMON: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+pub(crate) const COMMON: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
 
 /// What Git calls ours: a conflict in the second line, and a change of its own in the fifth.
 const OURS: &str = "one\nTWO ours\nthree\nfour\nFIVE ours\nsix\nseven\n";
@@ -43,7 +45,7 @@ fn snapshot_during(kind: OngoingOperationKind, conflict: ConflictKind) -> Reposi
 /// # Errors
 ///
 /// Returns why the window could not be opened.
-fn window_with(kind: OngoingOperationKind, conflict: ConflictKind, common: Option<&str>) -> Result<ChangesWindow, String> {
+pub(crate) fn window_with(kind: OngoingOperationKind, conflict: ConflictKind, common: Option<&str>) -> Result<ChangesWindow, String> {
     let changes = ChangesWindow::with_snapshot(&snapshot_during(kind, conflict))?;
     changes.git.shell.context.update(register_text_editor).map_err(|error| error.to_string())?;
     for (stage, text) in [(IndexStage::Common, common), (IndexStage::Ours, Some(OURS)), (IndexStage::Theirs, Some(THEIRS))] {
@@ -57,32 +59,32 @@ fn window_with(kind: OngoingOperationKind, conflict: ConflictKind, common: Optio
 /// # Errors
 ///
 /// Returns why the window could not be opened.
-fn merging() -> Result<ChangesWindow, String> {
+pub(crate) fn merging() -> Result<ChangesWindow, String> {
     let mut changes = window_with(OngoingOperationKind::Merge, ConflictKind::BothModified, Some(COMMON))?;
     open(&mut changes);
     Ok(changes)
 }
 
 /// Runs `git.merge-file` for `clash.txt`.
-fn open(changes: &mut ChangesWindow) -> CommandOutcome {
+pub(crate) fn open(changes: &mut ChangesWindow) -> CommandOutcome {
     run(changes, "git.merge-file", &[("path", &work_path("clash.txt").to_string_lossy())])
 }
 
 /// Runs the command `id` with `arguments` and lets everything go on that it began.
-fn run(changes: &mut ChangesWindow, id: &'static str, arguments: &[(&str, &str)]) -> CommandOutcome {
+pub(crate) fn run(changes: &mut ChangesWindow, id: &'static str, arguments: &[(&str, &str)]) -> CommandOutcome {
     let outcome = changes.run(id, arguments);
     changes.git.window.run_until_parked();
     outcome
 }
 
 /// Returns the state of the merge editor.
-fn state(changes: &ChangesWindow) -> Value {
+pub(crate) fn state(changes: &ChangesWindow) -> Value {
     changes.git.shell.context.read(|app| StateRegistry::read(app, "git.merge-editor")).unwrap_or_default()
 }
 
 /// Returns the text of the result.
 #[expect(clippy::expect_used, reason = "Without the result there is nothing that the test could look at")]
-fn result_text(changes: &ChangesWindow) -> String {
+pub(crate) fn result_text(changes: &ChangesWindow) -> String {
     changes.git.shell.context.read(|app| {
         let entry = active_document(app).expect("a tab is active");
         let editor = entry.main_view(app).downcast::<EditorView>().ok().expect("the tab holds the result");
@@ -96,7 +98,7 @@ fn result_text(changes: &ChangesWindow) -> String {
 ///
 /// Returns why the editor refused it.
 #[expect(clippy::expect_used, reason = "Without the result there is nothing that the test could type into")]
-fn type_at(changes: &mut ChangesWindow, offset: usize, text: &str) -> Result<(), String> {
+pub(crate) fn type_at(changes: &mut ChangesWindow, offset: usize, text: &str) -> Result<(), String> {
     let typed = changes.git.shell.context.update(|app| {
         let entry = active_document(app).expect("a tab is active");
         let editor = entry.main_view(app).downcast::<EditorView>().ok().expect("the tab holds the result");
@@ -116,14 +118,14 @@ fn type_at(changes: &mut ChangesWindow, offset: usize, text: &str) -> Result<(),
 ///
 /// Returns why it could not be done.
 #[expect(clippy::expect_used, reason = "Without the tab there is nothing that the test could undo")]
-fn take_step(changes: &mut ChangesWindow, direction: UndoDirection) -> Result<(), String> {
+pub(crate) fn take_step(changes: &mut ChangesWindow, direction: UndoDirection) -> Result<(), String> {
     let taken = changes.git.shell.context.update(|app| active_document(app).expect("a tab is active").take_steps(direction, 1, app));
     changes.git.window.run_until_parked();
     taken
 }
 
 /// Returns the sides that are taken of the block `number`, and whether it is open.
-fn decided(changes: &ChangesWindow, number: usize) -> (Value, Value) {
+pub(crate) fn decided(changes: &ChangesWindow, number: usize) -> (Value, Value) {
     let told = state(changes);
     let block = &told["blocks"][number.saturating_sub(1)];
     (block["taken"].clone(), block["isOpen"].clone())
@@ -388,9 +390,9 @@ fn merge_editor_when_the_conflict_ends_elsewhere_should_say_so_and_keep_the_text
     assert_eq!(result_text(&changes), before);
 }
 
-/// Covers MERGEEDITOR-080 and AGENTS.md rule 30: what only changes the looks does nothing yet and does not pretend to.
+/// Covers MERGEEDITOR-080 and AGENTS.md rule 30: what only changes the looks can be run in a merge editor.
 #[test]
-fn looks_when_nothing_carries_them_out_should_not_be_enabled() {
+fn looks_when_a_merge_editor_is_active_should_be_enabled() {
     // Arrange
     let changes = merging().expect("the window opens");
 
@@ -400,7 +402,73 @@ fn looks_when_nothing_carries_them_out_should_not_be_enabled() {
             .map(|id| changes.git.shell.is_enabled(id));
 
     // Assert
-    assert_eq!(enabled, [false; 5]);
+    assert_eq!(enabled, [true; 5]);
+}
+
+/// Covers MERGEEDITOR-004: a version that is no text of a size that can be compared is named in the tab, which then can be loaded again.
+#[test]
+fn merge_file_when_a_version_is_too_large_or_unreadable_should_say_which() {
+    let versions = [
+        (CommittedVersion::TooLarge { size: Some(1 << 40), date: None }, "current version of clash.txt is too large"),
+        (
+            CommittedVersion::NotText { reason: TextError::InvertedRange { start: ByteOffset::new(1), end: ByteOffset::new(0) }, size: 4, date: None },
+            "current version of clash.txt is not text",
+        ),
+    ];
+    for (version, said) in versions {
+        // Arrange
+        let mut changes = window_with(OngoingOperationKind::Merge, ConflictKind::BothModified, Some(COMMON)).expect("the window opens");
+        changes.git.shell.reader.answer_committed_version(IndexStage::Ours.name(), "clash.txt", version);
+
+        // Act
+        open(&mut changes);
+
+        // Assert
+        let told = state(&changes);
+        assert!(told["problem"].as_str().is_some_and(|problem| problem.contains(said)), "{said}: {told}");
+        assert_eq!(told["blockCount"], json!(0), "{said}");
+        assert!(changes.git.shell.is_enabled("git.load-merge-again") && !changes.git.shell.is_enabled("git.accept-merge"), "{said}");
+    }
+}
+
+/// Covers MERGEEDITOR-005 and MCPOPTIONS-059: an agent closes no bar above a file outside of its folders.
+#[test]
+fn close_conflict_bar_when_an_agent_names_a_file_should_stay_in_its_folders() {
+    for (path, is_inside) in [("Shop/clash.txt", true), ("Other/clash.txt", false)] {
+        // Arrange
+        let changes = window_above_the_solution(vec![in_conflict(path)]);
+
+        // Act
+        let named = path_in_repository(path);
+        let outcome = run_as_agent(&changes.git.shell, None, &[], "git.close-conflict-bar", &[("path", &named)]);
+
+        // Assert
+        let expected = if is_inside { CommandOutcome::Completed } else { CommandOutcome::Failed { message: OUTSIDE_REFUSAL.to_owned() } };
+        assert_eq!(outcome, expected, "path: {path}");
+    }
+}
+
+/// Covers MERGEEDITOR-082: an agent reads and changes nothing in the merge editor that a person has open for a file outside of its folders.
+#[test]
+fn merge_take_when_an_agent_works_outside_its_folders_should_change_nothing() {
+    // Arrange
+    let path = "Other/clash.txt";
+    let mut changes = window_above_the_solution(vec![in_conflict(path)]);
+    for (stage, text) in [(IndexStage::Common, COMMON), (IndexStage::Ours, OURS), (IndexStage::Theirs, THEIRS)] {
+        changes.git.shell.reader.answer_committed_file(stage.name(), path, Some(text));
+    }
+    let opened = run(&mut changes, "git.merge-file", &[("path", &path_in_repository(path))]);
+
+    // Act
+    let outcome = run_as_agent(&changes.git.shell, None, &[], "git.merge-take-incoming", &[("block", "1")]);
+    let read = |app: &mut App| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StateRegistry::read(agent_app, "git.merge-editor"));
+    let told = changes.git.shell.context.update(read);
+
+    // Assert
+    assert_eq!(opened, CommandOutcome::Completed);
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
+    assert_eq!(told, Some(json!({ "withheld": true })));
+    assert_eq!(result_text(&changes), START);
 }
 
 /// Covers MERGEEDITOR-082: an agent opens the merge editor of a file in its folders without a permission, and of none outside.
