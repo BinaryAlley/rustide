@@ -614,7 +614,8 @@ Sizes are screen pixels at 100%, measured on captures.
 9. Of which program are the values when several are debugged in one session?
    **Observed 2026-12-29**, with North stopped at a breakpoint and South stopped with it:
    - **Everything follows the current program** (`running-and-stepping.md`, question 19). Locals and Autos show the
-     variables of its current frame (2026-12-29-13-01-46.png, 2026-12-29-13-02-04.png).
+     variables of its current frame (2026-12-29-13-01-46.png, 2026-12-29-13-02-04.png). A watch is evaluated anew when another
+     program is chosen, and shows that program's value (2026-12-29-13-24-32.png).
    - **The Immediate window** evaluates there too: with South chosen, a name that only North has gives the compiler's error
      that it does not exist in this context (2026-12-29-13-02-18.png).
    - **The value at the pointer:** over a variable in North's source the tip has the value only while North is the current

@@ -1361,7 +1361,8 @@ arrangement of windows during the session was the operator's. The captures named
       "Terminate Process") for the selected row, or in the menu of the row: Copy, Select All — Detach Process, Terminate
       Process — Detach when debugging stopped — Attach to Process... (2026-12-29-13-00-12.png, 2026-12-29-13-10-58.png,
       2026-12-29-13-11-00.png). South, detached, went on running, the session stayed with North, and Stop then ended North
-      only (2026-12-29-13-11-08.png).
+      only (2026-12-29-13-11-08.png). North, terminated while both were paused, ended at once and without a question; South
+      stayed paused (2026-12-29-13-25-00.png).
 22. What does an exception in one of several programs do to the others?
     **Observed 2026-12-29**, with South throwing an exception that nothing catches:
     - **All debugged programs are paused**, and South becomes the current one, with the yellow statement, the red mark behind it
