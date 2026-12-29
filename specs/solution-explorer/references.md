@@ -382,3 +382,20 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-31-19.png, 2
    several programs can be debugged at once.
 2. The public documentation does not show in which field of a profile "Debug Target" (REFS-043) is kept. Rustide keeps
    such a field like everything that it does not know, and neither reads nor writes it, until an allowed source shows it.
+   **Observed 2026-12-29:** a profile holds the field `DebugTarget` in the entry of a project, beside `Path` and `Action`,
+   with the name that was chosen in the list. A project whose "Debug Target" was left empty has no such field; nor has it
+   an entry when its action is "None" (REFS-044).
+3. What does the page show beyond REFS-040 to REFS-045?
+   **Observed 2026-12-29**, with a library and three console programs that have no launch profiles of their own:
+   - **"Debug Target"** is empty and dimmed while the action is "None". With an action it can be opened, and holds the
+     project's own name and "WSL" (2026-12-29-12-55-43.png); it stays empty until something is chosen, and the project
+     starts all the same. *Differs from REFS-043*, where the list was thought to be empty for a program without launch
+     profiles.
+   - **The rows** are in the order of the solution file, not in that of the tree. The library is in the table and can be
+     given the same three actions. Choosing "Multiple startup projects" selected no row; a click into a box selects its
+     row. The arrows stand to the right of the table, one above the other (2026-12-29-12-55-23.png).
+   - **After OK** the solution's row in the tree is bold and no project is (REFS-045). The toolbar has, left of the start
+     button, a box of its own with a gear: it shows "New Profile", and before that the single startup project. Its list
+     has the profiles first, the one in use with a check mark, then a line, then the projects that can be started, without
+     the library (2026-12-29-12-56-12.png). The start button itself says "Start", and its list has "Start", a line and
+     "Configure Startup Projects..." (2026-12-29-12-56-00.png).

@@ -1298,3 +1298,26 @@ arrangement of windows during the session was the operator's. The captures named
       Module Names, Show Parameter Types, Show Parameter Names (all checked), Show Parameter Values, Show Line Numbers
       and Show Byte Offsets (both checked). **Decided 2026-12-25:** Rustide's menu has Copy, Select All, Switch To
       Frame and Show External Code, with a separator before each of the last two; the others are left out.
+17. How does a session look in which several programs are debugged (REFS-046)?
+    **Observed 2026-12-29**, with a profile of three console programs: North and South with "Start", West with "Start
+    without debugging".
+    - **Order:** the programs started in the order of the table, one after the other, the one without the debugger in its
+      place among them.
+    - **Toolbar:** one start button, dimmed with "Continue", and one each of Break All, Stop and Restart for all. The box
+      Process shows the program that was started first, as its process number in brackets and its file name; its list has
+      the debugged programs in the order of their start and **not** the one without the debugger
+      (2026-12-29-12-58-17.png). While all run, the boxes Thread and Stack Frame are empty and dimmed.
+    - **Status bar** in the color of a session, with the ordinary text; no program is named there or in the title bar.
+    - **Output** has one text "Debug" for all, with the lines of the programs mixed as they come. The lines about loaded
+      modules begin with the program's file name; what a program writes as debug text stands there without any name
+      (2026-12-29-12-58-21.png, 2026-12-29-12-58-31.png).
+    - **The menu Debug** has "Detach All" and "Terminate All" (2026-12-29-12-58-44.png).
+    - **The window Processes** (Debug > Windows) has a row for each debugged program, with the columns Name, ID, Path,
+      Title, State, Debugging and two about the connection; State says "Running". Three buttons stand above the list.
+    - **Choosing another program in the box Process while all run** changes only the box
+      (2026-12-29-12-58-59.png).
+18. What does the window Diagnostic Tools show with several debugged programs?
+    **Observed 2026-12-29:** only the program that was started first, also after another one was chosen in the box Process.
+    From that choice on a yellow-brown bar above the window's toolbar says so and names the program with its number; it has a cross
+    (2026-12-29-12-58-59.png). *Differs from the edge case "Several programs in one session" of `diagnostic-tools.md`*,
+    where the data follows the box Process.
