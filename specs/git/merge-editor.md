@@ -38,8 +38,8 @@ lines in which a side differs from the common text. A block is a **conflict** or
 - **MERGEEDITOR-005** — A file in conflict that is open in the text editor shows a bar above its text: one sentence that
   the file holds conflicts, the link "Open Merge Editor" and a cross that closes the bar. The bar goes when the conflict
   is resolved.
-- **MERGEEDITOR-006** — The tab does not come back when a solution is opened again (decision; what was decided is not
-  kept, MERGEEDITOR-064).
+- **MERGEEDITOR-006** — The tab does not come back when a solution is opened again (decision, settled on 2026-12-29: what
+  was decided is not kept, MERGEEDITOR-064, and a double click in Git Changes opens the file again).
 
 ### Parts
 
@@ -57,7 +57,9 @@ lines in which a side differs from the common text. A block is a **conflict** or
   current side by side; the boxes of the incoming text and of its heading are at its right edge then. *Horizontal* puts
   the three below each other in the same order, the boxes at the left. A change is at once and keeps everything decided.
 - **MERGEEDITOR-015** — Splitters stand between the parts and can be dragged. At first the upper texts are equally wide
-  and the result is a little less high than they are.
+  and the result is a little less high than they are. In the two other layouts the three parts are equally large at
+  first. A double click on a splitter puts that size back, and no part gets smaller than a twentieth of the room
+  (decision for the last two sentences).
 
 ### Toolbar and keys
 
@@ -106,7 +108,7 @@ lines in which a side differs from the common text. A block is a **conflict** or
 ### Check boxes
 
 - **MERGEEDITOR-030** — A block has its box between the line numbers and the text, in the middle of its height, and from
-  two rows on a bracket over its height, dark red while open and gray then. There are no boxes for single lines. A
+  two rows on a bracket over its height, hatched rows included, dark red while open and gray then. There are no boxes for single lines. A
   conflict has a box on both sides; a block that was merged by itself has one only on the side it came from, ticked; one
   that is equal on both sides only at the incoming text.
 - **MERGEEDITOR-031** — Ticking a side of a conflict writes its lines into the result in the place of the common text.
@@ -180,6 +182,9 @@ lines in which a side differs from the common text. A block is a **conflict** or
   decided can be read until then. When the conflict has ended, "Load Again" says that there is none (decision).
 - **MERGEEDITOR-066** — Accepting looks at the file once more right before writing. When it is not as it was on opening,
   nothing is written and MERGEEDITOR-065 applies (decision).
+- **MERGEEDITOR-067** — When the conflict ended elsewhere and nothing was decided or typed in the tab, the tab closes by
+  itself without a question. Otherwise it stays with the bar until the user closes it, which asks nothing, because no
+  conflict is left to accept. What was undone counts as not decided (decision of 2026-12-29).
 
 ### Line endings and encoding
 
@@ -211,14 +216,15 @@ lines in which a side differs from the common text. A block is a **conflict** or
   | `git.merge-take-all-incoming`, `git.merge-take-all-current` | — | the box in a heading |
   | `git.merge-show-conflicts-only`, `git.merge-show-word-differences` | — | the switches |
   | `git.merge-vertical-view`, `git.merge-horizontal-view`, `git.merge-mixed-view` | — | the layouts |
+  | `git.merge-move-splitter` | `splitter`, `share` | gives what is before the splitter `first` or `second` that share of the room, from 0.05 to 0.95 (MERGEEDITOR-015) |
   | `git.merge-focus-incoming`, `git.merge-focus-result`, `git.merge-focus-current` | — | moves the focus |
   | `git.accept-merge` | — | MERGEEDITOR-060 |
   | `git.load-merge-again` | — | MERGEEDITOR-065 |
 
   The result is edited, undone and saved by the commands that every document has.
 - **MERGEEDITOR-081** — The state `git.merge-editor` has the file, the names of both sides, whether it is loading, the
-  problem or the reason of the bar, the counts, the number of the current block, the switches, the layout, the part with
-  the focus, and the blocks: number, kind, whether it is open, the sides taken in their order, whether it was edited by
+  problem or the reason of the bar, the counts, the number of the current block, the switches, the layout, where the
+  splitters are, the part with the focus, and the blocks: number, kind, whether it is open, the sides taken in their order, whether it was edited by
   hand, and its lines in all three texts. The blocks are given in parts when there are many.
 - **MERGEEDITOR-082** — An agent gets the merge editor of a file only when it may read that file, and accepts only when it
   may write it. Accepting needs what staging needs today, and the programs that Git would run count as for every other

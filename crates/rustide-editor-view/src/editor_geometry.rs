@@ -33,6 +33,8 @@ pub(crate) struct EditorGeometry {
     pub(crate) change_mark_left: f32,
     /// The width of the change mark column.
     pub(crate) change_mark_width: f32,
+    /// The left edge of the strip with the check boxes of a feature's blocks, left of the outlining margin (MERGEEDITOR-030).
+    pub(crate) box_strip_left: f32,
     /// The left edge of the outlining margin (EDITOR-010).
     pub(crate) outlining_left: f32,
     /// The center line of the outlining glyphs.
@@ -111,6 +113,7 @@ impl EditorGeometry {
             line_numbers_right,
             change_mark_left,
             change_mark_width,
+            box_strip_left: outlining_left,
             outlining_left,
             outlining_center: outlining_left + outlining_width / 2.0,
             text_left,
@@ -149,6 +152,12 @@ impl EditorGeometry {
             ..self
         };
         moved.with_outlining_moved_left(-width)
+    }
+
+    /// Returns this geometry with a strip for check boxes left of the text, `width` wide before the zoom: the outlining margin and the text move right
+    /// (MERGEEDITOR-030).
+    pub(crate) fn with_box_strip(self, width: f32) -> Self {
+        Self { box_strip_left: self.outlining_left, ..self }.with_outlining_moved_left(-width * self.scale)
     }
 
     /// Returns the width of the indicator margin, which is 0 when there is none.
@@ -230,7 +239,8 @@ impl EditorGeometry {
 
     /// Returns what of `display` is at `y` when the view is scrolled `scroll_top` heights of a row down.
     pub(crate) fn place_at(&self, display: &DisplayMap, y: f32, scroll_top: f32) -> RowPlace {
-        if display.gap().is_none() && display.compared_rows().is_none() && display.hint_rows(DisplayRow::default()..DisplayRow::new(usize::MAX)).is_empty() {
+        let has_room = display.gap().is_some() || !display.rooms().is_empty() || display.compared_rows().is_some();
+        if !has_room && display.hint_rows(DisplayRow::default()..DisplayRow::new(usize::MAX)).is_empty() {
             return RowPlace { row: self.row_at(y, scroll_top), is_in_hint: false };
         }
         display.place_at(y / self.line_height + scroll_top, self.hint_height_in_rows())

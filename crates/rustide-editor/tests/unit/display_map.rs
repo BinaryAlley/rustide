@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use proptest::prelude::*;
 use rustide_text::{ComparedSide, LineIndex, TextComparison, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
 
-use crate::{ComparedRows, DisplayMap, DisplayRow, RowGap, to_float};
+use crate::{ComparedRows, DisplayMap, DisplayRow, RowGap, RowRooms, to_float};
 
 /// Returns a map of ten lines with lines 2 to 4 and 7 to 8 hidden.
 fn map() -> DisplayMap {
@@ -443,4 +443,33 @@ proptest! {
         let ends = [&left, &right].map(|display| display.offset_of_row(DisplayRow::new(display.row_count()), hint_height));
         prop_assert_eq!(ends[0].to_bits(), ends[1].to_bits());
     }
+}
+
+/// Covers MERGEEDITOR-026: room above lines moves the rows below it down, and each place in it belongs to the row above.
+#[test]
+fn place_at_when_there_are_rooms_should_find_the_row_above_each() {
+    // Arrange
+    let rooms = RowRooms::new([(0, 1), (2, 3), (4, 2)].map(|(line, rows)| (LineIndex::new(line), rows)));
+    let display = DisplayMap::new(4, []).with_rooms(rooms);
+
+    // Act
+    let offsets: Vec<usize> = (0..5).map(|row| display.gap_rows_above(DisplayRow::new(row)) + row).collect();
+    let rows: Vec<usize> = [0.0, 1.0, 2.0, 2.9, 3.0, 5.9, 6.0, 7.5, 8.0, 9.9, 10.0].map(|offset| display.place_at(offset, HINT).row.get()).to_vec();
+
+    // Assert
+    assert_eq!(offsets, [1, 2, 6, 7, 10], "room at the end is above what is past it");
+    assert_eq!(rows, [0, 0, 1, 1, 1, 1, 2, 3, 3, 3, 4]);
+}
+
+/// Covers MERGEEDITOR-026: a hint above a row stands between the room and that row.
+#[test]
+fn place_at_when_a_row_has_a_room_and_a_hint_should_tell_them_apart() {
+    // Arrange
+    let display = DisplayMap::new(4, []).with_hints([LineIndex::new(2)]).with_rooms(RowRooms::new([(LineIndex::new(2), 2)]));
+
+    // Act
+    let places = [3.9, 4.0, 4.7, 4.75].map(|offset| display.place_at(offset, HINT)).map(|place| (place.row.get(), place.is_in_hint));
+
+    // Assert
+    assert_eq!(places, [(1, false), (2, true), (2, true), (2, false)]);
 }

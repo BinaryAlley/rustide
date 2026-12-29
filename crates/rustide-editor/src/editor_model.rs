@@ -18,8 +18,8 @@ use rustide_text::{
 use crate::{
     BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, ColoredCopy, ColumnLayout, ComparedRows, CopiedText, DisplayRow, DrawnNames, EditorError,
     EditorSettings, Indentation, IndentationProvider, InvisibleCharacters, LineLayout, LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline,
-    OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, RectangleEditing, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections,
-    StepId, StructureKind, StructureRegion, TextToChange, TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
+    OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, RectangleEditing, ReferenceHints, RegionIndex, RowRooms, SavePoint, Selection, SelectionMode,
+    Selections, StepId, StructureKind, StructureRegion, TextToChange, TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{
         first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_part_around,
@@ -1330,6 +1330,20 @@ impl EditorModel {
         self.rows_changed();
     }
 
+    /// Returns the room above lines that a feature has put there.
+    pub fn row_rooms(&self) -> &RowRooms {
+        self.followers.outlining.display_map().rooms()
+    }
+
+    /// Puts `rooms` above the lines, in place of those that were there. They stay above their lines when text is edited, until the feature gives them anew
+    /// (MERGEEDITOR-026, MERGEEDITOR-054).
+    pub fn set_row_rooms(&mut self, rooms: RowRooms) {
+        if *self.row_rooms() != rooms {
+            self.followers.outlining.set_rooms(rooms, &self.buffer.snapshot());
+            self.rows_changed();
+        }
+    }
+
     /// Places the rows beside those of a text that this one is compared with, or by themselves again with `None`. All lines show then, but
     /// for those that a summary folds. The rows follow each edit until the texts are compared anew (COMPARE-050).
     pub fn set_compared_rows(&mut self, compared: Option<ComparedRows>) {
@@ -1869,6 +1883,8 @@ impl EditorModel {
         if !self.followers.outlining.has_compared_rows() {
             self.followers.outlining.take_compared_rows(&left_followers.outlining, &self.buffer);
         }
+        let ranges: Vec<_> = edited.new_ranges().collect();
+        self.followers.outlining.take_rooms(&left_followers.outlining, &ranges, &text);
         self.move_inserted_pairs(&edits, version);
         let before = self.selections.without_goals();
         let place = |selection: Selection, offset: ByteOffset| match place_of(&edits, selection, offset) {

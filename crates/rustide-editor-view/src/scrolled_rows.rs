@@ -65,9 +65,10 @@ impl ScrolledView<'_> {
         self.display.place_at(offset, self.hint_height).row
     }
 
-    /// Returns whether there is a hint or a row gap less than a page above or below the top of the view. In a compared text there can be room anywhere.
+    /// Returns whether there is a hint or a row gap less than a page above or below the top of the view. In a compared text and in one with rooms there can be
+    /// room anywhere.
     fn has_hints_near(&self) -> bool {
-        if self.display.compared_rows().is_some() {
+        if self.display.compared_rows().is_some() || !self.display.rooms().is_empty() {
             return true;
         }
         let (top, page) = (self.row_at_top().get(), self.page_rows.saturating_add(1));
@@ -117,8 +118,9 @@ impl EditorView {
         if !self.model().is_some_and(|model| self.own_view(model).has_hints_near()) {
             return rows;
         }
-        let compared = self.model().and_then(|model| model.outlining().display_map().compared_rows());
-        if compared.is_some_and(|known| known.arrangement() != RowArrangement::Joined) {
+        let display = self.model().map(|model| model.outlining().display_map());
+        let is_beside = display.and_then(DisplayMap::compared_rows).is_some_and(|known| known.arrangement() != RowArrangement::Joined);
+        if is_beside || display.is_some_and(|known| !known.rooms().is_empty()) {
             // The rows that only the other text has take their part of the page (COMPARE-033). With both in one editor the caret goes through all rows.
             return self.rows_below_top().max(1);
         }

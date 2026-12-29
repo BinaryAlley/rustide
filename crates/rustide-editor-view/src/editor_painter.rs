@@ -20,6 +20,7 @@ use crate::{
     editor_frame::{CollapsedBox, EditorFrame, FrameOutline, FrameRectangle, FrameRow},
     editor_geometry::{EditorGeometry, mark_top, to_float, vertical_thumb},
     invisible_characters::InvisibleCharacterMarks,
+    marked_blocks::{FrameBlock, HatchMetrics},
     scroll_arrows::VerticalArrows,
     text_pieces::runs_within,
     text_with_notes::NotesMargin,
@@ -31,6 +32,10 @@ pub(crate) struct EditorPaint {
     pub(crate) frame: EditorFrame,
     /// What the comparison with another text adds to it, with its sizes at the zoom, while there is one (COMPARE-030).
     pub(crate) comparison: Option<(ComparisonFrame, ComparisonMetrics)>,
+    /// The blocks that the feature marks in whose tab the text is, with the sizes of what is in their room (MERGEEDITOR-023).
+    pub(crate) blocks: (Vec<FrameBlock>, HatchMetrics),
+    /// Whether the vertical scroll bar is drawn.
+    pub(crate) draws_scroll_bar: bool,
     /// The margin with notes, while there is one (GITLINK-040).
     pub(crate) notes_margin: Option<NotesMargin>,
     /// Where its differences are in the vertical scroll bar, each from its top to its bottom, and the thickness of the border of these
@@ -208,6 +213,10 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         if let Some((comparison, metrics)) = &paint.comparison {
             comparison.paint((&geometry, *metrics, colors), (area_width, paint.rows.0 * geometry.line_height), &at, window);
         }
+        let (blocks, hatch) = &paint.blocks;
+        for block in blocks {
+            block.paint(*hatch, (f32::from(area.size.height), paint.rows.0 * geometry.line_height), &at, window);
+        }
         for row in paint.frame.rows.iter().filter(|row| row.collapsed_box.is_some()) {
             window.paint_quad(fill(rectangle(geometry.text_left, row.top, area_width, geometry.line_height), to_color(colors.collapsed_row_fill)));
         }
@@ -245,7 +254,9 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
             }
         }
     });
-    paint_scroll_bar(bounds, area, paint, window);
+    if paint.draws_scroll_bar {
+        paint_scroll_bar(bounds, area, paint, window);
+    }
 }
 
 /// Paints `rectangles` in `color`, without what is left of the text, which begins at `text_left`.

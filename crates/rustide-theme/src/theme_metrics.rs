@@ -293,6 +293,26 @@ pub struct ThemeMetrics {
     pub comparison_filler_line_width: LogicalPixels,
     /// The distance between those lines, from left to right.
     pub comparison_filler_line_distance: LogicalPixels,
+    /// The height of the toolbar of the merge editor.
+    pub merge_toolbar_height: LogicalPixels,
+    /// The height of the line of counts below it.
+    pub merge_counts_height: LogicalPixels,
+    /// The width of the two buttons in that line.
+    pub merge_counts_button_width: LogicalPixels,
+    /// The height of the heading above each text.
+    pub merge_heading_height: LogicalPixels,
+    /// The sides of the check box in a heading.
+    pub merge_heading_box: LogicalPixels,
+    /// The sides of the check box of a block.
+    pub merge_block_box: LogicalPixels,
+    /// The width of the strip that these check boxes are in.
+    pub merge_box_strip_width: LogicalPixels,
+    /// How far things in the lines above the texts are from the edges and from each other.
+    pub merge_inset: LogicalPixels,
+    /// The thickness of the splitters between the texts.
+    pub merge_splitter_width: LogicalPixels,
+    /// The height of the bar above a text with conflicts.
+    pub merge_conflict_bar_height: LogicalPixels,
     /// The height of the upper line of a comparison (COMPARE-010).
     pub comparison_upper_line_height: LogicalPixels,
     /// The least height of the mark of a difference in the scroll bar.

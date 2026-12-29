@@ -24,6 +24,7 @@ use crate::{
     file_health::SHOW_FILE_HEALTH_INDICATOR,
     invisible_characters::{VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS, VIEW_WHITE_SPACE, VIEW_ZERO_WIDTH_CHARACTERS, shown_by},
     line_spacing::LINE_SPACING,
+    marked_blocks::BoxStrip,
     overwrite_mode::SHOW_TYPING_MODE,
     scrolling_sensitivity::{ScrollingSensitivities, register_scrolling_sensitivities},
     selection_count::SHOW_SELECTION_COUNT,
@@ -348,7 +349,8 @@ impl EditorView {
     /// Returns where everything is in an editor of `model`, whose characters are `character_width` wide, with the margins that the settings ask for
     /// (EDITOR-003, EDITOR-009).
     pub(crate) fn geometry_of(&self, model: &EditorModel, metrics: &ThemeMetrics, character_width: f32) -> EditorGeometry {
-        let has_indicator_margin = self.followed_settings.is_on(EditorSwitch::IndicatorMargin);
+        // The text of a feature has no breakpoints, and its boxes are elsewhere (MERGEEDITOR-030).
+        let has_indicator_margin = self.look_in_tab.is_none() && self.followed_settings.is_on(EditorSwitch::IndicatorMargin);
         // Icons that share the indicator margin get a strip of their own when that is gone (INHERIT-008).
         let inheritance = match self.inheritance.place() {
             InheritanceMarginPlace::Combined if !has_indicator_margin => InheritanceMarginPlace::Separate,
@@ -357,6 +359,9 @@ impl EditorView {
         let whole = EditorGeometry::new(metrics, model.settings(), model.zoom(), character_width, model.snapshot().line_count(), inheritance);
         let geometry = if has_indicator_margin { whole } else { whole.without_indicator_margin() };
         let geometry = if self.followed_settings.is_on(EditorSwitch::SelectionMargin) { geometry } else { geometry.without_selection_margin() };
+        if self.look_in_tab.as_ref().is_some_and(|look| look.box_strip == BoxStrip::BesideNumbers) {
+            return geometry.with_box_strip(metrics.merge_box_strip_width.get());
+        }
         if self.margin_notes.is_some() { geometry.with_notes_margin(metrics.editor_notes_margin.get()) } else { geometry }
     }
 

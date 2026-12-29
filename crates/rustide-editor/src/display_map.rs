@@ -7,7 +7,7 @@ use std::{
 
 use rustide_text::{ComparedRow, FoldedLines, LineIndex};
 
-use crate::{ComparedRows, DisplayRow, RowGap, RowPlace, to_count, to_float};
+use crate::{ComparedRows, DisplayRow, RowGap, RowPlace, RowRooms, to_count, to_float};
 
 /// Which lines the editor shows as which rows, with the lines of collapsed regions hidden, above which rows a hint stands, and below which row there is a
 /// gap. Looking up a row or a line takes time logarithmic in the number of collapsed regions, never proportional to the document.
@@ -22,6 +22,8 @@ use crate::{ComparedRows, DisplayRow, RowGap, RowPlace, to_count, to_float};
 /// The rows of a text that is compared with another one also have room between them where the other text has more ([`ComparedRows`]). No region is
 /// collapsed in such a text (COMPARE-038): only the equal lines that its summary folds are hidden, and which row shows which line is asked there. A gap in one
 /// of the two texts is room of the same height in the other one.
+///
+/// A text that a feature lays out beside others itself has [`RowRooms`]: room above any number of lines. A compared text has none.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DisplayMap {
     /// The number of lines in the text.
@@ -38,6 +40,8 @@ pub struct DisplayMap {
     gap: Option<RowGap>,
     /// How the rows are placed beside those of another text, while this one is compared with it.
     compared: Option<ComparedRows>,
+    /// The room above lines that a feature has put there.
+    rooms: RowRooms,
 }
 
 impl DisplayMap {
@@ -65,7 +69,7 @@ impl DisplayMap {
             total = total.saturating_add(range.end().saturating_sub(*range.start()).saturating_add(1));
             hidden_through.push(total);
         }
-        Self { line_count, hidden: merged, hidden_through, start_rows, hint_rows: Arc::default(), gap: None, compared: None }
+        Self { line_count, hidden: merged, hidden_through, start_rows, hint_rows: Arc::default(), gap: None, compared: None, rooms: RowRooms::default() }
     }
 
     /// Returns the map with its rows placed as `compared` says, for a text without hidden lines. The hints and the gap come after that.
@@ -92,12 +96,41 @@ impl DisplayMap {
         self.gap
     }
 
-    /// Returns how many heights of a row the room above the text of `row` takes, beside that of the hints: that of the gap, when it stands above that row, and
-    /// of the rows that only the compared text has.
+    /// Returns the map with `rooms` above its lines, for a text that is not compared.
+    #[must_use]
+    pub fn with_rooms(mut self, rooms: RowRooms) -> Self {
+        self.rooms = rooms;
+        self
+    }
+
+    /// Returns the room above lines that a feature has put there.
+    pub const fn rooms(&self) -> &RowRooms {
+        &self.rooms
+    }
+
+    /// Returns the number of lines in the text.
+    pub(crate) const fn line_count(&self) -> usize {
+        self.line_count
+    }
+
+    /// Returns how many heights of a row the room above the text of `row` takes, beside that of the hints: that of the gap, when it stands above that row, that
+    /// of the rooms, and of the rows that only the compared text has.
     pub fn gap_rows_above(&self, row: DisplayRow) -> usize {
-        let Some(compared) = &self.compared else { return self.gap.filter(|gap| gap.row < row).map_or(0, |gap| gap.rows) };
+        let Some(compared) = &self.compared else {
+            let of_gap = self.gap.filter(|gap| gap.row < row).map_or(0, |gap| gap.rows);
+            return of_gap.saturating_add(self.room_rows_above(row));
+        };
         let place = compared.place_of(row);
         place.saturating_sub(row.get()).saturating_add(self.gap_rows_above_place(compared, place))
+    }
+
+    /// Returns how high the rooms above the text of `row` are together. Room at the end of the text is above the rows past the end.
+    fn room_rows_above(&self, row: DisplayRow) -> usize {
+        if self.rooms.is_empty() {
+            return 0;
+        }
+        let is_past_end = row.get() >= self.row_count();
+        self.rooms.rows_above(if is_past_end { LineIndex::new(self.line_count) } else { self.line_of_row(row) })
     }
 
     /// Returns where the text has room for rows that only the compared text has, within `offsets`, with hints that are `hint_height` high: each stretch of such
@@ -182,6 +215,9 @@ impl DisplayMap {
             let row = compared.row_at(place);
             return RowPlace { row, is_in_hint: is_in_room && self.has_hint(row) };
         }
+        if !self.rooms.is_empty() {
+            return self.place_among_rooms(offset, hint_height);
+        }
         let gap_end = self.gap.map(|gap| (gap, self.gap_end(gap, hint_height)));
         if let Some((gap, _)) = gap_end.filter(|(gap, end)| offset >= self.offset_of_row(gap.row, hint_height) + 1.0 && offset < *end) {
             return RowPlace { row: gap.row, is_in_hint: false };
@@ -196,6 +232,19 @@ impl DisplayMap {
         // A float that is rounded down must not lead to the row above.
         let next = DisplayRow::new(row.get().saturating_add(1));
         RowPlace { row: if offset < self.offset_of_row(next, hint_height) { row } else { next }, is_in_hint: false }
+    }
+
+    /// Returns what is `offset` heights of a row down in a text with rooms. In a room is the row above it, or the first one when there is none.
+    fn place_among_rooms(&self, offset: f32, hint_height: f32) -> RowPlace {
+        // No row begins above its own number.
+        let (mut first, mut end) = (0, to_count(offset).saturating_add(1));
+        while first < end {
+            let middle = usize::midpoint(first, end);
+            if self.offset_of_row(DisplayRow::new(middle), hint_height) <= offset { first = middle.saturating_add(1) } else { end = middle }
+        }
+        let below = DisplayRow::new(first);
+        let is_in_hint = self.has_hint(below) && offset >= self.offset_of_row(below, hint_height) - hint_height;
+        RowPlace { row: if is_in_hint { below } else { DisplayRow::new(first.saturating_sub(1)) }, is_in_hint }
     }
 
     /// Returns the lines of both compared texts that are `offset` heights of a row down, with hints that are `hint_height` high, or `None` when the text is not

@@ -3,11 +3,12 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use gpui::{App, Context, Entity};
+use rustide_editor::{EditorModel, RowRooms, Selection, ZoomLevel};
 use rustide_platform::PathDestination;
 use rustide_text::{ComparedSide, LineIndex, TextPosition};
 use rustide_workspace::TextFile;
 
-use crate::{EditorView, compared_editor::ComparedRole, editor_navigation::NavigationReport, editor_view::PlaceToShow};
+use crate::{EditorView, TextInTabLook, compared_editor::ComparedRole, editor_navigation::NavigationReport, editor_view::PlaceToShow};
 
 /// A text that belongs to a file and is not the text of its document, in an editor that is a part of a feature's tab, such as one of the texts of a merge.
 ///
@@ -20,6 +21,10 @@ use crate::{EditorView, compared_editor::ComparedRole, editor_navigation::Naviga
 /// It gets in return: the editor with colors, search, selection and copying, and every command that moves or edits in the active document while its tab is the
 /// active one, but no change marks, reference counts, breakpoints, outlining, completion list or language service, because the lines are not those of the file.
 /// Nothing saves the text. Undo and Redo reach the feature's own view, which takes the steps of the editors that it holds as it sees fit.
+///
+/// To lay several such texts out beside each other, a feature puts room above their lines with [`EditorView::set_row_rooms`], marks blocks of lines with
+/// [`EditorView::set_look_in_tab`], and brings each to where another one is with [`EditorView::view_place`] and [`EditorView::take_view_place`]. Nothing here
+/// knows of the other texts.
 ///
 /// It may rely on this: every such text has versions that no other one has while Rustide runs. A text with other words is another editor.
 ///
@@ -46,6 +51,17 @@ pub enum TextInTabEditing {
     ReadOnly,
 }
 
+/// How far a [`TextInTab`] is scrolled, and its zoom, for another one that shows the same place (MERGEEDITOR-054).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewPlace {
+    /// How far it is scrolled down, in heights of a row.
+    top: f32,
+    /// How far it is scrolled right, in columns.
+    left: f32,
+    /// Its zoom.
+    zoom: ZoomLevel,
+}
+
 impl TextInTab {
     /// Creates the editor.
     pub fn create(self, app: &mut App) -> Entity<EditorView> {
@@ -70,5 +86,69 @@ impl EditorView {
     pub fn show_line(&mut self, line: LineIndex, context: &mut Context<'_, Self>) {
         let place = TextPosition { line, ..TextPosition::default() };
         self.go_to_place(place..place, PlaceToShow::CaretInMiddle, NavigationReport::Nothing, context);
+    }
+
+    /// Puts the caret at the start of `line` without scrolling there.
+    pub fn put_caret_on_line(&mut self, line: LineIndex, context: &mut Context<'_, Self>) {
+        let Ok(model) = self.model_mut() else { return };
+        let offset = model.snapshot().offset_of(TextPosition { line, ..TextPosition::default() });
+        model.set_selection(Selection::caret(offset));
+        context.notify();
+    }
+
+    /// Takes over what the feature adds to the text.
+    pub fn set_look_in_tab(&mut self, look: TextInTabLook, context: &mut Context<'_, Self>) {
+        self.look_in_tab = Some(look);
+        context.notify();
+    }
+
+    /// Puts `rooms` above the lines, in place of those that were there. The line of the caret stays where it is on the screen when it is in view, and otherwise
+    /// the line at the top.
+    pub fn set_row_rooms(&mut self, rooms: RowRooms, context: &mut Context<'_, Self>) {
+        let anchor = self.line_to_keep();
+        let Ok(model) = self.model_mut() else { return };
+        if *model.row_rooms() == rooms {
+            return;
+        }
+        model.set_row_rooms(rooms);
+        if let Some((line, below_top)) = anchor.filter(|_| self.scroll_top > 0.0) {
+            self.keep_line_at(line, below_top);
+        } else {
+            self.follow_rows();
+        }
+        context.notify();
+    }
+
+    /// Returns how far the text is scrolled, and its zoom, or `None` while it has no text.
+    pub fn view_place(&self) -> Option<ViewPlace> {
+        let zoom = self.model().map(EditorModel::zoom)?;
+        Some(ViewPlace { top: self.scroll_top, left: self.scroll_left, zoom })
+    }
+
+    /// Scrolls and zooms to `place`, that of another text, as far as this one goes.
+    pub fn take_view_place(&mut self, place: ViewPlace, context: &mut Context<'_, Self>) {
+        self.take_zoom(place.zoom, context);
+        self.scroll_to(place.top, place.left);
+        context.notify();
+    }
+
+    /// Returns how many heights of a row the line of the caret is below the start of the text, or `None` while there is no text.
+    pub fn caret_depth(&self) -> Option<f32> {
+        let model = self.model()?;
+        Some(self.offset_of_row(model.outlining().display_map().row_of_line(model.caret_line())))
+    }
+
+    /// Puts the caret on the line that is `depth` heights of a row below the start of the text, without scrolling. Where there is only room, it is the line
+    /// above.
+    pub fn put_caret_at_depth(&mut self, depth: f32, context: &mut Context<'_, Self>) {
+        let Some(line) = self.model().map(|model| {
+            let display = model.outlining().display_map();
+            display.line_of_row(display.place_at(depth, self.hint_height).row)
+        }) else {
+            return;
+        };
+        if self.model().is_some_and(|model| model.caret_line() != line) {
+            self.put_caret_on_line(line, context);
+        }
     }
 }

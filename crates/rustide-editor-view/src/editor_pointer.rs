@@ -8,7 +8,7 @@ use rustide_text::{ByteOffset, LineIndex};
 use rustide_user_interface::{ActiveTheme, CommandDispatcher};
 
 use crate::{
-    EditorView,
+    EditorView, TextInTabLook,
     editor_commands::{CaretAction, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorArea, columns_for_thumb, horizontal_thumb, scroll_for_thumb, to_count, to_float, vertical_thumb},
     editor_navigation::NavigationReport,
@@ -31,7 +31,9 @@ impl EditorView {
         let (Some(geometry), Some(bounds)) = (self.geometry, self.text_bounds.get()) else { return };
         let local_x = f32::from(event.position.x - bounds.origin.x);
         if local_x >= f32::from(bounds.size.width) {
-            self.scroll_bar_down(event.position, context);
+            if self.look_in_tab.as_ref().is_none_or(TextInTabLook::draws_scroll_bar) {
+                self.scroll_bar_down(event.position, context);
+            }
             context.notify();
             return;
         }

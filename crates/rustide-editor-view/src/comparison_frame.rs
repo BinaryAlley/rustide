@@ -107,7 +107,7 @@ impl ComparisonFrame {
             let own_above = line_above.filter(|(above, _)| above.saturating_add(1) == place).map(|(_, bottom_above)| bottom_above);
             let top = own_above.unwrap_or_else(|| row.top - room_below_removed_lines(display, compared, line, geometry));
             let words = comparison.changed_words(side, line);
-            found.add_words(model, row, (geometry, viewport), &words);
+            found.words.extend(word_boxes(model, row, (geometry, viewport), &words));
             let is_changed = |number: Option<usize>| number.is_some_and(|number| comparison.is_changed(side, LineIndex::new(number)));
             found.lines.push(DifferingLine {
                 top,
@@ -144,44 +144,6 @@ impl ComparisonFrame {
             ComparedSide::Left => (colors.comparison_removed_scroll_mark, colors.comparison_removed_scroll_mark_border),
             ComparedSide::Right => (colors.comparison_added_scroll_mark, colors.comparison_added_scroll_mark_border),
         }
-    }
-
-    /// Adds the boxes of those of `words` that are in view, in one pass over the visible characters of their line, which `row` shows. The words are in order
-    /// and counted from the start of the line. A box that begins or ends out of view does so here too.
-    fn add_words(&mut self, model: &EditorModel, row: &FrameRow, (geometry, viewport): (&EditorGeometry, Viewport), words: &[Range<ByteOffset>]) {
-        let Some((first_offset, first_column)) = row.first_character.filter(|_| !words.is_empty()) else { return };
-        let snapshot = model.snapshot();
-        let text = snapshot.line_text(LineIndex::new(row.number.saturating_sub(1))).unwrap_or_default();
-        let characters = text.get(first_offset..).unwrap_or_default().char_indices().map(|(offset, character)| (first_offset + offset, character));
-        let columns = row.first_column..row.first_column.saturating_add(geometry.columns_in(viewport.width)).saturating_add(1);
-        let mut in_view = words.get(words.partition_point(|word| word.end.get() <= first_offset)..).unwrap_or_default().iter().peekable();
-        let left_of = |column: usize| geometry.x_of_column(to_float(column), viewport.scroll_left);
-        let mut open: Option<f32> = None;
-        let mut end_column = row.first_column;
-        let shown = shown_characters_from(characters, first_column, columns, model.line_layout(LineIndex::new(row.number.saturating_sub(1))));
-        for character in shown.take_while(|character| left_of(character.column) <= viewport.width) {
-            if let Some(left) = open
-                && in_view.next_if(|word| word.end.get() <= character.offset).is_some()
-            {
-                self.add_word(left, left_of(character.column), row.top, geometry);
-                open = None;
-            }
-            if open.is_none() && in_view.peek().is_some_and(|word| word.start.get() <= character.offset) {
-                // What begins before the visible characters has its left border out of view.
-                let is_cut = character.offset == first_offset && in_view.peek().is_some_and(|word| word.start.get() < first_offset);
-                open = Some(left_of(character.column) - if is_cut { 2.0 * geometry.character_width } else { 0.0 });
-            }
-            end_column = character.column.saturating_add(character.count);
-        }
-        if let (Some(left), Some(word)) = (open, in_view.peek()) {
-            let is_cut = left_of(end_column) >= viewport.width && word.end.get() < text.len();
-            self.add_word(left, left_of(end_column) + if is_cut { 2.0 * geometry.character_width } else { 0.0 }, row.top, geometry);
-        }
-    }
-
-    /// Adds the box of a word from `left` to `right` in the row at `top`.
-    fn add_word(&mut self, left: f32, right: f32, top: f32, geometry: &EditorGeometry) {
-        self.words.push(FrameRectangle { left, top, width: right - left, height: geometry.line_height });
     }
 
     /// Returns the fill of each line that differs, with whether it is the weaker one, in the text that reaches from the first number of `area` to the second
@@ -391,6 +353,47 @@ fn covered_pixels(start: f32, end: f32) -> Vec<(f32, f32, f32)> {
         vec![(first, 1.0, first + 1.0 - start), (first + 1.0, last - first - 2.0, 1.0), (last - 1.0, 1.0, end - (last - 1.0))]
     };
     pixels.into_iter().filter(|(_, count, strength)| *count > 0.0 && *strength > LEAST).collect()
+}
+
+/// Returns the boxes of those of `words` that are in view, in one pass over the visible characters of their line, which `row` shows. The words are in order
+/// and counted from the start of the line. A box that begins or ends out of view does so here too.
+pub(crate) fn word_boxes(
+    model: &EditorModel,
+    row: &FrameRow,
+    (geometry, viewport): (&EditorGeometry, Viewport),
+    words: &[Range<ByteOffset>],
+) -> Vec<FrameRectangle> {
+    let Some((first_offset, first_column)) = row.first_character.filter(|_| !words.is_empty()) else { return Vec::new() };
+    let snapshot = model.snapshot();
+    let text = snapshot.line_text(LineIndex::new(row.number.saturating_sub(1))).unwrap_or_default();
+    let characters = text.get(first_offset..).unwrap_or_default().char_indices().map(|(offset, character)| (first_offset + offset, character));
+    let columns = row.first_column..row.first_column.saturating_add(geometry.columns_in(viewport.width)).saturating_add(1);
+    let mut in_view = words.get(words.partition_point(|word| word.end.get() <= first_offset)..).unwrap_or_default().iter().peekable();
+    let left_of = |column: usize| geometry.x_of_column(to_float(column), viewport.scroll_left);
+    let word_box = |left: f32, right: f32| FrameRectangle { left, top: row.top, width: right - left, height: geometry.line_height };
+    let mut found = Vec::new();
+    let mut open: Option<f32> = None;
+    let mut end_column = row.first_column;
+    let shown = shown_characters_from(characters, first_column, columns, model.line_layout(LineIndex::new(row.number.saturating_sub(1))));
+    for character in shown.take_while(|character| left_of(character.column) <= viewport.width) {
+        if let Some(left) = open
+            && in_view.next_if(|word| word.end.get() <= character.offset).is_some()
+        {
+            found.push(word_box(left, left_of(character.column)));
+            open = None;
+        }
+        if open.is_none() && in_view.peek().is_some_and(|word| word.start.get() <= character.offset) {
+            // What begins before the visible characters has its left border out of view.
+            let is_cut = character.offset == first_offset && in_view.peek().is_some_and(|word| word.start.get() < first_offset);
+            open = Some(left_of(character.column) - if is_cut { 2.0 * geometry.character_width } else { 0.0 });
+        }
+        end_column = character.column.saturating_add(character.count);
+    }
+    if let (Some(left), Some(word)) = (open, in_view.peek()) {
+        let is_cut = left_of(end_column) >= viewport.width && word.end.get() < text.len();
+        found.push(word_box(left, left_of(end_column) + if is_cut { 2.0 * geometry.character_width } else { 0.0 }));
+    }
+    found
 }
 
 /// Returns how high the hint above `line` is, an added line, when removed lines are right above it in the same editor, so that the hint stands within the
