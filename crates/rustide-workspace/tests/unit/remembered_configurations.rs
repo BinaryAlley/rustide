@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use crate::RememberedConfigurationsFile;
+use crate::{LaunchProfileKey, RememberedConfigurationsFile, StartupChoice};
 
 #[test]
 fn read_when_file_does_not_exist_should_return_nothing() {
@@ -188,5 +188,53 @@ fn read_when_the_startup_project_is_not_an_absolute_path_should_leave_it_out_and
         assert_eq!(remembered.len(), 1, "case: {case}");
         assert_eq!(remembered[0].startup_project, None, "case: {case}");
         assert_eq!(remembered[0].configuration, "Debug", "case: {case}");
+    }
+}
+
+/// Covers REFS-058: each startup choice is remembered with the solution.
+#[test]
+fn remember_startup_choice_when_called_should_keep_the_choice_with_everything_else() {
+    let profile = LaunchProfileKey { name: "Both".to_owned(), is_shared: true };
+    for choice in [StartupChoice::CurrentSelection, StartupChoice::Profile(profile), StartupChoice::Single] {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let file = RememberedConfigurationsFile::new(folder.path());
+        let solution = folder.path().join("Shop.sln");
+        let project = folder.path().join("App").join("App.csproj");
+        file.remember_startup_project(&solution, "Debug", "Any CPU", &project).expect("the file can be written");
+
+        // Act
+        let result = file.remember_startup_choice(&solution, "Debug", "Any CPU", &choice);
+        file.remember(&solution, "Release", "x64").expect("the file can be written");
+
+        // Assert
+        assert_eq!(result, Ok(()));
+        let remembered = file.read().expect("the file reads");
+        assert_eq!(remembered[0].startup_choice, choice);
+        assert_eq!(remembered[0].startup_project.as_deref(), Some(project.as_path()));
+    }
+}
+
+/// Covers REFS-058: a solution without a choice that makes sense has the single startup project.
+#[test]
+fn read_when_the_startup_choice_makes_no_sense_should_return_the_single_project() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = RememberedConfigurationsFile::new(folder.path());
+    let solution = folder.path().join("Shop.sln");
+    let cases = [serde_json::json!(null), serde_json::json!("other"), serde_json::json!({ "profile": 7 }), serde_json::json!({ "isShared": true })];
+
+    for startup_choice in cases {
+        let written = serde_json::json!({
+            "format": 1,
+            "solutions": [{ "path": solution.to_string_lossy(), "configuration": "Debug", "platform": "Any CPU", "startupChoice": startup_choice }],
+        });
+        fs::write(file.path(), written.to_string()).expect("the file can be written");
+
+        // Act
+        let remembered = file.read().expect("the file reads");
+
+        // Assert
+        assert_eq!(remembered[0].startup_choice, StartupChoice::Single, "case: {startup_choice}");
     }
 }

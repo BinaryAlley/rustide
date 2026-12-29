@@ -85,6 +85,10 @@ mod known_text;
 mod language_host_client;
 mod language_host_event;
 mod late_environment;
+mod launch_profile;
+mod launch_profile_change;
+mod launch_profiles;
+mod launch_profiles_file;
 mod left_copies;
 mod left_copy;
 mod left_pause;
@@ -113,6 +117,7 @@ mod node_key;
 mod node_kind;
 mod open_decision;
 mod open_expression;
+mod ordered_json;
 mod output_block;
 mod output_entry;
 mod output_limits;
@@ -196,6 +201,7 @@ mod solution_state_lock;
 mod solution_tree;
 mod source_position;
 mod standstill_watch;
+mod startup_choice;
 mod state_file_name;
 mod state_key;
 mod step_goal;
@@ -246,10 +252,10 @@ pub use entry_project::EntryProject;
 pub use entry_sources::EntrySources;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
-    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError, MemoryQueryError,
-    MemorySessionError, MemorySnapshotError, NewItemNameError, ProjectAdditionError, ProjectChoicesFileError, ProjectReferencesError, RecentSolutionsFileError,
-    RecoveryError, RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError,
-    WindowLayoutFileError, WorkspaceError,
+    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError,
+    LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, ProjectAdditionError, ProjectChoicesFileError,
+    ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError,
+    SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -280,6 +286,9 @@ pub use known_text::KnownText;
 pub use language_host_client::LanguageHostClient;
 pub use language_host_event::LanguageHostEvent;
 pub use late_environment::LateEnvironment;
+pub use launch_profile::{LaunchAction, LaunchProfile, LaunchProfileKey, LaunchProject};
+pub use launch_profile_change::LaunchProfileChange;
+pub use launch_profiles::{LaunchProfiles, LaunchProfilesRead};
 pub use left_copies::LeftCopies;
 pub use left_copy::{LeftCopy, LeftCopyId};
 pub use line_breakpoint::LineBreakpoint;
@@ -361,6 +370,7 @@ pub use solution_state_folder::SolutionStateFolder;
 pub use solution_state_lock::SolutionStateLock;
 pub use solution_tree::SolutionTree;
 pub use source_position::SourcePosition;
+pub use startup_choice::StartupChoice;
 pub use state_file_name::StateFileName;
 pub use tab_words::TabWords;
 pub use text_file::{FileChange, TextFile};

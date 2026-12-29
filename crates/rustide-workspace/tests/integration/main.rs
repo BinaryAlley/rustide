@@ -10,6 +10,7 @@ mod fake_solution_load;
 mod fake_test_host_program;
 mod file_presence;
 mod hostile_input;
+mod launch_profiles;
 mod left_copies;
 mod memory_profiler;
 mod memory_session;

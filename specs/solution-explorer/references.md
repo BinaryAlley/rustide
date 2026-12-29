@@ -144,30 +144,30 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   (decision; in the product the hollow start button was dimmed, the other not).
 - **REFS-047** (stage 2) — **A profile names a project that is no longer in the solution**: it is left out when
   starting, and the page does not show it (decision).
-- **REFS-058** (stage 2) â€” **The startup choice is kept** (decision). Which of the three choices of REFS-041 is on, and
+- **REFS-058** (stage 2) — **The startup choice is kept** (decision). Which of the three choices of REFS-041 is on, and
   which profile, is remembered with the solution beside its startup project (STARTBAR-013). A solution without a
   remembered choice has "Single startup project". With "Current selection" the startup project is the one whose item was
   selected last in the tree; selecting the solution itself or using a document leaves it as it is, and until something is
   selected it is the project of the single choice. A chosen profile that is gone does not count, so that the single
   startup project is started, and counts again when it comes back. A profile that is renamed or shared by Rustide stays
   the chosen one.
-- **REFS-061** (stage 2) â€” **What is in the files of REFS-044 is not trusted** (decision). A file is read up to 4 MiB, and
+- **REFS-061** (stage 2) — **What is in the files of REFS-044 is not trusted** (decision). A file is read up to 4 MiB, and
   only when it is an ordinary file. A path in it is only compared with the projects of the solution and never opened. An
   entry without a name or with one that REFS-063 does not allow, and a project without a path or with an action that
   Rustide does not know, are left out, and stay in the file as they are, in their place. A file that is too large, that
   cannot be read or that is not a list is **broken**: the status bar and the state say so, its profiles stay as they were
   read last, and it is never written until it can be read again. An empty file has no profiles. When a file is written,
   its encoding and line breaks stay; its layout is two spaces for each level.
-- **REFS-062** (stage 2) â€” **Changes by others** (decision). When something else changes, adds or removes one of the files,
+- **REFS-062** (stage 2) — **Changes by others** (decision). When something else changes, adds or removes one of the files,
   Rustide reads it again by itself, as OUTSIDE has it for the solution. A change of a profile is made to the file as it is
   at that moment, also when another Rustide or program has written it meanwhile; when what it is about is no longer there,
   it fails and nothing is written.
-- **REFS-063** (stage 2) â€” **Names of profiles** (decision). A name has 1 to 200 characters, none of them a control
+- **REFS-063** (stage 2) — **Names of profiles** (decision). A name has 1 to 200 characters, none of them a control
   character, and no spaces around it. A new name must differ from those of all profiles in both files by more than letter
   case. Files written by others can hold two profiles with one name: one in each file are told apart by which file they
   are in; of two in the same file the first counts and the second is listed as a duplicate that nothing can choose or
   change.
-- **REFS-064** (stage 2) â€” **Starting several, in detail** (decision). The whole solution is built, as for one project
+- **REFS-064** (stage 2) — **Starting several, in detail** (decision). The whole solution is built, as for one project
   (STARTBAR-022). Then the programs are started one after another: the next one when the one before it was started or
   could not be. A project that cannot be started, also because it is unloaded, and a program that is not there are told
   with their reason and do not keep the others from starting; the status bar says how many of how many were started. When
@@ -250,7 +250,7 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   or another one is opened while an operation goes on, whoever does it, the operation stops: a project file that is not
   yet written is left as it is, and one that is written stays written. The solution that is open afterwards takes nothing
   of it in, and nothing is read again because of it.
-- **REFS-059** (stage 2) â€” **The commands of the startup choice and the profiles** (decision), all of which also work
+- **REFS-059** (stage 2) — **The commands of the startup choice and the profiles** (decision), all of which also work
   headless and through MCP. `profile` is the name of a profile; `shared` (`true` or `false`) says in which file it is and
   is needed only when both have that name. `project` is the full path of a project file of the solution. They are refused
   without a solution, and while a build runs or a program is debugged, as choosing the startup project is.
@@ -268,14 +268,14 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   | `debug.move-launch-project` | `profile`, `shared`, `project`, `position` | puts the project at that place in the order, the first being 1 |
 
   A command that writes a file returns at once with the number of its change; the state tells how it went on.
-- **REFS-060** (stage 2) â€” **State `debug.launch-profiles`** (decision), a long state: `choice` (`current-selection`,
+- **REFS-060** (stage 2) — **State `debug.launch-profiles`** (decision), a long state: `choice` (`current-selection`,
   `single` or `multiple`), `chosenProfile` (`name` and `isShared`, or null when no profile is started), `problem` (why what
   is started by the choice cannot be, or null), `fileProblems` (a sentence for each broken file), `changes` (the last 20
   changes, the newest first, with `number`, `state`: `writing`, `succeeded` or `failed`, and the `reason` of a failure),
   `profileCount`, `firstProfile` and `profiles`: those of the shared file first, each in the order of its file, with
   `name`, `isShared`, `isDuplicate`, `isChosen` and `projects` in the order of starting. Each project has its `path`, its
   `name`, its `action` and `isInSolution`.
-- **REFS-065** (stage 2) â€” **What agents need for profiles** (decision; ADR 0006). What is started later is decided by the
+- **REFS-065** (stage 2) — **What agents need for profiles** (decision; ADR 0006). What is started later is decided by the
   startup choice and the profiles, so every command of REFS-059 needs Run Programs, and deleting a profile needs Delete
   Files as well. The files must lie in the folders the agent may use, also where a link leads. The permission and the
   folders are looked at once more right before a file is written.
