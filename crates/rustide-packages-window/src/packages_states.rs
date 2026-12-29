@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::{
     installed_packages::{InstalledEntry, InstalledPackages},
+    package_change_run::{ChangeStep, PackageChangeRun},
     package_news::PackageNews,
     package_page::PackagePage,
     package_pictures::Picture,
@@ -45,7 +46,7 @@ pub(crate) fn register_states(app: &mut App, service: &Entity<PackagesService>) 
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The NuGet window that was in front last, or null when none is open: its project; the page, which is browse, installed or updates; whether its list is still being loaded, and the message in place of the list; the package sources, the chosen one or null for all, and those that have failed with the reasons; whether versions before a release count; the search text and the earlier ones; how many installed packages and updates there are, how many updates are checked, and whether an installed package is deprecated or vulnerable; and the selected package with the installed and the chosen version, the latest ones, the details and which page of them is in view. Without Ask Package Sources, withheld says what is missing.",
+        "The NuGet window that was in front last, or null when none is open: its project; the page, which is browse, installed or updates; whether its list is still being loaded, and the message in place of the list; the package sources, the chosen one or null for all, and those that have failed with the reasons; whether versions before a release count; the search text and the earlier ones; how many installed packages and updates there are, how many updates are checked, and whether an installed package is deprecated or vulnerable; and the selected package with the installed and the chosen version, the latest ones, the details and which page of them is in view. isChanging says whether its packages are being changed, and change has the step of that, or else the result and the message of the last change. Without Ask Package Sources, withheld says what is missing.",
         Rc::new(move |reader_app| read_window(&shown, reader_app, window_state)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -140,9 +141,21 @@ fn window_state(window: &PackagesWindow, app: &App) -> Value {
         "checkedCount": is_open.then(|| window.checked().len()),
         "hasWarnings": is_open.then(|| window.news().values().any(PackageNews::has_warning)),
         "isOptionsOpen": window.is_options_open(),
+        "isChanging": window.is_changing(),
+        "change": window.change().filter(|_| is_open).map(|change| change_state(change.read(app))),
         "detailsPage": window.details_page().name(),
         "selected": window.selection().map(|selection| selection_state(window, selection, is_open)),
         "withheld": withheld,
+    })
+}
+
+/// Returns how far `change` is, or how it ended (NUGET-081).
+fn change_state(change: &PackageChangeRun) -> Value {
+    let end = change.end();
+    json!({
+        "step": change.step().map(ChangeStep::name),
+        "result": end.map(|(result, _)| result.name()),
+        "message": end.map(|(_, message)| message),
     })
 }
 

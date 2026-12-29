@@ -17,6 +17,7 @@ use rustide_workspace::{LoadedProject, ProjectState, RememberedPackageChoices};
 use crate::{
     installed_packages::{InstalledEntry, InstalledPackages},
     package_answers::{read_details, read_found, read_installed, read_news, read_picture, read_versions, read_words},
+    package_change_run::{NOT_CHANGING, PackageChangeRun},
     package_host::PackageHost,
     package_news::PackageNews,
     package_page::{DetailsPage, PackagePage},
@@ -36,7 +37,7 @@ const TYPING_PAUSE: Duration = Duration::from_millis(300);
 const NOT_LISTED: &str = "The page has no package with this name.";
 
 /// Why a command cannot act on a package.
-const NOTHING_SELECTED: &str = "No package is selected.";
+pub(crate) const NOTHING_SELECTED: &str = "No package is selected.";
 
 /// The NuGet window of a project, without its drawing: what it shows, and what it asks for that (specs/packages/nuget-window.md).
 ///
@@ -97,6 +98,10 @@ pub(crate) struct PackagesWindow {
     details_page: DetailsPage,
     /// Whether the options below the versions are unfolded.
     is_options_open: bool,
+    /// The change of packages that runs, or that has ended last.
+    change: Option<Entity<PackageChangeRun>>,
+    /// Whether it runs.
+    is_changing: bool,
     /// The task that reads what was chosen before.
     _reading: Option<Task<()>>,
 }
@@ -154,6 +159,8 @@ impl PackagesWindow {
             selection: None,
             details_page: DetailsPage::Readme,
             is_options_open: false,
+            change: None,
+            is_changing: false,
             _reading: reading,
         };
         window.follow_host(context);
@@ -254,6 +261,16 @@ impl PackagesWindow {
     /// Returns whether the options are unfolded.
     pub(crate) const fn is_options_open(&self) -> bool {
         self.is_options_open
+    }
+
+    /// Returns whether packages are being changed. Meanwhile the window is dimmed and takes no input (NUGET-030).
+    pub(crate) const fn is_changing(&self) -> bool {
+        self.is_changing
+    }
+
+    /// Returns the change of packages that runs, or that has ended last.
+    pub(crate) const fn change(&self) -> Option<&Entity<PackageChangeRun>> {
+        self.change.as_ref()
     }
 
     /// Returns the source that was chosen, or `None` for all of them. One that is gone or switched off counts as none.
@@ -752,6 +769,37 @@ impl PackagesWindow {
         self.list_installed(origin, context);
         self.load_pictures(origin, context);
         context.notify();
+    }
+
+    /// Shows `change`, which `origin` has begun, and loads everything again once it has ended (NUGET-031).
+    pub(crate) fn follow_change(&mut self, change: Entity<PackageChangeRun>, origin: CommandOrigin, context: &mut Context<'_, Self>) {
+        let following = context.observe(&change, move |this, observed, change_context| {
+            if this.is_changing && observed.read(change_context).step().is_none() {
+                this.is_changing = false;
+                this.refresh(origin, change_context);
+            }
+            change_context.notify();
+        });
+        following.detach();
+        self.is_changing = true;
+        self.change = Some(change);
+        context.notify();
+    }
+
+    /// Cancels the change that runs (NUGET-056).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none, or that it is being taken back already.
+    pub(crate) fn cancel_change(&self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.change.clone().ok_or(NOT_CHANGING)?.update(context, PackageChangeRun::cancel)
+    }
+
+    /// Lets go of the change that runs, because the tab is closed: it is cancelled unless its file is written (NUGET-080).
+    pub(crate) fn leave_change(&self, context: &mut Context<'_, Self>) {
+        if let Some(change) = self.change.clone() {
+            change.update(context, PackageChangeRun::leave);
+        }
     }
 
     /// Folds or unfolds `group` (NUGET-012), on behalf of `origin`.

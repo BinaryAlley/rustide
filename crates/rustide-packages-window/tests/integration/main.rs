@@ -2,6 +2,9 @@
 
 mod agent_access;
 mod browse_page;
+mod changing_packages;
+mod changing_shell;
+mod fake_turns;
 mod installed_page;
 mod opening;
 mod package_host_process;

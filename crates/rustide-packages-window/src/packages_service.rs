@@ -9,16 +9,32 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Global};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, ExitWork, FileAccess, RegistrationError, SolutionService, register_exit_work,
+    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, Evaluations, ExitWork, FileAccess, QuestionService, RegistrationError, SolutionService,
+    package_turns, register_exit_work,
 };
+use rustide_workspace::{EvaluationWork, ProjectState};
 
 use crate::{
-    package_host::PackageHost, packages_commands::register_commands, packages_document::PackagesDocument, packages_options::PackagesOptions,
-    packages_permission::register_packages_permission, packages_states::register_states, packages_window::PackagesWindow,
+    change_report::ChangeReport,
+    license_question::ACCEPT_LICENSES,
+    package_change_run::PackageChangeRun,
+    package_change_work::PackageChangeWork,
+    package_host::PackageHost,
+    packages_commands::register_commands,
+    packages_document::PackagesDocument,
+    packages_options::PackagesOptions,
+    packages_permission::register_packages_permission,
+    packages_states::register_states,
+    packages_window::PackagesWindow,
+    planned_change::{ChangeKind, PlannedChange},
+    project_file_writer::check_saved,
 };
 
 /// How long Rustide waits for what was chosen to be written when it exits.
 const EXIT_PATIENCE: Duration = Duration::from_secs(2);
+
+/// Why a command cannot act on anything.
+pub(crate) const NOT_OPEN: &str = "No NuGet window is open.";
 
 /// Why no window can be opened.
 const NO_SOLUTION: &str = "No solution is open.";
@@ -34,6 +50,8 @@ pub struct PackagesService {
     documents: Entity<DocumentWell>,
     /// The open windows, the one that was in front last at the end.
     windows: Vec<Entity<PackagesWindow>>,
+    /// Where changes of packages say what they do.
+    report: Rc<ChangeReport>,
     /// The number of the window opened last.
     last_number: u64,
     /// Differs once the solution of the windows is closed.
@@ -58,8 +76,10 @@ pub fn register_packages_window(
     options: &PackagesOptions,
 ) -> Result<Entity<PackagesService>, RegistrationError> {
     register_packages_permission(app)?;
+    QuestionService::register(app, ACCEPT_LICENSES)?;
+    let report = ChangeReport::register(app)?;
     let host = app.new(|context| PackageHost::new(Arc::clone(&options.connect), context));
-    let service = app.new(|context| PackagesService::new(host, solution.clone(), documents.clone(), context));
+    let service = app.new(|context| PackagesService::new((host, report), solution.clone(), documents.clone(), context));
     app.set_global(MainPackagesService(service.clone()));
     register_commands(app, &service)?;
     register_states(app, &service)?;
@@ -78,16 +98,38 @@ pub fn register_packages_window(
 
 impl PackagesService {
     /// Creates the service without a window.
-    fn new(host: Entity<PackageHost>, solution: Entity<SolutionService>, documents: Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
+    fn new(
+        (host, report): (Entity<PackageHost>, ChangeReport),
+        solution: Entity<SolutionService>,
+        documents: Entity<DocumentWell>,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
         context.subscribe(&documents, |this, _, event: &DocumentWellEvent, event_context| this.follow(event, event_context)).detach();
         context.observe(&solution, |this, _, solution_context| this.follow_solution(solution_context)).detach();
         let closing_count = solution.read(context).closing_count();
-        Self { host, solution, documents, windows: Vec::new(), last_number: 0, closing_count }
+        Self { host, solution, documents, windows: Vec::new(), report: Rc::new(report), last_number: 0, closing_count }
     }
 
-    /// Returns whether a NuGet window is open in `app`.
-    pub(crate) fn is_window_open(app: &App) -> bool {
-        app.try_global::<MainPackagesService>().is_some_and(|main| !main.0.read(app).windows.is_empty())
+    /// Checks that there is a window in `app` that the commands act on.
+    ///
+    /// # Errors
+    ///
+    /// Returns that none is open.
+    pub(crate) fn check_open(app: &App) -> Result<&PackagesWindow, String> {
+        let window = app.try_global::<MainPackagesService>().and_then(|main| main.0.read(app).current());
+        window.map(|current| current.read(app)).ok_or_else(|| NOT_OPEN.to_owned())
+    }
+
+    /// Checks that there is such a window, and that it takes input: it takes none while its packages are being changed (NUGET-030).
+    ///
+    /// # Errors
+    ///
+    /// Returns what is not so.
+    pub(crate) fn check_usable(app: &App) -> Result<(), String> {
+        if Self::check_open(app)?.is_changing() {
+            return Err("The packages of this project are being changed. This window can be used again when that has ended.".to_owned());
+        }
+        Ok(())
     }
 
     /// Returns the window that the commands act on, if one is open.
@@ -120,6 +162,40 @@ impl PackagesService {
         let entry = DocumentEntry::new(&view, context);
         self.documents.update(context, |well, well_context| well.open(entry, well_context));
         context.notify();
+        Ok(())
+    }
+
+    /// Begins the change `kind` in the window that was in front last, on behalf of whoever is behind this now (NUGET-030). It goes on in the background.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing begins, as a sentence.
+    pub(crate) fn change(&self, kind: ChangeKind, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let window = self.current().cloned().ok_or(NOT_OPEN)?;
+        let origin = CommandDispatcher::origin(context);
+        let changes = kind.changes_in(window.read(context))?;
+        let project = window.read(context).project().to_path_buf();
+        FileAccess::now(context).check(&project, None)?;
+        check_saved(&project, context)?;
+        let turns = package_turns(context).ok_or("Packages cannot be restored here, so they cannot be changed either.")?;
+        turns.check(context)?;
+        let state = self.solution.read(context).session().and_then(|session| session.project_state(&project));
+        let restore = state.and_then(ProjectState::last_evaluated).and_then(|evaluated| evaluated.restore.as_ref());
+        let restore_folder = restore.map(|files| files.folder.clone()).ok_or("The project has no package references that Rustide can restore.")?;
+        // A person who changes packages accepts by that what agents have written for the build, as when they build or restore.
+        Evaluations::clear(context, EvaluationWork::Build)?;
+        let project_name = window.read(context).project_name();
+        let plan = PlannedChange { project, project_name, restore_folder, changes, origin };
+        let (run, cancelled) = PackageChangeRun::new(Rc::clone(&turns));
+        let run = context.new(|_| run);
+        window.update(context, |this, window_context| {
+            this.used_by(origin, window_context);
+            this.follow_change(run.clone(), origin, window_context);
+        });
+        let (host, solution, report) = (self.host.clone(), self.solution.clone(), Rc::clone(&self.report));
+        let work = PackageChangeWork { plan, run, cancelled, host, solution, turns, report };
+        let app: &mut App = context;
+        app.spawn(async move |task_app| work.carry_out(task_app).await).detach();
         Ok(())
     }
 
@@ -157,7 +233,8 @@ impl PackagesService {
             }
             DocumentWellEvent::Closed(path) => {
                 if let Some(place) = self.place_of(path, context) {
-                    self.windows.remove(place);
+                    let window = self.windows.remove(place);
+                    window.update(context, |closed, window_context| closed.leave_change(window_context));
                     self.end_unneeded_host(context);
                     context.notify();
                 }
@@ -180,6 +257,11 @@ impl PackagesService {
             !is_other && solution.session().is_some_and(|session| session.project_state(window.read(context).project()).is_some())
         };
         let gone: Vec<PathBuf> = self.windows.iter().filter(|window| !has_project(window)).map(|window| window.read(context).path().to_path_buf()).collect();
+        for window in self.windows.clone() {
+            if gone.iter().any(|path| window.read(context).path() == path) {
+                window.update(context, |closed, window_context| closed.leave_change(window_context));
+            }
+        }
         // The windows go at once, so that no command acts on one whose tab is about to close.
         self.windows.retain(|window| !gone.iter().any(|path| window.read(context).path() == path));
         for path in gone {

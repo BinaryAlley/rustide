@@ -284,7 +284,7 @@ each field.
   looked at before trying out, before writing and before restoring (MCPOPTIONS-041). Without them the change ends there,
   and NUGET-055 holds for a file that is already written. If a license has to be accepted, an agent's change ends
   with a message that names the packages.
-- **NUGET-080** (stage 1) â€” **Changing in detail** (decision, 2026-12-29):
+- **NUGET-080** (stage 1) — **Changing in detail** (decision, 2026-12-29):
   - **What is changed.** Install takes the selected package in the chosen version, unless the project file names it already; a transitive package can be
     installed. Update takes the selected top-level package to the chosen version, which may also be a lower one. Uninstall takes the selected top-level
     package. Update Checked takes every checked update, all of them in one change, at most 100. What cannot be done is refused at once, and nothing begins.
@@ -299,7 +299,7 @@ each field.
     Error List, which every agent reads, an installation that has failed before the file was written is told without the name of the package.
   - **The license dialog** shows each package with its version and license, and the address as a link that opens in the browser. I Decline is chosen at first.
     A license that is a text in the package has no address; the window shows it on the page License of the details.
-- **NUGET-081** (stage 1) â€” **State.** `packages.window` has `isChanging`, which every agent reads, and `change`, which needs Ask Package Sources: the `step` of
+- **NUGET-081** (stage 1) — **State.** `packages.window` has `isChanging`, which every agent reads, and `change`, which needs Ask Package Sources: the `step` of
   the change that runs (`waiting`, `preparing`, `trying-out`, `asking-about-licenses`, `writing`, `restoring` or `taking-back`), or the `result` of the last
   one (`succeeded`, `failed` or `canceled`) with its `message` (decision, 2026-12-29).
 
