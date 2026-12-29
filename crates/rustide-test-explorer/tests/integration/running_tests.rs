@@ -586,3 +586,31 @@ fn run_all_when_the_build_of_a_person_has_gone_on_for_an_agent_should_go_on_for_
         assert_eq!(shell.last_run("message").to_string().contains("This did not run."), !is_expected_to_run, "{origin:?}: {}", shell.last_run("message"));
     }
 }
+
+/// Covers SECTX-045: Run takes a project or a source file too, and the host is asked for the tests in it only. One without tests runs nothing.
+#[test]
+fn run_when_a_project_or_a_file_is_given_should_ask_the_host_for_the_tests_in_it_only() {
+    // Arrange
+    let (shell, tests) = shell_with_found_tests();
+    let adds = test_named(&tests, "Adds_the_price");
+    let project = adds.project_path.to_string_lossy().into_owned();
+    let of_the_project: Vec<&TestItem> = tests.iter().filter(|test| test.project_path == adds.project_path).collect();
+    let mut expected: Vec<String> = of_the_project.iter().map(|test| test.identifier.clone()).collect();
+    expected.sort();
+
+    // Act
+    let by_project = shell.run(RUN, &[("project", &project)]);
+    let (mut process, request) = shell.next_host();
+    process.send(&run_started(u32::try_from(expected.len()).unwrap_or(u32::MAX))).expect("the host is listened to");
+    let all = of_the_project.iter().map(|test| result_of(test, TestOutcome::Passed, None)).collect();
+    process.send(&results(&[], all)).expect("the host is listened to");
+    process.send(&run_ended(TestRequestOutcome::Completed)).expect("the host is listened to");
+    let is_over = has_ended(&shell);
+    shell.run(RUN, &[("file", "/no/such/File.cs")]);
+    let is_nothing_run = has_ended(&shell);
+
+    // Assert
+    assert_eq!(by_project, CommandOutcome::Started { operation: 1 });
+    assert_eq!(run_request(&request).and_then(asked_identifiers), Some(expected));
+    assert!(is_over && is_nothing_run, "{}", shell.state(RUN_STATE));
+}

@@ -9,6 +9,7 @@ mod explorer_tree;
 mod file_nesting_list;
 mod file_operations;
 mod filtered_tree;
+mod forwarded_commands;
 mod item_adding;
 mod item_creation;
 mod menu_facts;

@@ -33,7 +33,7 @@ use crate::{
     test_explorer_service::ModelChange,
     test_host_run::{EndOnDrop, TestHostEnding, TestHostEvent, TestHostOutput, TestHostRequest, TestHostRun},
     test_model::TestModel,
-    test_place::CaretPlace,
+    test_place::{CaretPlace, TestPlace},
 };
 
 /// The name of the output that finding and running tests write to (TESTEXP-037).
@@ -384,6 +384,12 @@ impl TestRunService {
                     return Err("fullNames must hold the fully qualified name of a test, or several, one in a line.".to_owned());
                 }
                 return Ok(RunScope::Names(wanted));
+            }
+            if let Some(project) = arguments.get("project") {
+                return Ok(RunScope::Project(PathBuf::from(project)));
+            }
+            if let Some(file) = arguments.get("file") {
+                return Ok(RunScope::Place(TestPlace { file: PathBuf::from(file), type_name: None, method_name: None }));
             }
             let keys = tests.keys_of(arguments)?;
             if keys.is_empty() {

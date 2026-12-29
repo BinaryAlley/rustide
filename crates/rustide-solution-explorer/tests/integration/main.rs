@@ -9,6 +9,7 @@ mod file_nesting;
 mod file_operations;
 mod file_operations_stopping;
 mod file_shell;
+mod forwarded_commands;
 mod l2_sweep;
 mod managing_packages;
 mod new_item_dialog;

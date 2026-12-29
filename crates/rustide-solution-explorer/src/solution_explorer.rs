@@ -45,6 +45,7 @@ use crate::{
     file_nesting_list::{FileNestingList, file_nesting_handler},
     file_operations::FileOperations,
     filtered_tree::FilteredTree,
+    forwarded_commands::register_forwarded,
     item_adding::NewSelection,
     menu_facts::MenuFacts,
     new_item_form::NewItemForm,
@@ -860,7 +861,7 @@ impl SolutionExplorer {
     }
 
     /// Returns the node whose key is `key`, or the selected one when `key` is `None`, or why there is none.
-    fn node_or_selected(&self, key: Option<&str>) -> Result<NodeId, String> {
+    pub(crate) fn node_or_selected(&self, key: Option<&str>) -> Result<NodeId, String> {
         let tree = self.shown_tree().ok_or_else(no_solution)?;
         key.map_or_else(|| tree.selected().ok_or_else(no_selection), |key| self.find_node(key))
     }
@@ -891,6 +892,11 @@ impl SolutionExplorer {
             (_, _, OpenedNode::File) => Err(format!("{} is not a file", node.text())),
             (_, _, OpenedNode::Project) => Err(format!("{} is not a project", node.text())),
         }
+    }
+
+    /// Returns the file of the project that the node whose key is `key`, or the selected one, stands for, or why it is no project.
+    pub(crate) fn project_at(&self, key: Option<&str>) -> Result<PathBuf, String> {
+        self.path_to_open(key, OpenedNode::Project)
     }
 
     /// Returns the solution folder that the node with the key `key`, or else the selected one, stands for: the names from the top with `/` between them, or
@@ -1203,6 +1209,9 @@ type ExplorerCheck = fn(&SolutionExplorer, &App) -> Result<(), String>;
 
 /// Registers `command`, acting on `explorer`.
 fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<(), CommandError> {
+    if let Some(registered) = register_forwarded(&command, explorer, app) {
+        return registered;
+    }
     let adding = explorer.clone();
     match command.id {
         ADD_NEW_ITEM => CommandDispatcher::register_maybe_starting(

@@ -207,6 +207,18 @@ const RUN_PARAMETERS: &[CommandParameter] = &[
         kind: ParameterKind::Text,
         is_required: false,
     },
+    CommandParameter {
+        name: "project",
+        description: "The absolute path of the project file whose tests to run, instead of row, also those in folded groups.",
+        kind: ParameterKind::Path,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "file",
+        description: "The absolute path of the source file whose tests to run, instead of row, also those in folded groups.",
+        kind: ParameterKind::Path,
+        is_required: false,
+    },
 ];
 
 /// The commands that start a run, each with what an agent needs for it (TESTEXP-113), and the one that cancels, which is harmless. A run goes on after

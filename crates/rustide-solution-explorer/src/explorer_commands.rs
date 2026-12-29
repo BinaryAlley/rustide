@@ -3,6 +3,8 @@
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RESTORE_PACKAGES, RUN_PROGRAMS};
 
+use crate::forwarded_commands::forwarded_commands;
+
 /// Toolbar: Back, to the place before the current one in the search history (SETOOL-018).
 pub(crate) const BACK: CommandId = CommandId::new("solution-explorer.back");
 /// Toolbar: Forward, to the place after the current one in the search history (SETOOL-018).
@@ -143,7 +145,7 @@ const NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 }];
 
 /// The input of the commands that act on the selected node unless told otherwise.
-const OPTIONAL_NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+pub(crate) const OPTIONAL_NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "node",
     description: "The key of the node, as the state solution-explorer.tree lists it; the selected node when left out.",
     kind: ParameterKind::Text,
@@ -268,8 +270,7 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
-    ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -281,7 +282,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
     ("solution-explorer.clean-solution", "Clean Solution", None, None),
     ("solution-explorer.batch-build", "Batch Build...", None, None),
     ("solution-explorer.manage-packages-for-solution", "Manage NuGet Packages for Solution...", None, Some("packages")),
-    ("solution-explorer.run-tests", "Run Tests", None, Some("run-tests")),
     ("solution-explorer.debug-tests", "Debug Tests", None, Some("debug-tests")),
     ("solution-explorer.new-view", "New Solution Explorer View", None, Some("new-view")),
     ("solution-explorer.project-dependencies", "Project Dependencies...", None, None),
@@ -306,7 +306,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
     ("solution-explorer.unhide-folders", "Unhide Folders", None, Some("unhide")),
     ("solution-explorer.pack", "Pack", None, None),
     ("solution-explorer.publish", "Publish...", None, Some("publish")),
-    ("solution-explorer.show-in-test-explorer", "Show in Test Explorer", None, None),
     ("solution-explorer.manage-user-secrets", "Manage User Secrets", None, None),
     ("solution-explorer.remove-unused-references", "Remove Unused References...", None, None),
     ("solution-explorer.load-direct-dependencies", "Load Direct Dependencies", None, None),
@@ -314,10 +313,9 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
     ("solution-explorer.load-all-projects", "Load All Projects", None, None),
     ("solution-explorer.unload-projects-in-solution-folder", "Unload Projects in Solution Folder", None, None),
     ("solution-explorer.reload-project-with-dependencies", "Reload Project with Dependencies", None, None),
-    ("solution-explorer.start-new-instance", "Start New Instance", None, Some("start")),
-    ("solution-explorer.start-without-debugging", "Start Without Debugging", None, Some("start-without-debugging")),
-    ("solution-explorer.step-into-new-instance", "Step Into New Instance", None, Some("step-into")),
+    ("solution-explorer.resolve-errors", "Resolve Errors", None, None),
     ("solution-explorer.add-project-file-nesting", "Add Project Settings", None, Some("plus")),
+    ("solution-explorer.add-solution-file-nesting", "Add Solution Settings", None, Some("plus")),
     ("solution-explorer.add-shared-project-reference", "Shared Project Reference...", None, None),
     ("solution-explorer.add-com-reference", "COM Reference...", None, None),
     ("solution-explorer.add-existing-item", "Existing Item...", Some("Shift+Alt+A"), Some("existing-item")),
@@ -328,7 +326,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
     ("solution-explorer.add-existing-web-site", "Existing Web Site...", None, None),
     ("solution-explorer.add-service-reference", "Service Reference...", None, None),
     ("solution-explorer.show-all-templates", "Show All Templates", None, None),
-    ("solution-explorer.update-packages", "Update...", None, None),
     ("solution-explorer.exclude-from-project", "Exclude From Project", None, None),
     ("solution-explorer.view-in-browser", "View in Browser", None, Some("browser-window")),
     ("solution-explorer.browse-with", "Browse With...", None, None),
@@ -382,6 +379,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         PROPERTIES,
     ]
     .into_iter()
+    .chain(forwarded_commands().map(|command| command.id))
     .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
     known.into_iter().find(|id| id.as_str().strip_prefix("solution-explorer.") == Some(suffix)).unwrap_or(UNKNOWN)
 }
@@ -438,6 +436,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
     ];
     commands.extend(project_commands());
     commands.extend(reference_commands());
+    commands.extend(forwarded_commands());
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED {
         let mut command = Command::new(CommandId::new(id), label).with_agent_access(agent_access(id)).not_implemented();
         if let Some(shortcut) = shortcut {
@@ -524,19 +523,15 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.clean-solution"
         | "solution-explorer.batch-build"
         | "solution-explorer.pack"
-        | "solution-explorer.run-tests"
         | "solution-explorer.debug-tests"
-        | "solution-explorer.update-packages"
         | "solution-explorer.open-in-terminal"
-        | "solution-explorer.view-in-browser"
-        | "solution-explorer.start-new-instance"
-        | "solution-explorer.start-without-debugging"
-        | "solution-explorer.step-into-new-instance" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
+        | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
         "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
         "solution-explorer.paste" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
         "solution-explorer.reload-project"
         | "solution-explorer.reload-project-with-dependencies"
+        | "solution-explorer.resolve-errors"
         | "solution-explorer.unload-project"
         | "solution-explorer.unload-projects-in-solution-folder"
         | "solution-explorer.load-all-projects"
@@ -544,10 +539,13 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.load-entire-dependency-tree" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
         "solution-explorer.add-com-reference"
         | "solution-explorer.add-existing-project"
+        | "solution-explorer.add-custom-file-nesting"
         | "solution-explorer.add-existing-web-site"
+        | "solution-explorer.add-project-file-nesting"
         | "solution-explorer.add-project-reference"
         | "solution-explorer.add-service-reference"
         | "solution-explorer.add-shared-project-reference"
+        | "solution-explorer.add-solution-file-nesting"
         | "solution-explorer.browse-with"
         | "solution-explorer.configure-external-tools"
         | "solution-explorer.cut"

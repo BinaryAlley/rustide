@@ -488,6 +488,8 @@ fn select_when_a_scope_names_tests_should_return_those_tests() {
     let of_the_class = model.select(&RunScope::Rows(vec![class, class]));
     let by_name = model.select(&RunScope::Names(vec![adds.fully_qualified_name.clone(), "No.Such.Test".to_owned()]));
     let by_no_name = model.select(&RunScope::Names(vec!["No.Such.Test".to_owned()]));
+    let of_the_project = model.select(&RunScope::Project(adds.project_path.clone()));
+    let of_no_project = model.select(&RunScope::Project(PathBuf::from("/no/such/Project.csproj")));
     let same = model.select(&RunScope::Same(earlier.clone()));
 
     // Assert
@@ -497,6 +499,10 @@ fn select_when_a_scope_names_tests_should_return_those_tests() {
     assert_eq!(named(of_the_class), Some(both_cases), "a group names the tests in it, each once");
     assert_eq!(named(by_name), Some(vec![name_of(&adds)]));
     assert!(by_no_name.is_empty());
+    let is_of_the_project =
+        named(of_the_project).is_some_and(|names| names.contains(&name_of(&adds)) && names.iter().all(|(path, ..)| *path == adds.project_path));
+    assert!(is_of_the_project, "the tests of a project are those with its path (SECTX-045)");
+    assert!(of_no_project.is_empty());
     assert_eq!(same, earlier);
 }
 

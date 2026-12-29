@@ -1,6 +1,6 @@
 //! The commands of a debugging session, and its controls on the toolbar (DEBUGRUN-010, DEBUGRUN-075, DEBUGRUN-124).
 
-use std::rc::Rc;
+use std::{path::Path, rc::Rc};
 
 use gpui::{App, Context, Entity};
 use rustide_commands::{Command, CommandId};
@@ -154,7 +154,11 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
         CommandDispatcher::register_maybe_starting(
             app,
             command,
-            Rc::new(move |_, handler_app| {
+            Rc::new(move |arguments, handler_app| {
+                if let Some(project) = arguments.get("project") {
+                    let kind = StartKind::WithDebugger { should_stop_at_entry };
+                    return of_command.update(handler_app, |service, context| service.start_project(Path::new(project), kind, context)).map(Some);
+                }
                 if is_paused(DebugService::phase(handler_app)) {
                     return ask_session(handler_app, id, ask).map(|()| None);
                 }

@@ -1,0 +1,167 @@
+//! The rows of the context menus that other features carry out: running the tests of a node, starting its project and updating its packages. Each runs the
+//! command of that feature with the file of the node, and is dimmed while no such feature is installed (SECTX-045).
+
+use std::rc::Rc;
+
+use gpui::{App, Entity};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOutcome, PermissionNeed};
+use rustide_user_interface::{CommandDispatcher, MANAGE_PACKAGES, RUN_PROGRAMS};
+use rustide_workspace::{NodeKey, NodeKind};
+
+use crate::{
+    SolutionExplorer,
+    explorer_commands::{OPTIONAL_NODE_PARAMETERS, SELECT_NODE},
+    solution_explorer::no_selection,
+};
+
+/// The menus of the solution, of projects and of C# files: Run Tests (SECTX-026).
+const RUN_TESTS: CommandId = CommandId::new("solution-explorer.run-tests");
+/// A project's menu: Show in Test Explorer (SECTX-026).
+const SHOW_IN_TEST_EXPLORER: CommandId = CommandId::new("solution-explorer.show-in-test-explorer");
+/// A project's menu: Debug > Start New Instance (SECTX-027).
+const START_NEW_INSTANCE: CommandId = CommandId::new("solution-explorer.start-new-instance");
+/// A project's menu: Debug > Start Without Debugging (SECTX-027).
+const START_WITHOUT_DEBUGGING: CommandId = CommandId::new("solution-explorer.start-without-debugging");
+/// A project's menu: Debug > Step Into New Instance (SECTX-027).
+const STEP_INTO_NEW_INSTANCE: CommandId = CommandId::new("solution-explorer.step-into-new-instance");
+/// The menus of the Packages group and of a package: Update... (SECTX-016, SECTX-034).
+const UPDATE_PACKAGES: CommandId = CommandId::new("solution-explorer.update-packages");
+/// The menu of a reference to a project: Navigate to Project (SECTX-033).
+const NAVIGATE_TO_PROJECT: CommandId = CommandId::new("solution-explorer.navigate-to-project");
+
+/// Runs all tests. The feature with the tests brings it, and the next three.
+const RUN_ALL_TESTS: CommandId = CommandId::new("test.run-all");
+/// Runs the tests of the project or the file that it is given.
+const RUN_CHOSEN_TESTS: CommandId = CommandId::new("test.run");
+/// Shows the list of the tests.
+const VIEW_TEST_EXPLORER: CommandId = CommandId::new("view.test-explorer");
+/// Starts the project that it is given under the debugger. The feature that starts programs brings it, and the next two.
+const START: CommandId = CommandId::new("debug.start");
+/// Starts the project that it is given without the debugger. It can be used whenever one of the three can start something.
+const START_ALONE: CommandId = CommandId::new("debug.start-without-debugging");
+/// Starts the project that it is given under the debugger and pauses at its first statement.
+const STEP_INTO: CommandId = CommandId::new("debug.step-into");
+/// Shows a page of the NuGet window. The feature with that window brings it.
+const SHOW_PACKAGES_PAGE: CommandId = CommandId::new("packages.show-page");
+
+/// What an agent needs to run something that runs programs the solution names.
+const RUNS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
+
+/// Runs a command of another feature for the node that the arguments name, or else the selected one, and returns the number of the operation that it started,
+/// if any.
+type Forwarding = fn(&Entity<SolutionExplorer>, &CommandArguments, &mut App) -> Result<Option<u64>, String>;
+
+/// A row whose work another feature does.
+struct ForwardedCommand {
+    /// The command of the row.
+    command: Command,
+    /// The command of the other feature that has to be there and enabled, or `None` when the row needs no other feature.
+    needs: Option<CommandId>,
+    /// What the row does.
+    run: Forwarding,
+}
+
+/// The rows, top to bottom as the menus have them.
+const FORWARDED: [ForwardedCommand; 7] = [
+    ForwardedCommand {
+        command: Command::new(RUN_TESTS, "Run Tests").with_icon("run-tests").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(RUN_ALL_TESTS),
+        run: run_tests,
+    },
+    ForwardedCommand {
+        command: Command::new(SHOW_IN_TEST_EXPLORER, "Show in Test Explorer"),
+        needs: Some(VIEW_TEST_EXPLORER),
+        run: |_, _, app| forward(VIEW_TEST_EXPLORER, &CommandArguments::default(), app),
+    },
+    ForwardedCommand {
+        command: Command::new(START_NEW_INSTANCE, "Start New Instance").with_icon("start").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(START_ALONE),
+        run: |explorer, arguments, app| start_project(explorer, START, arguments, app),
+    },
+    ForwardedCommand {
+        command: Command::new(START_WITHOUT_DEBUGGING, "Start Without Debugging").with_icon("start-without-debugging").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(START_ALONE),
+        run: |explorer, arguments, app| start_project(explorer, START_ALONE, arguments, app),
+    },
+    ForwardedCommand {
+        command: Command::new(STEP_INTO_NEW_INSTANCE, "Step Into New Instance").with_icon("step-into").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(START_ALONE),
+        run: |explorer, arguments, app| start_project(explorer, STEP_INTO, arguments, app),
+    },
+    ForwardedCommand {
+        command: Command::new(UPDATE_PACKAGES, "Update...").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(MANAGE_PACKAGES),
+        run: update_packages,
+    },
+    ForwardedCommand { command: Command::new(NAVIGATE_TO_PROJECT, "Navigate to Project").with_shortcut("F12"), needs: None, run: navigate_to_project },
+];
+
+/// Returns the commands of the rows.
+pub(crate) fn forwarded_commands() -> [Command; 7] {
+    FORWARDED.map(|forwarded| forwarded.command.with_parameters(OPTIONAL_NODE_PARAMETERS))
+}
+
+/// Registers `command`, acting on `explorer`, when it is one of the rows here. Returns `None` when it is not.
+pub(crate) fn register_forwarded(command: &Command, explorer: &Entity<SolutionExplorer>, app: &mut App) -> Option<Result<(), CommandError>> {
+    let ForwardedCommand { needs, run, .. } = FORWARDED.into_iter().find(|forwarded| forwarded.command.id == command.id)?;
+    let acting = explorer.clone();
+    let registered = CommandDispatcher::register_maybe_starting(app, command.clone(), Rc::new(move |arguments, run_app| run(&acting, arguments, run_app)));
+    if let Some(needed) = needs.filter(|_| registered.is_ok()) {
+        let is_enabled = move |enabled_app: &App| CommandDispatcher::is_implemented(enabled_app, needed) && CommandDispatcher::is_enabled(enabled_app, needed);
+        CommandDispatcher::set_enablement(app, command.id, Rc::new(is_enabled));
+    }
+    Some(registered)
+}
+
+/// Runs the command `id` of another feature with `arguments`, and returns the number of the operation that it started, if any.
+fn forward(id: CommandId, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
+    match CommandDispatcher::run(id, arguments, app) {
+        CommandOutcome::Started { operation } => Ok(Some(operation)),
+        CommandOutcome::Completed | CommandOutcome::Asked { .. } => Ok(None),
+        CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
+        CommandOutcome::Unknown => Err(format!("nothing is installed that has the command {id}", id = id.as_str())),
+    }
+}
+
+/// Runs the tests of the node: all of the solution, or those of the project or of the file.
+fn run_tests(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
+    let shown = explorer.read(app);
+    let node_id = shown.node_or_selected(arguments.get("node"))?;
+    let node = shown.shown_tree().and_then(|tree| tree.node(node_id)).ok_or_else(no_selection)?;
+    let argument = match node.kind() {
+        NodeKind::Solution => return forward(RUN_ALL_TESTS, &CommandArguments::default(), app),
+        NodeKind::Project(_) | NodeKind::FailedProject => "project",
+        NodeKind::File(_) => "file",
+        NodeKind::SolutionFolder
+        | NodeKind::Dependencies
+        | NodeKind::DependencyGroup(_)
+        | NodeKind::Dependency(_)
+        | NodeKind::UnloadedProjectText
+        | NodeKind::PropertiesFolder
+        | NodeKind::WebRootFolder
+        | NodeKind::Folder => return Err(format!("{} has no tests of its own.", node.text())),
+    };
+    let path = node.path().ok_or_else(|| format!("{} has no tests of its own.", node.text()))?.to_string_lossy().into_owned();
+    forward(RUN_CHOSEN_TESTS, &CommandArguments::default().with(argument, path), app)
+}
+
+/// Starts the project of the node with the command `id`, whichever is the startup project.
+fn start_project(explorer: &Entity<SolutionExplorer>, id: CommandId, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
+    let path = explorer.read(app).project_at(arguments.get("node"))?;
+    forward(id, &CommandArguments::default().with("project", path.to_string_lossy()), app)
+}
+
+/// Opens the NuGet window of the node's project at the packages that have an update. Nothing is updated before the user chooses it there.
+fn update_packages(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
+    let path = explorer.read(app).project_file_of(arguments.get("node"), app)?;
+    forward(MANAGE_PACKAGES, &CommandArguments::default().with("project", path.to_string_lossy()), app)?;
+    forward(SHOW_PACKAGES_PAGE, &CommandArguments::default().with("page", "updates"), app)
+}
+
+/// Selects the project that the node, a reference, refers to. A search that does not show it is cleared.
+fn navigate_to_project(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
+    let project = explorer.read(app).referenced_project(arguments.get("node"), app)?;
+    let key = NodeKey::of_project(&project);
+    explorer.update(app, |this, context| this.clear_search_hiding(key.as_str(), context));
+    forward(SELECT_NODE, &CommandArguments::default().with("node", key.as_str()), app)
+}

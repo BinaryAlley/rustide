@@ -78,7 +78,7 @@ text a semicolon stands for a separator.
   |---|---|---|
   | Add ▸ | the solution, solution folders, projects, folders | FILEOP-200 |
   | File Nesting ▸ | a project | Add Project Settings (icon: a green plus) |
-  | File Nesting ▸ | the solution | none yet, so it is red: not observed |
+  | File Nesting ▸ | the solution | Add Solution Settings (icon: a green plus; observed 2026-12-28) |
   | Build Dependencies ▸ | a project | Project Dependencies..., Project Build Order... |
   | Debug ▸ | a project | Start New Instance (icon: start), Start Without Debugging (icon: start without debugging), Step Into New Instance (icon: step into) |
   | View ▸ | a web project | View in Browser, with the default browser's name in parentheses once it works |
@@ -97,8 +97,7 @@ text a semicolon stands for a separator.
   By the last rule of SECTX-025 these are left out as well (decision, 2026-12-24): **Overview** and **Manage Client-Side
   Libraries...** of a web project, **Task Runner Explorer** and **Configure External Tools...**, **Build Docker Image**,
   **Calculate Code Metrics** of several projects, and the entry for the interactive window of a project of the older format.
-  **Resolve Errors**, which the solution's menu had while a project had failed to load, is left out because nobody has seen
-  what it does.
+  *Revised (2026-12-29):* **Resolve Errors** is no longer left out, since it was seen what it does (SECTX-010).
 - **SECTX-010** — The solution node's menu:
 
   ```
@@ -146,6 +145,9 @@ text a semicolon stands for a separator.
   - The group of Run Tests is there as SECTX-026 says.
   - **Load All Projects** is there only while a project is not loaded: it failed to load or was unloaded. One that is still
     loading does not count (decision).
+  - **Resolve Errors** is there only while a project failed to load, in a group of its own after File Nesting ▸ (observed
+    2026-12-23 and 2026-12-28). It loads the failed projects again, as Reload Project does for one (observed with one failed
+    project). It waits for Reload Project and is red until then.
   - **Unhide Folders** (icon: unhide) is there only while a solution folder is hidden, in a group of its own between Rename and
     Copy Full Path. Nothing can be hidden yet, so it is not there.
 
@@ -455,8 +457,8 @@ text a semicolon stands for a separator.
 
 ### Commands
 
-- **SECTX-044** — **The commands that came with the revision of 2026-12-24.** None is implemented yet. Each acts on the
-  selected node (decision for the ids and permissions; ADR 0006):
+- **SECTX-044** — **The commands that came with the revision of 2026-12-24.** Each acts on the selected node (decision for the
+  ids and permissions; ADR 0006). Those of SECTX-045 work; the others are not implemented yet:
 
   | Command | Item | For an agent |
   |---|---|---|
@@ -467,12 +469,31 @@ text a semicolon stands for a separator.
   | `solution-explorer.start-without-debugging` | Start Without Debugging | Run Programs |
   | `solution-explorer.step-into-new-instance` | Step Into New Instance | Run Programs |
   | `solution-explorer.add-project-file-nesting` | Add Project Settings | to be decided before it is implemented: it can write a settings file (SENEST-008) |
+  | `solution-explorer.add-solution-file-nesting` | Add Solution Settings | the same |
+  | `solution-explorer.resolve-errors` | Resolve Errors | Open Solutions |
   | `solution-explorer.navigate-to-project` | Navigate to Project | harmless |
   | `solution-explorer.view-in-object-browser` | View in Object Browser | harmless |
 
   The commands `solution-explorer.overview`, `solution-explorer.manage-client-side-libraries`,
   `solution-explorer.task-runner-explorer`, `solution-explorer.configure-external-tools` and
   `solution-explorer.build-docker-image` are gone, since no menu has their items any more.
+- **SECTX-045** — **Items that other features carry out** (decision, 2026-12-29). Each runs the command of that feature for the
+  node, is disabled while that command is not there or cannot be used, and fails with that command's reason when it refuses:
+
+  | Item | On | What it runs |
+  |---|---|---|
+  | Run Tests | the solution | `test.run-all` |
+  | Run Tests | a project | `test.run` with `project`, the path of the project file: the tests of that project, of all its frameworks |
+  | Run Tests | a file | `test.run` with `file`, its path: the tests whose source is in it |
+  | Show in Test Explorer | a project | `view.test-explorer`; it does not select anything there yet |
+  | Start New Instance, Step Into New Instance | a project | `debug.start`, `debug.step-into` with `project` |
+  | Start Without Debugging | a project | `debug.start-without-debugging` with `project` |
+  | Update... | the Packages group, a package | `packages.manage` for the project, then `packages.show-page` with the updates; nothing is updated before the user chooses it there |
+
+  With `project`, the commands that start something build the solution and start that project alone; the startup item and the
+  chosen launch profile stay what they are. While a program is being debugged they refuse, since only one can be. **Navigate to
+  Project** needs no other feature: it selects the project in the tree, and clears a search that does not show it. A reference
+  to a project that the solution does not have leads nowhere, and the command says so.
 
 ## Icons
 
@@ -521,16 +542,16 @@ them. From the menus above, those are:
   Clean, Pack, Build Dependencies ▸, Project Dependencies..., Project Build Order....
 - Code analysis and language services: Analyze and Code Cleanup ▸, Code Cleanup ▸, Sync Namespaces, Remove Unused
   References....
-- Package management: Manage NuGet Packages for Solution..., Update.... Restore NuGet
+- Package management: Manage NuGet Packages for Solution.... Update... works (SECTX-045). Restore NuGet
   Packages works (`specs/packages/restore-on-open.md`, RESTORE-022), and so does Manage NuGet Packages... of a project
   (`specs/packages/nuget-window.md`, NUGET-001), which is disabled while no feature is installed that has the window.
-- Testing: Run Tests, Debug Tests, Show in Test Explorer.
-- Debugging: Debug ▸. Set as Startup Project works: it chooses the startup item
+- Testing: Debug Tests. Run Tests and Show in Test Explorer work (SECTX-045).
+- Debugging: Debug ▸ works (SECTX-045). Set as Startup Project works: it chooses the startup item
   (`specs/build/start-toolbar.md`, STARTBAR-013), and is disabled while no feature is installed that keeps one.
   Configure Startup Projects... works too: it opens the page of `references.md` (REFS-040).
 - Source control: Git ▸.
-- Document editor: Open, Open With..., Compare With..., Edit Project File, View ▸, View in Browser, Browse With....
-- Properties window and project property pages: Properties.
+- Document editor: Open With..., View ▸, View in Browser, Browse With....
+- Properties of anything but a project (`specs/projects/project-properties.md`, PROJPROP-001).
 - Loading and hiding: Hide Folder, Unhide Folders, Hide Unloaded Projects, Load All Projects, Unload Project, Unload Projects in
   Solution Folder, Reload Project, Reload Project with Dependencies, Load Direct Dependencies, Load Entire Dependency Tree. What
   they do is not specified yet, only where they stand.

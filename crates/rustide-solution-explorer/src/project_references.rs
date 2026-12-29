@@ -73,6 +73,23 @@ impl SolutionExplorer {
         self.project_of(key, app).map(|found| found.project.path)
     }
 
+    /// Returns the file of the project that the node with the key `key`, or the selected one, refers to, spelled as the solution has it (SECTX-033).
+    ///
+    /// # Errors
+    ///
+    /// Returns, as a sentence, that the node is no reference to a project, or that the solution does not have that project.
+    pub(crate) fn referenced_project(&self, key: Option<&str>, app: &App) -> Result<PathBuf, String> {
+        let node_id = self.node_or_selected(key)?;
+        let node = self.shown_tree().and_then(|shown| shown.node(node_id)).ok_or_else(no_selection)?;
+        let path = match (node.kind(), node.path()) {
+            (NodeKind::Dependency(DependencyGroupKind::Projects), Some(path)) => path,
+            _ => return Err(format!("{} is not a reference to a project.", node.text())),
+        };
+        let session = self.solution.read(app).session().ok_or_else(no_solution)?;
+        let known = session.solution().project_paths().into_iter().find(|project| is_same_path(project, path));
+        known.ok_or_else(|| format!("{} is not a project of the open solution.", node.text()))
+    }
+
     /// Returns the project that the node with the key `key`, or the selected one, is or is in (REFS-051). The project of a document that has the focus does
     /// not count: what is changed is what the tree shows as selected.
     fn project_of(&self, key: Option<&str>, app: &App) -> Result<FoundProject, String> {
