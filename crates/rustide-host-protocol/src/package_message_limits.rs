@@ -28,6 +28,8 @@ impl PackageMessageLimits {
     pub const NAME_LENGTH: usize = 256;
     /// The owners of a package, and those that need one.
     pub const OWNER_COUNT: usize = 32;
+    /// The other projects whose versions are in the same central file.
+    pub const CENTRAL_PROJECT_COUNT: usize = 10_000;
     /// The length of a README or a license.
     pub const PACKAGE_TEXT_LENGTH: usize = 262_144;
     /// The length of a path.

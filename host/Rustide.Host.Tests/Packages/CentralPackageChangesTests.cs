@@ -1,0 +1,127 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Rustide.Host.Protocol;
+using Rustide.Host.Tests.Fixtures;
+
+namespace Rustide.Host.Tests.Packages;
+
+/// <summary>Tests for trying out changes to projects whose versions are in one file for several of them (NUGET-057, NUGET-069).</summary>
+public sealed class CentralPackageChangesTests(CentralPackageChangesTests.CentralProjects projects) : IClassFixture<CentralPackageChangesTests.CentralProjects>
+{
+    /// <summary>
+    /// Covers NUGET-057: an update, an installation with a new central version, one of a package that the central file names already, which stays in
+    /// the version there, an uninstallation, and a project with a version of its own.
+    /// </summary>
+    [Theory]
+    [InlineData("Lower", "update River/2.0.0", "River 1.2.0>2.0.0 net11.0;Water 1.0.0>2.0.0 net11.0")]
+    [InlineData("Bare", "install Brook/1.4.0", "Brook >1.4.0 net11.0")]
+    [InlineData("Bare", "install Pond/1.4.0", "Pond >1.0.0 net11.0")]
+    [InlineData("Lower", "uninstall River", "River 1.2.0> net11.0;Water 1.0.0> net11.0")]
+    [InlineData("Own", "update River/2.0.0", "River 1.1.0>2.0.0 net11.0;Water 1.0.0>2.0.0 net11.0")]
+    public async Task Change_WhenTheVersionsAreCentral_ShouldTellWhatARestoreWouldBring(string project, string change, string effects)
+    {
+        // Act
+        PackageChangeReport report = await projects.ChangeAsync(project, change);
+
+        // Assert
+        Assert.Equal(effects.Split(';'), report.Effects);
+    }
+
+    /// <summary>Covers NUGET-069: the version of a project below changes with the central file, so it does not stand against the new one.</summary>
+    [Fact]
+    public async Task Update_WhenAProjectBelowFollowsTheCentralFileToo_ShouldReachItOnlyWhenTheRequestNamesIt()
+    {
+        // Act
+        PackageChangeReport alone = await projects.ChangeAsync("Above", "update River/1.0.0");
+        PackageChangeReport together = await projects.ChangeAsync("Above", "update River/1.0.0", "Lower");
+
+        // Assert
+        Assert.Equal("failed", alone.Answer.Failure);
+        Assert.Contains(alone.Errors, error => error.Text.Contains("River", StringComparison.Ordinal));
+        Assert.Equal(["River 1.2.0>1.0.0 net11.0"], together.Effects);
+    }
+
+    /// <summary>Covers NUGET-069: a project with a version of its own keeps it, also when the request names it.</summary>
+    [Fact]
+    public async Task Update_WhenAProjectBelowHasAVersionOfItsOwn_ShouldLeaveThatOne()
+    {
+        // Act
+        PackageChangeReport report = await projects.ChangeAsync("AboveOwn", "update River/1.0.0", "Own");
+
+        // Assert
+        Assert.Equal("failed", report.Answer.Failure);
+    }
+
+    /// <summary>Projects under one central file, which has River 1.2.0 and Pond 1.0.0, restored once for all tests.</summary>
+    public sealed class CentralProjects : IAsyncLifetime
+    {
+        private const string River = """<PackageReference Include="River" />""";
+
+        // The references of each project.
+        private static readonly Dictionary<string, string> Items = new()
+        {
+            ["Bare"] = "",
+            ["Lower"] = River,
+            ["Above"] = """<ProjectReference Include="../Lower/Lower.csproj" />""" + River,
+            ["Own"] = """<PackageReference Include="River" VersionOverride="1.1.0" />""",
+            ["AboveOwn"] = """<ProjectReference Include="../Own/Own.csproj" />""" + River,
+        };
+
+        private readonly PackagePlaces _places = new([.. Items.Keys]);
+        private readonly PackageServer _server = new(Packages());
+
+        public async ValueTask InitializeAsync()
+        {
+            _places.Configure([(PackagePlaces.SourceName, _server.Address)]);
+            _places.Secrets.Add(_server.Key);
+            _places.Solution.WriteFile("Directory.Packages.props", """
+                <Project>
+                  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+                  <ItemGroup><PackageVersion Include="River" Version="1.2.0" /><PackageVersion Include="Pond" Version="1.0.0" /></ItemGroup>
+                </Project>
+                """);
+            foreach ((string name, string items) in Items)
+            {
+                _places.WriteProject(name, items);
+            }
+            BuildReport report = await _places.RestoreAsync();
+            Assert.True(report.Response.Outcome == "succeeded", string.Join('\n', report.Outputs.Select(output => output.Text)));
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            _server.Dispose();
+            _places.Dispose();
+            return ValueTask.CompletedTask;
+        }
+
+        /// <summary>Tries <paramref name="change"/> out on a project, and checks that nothing in the solution has changed.</summary>
+        /// <param name="others">The other projects that the request names as reached by the central file.</param>
+        internal async Task<PackageChangeReport> ChangeAsync(string project, string change, params string[] others)
+        {
+            PackageRequest request = PackageRequest.Change(PathOf(project), _places.Solution.PathOf($"{project}/obj"), [change]);
+            if (others.Length > 0)
+            {
+                request.Fields["centralProjectPaths"] = JsonSerializer.SerializeToNode(others.Select(PathOf)) as JsonArray;
+            }
+            IReadOnlyList<string> before = FolderContents.Describe(_places.Folder);
+            using PackagesProgram program = await PackagesProgram.StartAsync(_places);
+            PackageChangeReport report = await program.ChangeAsync(request);
+            await program.EndAsync();
+            Assert.Equal(before, FolderContents.Describe(_places.Folder));
+            return report;
+        }
+
+        private static MadePackage[] Packages()
+        {
+            MadePackage river = new MadePackage("River").Needing("Water/1.0.0");
+            return
+            [
+                river, river with { Version = "1.2.0" }, river with { Version = "1.1.0" }, new MadePackage("River", "2.0.0").Needing("Water/2.0.0"),
+                new("Water"), new("Water", "2.0.0"), new("Pond"), new("Pond", "1.4.0"), new("Brook"), new("Brook", "1.4.0"),
+            ];
+        }
+
+        private string PathOf(string project) => _places.Solution.PathOf($"{project}/{project}.csproj");
+    }
+}

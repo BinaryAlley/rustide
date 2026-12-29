@@ -12,7 +12,20 @@ const REQUIRED_FIELDS: &[&str] = &["requestId", "folder", "projectPath", "restor
 
 /// Returns values of every shape, each with its JSON.
 fn examples() -> Vec<(PreparePackageChangeRequest, &'static str)> {
-    vec![(
+    let central = PreparePackageChangeRequest {
+        request_id: RequestId::new(3),
+        folder: "C:/Water".to_owned(),
+        project_path: "C:/Water/Water.csproj".to_owned(),
+        restore_folder: "C:/Water/obj".to_owned(),
+        changes: vec![PackageChange::Uninstall { package_name: "Pond".to_owned() }],
+        maximum_pending_batch_count: NonZeroU32::MIN,
+        central_project_paths: vec!["C:/Lake/Lake.csproj".to_owned()],
+    };
+    let central_json = concat!(
+        r#"{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","#,
+        r#""changes":[{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1,"centralProjectPaths":["C:/Lake/Lake.csproj"]}"#,
+    );
+    let several = (
         PreparePackageChangeRequest {
             request_id: RequestId::new(3),
             folder: "C:/Water".to_owned(),
@@ -24,13 +37,15 @@ fn examples() -> Vec<(PreparePackageChangeRequest, &'static str)> {
                 PackageChange::Uninstall { package_name: "Pond".to_owned() },
             ],
             maximum_pending_batch_count: NonZeroU32::MIN,
+            central_project_paths: Vec::new(),
         },
         concat!(
             r#"{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":["#,
             r#"{"kind":"install","package":{"name":"River","version":"1.2.0"}},{"kind":"update","package":{"name":"Lake","version":"2.0.0"}},"#,
             r#"{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1}"#,
         ),
-    )]
+    );
+    vec![several, (central, central_json)]
 }
 
 /// Returns a strategy for values with any texts and numbers.
@@ -40,14 +55,15 @@ fn any_value() -> impl Strategy<Value = PreparePackageChangeRequest> {
         ("\\PC{0,32}", "\\PC{0,16}").prop_map(|(name, version)| PackageChange::Update { package: PackageIdentity { name, version } }),
         "\\PC{0,32}".prop_map(|package_name| PackageChange::Uninstall { package_name }),
     ];
-    (0..=u64::MAX, "\\PC{0,32}", "\\PC{0,32}", "\\PC{0,32}", collection::vec(change, 0..=4), any::<NonZeroU32>()).prop_map(
-        |(request_id, folder, project_path, restore_folder, changes, maximum_pending_batch_count)| PreparePackageChangeRequest {
+    (0..=u64::MAX, "\\PC{0,32}", "\\PC{0,32}", "\\PC{0,32}", collection::vec(change, 0..=4), any::<NonZeroU32>(), collection::vec("\\PC{0,32}", 0..=2)).prop_map(
+        |(request_id, folder, project_path, restore_folder, changes, maximum_pending_batch_count, central_project_paths)| PreparePackageChangeRequest {
             request_id: RequestId::new(request_id),
             folder,
             project_path,
             restore_folder,
             changes,
             maximum_pending_batch_count,
+            central_project_paths,
         },
     )
 }

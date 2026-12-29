@@ -67,6 +67,11 @@ internal static class PackageRequestCheck
                 CheckPath("restoreFolder", request.RestoreFolder);
                 CheckNumber("maximumPendingBatchCount", request.MaximumPendingBatchCount, 1, uint.MaxValue);
                 CheckChanges(request.Changes);
+                CheckCount("centralProjectPaths", request.CentralProjectPaths?.Count ?? 0, PackageMessageLimits.CentralProjectCount);
+                foreach (string? path in request.CentralProjectPaths ?? [])
+                {
+                    CheckPath("centralProjectPaths", path ?? throw new InvalidMessageException("the field `centralProjectPaths` holds a null"));
+                }
                 break;
         }
     }

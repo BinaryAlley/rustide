@@ -52,7 +52,7 @@ impl Restored {
     fn projects(&self) -> Vec<(PathBuf, RestoreFiles)> {
         let text = |path: PathBuf| path.to_string_lossy().into_owned();
         let project = self.path("Shop.csproj");
-        vec![(project.clone(), RestoreFiles { folder: text(self.path("obj")), inputs: vec![text(project)] })]
+        vec![(project.clone(), RestoreFiles { folder: text(self.path("obj")), inputs: vec![text(project)], central_versions_file: None })]
     }
 }
 
@@ -85,7 +85,7 @@ fn of_when_something_changed_should_be_different_and_otherwise_the_same() {
 fn of_when_a_path_is_not_absolute_should_leave_the_project_out() {
     // Arrange
     let restored = Restored::new();
-    let relative = vec![(Path::new("Shop.csproj").to_path_buf(), RestoreFiles { folder: "obj".to_owned(), inputs: vec!["Shop.csproj".to_owned()] })];
+    let relative = vec![(Path::new("Shop.csproj").to_path_buf(), RestoreFiles { folder: "obj".to_owned(), inputs: vec!["Shop.csproj".to_owned()], central_versions_file: None })];
 
     // Act
     let found = RestoredPackages::of(&relative);

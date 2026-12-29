@@ -6,6 +6,7 @@ using NuGet.Protocol.Core.Types;
 using NuGet.Versioning;
 using Rustide.Host.Building;
 using Rustide.Host.Protocol;
+using NuGetDependency = NuGet.Packaging.Core.PackageDependency;
 using NuGetIdentity = NuGet.Packaging.Core.PackageIdentity;
 
 namespace Rustide.Host.Packages;
@@ -44,7 +45,9 @@ internal static class PackageChanger
             }
             cancellationToken.ThrowIfCancellationRequested();
 
+            KeepCentralVersions(request.Changes, wanted, project);
             Apply(request.Changes, wanted, project);
+            ApplyToOthers(request, wanted, plan, project);
             // The restore afterwards looks for configuration files from the project on, so this does too.
             output.Configuration = PackageConfiguration.Load(Path.GetDirectoryName(request.ProjectPath)!);
             sources = RestoreSources.Follow(output.Configuration, project.RestoreMetadata, File.GetLastWriteTimeUtc(planPath), cancellationToken);
@@ -125,14 +128,9 @@ internal static class PackageChanger
             .FirstOrDefault(reference => reference.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (reference is null)
         {
-            if (change is not PackageChange.Install)
-            {
-                return new PackageChangeRefusal.NotInstalled(name);
-            }
-            return notes.Project.RestoreMetadata.CentralPackageVersionsEnabled ? new PackageChangeRefusal.Obstacle(name, PackageObstacle.CentralVersions) : null;
+            return change is PackageChange.Install ? null : new PackageChangeRefusal.NotInstalled(name);
         }
-        string? obstacle = notes.ObstacleOf(reference);
-        if (obstacle is not null && !(change is PackageChange.Uninstall && obstacle == PackageObstacle.VersionRange))
+        if (notes.ObstacleOf(reference) is { } obstacle)
         {
             return new PackageChangeRefusal.Obstacle(name, obstacle);
         }
@@ -147,6 +145,25 @@ internal static class PackageChanger
         _ => throw new InvalidOperationException($"{change.GetType()} is no known change."),
     };
 
+    // A package that the central file names already is installed in the version there (NUGET-057), whichever that comes to, so none is wanted.
+    private static void KeepCentralVersions(IReadOnlyList<PackageChange> changes, Dictionary<string, NuGetVersion> wanted, PackageSpec project)
+    {
+        if (!project.RestoreMetadata.CentralPackageVersionsEnabled)
+        {
+            return;
+        }
+        foreach (string name in changes.OfType<PackageChange.Install>().Select(install => install.Package.Name))
+        {
+            if (CentralRangeOf(project, name) is not null)
+            {
+                wanted.Remove(name);
+            }
+        }
+    }
+
+    private static VersionRange? CentralRangeOf(PackageSpec project, string name) => project.TargetFrameworks.SelectMany(framework => framework.CentralPackageVersions.Values)
+        .FirstOrDefault(central => central.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.VersionRange;
+
     private static void Apply(IReadOnlyList<PackageChange> changes, Dictionary<string, NuGetVersion> wanted, PackageSpec project)
     {
         foreach (PackageChange change in changes)
@@ -156,10 +173,63 @@ internal static class PackageChanger
             {
                 PackageSpecOperations.RemoveDependency(project, name);
             }
+            else if (!wanted.TryGetValue(name, out NuGetVersion? version))
+            {
+                PackageSpecOperations.AddOrUpdateDependency(project, new NuGetDependency(name, CentralRangeOf(project, name)));
+            }
+            else if (IsOverridden(project, name))
+            {
+                Override(project, name, new VersionRange(version));
+            }
             else
             {
-                PackageSpecOperations.AddOrUpdateDependency(project, new NuGetIdentity(name, wanted[name]));
+                PackageSpecOperations.AddOrUpdateDependency(project, new NuGetIdentity(name, version));
             }
+        }
+    }
+
+    // The other projects have the new version too once the central file has it, unless they have one of their own (NUGET-069).
+    private static void ApplyToOthers(PreparePackageChangeRequest request, Dictionary<string, NuGetVersion> wanted, DependencyGraphSpec plan, PackageSpec project)
+    {
+        NuGetIdentity[] updated =
+        [
+            .. request.Changes.OfType<PackageChange.Update>().Select(update => update.Package.Name).Where(name => !IsOverridden(project, name))
+                .Select(name => new NuGetIdentity(name, wanted[name])),
+        ];
+        foreach (string path in updated.Length == 0 ? [] : request.CentralProjectPaths ?? [])
+        {
+            foreach (PackageSpec other in plan.Projects.Where(other => other != project && ProjectNotes.IsAbout(other, path)))
+            {
+                foreach (NuGetIdentity package in updated.Where(package => IsReferenced(other, package.Id) && !IsOverridden(other, package.Id)))
+                {
+                    PackageSpecOperations.AddOrUpdateDependency(other, package);
+                }
+            }
+        }
+    }
+
+    private static bool IsReferenced(PackageSpec project, string name) => project.TargetFrameworks.SelectMany(framework => framework.Dependencies).Any(reference => IsNamed(reference, name));
+
+    private static bool IsOverridden(PackageSpec project, string name) =>
+        project.TargetFrameworks.SelectMany(framework => framework.Dependencies).Any(reference => IsNamed(reference, name) && reference.VersionOverride is not null);
+
+    private static bool IsNamed(LibraryDependency reference, string name) => reference.Name.Equals(name, StringComparison.OrdinalIgnoreCase);
+
+    // NuGet's own way of changing a reference would change the central version as well.
+    private static void Override(PackageSpec project, string name, VersionRange range)
+    {
+        for (int place = 0; place < project.TargetFrameworks.Count; place++)
+        {
+            TargetFrameworkInformation framework = project.TargetFrameworks[place];
+            project.TargetFrameworks[place] = new TargetFrameworkInformation(framework)
+            {
+                Dependencies =
+                [
+                    .. framework.Dependencies.Select(reference => IsNamed(reference, name)
+                        ? new LibraryDependency(reference) { LibraryRange = new LibraryRange(reference.LibraryRange) { VersionRange = range }, VersionOverride = range }
+                        : reference),
+                ],
+            };
         }
     }
 

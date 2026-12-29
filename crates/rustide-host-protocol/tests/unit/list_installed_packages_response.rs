@@ -22,7 +22,7 @@ fn examples() -> Vec<(ListInstalledPackagesResponse, &'static str)> {
                             version: Some("1.2.0".to_owned()),
                             level: InstalledPackageLevel::TopLevel {
                                 version_range: Some("[1.0.0, 2.0.0)".to_owned()),
-                                obstacle: Some(PackageObstacle::VersionRange),
+                                obstacle: Some(PackageObstacle::FromSdk),
                             },
                             frameworks: vec!["net11.0".to_owned()],
                             description: Some("Flows.".to_owned()),
@@ -42,7 +42,7 @@ fn examples() -> Vec<(ListInstalledPackagesResponse, &'static str)> {
             },
             concat!(
                 r#"{"requestId":3,"outcome":{"kind":"listed","frameworks":["net11.0"],"packages":["#,
-                r#"{"name":"River","version":"1.2.0","level":{"kind":"topLevel","versionRange":"[1.0.0, 2.0.0)","obstacle":"versionRange"},"#,
+                r#"{"name":"River","version":"1.2.0","level":{"kind":"topLevel","versionRange":"[1.0.0, 2.0.0)","obstacle":"fromSdk"},"#,
                 r#""frameworks":["net11.0"],"description":"Flows.","authors":"Ann"},"#,
                 r#"{"name":"Water","version":null,"level":{"kind":"transitive"},"frameworks":["net11.0"],"description":null,"authors":null}],"leftOutCount":2}}"#,
             ),
@@ -69,7 +69,7 @@ fn examples() -> Vec<(ListInstalledPackagesResponse, &'static str)> {
 fn any_value() -> impl Strategy<Value = ListInstalledPackagesResponse> {
     let level = prop_oneof![
         Just(InstalledPackageLevel::Transitive),
-        option::of("\\PC{0,16}").prop_map(|version_range| InstalledPackageLevel::TopLevel { version_range, obstacle: Some(PackageObstacle::CentralVersions) }),
+        option::of("\\PC{0,16}").prop_map(|version_range| InstalledPackageLevel::TopLevel { version_range, obstacle: Some(PackageObstacle::SomeFrameworks) }),
     ];
     let package = ("\\PC{0,32}", option::of("\\PC{0,16}"), level, collection::vec("\\PC{0,16}", 0..=2), option::of("\\PC{0,32}")).prop_map(
         |(name, version, level, frameworks, description)| InstalledPackage { authors: description.clone(), name, version, level, frameworks, description },

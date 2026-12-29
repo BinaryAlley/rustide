@@ -37,6 +37,9 @@ public sealed class PackageMessageCodecTests
         """{"type":"preparePackageChangeRequest","body":{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":[{"kind":"install","package":"""
         + River + """},{"kind":"update","package":{"name":"Lake","version":"2.0.0"}},{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1}}""";
 
+    private const string PrepareCentral =
+        """{"type":"preparePackageChangeRequest","body":{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":[{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1,"centralProjectPaths":["C:/Lake/Lake.csproj"]}}""";
+
     private static readonly PackageIdentity RiverPackage = new("River", "1.2.0");
 
     private static IEnumerable<(string Line, IMessageToHost Message)> Requests =>
@@ -52,6 +55,7 @@ public sealed class PackageMessageCodecTests
         (ReadIcon, new ReadPackageIconRequest(3, "C:/Water", null, RiverPackage, 1)),
         (Prepare, new PreparePackageChangeRequest(
             3, "C:/Water", "C:/Water/Water.csproj", "C:/Water/obj", [new PackageChange.Install(RiverPackage), new PackageChange.Update(new("Lake", "2.0.0")), new PackageChange.Uninstall("Pond")], 1)),
+        (PrepareCentral, new PreparePackageChangeRequest(3, "C:/Water", "C:/Water/Water.csproj", "C:/Water/obj", [new PackageChange.Uninstall("Pond")], 1, ["C:/Lake/Lake.csproj"])),
     ];
 
     private static IEnumerable<(IMessageFromHost Message, string Type, string Outcome)> Responses =>
@@ -76,10 +80,10 @@ public sealed class PackageMessageCodecTests
         (new SearchPackagesResponse(3, new SearchPackagesOutcome.Failed(new PackageFailure.UnknownSource())), "searchPackagesResponse", """{"kind":"failed","failure":{"kind":"unknownSource"}}"""),
         (new ListInstalledPackagesResponse(3, new ListInstalledPackagesOutcome.Listed(
             ["net11.0"],
-            [new("River", "1.2.0", new InstalledPackageLevel.TopLevel("[1.0.0, 2.0.0)", PackageObstacle.VersionRange), ["net11.0"], "Flows.", "Ann"), new("Water", null, new InstalledPackageLevel.Transitive(), ["net11.0"], null, null)],
+            [new("River", "1.2.0", new InstalledPackageLevel.TopLevel("[1.0.0, 2.0.0)", PackageObstacle.FromSdk), ["net11.0"], "Flows.", "Ann"), new("Water", null, new InstalledPackageLevel.Transitive(), ["net11.0"], null, null)],
             2)),
             "listInstalledPackagesResponse",
-            """{"kind":"listed","frameworks":["net11.0"],"packages":[{"name":"River","version":"1.2.0","level":{"kind":"topLevel","versionRange":"[1.0.0, 2.0.0)","obstacle":"versionRange"},"frameworks":["net11.0"],"description":"Flows.","authors":"Ann"},{"name":"Water","version":null,"level":{"kind":"transitive"},"frameworks":["net11.0"],"description":null,"authors":null}],"leftOutCount":2}"""),
+            """{"kind":"listed","frameworks":["net11.0"],"packages":[{"name":"River","version":"1.2.0","level":{"kind":"topLevel","versionRange":"[1.0.0, 2.0.0)","obstacle":"fromSdk"},"frameworks":["net11.0"],"description":"Flows.","authors":"Ann"},{"name":"Water","version":null,"level":{"kind":"transitive"},"frameworks":["net11.0"],"description":null,"authors":null}],"leftOutCount":2}"""),
         (new ListInstalledPackagesResponse(3, new ListInstalledPackagesOutcome.NotRestored()), "listInstalledPackagesResponse", """{"kind":"notRestored"}"""),
         (new ListInstalledPackagesResponse(3, new ListInstalledPackagesOutcome.Cancelled()), "listInstalledPackagesResponse", """{"kind":"cancelled"}"""),
         (new ListInstalledPackagesResponse(3, new ListInstalledPackagesOutcome.Failed(new PackageFailure.NoSdk(null, null))),

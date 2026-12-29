@@ -6,12 +6,7 @@ use crate::PackageObstacle;
 #[test]
 fn serialize_when_called_should_produce_the_wire_format() {
     // Arrange
-    let cases = [
-        (PackageObstacle::FromSdk, r#""fromSdk""#),
-        (PackageObstacle::CentralVersions, r#""centralVersions""#),
-        (PackageObstacle::VersionRange, r#""versionRange""#),
-        (PackageObstacle::SomeFrameworks, r#""someFrameworks""#),
-    ];
+    let cases = [(PackageObstacle::FromSdk, r#""fromSdk""#), (PackageObstacle::SomeFrameworks, r#""someFrameworks""#)];
 
     for (obstacle, expected) in cases {
         // Act

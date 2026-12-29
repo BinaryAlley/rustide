@@ -63,7 +63,7 @@ impl RestoredProject {
     /// Returns what a restore reads and where it writes to.
     fn files(&self) -> RestoreFiles {
         let inputs = [self.path(), self.imported_file(), self.folder.path().join("nuget.config")];
-        RestoreFiles { folder: self.results_folder().to_string_lossy().into_owned(), inputs: inputs.map(|path| path.to_string_lossy().into_owned()).to_vec() }
+        RestoreFiles { folder: self.results_folder().to_string_lossy().into_owned(), inputs: inputs.map(|path| path.to_string_lossy().into_owned()).to_vec(), central_versions_file: None }
     }
 
     /// Returns the folder that a restore writes to.

@@ -43,7 +43,7 @@ impl ChangingShell {
             folder.read_solution();
             for project in [PROJECT, "Sample.Listing", "Sample.Standard"] {
                 if let ProjectEvaluationOutcome::Evaluated { project: mut evaluated } = folder.evaluation(project) {
-                    evaluated.restore = Some(RestoreFiles { folder: "C:/notes".to_owned(), inputs: Vec::new() });
+                    evaluated.restore = Some(RestoreFiles { folder: "C:/notes".to_owned(), inputs: Vec::new(), central_versions_file: None });
                     folder.report(project, ProjectEvaluationOutcome::Evaluated { project: evaluated });
                 }
             }

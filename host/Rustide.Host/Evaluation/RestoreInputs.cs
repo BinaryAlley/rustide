@@ -33,7 +33,19 @@ internal sealed class RestoreInputs
             .Where(path => !foldersLeftOut.Any(leftOut => EvaluationInputs.IsInside(path, leftOut)) && File.Exists(path));
         string[] inputs = [.. imports.Prepend(project.FullPath).Concat(ConfigurationFilesAbove(project.DirectoryPath)).Concat(LockFile(project)).Distinct(ProjectPath.Comparer)];
         // The frontend takes a list without files for one that is not known, and restores.
-        return new RestoreFiles(folder, inputs.Length > RestoreFiles.MaximumInputCount ? [] : inputs);
+        return new RestoreFiles(folder, inputs.Length > RestoreFiles.MaximumInputCount ? [] : inputs, CentralVersionsFile(project));
+    }
+
+    // NuGet takes the versions from there only when the project imports the file and has them managed centrally.
+    private static string? CentralVersionsFile(Project project)
+    {
+        string named = project.GetPropertyValue("DirectoryPackagesPropsPath").Trim();
+        if (named.Length == 0 || !project.GetPropertyValue("ManagePackageVersionsCentrally").Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        string path = Path.GetFullPath(named, project.DirectoryPath);
+        return project.Imports.Any(import => ProjectPath.Comparer.Equals(import.ImportedProject.FullPath, path)) ? path : null;
     }
 
     // Files of packages never change. These properties are there once the project was restored; before, it imports nothing from there.

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Rustide.Host.Protocol;
 
 /// <summary>
@@ -9,5 +11,15 @@ namespace Rustide.Host.Protocol;
 /// <param name="RestoreFolder">The absolute path of the folder with the notes of the last restore, as in <see cref="RestoreFiles"/>.</param>
 /// <param name="Changes">What to change, all of it or nothing: at least one change, at most <see cref="PackageMessageLimits.ChangeCount"/>, and each package once.</param>
 /// <param name="MaximumPendingBatchCount">How many batches of output the host may send ahead, at least 1, as in <see cref="BuildSolutionRequest"/>.</param>
+/// <param name="CentralProjectPaths">
+/// The absolute paths of the other projects whose versions are in the same central file, so that an update reaches them too (NUGET-069), at most
+/// <see cref="PackageMessageLimits.CentralProjectCount"/>, or <see langword="null"/>, which is not written, when there are none.
+/// </param>
 internal sealed record PreparePackageChangeRequest(
-    ulong RequestId, string Folder, string ProjectPath, string RestoreFolder, IReadOnlyList<PackageChange> Changes, uint MaximumPendingBatchCount) : IMessageToHost;
+    ulong RequestId,
+    string Folder,
+    string ProjectPath,
+    string RestoreFolder,
+    IReadOnlyList<PackageChange> Changes,
+    uint MaximumPendingBatchCount,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? CentralProjectPaths = null) : IMessageToHost;

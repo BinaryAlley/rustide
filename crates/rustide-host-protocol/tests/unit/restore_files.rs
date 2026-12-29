@@ -7,7 +7,7 @@ use crate::RestoreFiles;
 #[test]
 fn serialize_when_called_should_produce_the_wire_format() {
     // Arrange
-    let files = RestoreFiles { folder: "C:/Shop/obj".to_owned(), inputs: vec!["C:/Shop/Shop.csproj".to_owned(), "C:/Directory.Packages.props".to_owned()] };
+    let files = RestoreFiles { folder: "C:/Shop/obj".to_owned(), inputs: vec!["C:/Shop/Shop.csproj".to_owned(), "C:/Directory.Packages.props".to_owned()], central_versions_file: None };
 
     // Act
     let json = serde_json::to_string(&files).expect("files always serialize");
@@ -15,6 +15,39 @@ fn serialize_when_called_should_produce_the_wire_format() {
     // Assert
     assert_eq!(json, r#"{"folder":"C:/Shop/obj","inputs":["C:/Shop/Shop.csproj","C:/Directory.Packages.props"]}"#);
     assert_eq!(serde_json::from_str::<RestoreFiles>(&json).expect("serialized output always deserializes"), files);
+}
+
+/// Covers NUGET-057: the file with the versions is written only when there is one.
+#[test]
+fn serialize_when_the_versions_are_central_should_name_their_file() {
+    // Arrange
+    let files = RestoreFiles {
+        folder: "C:/Shop/obj".to_owned(),
+        inputs: vec!["C:/Shop/Shop.csproj".to_owned()],
+        central_versions_file: Some("C:/Directory.Packages.props".to_owned()),
+    };
+
+    // Act
+    let json = serde_json::to_string(&files).expect("files always serialize");
+
+    // Assert
+    assert_eq!(json, r#"{"folder":"C:/Shop/obj","inputs":["C:/Shop/Shop.csproj"],"centralVersionsFile":"C:/Directory.Packages.props"}"#);
+    assert_eq!(serde_json::from_str::<RestoreFiles>(&json).expect("serialized output always deserializes"), files);
+}
+
+/// Covers NUGET-057: a central file that is no absolute path is no more believed than any other file.
+#[test]
+fn is_plausible_when_the_central_file_is_relative_should_be_false() {
+    for (central, expected) in [(absolute("Directory.Packages.props"), true), ("Directory.Packages.props".to_owned(), false), (String::new(), false)] {
+        // Arrange
+        let files = RestoreFiles { folder: absolute("obj"), inputs: vec![absolute("Shop.csproj")], central_versions_file: Some(central.clone()) };
+
+        // Act
+        let is_plausible = files.is_plausible();
+
+        // Assert
+        assert_eq!(is_plausible, expected, "{central}");
+    }
 }
 
 /// Returns the absolute path of `name`, in the way of this operating system.
@@ -38,7 +71,7 @@ fn is_plausible_when_called_should_accept_only_some_absolute_files() {
         ("no folder", String::new(), vec![input], false),
     ];
     for (case, folder_of_case, inputs, expected) in cases {
-        let files = RestoreFiles { folder: folder_of_case, inputs };
+        let files = RestoreFiles { folder: folder_of_case, inputs, central_versions_file: None };
 
         // Act
         let is_plausible = files.is_plausible();
@@ -107,7 +140,7 @@ proptest! {
     #[test]
     fn deserialize_when_given_serialized_files_should_return_the_same_files(folder in "\\PC{0,32}", inputs in collection::vec("\\PC{0,32}", 0..=4)) {
         // Arrange
-        let files = RestoreFiles { folder, inputs };
+        let files = RestoreFiles { folder, inputs, central_versions_file: None };
         let json = serde_json::to_string(&files).expect("files always serialize");
 
         // Act

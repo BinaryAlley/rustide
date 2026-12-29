@@ -24,6 +24,10 @@ pub struct PreparePackageChangeRequest {
     pub changes: Vec<PackageChange>,
     /// How many batches of output the host may send ahead, as in [`crate::BuildSolutionRequest::maximum_pending_batch_count`].
     pub maximum_pending_batch_count: NonZeroU32,
+    /// The absolute paths of the other projects whose versions are in the same central file, so that an update reaches them too (NUGET-069), at most
+    /// [`crate::PackageMessageLimits::CENTRAL_PROJECT_COUNT`]. It is not written when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub central_project_paths: Vec<String>,
 }
 
 /// What happens to one package of a project.
