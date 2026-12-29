@@ -862,9 +862,24 @@ Each stage is useful by itself.
   first (decision). Without them, and while no snapshot is taken, the program sends only the few events of its collections
   and once a second its counters, about 25 small events.
   Until it is measured, `memory-profiler.follow-objects` is off at first, and its description says why. `perf/README.md` says
-  how to measure it. The same holds for `memory-profiler.record-allocations` (MEMPROF-097; decision, 2026-12-30).
+  how to measure it.
+  `memory-profiler.record-allocations` (MEMPROF-097) was measured on 2026-12-30 with programs of our own on .NET 11, the only
+  runtime in `tools/`; .NET 10 and older ones were not tried:
+  - A program that does nothing but allocate, about 7 GB a second, made 26,300 rounds a second without and 13,200 with
+    recording (the middle ones of 35 runs of 4 seconds each), so it took twice as long. No event was missing.
+  - One that allocates about 300 MB a second and works in between made 1,170 rounds without and 1,140 with recording (three
+    runs of 8 seconds each), which is less than the runs differ among themselves.
+  - In 3 of about 145 recorded runs the first program made about a tenth of the usual rounds; in none of 38 runs without
+    recording. The cause is not known.
+
+  So it stays off at first (decision, 2026-12-30). The sums were right: of arrays from 100 bytes to 200,000 bytes, each kind
+  allocated alike, the estimates were within 5 % of what the program had counted. When Rustide did not read for 12 seconds,
+  events were missing, and all of them were counted.
 - **MEMPROF-133** (stage 5) — **Allocations** (decision, 2026-12-30): a question about 1 million samples is a target of 0.5 s, and it tells
-  its progress. Recording does nothing on the UI thread.
+  its progress. Recording does nothing on the UI thread. Measured on 2026-12-30 with 520,000 made samples that nearly all came
+  another way, so that the limit of the places in the calls was reached: 1.4 s to put them together, 2 ms for a list, and 4 s
+  and 6 s for the 4 million rows of the calls and the callers. The target is missed there. Real programs come the same few ways
+  again and again: those of the first program of MEMPROF-132 came 19 ways.
 
 ### Automation
 

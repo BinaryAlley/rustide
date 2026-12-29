@@ -280,7 +280,9 @@ cargo run --release -p rustide-heap-snapshot --example ask_about_allocations
 ```
 
 **The cost for the program.** Do the same with `AllocatingProgram.cs` as above, and with `listen_to_allocations` as the listener.
-When it tells of missing events, the program allocates faster than the runtime can tell.
+When it tells of missing events, the program allocates faster than the runtime can tell. It also prints the largest types, the
+most frequent ways to an allocation with the names of their methods, and how many calls have no name, to compare with what the
+program really does. The numbers of 2026-12-30 are in MEMPROF-132 and MEMPROF-133.
 
 ```powershell
 cargo run --release -p rustide-process-diagnostics --example listen_to_allocations -- <process> 40

@@ -4,11 +4,12 @@ use gpui::App;
 use rustide_user_interface::{RegistrationError, Setting, SettingsRegistry};
 use rustide_workspace::MemoryProfiler;
 
-/// Whether each session records from its beginning on what the program allocates. It is off until it is measured what that costs a program (MEMPROF-132).
+/// Whether each session records from its beginning on what the program allocates. It is off because that can halve the speed of a program that does nothing but
+/// allocate (MEMPROF-132).
 const RECORD_ALLOCATIONS: Setting<bool> = Setting {
     name: "memory-profiler.record-allocations",
     default: false,
-    description: "Whether the Memory Profiler records from the beginning of each session which code allocates how much memory of which type, from samples. It is off because the program then works longer at some of its allocations, and how much longer is not measured yet. It holds from the next session on; in a running one the command memory-profiler.record-allocations does the same.",
+    description: "Whether the Memory Profiler records from the beginning of each session which code allocates how much memory of which type, from samples. It is off because a program that allocates all the time can take twice as long then. It holds from the next session on; in a running one the command memory-profiler.record-allocations does the same.",
 };
 
 /// Registers the setting. It is on no page of the options window yet, so only the user changes it, in the settings file.
