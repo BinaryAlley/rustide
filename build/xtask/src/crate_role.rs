@@ -3,7 +3,7 @@
 use crate::Layer;
 
 /// The role of every crate in the workspace. This list is where AGENTS.md rule 21 places each crate in a layer; a new crate is added here.
-const CRATE_ROLES: [(&str, CrateRole); 43] = [
+const CRATE_ROLES: [(&str, CrateRole); 44] = [
     ("rustide-text", CrateRole::Layered(Layer::Zero)),
     ("rustide-syntax", CrateRole::Layered(Layer::One)),
     ("rustide-language", CrateRole::Layered(Layer::One)),
@@ -21,6 +21,7 @@ const CRATE_ROLES: [(&str, CrateRole); 43] = [
     ("rustide-user-interface", CrateRole::Layered(Layer::Four)),
     ("rustide-editor-view", CrateRole::Layered(Layer::Four)),
     ("rustide-automation", CrateRole::Layered(Layer::Four)),
+    ("rustide-bookmarks", CrateRole::Layered(Layer::Features)),
     ("rustide-breakpoints", CrateRole::Layered(Layer::Features)),
     ("rustide-build", CrateRole::Layered(Layer::Features)),
     ("rustide-call-stack-window", CrateRole::Layered(Layer::Features)),

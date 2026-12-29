@@ -441,6 +441,7 @@ const fn dark_colors() -> ThemeColors {
         breakpoint_no_fill: ThemeColor::rgba(0x00, 0x00, 0x00, 0x00),           // THEMEDARK-309
         breakpoint_disabled_border: ThemeColor::rgb(0x8A, 0x8A, 0x8A),          // THEMEDARK-611
         breakpoint_scroll_bar: ThemeColor::rgb(0x9B, 0x3B, 0x45),               // THEMEDARK-611
+        bookmark_scroll_bar: ThemeColor::rgb(0x3F, 0x7D, 0xAA),                 // THEMEDARK-810
         breakpoint_box_focused_fill: ThemeColor::rgb(0x00, 0x1F, 0x33),         // THEMEDARK-310
         breakpoint_box_fill: ThemeColor::rgb(0x25, 0x25, 0x25),                 // THEMEDARK-310
         line_note_text: ThemeColor::rgb(0x96, 0x96, 0x96),                      // THEMEDARK-620
@@ -993,6 +994,9 @@ const fn dark_metrics() -> ThemeMetrics {
         exception_settings_actions_width: LogicalPixels::new(260.0),
         exception_settings_search_box_width: LogicalPixels::new(776.0),
         exception_settings_name_box_width: LogicalPixels::new(400.0),
+        bookmarks_name_width: LogicalPixels::new(260.0),
+        bookmarks_file_width: LogicalPixels::new(420.0),
+        bookmarks_line_width: LogicalPixels::new(60.0),
         breakpoints_name_width: LogicalPixels::new(218.0),
         breakpoints_labels_width: LogicalPixels::new(204.0),
         breakpoints_condition_width: LogicalPixels::new(237.0),

@@ -33,6 +33,7 @@ mod real_memory_profiler;
 mod real_solution_files;
 mod recent_solutions_file;
 mod recovery_store;
+mod remembered_bookmarks;
 mod remembered_documents;
 mod remembered_package_choices;
 mod remembered_tabs;

@@ -329,6 +329,18 @@ fn dark_when_called_should_size_the_breakpoints_window_as_measured() {
     assert!(metrics.breakpoints_search_box_width > metrics.toolbar_search_box_minimum_width, "the box can still shrink");
 }
 
+/// Covers THEMEDARK-810: a path needs more room than a name, and a line number less, and the mark can be told from that of a breakpoint.
+#[test]
+fn dark_when_bookmarks_are_drawn_should_have_columns_that_fit_and_a_mark_of_their_own() {
+    // Arrange, Act
+    let Theme { metrics, colors, .. } = Theme::dark();
+
+    // Assert
+    assert!(metrics.bookmarks_file_width > metrics.bookmarks_name_width, "a path is longer than a name");
+    assert!(metrics.bookmarks_line_width < metrics.bookmarks_name_width, "a line number is shorter than a name");
+    assert_ne!(colors.bookmark_scroll_bar, colors.breakpoint_scroll_bar);
+}
+
 /// Covers THEMEDARK-311 and THEMEDARK-700 to THEMEDARK-702: a value that changed is red, and the columns and the boxes of the variables windows are as wide
 /// as measured.
 #[test]

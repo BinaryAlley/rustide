@@ -22,6 +22,7 @@ async-channel.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 rustide-automation.workspace = true
+rustide-bookmarks.workspace = true
 rustide-breakpoints.workspace = true
 rustide-build.workspace = true
 rustide-call-stack-window.workspace = true

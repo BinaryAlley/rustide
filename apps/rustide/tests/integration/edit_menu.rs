@@ -43,7 +43,7 @@ const EDIT_ROWS: [Row; 29] = [
     Row::Line,
     Row::Red("edit.insert-file-as-text", "Insert File As Text...", None, None),
     Row::Submenu("Advanced", true),
-    Row::Submenu("Bookmarks", false),
+    Row::Submenu("Bookmarks", true),
     Row::Submenu("Outlining", true),
     Row::Submenu("Completion List", true),
     Row::Submenu("Multiple Carets", true),
@@ -121,19 +121,19 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
     (
         "Bookmarks",
         &[
-            Row::Red("edit.toggle-bookmark", "Toggle Bookmark", Some("Ctrl+B, T"), None),
-            Row::Red("edit.enable-all-bookmarks", "Enable All Bookmarks", None, None),
-            Row::Red("edit.enable-bookmark", "Enable Bookmark", Some("Ctrl+B, E"), None),
-            Row::Red("edit.previous-bookmark", "Previous Bookmark", Some("Ctrl+B, P"), None),
-            Row::Red("edit.next-bookmark", "Next Bookmark", Some("Ctrl+B, N"), None),
-            Row::Red("edit.clear-bookmarks", "Clear Bookmarks", Some("Ctrl+B, C"), None),
+            Row::Runs("edit.toggle-bookmark", "Toggle Bookmark", Some("Ctrl+B, T"), None),
+            Row::Runs("edit.enable-all-bookmarks", "Enable All Bookmarks", None, None),
+            Row::Runs("edit.enable-bookmark", "Enable Bookmark", Some("Ctrl+B, E"), None),
+            Row::Runs("edit.previous-bookmark", "Previous Bookmark", Some("Ctrl+B, P"), None),
+            Row::Runs("edit.next-bookmark", "Next Bookmark", Some("Ctrl+B, N"), None),
+            Row::Runs("edit.clear-bookmarks", "Clear Bookmarks", Some("Ctrl+B, C"), None),
             Row::Line,
-            Row::Red("edit.previous-bookmark-in-folder", "Previous Bookmark In Folder", None, None),
-            Row::Red("edit.next-bookmark-in-folder", "Next Bookmark In Folder", None, None),
+            Row::Runs("edit.previous-bookmark-in-folder", "Previous Bookmark In Folder", None, None),
+            Row::Runs("edit.next-bookmark-in-folder", "Next Bookmark In Folder", None, None),
             Row::Line,
-            Row::Red("edit.previous-bookmark-in-document", "Previous Bookmark In Document", None, None),
-            Row::Red("edit.next-bookmark-in-document", "Next Bookmark In Document", None, None),
-            Row::Red("edit.clear-all-bookmarks-in-document", "Clear All Bookmarks In Document", None, None),
+            Row::Runs("edit.previous-bookmark-in-document", "Previous Bookmark In Document", None, None),
+            Row::Runs("edit.next-bookmark-in-document", "Next Bookmark In Document", None, None),
+            Row::Runs("edit.clear-all-bookmarks-in-document", "Clear All Bookmarks In Document", None, None),
             Row::Line,
             Row::Red("edit.add-task-list-shortcut", "Add Task List Shortcut", Some("Ctrl+K, H"), None),
         ],
@@ -460,7 +460,10 @@ fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_
             // Quick Replace open the same window (QUICKFIND-001). The box of Go To All needs neither, too (GOTOALL-001).
             let opens_the_window = matches!(command, "edit.find-in-files" | "edit.replace-in-files" | "edit.quick-find" | "edit.quick-replace")
                 || matches!(command, "edit.go-to-all" | "edit.go-to-file" | "edit.go-to-type" | "edit.go-to-member" | "edit.go-to-text");
-            let is_expected = opens_the_window || is_editor_enabled && !ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
+            // There is no bookmark yet, so only the first one can be set (BOOKMARK-004, BOOKMARK-023, BOOKMARK-030).
+            let needs_a_bookmark = submenu == "Bookmarks" && command != "edit.toggle-bookmark";
+            let has_condition = needs_a_bookmark || ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
+            let is_expected = opens_the_window || is_editor_enabled && !has_condition;
             assert_eq!(is_enabled(&shell, command), Some(is_expected), "case: {case}: {command}");
         }
     }
