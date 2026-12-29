@@ -6,6 +6,7 @@ use rustide_heap_snapshot::{AnalysisProgress, HeapGeneration, HeapSnapshotError,
 
 use crate::{
     HeapType, KeptHeap, MemorySnapshotError, SnapshotFileError,
+    kept_contents::KeptContents,
     kept_heap::{KeptLinks, KeptObjects, KeptTree},
     snapshot_description::SnapshotDescription,
     snapshot_file_table::{SnapshotFileTable, padding_after},
@@ -49,6 +50,9 @@ impl<'heap> WrittenSnapshot<'heap> {
         add_links(links, &mut parts)?;
         if let Some(tree) = &heap.tree {
             add_tree(tree, &mut parts);
+        }
+        if let Some(kept) = &heap.objects.contents {
+            add_contents(kept, &mut parts)?;
         }
         Ok(Self { parts })
     }
@@ -137,6 +141,26 @@ fn add_tree<'heap>(kept: &'heap KeptTree, parts: &mut Vec<(PartKind, Cow<'heap, 
         (PartKind::RetainedSizes, borrowed(&kept.tree.retained_sizes)),
         (PartKind::TypeRetainedSizes, borrowed(&kept.retained_by_type)),
     ]);
+}
+
+/// Adds the bytes of the objects and what they mean to `parts`.
+fn add_contents<'heap>(kept: &'heap KeptContents, parts: &mut Vec<(PartKind, Cow<'heap, [u8]>)>) -> Result<(), HeapSnapshotError> {
+    let layouts = kept.contents.layouts();
+    let field_count = layouts.iter().map(|layout| layout.fields.len()).fold(0, usize::saturating_add);
+    let (mut entries, mut fields): (Vec<[u32; 4]>, Vec<[u32; 3]>) = (room_for(layouts.len())?, room_for(field_count)?);
+    for layout in layouts {
+        entries.push([layout.shape.number(), layout.first, layout.element_length, u32::try_from(layout.fields.len()).unwrap_or(u32::MAX)]);
+        fields.extend(layout.fields.iter().map(|field| [field.place, field.kind.number(), length_of(&field.name)]));
+    }
+    let names = layouts.iter().flat_map(|layout| &layout.fields).map(|field| field.name.as_str());
+    parts.extend([
+        (PartKind::ContentFigures, owned(&[u64::from(kept.contents.address_width().bytes()), kept.missing_bytes])),
+        (PartKind::Contents, Cow::Borrowed(kept.contents.bytes())),
+        (PartKind::Layouts, Cow::Owned(bytemuck::cast_slice(&entries).to_vec())),
+        (PartKind::Fields, Cow::Owned(bytemuck::cast_slice(&fields).to_vec())),
+        (PartKind::FieldNames, Cow::Owned(joined(names)?)),
+    ]);
+    Ok(())
 }
 
 /// Returns the entry of `kind`: its number for the runtime in two halves, the length of its name in bytes, and what it is.

@@ -128,6 +128,7 @@ impl ArrivedObjects {
             heap_bytes: self.heap_bytes,
             stretches: HeapStretches::new(self.stretches),
             reservation: Arc::new(reservation),
+            contents: None,
         };
         Ok(CountedObjects { objects, numbering, reference_counts: self.reference_counts, type_numbers: numbers_of_types })
     }

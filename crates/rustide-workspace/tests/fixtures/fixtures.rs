@@ -7,6 +7,8 @@ mod fake_language_host;
 mod fake_memory_profiler;
 mod fake_solution_load;
 mod fake_test_host_program;
+#[cfg(test)]
+mod heap_with_contents;
 mod one_project_load;
 mod plain_breakpoints;
 mod recovery_folder;
@@ -25,6 +27,8 @@ pub use fake_language_host::{FakeHostProcess, FakeLanguageHost};
 pub use fake_memory_profiler::FakeMemoryProfiler;
 pub use fake_solution_load::FakeSolutionLoad;
 pub use fake_test_host_program::FakeTestHostProgram;
+#[cfg(test)]
+pub(crate) use heap_with_contents::{heap_with_contents, objects_and_links, told_contents};
 pub use one_project_load::one_project_load;
 pub use plain_breakpoints::plain_breakpoints;
 pub use recovery_folder::RecoveryFolder;

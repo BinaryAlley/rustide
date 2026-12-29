@@ -7,7 +7,10 @@ use rustide_heap_snapshot::{
     NumberArray, NumberGroupsBuffer, ObjectNumber, ObjectSet, RootDistances, RootKind, SortDirection, TypeNumber, TypeTotal,
 };
 
-use crate::{HeapSet, HeapStaticField, HeapType, MemoryQueryError, background_drop::drop_in_background, snapshot_budget::SnapshotReservation};
+use crate::{
+    HeapSet, HeapStaticField, HeapType, MemoryQueryError, background_drop::drop_in_background, kept_contents::KeptContents,
+    snapshot_budget::SnapshotReservation,
+};
 
 /// The heap of a program as it was at a snapshot. Clones are the same heap, and cost nothing.
 ///
@@ -34,11 +37,11 @@ pub(crate) struct KeptObjects {
     pub(crate) objects: HeapObjectsBuffer,
     /// The types by their numbers.
     pub(crate) types: Vec<HeapType>,
-    /// How many objects of each type there are.
+    /// How many objects of each type there are. In a snapshot from a dump these are only the ones that something holds (MEMPROF-105).
     pub(crate) totals: Vec<TypeTotal>,
     /// How many there are of all types together, which is shown again and again.
     pub(crate) total: TypeTotal,
-    /// The objects of each type.
+    /// The objects of each type, also those that nothing holds.
     pub(crate) by_type: NumberGroupsBuffer,
     /// How many bytes of the heap have objects.
     pub(crate) heap_bytes: u64,
@@ -46,6 +49,8 @@ pub(crate) struct KeptObjects {
     pub(crate) stretches: HeapStretches,
     /// The room that the snapshot takes of what all may have together.
     pub(crate) reservation: Arc<SnapshotReservation>,
+    /// The texts and values, when the snapshot comes from a dump.
+    pub(crate) contents: Option<KeptContents>,
 }
 
 /// What refers to the objects of a snapshot.
@@ -223,7 +228,8 @@ impl KeptHeap {
 
 impl Drop for KeptObjects {
     fn drop(&mut self) {
-        drop_in_background((mem::take(&mut self.objects), mem::take(&mut self.types), mem::take(&mut self.totals), mem::take(&mut self.by_type)));
+        let counted = (mem::take(&mut self.totals), mem::take(&mut self.by_type));
+        drop_in_background((mem::take(&mut self.objects), mem::take(&mut self.types), counted, self.contents.take()));
     }
 }
 
