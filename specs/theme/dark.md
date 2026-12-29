@@ -801,6 +801,8 @@ controls named. THEMEDARK-483 to THEMEDARK-499 are kept for this feature and not
   window (inferred), Type the rest.
 - **THEMEDARK-701** (VARIABLES-006) — The value that changed keeps the color of THEMEDARK-311 in a selected row (decision).
 - **THEMEDARK-702** (VARIABLES-003) — Toolbar: search box 222 px, box of the search depth 40 px (observed).
+- **THEMEDARK-703** (VARIABLES-123) — Quick Watch: 988 × 595 px, content 23 px from the edges; buttons 100 × 26 px, 10 px between those one below the other, 20 px between the box and them; columns Name 313 px and Value 457 px,
+  Type the rest (observed). At least 560 × 320 px (decision).
 
 ### Immediate window
 
