@@ -1859,6 +1859,8 @@ pub struct ThemeMetrics {
     pub memory_profiler_comparison_height: LogicalPixels,
     /// How high the bar is that shows how full a part of the heap is (MEMPROF-068).
     pub memory_profiler_fill_height: LogicalPixels,
+    /// The width of each column with numbers beside a finding in the overview of a snapshot of the Memory Profiler.
+    pub memory_profiler_finding_column_width: LogicalPixels,
     /// The part of the width of a NuGet window that its list has at first (NUGET-006).
     pub packages_list_fraction: f32,
     /// The size of the text of the page names in a NuGet window (NUGET-003).

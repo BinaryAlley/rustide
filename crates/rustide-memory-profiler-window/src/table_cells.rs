@@ -20,7 +20,8 @@ pub(crate) fn table_content(kind: TableKind, metrics: &ThemeMetrics) -> ColumnLi
         full_text: |rows, position, id| {
             let column = rows.content().kind().column(id)?;
             let value = rows.value_at(position, column)?;
-            Some(if let CellValue::Type(text) = value { text.full_name.into() } else { value.text().into() })
+            let CellValue::Type(kind) = value else { return Some(value.text().into()) };
+            Some(rows.text_at(position).map_or_else(|| kind.full_name.clone(), |text| format!("{}  {text}", kind.full_name)).into())
         },
     }
 }
@@ -55,9 +56,13 @@ fn cell(rows: &TableRows, position: usize, column: TableColumn) -> ListCell {
     if is_known_size { shown.explained(value_text(&value, column, exact_size_text)) } else { shown }
 }
 
-/// Returns the cell with `value`, which the row at `position` has in `column`.
+/// Returns the cell with `value`, which the row at `position` has in `column`. A string has the beginning of its text behind the name of its type.
 fn value_cell(rows: &TableRows, position: usize, column: TableColumn, value: &CellValue) -> ListCell {
-    let text = value_text(value, column, size_text);
+    let quoted = if column == TableColumn::Name { rows.text_at(position) } else { None };
+    let text = match (value, &quoted) {
+        (CellValue::Type(kind), Some(quoted)) => kind.shown_with(quoted),
+        _ => value_text(value, column, size_text),
+    };
     let shown = ListCell::text(&text).with_matches(rows.matches_at(position, column));
     let shown = match rows.tree_place(position).filter(|_| column == TableColumn::Name) {
         Some((level, expansion)) => shown.at_level(level).in_tree(expansion),
@@ -68,7 +73,10 @@ fn value_cell(rows: &TableRows, position: usize, column: TableColumn, value: &Ce
         None => shown,
     };
     match value {
-        CellValue::Type(text) if !text.namespace.is_empty() => shown.with_faded_ending(text.namespace_start()),
+        CellValue::Type(kind) if !kind.namespace.is_empty() => {
+            let start = kind.namespace_start();
+            shown.with_faded_ending(quoted.map_or(start, |words| start.saturating_add(words.len()).saturating_add(2)))
+        }
         CellValue::Text(_) if matches!(column, TableColumn::Process | TableColumn::Address) => shown.aligned_right(),
         CellValue::Type(_) | CellValue::Text(_) => shown,
         CellValue::Number(Some(count)) if *count > 0 && is_link(rows, position, column) => shown.aligned_right().linked(),

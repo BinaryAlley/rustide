@@ -19,6 +19,7 @@ use crate::{
     reference_tree::{NodeKind, ReferenceTree, TreeSource},
     row_filter::RowFilter,
     row_order::{RowOrder, TreeOrder},
+    shown_object::field_names,
     table_kind::{TableColumn, TableKind},
     table_rows::{RowKey, TableRows, in_direction},
     type_groups::{TypeGrouping, TypeGroups},
@@ -120,6 +121,8 @@ pub(crate) struct PathSteps {
     pub(crate) place: usize,
     /// The objects on that one.
     pub(crate) steps: Arc<[ObjectNumber]>,
+    /// For each of them the name of the field through which it refers to the one before, in a snapshot with contents.
+    pub(crate) fields: Arc<[Option<String>]>,
 }
 
 impl TypeList {
@@ -250,8 +253,12 @@ impl TableContent {
     /// # Errors
     ///
     /// Returns a [`MemoryQueryError`] when `progress` was canceled, there is too little memory, or the snapshot does not know yet what the rows need.
-    pub(crate) fn arrange(mut self, filter: RowFilter, sorting: ColumnSorting, progress: &AnalysisProgress) -> Result<TableRows, MemoryQueryError> {
+    pub(crate) fn arrange(mut self, mut filter: RowFilter, sorting: ColumnSorting, progress: &AnalysisProgress) -> Result<TableRows, MemoryQueryError> {
         self.prepare(progress)?;
+        filter.prepare();
+        if filter.texts.problem().is_some() {
+            return Ok(TableRows::new(self, filter, RowOrder::default()));
+        }
         let sorting = (self.kind().column(sorting.column).unwrap_or(TableColumn::Name), sorting.direction);
         let flat = |numbers| RowOrder::Flat(OrderedKeys::new(numbers));
         let order = match &self {
@@ -319,6 +326,7 @@ impl TableContent {
                     None => Arc::new(steps.heap.paths_to_roots(steps.object, progress)?),
                 };
                 steps.steps = paths.path(steps.place).unwrap_or_default().into();
+                steps.fields = field_names(&steps.heap, None, &steps.steps, progress)?.into();
                 steps.paths = Some(paths);
             }
         }
@@ -433,8 +441,9 @@ impl TableContent {
         let mut found = HashSet::new();
         let mut parents: BTreeMap<u32, u32> = BTreeMap::new();
         let mut waiting = top.to_vec();
+        let mut buffer = String::new();
         while let Some(number) = waiting.pop() {
-            if self.find(RowKey::Node(number), filter).is_some() {
+            if self.is_found(RowKey::Node(number), filter, &mut buffer) {
                 // What is above a row that was found before is there already.
                 let mut above = Some(number);
                 while let Some(row) = above.filter(|row| found.insert(*row)) {
@@ -457,8 +466,21 @@ impl TableContent {
     }
 }
 
-/// Returns the objects of `set` in `heap` whose address or type matches `filter`, sorted. While the retained sizes are not known, the own sizes take their
-/// place.
+/// Returns the place of each of `names` when they are sorted.
+fn name_ranks(names: &[TypeText]) -> Vec<usize> {
+    let mut by_name: Vec<usize> = (0..names.len()).collect();
+    by_name.sort_by_key(|place| names.get(*place).map(|name| (name.name.to_lowercase(), name.full_name.to_lowercase())));
+    let mut ranks = vec![0_usize; names.len()];
+    for (rank, place) in by_name.into_iter().enumerate() {
+        if let Some(own) = ranks.get_mut(place) {
+            *own = rank;
+        }
+    }
+    ranks
+}
+
+/// Returns the objects of `set` in `heap` whose address, type or text matches `filter`, sorted. While the retained sizes are not known, the own sizes take
+/// their place.
 ///
 /// # Errors
 ///
@@ -487,11 +509,13 @@ fn arranged_objects(
     } else {
         (0..to_number(heap.types().len())).map(|number| TypeText::of(heap, TypeNumber::new(number))).collect()
     };
-    let matching: Vec<bool> = names.iter().map(|name| filter.text.find(&name.name).is_some()).collect();
+    let matching: Vec<bool> = names.iter().map(|name| filter.find(&name.name).is_some()).collect();
     let place_of = |object: ObjectNumber| heap.type_of(object).map_or(usize::MAX, |number| to_place(number.get()));
-    let is_found = |object: ObjectNumber| {
-        let has_address = || heap.address_of(object).is_some_and(|address| filter.text.find(&format!("0x{address:X}")).is_some());
-        filter.text.is_empty() || matching.get(place_of(object)).copied().unwrap_or_default() || has_address()
+    let mut buffer = String::new();
+    let mut is_found = |object: ObjectNumber| {
+        let has_address = || heap.address_of(object).is_some_and(|address| filter.find(&format!("0x{address:X}")).is_some());
+        let is_named = filter.text.is_empty() || matching.get(place_of(object)).copied().unwrap_or_default() || has_address();
+        is_named || filter.texts.finds_text_of(heap, object, &mut buffer)
     };
     let mut found = room_for(objects.len())?;
     for object in objects {
@@ -503,14 +527,7 @@ fn arranged_objects(
         }
     }
     if column == TableColumn::Name {
-        let mut by_name: Vec<usize> = (0..names.len()).collect();
-        by_name.sort_by_key(|place| names.get(*place).map(|name| (name.name.to_lowercase(), name.full_name.to_lowercase())));
-        let mut ranks = vec![0_usize; names.len()];
-        for (rank, place) in by_name.into_iter().enumerate() {
-            if let Some(own) = ranks.get_mut(place) {
-                *own = rank;
-            }
-        }
+        let ranks = name_ranks(&names);
         let rank_of = |number: &u32| ranks.get(place_of(ObjectNumber::new(*number))).copied().unwrap_or(usize::MAX);
         found.sort_by(|left, right| in_direction(rank_of(left).cmp(&rank_of(right)), direction));
     }

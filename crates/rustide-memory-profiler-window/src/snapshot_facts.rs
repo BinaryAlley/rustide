@@ -1,7 +1,7 @@
 //! What the tile of a snapshot says, as values and as state (MEMPROF-030, MEMPROF-033, MEMPROF-034, MEMPROF-141).
 
 use rustide_user_interface::group_digits;
-use rustide_workspace::{MemorySnapshot, MemorySnapshotError, MemorySnapshotProgress, MemorySnapshotStage, MemorySnapshotState};
+use rustide_workspace::{KeptHeap, MemorySnapshot, MemorySnapshotError, MemorySnapshotProgress, MemorySnapshotStage, MemorySnapshotState};
 use serde_json::{Value, json};
 
 use crate::profiled_session::sentence;
@@ -80,6 +80,8 @@ pub(crate) fn progress_text(progress: &MemorySnapshotProgress) -> String {
         MemorySnapshotStage::Starting => "Asking the program for its objects".to_owned(),
         MemorySnapshotStage::Collecting => "The program collects its garbage".to_owned(),
         MemorySnapshotStage::Telling => format!("The program stands still and tells its objects: {} so far", group_digits(&progress.object_count.to_string())),
+        MemorySnapshotStage::WritingDump => "The program stands still while its memory is written to a file".to_owned(),
+        MemorySnapshotStage::ReadingDump => format!("Reading the memory of the program: {} objects so far", group_digits(&progress.object_count.to_string())),
         MemorySnapshotStage::ReadingObjects => format!("Reading the objects{percent}"),
         MemorySnapshotStage::CountingTypes => format!("Counting the types{percent}"),
         MemorySnapshotStage::LinkingObjects => format!("Linking the objects{percent}"),
@@ -150,6 +152,8 @@ pub(crate) fn snapshot_state(snapshot: &MemorySnapshot, before: Option<SnapshotS
         "notKeptBecause": snapshot.storage_error().map(|error| sentence(error)),
         "standstill": standstill_text(snapshot),
         "leftOut": left_out_text(snapshot),
+        "hasContents": snapshot.heap().map(KeptHeap::has_contents),
+        "missingContentBytes": snapshot.heap().and_then(KeptHeap::missing_bytes),
         "sizes": sizes.map(|known| json!({
             "processBytes": known.process_bytes,
             "heapBytes": known.heap_bytes,
@@ -174,6 +178,8 @@ const fn stage_name(stage: MemorySnapshotStage) -> &'static str {
         MemorySnapshotStage::Starting => "starting",
         MemorySnapshotStage::Collecting => "collecting",
         MemorySnapshotStage::Telling => "telling",
+        MemorySnapshotStage::WritingDump => "writingDump",
+        MemorySnapshotStage::ReadingDump => "readingDump",
         MemorySnapshotStage::ReadingObjects => "readingObjects",
         MemorySnapshotStage::CountingTypes => "countingTypes",
         MemorySnapshotStage::LinkingObjects => "linkingObjects",

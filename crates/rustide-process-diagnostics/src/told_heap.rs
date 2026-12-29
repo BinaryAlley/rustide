@@ -1,6 +1,9 @@
 //! The [`ToldHeap`] and [`HeapFileSummary`] types.
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use crate::{HeapBlocks, HeapSnapshotError, address_length::AddressLength, temporary_file::TemporaryFile};
 
@@ -38,6 +41,22 @@ impl ToldHeap {
     /// Creates the heap that is in `file` as `summary` says, for which the program stood still as long as `standstill`.
     pub(crate) const fn new(file: TemporaryFile, summary: HeapFileSummary, standstill: Duration) -> Self {
         Self { file, summary, standstill }
+    }
+
+    /// Takes over the file at `path`, into which the reader of dumps has written a heap in the same form (MEMPROF-113). The addresses of the program have
+    /// `address_length` bytes, there are `object_count` objects with `reference_count` references, and the program stood still as long as `standstill`. None of
+    /// this is believed: whoever reads the file finds out when it is not so.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HeapSnapshotError::FileFailed`] when there is no such file, or no addresses with that length.
+    pub fn from_dump(path: PathBuf, address_length: u32, (object_count, reference_count): (u64, u64), standstill: Duration) -> Result<Self, HeapSnapshotError> {
+        let (length, file) = TemporaryFile::existing(path)?;
+        let address_length = AddressLength::from_bytes(address_length)
+            .map_err(|_| HeapSnapshotError::FileFailed { reason: "its addresses have an impossible length".to_owned() })?;
+        // No collection was told, and nobody follows the objects of a dump.
+        let summary = HeapFileSummary { length, start: 0, collection_number: 0, address_length, object_count, reference_count };
+        Ok(Self { file, summary, standstill })
     }
 
     /// Returns where the file is.

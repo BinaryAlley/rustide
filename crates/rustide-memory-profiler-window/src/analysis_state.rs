@@ -25,8 +25,8 @@ use crate::{
     type_text::TypeText,
 };
 
-/// Why the column Field is empty (MEMPROF-112).
-const NO_FIELD_NAMES: &str = "The names of the fields are missing, because the runtime does not tell them.";
+/// Why the column Field is empty in a snapshot without contents (MEMPROF-112), behind another sentence.
+const NO_FIELD_NAMES: &str = " The names of the fields are missing, because the runtime does not tell them.";
 
 impl MemoryAnalysis {
     /// Returns the name of the snapshot `id`.
@@ -82,15 +82,16 @@ impl MemoryAnalysis {
         let shown = self.object()?;
         let type_name = shown.type_text(shown.object()).map_or_default(|text| text.full_name);
         let object = format!("the object {} of the type {type_name}", shown.address_text(shown.object()));
+        let missing = if shown.heap().has_contents() { "" } else { NO_FIELD_NAMES };
         Some(match view {
-            ProfilerView::Table(TableKind::RefersTo) => format!("What {object} refers to in {name}. {NO_FIELD_NAMES}"),
-            ProfilerView::Table(TableKind::ReferredToBy) => format!("What refers to {object} in {name}. {NO_FIELD_NAMES}"),
+            ProfilerView::Table(TableKind::RefersTo) => format!("What {object} refers to in {name}.{missing}"),
+            ProfilerView::Table(TableKind::ReferredToBy) => format!("What refers to {object} in {name}.{missing}"),
             ProfilerView::Table(TableKind::PathSteps) => {
                 let found = self.path_place().map_or_default(|(place, count)| {
                     let digits = |value: usize| group_digits(&value.to_string());
                     format!("Path {} of {}. ", digits(place.saturating_add(1)), digits(count))
                 });
-                format!("{found}A shortest way from {object} to a root in {name}, one for each object that a root holds. {NO_FIELD_NAMES}")
+                format!("{found}A shortest way from {object} to a root in {name}, one for each object that a root holds.{missing}")
             }
             ProfilerView::Table(TableKind::MergedPaths) => format!("All shortest ways from {object} to the roots in {name}, merged where they meet."),
             _ => format!("What holds {object} in {name}."),
@@ -222,17 +223,33 @@ impl MemoryAnalysis {
         self.object().filter(|_| self.view() == Some(ProfilerView::WhatHoldsIt))
     }
 
-    /// Returns `part` of the rows of the table in view, or of the paths in What Holds It (MEMPROF-141).
-    pub(crate) fn rows_state(&self, part: StatePart) -> Value {
+    /// Returns `part` of the rows of the table in view, or of the paths in What Holds It (MEMPROF-141). `withheld` is what an agent is told that may not read
+    /// the texts in the memory of a program: it gets neither these nor the rows of a filter that has looked through them (MEMPROF-144).
+    pub(crate) fn rows_state(&self, part: StatePart, withheld: Option<&str>) -> Value {
         if let Some(object) = self.shown_object() {
             return object.rows_state(part);
         }
         let Some(table) = self.table() else { return Value::Null };
+        let kind = table.kind().name();
+        if let Some(reason) = withheld.filter(|_| table.tells_texts()) {
+            return json!({ "table": kind, "withheld": reason });
+        }
         let rows = table.rows();
+        let row_state = |position| {
+            let mut state = rows.state_at(position)?;
+            if let (Value::Object(fields), Some(text), None) = (&mut state, rows.text_at(position), withheld) {
+                fields.insert("text".to_owned(), text.into());
+            }
+            Some(state)
+        };
         let positions = (0..rows.row_count()).skip(part.start()).take(part.count());
-        let shown = part.read_items(positions.filter_map(|position| rows.state_at(position)));
+        let shown = part.read_items(positions.filter_map(row_state));
         let selected = table.selected().map(RowKey::text);
-        json!({ "table": table.kind().name(), "rows": shown, "firstRow": part.start(), "rowCount": rows.row_count(), "selectedRow": selected })
+        let mut state = json!({ "table": kind, "rows": shown, "firstRow": part.start(), "rowCount": rows.row_count(), "selectedRow": selected });
+        if let (Value::Object(fields), Some(reason), true) = (&mut state, withheld, table.has_texts()) {
+            fields.insert("texts".to_owned(), json!({ "withheld": reason }));
+        }
+        state
     }
 }
 

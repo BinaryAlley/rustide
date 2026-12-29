@@ -5,7 +5,7 @@ use std::{mem, sync::Arc};
 use gpui::App;
 use rustide_heap_snapshot::AnalysisProgress;
 use rustide_user_interface::{ColumnSorting, ListRows as _, ListSelection, SelectionChange, drop_in_background};
-use rustide_workspace::MemoryQueryError;
+use rustide_workspace::{KeptHeap, MemoryQueryError};
 use serde_json::{Value, json};
 
 use crate::{
@@ -19,6 +19,10 @@ use crate::{
     table_rows::{RowKey, TableRows},
     type_groups::TypeGrouping,
 };
+
+/// What is said when nothing was found and the texts were not looked through, because of MEMPROF-144.
+const TEXTS_LEFT_OUT: &str =
+    "Nothing matches the filter. An AI agent that may not read the texts of strings has set it, so these were not looked through. Type it again to do that.";
 
 /// One of the tables of a document, with what the user has set in it. Its rows are worked out in the background; until then the old ones stay (MEMPROF-130).
 #[derive(Debug)]
@@ -126,9 +130,49 @@ impl ShownTable {
         self.content = content;
     }
 
-    /// Filters it by `text`.
-    pub(crate) fn set_filter(&mut self, text: &str) {
+    /// Filters it by `text`. The texts of strings are looked through too when it has any and whoever does this `may_read` them (MEMPROF-144).
+    pub(crate) fn set_filter(&mut self, text: &str, may_read: bool) {
         self.filter.text = NameFilter::new(text);
+        self.filter.texts.looks_in_texts = may_read && self.has_texts();
+    }
+
+    /// Returns whether its rows are objects among which can be strings with their texts, so that the filter finds these too (MEMPROF-062).
+    pub(crate) fn has_texts(&self) -> bool {
+        // The steps of a path are all shown whatever the filter is.
+        let is_of_objects = matches!(self.kind(), TableKind::Objects | TableKind::RefersTo | TableKind::ReferredToBy | TableKind::MergedPaths);
+        is_of_objects && self.content.heap().is_some_and(KeptHeap::has_contents)
+    }
+
+    /// Returns whether the filter is a regular expression.
+    pub(crate) const fn is_expression(&self) -> bool {
+        self.filter.texts.is_expression
+    }
+
+    /// Makes the filter a regular expression or takes that back, for somebody who `may_read` the texts of strings.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it has no texts.
+    pub(crate) fn toggle_expression(&mut self, may_read: bool) -> Result<(), String> {
+        self.check_has_texts()?;
+        self.filter.texts.is_expression = !self.filter.texts.is_expression;
+        self.filter.texts.looks_in_texts = may_read;
+        Ok(())
+    }
+
+    /// Checks that a regular expression can be used in it.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it has no texts.
+    pub(crate) fn check_has_texts(&self) -> Result<(), String> {
+        let missing = "Regular expressions are only for tables of objects in a snapshot with contents.";
+        if self.has_texts() { Ok(()) } else { Err(missing.to_owned()) }
+    }
+
+    /// Returns whether what is known of its rows tells something of the texts of strings (MEMPROF-144). The rows can still be those of the filter before.
+    pub(crate) fn tells_texts(&self) -> bool {
+        self.filter.tells_texts() || self.rows.tells_texts()
     }
 
     /// Returns what the menu beside the filter does with `kind`.
@@ -280,6 +324,12 @@ impl ShownTable {
         if !self.has_rows {
             return Some("The rows are being worked out...");
         }
+        if let Some(problem) = self.rows.problem() {
+            return Some(problem);
+        }
+        if self.has_texts() && !self.filter.text.is_empty() && !self.filter.texts.looks_in_texts {
+            return Some(TEXTS_LEFT_OUT);
+        }
         Some(match (self.filter.is_empty(), self.kind()) {
             (false, _) => "Nothing matches the filter.",
             (true, TableKind::Programs) => "No .NET program was found that Rustide can attach to.",
@@ -298,6 +348,8 @@ impl ShownTable {
         json!({
             "kind": self.kind().name(),
             "filter": self.filter.text.text(),
+            "isExpression": self.has_texts().then_some(self.is_expression()),
+            "looksInTexts": self.has_texts().then_some(self.filter.texts.looks_in_texts),
             "kinds": self.filter.kinds.state(),
             "grouping": self.grouping().map(TypeGrouping::name),
             "sorting": self.kind().is_sortable().then(|| json!({ "column": self.sorting.column, "direction": self.sorting.direction.name() })),

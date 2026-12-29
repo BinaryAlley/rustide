@@ -142,9 +142,6 @@ fn is_implemented_when_a_view_is_not_built_should_be_false() {
         "memory-profiler.group-by-interface",
         "memory-profiler.filter-value-types",
         "memory-profiler.filter-solution-types",
-        "memory-profiler.open-equal-strings",
-        "memory-profiler.open-nearly-empty-arrays",
-        "memory-profiler.open-event-handlers",
         "memory-profiler.open-bindings",
     ];
 

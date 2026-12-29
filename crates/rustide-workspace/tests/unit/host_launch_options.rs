@@ -192,6 +192,21 @@ fn command_when_the_options_are_for_projects_should_add_the_mode() {
     assert_eq!(for_projects_after_tests.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "projects"]);
 }
 
+/// Covers MEMPROF-113: a dump is read in a process of its own, started by the same program in a sixth mode.
+#[test]
+fn command_when_the_options_are_for_dumps_should_add_the_mode() {
+    // Arrange
+    let options = HostLaunchOptions::new(PathBuf::from("custom-dotnet"), PathBuf::from("host/Rustide.Host.dll"));
+
+    // Act
+    let (for_dumps, for_dumps_after_packages) = (options.clone().for_dumps().command(), options.for_packages().for_dumps().command());
+
+    // Assert
+    assert_eq!(for_dumps.get_program(), "custom-dotnet");
+    assert_eq!(for_dumps.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "dump"]);
+    assert_eq!(for_dumps_after_packages.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "dump"]);
+}
+
 /// Covers NUGET-045: packages are asked about in a process of its own, started by the same program in a fifth mode.
 #[test]
 fn command_when_the_options_are_for_packages_should_add_the_mode() {

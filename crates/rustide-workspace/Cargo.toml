@@ -39,6 +39,7 @@ xxhash-rust.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
+rustide-heap-snapshot = { workspace = true, features = ["fixtures"] }
 rustide-platform = { workspace = true, features = ["fixtures"] }
 rustide-testkit.workspace = true
 rustide-workspace = { path = ".", features = ["fixtures"] }

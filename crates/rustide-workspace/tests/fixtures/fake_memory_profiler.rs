@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    fmt, io,
+    fmt, fs, io,
     path::Path,
     sync::Arc,
     time::{Duration, SystemTime},
@@ -11,13 +11,14 @@ use std::{
 use parking_lot::{Condvar, Mutex};
 use rustide_platform::RuntimeProgram;
 use rustide_process_diagnostics::{
-    ProcessDiagnosticsError, SurvivalEvent,
+    HeapSnapshotError, ProcessDiagnosticsError, SurvivalEvent,
     fixtures::{FakeHeapRuntime, FakeMeasuredProcess},
 };
 use tempfile::TempDir;
 
 use crate::{
-    MemoryComparisonState, MemoryProfiler, MemorySession, MemorySnapshotState, ProfiledProgram,
+    MemoryComparisonState, MemoryProfiler, MemorySession, MemorySnapshotState, ProfiledProgram, WorkspaceError,
+    fixtures::FakeDump,
     memory_tools::{MemoryTools, ProcessMemory, TellSurvival},
 };
 
@@ -95,6 +96,10 @@ struct ComputerContent {
     survival_limit: Option<Duration>,
     /// How many objects and references all snapshots have at most.
     maximum: Option<(u64, u64)>,
+    /// What a host reads from each dump. Without it no runtime writes one.
+    dump: Option<FakeDump>,
+    /// Whether a runtime has written a dump.
+    has_written_dump: bool,
 }
 
 impl FakeMemoryProfiler {
@@ -173,6 +178,16 @@ impl FakeMemoryProfiler {
         self.computer.content.lock().maximum = Some((objects, references));
     }
 
+    /// Lets every runtime write a dump when it is asked for one, from which a host reads `dump`.
+    pub fn set_dump(&self, dump: FakeDump) {
+        self.computer.content.lock().dump = Some(dump);
+    }
+
+    /// Returns whether a runtime has written a dump.
+    pub fn has_written_dump(&self) -> bool {
+        self.computer.content.lock().has_written_dump
+    }
+
     /// Holds back the answer to the question about the memory that is the `number`th from now on, counted from one.
     pub fn hold_memory_question(&self, number: usize) {
         self.computer.content.lock().questions_until_hold = Some(number.saturating_sub(1));
@@ -218,6 +233,7 @@ impl FakeMemoryProfiler {
     pub fn start(&self) -> MemoryProfiler {
         let of = || Arc::clone(&self.computer);
         let (runtimes, programs, files, processes, memory) = (of(), of(), of(), of(), of());
+        let (dumps, hosts) = (of(), of());
         let (measured, collecting, ending, listeners, drive) = (of(), of(), of(), of(), of());
         let standard = MemoryTools::default();
         let mut tools = MemoryTools {
@@ -235,6 +251,12 @@ impl FakeMemoryProfiler {
             start_measuring: Box::new(move |process_id, clock| measured.measured(process_id).start_for_memory(clock)),
             collect_garbage: Box::new(move |process_id| collecting.collect_garbage(process_id)),
             end_program: Box::new(move |process_id, is_replaced| ending.stop_program(process_id, is_replaced)),
+            write_dump: Box::new(move |_, _, path, is_canceled| dumps.write_dump(path, is_canceled)),
+            spawn_dump_reader: Box::new(move || {
+                let dump = hosts.content.lock().dump.clone();
+                dump.ok_or_else(|| WorkspaceError::HostStartFailed { reason: "there is no host for dumps".to_owned() })?.start_host()
+            }),
+            dump_silence_limit: standard.dump_silence_limit,
             running_programs: Box::new(move || programs.running_programs()),
             entry_assembly: Box::new(move |process_id| files.content.lock().entry_assemblies.get(&process_id).cloned()),
             process_memory: Box::new(move |process_id| {
@@ -331,6 +353,17 @@ impl FakeComputer {
         let answers = &mut self.content.lock().free_space;
         let next = if answers.len() > 1 { answers.pop_front() } else { answers.front().copied() };
         next.unwrap_or(u64::MAX)
+    }
+
+    /// Writes a dump to `path`, if the runtimes do that, and returns how long that has taken.
+    fn write_dump(&self, path: &Path, is_canceled: &dyn Fn() -> bool) -> Result<Option<Duration>, HeapSnapshotError> {
+        let mut content = self.content.lock();
+        if content.dump.is_none() {
+            return Err(HeapSnapshotError::Runtime { error: ProcessDiagnosticsError::RuntimeRefused { code: 1 } });
+        }
+        fs::write(path, FakeDump::DUMP_BYTES)?;
+        content.has_written_dump = true;
+        Ok((!is_canceled()).then_some(Duration::from_millis(5)))
     }
 
     /// Returns the running programs.

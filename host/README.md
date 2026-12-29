@@ -83,13 +83,25 @@ NuGet is not shipped with the host: it is the one of the .NET SDK, like MSBuild 
 
 An encrypted password in a configuration file can only be read on Windows, by the user who wrote it. Everywhere else, asking that source fails with a message that says so.
 
+## Reading the dump of a program
+
+Started with the argument `dump`, the host reads the dump of one .NET program (MEMPROF-113 and MEMPROF-114 in `specs/debugger/memory-profiler.md`), so that a broken dump harms nothing else:
+
+1. The host announces itself and waits for one `readDumpRequest`. It ignores a second one and any other request, with a line on standard error.
+2. It opens the dump with ClrMD and checks that it is from a computer like this one (`DumpWork`).
+3. It looks for the part of the runtime that explains its memory (`RuntimePart`), but only where runtimes are installed on this computer, because that part is native code: never at a path that the dump names, and never on the net (`NoFileLocator`). When none belongs to the runtime, the answer names the version.
+4. It goes through the heap once (`HeapTelling`) and writes three new files that only the user can read (`NewFile`): the types, objects, references and roots in blocks like those of the events of a runtime (`HeapRecords`), the bytes of the objects (`ObjectContents`), and where the fields of each type are in them (`TypeLayouts`).
+5. It sends the response, which is the last message, and exits with code 0 when its input is closed. If the input is closed before, it stops first.
+
+A dump can hold every secret of a program. So no answer and no diagnostics quote it, not even in what went wrong. The frontend believes nothing in the three files either, and ends a host that hangs.
+
 ## The .NET SDK that the host uses
 
 The .NET runtime looks for SDKs in the places that a `global.json` names, and takes the file that counts for the current folder of the process. All modes therefore run in the folder of the host, and `EndOfSdkSearch.json` lies there under the name `global.json`: it is empty, and the search ends at the nearest file. When it is missing and another one above the host counts, `RequestedSdk` finds that out and no SDK is looked for.
 
 ## Layout
 
-- `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds the evaluation of projects with MSBuild and finds their empty folders, `Building/` holds the build mode, `Testing/` holds the test mode, `Projects/` holds the mode for listing kinds of projects and creating a project, `Packages/` holds the mode for packages, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.
+- `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds the evaluation of projects with MSBuild and finds their empty folders, `Building/` holds the build mode, `Testing/` holds the test mode, `Projects/` holds the mode for listing kinds of projects and creating a project, `Packages/` holds the mode for packages, `Dumps/` holds the mode for dumps, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.
 - `Rustide.ConsoleHook/` is no part of the host, but is built and published beside it. The .NET runtime of a debugged console program loads it before any code of the program, and it moves the program into the console window that Rustide has opened. It must never keep a program from running, so it needs only what every program needs, `System.Runtime` in the version of .NET Core 3.0, which is the first that runs startup hooks. That is why it calls Windows for what .NET could do as well.
 - `Rustide.Host.WorkerLogging/` is the only code of ours that MSBuild loads into its worker processes, so it targets the oldest .NET version and the oldest MSBuild whose SDKs we support. It includes `QuietTasks`, the list of tasks that do not count as work. A new task of the .NET SDK that runs in a build with nothing to do has to be added there, or every project counts as built.
 - `Rustide.Host.Tests/` holds the xUnit tests: the exact wire format, hostile input, end-to-end evaluation of projects written into a temporary folder, builds of such projects with the real program, finding and running the tests of a built sample solution with it, listing kinds of projects and creating projects with it, and asking a small package source of its own on this computer.

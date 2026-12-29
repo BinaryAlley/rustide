@@ -354,6 +354,10 @@ Each stage is useful by itself.
   The snapshot comes into the session with **Add from File** in the bar of the session, by `memory-profiler.add-file`, and is
   a tile like the others. The events of the runtime tell no assembly, so types are the same when their full names are, and a
   type without a name is never the same as another. The one that was taken first is the older one (decision, 2026-12-29).
+  A snapshot with contents is compared with one without in the same way, also within a session. Only the first knows the
+  types around a nested type, so both are compared by the name that the events tell (MEMPROF-053). When several types of one
+  snapshot have that name, such as `Entry<string>` in two collections, nobody can tell which is which, and each of them has a
+  row of its own (decision, 2026-12-29).
 
 ### One snapshot: the list of types
 
@@ -412,6 +416,8 @@ Each stage is useful by itself.
   first the object itself is selected (decision). The wheel
   scrolls the drawing up and down, with Shift sideways (documented P13). In stage 1 the names of the fields along the
   arrows are missing, except for static fields, because the runtime does not tell them (MEMPROF-112); a line below the drawing says so.
+  In a snapshot with contents the name of the field stands beside each arrow, or the place in an array, such as `[3]`, and there
+  is no such line. The example paths of Similar Retention have no names and say where they are (decision, 2026-12-29).
 
 ### Moving through a snapshot
 
@@ -439,6 +445,12 @@ Each stage is useful by itself.
   (documented P8). In stage 1 the objects of one type have nothing else to be found by, so their filter finds parts of
   the address already; and when the name of a type does not match, its namespace is searched (decision). The list of
   running programs is filtered by name or process number.
+  Texts are looked through in the tables of objects of a snapshot with contents: Objects, Refers To, Referred To By and the
+  merged paths. The whole text counts, capitals do not, and `*` stands for any text, also over the ends of lines. A button
+  beside the box, "Use Regular Expressions", which only these tables have, and `memory-profiler.use-regular-expressions`
+  make what is typed a regular expression; the names of the types and the addresses have to match it then too, `^` and `$`
+  stand for the ends of lines, and an expression that is wrong has its problem in the place of the rows. The rows show what
+  was found in the part of the text that they have (MEMPROF-084) (decisions, 2026-12-29).
 - **MEMPROF-063** (stage 2) — **Open What It Retains** (documented P5 to P9), a button in the block of the present subject
   (picture P22) and in the context menu of a row, opens the set of everything that would be freed with it, as a list of
   types.
@@ -483,10 +495,21 @@ Each stage is useful by itself.
   | Waiting for a finalizer | objects that only the queue of finalizers still holds (documented P3) | the kind of the root |
   | Bindings of WPF | objects held by the lists of bindings, watched properties and names that WPF keeps, four kinds in the product (documented P3) | names of fields |
 
+  Details (decisions, 2026-12-29): the first three need a snapshot with contents (MEMPROF-106); one without says in one line how
+  to get such a snapshot. They are looked for after the figures of the rings, in the background and with a percentage. The list
+  beside each has the columns Wasted, or Retained, and Count, or Elements; what it does not name is a line with how many more
+  there are. A text is shown in quotation marks with its first 100 characters. An array counts elements, not bytes, as zero,
+  because small numbers have zeros in them too. A handler is a delegate, and what it points to is the object in its field
+  `_target`; an object counts when no root holds it and everything else that refers to it is there only because of it, and a
+  delegate itself never counts. Memory that the dump did not have reads as zeros. The commands are
+  `memory-profiler.open-equal-strings`, with the number of a group or for all, `memory-profiler.open-nearly-empty-arrays` and
+  `memory-profiler.open-event-handlers`.
+
 - **MEMPROF-068** (stage 2) — **How full the heap is** (documented P4; pictures P1, P4). One row each for generation 1,
   generation 2, large, pinned and frozen objects: how many stretches it has, total size, pinned, used and free, and below
   it a bar of that length in which each piece is drawn at its place in one of three colors. The heading opens Generations
-  for all objects. The links Pinned Objects and, for a dump, Objects That Nothing Holds open those sets (documented P4).
+  for all objects. The links Pinned Objects and, for a dump, Objects That Nothing Holds open those sets (documented P4), the
+  second by `memory-profiler.open-not-held` (decision, 2026-12-29).
   From events, pinned means held by a pinning handle or a pinned local variable (N3). They do not tell the frozen objects
   apart, so these are in the row Other of MEMPROF-077 and have none here (decision).
 
@@ -535,7 +558,13 @@ Each stage is useful by itself.
   Field, Type, Address, References, Bytes and Retained Bytes; above them its simple fields with their values, which can be
   copied. Rows can be opened like a tree (decision). An array shows its elements in groups of 1,000 (decision). So does any
   object with more references than that. Several references to one object are one row with their number. Type is the first
-  column, because it has the arrows of the tree. Until stage 4 the column Field is empty, and the text says why (decisions).
+  column, because it has the arrows of the tree. In a snapshot without contents the column Field is empty, and the text says why
+  (decisions). Of several fields that refer to the same object the first is named (decision, 2026-12-29).
+  A field that refers to a string stands above the table too, with the beginning of the text, and so does one that refers to
+  nothing, because that is in no table. For an array these are its elements, unless they are references. Eight rows are in
+  view, and the others are scrolled to. A link in each row, and `memory-profiler.copy-value`, copies the value, of a text
+  all of it; it is not put into the history of the clipboard, because it can be a secret. An object without such values has
+  only the table (decisions, 2026-12-29).
 - **MEMPROF-082** (stage 2) — **Referred To By** (documented P12): the objects that point to it, with the same columns. More
   than 10,000 are cut off, with a line that says how many there are (decision).
 - **MEMPROF-083** (stage 2) — **Paths** has two forms (documented P13). One by One shows the shortest path from one root at a
@@ -544,6 +573,12 @@ Each stage is useful by itself.
   directly has one path, whose last row names the first of them and how many there are beside it (decision).
 - **MEMPROF-084** (stage 4) — **Values** are those at the moment of the snapshot (documented P12). Strings show their first
   1,000 characters, and more on demand (decision).
+  The text of a string that is open stands above its table in Refers To, with the number of its characters; "Show more", and
+  `memory-profiler.show-more-text`, adds 1,000, and a link copies all of it. In the tables of objects and in Paths a string has
+  the first 100 characters of its text behind the name of its type, in one line and in quotation marks (decisions, 2026-12-29).
+  An agent reads the values of the open object in parts in the state `memory-profiler.values` (MEMPROF-144): the fields with
+  their names, the elements of an array, or the characters of a string. A reference has the address and the type of its object,
+  and the first 1,000 characters when that is a string (decision, 2026-12-29).
 
 ### Allocations
 
@@ -629,12 +664,25 @@ Each stage is useful by itself.
   so (N6 for the versions; decision).
 - **MEMPROF-104** (stage 4) — **Dumps** of a process open as a snapshot (documented P19): from Windows, Linux and, from .NET 5
   on, macOS (N8). Rustide makes a file of its own from it, once, and then no longer needs the dump. A dump that holds no
-  heap is refused (N8, "Mini" and "Triage").
+  heap is refused (N8, "Mini" and "Triage"). A dump that the user opens stays as it is. The session has no program then, as
+  one from a file (MEMPROF-102), and how long the program stood still is not known (decision, 2026-12-29).
+  A file that ends with `.dmp` opens like any other file and by `memory-profiler.open-file`; its document says how far the
+  reading is and shows the overview when it has ended. A dump cannot be added to a session: its snapshot is saved to a file
+  first, and that is added (decision, 2026-12-29).
 - **MEMPROF-105** (stage 4) — **In a dump nothing was collected before**, so it has objects that nothing holds. They are left out
-  of all numbers and are a set of their own (documented P4, P19; the numbers are a decision).
+  of all numbers and are a set of their own (documented P4, P19; the numbers are a decision). Only how full the parts of the
+  heap are counts them, because it is about the heap itself. What is held is known only after the objects were linked, so a
+  snapshot from a dump can be opened only then (decision, 2026-12-29).
 - **MEMPROF-106** (stage 4) — **Take Snapshot with Contents**, below an arrow at Take Snapshot, makes a dump of the program with
   its heap, turns it into a snapshot and deletes the dump (decision). Its description says that the texts and values of the
-  program are in the file.
+  program are in the file. The arrow opens a menu with both kinds of snapshots, by `memory-profiler.open-taking-menu`; the
+  row for the one with contents names the texts and values, and its tooltip is that description (decision, 2026-12-29).
+  The runtime itself writes the dump, asked over the connection of MEMPROF-110, into the folder of
+  MEMPROF-100. Before that at least twice the private bytes of the program and 1 GB more have to be free on the drive. Nobody
+  can tell the runtime to stop: after a cancellation Rustide waits up to 30 seconds for it, and what is left then goes at the next
+  start. A runtime whose file does not grow for 300 seconds, and a reader that says nothing for 60 seconds, have failed. The
+  command is `memory-profiler.take-snapshot-with-contents`, with the argument of `memory-profiler.take-snapshot`
+  (decisions, 2026-12-29).
 
 ### What the runtime tells and what it does not
 
@@ -668,11 +716,17 @@ Each stage is useful by itself.
 - **MEMPROF-113** (stage 4) — **Dumps are read in a separate .NET process** with ClrMD (MIT, N10), which gives fields with names
   and values, strings, arrays, delegates, the kinds of roots and the generations. It is a mode of the program in `host/`,
   like the ones for builds and tests, never the language host itself, so that a broken dump harms nothing else. It sends
-  what MEMPROF-120 needs; texts and values are asked for by object (decision).
+  what MEMPROF-120 needs (decision). It writes that into three files in the folder of MEMPROF-100, which only the user can
+  read: the objects as the runtime tells them, the bytes of the objects, and where the fields of each type are. The messages have
+  only counts and lengths, never a text of the program. Rustide checks the files as it checks events, works out the texts and
+  values of an object from its bytes when they are looked at, and deletes the files as soon as they are in the snapshot
+  (decision, 2026-12-29).
 - **MEMPROF-114** (stage 4) — **Reading a dump needs a part of the runtime that made it**, and a reader of the same processor
   architecture (N10). Rustide looks for that part beside the runtimes installed on this computer. Only on Windows can it be
   loaded from Microsoft's server (N10), and Rustide asks before it does. Otherwise it names the version that is missing
   (decision).
+  Loading it from the server is not built yet: Rustide uses only the parts of installed runtimes with the same first two numbers
+  of the version, the newest first, and otherwise names the version (2026-12-29).
 - **MEMPROF-115** (all stages) — **Where it works**:
 
   | Program | Events (stage 1) | Dump (stage 4) |
@@ -720,7 +774,7 @@ Each stage is useful by itself.
   All roots hang below one that is made up, and an object that two of them hold is directly below it (decision).
 - **MEMPROF-123** (stage 2) — **The file** begins with a name, a version and a table of its parts, each with its place, length,
   number of entries and a checksum. An unknown version is refused; an unknown part is skipped (decision).
-  The format is that of ADR 0009.
+  The format is that of ADR 0009. A file with the texts and values of a program has version 2, any other version 1.
 - **MEMPROF-124** (stage 1 for the stream, stage 2 for files) — **Nothing that arrives is believed**, neither from a program nor
   from a file (decision; as `rustide-process-diagnostics` does). Every place and length is checked against the size of the
   file before it is used, every number of an object or a type against how many there are; the starts of references must
@@ -828,13 +882,20 @@ Each stage is useful by itself.
   `mcp.allow-read-program-memory`: values of fields, texts of strings, elements of arrays, and everything worked out from
   them, such as the texts in Equal strings or how many objects a filter by text finds (ADR 0006, point 6; decision). The
   memory of a program can hold passwords and the data of people. Without it an agent is told that this is withheld and by
-  which permission.
+  which permission. The state `memory-profiler.values` tells types too, so it needs Read Program Output as well. Saving a
+  snapshot that has contents to a file needs the permission too, because the agent could read the file. Taking one needs only
+  Run Programs, because it tells the agent no text (decision, 2026-12-29).
+  Such an agent may filter: its filter goes by names and addresses and leaves the texts out, and when nothing is found, the
+  message says that. While the filter of somebody else has looked through the texts, the state `memory-profiler.rows` has
+  `withheld` in the place of the rows and their number, the message of the table is withheld, and commands about a row of that
+  table are refused in the same words whether there is such a row or not. Otherwise its rows have no texts, and the
+  field `texts` says so and names the permission (decisions, 2026-12-29).
 - **MEMPROF-145** (stage 1) — **Running programs that an agent sees**, with Read Program Output: name, number and start time,
   never the command line, which can hold secrets, nor the folder of the program (decision). MEMPROF-011 shows none to a
   person either.
 - **MEMPROF-146** (stage 2) — **Files of an agent** are only in the folders it may use, for opening and saving (AGENTS.md rule
   63). The folder of MEMPROF-101 is closed to it as a folder; it reaches those snapshots through the commands (decision).
-  A path that a command gets has to end with `.rtsnapshot` (decision, 2026-12-29).
+  A path that a command gets has to end with `.rtsnapshot`, or for `memory-profiler.open-file` with `.dmp` (decision, 2026-12-29).
 
 - **MEMPROF-147** (stage 1) — **What each command needs from an agent** (decision, 2026-12-25). The permission is looked at before
   anything else, so a refusal is the same whatever the arguments are and whatever is open (MCPOPTIONS-040).
@@ -842,9 +903,11 @@ Each stage is useful by itself.
   | Commands | For an agent |
   |---|---|
   | `debug.memory-profiler`, `memory-profiler.refresh-programs`, `memory-profiler.move-splitter`, the commands for columns (MEMPROF-007) | harmless: they give away nothing |
-  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot`, `memory-profiler.collect-garbage`, `memory-profiler.snapshot-on-condition`, `memory-profiler.set-condition`, `memory-profiler.cancel-condition`, `memory-profiler.start-condition`, `memory-profiler.stop-condition`, `memory-profiler.end-program` and the answer "End Program" to its question | Run Programs |
+  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.take-snapshot-with-contents`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot`, `memory-profiler.collect-garbage`, `memory-profiler.snapshot-on-condition`, `memory-profiler.set-condition`, `memory-profiler.cancel-condition`, `memory-profiler.start-condition`, `memory-profiler.stop-condition`, `memory-profiler.end-program` and the answer "End Program" to its question | Run Programs |
   | `memory-profiler.delete-snapshot`; the answer "Delete" to its question; the answer that closes a document with its snapshots | Delete Files; before exiting also Exit Rustide |
   | `memory-profiler.work-out-retained-sizes` | not possible, user only |
+  | `memory-profiler.save-snapshot` for a snapshot with contents | Read Program Output and Read Program Memory |
+  | `memory-profiler.open-equal-strings`, `memory-profiler.open-nearly-empty-arrays`, `memory-profiler.open-event-handlers`, `memory-profiler.copy-value`, `memory-profiler.show-more-text`; the part `contents` of the overview in `debug.memory-profiler` (decision, 2026-12-29) | Read Program Output and Read Program Memory |
   | every other command of the feature: what shows, searches, filters, sorts, selects, chooses, compares or renames | Read Program Output, because what comes of it tells what there is |
 
   Attaching without a process number takes the selected row. An agent without Read Program Output has to give the number then

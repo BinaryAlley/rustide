@@ -8,7 +8,7 @@ use rustide_heap_snapshot::{
 };
 
 use crate::{
-    DominatorGroups, KeptHeap, MemoryQueryError, ObjectListColumn, SimilarRetention,
+    DominatorGroups, EqualStrings, KeptHeap, MemoryQueryError, ObjectListColumn, SimilarRetention,
     background_drop::drop_in_background,
     kept_heap::{KeptLinks, KeptTree},
 };
@@ -56,6 +56,10 @@ pub enum WantedSet {
     HeldAlike(SimilarRetention, usize),
     /// The objects that have survived, are new or are dead between this snapshot and another one (MEMPROF-043).
     Changed(ChangedObjects),
+    /// The objects that nothing holds (MEMPROF-105). No other set has them.
+    NotHeld,
+    /// The strings of the group at this place of the equal ones, or of all groups (MEMPROF-067).
+    WithEqualText(EqualStrings, Option<usize>),
 }
 
 /// Some of the objects of a snapshot by what has become of them until a later one, or since an earlier one (MEMPROF-043).
@@ -168,19 +172,25 @@ impl SetFigures {
 
 /// The sets of a heap. All of this goes through many objects, so that it belongs on a background thread.
 impl KeptHeap {
-    /// Returns the objects of `set`.
+    /// Returns the objects of `set`. In a snapshot from a dump, those that nothing holds are in no set but their own (MEMPROF-105).
     pub(crate) fn members<'heap>(&'heap self, set: &'heap HeapSet) -> Result<ObjectSet<'heap>, MemoryQueryError> {
-        Ok(match &set.0 {
-            Members::All => ObjectSet::every(self.objects.objects.types().len()),
-            Members::OfType(number) => ObjectSet::from_range(self.objects.by_type.as_groups().members_of(number.get())),
-            Members::RetainedBy(object) => ObjectSet::from_range(self.tree()?.tree.as_tree().retained_objects(*object)),
-            Members::Listed(listed) => listed.0.clone(),
+        let count = self.objects.objects.types().len();
+        Ok(match (&set.0, &self.objects.contents) {
+            (Members::All, None) => ObjectSet::every(count),
+            (Members::All, Some(kept)) => kept.held.clone(),
+            (Members::OfType(number), None) => ObjectSet::from_range(self.objects.by_type.as_groups().members_of(number.get())),
+            (Members::OfType(number), Some(kept)) => {
+                let of_type = self.objects.by_type.as_groups().members_of(number.get()).iter().copied();
+                ObjectSet::of_chosen(count, of_type.filter(|object| kept.held_bits.contains(*object)).map(|object| Ok(ObjectNumber::new(object))))?
+            }
+            (Members::RetainedBy(object), _) => ObjectSet::from_range(self.tree()?.tree.as_tree().retained_objects(*object)),
+            (Members::Listed(listed), _) => listed.0.clone(),
         })
     }
 
     /// Returns which objects are in `set`, or `None` for all.
     fn marks(&self, set: &HeapSet) -> Result<Option<ObjectBits>, MemoryQueryError> {
-        if set.is_all() {
+        if set.is_all() && self.objects.contents.is_none() {
             return Ok(None);
         }
         Ok(Some(self.members(set)?.as_bits(self.objects.objects.types().len())?))
@@ -233,7 +243,22 @@ impl KeptHeap {
                 let set = changed.kind.map_or_else(HeapSet::all, HeapSet::of_type);
                 self.filtered(&set, |object| changed.has(object), progress)?
             }
+            WantedSet::NotHeld => HeapSet::listed(self.objects.not_held(self.known_links()?, progress)?),
+            WantedSet::WithEqualText(strings, place) => {
+                let members = strings.members_of(*place).iter().map(|object| Ok(ObjectNumber::new(*object)));
+                HeapSet::listed(ObjectSet::of_chosen(self.objects.objects.types().len(), members)?)
+            }
         };
+        self.chosen(set, progress)
+    }
+
+    /// Returns `set` with how large it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemoryQueryError`] when what the set needs is not known, or `progress` is canceled.
+    pub(crate) fn chosen(&self, set: HeapSet, progress: &AnalysisProgress) -> Result<ChosenSet, MemoryQueryError> {
+        let told = self.objects.objects.as_objects();
         let members = self.members(&set)?;
         let mut bytes = 0_u64;
         for (place, object) in members.objects().enumerate() {
@@ -425,7 +450,7 @@ impl KeptHeap {
 
 impl HeapSet {
     /// Creates the set of the objects in `set`.
-    fn listed(set: ObjectSet<'static>) -> Self {
+    pub(crate) fn listed(set: ObjectSet<'static>) -> Self {
         Self(Members::Listed(Arc::new(ListedObjects(set))))
     }
 }

@@ -9,14 +9,21 @@ use std::{
 use rustide_heap_snapshot::{MAXIMUM_OBJECT_COUNT, MAXIMUM_REFERENCE_COUNT};
 use rustide_platform::{ProcessMeter, RuntimeProgram, end_process, free_memory, free_space, runtime_programs};
 use rustide_process_diagnostics::{
-    HeapSnapshotCapture, HeapSnapshotEvents, ProcessDiagnostics, ProcessDiagnosticsError, ProcessDiagnosticsEvents, SessionClock, SurvivalEvent, SurvivalWatch,
-    collect_garbage, entry_assembly_file,
+    HeapSnapshotCapture, HeapSnapshotError, HeapSnapshotEvents, ProcessDiagnostics, ProcessDiagnosticsError, ProcessDiagnosticsEvents, SessionClock,
+    SurvivalEvent, SurvivalWatch, collect_garbage, entry_assembly_file, write_heap_dump,
 };
 
-use crate::ProfiledProgram;
+use crate::{HostConnection, HostLaunchOptions, ProfiledProgram, WorkspaceError};
 
 /// Starts to take a heap snapshot of the process with a number, by a clock, into a new file.
 type StartCapture = Box<dyn Fn(u32, &SessionClock, PathBuf) -> (HeapSnapshotCapture, HeapSnapshotEvents) + Send + Sync>;
+
+/// Has the runtime of the process with a number write a dump to a path, by a clock, until it is written or somebody has canceled, and returns how long that has
+/// taken.
+type WriteDump = Box<dyn Fn(u32, &SessionClock, &Path, &dyn Fn() -> bool) -> Result<Option<Duration>, HeapSnapshotError> + Send + Sync>;
+
+/// How long the reader of a dump may say nothing. It tells its progress four times in a second.
+const DUMP_SILENCE_LIMIT: Duration = Duration::from_secs(60);
 
 /// Where a watch tells what survives the collections of a program. It is called on another thread.
 pub(crate) type TellSurvival = Box<dyn Fn(SurvivalEvent) + Send + Sync>;
@@ -52,6 +59,12 @@ pub(crate) struct MemoryTools {
     pub(crate) start_survival_watch: StartSurvivalWatch,
     /// How long the runtime has to tell the collection of a snapshot after that was taken.
     pub(crate) survival_limit: Duration,
+    /// Has a program write a dump with its heap (MEMPROF-106).
+    pub(crate) write_dump: WriteDump,
+    /// Starts a process that reads one dump (MEMPROF-113).
+    pub(crate) spawn_dump_reader: Box<dyn Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync>,
+    /// How long that process may say nothing.
+    pub(crate) dump_silence_limit: Duration,
     /// Lists the running .NET programs of the user.
     pub(crate) running_programs: Box<dyn Fn() -> io::Result<Vec<RuntimeProgram>> + Send + Sync>,
     /// Returns the file with which the program with a number began.
@@ -107,6 +120,9 @@ impl Default for MemoryTools {
             end_program: Box::new(end_process),
             start_survival_watch: Box::new(|process_id, clock, tell| Box::new(SurvivalWatch::start(process_id, clock, tell))),
             survival_limit: SURVIVAL_LIMIT,
+            write_dump: Box::new(write_heap_dump),
+            spawn_dump_reader: Box::new(|| HostLaunchOptions::from_environment().for_dumps().spawn()),
+            dump_silence_limit: DUMP_SILENCE_LIMIT,
             running_programs: Box::new(runtime_programs),
             entry_assembly: Box::new(entry_assembly_file),
             process_memory: Box::new(memory_of_process),

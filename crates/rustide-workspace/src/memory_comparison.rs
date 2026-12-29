@@ -1,10 +1,17 @@
 //! The [`MemoryComparison`], [`MemoryComparisonState`], [`ObjectSums`] and [`ComparedSnapshots`] types.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use rustide_heap_snapshot::{AnalysisProgress, HeapSnapshotError, ObjectComparison, TypeComparison, room_for};
 
-use crate::{HeapType, KeptHeap, MemorySnapshotError, MemorySnapshotId, UnfollowedError, object_follower::ObjectFollower};
+use crate::{HeapType, HeapTypeName, KeptHeap, MemorySnapshotError, MemorySnapshotId, UnfollowedError, object_follower::ObjectFollower};
+
+/// By what a type is found in another heap: its name with whether it is an array, or without a name a number that no type of the other heap has.
+type NameKey<'heap> = (Option<Cow<'heap, str>>, u64);
 
 /// Two snapshots of a session compared by type (MEMPROF-041), and object by object when the objects were followed (MEMPROF-043).
 #[derive(Debug)]
@@ -129,18 +136,53 @@ pub(crate) fn compare_types(before: &KeptHeap, after: &KeptHeap, progress: &Anal
 /// Compares the heap `before` with the heap `after` of another session by type (MEMPROF-045). The runtimes gave the types other numbers, so they are the same
 /// when they have the same name. A type without a name is only in its own heap.
 ///
+/// A dump tells the types around a nested type and the events do not. So when one heap is from a dump and the other from events, the names are compared
+/// without them, and a name that several types of one heap then have is nobody's: each of these types is only in its own heap.
+///
 /// # Errors
 ///
 /// Returns what [`compare_types`] returns.
 pub(crate) fn compare_types_by_name(before: &KeptHeap, after: &KeptHeap, progress: &AnalysisProgress) -> Result<Arc<[TypeComparison]>, HeapSnapshotError> {
-    fn keys_of(heap: &KeptHeap, side: u64) -> Result<Vec<(Option<&str>, u64)>, HeapSnapshotError> {
-        let mut keys = room_for(heap.types().len())?;
-        keys.extend(heap.types().iter().zip(0_u64..).map(|(kind, number)| match &kind.name {
-            Some(name) => (Some(name.as_str()), u64::from(kind.is_array)),
-            None => (None, number.saturating_mul(2).saturating_add(side)),
-        }));
-        Ok(keys)
+    let is_mixed = before.has_contents() != after.has_contents();
+    let (mut keys_before, mut keys_after) = (name_keys_of(before, 0, is_mixed)?, name_keys_of(after, 1, is_mixed)?);
+    if is_mixed {
+        leave_out_repeated(&mut keys_before, &mut keys_after);
     }
-    let (keys_before, keys_after) = (keys_of(before, 0)?, keys_of(after, 1)?);
     TypeComparison::compare((&keys_before, before.type_totals()), (&keys_after, after.type_totals()), progress).map(Arc::from)
+}
+
+/// Returns the key of each type of `heap`, which is on the side `side` of the comparison, 0 or 1. When it `is_mixed`, the names are those of the events.
+fn name_keys_of(heap: &KeptHeap, side: u64, is_mixed: bool) -> Result<Vec<NameKey<'_>>, HeapSnapshotError> {
+    let mut keys = room_for(heap.types().len())?;
+    keys.extend(heap.types().iter().zip(0_u64..).map(|(kind, number)| match &kind.name {
+        Some(name) if is_mixed => (Some(Cow::Owned(HeapTypeName::as_in_events(name))), u64::from(kind.is_array)),
+        Some(name) => (Some(Cow::Borrowed(name.as_str())), u64::from(kind.is_array)),
+        None => (None, key_without_name(number, side)),
+    }));
+    Ok(keys)
+}
+
+/// Returns the number that only the type `number` on the side `side` has.
+const fn key_without_name(number: u64, side: u64) -> u64 {
+    number.saturating_mul(2).saturating_add(side)
+}
+
+/// Takes the name from each of the keys `before` and `after` that one of the two has more than once.
+fn leave_out_repeated<'heap>(before: &mut [NameKey<'heap>], after: &mut [NameKey<'heap>]) {
+    let repeated: HashSet<NameKey<'heap>> = {
+        let mut counts: HashMap<(&NameKey<'heap>, bool), u32> = HashMap::new();
+        for (key, is_after) in before.iter().map(|key| (key, false)).chain(after.iter().map(|key| (key, true))) {
+            let count = counts.entry((key, is_after)).or_default();
+            *count = count.saturating_add(1);
+        }
+        let several = counts.into_iter().filter(|((key, _), count)| key.0.is_some() && *count > 1);
+        several.map(|((key, _), _)| key.clone()).collect()
+    };
+    for (keys, side) in [(before, 0), (after, 1)] {
+        for (key, number) in keys.iter_mut().zip(0_u64..) {
+            if repeated.contains(key) {
+                *key = (None, key_without_name(number, side));
+            }
+        }
+    }
 }

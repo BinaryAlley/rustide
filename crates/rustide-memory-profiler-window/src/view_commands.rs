@@ -6,10 +6,11 @@ use rustide_user_interface::{CommandDispatcher, share_argument};
 use rustide_workspace::WantedSet;
 
 use crate::{
+    content_findings::ContentFinding,
     dominator_chart::ChartForm,
     memory_analysis::MemoryAnalysis,
     memory_profiler_service::MemoryProfilerService,
-    profiler_commands::{READS_PROGRAMS, acting, argument, enable, parameter, register_reading},
+    profiler_commands::{READS_PROGRAMS, acting, argument, enable, parameter, register_reading, register_reading_contents},
     profiler_view::ProfilerView,
     row_filter::{KindMode, TypeKind},
     table_kind::TableKind,
@@ -58,16 +59,34 @@ pub(crate) const FILTER_KIND: CommandId = CommandId::new("memory-profiler.filter
 pub(crate) const FILTER_VALUE_TYPES: CommandId = CommandId::new("memory-profiler.filter-value-types");
 /// The same for the types of the solution, which is not built yet.
 pub(crate) const FILTER_SOLUTION_TYPES: CommandId = CommandId::new("memory-profiler.filter-solution-types");
+/// Makes the filter of a table of objects a regular expression, or takes that back (MEMPROF-062).
+pub(crate) const USE_EXPRESSIONS: CommandId = CommandId::new("memory-profiler.use-regular-expressions");
+/// The icon of that command.
+pub(crate) const EXPRESSIONS_ICON: &str = "use-regular-expressions";
 /// Opens the menu with the groupings.
 pub(crate) const OPEN_GROUPING_MENU: CommandId = CommandId::new("memory-profiler.open-grouping-menu");
 /// Opens the menu with the kinds of types.
 pub(crate) const OPEN_KINDS_MENU: CommandId = CommandId::new("memory-profiler.open-kinds-menu");
+/// Opens the menu at Take Snapshot (MEMPROF-106).
+pub(crate) const OPEN_TAKING_MENU: CommandId = CommandId::new("memory-profiler.open-taking-menu");
 /// Closes the open menu.
 pub(crate) const CLOSE_MENU: CommandId = CommandId::new("memory-profiler.close-menu");
 /// Opens what only the queue of finalizers holds (MEMPROF-067).
 pub(crate) const OPEN_WAITING_FOR_FINALIZER: CommandId = CommandId::new("memory-profiler.open-waiting-for-finalizer");
 /// Opens the objects that cannot move (MEMPROF-068).
 pub(crate) const OPEN_PINNED_OBJECTS: CommandId = CommandId::new("memory-profiler.open-pinned-objects");
+/// Opens the objects that nothing holds (MEMPROF-105).
+pub(crate) const OPEN_NOT_HELD: CommandId = CommandId::new("memory-profiler.open-not-held");
+/// Opens the strings with equal texts, or one group of them (MEMPROF-067).
+pub(crate) const OPEN_EQUAL_STRINGS: CommandId = CommandId::new("memory-profiler.open-equal-strings");
+/// Opens the nearly empty arrays (MEMPROF-067).
+pub(crate) const OPEN_EMPTY_ARRAYS: CommandId = CommandId::new("memory-profiler.open-nearly-empty-arrays");
+/// Opens what only delegates hold (MEMPROF-067).
+pub(crate) const OPEN_EVENT_HANDLERS: CommandId = CommandId::new("memory-profiler.open-event-handlers");
+/// Copies a value of the open object, or its text when it is a string (MEMPROF-081).
+pub(crate) const COPY_VALUE: CommandId = CommandId::new("memory-profiler.copy-value");
+/// Shows more of the text of the open string (MEMPROF-084).
+pub(crate) const SHOW_MORE_TEXT: CommandId = CommandId::new("memory-profiler.show-more-text");
 /// The view Dominators (MEMPROF-070).
 pub(crate) const SHOW_DOMINATORS: CommandId = CommandId::new("memory-profiler.show-dominators");
 /// The view Similar Retention (MEMPROF-075).
@@ -89,12 +108,19 @@ pub(crate) const OPEN_SIMILAR: CommandId = CommandId::new("memory-profiler.open-
 /// Moves the border between the two sides of Dominators or of Similar Retention.
 pub(crate) const MOVE_VIEW_SPLITTER: CommandId = CommandId::new("memory-profiler.move-view-splitter");
 /// The findings that are not built yet, with their headings (MEMPROF-067).
-pub(crate) const MISSING_FINDINGS: [(CommandId, &str); 4] = [
-    (CommandId::new("memory-profiler.open-equal-strings"), "Equal strings"),
-    (CommandId::new("memory-profiler.open-nearly-empty-arrays"), "Nearly empty arrays"),
-    (CommandId::new("memory-profiler.open-event-handlers"), "Event handlers that hold objects"),
-    (CommandId::new("memory-profiler.open-bindings"), "Bindings of WPF"),
-];
+pub(crate) const MISSING_FINDINGS: [(CommandId, &str); 1] = [(CommandId::new("memory-profiler.open-bindings"), "Bindings of WPF")];
+
+/// The input of [`OPEN_EQUAL_STRINGS`].
+const GROUP_PARAMETERS: &[CommandParameter] = &[parameter(
+    "group",
+    "The number of a group of strings with the same text, as the overview in the state debug.memory-profiler has it; 1 is the one that wastes the most. Without it, all strings that have an equal one are opened.",
+)];
+
+/// The input of [`COPY_VALUE`].
+const VALUE_PARAMETERS: &[CommandParameter] = &[parameter(
+    "row",
+    "value- and the place, from 0 on, among the values that stand above what the object refers to: the fields of an object that are no references, or refer to a string or to nothing; or the fields of all elements of an array that are no references. Without it, the whole text of a string is copied.",
+)];
 
 /// The input of [`OPEN_BLOCK`].
 const BLOCK_PARAMETERS: &[CommandParameter] =
@@ -136,6 +162,7 @@ pub(crate) fn register_view_commands(app: &mut App, service: &Entity<MemoryProfi
     register_trail(app, service)?;
     register_views(app, service)?;
     register_openings(app, service)?;
+    register_values(app, service)?;
     register_rows(app, service)?;
     register_menus(app, service)?;
     register_retention(app, service)?;
@@ -188,7 +215,30 @@ fn register_openings(app: &mut App, service: &Entity<MemoryProfilerService>) -> 
     let waiting = acting(service, |this, _, context| this.open_found(WantedSet::WaitingForFinalizer, "Waiting for a finalizer", context));
     register_reading(app, Command::new(OPEN_WAITING_FOR_FINALIZER, "Open Objects Waiting for Finalizer"), waiting)?;
     let pinned = acting(service, |this, _, context| this.open_found(WantedSet::Pinned, "Pinned objects", context));
-    register_reading(app, Command::new(OPEN_PINNED_OBJECTS, "Open Pinned Objects"), pinned)
+    register_reading(app, Command::new(OPEN_PINNED_OBJECTS, "Open Pinned Objects"), pinned)?;
+    let not_held = acting(service, |this, _, context| this.open_found(WantedSet::NotHeld, "Objects that nothing holds", context));
+    register_reading(app, Command::new(OPEN_NOT_HELD, "Open Objects That Nothing Holds"), not_held)?;
+    let strings = acting(service, |this, arguments, context| {
+        let group =
+            arguments.get("group").map(|text| text.parse::<usize>().ok().and_then(|number| number.checked_sub(1)).ok_or("group must be a number from 1 on."));
+        this.open_finding(ContentFinding::EqualStrings(group.transpose()?), context)
+    });
+    register_reading_contents(app, Command::new(OPEN_EQUAL_STRINGS, "Open Equal Strings").with_parameters(GROUP_PARAMETERS), strings)?;
+    let arrays = acting(service, |this, _, context| this.open_finding(ContentFinding::EmptyArrays, context));
+    register_reading_contents(app, Command::new(OPEN_EMPTY_ARRAYS, "Open Nearly Empty Arrays"), arrays)?;
+    let handlers = acting(service, |this, _, context| this.open_finding(ContentFinding::EventHandlers, context));
+    register_reading_contents(app, Command::new(OPEN_EVENT_HANDLERS, "Open Objects Held by Event Handlers"), handlers)
+}
+
+/// Registers the commands for the values of the open object, for which an agent needs the permission to read the memory of programs (MEMPROF-144).
+fn register_values(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let copy = acting(service, |this, arguments, context| this.copy_value(arguments.get("row"), context));
+    register_reading_contents(app, Command::new(COPY_VALUE, "Copy Value of Object").with_icon("copy").with_parameters(VALUE_PARAMETERS), copy)?;
+    enable(app, COPY_VALUE, service, MemoryAnalysis::check_has_values);
+    let more = acting(service, |this, _, context| this.show_more_text(context));
+    register_reading_contents(app, Command::new(SHOW_MORE_TEXT, "Show More of Text"), more)?;
+    enable(app, SHOW_MORE_TEXT, service, MemoryAnalysis::check_has_more_text);
+    Ok(())
 }
 
 /// Registers the commands for the rows of trees and for the paths.
@@ -253,12 +303,18 @@ fn register_menus(app: &mut App, service: &Entity<MemoryProfilerService>) -> Res
         this.filter_kind(kind, mode, context)
     });
     register_reading(app, Command::new(FILTER_KIND, "Filter Kind of Types in Memory Profiler").with_parameters(KIND_PARAMETERS), filter)?;
+    let expression = acting(service, |this, _, context| this.toggle_expression(context));
+    register_reading(app, Command::new(USE_EXPRESSIONS, "Use Regular Expressions in Memory Profiler").with_icon(EXPRESSIONS_ICON), expression)?;
+    enable(app, USE_EXPRESSIONS, service, MemoryAnalysis::check_can_use_expressions);
     let grouping = acting(service, |this, _, context| this.open_menu(Some(TableMenu::Grouping), context));
     register_reading(app, Command::new(OPEN_GROUPING_MENU, "Group Types By"), grouping)?;
     enable(app, OPEN_GROUPING_MENU, service, |this| this.check_can_open_menu(TableMenu::Grouping));
     let kinds = acting(service, |this, _, context| this.open_menu(Some(TableMenu::Kinds), context));
     register_reading(app, Command::new(OPEN_KINDS_MENU, "Choose Kinds of Types").with_icon("column-filter"), kinds)?;
     enable(app, OPEN_KINDS_MENU, service, |this| this.check_can_open_menu(TableMenu::Kinds));
+    let taking = acting(service, |this, _, context| this.open_menu(Some(TableMenu::Taking), context));
+    register_reading(app, Command::new(OPEN_TAKING_MENU, "Choose What Memory Snapshot Has"), taking)?;
+    enable(app, OPEN_TAKING_MENU, service, |this| this.check_can_open_menu(TableMenu::Taking));
     let close = acting(service, |this, _, context| this.open_menu(None, context));
     register_reading(app, Command::new(CLOSE_MENU, "Close Menu of Memory Profiler"), close)
 }

@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use bytemuck::Pod;
 use rustide_heap_snapshot::{
-    AnalysisProgress, DominatorTree, DominatorTreeBuffer, HeapGeneration, HeapObjectsBuffer, HeapRoot, HeapRoots, HeapSnapshotError, HeapStretch,
-    HeapStretches, MAXIMUM_TYPE_COUNT, NumberArray, NumberGroups, NumberGroupsBuffer, ObjectAddresses, ObjectNumber, ObjectSet, ObjectSizes, ObjectSizesBuffer,
-    RootDistances, RootKind, SnapshotPart, TypeNumber, TypeTotal, room_for,
+    AddressWidth, AnalysisProgress, DominatorTree, DominatorTreeBuffer, FieldKind, FieldLayout, HeapGeneration, HeapObjectsBuffer, HeapRoot, HeapRoots,
+    HeapSnapshotError, HeapStretch, HeapStretches, MAXIMUM_TYPE_COUNT, NumberArray, NumberGroups, NumberGroupsBuffer, ObjectAddresses, ObjectContents,
+    ObjectNumber, ObjectSet, ObjectShape, ObjectSizes, ObjectSizesBuffer, RootDistances, RootKind, SnapshotPart, TypeLayout, TypeNumber, TypeTotal, room_for,
 };
 use rustide_process_diagnostics::RuntimeTypeId;
 
@@ -44,6 +44,7 @@ pub(crate) fn read_snapshot(
     let reservation = reserve(count_of(object_count), count_of(reference_count))?;
     let objects = reader.objects(*heap_bytes, reservation)?;
     let links = reader.links(&objects, *unknown_address_count)?;
+    let objects = reader.add_contents(objects, &links)?;
     let tree = reader.tree(&objects, *held_bytes)?;
     Ok((KeptHeap { objects: Arc::new(objects), links: Some(Arc::new(links)), tree: tree.map(Arc::new) }, description))
 }
@@ -123,7 +124,7 @@ impl<'file> PartReader<'file> {
         by_type.as_groups().check_keys(objects.types(), self.progress)?;
         let totals = TypeTotal::of_all(&objects.as_objects(), self.progress)?;
         let total = TypeTotal::sum(&totals);
-        Ok(KeptObjects { objects, types, totals, total, by_type, heap_bytes, stretches: self.stretches()?, reservation })
+        Ok(KeptObjects { objects, types, totals, total, by_type, heap_bytes, stretches: self.stretches()?, reservation, contents: None })
     }
 
     /// Reads the stretches of the heap.
@@ -188,6 +189,42 @@ impl<'file> PartReader<'file> {
         }
         names.end()?;
         Ok(fields)
+    }
+
+    /// Adds the texts and values to `objects`, which `links` refers to, when the file has them.
+    fn add_contents(&self, objects: KeptObjects, links: &KeptLinks) -> Result<KeptObjects, MemorySnapshotError> {
+        if self.table.range_of(PartKind::Contents).is_none() {
+            return Ok(objects);
+        }
+        let [address_length, missing_bytes] = self.listed::<u64>(PartKind::ContentFigures)? else {
+            return Err(damaged(PartKind::ContentFigures));
+        };
+        let address_width = u32::try_from(*address_length).ok().and_then(AddressWidth::from_bytes);
+        let address_width = address_width.ok_or_else(|| damaged(PartKind::ContentFigures))?;
+        let (bytes, layouts) = (self.shared(PartKind::Contents)?, self.layouts()?);
+        let contents = ObjectContents::new(&objects.objects.as_objects(), bytes, layouts, address_width, self.progress)?;
+        Ok(objects.with_contents(None, (contents, *missing_bytes), links, self.progress)?)
+    }
+
+    /// Reads where the values of the objects of each type are. Whether there are as many as types is checked with the contents.
+    fn layouts(&self) -> Result<Vec<TypeLayout>, MemorySnapshotError> {
+        let (entries, mut rest) = (self.listed::<[u32; 4]>(PartKind::Layouts)?, self.listed::<[u32; 3]>(PartKind::Fields)?);
+        let mut names = Names::new(self.bytes(PartKind::FieldNames)?, PartKind::FieldNames);
+        let mut layouts = room_for(entries.len())?;
+        for [shape, first, element_length, field_count] in entries {
+            let shape = ObjectShape::from_number(*shape).ok_or_else(|| damaged(PartKind::Layouts))?;
+            let own = usize::try_from(*field_count).ok().and_then(|count| rest.split_at_checked(count));
+            let (own, behind) = own.ok_or_else(|| damaged(PartKind::Layouts))?;
+            rest = behind;
+            let mut fields = room_for(own.len())?;
+            for [place, kind, name_length] in own {
+                let kind = FieldKind::from_number(*kind).ok_or_else(|| damaged(PartKind::Fields))?;
+                fields.push(FieldLayout { place: *place, kind, name: names.next(*name_length)? });
+            }
+            layouts.push(TypeLayout { shape, first: *first, element_length: *element_length, fields });
+        }
+        names.end()?;
+        if rest.is_empty() { Ok(layouts) } else { Err(damaged(PartKind::Fields)) }
     }
 
     /// Reads what each of `objects` holds alone, of which `held_bytes` bytes are held, or returns `None` when the file does not have it.

@@ -10,8 +10,12 @@ use crate::{MemorySnapshotError, SnapshotFileError, snapshot_part_kind::PartKind
 /// What every snapshot file begins with (MEMPROF-123).
 const MAGIC: &[u8; 16] = b"Rustide snapshot";
 
-/// The version of the format that this Rustide writes and reads.
+/// The version of the format for a snapshot without contents.
 const VERSION: u32 = 1;
+
+/// The version of the format for one with contents. In it, objects that nothing holds are left out of all numbers (MEMPROF-105), which a Rustide that knows
+/// only the first version would count.
+const VERSION_WITH_CONTENTS: u32 = 2;
 
 /// How many bytes stand before the table: the name, the version, the number of parts, and the checksum of the table.
 const START_LENGTH: usize = 32;
@@ -58,7 +62,8 @@ impl SnapshotFileTable {
         }
         let mut beginning = Vec::with_capacity(START_LENGTH.saturating_add(table.len()));
         beginning.extend(MAGIC);
-        beginning.extend(VERSION.to_le_bytes());
+        let has_contents = parts.iter().any(|(kind, _)| *kind == PartKind::Contents);
+        beginning.extend(if has_contents { VERSION_WITH_CONTENTS } else { VERSION }.to_le_bytes());
         beginning.extend(u32::try_from(parts.len()).unwrap_or(u32::MAX).to_le_bytes());
         beginning.extend(xxh3_64(&table).to_le_bytes());
         beginning.extend(table);
@@ -75,7 +80,7 @@ impl SnapshotFileTable {
             return Err(SnapshotFileError::NoSnapshot);
         }
         let version = number_at::<4>(beginning, 16).map(u32::from_le_bytes).ok_or(SnapshotFileError::CutOff)?;
-        if version != VERSION {
+        if ![VERSION, VERSION_WITH_CONTENTS].contains(&version) {
             return Err(SnapshotFileError::UnknownVersion { version });
         }
         let count = number_at::<4>(beginning, 20).map(u32::from_le_bytes).ok_or(SnapshotFileError::CutOff)?;

@@ -43,6 +43,9 @@ pub(crate) const TITLE: &str = "Memory Profiler";
 /// What a document says while there is no session (MEMPROF-004).
 pub(crate) const NO_SESSION: &str = "No program is being profiled. Choose a running .NET program to attach to.";
 
+/// Begins to take a snapshot of one of the two kinds.
+pub(crate) type TakeSnapshot = fn(&mut MemoryAnalysis, &mut Context<'_, MemoryAnalysis>) -> Result<(), String>;
+
 /// Why a command for a session does nothing without one.
 const NOT_IN_SESSION: &str = "There is no session.";
 
@@ -66,6 +69,8 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) file_text: Option<String>,
     /// The work that reads a file.
     pub(crate) reading: Option<BackgroundWork>,
+    /// Whether the first snapshot opens as soon as it can, because the user has opened its dump (MEMPROF-104).
+    pub(crate) opens_first: bool,
     /// The session, once there is one.
     pub(crate) session: Option<ProfiledSession>,
     /// The snapshots that are chosen for a comparison, at most two, the one that was chosen first at the beginning (MEMPROF-040).
@@ -84,7 +89,7 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) opening: Option<BackgroundWork>,
     /// Why objects were not opened, until something else is.
     pub(crate) notice: Option<String>,
-    /// The open menu above the table.
+    /// The open menu above the table or in the bar of the session.
     pub(crate) menu: Option<TableMenu>,
     /// The selection while no table is in view.
     pub(crate) no_selection: ListSelection<TableRows>,
@@ -118,6 +123,7 @@ impl MemoryAnalysis {
             listing_kept: None,
             file_text: None,
             reading: None,
+            opens_first: false,
             programs: Some(programs),
             session: None,
             chosen: Vec::new(),
@@ -375,7 +381,21 @@ impl MemoryAnalysis {
         apply_storage(&self.profiler, context);
         apply_following(&self.profiler, context);
         self.session_to_change()?.take_snapshot().map_err(|error| sentence(&error))?;
+        self.menu = None;
         self.note_snapshot_for_condition();
+        context.notify();
+        Ok(())
+    }
+
+    /// Begins to take a snapshot with the texts and values of the program (MEMPROF-106).
+    ///
+    /// # Errors
+    ///
+    /// Returns why that is not possible now.
+    pub(crate) fn take_snapshot_with_contents(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        apply_storage(&self.profiler, context);
+        self.session_to_change()?.take_snapshot_with_contents().map_err(|error| sentence(&error))?;
+        self.menu = None;
         context.notify();
         Ok(())
     }

@@ -14,5 +14,5 @@ fn protocol_version_when_read_should_be_the_version_that_knows_project_propertie
     let version = PROTOCOL_VERSION;
 
     // Assert
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
 }

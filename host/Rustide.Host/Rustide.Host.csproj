@@ -28,6 +28,8 @@
     <PackageReference Include="NuGet.Credentials" Version="6.13.2" ExcludeAssets="runtime" PrivateAssets="all" />
     <PackageReference Include="NuGet.ProjectModel" Version="6.13.2" ExcludeAssets="runtime" PrivateAssets="all" />
     <PackageReference Include="NuGet.Protocol" Version="6.13.2" ExcludeAssets="runtime" PrivateAssets="all" />
+    <!-- ClrMD, which reads the dump of a .NET program (MEMPROF-113). -->
+    <PackageReference Include="Microsoft.Diagnostics.Runtime" Version="4.2.751201" />
   </ItemGroup>
 
   <ItemGroup>

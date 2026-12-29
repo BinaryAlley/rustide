@@ -1,18 +1,22 @@
 //! The [`RowFilter`], [`KindFilters`], [`TypeKind`] and [`KindMode`] types.
 
+use std::ops::Range;
+
 use rustide_heap_snapshot::TypeNumber;
 use rustide_workspace::KeptHeap;
 use serde_json::{Value, json};
 
-use crate::name_filter::NameFilter;
+use crate::{name_filter::NameFilter, text_search::TextSearch};
 
 /// Which rows of a table are listed: those that match a text and whose types are of the wanted kinds (MEMPROF-062).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct RowFilter {
     /// The text of the box.
     pub(crate) text: NameFilter,
     /// What the menu beside it leaves out.
     pub(crate) kinds: KindFilters,
+    /// How the texts of strings are looked through, and whether the text of the box is a regular expression.
+    pub(crate) texts: TextSearch,
 }
 
 /// A kind of types that the menu beside the filter knows.
@@ -43,6 +47,21 @@ impl RowFilter {
     /// Returns whether it lets everything through.
     pub(crate) fn is_empty(&self) -> bool {
         self.text.is_empty() && self.kinds == KindFilters::default()
+    }
+
+    /// Makes it ready for [`Self::find`] and for the texts of strings. This can take long, so it runs in the background.
+    pub(crate) fn prepare(&mut self) {
+        self.texts.prepare(&self.text);
+    }
+
+    /// Returns the parts of `name` that the text of the box finds, in bytes and in their order, or `None` when `name` does not match.
+    pub(crate) fn find(&self, name: &str) -> Option<Vec<Range<usize>>> {
+        if self.texts.is_expression && !self.text.is_empty() { self.texts.find(name) } else { self.text.find(name) }
+    }
+
+    /// Returns whether the rows that it lets through tell something of the texts of strings (MEMPROF-144).
+    pub(crate) fn tells_texts(&self) -> bool {
+        self.texts.looks_in_texts && !self.text.is_empty()
     }
 }
 

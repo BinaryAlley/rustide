@@ -2,6 +2,7 @@
 
 use std::{
     iter, mem,
+    path::PathBuf,
     sync::Arc,
     thread,
     time::{Duration, SystemTime},
@@ -23,6 +24,7 @@ use crate::{
     object_follower::{FollowedSnapshot, ObjectFollower},
     snapshot_budget::WorkSlot,
     snapshot_description::{SnapshotDescription, seconds_of},
+    snapshot_dump_taker::DumpSource,
     snapshot_taker::{SnapshotTaker, send},
     snapshot_work::SnapshotWork,
 };
@@ -154,17 +156,46 @@ impl MemorySession {
     /// Returns the errors of [`Self::check_can_take`], or [`MemorySessionError::NoThread`].
     pub fn take_snapshot(&mut self) -> Result<MemorySnapshotId, MemorySessionError> {
         self.check_can_take()?;
-        let id = MemorySnapshotId::new(self.next_id);
-        let (work, mut taker) = self.begin_work(MemorySnapshotStage::Starting)?;
         let (program, clock) = (self.program.clone(), self.clock.clone());
-        let session_time = clock.session_time();
-        let (name, taken_at) = (format!("Snapshot {}", self.next_name), SystemTime::now());
-        taker.description = Some(self.description(name.clone(), taken_at));
+        let id = MemorySnapshotId::new(self.next_id);
         let (follower, oldest) = (self.present_follower(), self.snapshots.first().map_or(id, |snapshot| snapshot.id));
-        spawn("memory snapshot", move || {
+        self.begin_snapshot(false, move |taker| {
             let followed = follower.map(|follower| FollowedSnapshot::begin(follower, id, oldest, taker.work.analysis()));
             taker.take(&program, &clock, followed);
-        })?;
+        })
+    }
+
+    /// Starts to take a snapshot with the texts and values of the program, which is the last of [`Self::snapshots`] from now on (MEMPROF-084). The runtime
+    /// writes a dump for it, which has everything that the program knows; it is deleted as soon as it was read (MEMPROF-106).
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_can_take`], or [`MemorySessionError::NoThread`].
+    pub fn take_snapshot_with_contents(&mut self) -> Result<MemorySnapshotId, MemorySessionError> {
+        self.check_can_take()?;
+        let source = DumpSource::Program(self.program.clone(), self.clock.clone());
+        self.begin_snapshot(false, move |taker| taker.take_with_contents(&source))
+    }
+
+    /// Starts to read the dump at `path`, which stays, into a snapshot of this session (MEMPROF-104).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySessionError::Busy`] or [`MemorySessionError::NoThread`].
+    pub(crate) fn read_dump(&mut self, path: PathBuf) -> Result<MemorySnapshotId, MemorySessionError> {
+        let source = DumpSource::File(path);
+        self.begin_snapshot(true, move |taker| taker.take_with_contents(&source))
+    }
+
+    /// Starts `take` on a thread and adds the snapshot that it works on. When it `is_opened` from a file, its types have other numbers than those of the
+    /// session.
+    fn begin_snapshot(&mut self, is_opened: bool, take: impl FnOnce(SnapshotTaker) + Send + 'static) -> Result<MemorySnapshotId, MemorySessionError> {
+        let id = MemorySnapshotId::new(self.next_id);
+        let (work, mut taker) = self.begin_work(MemorySnapshotStage::Starting)?;
+        let session_time = (!is_opened).then(|| self.clock.session_time());
+        let (name, taken_at) = (format!("Snapshot {}", self.next_name), SystemTime::now());
+        taker.description = Some(self.description(name.clone(), taken_at));
+        spawn("memory snapshot", move || take(taker))?;
         self.snapshots.push(MemorySnapshot {
             id,
             name,
@@ -176,10 +207,10 @@ impl MemorySession {
             missing_before: None,
             attempt_error: None,
             taken_at,
-            session_time: Some(session_time),
+            session_time,
             storage_error: None,
             file: None,
-            is_opened: false,
+            is_opened,
         });
         self.next_id = self.next_id.saturating_add(1);
         self.next_name = self.next_name.saturating_add(1);
@@ -334,8 +365,9 @@ impl MemorySession {
         let is_in_order = if has_opened { (one.taken_at, first) < (other.taken_at, second) } else { first < second };
         let (before, after) = if is_in_order { (first, second) } else { (second, first) };
         let (heap_before, heap_after) = (self.open_heap(before)?, self.open_heap(after)?);
-        // Another run of a program gives its types other numbers.
-        let compare = if has_opened { compare_types_by_name } else { compare_types };
+        // Another run of a program gives its types other numbers, and a dump need not know them by those of the events.
+        let is_mixed = heap_before.has_contents() != heap_after.has_contents();
+        let compare = if has_opened || is_mixed { compare_types_by_name } else { compare_types };
         let follower = self.follower.clone();
         let progress = Arc::new(AnalysisProgress::default());
         let (number, news, thread_progress) = (self.next_comparison, self.sender.clone(), Arc::clone(&progress));
@@ -565,7 +597,7 @@ impl Drop for MemorySession {
 fn take_snapshot_news(snapshot: &mut MemorySnapshot, news: SnapshotNews) {
     match news {
         SnapshotNews::Opened { process_bytes, standstill, objects } => {
-            (snapshot.process_bytes, snapshot.standstill) = (process_bytes, Some(standstill));
+            (snapshot.process_bytes, snapshot.standstill) = (process_bytes, standstill);
             snapshot.heap = Some(KeptHeap::new(objects));
         }
         SnapshotNews::Linked(links) => {
@@ -585,7 +617,9 @@ fn take_snapshot_news(snapshot: &mut MemorySnapshot, news: SnapshotNews) {
                 (SnapshotEnd::Stored { heap, file }, _) => {
                     // The user can have changed the name since the work has begun.
                     file.note_name(&snapshot.name);
-                    (snapshot.heap, snapshot.file) = (Some(heap), Some(file));
+                    // The one before can have a file among the temporary ones, which is deleted with it.
+                    drop_in_background(snapshot.heap.replace(heap));
+                    snapshot.file = Some(file);
                     MemorySnapshotState::Complete
                 }
                 (SnapshotEnd::WithoutRetainedSizes(missing), _) => MemorySnapshotState::WithoutRetainedSizes { missing },

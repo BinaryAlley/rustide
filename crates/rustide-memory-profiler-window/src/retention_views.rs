@@ -255,7 +255,7 @@ impl MemoryAnalysis {
     ///
     /// Returns that there is no group there.
     pub(crate) fn open_similar(&mut self, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let (table, key) = self.find_row(row, "No group is selected.")?;
+        let (table, key) = self.find_row(row, "No group is selected.", context)?;
         let (TableContent::Similar(list), RowKey::Similar(number)) = (table.content(), key) else {
             return Err("The table in view has no groups of similar objects.".to_owned());
         };
