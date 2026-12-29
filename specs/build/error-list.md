@@ -172,6 +172,13 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   used last, as in FINDFILES-035, and for this one until another is used; they have commands of their own,
   `error-list.next-location` and `error-list.previous-location`, so that Ctrl+Shift+F12 is always for the Error List
   (decision, 2026-12-28).
+  **When the entry goes:** when an entry that was found while typing is the selected one and goes, because it was mended,
+  the entry that takes its place in the list is selected at once, or the last one when there is none below; the caret
+  stays (observed 2026-12-29). The next F8 goes **to that entry**, which nobody has been shown yet, and only the one after
+  it goes on (decision; the product passes it over). Shift+F8 goes to the one before it, and choosing an entry by hand
+  makes the keys go on from there as ever. While other entries are still selected, and when only a filter hides the
+  entry, nothing is selected in its place. Entries that a new build replaces leave no selection, as ERRORLIST-031 says
+  (decision).
 - **ERRORLIST-028** (stage 1) — **Tooltip**: resting the pointer on a description or file that is cut off shows the
   whole text, or the full path, wrapped at 600 px (decision; the product cuts nothing off, so it shows none, observed).
   The text is passed through unchanged, but a row shows at most its first 1,000 characters and the tooltip 10,000

@@ -416,3 +416,5 @@ DIAG-020 and DIAG-023 follow the observation since, and entries keep moving at o
      2026-12-29-18-11-25.png, 2026-12-29-18-11-27.png, 2026-12-29-18-11-28.png).
    - F8 puts the caret before the marked text and gives the marked text a blue ground; it selects nothing, so typing
      does not replace it.
+   - *Settled 2026-12-29:* ERRORLIST-027. The selection moves as observed, but F8 then goes to the entry that has taken
+     the place and does not pass it over.
