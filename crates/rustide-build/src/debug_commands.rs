@@ -251,6 +251,14 @@ const STARTUP_ITEM_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
+/// The parameter of the commands that start a program (SECTX-045).
+const START_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "project",
+    description: "The absolute path of the project file to start, which does not change what the startup item is; the startup item is started when it is left out.",
+    kind: ParameterKind::Path,
+    is_required: false,
+}];
+
 /// Returns the command for the startup item (STARTBAR-001, STARTBAR-044).
 pub(crate) fn startup_item_command() -> Command {
     Command::new(SELECT_STARTUP_ITEM, "Startup Item").with_parameters(STARTUP_ITEM_PARAMETERS)
@@ -258,7 +266,7 @@ pub(crate) fn startup_item_command() -> Command {
 
 /// Returns the command for Start (STARTBAR-001, DEBUGRUN-075).
 pub(crate) fn start_command() -> Command {
-    Command::new(START, "Start").with_shortcut("F5").with_icon("start").with_agent_access(RUNS_PROGRAMS)
+    Command::new(START, "Start").with_shortcut("F5").with_icon("start").with_parameters(START_PARAMETERS).with_agent_access(RUNS_PROGRAMS)
 }
 
 /// Returns the command for Continue (DEBUGRUN-075).
@@ -278,7 +286,7 @@ pub(crate) fn break_all_command() -> Command {
 
 /// Returns the command for Step Into (DEBUGRUN-075).
 pub(crate) fn step_into_command() -> Command {
-    Command::new(STEP_INTO, "Step Into").with_shortcut("F11").with_icon("step-into").with_agent_access(RUNS_PROGRAMS)
+    Command::new(STEP_INTO, "Step Into").with_shortcut("F11").with_icon("step-into").with_parameters(START_PARAMETERS).with_agent_access(RUNS_PROGRAMS)
 }
 
 /// Returns the command for Step Over (DEBUGRUN-075).
@@ -301,6 +309,7 @@ pub(crate) fn start_without_debugging_command() -> Command {
     Command::new(START_WITHOUT_DEBUGGING, "Start Without Debugging")
         .with_shortcut("Ctrl+F5")
         .with_icon("start-without-debugging")
+        .with_parameters(START_PARAMETERS)
         .with_agent_access(RUNS_PROGRAMS)
 }
 

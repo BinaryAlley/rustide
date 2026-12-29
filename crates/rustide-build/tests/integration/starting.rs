@@ -455,3 +455,44 @@ fn debug_toolbar_when_read_should_tell_that_start_without_debugging_is_implement
     assert_eq!((without_debugging.get("isImplemented"), without_debugging.get("isEnabled")), (Some(&json!(true)), Some(&json!(true))));
     assert_eq!(entry_of("debug.start").and_then(|entry| entry.get("isImplemented").cloned()), Some(json!(true)));
 }
+
+/// Covers SECTX-045: a project that is given is started in place of the startup item, which stays what it was.
+#[test]
+fn start_without_debugging_when_a_project_is_given_should_start_it_and_keep_the_startup_item() {
+    // Arrange
+    let starter = FakeStarter::new();
+    let shell = shell_with(&starter).expect("the shell can be set up");
+    let project = shell.path_of("Alpha/Alpha.csproj").to_string_lossy().into_owned();
+
+    // Act
+    let outcome = shell.run_with(START_WITHOUT_DEBUGGING, &CommandArguments::default().with("project", project));
+    let mut build = shell.take_started_build().expect("the start builds first");
+    build.send_response(BuildOutcome::Succeeded, [1, 0, 2, 0]).expect("the build is listened to");
+    let is_running = wait_for_state(&shell, "running");
+    let given = newest(&shell);
+    shell.run(START_WITHOUT_DEBUGGING);
+    let next = newest(&shell);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Started { operation: 1 });
+    assert!(is_running, "{given}");
+    assert_eq!((given.get("name"), next.get("name")), (Some(&json!("Alpha")), Some(&json!("Zeta"))));
+}
+
+/// Covers SECTX-045 and STARTBAR-014: a library and a project of another solution are refused with the reason, and nothing is built.
+#[test]
+fn start_without_debugging_when_the_given_project_cannot_be_started_should_say_why_and_build_nothing() {
+    // Arrange
+    let shell = shell_with(&FakeStarter::new()).expect("the shell can be set up");
+
+    for (project, reason) in [("Lib/Lib.csproj", "no program"), ("Other/Other.csproj", "not a project of the open solution")] {
+        let path = shell.path_of(project).to_string_lossy().into_owned();
+
+        // Act
+        let outcome = shell.run_with(START_WITHOUT_DEBUGGING, &CommandArguments::default().with("project", path));
+
+        // Assert
+        assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains(reason)), "case: {project}: {outcome:?}");
+        assert!(starts(&shell).is_empty(), "case: {project}");
+    }
+}

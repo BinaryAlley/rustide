@@ -231,6 +231,8 @@ mod output_reading;
 mod output_scroll;
 mod output_service;
 mod output_viewport;
+mod outside_text;
+mod overflowing_toolbar;
 mod package_restore;
 mod package_turns;
 mod path_dialog;
@@ -378,9 +380,12 @@ mod tool_window_saving;
 mod tool_window_tabs;
 mod tool_window_text;
 mod toolbar;
+mod toolbar_control;
 mod toolbar_drop_down_box;
+mod toolbar_fit;
 mod toolbar_group;
 mod toolbar_list;
+mod toolbar_overflow;
 mod toolbar_search_box;
 mod toolbars_menu;
 mod tools_menu;
@@ -625,6 +630,8 @@ pub use output_reading::OutputReading;
 pub use output_scroll::OutputScroll;
 pub use output_service::OutputService;
 pub use output_viewport::OutputViewport;
+pub use outside_text::outside_text;
+pub use overflowing_toolbar::{OverflowingToolbar, overflowing_toolbar};
 pub use package_restore::{
     MANAGE_PACKAGES, RESTORE_PACKAGES, RestoreReminder, restore_packages, restore_packages_after_change, set_restore_reminder, with_restore_refusal,
 };
@@ -737,8 +744,11 @@ pub use tool_window_saving::{FileCoverage, SavableCheck, SelectedItems, Selected
 pub use tool_window_tabs::{ToolWindowTab, tool_window_tabs, tool_window_tabs_state};
 pub use tool_window_text::ToolWindowText;
 pub use toolbar::{DISABLED_ARROW_OPACITY, ToolbarButton, ToolbarButtonBounds, ToolbarItem, tool_window_toolbar, toolbar_separator, toolbar_state};
+pub use toolbar_control::ToolbarControl;
 pub use toolbar_drop_down_box::ToolbarDropDownBox;
 pub use toolbar_group::{ToolbarGroup, ToolbarItemsReader, register_second_row_group, register_toolbar_group};
+
+pub use toolbar_overflow::ToolbarOverflow;
 pub use toolbar_search_box::ToolbarSearchBox;
 pub use tooltip_memory::TooltipMemory;
 pub use tooltip_view::{TooltipShape, TooltipView};

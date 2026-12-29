@@ -15,6 +15,7 @@ use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::LaunchRequest;
 use rustide_host_protocol::StartTarget;
+use rustide_platform::is_same_path;
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent,
     Evaluations, FileAccess, FileSentences, PlaceStarter, READ_PROGRAM_OUTPUT, RegistrationError, RunPlace, SettingsRegistry, SolutionBuilds, SolutionService,
@@ -163,6 +164,37 @@ impl StartService {
     /// Returns why nothing is built and nothing starts: there is no startup item, it cannot be started, a start still waits, or the build cannot start.
     pub(crate) fn start(&mut self, kind: StartKind, context: &mut Context<'_, Self>) -> Result<u64, String> {
         self.start_item(kind, None, context)
+    }
+
+    /// Builds the solution and starts the project whose file is at `project` as `kind` says when the build has succeeded, whatever the startup item is, and
+    /// returns the number of the start (SECTX-045).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing is built and nothing starts: a program is being debugged, the solution does not have the project, it cannot be started, a start
+    /// still waits, or the build cannot start.
+    pub(crate) fn start_project(&mut self, project: &Path, kind: StartKind, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        check_no_session(context)?;
+        self.check_none_waits()?;
+        let configuration = self.configuration.read(context);
+        let Some(model) = &configuration.model else { return Err("There is no open solution.".to_owned()) };
+        let known = configuration.startup_candidates.iter().find(|candidate| is_same_path(&candidate.path, project));
+        let candidate = known.ok_or_else(|| format!("{} is not a project of the open solution.", project.display()))?;
+        self.start_target_of(&candidate.path, &candidate.name, context)?;
+        let (path, name) = (candidate.path.clone(), candidate.name.clone());
+        let group = self.last_number.saturating_add(1);
+        let item = StartItem { project: path, name, solution_path: model.solution_path.clone(), profile: None, group, position: 0 };
+        self.build_and_start(vec![PlannedStart { item, kind, refusal: None }], None, context)
+    }
+
+    /// Checks that no start waits for its build or for its program to start.
+    ///
+    /// # Errors
+    ///
+    /// Returns, as a sentence, which one does.
+    fn check_none_waits(&self) -> Result<(), String> {
+        let waiting = self.starts.iter().find(|start| start.state.is_waiting());
+        waiting.map_or(Ok(()), |start| Err(format!("Start {} has not started its program yet.", start.number)))
     }
 
     /// Starts the startup project under the debugger as [`Self::start`] does, and lets its program run to `place` (DEBUGRUN-120).
@@ -322,9 +354,7 @@ impl StartService {
     /// Returns why nothing can be started: there is no startup item, none of its projects builds a program, the debugger is wanted for none of them, or a start
     /// still waits.
     fn plan(&self, kind: StartKind, has_place: bool, app: &App) -> Result<Vec<PlannedStart>, String> {
-        if let Some(waiting) = self.starts.iter().find(|start| start.state.is_waiting()) {
-            return Err(format!("Start {} has not started its program yet.", waiting.number));
-        }
+        self.check_none_waits()?;
         let configuration = self.configuration.read(app);
         let Some(model) = &configuration.model else { return Err("There is no open solution.".to_owned()) };
         if let Some(problem) = configuration.startup_problem(app) {
@@ -377,6 +407,16 @@ impl StartService {
     /// Returns why nothing is built and nothing starts.
     fn start_item(&mut self, kind: StartKind, place: Option<RunPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let planned = self.plan(kind, place.is_some(), context)?;
+        self.build_and_start(planned, place, context)
+    }
+
+    /// Builds the solution and starts the programs `planned` when the build has succeeded. The debugged ones run to `place`, if there is one. Returns the
+    /// number of the first start.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing is built and nothing starts.
+    fn build_and_start(&mut self, planned: Vec<PlannedStart>, place: Option<RunPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let build_number = self.build.update(context, BuildService::build_solution)?;
         let first = self.last_number.saturating_add(1);
         self.run = StartRun::default();
@@ -1123,7 +1163,12 @@ pub(crate) fn register_starts(
     CommandDispatcher::register_starting(
         app,
         start_without_debugging_command(),
-        Rc::new(move |_, handler_app| of_command.update(handler_app, |starts, context| starts.start(StartKind::WithoutDebugger, context))),
+        Rc::new(move |arguments, handler_app| {
+            of_command.update(handler_app, |starts, context| match arguments.get("project") {
+                Some(project) => starts.start_project(Path::new(project), StartKind::WithoutDebugger, context),
+                None => starts.start(StartKind::WithoutDebugger, context),
+            })
+        }),
     )?;
     register_session_commands(app, &service)?;
     register_starting_to_a_place(app, &service)?;

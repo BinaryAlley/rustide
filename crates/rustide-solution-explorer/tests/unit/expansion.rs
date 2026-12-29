@@ -55,3 +55,18 @@ fn changes_since_when_everything_was_collapsed_in_between_should_return_none() {
     // Assert
     assert_eq!(changes, None);
 }
+
+#[test]
+fn listed_count_when_nodes_were_expanded_should_be_how_many_the_expansion_names() {
+    // Arrange
+    let mut expansion = Expansion::none();
+    expansion.set_expanded(&key("a"), true);
+    expansion.set_expanded(&key("b"), true);
+    expansion.set_expanded(&key("a"), false);
+
+    // Act
+    let counts = [&Expansion::none(), &Expansion::all(), &expansion].map(Expansion::listed_count);
+
+    // Assert
+    assert_eq!(counts, [0, 0, 1]);
+}

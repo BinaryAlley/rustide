@@ -75,7 +75,8 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
 }
 
 /// Returns the rows that a menu of `items` lists now ([`CommandDispatcher::set_visibility`]) as state: each row's kind, command, label, shortcut, whether it is
-/// enabled, for command and submenu rows whether it is implemented (NOTDONE-006), and for one that can have a check mark whether it has it.
+/// enabled, for command and submenu rows whether it is implemented (NOTDONE-006), and for one that can have a check mark whether it has it. A row that only
+/// informs has nothing but its kind and its label (SENEST-006).
 pub fn menu_rows_state(items: &[MenuItem], app: &App) -> Value {
     rows_state(&visible_rows(items.to_vec(), app), false, app)
 }
@@ -117,6 +118,9 @@ fn command_row_state(row: &MenuCommandRow, is_in_submenu: bool, app: &App) -> Va
         || if is_in_submenu { CommandDispatcher::label_in_submenu(app, row.command) } else { CommandDispatcher::label(app, row.command) },
         |label| label.to_owned().into(),
     );
+    if row.is_information {
+        return json!({ "kind": "information", "label": label.as_ref() });
+    }
     let mut state = json!({
         "kind": "command",
         "command": row.command.as_str(),

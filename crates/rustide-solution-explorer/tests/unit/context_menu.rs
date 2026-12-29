@@ -8,6 +8,7 @@ use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 use crate::{
     context_menu::context_menu,
     explorer_commands::{COLLAPSE_ALL_DESCENDANTS, CONFIGURE_STARTUP_PROJECTS, PROPERTIES, command_id, explorer_commands},
+    menu_facts::MenuFacts,
 };
 
 /// Every kind of node that has a menu.
@@ -25,6 +26,7 @@ fn kinds_with_menus() -> Vec<NodeKind> {
         NodeKind::DependencyGroup(DependencyGroupKind::Frameworks),
         NodeKind::DependencyGroup(DependencyGroupKind::Packages),
         NodeKind::DependencyGroup(DependencyGroupKind::Projects),
+        NodeKind::Dependency(DependencyGroupKind::Packages),
         NodeKind::Dependency(DependencyGroupKind::Projects),
         NodeKind::PropertiesFolder,
         NodeKind::WebRootFolder,
@@ -65,7 +67,7 @@ fn context_menu_when_node_has_a_menu_should_only_use_registered_commands() {
 
     for kind in kinds_with_menus() {
         // Act
-        let items = context_menu(kind, true);
+        let items = context_menu(MenuFacts::new(kind, true));
 
         // Assert
         let ids = MenuItem::command_ids(&items);
@@ -80,27 +82,38 @@ fn context_menu_when_node_has_a_menu_should_only_use_registered_commands() {
 fn context_menu_when_a_row_belongs_to_a_service_of_one_vendor_should_leave_it_out() {
     for kind in kinds_with_menus() {
         // Act
-        let names = row_names(&context_menu(kind, true));
+        let names = row_names(&context_menu(MenuFacts::new(kind, true)));
 
         // Assert
         assert!(!names.iter().any(|name| name == "modernize" || name == "configure-application-insights"), "SECTX-009, case: {kind:?}");
     }
 }
 
+/// Covers SECTX-033, SECTX-034 and SECTX-036.
 #[test]
-fn context_menu_when_node_is_a_dependency_should_have_no_menu() {
-    // Act
-    let items = context_menu(NodeKind::Dependency(DependencyGroupKind::Packages), false);
+fn context_menu_when_node_is_a_dependency_should_have_a_menu_only_for_a_package_or_a_project() {
+    // Arrange
+    let cases = [
+        (DependencyGroupKind::Analyzers, false),
+        (DependencyGroupKind::Frameworks, false),
+        (DependencyGroupKind::Packages, true),
+        (DependencyGroupKind::Projects, true),
+    ];
 
-    // Assert
-    assert_eq!(items, []);
+    for (group, has_menu) in cases {
+        // Act
+        let items = context_menu(MenuFacts::new(NodeKind::Dependency(group), false));
+
+        // Assert
+        assert_eq!(!items.is_empty(), has_menu, "case: {group:?}");
+    }
 }
 
 /// Covers REFS-020 and question 9 of context-menus.md: what the menu of a reference to a project has.
 #[test]
 fn context_menu_when_node_is_a_reference_to_a_project_should_offer_remove() {
     // Act
-    let items = context_menu(NodeKind::Dependency(DependencyGroupKind::Projects), false);
+    let items = context_menu(MenuFacts::new(NodeKind::Dependency(DependencyGroupKind::Projects), false));
 
     // Assert
     let expected =
@@ -117,7 +130,7 @@ fn context_menu_when_nothing_can_be_removed_or_referenced_should_disable_the_row
     let kinds = [NodeKind::Project(ProjectKind::CSharp), NodeKind::FailedProject, NodeKind::SolutionFolder];
 
     // Act
-    let menus = kinds.map(|kind| context_menu(kind, false));
+    let menus = kinds.map(|kind| context_menu(MenuFacts::new(kind, false)));
 
     // Assert
     assert!(menus.iter().all(|items| items.contains(&MenuItem::DisabledCommand(command_id("remove")))), "{menus:?}");
@@ -129,8 +142,8 @@ fn context_menu_when_nothing_can_be_removed_or_referenced_should_disable_the_row
 #[test]
 fn context_menu_when_node_is_collapsed_should_disable_collapse_all_descendants() {
     // Act
-    let collapsed = context_menu(NodeKind::Folder, false);
-    let expanded = context_menu(NodeKind::Folder, true);
+    let collapsed = context_menu(MenuFacts::new(NodeKind::Folder, false));
+    let expanded = context_menu(MenuFacts::new(NodeKind::Folder, true));
 
     // Assert
     assert!(collapsed.contains(&MenuItem::DisabledCommand(COLLAPSE_ALL_DESCENDANTS)));
@@ -140,7 +153,7 @@ fn context_menu_when_node_is_collapsed_should_disable_collapse_all_descendants()
 #[test]
 fn context_menu_when_node_is_the_solution_should_start_with_build_and_end_with_properties() {
     // Act
-    let names = row_names(&context_menu(NodeKind::Solution, true));
+    let names = row_names(&context_menu(MenuFacts::new(NodeKind::Solution, true)));
 
     // Assert
     assert_eq!(names.first().map(String::as_str), Some("build.build-solution"), "BUILD-005: the row runs the one command that builds the solution");
@@ -150,41 +163,40 @@ fn context_menu_when_node_is_the_solution_should_start_with_build_and_end_with_p
 }
 
 #[test]
-fn context_menu_when_project_is_a_web_or_test_project_should_add_their_rows() {
-    // Act
-    let library = row_names(&context_menu(NodeKind::Project(ProjectKind::CSharp), true));
-    let test = row_names(&context_menu(NodeKind::Project(ProjectKind::Test), true));
-    let web = row_names(&context_menu(NodeKind::Project(ProjectKind::Web), true));
+fn context_menu_when_project_is_a_web_or_test_project_should_add_view_after_clean() {
+    // Arrange
+    let mut expected = row_names(&context_menu(MenuFacts::new(NodeKind::Project(ProjectKind::CSharp), true)));
+    let after_clean = expected.iter().position(|name| name == "clean").map_or(0, |index| index + 1);
+    expected.insert(after_clean, "View".to_owned());
 
-    // Assert
-    assert_eq!(test.len(), library.len() + 1, "SECTX-013");
-    assert_eq!(test.iter().position(|name| name == "View"), test.iter().position(|name| name == "clean").map(|index| index + 1));
-    for added in ["View", "overview", "manage-client-side-libraries"] {
-        assert!(web.iter().any(|name| name == added) && !library.iter().any(|name| name == added), "SECTX-014: {added}");
+    for kind in [ProjectKind::Test, ProjectKind::Web] {
+        // Act
+        let names = row_names(&context_menu(MenuFacts::new(NodeKind::Project(kind), true)));
+
+        // Assert
+        assert_eq!(names, expected, "SECTX-013 and SECTX-014, case: {kind:?}");
     }
 }
 
+/// Covers SECTX-007, SECTX-020 and SECTX-038. Whether a C# file has the rows for tests depends on its project (SECTX-026), which the integration tests cover.
 #[test]
 fn context_menu_when_node_is_a_file_should_offer_delete_and_no_paste() {
-    // Arrange
-    let cases = [(FileKind::CSharp, true), (FileKind::Yaml, false), (FileKind::Json, false)];
-
-    for (kind, has_tests) in cases {
+    for kind in [FileKind::CSharp, FileKind::Yaml, FileKind::Json] {
         // Act
-        let names = row_names(&context_menu(NodeKind::File(kind), false));
+        let names = row_names(&context_menu(MenuFacts::new(NodeKind::File(kind), false)));
 
         // Assert
         assert!(names.iter().any(|name| name == "delete") && !names.iter().any(|name| name == "remove"), "SECTX-007, case: {kind:?}");
         assert!(!names.iter().any(|name| name == "paste"), "SECTX-020, case: {kind:?}");
-        assert_eq!(names.iter().any(|name| name == "run-tests"), has_tests, "SECTX-021, case: {kind:?}");
+        assert!(kind == FileKind::CSharp || !names.iter().any(|name| name == "run-tests"), "SECTX-038, case: {kind:?}");
     }
 }
 
 #[test]
 fn context_menu_when_node_is_wwwroot_should_replace_open_with_browser_rows() {
     // Act
-    let properties = row_names(&context_menu(NodeKind::PropertiesFolder, false));
-    let web_root = row_names(&context_menu(NodeKind::WebRootFolder, false));
+    let properties = row_names(&context_menu(MenuFacts::new(NodeKind::PropertiesFolder, false)));
+    let web_root = row_names(&context_menu(MenuFacts::new(NodeKind::WebRootFolder, false)));
 
     // Assert
     assert_eq!(properties.first().map(String::as_str), Some("open"));
@@ -202,7 +214,7 @@ fn add_rows(kind: NodeKind) -> Option<Vec<(String, bool)>> {
         None if id.as_str() == "file.new-project" => "New Project...".to_owned(),
         None => String::new(),
     };
-    let rows = context_menu(kind, true).into_iter().find_map(|item| match item {
+    let rows = context_menu(MenuFacts::new(kind, true)).into_iter().find_map(|item| match item {
         MenuItem::Submenu { label: "Add", items } => Some(items),
         MenuItem::Submenu { .. } | MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::Separator => None,
     })?;
@@ -274,7 +286,7 @@ fn context_menu_when_node_is_the_solution_or_a_solution_folder_should_list_what_
 #[test]
 fn context_menu_when_the_node_repeats_the_text_of_a_project_should_be_empty() {
     // Act
-    let items = context_menu(NodeKind::UnloadedProjectText, false);
+    let items = context_menu(MenuFacts::new(NodeKind::UnloadedProjectText, false));
 
     // Assert
     assert!(items.is_empty(), "{items:?}");
@@ -301,7 +313,7 @@ fn context_menu_when_node_takes_no_items_should_offer_no_new_item() {
 fn context_menu_when_it_can_add_to_the_solution_should_not_begin_a_new_one() {
     for kind in [NodeKind::Solution, NodeKind::SolutionFolder] {
         // Act
-        let ids = MenuItem::command_ids(&context_menu(kind, true));
+        let ids = MenuItem::command_ids(&context_menu(MenuFacts::new(kind, true)));
 
         // Assert
         assert!(ids.contains(&command_id("add-new-project")) && !ids.contains(&CommandId::new("file.new-project")), "case: {kind:?}: {ids:?}");

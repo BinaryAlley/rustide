@@ -5,10 +5,11 @@ use std::{fs, path::Path};
 
 use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, VisualTestContext};
 use rustide_commands::{CommandAvailability, CommandId, CommandOutcome};
+use rustide_theme::Theme;
 use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StateRegistry};
 use serde_json::{Value, json};
 
-use crate::search_shell::{Focus, SOLUTION_ROW, SearchShell, bounds_of, row_selector};
+use crate::search_shell::{Focus, PAUSE, SOLUTION_ROW, SearchShell, bounds_of, point_at, row_selector, wait};
 
 /// The command that opens a project file (SETREE-034).
 const EDIT_PROJECT_FILE: &str = "solution-explorer.edit-project-file";
@@ -320,6 +321,68 @@ fn enter_and_double_click_when_the_project_failed_to_load_should_show_and_hide_i
         assert_eq!(shell.run_on(EDIT_PROJECT_FILE, name), CommandOutcome::Completed);
         assert_eq!(shell.opened(), ["Sample.App.csproj"], "setting: {opens}");
     }
+}
+
+/// Covers SETREE-042: the row below a project that failed to load says why in its tooltip, though its text is not cut off, on one line per line of the reason;
+/// the project's own row has no tooltip.
+#[test]
+fn hover_when_on_the_row_below_a_project_that_failed_to_load_should_show_why() {
+    // Arrange
+    let mut shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.load.fail_project_with("Sample.App", "The SDK was not found.\r\n\r\nIt is named in global.json.\n");
+    shell.context.run_until_parked();
+    let name = "Sample.App (unloaded)";
+    shell.run_on(EXPAND_NODE, name);
+    let mut window = shell.open_window();
+    let project_row = shell.rows().iter().position(|row| row.trim() == name).expect("the project has a row");
+    let hover = |drawn: &mut VisualTestContext, row: usize| {
+        point_at(drawn, "solution-explorer.collapse-all-button");
+        let position = bounds_of(drawn, row_selector(row)).center();
+        drawn.simulate_mouse_move(position, None, gpui::Modifiers::none());
+        wait(drawn, PAUSE);
+        drawn.debug_bounds("tooltip")
+    };
+
+    // Act
+    let on_the_project = hover(&mut window, project_row);
+    let on_the_row_below = hover(&mut window, project_row + 1);
+
+    // Assert
+    let tooltips: Vec<Option<Value>> = shell.part(None, None)["rows"].as_array().into_iter().flatten().map(|row| row.get("tooltip").cloned()).collect();
+    let line_height = f64::from(Theme::dark().metrics.tooltip_height.get());
+    assert_eq!(on_the_project, None);
+    let shown = on_the_row_below.expect("the row has a tooltip");
+    assert!((f64::from(shown.size.height) - 2.0 * line_height).abs() < 0.5, "two lines: {shown:?}");
+    assert!(shown.top() >= bounds_of(&mut window, row_selector(project_row + 1)).bottom(), "below the row: {shown:?}");
+    assert_eq!(tooltips.get(project_row), Some(&Some(Value::Null)), "the state says that the project has none");
+    assert_eq!(tooltips.get(project_row + 1), Some(&Some(json!("The SDK was not found.\nIt is named in global.json."))));
+}
+
+/// Covers SETREE-042: the tooltip follows the reason, and is gone with it.
+#[test]
+fn state_when_a_project_fails_for_another_reason_should_have_the_new_one() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    let below = |after: &SearchShell| {
+        let rows = after.state().get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+        rows.iter().find(|row| row.get("kind") == Some(&json!("UnloadedProjectText"))).and_then(|row| row.get("tooltip").cloned())
+    };
+    shell.load.fail_project_with("Sample.App", "first");
+    shell.context.run_until_parked();
+    shell.run_on(EXPAND_NODE, "Sample.App (unloaded)");
+    let first = below(&shell);
+
+    // Act
+    shell.load.fail_project_with("Sample.App", "second");
+    shell.context.run_until_parked();
+    let second = below(&shell);
+    shell.load.fail_project_with("Sample.App", " \n\t\n");
+    shell.context.run_until_parked();
+    let without_words = below(&shell);
+
+    // Assert
+    assert_eq!((first, second), (Some(json!("first")), Some(json!("second"))));
+    assert_eq!(without_words, Some(Value::Null), "there is nothing to show");
 }
 
 /// Covers SETREE-034 and SESEARCH-026: in the searched tree it is the same.

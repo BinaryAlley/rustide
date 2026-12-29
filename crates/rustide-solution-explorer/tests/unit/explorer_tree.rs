@@ -6,7 +6,7 @@ use rustide_workspace::{NodeId, SearchQuery, SearchedTree, SolutionFile, Solutio
 
 use crate::{
     expansion::Expansion,
-    explorer_tree::{ArrowStep, ExplorerTree},
+    explorer_tree::{ArrowStep, ExplorerTree, RowDetails},
     shown_tree::ShownTree,
     visible_rows::VisibleRows,
 };
@@ -284,14 +284,117 @@ fn replace_rows_when_the_user_changed_the_expansion_meanwhile_should_apply_the_c
     }
 }
 
+/// Covers SETREE-044: what the user expands and collapses while the rows of a new tree are built holds for the new ones, as long as it can be listed.
+#[test]
+fn finish_following_when_the_user_changed_the_expansion_meanwhile_should_apply_the_changes() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    let source = node(&tree, "src");
+    tree.set_expanded(source, true);
+    let expansion = tree.begin_following();
+    let rows = VisibleRows::new(ShownTree::Full(sample_tree("another.md")), &expansion);
+    let tools = node(&tree, "tools");
+    tree.set_expanded(tools, true);
+    let before = texts(&tree);
+    let lists_changes = tree.lists_changes();
+
+    // Act
+    let replaced = tree.finish_following(rows);
+
+    // Assert
+    assert_eq!(before.get(1..), Some(["src", "tools", "more.md", "notes.md", "readme.md", "build.md"].map(str::to_owned).as_slice()));
+    assert_eq!(texts(&tree).get(1..), Some(["src", "tools", "another.md", "notes.md", "readme.md", "build.md"].map(str::to_owned).as_slice()));
+    assert_eq!(replaced.row_count(), before.len());
+    assert_eq!((lists_changes, tree.lists_changes()), (true, false), "nothing is listed once the rows are shown");
+}
+
+/// Covers SETREE-036 and SETREE-044: nodes that begin to expand while the rows of a new tree are built do not hide what was expanded and collapsed before.
+#[test]
+fn begin_expanding_when_a_later_snapshot_is_followed_should_leave_its_list_of_changes_as_it_is() {
+    let cases: [(&str, UserAction, bool); 2] = [
+        (
+            "one node collapsed",
+            |tree| {
+                let source = node(tree, "src");
+                tree.set_expanded(source, false);
+            },
+            true,
+        ),
+        ("everything collapsed", ExplorerTree::collapse_all, false),
+    ];
+
+    for (case, change, is_listed) in cases {
+        let mut tree = ExplorerTree::full(sample_tree("more.md"));
+        let source = node(&tree, "src");
+        tree.set_expanded(source, true);
+        let expansion = tree.begin_following();
+        let rows = VisibleRows::new(ShownTree::Full(sample_tree("another.md")), &expansion);
+        change(&mut tree);
+
+        // Act
+        tree.begin_expanding();
+
+        // Assert
+        assert_eq!(tree.lists_changes(), is_listed, "case: {case}");
+        if is_listed {
+            tree.finish_following(rows);
+            assert_eq!(texts(&tree).get(1..), Some(["src", "build.md"].map(str::to_owned).as_slice()), "case: {case}");
+        }
+    }
+}
+
+/// Covers SETREE-044: when very much is expanded or collapsed at once while the rows of a new tree are built, they are to be built again.
+#[test]
+fn lists_changes_when_very_much_changed_at_once_should_be_false() {
+    let cases: [(&str, UserAction, bool); 5] = [
+        ("nothing", |_| {}, true),
+        (
+            "one node expanded",
+            |tree| {
+                let source = node(tree, "src");
+                tree.set_expanded(source, true);
+            },
+            true,
+        ),
+        ("everything collapsed", ExplorerTree::collapse_all, false),
+        (
+            "a folder with everything below it collapsed",
+            |tree| {
+                let source = node(tree, "src");
+                tree.collapse_descendants(source);
+            },
+            false,
+        ),
+        (
+            "everything expanded",
+            |tree| {
+                let rows = VisibleRows::new(tree.rows().tree().clone(), &Expansion::all());
+                tree.replace(Expansion::all(), rows);
+            },
+            false,
+        ),
+    ];
+
+    for (case, change, expected) in cases {
+        let mut tree = ExplorerTree::full(sample_tree("more.md"));
+        tree.begin_following();
+        change(&mut tree);
+
+        // Act
+        let lists_changes = tree.lists_changes();
+
+        // Assert
+        assert_eq!(lists_changes, expected, "case: {case}");
+    }
+}
 #[test]
 fn tree_rows_when_a_range_is_asked_for_should_build_only_those_rows_with_their_highlights() {
     // Arrange
     let tree = ExplorerTree::results(result_rows(&sample_tree("more.md"), "re", &Expansion::all()));
-    let all = tree.tree_rows(0..100);
+    let all = tree.tree_rows(0..100, |_| RowDetails::default());
 
     // Act
-    let some = tree.tree_rows(2..4);
+    let some = tree.tree_rows(2..4, |_| RowDetails::default());
 
     // Assert
     let row_texts: Vec<&str> = all.iter().map(|row| row.text.as_ref()).collect();
@@ -310,7 +413,7 @@ fn tree_rows_when_called_should_have_every_text_in_the_regular_weight() {
     tree.set_expanded(source, true);
 
     // Act
-    let rows = tree.tree_rows(0..100);
+    let rows = tree.tree_rows(0..100, |_| RowDetails::default());
 
     // Assert
     assert_eq!(rows.iter().map(|row| row.is_bold).collect::<Vec<_>>(), [false; 5]);
@@ -342,4 +445,25 @@ fn arrow_step_when_a_node_is_selected_should_expand_collapse_or_go_to_a_relative
         assert_eq!(steps, [left, right], "SETREE-034: {case}");
     }
     assert_eq!(without_selection, [None, None], "nothing is selected");
+}
+
+/// Covers SECTX-003 and SETREE-011: the solution always shows what is below it, and a node without children never does, also in the results of a search, where
+/// every node counts as expanded.
+#[test]
+fn shows_children_when_asked_should_hold_for_expanded_nodes_that_have_children() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    let source = node(&tree, "src");
+    let names = ["Solution 'Sample' (0 of 0 projects)", "src", "build.md"];
+    let answers = |asked: &ExplorerTree| names.map(|name| asked.shows_children(node(asked, name)));
+
+    // Act
+    let collapsed = answers(&tree);
+    tree.set_expanded(source, true);
+    let expanded = answers(&tree);
+    let results = ExplorerTree::results(result_rows(&sample_tree("more.md"), "md", &Expansion::all()));
+    let found = answers(&results);
+
+    // Assert
+    assert_eq!([collapsed, expanded, found], [[true, false, false], [true, true, false], [true, true, false]]);
 }

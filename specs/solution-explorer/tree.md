@@ -89,8 +89,14 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
     that of other rows at its depth does (decision). That row stands for nothing on the disk: it has no context menu, Enter
     does nothing on it, and a search does not find it beside the project (decision).
   - It has no status glyph (observed 2026-12-23).
-  - Neither row says why the project failed to load, and neither has a tooltip (observed 2026-12-23). The reason is in the
-    state `shell.solution`, with the project, as `message` (decision).
+  - Neither row's text says why the project failed to load (observed 2026-12-23). The row below the project has the reason
+    as its tooltip, below the row, also when its text shows as a whole (operator, 2026-12-24; in the product neither row has
+    a tooltip, observed 2026-12-23). It is the `message` that the state `shell.solution` has for the project.
+  - The reason comes from the tool that failed, so the tooltip shows it as text from outside: each of its lines on one line,
+    without the empty ones, at most 20 lines of 160 characters, with "..." where something is left out. A tab becomes a
+    space, and a character that could disguise the text, such as one that changes the direction of writing, shows as the
+    replacement character (decision). The state `solution-explorer.tree` gives the row the same text as `tooltip`; the whole
+    message is in `shell.solution`.
   - Rustide has no command that unloads a project yet, so today every such project failed to load.
 - **SETREE-019** — A folder inside a project shows its name and the folder icon.
 - **SETREE-020** — A folder icon looks the same whether the folder is expanded or collapsed. This holds for solution
@@ -215,6 +221,21 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   - Digits and other signs count as letters. A space counts only within a word (decision). Keys with Ctrl or Alt are no
     typing.
   - The row that is selected scrolls into view.
+
+### Changes of the solution
+
+- **SETREE-044** — **The tree follows the solution without holding up the window** (decision). When the solution changes,
+  such as when a project has loaded, a file was added or the nesting of files was switched, however many nodes are
+  expanded:
+  - The rows of the changed solution are worked out while the window goes on, and shown all at once when they are complete.
+    Until then the rows are those from before, and they can be used as usual. Rows of two states of the solution are never
+    mixed.
+  - When the solution changes again before the rows are complete, they are still completed and shown, and those of the
+    latest change follow; the changes in between are left out. So a solution that keeps changing, as while it loads, is
+    shown meanwhile and not only once it stops. When the solution is closed or another one is opened, everything that is
+    being worked out is given up.
+  - What is expanded, collapsed and selected meanwhile stays, and so does how far the tree is scrolled.
+  - The state says with `isFollowingSolution` that the rows of a changed solution are being worked out.
 
 ## Icons
 

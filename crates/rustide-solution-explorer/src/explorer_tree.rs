@@ -8,6 +8,7 @@ use std::{
     sync::Arc,
 };
 
+use gpui::SharedString;
 use rustide_platform::is_same_path;
 use rustide_user_interface::{RowExpansion, StatePart, TreeRow, TreeStatus};
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SearchedTree, SolutionNode, SolutionTree};
@@ -17,7 +18,6 @@ use crate::{
     expansion::Expansion,
     filtered_tree::FilteredTree,
     node_icon::{LINKED_FILE_ARROW, node_icon},
-    row_marks::RowMarks,
     shown_tree::ShownTree,
     tree_paths::file_in,
     visible_rows::{VisibleNode, VisibleRows},
@@ -35,6 +35,31 @@ pub(crate) struct ExplorerTree {
     selected: Option<NodeKey>,
     /// The new path of the file of the selected node, which was renamed in Rustide, until a later snapshot has it.
     renamed_to: Option<PathBuf>,
+    /// What is expanded and collapsed while something is worked out for this tree elsewhere.
+    changed_meanwhile: ChangedMeanwhile,
+}
+
+/// The nodes that the user expands and collapses while rows are worked out in the background, to be expanded and collapsed in those rows too.
+#[derive(Debug, Default)]
+struct ChangedMeanwhile {
+    /// Their keys, in the order of the changes.
+    keys: Vec<NodeKey>,
+    /// Where the changes begin that the rows of a later snapshot lack. `None` when none are being built, or when so much changed at once that it is not
+    /// listed.
+    following_from: Option<usize>,
+    /// Where the changes begin that the rows with a node and everything below it expanded lack. `None` as for [`Self::following_from`].
+    expanding_from: Option<usize>,
+}
+
+/// What a row shows that its node does not know.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RowDetails {
+    /// The status glyph (GITLINK-020).
+    pub(crate) status: Option<TreeStatus>,
+    /// Whether the row's text is bold, because Start starts it (REFS-030, REFS-045).
+    pub(crate) is_bold: bool,
+    /// The tooltip, which shows also when the row's text is not cut off (SETREE-042).
+    pub(crate) tooltip: Option<SharedString>,
 }
 
 /// What Right Arrow or Left Arrow does in a tree (SETREE-034).
@@ -52,12 +77,13 @@ impl ExplorerTree {
     /// Creates the full tree `tree`, with every node collapsed and none selected.
     pub(crate) fn full(tree: Arc<SolutionTree>) -> Self {
         let expansion = Expansion::none();
-        Self { rows: VisibleRows::new(ShownTree::Full(tree), &expansion), expansion, selected: None, renamed_to: None }
+        let rows = VisibleRows::new(ShownTree::Full(tree), &expansion);
+        Self { rows, expansion, selected: None, renamed_to: None, changed_meanwhile: ChangedMeanwhile::default() }
     }
 
     /// Creates the results of a search from `rows`, which were built with every node expanded.
     pub(crate) fn results(rows: VisibleRows) -> Self {
-        Self { rows, expansion: Expansion::all(), selected: None, renamed_to: None }
+        Self { rows, expansion: Expansion::all(), selected: None, renamed_to: None, changed_meanwhile: ChangedMeanwhile::default() }
     }
 
     /// Returns the snapshot of the solution that the nodes belong to.
@@ -91,6 +117,7 @@ impl ExplorerTree {
     /// Shows the full tree `tree`, a later snapshot, keeping what is expanded and selected, or selecting what is beside a selected node that is gone. Returns
     /// the rows it replaces, for the caller to drop.
     pub(crate) fn follow(&mut self, tree: Arc<SolutionTree>) -> VisibleRows {
+        self.changed_meanwhile = ChangedMeanwhile::default();
         let replaced = mem::replace(&mut self.rows, VisibleRows::new(ShownTree::Full(tree), &self.expansion));
         self.select_beside_gone(&replaced);
         replaced
@@ -157,6 +184,42 @@ impl ExplorerTree {
         candidates.filter_map(|candidate| tree.solution_tree().node(candidate)).map(SolutionNode::key).find(|key| self.find(key).is_some()).cloned()
     }
 
+    /// Returns what is expanded now, to build the rows of a later snapshot with while the user goes on. From here on this lists what is expanded and collapsed,
+    /// so that [`Self::finish_following`] need not compare all expanded nodes.
+    pub(crate) fn begin_following(&mut self) -> Expansion {
+        self.changed_meanwhile.following_from = Some(self.changed_meanwhile.begin());
+        self.expansion.clone()
+    }
+
+    /// Returns what is expanded now, to work out the rows with more nodes expanded while the user goes on. From here on this lists what is expanded and
+    /// collapsed for [`Self::take_changed_while_expanding`], as [`Self::begin_following`] does.
+    pub(crate) fn begin_expanding(&mut self) -> Expansion {
+        self.changed_meanwhile.expanding_from = Some(self.changed_meanwhile.begin());
+        self.expansion.clone()
+    }
+
+    /// Returns the nodes expanded and collapsed since [`Self::begin_expanding`], or `None` when they are not listed.
+    pub(crate) fn take_changed_while_expanding(&mut self) -> Option<Vec<NodeKey>> {
+        let start = self.changed_meanwhile.expanding_from.take()?;
+        self.changed_meanwhile.keys.get(start..).map(<[NodeKey]>::to_vec)
+    }
+
+    /// Returns whether the changes since [`Self::begin_following`] are listed. They are not when very much was expanded or collapsed at once; the rows are to
+    /// be built again then.
+    pub(crate) const fn lists_changes(&self) -> bool {
+        self.changed_meanwhile.following_from.is_some()
+    }
+
+    /// Shows `rows`, those of a later snapshot built with what [`Self::begin_following`] returned, with what was expanded and collapsed since. Returns the rows
+    /// they replace, for the caller to drop.
+    pub(crate) fn finish_following(&mut self, rows: VisibleRows) -> VisibleRows {
+        let replaced = mem::replace(&mut self.rows, rows);
+        let ChangedMeanwhile { keys, following_from, .. } = mem::take(&mut self.changed_meanwhile);
+        self.apply_expansion_of(following_from.and_then(|start| keys.get(start..)).unwrap_or_default());
+        self.select_beside_gone(&replaced);
+        replaced
+    }
+
     /// Shows `rows`, which were built with `expansion` expanded while the user may have gone on expanding and collapsing nodes. Returns the rows they replace,
     /// for the caller to drop.
     pub(crate) fn replace_rows(&mut self, rows: VisibleRows, expansion: &Expansion) -> VisibleRows {
@@ -165,16 +228,22 @@ impl ExplorerTree {
             self.rows.collapse_all();
             self.expansion.changes_since(&Expansion::none()).unwrap_or_default()
         });
-        for key in changed {
-            if let Some(node_id) = self.find(&key) {
-                self.rows.set_expanded(node_id, self.expansion.is_expanded(&key));
-            }
-        }
+        self.apply_expansion_of(&changed);
         replaced
     }
 
+    /// Has the rows show the nodes whose keys are `keys` expanded or collapsed as they are, where the tree has them.
+    fn apply_expansion_of(&mut self, keys: &[NodeKey]) {
+        for key in keys {
+            if let Some(node_id) = self.find(key) {
+                self.rows.set_expanded(node_id, self.expansion.is_expanded(key));
+            }
+        }
+    }
+
     /// Shows `rows` of the same tree, which were built with `expansion` expanded. Returns what was expanded and shown before, for the caller to drop.
-    pub(crate) const fn replace(&mut self, expansion: Expansion, rows: VisibleRows) -> (Expansion, VisibleRows) {
+    pub(crate) fn replace(&mut self, expansion: Expansion, rows: VisibleRows) -> (Expansion, VisibleRows) {
+        self.changed_meanwhile = ChangedMeanwhile::default();
         (mem::replace(&mut self.expansion, expansion), mem::replace(&mut self.rows, rows))
     }
 
@@ -282,6 +351,12 @@ impl ExplorerTree {
         !self.rows.tree().children(node_id).is_empty()
     }
 
+    /// Returns whether the tree has the children of the node `node_id` in rows below it once the node itself has one: it has children and is expanded. The
+    /// solution always is, though it is not among the nodes that the user expanded (SETREE-011).
+    pub(crate) fn shows_children(&self, node_id: NodeId) -> bool {
+        self.has_children(node_id) && self.rows.is_expanded(node_id)
+    }
+
     /// Returns whether the user expanded the node `node_id`.
     pub(crate) fn is_expanded(&self, node_id: NodeId) -> bool {
         self.node(node_id).is_some_and(|node| self.expansion.is_expanded(node.key()))
@@ -292,13 +367,22 @@ impl ExplorerTree {
         if let Some(key) = self.key_of(node_id) {
             self.expansion.set_expanded(&key, is_expanded);
             self.rows.set_expanded(node_id, is_expanded);
+            self.changed_meanwhile.note(key);
         }
     }
 
     /// Collapses every node except the root (SETOOL-007).
     pub(crate) fn collapse_all(&mut self) {
+        self.changed_meanwhile = ChangedMeanwhile::default();
         self.expansion = Expansion::none();
         self.rows.collapse_all();
+    }
+
+    /// Selects the nearest node above the selected one that has a row, when the selected one has none (SETOOL-007).
+    pub(crate) fn select_shown(&mut self) {
+        if let Some(node_id) = self.key_row().and_then(|row| self.node_at(row)) {
+            self.selected = self.key_of(node_id);
+        }
     }
 
     /// Collapses the node `node_id` and every node below it (SECTX-003).
@@ -307,47 +391,44 @@ impl ExplorerTree {
             self.collapse_all();
             return;
         }
+        self.changed_meanwhile = ChangedMeanwhile::default();
         for expanded in self.rows.expanded_within(node_id) {
             self.set_expanded(expanded, false);
         }
     }
 
-    /// Returns the rows at the indices `range`, as the tree control draws them, without status glyphs and with none in bold.
-    pub(crate) fn tree_rows(&self, range: Range<usize>) -> Vec<TreeRow> {
-        self.tree_rows_with_marks(range, |_, _| RowMarks::default())
-    }
-
-    /// Returns the rows at the indices `range`, as the tree control draws them, asking `marks_of` for the status glyph of each row and whether it is bold
-    /// (GITLINK-020, GITLINK-022, REFS-030).
-    pub(crate) fn tree_rows_with_marks(&self, range: Range<usize>, marks_of: impl Fn(NodeId, &SolutionNode) -> RowMarks) -> Vec<TreeRow> {
+    /// Returns the rows at the indices `range`, as the tree control draws them, asking `details_of` for what each row shows beside its node (GITLINK-020,
+    /// GITLINK-022, REFS-030, SETREE-042).
+    pub(crate) fn tree_rows(&self, range: Range<usize>, details_of: impl Fn(&SolutionNode) -> RowDetails) -> Vec<TreeRow> {
         self.rows
             .rows_from(range.start)
             .take(range.len())
-            .filter_map(|row| self.node(row.node_id).map(|node| self.tree_row(row, node, marks_of(row.node_id, node))))
+            .filter_map(|row| self.node(row.node_id).map(|node| self.tree_row(row, node, details_of(node))))
             .collect()
     }
 
-    /// Returns the visible rows of `part` as state, and whether each is a match with its highlighted parts (SESEARCH-082), asking `marks_of` for each row's
-    /// status and whether it is bold (GITLINK-023, REFS-030).
-    pub(crate) fn rows_state(&self, part: StatePart, marks_of: &impl Fn(NodeId, &SolutionNode) -> RowMarks) -> Vec<Value> {
+    /// Returns the visible rows of `part` as state, and whether each is a match with its highlighted parts (SESEARCH-082), asking `details_of` for what each
+    /// row shows beside its node (GITLINK-023, REFS-030, SETREE-042).
+    pub(crate) fn rows_state(&self, part: StatePart, details_of: impl Fn(&SolutionNode) -> RowDetails) -> Vec<Value> {
         let rows = self.rows.rows_from(part.start()).take(part.count());
-        part.read_items(rows.filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node, marks_of(row.node_id, node)))))
+        part.read_items(rows.filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node, &details_of(node)))))
     }
 
-    /// Returns the row `row`, which shows `node`, as the tree control draws it.
-    fn tree_row(&self, row: VisibleNode, node: &SolutionNode, marks: RowMarks) -> TreeRow {
+    /// Returns the row `row`, which shows `node` with `details`, as the tree control draws it.
+    fn tree_row(&self, row: VisibleNode, node: &SolutionNode, details: RowDetails) -> TreeRow {
         TreeRow {
             expansion: self.row_expansion(row),
             highlights: self.searched().and_then(|searched| searched.highlights(row.node_id)).unwrap_or_default().to_vec(),
-            status: marks.status,
-            is_bold: marks.is_bold,
+            status: details.status,
+            is_bold: details.is_bold,
+            tooltip: details.tooltip,
             icon_overlay: node.is_linked().then_some(LINKED_FILE_ARROW),
             ..TreeRow::new(row.depth, node.text().to_owned(), node_icon(node.kind()))
         }
     }
 
-    /// Returns the row `row`, which shows `node`, as state.
-    fn row_state(&self, row: VisibleNode, node: &SolutionNode, marks: RowMarks) -> Value {
+    /// Returns the row `row`, which shows `node` with `details`, as state.
+    fn row_state(&self, row: VisibleNode, node: &SolutionNode, details: &RowDetails) -> Value {
         let expansion = match (row.depth, self.row_expansion(row)) {
             (0, _) => "root",
             (_, RowExpansion::None) => "none",
@@ -367,8 +448,9 @@ impl ExplorerTree {
             "isSelected": self.selected.as_ref() == Some(node.key()),
             "isMatch": highlights.is_some(),
             "highlights": highlight_states,
-            "status": marks.status.map(TreeStatus::name),
-            "isBold": marks.is_bold,
+            "status": details.status.map(TreeStatus::name),
+            "isBold": details.is_bold,
+            "tooltip": details.tooltip.as_deref(),
         })
     }
 
@@ -384,6 +466,28 @@ impl ExplorerTree {
     /// Returns the key of the node `node_id`.
     fn key_of(&self, node_id: NodeId) -> Option<NodeKey> {
         self.node(node_id).map(|node| node.key().clone())
+    }
+}
+
+impl ChangedMeanwhile {
+    /// Returns where the changes from now on begin.
+    fn begin(&mut self) -> usize {
+        if !self.is_needed() {
+            self.keys.clear();
+        }
+        self.keys.len()
+    }
+
+    /// Adds the node whose key is `key`, when anything is being worked out that lacks its change.
+    fn note(&mut self, key: NodeKey) {
+        if self.is_needed() {
+            self.keys.push(key);
+        }
+    }
+
+    /// Returns whether anything is being worked out that needs the changes.
+    const fn is_needed(&self) -> bool {
+        self.following_from.is_some() || self.expanding_from.is_some()
     }
 }
 

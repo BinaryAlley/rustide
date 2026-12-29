@@ -3,8 +3,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
-    div, px,
+    Context, Hsla, InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
+    Window, div, point, px, size,
 };
 use rustide_commands::{Command, CommandError, CommandId, MenuItem};
 use rustide_theme::{LogicalPixels, Theme};
@@ -204,6 +204,153 @@ fn keeping_focus_when_the_button_is_clicked_should_run_its_command_without_telli
         // Assert
         assert_eq!((run_count.get(), press_count.get()), expected, "case: {case}");
     }
+}
+
+/// The fill and the border of a box on the screen.
+type BoxColors = Option<(Hsla, Hsla)>;
+
+/// Returns the colors that the box of the element with the debug selector `selector` was painted in last, or `None` when it has neither a fill nor a border.
+fn box_colors(window: &mut VisualTestContext, selector: &'static str) -> BoxColors {
+    let drawn = window.debug_bounds(selector)?;
+    let (quads, scale_factor) = window.update(|painted, _| (painted.painted_quads(), painted.scale_factor()));
+    // The fill is painted first, and the border over what is inside.
+    let mut boxes = quads.iter().filter(|quad| quad.bounds == drawn.scale(scale_factor));
+    let fill = boxes.next()?.background.as_solid().unwrap_or_default();
+    let border = boxes.next_back()?.border_color;
+    (fill.a > 0.0 || border.a > 0.0).then_some((fill, border))
+}
+
+/// Opens a window with `button`, whose command `test.command` can run when `is_enabled`, and the pointer elsewhere.
+fn window_with(context: &mut TestAppContext, button: ToolbarButton, is_enabled: bool) -> &mut VisualTestContext {
+    context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        let command = CommandId::new("test.command");
+        CommandDispatcher::register(app, Command::new(command, "Button"), Some(Rc::new(|_, _| Ok(())))).expect("the id is new");
+        CommandDispatcher::set_enablement(app, command, Rc::new(move |_| is_enabled));
+    });
+    let (_owner, window) = context.add_window_view(|_, _| ButtonOwner { button, press_count: Rc::default() });
+    // The window opens with the pointer on the button, which notices a move only from the first one on.
+    for place in [px(8.0), px(300.0)] {
+        window.simulate_mouse_move(point(place, place), None, Modifiers::none());
+        window.run_until_parked();
+    }
+    window
+}
+
+/// Covers MAINWIN-040, MAINWIN-043, MAINWIN-052 and SETOOL-021: a button without an arrow has one box, whose colors say what is going on.
+#[test]
+fn render_when_a_button_is_pointed_at_or_pressed_should_have_the_box_of_that_state() {
+    let colors = Theme::dark().colors;
+    let [hovered, checked, checked_hovered, pressed] = [
+        (colors.highlight_fill, colors.highlight_border),
+        (colors.toolbar_checked_fill, colors.accent),
+        (colors.toolbar_checked_hover_fill, colors.highlight_border),
+        (colors.toolbar_pressed_fill, colors.highlight_border),
+    ]
+    .map(|(fill, border)| Some((to_color(fill), to_color(border))));
+    let cases = [
+        ("a plain button", false, true, [None, hovered, pressed, hovered]),
+        ("a checked button", true, true, [checked, checked_hovered, pressed, checked_hovered]),
+        ("a disabled button", false, false, [None; 4]),
+        ("a disabled checked button", true, false, [checked; 4]),
+    ];
+
+    for (case, is_checked, is_enabled, expected) in cases {
+        for keeps_focus in [false, true] {
+            // Arrange
+            let mut context = TestAppContext::single();
+            let plain = ToolbarButton::new(CommandId::new("test.command"), "wrench", "Button").checked(is_checked).with_row_height();
+            let window = window_with(&mut context, if keeps_focus { plain.keeping_focus() } else { plain }, is_enabled);
+            let place = window.debug_bounds("test.command-button").expect("the button is drawn");
+
+            // Act
+            let at_rest = box_colors(window, "test.command-button");
+            window.simulate_mouse_move(place.center(), None, Modifiers::none());
+            window.run_until_parked();
+            let under_the_pointer = box_colors(window, "test.command-button");
+            window.simulate_mouse_down(place.center(), MouseButton::Left, Modifiers::none());
+            window.run_until_parked();
+            let held_down = box_colors(window, "test.command-button");
+            window.simulate_mouse_up(place.center(), MouseButton::Left, Modifiers::none());
+            window.run_until_parked();
+            let released = box_colors(window, "test.command-button");
+
+            // Assert
+            assert_eq!([at_rest, under_the_pointer, held_down, released], expected, "case: {case}, keeps the focus: {keeps_focus}");
+            assert_eq!((place.size.width, place.size.height), (px(22.0), px(24.0)), "case: {case}");
+        }
+    }
+}
+
+/// Covers SETOOL-009, SETOOL-021 and MAINWIN-052: in a button with an arrow only the glyph has the checked box, and under the pointer and pressed there is one
+/// box around both parts, with a line between them.
+#[test]
+fn render_when_a_button_with_an_arrow_is_pointed_at_or_pressed_should_have_one_box_around_both_parts() {
+    let command = CommandId::new("test.command");
+    let plain = ToolbarButton::new(command, "file-nesting", "Button").with_row_height();
+    let cases = [
+        ("an arrow", plain.clone().with_drop_down(), false),
+        ("a checked one with an arrow", plain.clone().with_drop_down().checked(true), true),
+        ("a split button", plain.clone().with_drop_down_command(CommandId::new("test.list")), false),
+        ("a checked split button", plain.with_drop_down_command(CommandId::new("test.list")).checked(true), true),
+    ];
+    let colors = Theme::dark().colors;
+    let color = to_color;
+    let divider = color(colors.toolbar_split_button_divider);
+
+    for (case, button, is_checked) in cases {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let window = window_with(&mut context, button, true);
+        let place = window.debug_bounds("test.command-button").expect("the button is drawn");
+        let has_line = |drawn: &mut VisualTestContext| {
+            let quads = drawn.update(|painted, _| painted.painted_quads());
+            quads.iter().any(|quad| quad.background.as_solid() == Some(divider))
+        };
+        let look = |drawn: &mut VisualTestContext| (box_colors(drawn, "test.command-button"), box_colors(drawn, "test.command-checked-box"), has_line(drawn));
+
+        // Act
+        let at_rest = look(window);
+        let checked_box = window.debug_bounds("test.command-checked-box");
+        window.simulate_mouse_move(point(place.right() - px(4.0), place.center().y), None, Modifiers::none());
+        window.run_until_parked();
+        let over_the_arrow = look(window);
+        window.simulate_mouse_down(point(place.left() + px(8.0), place.center().y), MouseButton::Left, Modifiers::none());
+        window.run_until_parked();
+        let held_down = look(window);
+
+        // Assert
+        let checked_colors = is_checked.then(|| (color(colors.toolbar_checked_fill), color(colors.accent)));
+        let hover_fill = if is_checked { colors.toolbar_checked_hover_fill } else { colors.highlight_fill };
+        let border = color(colors.highlight_border);
+        assert_eq!(at_rest, (None, checked_colors, false), "case: {case}");
+        assert_eq!(over_the_arrow, (Some((color(hover_fill), border)), None, true), "case: {case}");
+        assert_eq!(held_down, (Some((color(colors.toolbar_pressed_fill), border)), None, true), "case: {case}");
+        assert_eq!(checked_box.is_some(), is_checked, "case: {case}");
+        if let Some(around_the_glyph) = checked_box {
+            assert_eq!((around_the_glyph.origin, around_the_glyph.size), (place.origin, size(px(22.0), px(24.0))), "case: {case}");
+        }
+        assert!(place.size.width > px(28.0), "case: {case}: the arrow is beside it: {place:?}");
+    }
+}
+
+/// Covers MAINWIN-041 and MAINWIN-052: while its list is open, a checked button looks like any other whose list is open.
+#[test]
+fn render_when_the_list_of_a_checked_button_is_open_should_have_the_open_look() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let button = ToolbarButton::new(CommandId::new("test.command"), "file-nesting", "Button")
+        .with_drop_down_command(CommandId::new("test.list"))
+        .checked(true)
+        .drop_down_open(true);
+
+    // Act
+    let window = window_with(&mut context, button, true);
+
+    // Assert
+    let colors = Theme::dark().colors;
+    assert_eq!(box_colors(window, "test.command-button"), Some((to_color(colors.menu_fill), to_color(colors.highlight_border))));
+    assert!(window.debug_bounds("test.command-checked-box").is_none());
 }
 
 /// Covers ERRORLIST-062 and NOTDONE-006: every control is in the state with what it says, and whether it does something.

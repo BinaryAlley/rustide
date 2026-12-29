@@ -126,6 +126,70 @@ fn add_project_contents_when_items_are_linked_or_outside_should_place_them_by_li
     assert_eq!(child_texts(&tree, child_named(&tree, project_node, "Common")), ["Shared.cs"]);
 }
 
+#[test]
+fn add_project_contents_when_items_have_the_same_name_should_keep_the_first_of_each_folder() {
+    // Arrange
+    let project_folder = PathBuf::from("/solution/Sample.Library");
+    let names = ["Order.cs", "ORDER.cs", "Data/order.CS", "Data/Order.cs", "\u{c4}hre.cs", "\u{e4}hre.cs", "\u{c4}HRE.CS"];
+    let project = EvaluatedProject { items: names.iter().map(|name| item(&project_folder, "Compile", name)).collect(), ..project_of(&[]) };
+    let (mut tree, project_node) = tree_with_project();
+
+    // Act
+    add_project_contents(&mut tree, project_node, &NodeKey::new("project"), &project_folder.join("Sample.Library.csproj"), &project);
+
+    // Assert
+    let texts = child_texts(&tree, project_node);
+    assert_eq!(texts, ["Dependencies", "Data", "Order.cs", "\u{c4}hre.cs", "\u{e4}hre.cs"], "only the letters A to Z are the same in both cases");
+    assert_eq!(child_texts(&tree, child_named(&tree, project_node, "Data")), ["order.CS"]);
+}
+
+/// Covers SECTX-033: a project reference stands for the project file it refers to, and no other dependency for a file.
+#[test]
+fn add_project_contents_when_a_project_has_dependencies_should_give_only_project_references_a_path() {
+    // Arrange
+    let project_folder = PathBuf::from("/solution/Sample.App");
+    let project = EvaluatedProject {
+        package_references: vec![PackageReference { name: "Sample.Package".to_owned(), version: None }],
+        project_references: vec!["/solution/Sample.App/../Sample.Library/Sample.Library.csproj".to_owned()],
+        framework_references: vec!["Microsoft.NETCore.App".to_owned()],
+        analyzers: vec!["/analyzers/Sample.Analyzer.dll".to_owned()],
+        ..project_of(&[])
+    };
+    let (mut tree, project_node) = tree_with_project();
+
+    // Act
+    add_project_contents(&mut tree, project_node, &NodeKey::new("project"), &project_folder.join("Sample.App.csproj"), &project);
+
+    // Assert
+    let dependencies = child_named(&tree, project_node, "Dependencies");
+    let path_of = |group: &str, name: &str| tree.node(child_named(&tree, child_named(&tree, dependencies, group), name)).and_then(SolutionNode::path).cloned();
+    assert_eq!(path_of("Projects", "Sample.Library"), Some(PathBuf::from("/solution/Sample.Library/Sample.Library.csproj")));
+    let others = [("Analyzers", "Sample.Analyzer"), ("Frameworks", "Microsoft.NETCore.App"), ("Packages", "Sample.Package")];
+    assert_eq!(others.map(|(group, name)| path_of(group, name)), [None, None, None]);
+}
+
+/// Covers SENEST-005: the key of a file does not depend on the file that it nests under, so that what is selected and expanded stays when the nesting changes.
+#[test]
+fn add_project_contents_when_files_nest_should_give_each_the_key_of_its_folder_and_name() {
+    // Arrange
+    let project_folder = PathBuf::from("/solution/Sample.App");
+    let names = ["appsettings.json", "appsettings.Development.json", "Data/seed.json", "Data/seed.Test.json", "Data/seed.Test.Local.json"];
+    let project =
+        EvaluatedProject { is_web_project: true, items: names.iter().map(|name| item(&project_folder, "Content", name)).collect(), ..project_of(&[]) };
+    let (mut tree, project_node) = tree_with_project();
+
+    // Act
+    add_project_contents(&mut tree, project_node, &NodeKey::new("project"), &project_folder.join("Sample.App.csproj"), &project);
+
+    // Assert
+    for name in names {
+        let found = tree.find(&NodeKey::new(format!("project/{name}"))).and_then(|node_id| tree.node(node_id)).map(SolutionNode::text);
+        assert_eq!(found, name.rsplit('/').next(), "file: {name}");
+    }
+    let seed = child_named(&tree, child_named(&tree, project_node, "Data"), "seed.json");
+    assert_eq!(child_texts(&tree, seed), ["seed.Test.json"], "the files are nested");
+}
+
 /// Covers SETREE-043: files outside the project's folder are linked, with and without a name for the link; its own files are not, whatever name they are given,
 /// and neither are folders.
 #[test]

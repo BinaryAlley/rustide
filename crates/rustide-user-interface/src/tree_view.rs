@@ -967,18 +967,21 @@ impl RowRenderer<'_> {
     }
 
     /// Returns the text `text` of the row at `index` in a tree that scrolls to the side: as wide as it needs, with a tooltip that shows it when it does not all
-    /// fit in the tree (SETREE-013, SETREE-040).
+    /// fit in the tree (SETREE-013, SETREE-040). The tooltip of the row itself, if it has one, shows instead of that (SETREE-042).
     fn uncut_text(&self, index: usize, text: Div, row: &TreeRow, highlights: TextHighlights) -> Stateful<Div> {
-        let bounds = ToolbarButtonBounds::default();
-        let bounds_cell = Rc::clone(&bounds);
-        let recorder = canvas(move |drawn, _, _| bounds_cell.set(Some(drawn)), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
-        text.id(ElementId::Name(format!("{}-row-{index}-text", self.name).into()))
+        let element = text
+            .id(ElementId::Name(format!("{}-row-{index}-text", self.name).into()))
             .relative()
             .flex_none()
             .whitespace_nowrap()
-            .child(StyledText::new(row.text.clone()).with_highlights(highlights))
-            .child(recorder)
-            .tooltip(TooltipView::builder_over_text_out_of_view(row.text.clone(), bounds, Rc::clone(&self.marks.viewport_bounds)))
+            .child(StyledText::new(row.text.clone()).with_highlights(highlights));
+        if row.tooltip.is_some() {
+            return element;
+        }
+        let bounds = ToolbarButtonBounds::default();
+        let bounds_cell = Rc::clone(&bounds);
+        let recorder = canvas(move |drawn, _, _| bounds_cell.set(Some(drawn)), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
+        element.child(recorder).tooltip(TooltipView::builder_over_text_out_of_view(row.text.clone(), bounds, Rc::clone(&self.marks.viewport_bounds)))
     }
 
     /// Returns the text of the row at `index`, with the space it may take and its not-implemented look when `is_implemented` is false.

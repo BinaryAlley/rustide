@@ -82,3 +82,27 @@ fn finish_expanding_when_a_node_was_expanded_meanwhile_should_keep_it_expanded()
     assert_eq!(texts(&tree), ["docs", "readme.md", "src", "tools", "notes.md", "views", "main.md"]);
     assert!(tree.is_expanded(docs) && tree.is_expanded(source));
 }
+
+/// Covers SETREE-036 and SETREE-044: while the rows of a later snapshot are built too, only what the user did since the nodes began to expand is kept, and what
+/// was collapsed before is expanded with the others.
+#[test]
+fn finish_expanding_when_a_later_snapshot_is_followed_too_should_keep_only_what_changed_since_it_began() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree());
+    let (docs, source) = (visible_node(&tree, "docs"), visible_node(&tree, "src"));
+    tree.set_expanded(source, true);
+    let tools = visible_node(&tree, "tools");
+    tree.set_expanded(tools, true);
+    tree.begin_following();
+    tree.set_expanded(tools, false);
+    let expansion = tree.begin_expanding();
+    let worked_out = DescendantExpansion::new(tree.rows().tree().clone(), expansion, source);
+    tree.set_expanded(docs, true);
+
+    // Act
+    tree.finish_expanding(worked_out);
+
+    // Assert
+    assert_eq!(texts(&tree), ["docs", "readme.md", "src", "tools", "notes.md", "views", "main.md"]);
+    assert!(!tree.lists_changes(), "so much changed at once that the rows of the later snapshot are to be built again");
+}

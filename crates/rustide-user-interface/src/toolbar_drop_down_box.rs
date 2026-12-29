@@ -3,8 +3,8 @@
 use std::{fmt, rc::Rc};
 
 use gpui::{
-    App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::LogicalPixels;
@@ -22,7 +22,7 @@ const ARROW_WIDTH: f32 = 16.0;
 #[derive(Debug, Clone, IntoElement)]
 pub struct ToolbarDropDownBox {
     /// The command.
-    command: CommandId,
+    pub(crate) command: CommandId,
     /// The value shown.
     text: SharedString,
     /// The tooltip text.
@@ -40,7 +40,7 @@ pub struct ToolbarDropDownBox {
     /// The tool window whose toolbar it is in, if its command acts on that one of several.
     pub(crate) tool_window: Option<ToolWindowId>,
     /// Whether its list is open, which draws the box with the fill and border of THEMEDARK-201.
-    is_open: bool,
+    pub(crate) is_open: bool,
     /// The space before the box from the left, for a gap after what stands before it.
     left_margin: Option<LogicalPixels>,
 }
@@ -116,6 +116,13 @@ impl ToolbarDropDownBox {
     pub fn opening(mut self, bounds: ToolbarButtonBounds, open: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.list = Some(ToolbarBoxList { bounds, open: Rc::new(open) });
         self
+    }
+
+    /// Records `bounds` as where the box is, for a list that hangs from it.
+    pub(crate) fn record_bounds(&self, bounds: Bounds<Pixels>) {
+        if let Some(list) = &self.list {
+            list.bounds.set(Some(bounds));
+        }
     }
 
     /// Returns the box as state: its command, its label, its value, its tooltip, whether its list is open, and whether its command is implemented and enabled

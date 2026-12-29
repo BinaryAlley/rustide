@@ -20,6 +20,8 @@ pub(crate) enum RunScope {
     State(TestState),
     /// The tests and cases that have one of these fully qualified names.
     Names(Vec<String>),
+    /// The tests of the project whose file is at this path, of every framework it is built for (SECTX-045).
+    Project(PathBuf),
     /// The tests of an earlier run.
     Same(RunSelection),
     /// The tests at this place of a source file: those of the method around it, or else of its class, or else of its file (TESTEXP-031).

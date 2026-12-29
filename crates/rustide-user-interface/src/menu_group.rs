@@ -215,7 +215,7 @@ pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
             MenuItem::Separator => Some(item),
         })
         .collect();
-    if rows.len() == all_count { rows } else { merge_groups(rows, [], |item| *item == MenuItem::Separator).join(&MenuItem::Separator) }
+    if rows.len() == all_count { rows } else { MenuItem::without_stray_separators(rows) }
 }
 
 #[cfg(test)]

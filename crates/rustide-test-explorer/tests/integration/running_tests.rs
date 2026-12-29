@@ -586,3 +586,26 @@ fn run_all_when_the_build_of_a_person_has_gone_on_for_an_agent_should_go_on_for_
         assert_eq!(shell.last_run("message").to_string().contains("This did not run."), !is_expected_to_run, "{origin:?}: {}", shell.last_run("message"));
     }
 }
+
+/// Covers SECTX-045 and TESTEXP-110: Run takes a project or a source file too, and the host is asked for the tests in it only.
+#[test]
+fn run_when_a_project_or_a_file_is_given_should_ask_the_host_for_the_tests_in_it_only() {
+    // Arrange
+    let adds = test_named(&sample_tests(), "Adds_the_price").clone();
+    let (file, _) = adds.source.clone().expect("the sample test has a source");
+    // All sample tests are in one project, and those of a class in one file.
+    let of_the_project = ["Adds_the_price", "Removes_an_item", "Counts(points: 1)", "Counts(points: 2)", "Starts_at_zero"];
+    let cases: [(&str, &PathBuf, &[&str]); 2] = [("project", &adds.project_path, &of_the_project), ("file", &file, &["Adds_the_price", "Removes_an_item"])];
+
+    for (argument, path, names) in cases {
+        let (shell, tests) = shell_with_found_tests();
+
+        // Act
+        let outcome = shell.run(RUN, &[(argument, path.to_string_lossy().as_ref())]);
+        let (_process, request) = shell.next_host();
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Started { .. }), "case: {argument}: {outcome:?}");
+        assert_eq!(run_request(&request).and_then(asked_identifiers), Some(identifiers_of(&tests, names)), "case: {argument}");
+    }
+}

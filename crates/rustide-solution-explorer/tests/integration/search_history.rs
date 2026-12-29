@@ -678,7 +678,7 @@ fn home_when_run_from_a_search_should_leave_the_rest_of_the_toolbar_as_it_is() {
     assert_eq!(toolbar(&shell).get(3..), Some(at_first.as_slice()));
 }
 
-/// Covers SESEARCH-099, SETOOL-016 and SESEARCH-058: closing the solution or opening another empties the history and takes the buttons away.
+/// Covers SESEARCH-099, SETOOL-002, SETOOL-016 and SESEARCH-058: closing the solution or opening another empties the history and takes the buttons away.
 #[test]
 fn close_when_there_is_a_search_history_should_empty_it_and_take_the_buttons_away() {
     let cases: [(&str, &[Step], bool); 4] = [
@@ -708,7 +708,9 @@ fn close_when_there_is_a_search_history_should_empty_it_and_take_the_buttons_awa
         // Assert
         assert!(shown_before.iter().all(Option::is_some), "case: {case}");
         assert_eq!((enabled_buttons(&shell), places(&shell)), ([None; 3], (Value::Null, Value::Null)), "case: {case}");
-        assert_eq!(toolbar_commands(&shell).first(), Some(&Some(SWITCH_VIEWS.to_owned())), "case: {case}");
+        // Without a solution only Properties is there (SETOOL-002).
+        let first_button = if opens_another { SWITCH_VIEWS } else { "solution-explorer.properties" };
+        assert_eq!(toolbar_commands(&shell).first(), Some(&Some(first_button.to_owned())), "case: {case}");
         for command in [BACK, FORWARD, HOME] {
             assert!(matches!(shell.run(command, &[]), CommandOutcome::Failed { .. }), "case: {case}: {command}");
         }
@@ -897,12 +899,15 @@ fn render_when_the_search_is_cleared_should_keep_the_buttons_until_the_solution_
 
     // Assert
     let after_clearing = BUTTONS.map(|selector| window.debug_bounds(selector).is_some());
+    let switch_views = bounds_of(&mut window, SWITCH_VIEWS_BUTTON);
     let solution = shell.solution.clone();
     solution.update(&mut shell.context, SolutionService::close);
     shell.context.run_until_parked();
     let after_closing = BUTTONS.map(|selector| window.debug_bounds(selector).is_some());
     assert_eq!((after_clearing, after_closing), ([true; 3], [false; 3]));
-    assert_eq!(bounds_of(&mut window, SWITCH_VIEWS_BUTTON), switch_views_before);
+    assert_eq!(switch_views.left() - switch_views_before.left(), switch_views.size.width * 3.0, "the three keep their places");
+    let first_button = bounds_of(&mut window, "solution-explorer.properties-button");
+    assert_eq!(first_button.origin, switch_views_before.origin, "the three leave no gap: what is there without a solution begins at the left end again");
 }
 
 /// Covers SETOOL-018, SESEARCH-009, SESEARCH-096 and SESEARCH-097: a click does what the command does, and the box follows with its text and its cross.

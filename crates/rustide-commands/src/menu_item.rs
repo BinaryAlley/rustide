@@ -10,7 +10,7 @@ pub enum MenuItem {
     /// A row that shows a command dimmed, because it cannot run in the current state, such as Paste with nothing
     /// copied.
     DisabledCommand(CommandId),
-    /// A row that runs a command with arguments, or that has a check mark.
+    /// A row that runs a command with arguments, that has a check mark, or that only informs.
     CommandRow(MenuCommandRow),
     /// A row that opens a submenu.
     Submenu {
@@ -33,18 +33,37 @@ impl MenuItem {
         }
     }
 
-    /// Returns the identifiers of every command in `items`, at any depth, in order.
+    /// Returns `rows` with a separator only between two rows that are there: none at the beginning or the end, and never two next to each other (MENUBAR-052,
+    /// SECTX-025). Every menu that leaves rows out in some situations ends with this. The rows inside submenus stay as they are.
+    pub fn without_stray_separators(rows: Vec<Self>) -> Vec<Self> {
+        let mut kept: Vec<Self> = Vec::with_capacity(rows.len());
+        let mut is_separator_waiting = false;
+        for row in rows {
+            if row == Self::Separator {
+                is_separator_waiting = !kept.is_empty();
+                continue;
+            }
+            if is_separator_waiting {
+                kept.push(Self::Separator);
+                is_separator_waiting = false;
+            }
+            kept.push(row);
+        }
+        kept
+    }
+
+    /// Returns the identifiers of every command that the rows of `items` run, at any depth, in order.
     pub fn command_ids(items: &[Self]) -> Vec<CommandId> {
         let mut ids = Vec::new();
         for item in items {
             match item {
                 Self::Command(id) | Self::DisabledCommand(id) => ids.push(*id),
-                Self::CommandRow(row) => {
+                Self::CommandRow(row) if !row.is_information => {
                     ids.push(row.command);
                     ids.extend(Self::command_ids(&row.children));
                 }
                 Self::Submenu { items: submenu_items, .. } => ids.extend(Self::command_ids(submenu_items)),
-                Self::Separator => {}
+                Self::CommandRow(_) | Self::Separator => {}
             }
         }
         ids
@@ -55,11 +74,11 @@ impl MenuItem {
     ///
     /// A command row, enabled or dimmed, follows its command. A submenu row is implemented exactly when at least one
     /// command row inside it, at any depth, is: a submenu with none, including an empty one, offers nothing that works.
-    /// A separator is never marked.
+    /// A separator and a row that only informs are never marked.
     pub fn is_implemented(&self, is_command_implemented: impl Fn(CommandId) -> bool) -> bool {
         match self {
             Self::Command(id) | Self::DisabledCommand(id) => is_command_implemented(*id),
-            Self::CommandRow(row) => is_command_implemented(row.command),
+            Self::CommandRow(row) => row.is_information || is_command_implemented(row.command),
             Self::Submenu { items, .. } => Self::contains_implemented_command(items, &is_command_implemented),
             Self::Separator => true,
         }
@@ -70,7 +89,7 @@ impl MenuItem {
     pub fn contains_implemented_command(items: &[Self], is_command_implemented: &dyn Fn(CommandId) -> bool) -> bool {
         items.iter().any(|item| match item {
             Self::Command(id) | Self::DisabledCommand(id) => is_command_implemented(*id),
-            Self::CommandRow(row) => is_command_implemented(row.command),
+            Self::CommandRow(row) => !row.is_information && is_command_implemented(row.command),
             Self::Submenu { items: submenu_items, .. } => Self::contains_implemented_command(submenu_items, is_command_implemented),
             Self::Separator => false,
         })

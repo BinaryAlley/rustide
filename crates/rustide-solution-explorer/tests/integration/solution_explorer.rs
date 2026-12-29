@@ -188,7 +188,8 @@ fn state_when_no_solution_is_open_should_have_no_rows() {
     assert!(matches!(selected, CommandOutcome::Failed { .. }));
 }
 
-/// Covers NOTDONE-003 and NOTDONE-006: the toolbar is on screen, and listed, before any solution is open.
+/// Covers SETOOL-002, NOTDONE-003 and NOTDONE-006: the toolbar is on screen, and listed, before any solution is open. It has only Properties then, without a
+/// separator.
 #[test]
 fn state_when_no_solution_is_open_should_still_list_the_toolbar_buttons_with_whether_each_is_implemented() {
     // Arrange
@@ -201,34 +202,18 @@ fn state_when_no_solution_is_open_should_still_list_the_toolbar_buttons_with_whe
     let state = context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
 
     // Assert
-    let buttons: Vec<serde_json::Value> = state
-        .get("toolbar")
-        .and_then(serde_json::Value::as_array)
-        .map_or_else(Vec::new, |entries| entries.iter().filter(|entry| entry.get("command").is_some()).cloned().collect());
-    let marks: Vec<(&str, Option<&str>, Option<bool>)> = buttons
+    let entries = state.get("toolbar").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let marks: Vec<(&str, Option<&str>, Option<bool>)> = entries
         .iter()
-        .map(|button| {
+        .map(|entry| {
             (
-                button.get("command").and_then(serde_json::Value::as_str).unwrap_or_default(),
-                button.get("tooltip").and_then(serde_json::Value::as_str),
-                button.get("isImplemented").and_then(serde_json::Value::as_bool),
+                entry.get("command").and_then(serde_json::Value::as_str).unwrap_or("a separator"),
+                entry.get("tooltip").and_then(serde_json::Value::as_str),
+                entry.get("isImplemented").and_then(serde_json::Value::as_bool),
             )
         })
         .collect();
-    assert_eq!(
-        marks,
-        [
-            ("solution-explorer.switch-views", Some("Switch between the solution and the other available views"), Some(false)),
-            ("solution-explorer.pending-changes-filter", Some("Pending Changes Filter (Ctrl+[, P)"), Some(true)),
-            ("solution-explorer.sync-with-active-document", Some("Sync with Active Document (Ctrl+[, S)"), Some(false)),
-            ("solution-explorer.collapse-all", Some("Collapse All"), Some(true)),
-            ("solution-explorer.show-all-files", Some("Show All Files"), Some(false)),
-            ("solution-explorer.file-nesting", Some("File nesting: on. Settings: Default"), Some(false)),
-            ("solution-explorer.properties", Some("Properties (Alt+Enter)"), Some(false)),
-            ("solution-explorer.preview-selected-items", Some("Preview Selected Items"), Some(true)),
-        ],
-        "state: {state}"
-    );
+    assert_eq!(marks, [("solution-explorer.properties", Some("Properties (Alt+Enter)"), Some(false))], "state: {state}");
 }
 
 /// Paths that the stand-in for File > Open > File... was asked to open.
@@ -343,7 +328,7 @@ fn state_when_the_solution_node_is_selected_should_mark_its_not_implemented_cont
     assert_eq!(mark("label", "Analyze and Code Cleanup"), Some(serde_json::json!(false)), "a submenu with no command rows offers nothing that works: {state}");
 }
 
-/// Covers NOTDONE-003 and NOTDONE-006.
+/// Covers SETOOL-002, SETOOL-005, NOTDONE-003 and NOTDONE-006, with the solution selected.
 #[test]
 fn state_when_a_solution_is_open_should_list_the_toolbar_buttons_with_whether_each_is_implemented() {
     // Arrange
@@ -352,11 +337,16 @@ fn state_when_a_solution_is_open_should_list_the_toolbar_buttons_with_whether_ea
     let solution_file = solution_fixture.create();
     let service = loaded_service(&mut context, solution_file.path().to_path_buf());
     let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+    let before = context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
+    let solution_key = before.pointer("/rows/0/key").and_then(serde_json::Value::as_str).unwrap_or_default();
+    let arguments = CommandArguments::default().with("node", solution_key);
+    let selected = context.update(|app| CommandDispatcher::run(CommandId::new("solution-explorer.select-node"), &arguments, app));
 
     // Act
     let state = context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
 
     // Assert
+    assert_eq!(selected, CommandOutcome::Completed);
     let buttons: Vec<serde_json::Value> = state
         .get("toolbar")
         .and_then(serde_json::Value::as_array)
@@ -377,18 +367,21 @@ fn state_when_a_solution_is_open_should_list_the_toolbar_buttons_with_whether_ea
         "the buttons in the order they are drawn: {state}"
     );
     let button_for = |command: &str| buttons.iter().find(|button| button.get("command") == Some(&serde_json::json!(command))).cloned().unwrap_or_default();
-    let collapse_all = button_for("solution-explorer.collapse-all");
-    assert_eq!(collapse_all.get("tooltip"), Some(&serde_json::json!("Collapse All")), "button: {collapse_all}");
-    assert_eq!(collapse_all.get("isImplemented"), Some(&serde_json::json!(true)), "button: {collapse_all}");
-    let properties = button_for("solution-explorer.properties");
-    assert_eq!(properties.get("tooltip"), Some(&serde_json::json!("Properties (Alt+Enter)")), "button: {properties}");
-    assert_eq!(properties.get("isImplemented"), Some(&serde_json::json!(false)), "button: {properties}");
-    let not_implemented = buttons.iter().filter(|button| button.get("isImplemented") == Some(&serde_json::json!(false))).count();
-    assert_eq!(
-        not_implemented,
-        buttons.len().saturating_sub(3),
-        "every button but Pending Changes Filter, Collapse All and Preview Selected Items runs a command that does nothing yet: {state}"
-    );
+    let expected = [
+        ("solution-explorer.switch-views", "Switch between the solution and the other available views", false),
+        ("solution-explorer.pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)", true),
+        ("solution-explorer.sync-with-active-document", "Sync with Active Document (Ctrl+[, S)", false),
+        ("solution-explorer.collapse-all", "Collapse All", true),
+        ("solution-explorer.show-all-files", "Show All Files", false),
+        ("solution-explorer.file-nesting", "File nesting: on. Settings: Default", true),
+        ("solution-explorer.properties", "Properties (Alt+Enter)", false),
+        ("solution-explorer.preview-selected-items", "Preview Selected Items", true),
+    ];
+    for (command, tooltip, is_implemented) in expected {
+        let button = button_for(command);
+        let said = ["tooltip", "isImplemented"].map(|field| button.get(field).cloned());
+        assert_eq!(said, [Some(serde_json::json!(tooltip)), Some(serde_json::json!(is_implemented))], "button: {button}");
+    }
 }
 
 /// A document view for any file, with nothing in it.

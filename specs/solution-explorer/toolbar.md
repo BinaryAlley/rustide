@@ -49,9 +49,10 @@ does not include.
   | Switch Views | Our own wording, saying that it switches between the solution view and the other available views. |
   | Pending Changes Filter | "Pending Changes Filter (Ctrl+[, P)" |
   | Sync with Active Document | "Sync with Active Document (Ctrl+[, S)" |
+  | Refresh | "Refresh" (decision) |
   | Collapse All | "Collapse All" |
   | Show All Files | "Show All Files" |
-  | File Nesting | Our own wording that says whether file nesting is on and names the active nesting settings, for example "File nesting: on. Settings: Default". |
+  | File Nesting | Our own wording that says whether file nesting is on and names the active nesting settings, for example "File nesting: on. Settings: Default". While it is off, the wording says only that, and names no settings (observed 2026-12-23). |
   | Properties | "Properties (Alt+Enter)" |
   | Preview Selected Items | "Preview Selected Items" |
 
@@ -59,16 +60,45 @@ does not include.
   selected (out of scope, see `tree.md`), a **Refresh** button (a blue circular arrow) appears between Sync with
   Active Document and Collapse All, and Show All Files is not shown. Public documentation says Refresh appears only
   when a node that can be refreshed, such as a dependency, is selected.
+  *Revised (observed 2026-12-23, question 8):* Refresh is there while a project of the older format or something in its
+  References node is selected, and Show All Files stays beside it. For a project of the .NET SDK style, its Dependencies and
+  packages there is no Refresh. What it does was not observed: it is not implemented yet and marked so (AGENTS.md rule 30).
+- **SETOOL-023** — **Show All Files** is there when nothing is selected (SETOOL-002) and missing while the selected project is
+  still being loaded, as for one that is not loaded (decision).
+
+- **SETOOL-022** — **When the window is too narrow** for all buttons, those that do not fit are left out from the right, and a
+  small mark of two light gray triangles pointing right stands at the right end. A click on it opens a bar below, at the
+  right edge, with the missing buttons in one row, looking and working as they do in the toolbar (observed 2026-12-23,
+  question 9). The bar closes after a button in it was used, with Escape and with a click elsewhere (decision). A separator
+  never stands at the end of what is left (decision).
+  - The bar also closes when the window becomes wide enough for all buttons. While a list opened from it is open, it
+    stays, and closes with the list. A click on a disabled button leaves it open. The focus goes back to where it was
+    (decision).
+  - The mark has the tooltip "More buttons". It is marked as not implemented while one of the buttons behind it is, so
+    that this shows without opening the bar (NOTDONE-003, decision).
+  - Opening and closing the bar are the commands `solution-explorer.toolbar-overflow`, which fails while every button is
+    shown, and `solution-explorer.close-toolbar-overflow`. The state `solution-explorer.tree` lists every button in
+    `toolbar` as before, and has `toolbarOverflow` with `leftOut`, the commands of the buttons that were left out when
+    the window was drawn last, and `isOpen` (decision).
+  - Toolbars of other tool windows that do the same refer to this requirement. A search box at the end of a toolbar gets
+    narrower first, down to a least width, and is left out last (decision).
 
 ### Buttons
 
 - **SETOOL-007** — **Collapse All** collapses the nodes of the tree (public documentation: it collapses the file view).
-  (Whether the root and the first level stay expanded is an open question.)
+  *Revised (observed 2026-12-23, question 5):* the solution stays expanded with its direct children, all of them collapsed,
+  and so are the nodes inside them when they are expanded again. When the selected row is hidden by this, the nearest row
+  above it in the tree that is still shown is selected (observed that the selection stays on a shown row; which one is a
+  decision).
 - **SETOOL-008** — **Show All Files** is a toggle. When on, the tree also shows files and folders on disk that the
   project does not include (public documentation). (How they look is an open question.)
 - **SETOOL-009** — **File Nesting** is a toggle with a dropdown. While file nesting is on, the button is drawn in its
-  checked state: a lighter fill and a one-pixel accent-colored border around the icon and its dropdown arrow. Its
-  dropdown chooses the nesting settings (see `file-nesting.md`).
+  checked state: a lighter fill and a one-pixel accent-colored border around the icon, but not its dropdown arrow. Its
+  dropdown chooses the nesting settings (see `file-nesting.md`). *Revised (observed 2026-12-23):* the arrow is outside the
+  box.
+- **SETOOL-021** — **Look of the buttons.** Each button is 22 px wide, with an arrow wider, and 24 px high with its 1 px
+  border. Under the pointer, pressed, checked, and checked under the pointer they look as MAINWIN-040, MAINWIN-043 and
+  MAINWIN-052 say (observed 2026-12-23).
 - **SETOOL-010** — **Switch Views** switches between the solution view and the other available views (public
   documentation names the folder view). In milestone 1 the folder view is in the backlog; the button is shown and
   marked unsupported (AGENTS.md rule 30) until it lands.
@@ -145,6 +175,7 @@ Rustide draws its own icons (AGENTS.md rule 16). Metaphors and dominant colors s
 | Properties | A light gray wrench, diagonal. |
 | Preview Selected Items | A light gray horizontal rectangle (like a tab) with a small yellow spark at its right. |
 | Dropdown arrow | A small light gray filled triangle pointing down. |
+| Mark for the buttons that do not fit (SETOOL-022) | Two small light gray filled triangles pointing right, side by side. |
 
 ## Measurements
 
@@ -155,7 +186,7 @@ the PNG captures.
 |---|---|---|
 | Toolbar band height (title bar bottom to search box top) | about 31 px | pixel rows, docked capture |
 | Icon size | 16 × 16 px | extent of drawn icons |
-| Checked button box (File Nesting) | 22 × 22 px including its 1 px border, wider when the dropdown arrow is included | pixel rows and columns |
+| Button box, also the checked one of File Nesting | 22 × 24 px including its 1 px border, without the dropdown arrow | pixel rows and columns, 2026-12-23 |
 | Checked button fill, Dark | #2E2E2E | pixel sample |
 | Checked button border, Dark | #7160E8 (accent) | pixel sample |
 | Separator, Dark | #3D3D3D, 1 px wide, 20 px tall, vertically centered | pixel column |

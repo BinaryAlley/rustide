@@ -1134,6 +1134,10 @@ questions 17 to 23, question 6 of [breakpoints.md](breakpoints.md) and question 
   | `debug.step-over` | Step Over | F10 | paused; without a session as `debug.start` | DEBUGRUN-030; without a session DEBUGRUN-021 |
   | `debug.step-out` | Step Out | Shift+F11 | paused | DEBUGRUN-030 |
 
+  `debug.start` and `debug.step-into` take `project`, the path of a project file of the solution, and then start that project
+  instead of the startup item, which stays as it is. With it they always start something, so they fail while a session goes on
+  (decision, 2026-12-29; SECTX-045).
+
 - **DEBUGRUN-076** (stage 1) — **State `debug.session`** (decision; part of DEBUGRUN-072, whose threads, frames and
   exception come with the windows that show them). `state` is `stopped`, `starting`, `running` or `paused`. A session
   begins when its debugger has been started and has answered for the first time: it gets the program then (open

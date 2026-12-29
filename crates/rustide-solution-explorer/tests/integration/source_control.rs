@@ -284,6 +284,24 @@ fn run_when_the_pending_changes_filter_is_toggled_should_show_only_changed_files
 
 /// Covers GITLINK-024: with the pending changes filter on, a search looks only among the files that have changes and the nodes above them.
 #[test]
+fn file_nesting_when_the_pending_changes_filter_is_on_should_keep_the_selected_file_and_what_is_collapsed() {
+    // Arrange
+    let shell = SourceControlShell::with_source(sample_source()).expect("the shell can be set up");
+    shell.shell.run("solution-explorer.pending-changes-filter", &[]);
+    shell.shell.run_on("solution-explorer.select-node", "Program.cs");
+    shell.shell.run_on("solution-explorer.collapse-node", "Sample.Library");
+    let before = (shell.shell.selected(), shell.shell.rows());
+
+    // Act
+    let outcome = shell.shell.run("solution-explorer.file-nesting", &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(before.0.as_deref(), Some("Program.cs"));
+    assert_eq!((shell.shell.selected(), shell.shell.rows()), before);
+}
+
+#[test]
 fn search_for_when_the_pending_changes_filter_is_on_should_find_only_changed_files() {
     // Arrange
     let source = FakeSource::with(

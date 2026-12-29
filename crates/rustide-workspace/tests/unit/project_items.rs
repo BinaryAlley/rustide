@@ -1,159 +1,106 @@
-//! Unit tests for the items of [`ProjectProperties`].
+//! Unit tests for [`ProjectItems`].
 
-use std::path::Path;
+use std::{path::Path, ptr};
 
-use proptest::prelude::*;
+use rustide_host_protocol::ProjectItem;
+use rustide_platform::is_same_path;
 
-use super::*;
+use crate::ProjectItems;
 
-/// A project file without items, with Windows line ends.
-const PLAIN: &str =
-    "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n\r\n  <PropertyGroup>\r\n    <Nullable>enable</Nullable>\r\n  </PropertyGroup>\r\n\r\n</Project>\r\n";
-
-/// A project file with usings of every kind.
-const WITH_USINGS: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <!-- Ours -->
-    <Using Include="River.Water" />
-    <Using Include="River.Depth" Alias="Depth"   Visible="false" />
-    <Using Include="System.Math" Static="True" />
-    <Using Include="River.$(Kind)" />
-    <Using Remove="System.Net.Http" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(Configuration)'=='Debug'">
-    <Using Include="River.Tests"><Alias>Tests</Alias></Using>
-  </ItemGroup>
-</Project>
-"#;
-
-/// Returns the project file with the text `text`.
-fn project(text: &str) -> ProjectProperties {
-    ProjectProperties::parse(Path::new("River.Gate.csproj"), text).expect("the project text is valid")
+/// Returns an item for each of `names`, in the folder `/solutions/App`.
+fn items(names: &[&str]) -> Vec<ProjectItem> {
+    let item = |name: &&str| ProjectItem { item_type: "Compile".to_owned(), path: format!("/solutions/App/{name}"), link: None, dependent_upon: None };
+    names.iter().map(item).collect()
 }
 
-/// Returns the using of `name`, with `alias` unless that is empty.
-fn using(name: &str, alias: &str, is_static: bool) -> GlobalUsing {
-    GlobalUsing { name: name.to_owned(), alias: (!alias.is_empty()).then(|| alias.to_owned()), is_static }
+/// Returns the last names of `found`.
+fn names<'items>(found: impl IntoIterator<Item = &'items ProjectItem>) -> Vec<&'items str> {
+    found.into_iter().filter_map(|item| item.path.rsplit('/').next()).collect()
 }
 
-/// Covers PROJPROP-043: what the file says itself, and which of it the page can change.
+/// Covers AGENTS.md rules 24 and 25: however many items there are, adding some copies none of them, and the list from before stays as it was.
 #[test]
-fn usings_when_the_file_has_several_kinds_should_return_them_in_order() {
-    // Act
-    let entries = project(WITH_USINGS).usings();
-
-    // Assert
-    let expected = [
-        (using("River.Water", "", false), true),
-        (using("River.Depth", "Depth", false), true),
-        (using("System.Math", "", true), true),
-        (using("River.$(Kind)", "", false), false),
-        (using("River.Tests", "Tests", false), false),
-    ];
-    assert_eq!(entries, expected.map(|(own, is_plain)| UsingEntry { using: own, is_plain }));
-}
-
-/// Covers PROJPROP-043: a new one goes behind the last one, and nothing else changes.
-#[test]
-fn with_using_when_there_are_some_should_add_one_line_behind_the_last() {
-    // Act
-    let text = project(WITH_USINGS).with_using(&using("River.Banks", "Banks", false)).text().to_owned();
-
-    // Assert
-    let line = "    <Using Include=\"River.Banks\" Alias=\"Banks\" />\n";
-    assert_eq!(text.replace(line, ""), WITH_USINGS);
-    assert!(text.contains(&format!("<Using Remove=\"System.Net.Http\" />\n{line}")), "{text}");
-}
-
-/// Covers PROJPROP-043: the first one gets a group, which goes with it again.
-#[test]
-fn without_using_when_it_was_the_only_one_should_give_back_the_text_from_before() {
+fn with_when_items_are_added_should_share_the_others_and_leave_the_earlier_list_as_it_is() {
     // Arrange
-    let own = using("System.Math", "", true);
+    let evaluated = ProjectItems::new(items(&["One.cs", "Two.cs"]));
 
     // Act
-    let added = project(PLAIN).with_using(&own);
-    let removed = added.without_using(&own);
+    let once = evaluated.with(items(&["Three.cs"]));
+    let twice = once.with(items(&["Four.cs", "Five.cs"]));
 
     // Assert
-    assert!(added.text().contains("  <ItemGroup>\r\n    <Using Include=\"System.Math\" Static=\"true\" />\r\n  </ItemGroup>\r\n"), "{}", added.text());
-    assert_eq!(removed.map(|project| project.text().to_owned()).as_deref(), Some(PLAIN));
+    assert_eq!(names(evaluated.iter()), ["One.cs", "Two.cs"]);
+    assert_eq!(names(once.iter()), ["One.cs", "Two.cs", "Three.cs"]);
+    assert_eq!(names(twice.iter()), ["One.cs", "Two.cs", "Three.cs", "Four.cs", "Five.cs"]);
+    assert!(once.iter().zip(twice.iter()).all(|(before, after)| ptr::eq(before, after)), "the items are the same ones, not copies");
 }
 
-/// Covers PROJPROP-043: a change touches only what is changed.
 #[test]
-fn with_changed_using_when_a_part_changes_should_keep_the_rest() {
+fn len_and_is_empty_when_items_came_in_several_groups_should_count_all_of_them() {
+    // Arrange
+    let empty = ProjectItems::new(Vec::new());
     let cases = [
-        (using("River.Water", "", false), using("River.Rain", "", false), "\"River.Water\"", "\"River.Rain\""),
-        (using("River.Water", "", false), using("River.Water", "W", true), "\"River.Water\"", "\"River.Water\" Alias=\"W\" Static=\"true\""),
-        (using("River.Depth", "Depth", false), using("River.Depth", "", false), " Alias=\"Depth\"   Visible", "   Visible"),
-        (using("System.Math", "", true), using("System.Math", "", false), " Static=\"True\"", ""),
+        ("none", empty.clone(), 0),
+        ("only added ones", empty.with(items(&["One.cs"])), 1),
+        ("both", ProjectItems::new(items(&["One.cs", "Two.cs"])).with(items(&["Three.cs"])), 3),
     ];
-    for (before, after, old_text, new_text) in cases {
+
+    for (case, list, expected) in cases {
         // Act
-        let changed = project(WITH_USINGS).with_changed_using(&before, &after).expect("the file has it");
+        let counted = (list.len(), list.is_empty());
 
         // Assert
-        assert_eq!(changed.text(), WITH_USINGS.replacen(old_text, new_text, 1), "case: {before:?}");
-        assert!(changed.usings().iter().any(|entry| entry.using == after), "case: {before:?}");
+        assert_eq!(counted, (expected, expected == 0), "case: {case}");
     }
 }
 
-/// Covers PROJPROP-043: what only MSBuild can tell, or is not there, is not touched.
 #[test]
-fn with_changed_using_when_the_entry_is_not_plain_should_return_none() {
-    for missing in [using("River.$(Kind)", "", false), using("River.Tests", "Tests", false), using("River.Water", "Other", false)] {
-        // Act
-        let (changed, removed) = (project(WITH_USINGS).with_changed_using(&missing, &using("A", "", false)), project(WITH_USINGS).without_using(&missing));
-
-        // Assert
-        assert_eq!((changed, removed), (None, None), "case: {missing:?}");
-    }
-}
-
-/// Covers PROJPROP-042: a named file is packed where the property says it is, once, and is let go again.
-#[test]
-fn with_packed_file_when_a_file_is_named_should_pack_it_in_its_folder() {
-    for (path, folder) in [("river.png", "\\"), ("images\\river.png", "images\\"), ("images/river.png", "images/")] {
-        // Act
-        let packed = project(PLAIN).with_packed_file(path);
-        let again = packed.with_packed_file(path);
-        let removed = packed.without_packed_file(path);
-
-        // Assert
-        let item = format!("<None Include=\"{path}\" Pack=\"true\" PackagePath=\"{folder}\" />");
-        assert_eq!(packed.text().matches(&item).count(), 1, "{}", packed.text());
-        assert_eq!((again.text(), removed.text()), (packed.text(), PLAIN));
-    }
-}
-
-/// Covers PROJPROP-042: an entry that says more was written by somebody else and stays.
-#[test]
-fn without_packed_file_when_the_entry_says_more_should_keep_it() {
+fn latest_when_items_were_added_should_be_those_of_the_last_addition() {
     // Arrange
-    let item = r#"<None Include="river.png" Pack="true" PackagePath="\" Visible="false" />"#;
-    let text = format!("<Project>\n  <ItemGroup>\n    {item}\n  </ItemGroup>\n</Project>\n");
+    let evaluated = ProjectItems::new(items(&["One.cs", "Two.cs"]));
+    let added = evaluated.with(items(&["Three.cs"])).with(items(&["Four.cs", "Five.cs"]));
 
     // Act
-    let (packed, removed) = (project(&text).with_packed_file("river.png"), project(&text).without_packed_file("river.png"));
+    let latest = [&evaluated, &added].map(|list| names(list.latest()));
 
     // Assert
-    assert_eq!((packed.text(), removed.text()), (text.as_str(), text.as_str()));
+    assert_eq!(latest, [["One.cs", "Two.cs"], ["Four.cs", "Five.cs"]]);
 }
 
-proptest! {
-    /// Covers PROJPROP-043: whatever a using is called, it is found again and the file is as before without it.
-    #[test]
-    fn with_using_when_given_any_name_should_be_undone_by_without_using(name in "[A-Za-z<>,&\"'. ]{1,24}", alias in "[A-Za-z]{0,8}", is_static: bool) {
-        prop_assume!(!name.trim().is_empty());
+/// Covers FILEOP-012: a path is found in the evaluated and in the added items, in any spelling that the disk takes for the same.
+#[test]
+fn contains_when_a_path_is_evaluated_or_added_should_find_it_before_and_after_the_paths_are_collected() {
+    // Arrange
+    let list = ProjectItems::new(items(&["One.cs"])).with(items(&["Two.cs"]));
+    let has_other_spelling = is_same_path(Path::new("/ONE.cs"), Path::new("/One.cs"));
+    let cases = [("One.cs", true), ("Two.cs", true), ("Three.cs", false), ("ONE.cs", has_other_spelling)];
+    let find = || cases.map(|(name, _)| list.contains(&Path::new("/solutions/App").join(name)));
 
-        // Arrange
-        let own = using(name.trim(), &alias, is_static);
+    // Act
+    let at_first = find();
+    list.collect_paths();
+    let collected = find();
 
+    // Assert
+    let expected = cases.map(|(_, is_there)| is_there);
+    assert_eq!([at_first, collected], [expected; 2]);
+}
+
+#[test]
+fn eq_when_the_same_items_came_in_other_groups_should_be_true() {
+    // Arrange
+    let all_at_once = ProjectItems::new(items(&["One.cs", "Two.cs"]));
+    let cases = [
+        ("the second one added", ProjectItems::new(items(&["One.cs"])).with(items(&["Two.cs"])), true),
+        ("one missing", ProjectItems::new(items(&["One.cs"])), false),
+        ("another order", ProjectItems::new(items(&["Two.cs", "One.cs"])), false),
+    ];
+
+    for (case, other, expected) in cases {
         // Act
-        let removed = project(PLAIN).with_using(&own).without_using(&own);
+        let is_equal = all_at_once == other;
 
         // Assert
-        prop_assert_eq!(removed.map(|project| project.text().to_owned()), Some(PLAIN.to_owned()));
+        assert_eq!(is_equal, expected, "case: {case}");
     }
 }

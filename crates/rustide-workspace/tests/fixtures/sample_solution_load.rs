@@ -18,6 +18,12 @@ const SOLUTION: &str = r#"<Solution>
 /// The sample's solution file; no such file is read. The path is absolute on every platform, so the files of the sample can be opened.
 const SOLUTION_PATH: &str = if cfg!(windows) { "C:/solutions/SampleSolution.slnx" } else { "/solutions/SampleSolution.slnx" };
 
+/// The solution file of [`SampleSolutionLoad::with_container_project`]; no such file is read.
+const CONTAINER_SOLUTION_PATH: &str = if cfg!(windows) { "C:/solutions/ContainerSolution.slnx" } else { "/solutions/ContainerSolution.slnx" };
+
+/// The solution file of [`SampleSolutionLoad::with_project_in_folders`]; no such file is read.
+const FOLDERS_SOLUTION_PATH: &str = if cfg!(windows) { "C:/solutions/FoldersSolution.slnx" } else { "/solutions/FoldersSolution.slnx" };
+
 /// A load of the sample solution of `specs/solution-explorer/search.md`, which the test plays: each event arrives when the test sends it. It has a node of
 /// every kind that a search covers, and names that the examples of the spec use. Nothing is read from disk and no language host is started.
 ///
@@ -78,6 +84,8 @@ pub struct SampleSolutionLoad {
 }
 
 impl SampleSolutionLoad {
+    /// The name of the container orchestration project that only the solution of [`Self::with_container_project`] has.
+    pub const CONTAINER_PROJECT: &'static str = "Sample.Compose";
     /// The names of the sample's projects, in the order the tree shows them.
     pub const PROJECTS: [&'static str; 3] = ["Sample.App", "Sample.Library", "Sample.Library.Tests"];
 
@@ -86,9 +94,38 @@ impl SampleSolutionLoad {
     /// # Panics
     ///
     /// Panics when the sample is not a valid solution file, which makes the test fail.
-    #[expect(clippy::expect_used, reason = "a fixture that cannot make its solution must fail the test that asked for it")]
     pub fn new() -> Self {
-        let solution = SolutionFile::parse(Path::new(SOLUTION_PATH), SOLUTION).expect("the sample is a valid slnx file");
+        Self::of(SOLUTION_PATH, SOLUTION)
+    }
+
+    /// Creates a load of another solution, of which nothing has arrived yet. It holds what the sample holds, and the project [`Self::CONTAINER_PROJECT`] after
+    /// that, which [`Self::finish_everything`] leaves loading.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the solution is not a valid solution file, which makes the test fail.
+    pub fn with_container_project() -> Self {
+        let name = Self::CONTAINER_PROJECT;
+        let text = SOLUTION.replace("</Solution>", &format!("  <Project Path=\"{name}/{name}.dcproj\" />\n</Solution>"));
+        Self::of(CONTAINER_SOLUTION_PATH, &text)
+    }
+
+    /// Creates a load of another solution, of which nothing has arrived yet. It holds what the sample holds, but the project `Sample.Library` is in the
+    /// solution folder `inner`, which is in the solution folder `outer`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the solution is not a valid solution file, which makes the test fail.
+    pub fn with_project_in_folders() -> Self {
+        let project = "  <Project Path=\"Sample.Library/Sample.Library.csproj\" />\n";
+        let in_folders = format!("  <Folder Name=\"/outer/\" />\n  <Folder Name=\"/outer/inner/\">\n  {project}  </Folder>\n");
+        Self::of(FOLDERS_SOLUTION_PATH, &SOLUTION.replace(project, &in_folders))
+    }
+
+    /// Creates a load of the solution at `path` whose file holds `text`.
+    #[expect(clippy::expect_used, reason = "a fixture that cannot make its solution must fail the test that asked for it")]
+    fn of(path: &str, text: &str) -> Self {
+        let solution = SolutionFile::parse(Path::new(path), text).expect("the sample is a valid slnx file");
         let (sender, events) = async_channel::unbounded();
         Self { solution, sender, events }
     }
@@ -100,7 +137,8 @@ impl SampleSolutionLoad {
 
     /// Returns the project file of the project `name`.
     pub fn project_path(&self, name: &str) -> PathBuf {
-        self.solution.folder().join(name).join(format!("{name}.csproj"))
+        let extension = if name == Self::CONTAINER_PROJECT { "dcproj" } else { "csproj" };
+        self.solution.folder().join(name).join(format!("{name}.{extension}"))
     }
 
     /// Returns the path of `file`, written with `/` relative to the folder of the project `project`.
@@ -141,7 +179,14 @@ impl SampleSolutionLoad {
     /// Reports the project `name` as evaluated, holding `files` in place of its usual ones, written with `/` relative to the project's folder. A project that
     /// was evaluated before changes, as when files are added, removed or renamed.
     pub fn evaluate_project_with(&self, name: &str, files: &[&str]) {
-        let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(self.project(name, files)) };
+        self.evaluate_changed_project(name, files, |_| {});
+    }
+
+    /// Reports the project `name` as evaluated, holding `files`, after `change` changed what the evaluation found: a project of the older format, for example.
+    pub fn evaluate_changed_project(&self, name: &str, files: &[&str], change: impl FnOnce(&mut EvaluatedProject)) {
+        let mut project = self.project(name, files);
+        change(&mut project);
+        let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(project) };
         self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(name), outcome });
     }
 
@@ -155,7 +200,12 @@ impl SampleSolutionLoad {
 
     /// Reports that the project `name` could not be evaluated.
     pub fn fail_project(&self, name: &str) {
-        let outcome = ProjectEvaluationOutcome::Failed { message: "the project is broken".to_owned() };
+        self.fail_project_with(name, "the project is broken");
+    }
+
+    /// Reports that the project `name` could not be evaluated, for the reason `message`.
+    pub fn fail_project_with(&self, name: &str, message: &str) {
+        let outcome = ProjectEvaluationOutcome::Failed { message: message.to_owned() };
         self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(name), outcome });
     }
 

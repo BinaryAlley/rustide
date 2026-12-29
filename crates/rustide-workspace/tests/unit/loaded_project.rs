@@ -2,7 +2,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    slice,
+    ptr, slice,
     sync::Arc,
 };
 
@@ -170,6 +170,27 @@ fn following_when_patterns_overlap_or_leave_the_folder_should_take_each_file_onc
     let (_, mut new_sources) = followed.expect("the project changes");
     new_sources.sort();
     assert_eq!(new_sources, taken);
+}
+
+/// Covers FILEOP-194 and AGENTS.md rules 24 and 25: a file is added without copying the items that the project has, and the project from before stays as it is.
+#[test]
+fn with_items_when_the_project_takes_a_file_should_share_the_items_it_has() {
+    // Arrange
+    let folder = project_path().parent().map_or_default(Path::to_path_buf);
+    let mut evaluation = evaluation_of(&[&folder.join("One.cs"), &folder.join("Two.cs")]);
+    evaluation.item_patterns = vec![ItemPattern { item_type: "Compile".to_owned(), includes: vec!["**/*.cs".to_owned()], excludes: Vec::new() }];
+    let project = LoadedProject::new(project_path(), evaluation);
+
+    // Act
+    let first = project.with_items(&[folder.join("Three.cs")], &[]).expect("the pattern takes the file");
+    let second = first.with_items(&[folder.join("Four.cs")], &[]).expect("the pattern takes the file");
+
+    // Assert
+    let counts = [&project, &first, &second].map(|loaded| loaded.items.len());
+    assert_eq!(counts, [2, 3, 4]);
+    assert!(project.items.iter().zip(first.items.iter()).all(|(before, after)| ptr::eq(before, after)), "the evaluated items are shared");
+    assert!(first.items.iter().zip(second.items.iter()).all(|(before, after)| ptr::eq(before, after)), "so is the one added before");
+    assert!(Arc::ptr_eq(&project.evaluation, &second.evaluation), "and so is everything else that was evaluated");
 }
 
 /// Covers STARTBAR-014: a project that builds a program, a web project and a test project can be started, a library cannot.

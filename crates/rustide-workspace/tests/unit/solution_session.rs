@@ -11,8 +11,8 @@ use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectI
 use tempfile::TempDir;
 
 use crate::{
-    ChangedFiles, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode, SolutionSession, SolutionTree,
-    fixtures::project_of, solution_file::resolve_path,
+    ChangedFiles, FileNestingChoice, FileNestingSet, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode,
+    SolutionSession, SolutionTree, fixtures::project_of, solution_file::resolve_path,
 };
 
 /// Returns the texts of `node_id`'s children.
@@ -69,6 +69,37 @@ fn build_tree_when_names_begin_with_a_hyphen_should_order_them_by_the_letters_af
     assert_eq!(child_texts(&tree, tree.root()), expected);
 }
 
+/// Covers SENEST-005: another choice gives a new tree with the same files, all under the same keys, and the same choice changes nothing.
+#[test]
+fn set_file_nesting_when_the_choice_changes_should_give_a_newer_tree_with_the_same_keys() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let folder = library_path().parent().map(Path::to_path_buf).expect("the project has a folder");
+    let paths = ["settings.json", "settings.Development.json"].map(|name| folder.join(name));
+    let project = project_of(&[&paths[0], &paths[1]]);
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(project) });
+    let web = FileNestingChoice { is_on: true, set: FileNestingSet::Web };
+    let before = session.build_tree();
+
+    // Act
+    session.set_file_nesting(web);
+    let version = session.version();
+    session.set_file_nesting(web);
+
+    // Assert
+    let after = session.build_tree();
+    let library = NodeKey::new(format!("project|{}", library_path().to_string_lossy()));
+    let key = library.child("settings.Development.json");
+    let parent_text = |tree: &SolutionTree| {
+        let parent = tree.find(&key).and_then(|node_id| tree.node(node_id)).and_then(SolutionNode::parent);
+        parent.and_then(|node_id| tree.node(node_id)).map(|node| node.text().to_owned())
+    };
+    assert_eq!((session.file_nesting(), after.file_nesting(), before.file_nesting()), (web, web, FileNestingChoice::default()));
+    assert!(after.version() > before.version());
+    assert_eq!(session.version(), version, "the same choice again changes nothing");
+    assert_eq!([parent_text(&before), parent_text(&after)], ["Sample.Library", "settings.json"].map(|text| Some(text.to_owned())));
+}
+
 #[test]
 fn apply_project_outcome_when_project_is_known_should_update_the_tree_and_version() {
     // Arrange
@@ -104,6 +135,51 @@ fn apply_project_outcome_when_project_is_known_should_update_the_tree_and_versio
     assert_eq!(library.kind(), NodeKind::Project(ProjectKind::Test));
     assert_eq!(child_texts(&after, after.find(library.key()).expect("the library is in the tree")), ["Dependencies"]);
     assert!(matches!(session.project_state(&library_path()), Some(ProjectState::Loaded(_))));
+}
+
+/// Covers SECTX-010 and SECTX-026: a project counts from when it is known what became of it, and as what it is now.
+#[test]
+fn has_test_project_and_has_failed_project_when_projects_are_reported_should_follow_what_is_known_of_them() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let library = |is_test_project| ProjectEvaluationOutcome::Evaluated { project: Box::new(EvaluatedProject { is_test_project, ..project_of(&[]) }) };
+    let outcomes = [
+        ("not a test project", library(false), (false, false)),
+        ("a test project", library(true), (true, false)),
+        ("a project that failed", ProjectEvaluationOutcome::Failed { message: "broken".to_owned() }, (false, true)),
+    ];
+    let at_first = (session.has_test_project(), session.has_failed_project());
+
+    for (case, outcome, expected) in outcomes {
+        session.apply_project_outcome(&library_path(), outcome);
+
+        // Act
+        let known = (session.has_test_project(), session.has_failed_project());
+
+        // Assert
+        assert_eq!(known, expected, "case: {case}");
+    }
+    assert_eq!(at_first, (false, false), "both projects are still loading");
+}
+
+/// Covers FILEOP-129: the files of solution folders are the solution's own, wherever their path is written with `..`, and those of projects are not.
+#[test]
+fn is_solution_item_when_the_solution_file_names_a_file_should_say_so() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let source = library_path().with_file_name("Lamp.cs");
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[&source])) });
+    let tree = session.build_tree();
+    let readme = resolve_path(Path::new("/solutions"), "readme.md");
+    let cases = [(readme, true), (resolve_path(Path::new("/solutions"), "src").join("..").join("readme.md"), true), (source, false)];
+
+    for (path, expected) in cases {
+        // Act
+        let is_solution_item = tree.is_solution_item(&path);
+
+        // Assert
+        assert_eq!(is_solution_item, expected, "{}", path.display());
+    }
 }
 
 #[test]

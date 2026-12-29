@@ -10,21 +10,21 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Point, Render, Styled as _, Subscription, Task, Window, div, px,
+    App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
-use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
+use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
 use rustide_platform::is_same_path;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MANAGE_PACKAGES, MenuGroup, MenuPopup,
     MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast, QuestionService,
     REOPEN_DOCUMENTS, RegistrationError, RenamedFiles, SelectedItems, SelectedKind, SelectedProject, Setting, SettingsRegistry, SolutionEvent,
     SolutionExplorerProviders, SolutionService, StartupMark, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
-    ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line,
-    register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window,
-    tool_window_toolbar, toolbar_state,
+    ToolWindowSaving, ToolbarButton, ToolbarItem, ToolbarOverflow, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background,
+    menu_rows_state, moving_line, outside_text, overflowing_toolbar, register_column_commands, register_exit_work, register_menu_group, register_options_page,
+    register_tool_window, show_in_preview, tool_window, toolbar_state,
 };
-use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
+use rustide_workspace::{LoadedProject, NodeId, NodeKey, NodeKind, ProjectState, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
@@ -32,29 +32,32 @@ use crate::{
     expansion::Expansion,
     explorer_commands::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
-        CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES, COMPARE_WITH,
-        CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
-        EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN, PENDING_CHANGES_FILTER,
-        PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE,
-        SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS,
-        SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands,
-        properties_placeholder, restore_packages_placeholder,
+        CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES,
+        COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
+        EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME, KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN,
+        PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
+        SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME,
+        SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, TOOLBAR_OVERFLOW, build_solution_placeholder,
+        configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
-    explorer_tree::ExplorerTree,
+    explorer_tree::{ExplorerTree, RowDetails},
+    file_nesting_list::{FileNestingList, file_nesting_handler},
     file_operations::FileOperations,
     filtered_tree::FilteredTree,
+    forwarded_commands::register_forwarded,
     item_adding::NewSelection,
+    menu_facts::MenuFacts,
     new_item_form::NewItemForm,
     project_references::{SAVE_PROJECT_FILE, SelectedReference},
     reference_column::{COLUMNS_SETTING, arranged_columns},
     reference_form::ReferenceForm,
     reference_rows::ReferenceRows,
-    row_marks::RowMarks,
     search_history::SearchHistoryDirection,
     selection_saving::SelectionSaving,
     shown_tree::ShownTree,
     tree_changes::TreeChanges,
+    tree_following::TreeFollowing,
     typed_word::TypedWord,
     visible_rows::VisibleRows,
 };
@@ -83,6 +86,8 @@ pub struct SolutionExplorer {
     pub(crate) solution: Entity<SolutionService>,
     /// The whole tree of the open solution, if any, also while the results of a search are shown instead.
     pub(crate) full_tree: Option<ExplorerTree>,
+    /// The rows of the latest snapshot of the solution, while they are built in the background (SETREE-044).
+    pub(crate) following: Option<TreeFollowing>,
     /// The search box and what it found.
     pub(crate) search: ExplorerSearch,
     /// What saving the selected node saves; `None` while no node of the tree is selected.
@@ -90,9 +95,9 @@ pub struct SolutionExplorer {
     /// The providers of statuses, changed files and Git menu rows (GITLINK-001).
     providers: Entity<SolutionExplorerProviders>,
     /// Whether the pending changes filter is on (GITLINK-024).
-    is_pending_changes_filter_on: bool,
+    pub(crate) is_pending_changes_filter_on: bool,
     /// The tree the pending changes filter shows, also kept while the filter is off and updated as the providers change.
-    filtered_tree: Option<ExplorerTree>,
+    pub(crate) filtered_tree: Option<ExplorerTree>,
     /// The changed file nodes of the tree shown and the nodes above them, or `None` while no provider has a state to show.
     changes: Option<TreeChanges>,
     /// What the providers said last, so that a notification that says the same changes nothing.
@@ -109,9 +114,15 @@ pub struct SolutionExplorer {
     pub(crate) typed_word: Option<TypedWord>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
-    /// A context menu asked for by a right-click, opened at the next render, where a window is at hand: the row and
-    /// the pointer's position.
-    pending_context_menu: Option<(usize, Point<Pixels>)>,
+    /// A context menu asked for by a right-click, opened at the next render, where a window is at hand: the node, which may have another row by then, and the
+    /// pointer's position.
+    pending_context_menu: Option<(NodeKey, Point<Pixels>)>,
+    /// What does not fit into the toolbar, and the bar with it (SETOOL-022).
+    toolbar_overflow: Entity<ToolbarOverflow>,
+    /// The drop-down of the File Nesting button.
+    pub(crate) file_nesting_list: FileNestingList,
+    /// Whether the nesting of files changed while the selected node had a row, so that it is to have one in the new tree too (SENEST-005).
+    pub(crate) is_selection_to_be_shown: bool,
     /// The dialog for a new item, while it is open.
     pub(crate) new_item: Option<NewItemForm>,
     /// The dialog for references to projects, while it is open (REFS-001).
@@ -137,11 +148,7 @@ impl SolutionExplorer {
     ///
     /// Returns [`CommandError::DuplicateId`] when one of its commands is already registered.
     pub fn create(solution: &Entity<SolutionService>, app: &mut App) -> Result<Entity<Self>, CommandError> {
-        for setting in [&SEARCHES_EXTERNAL_ITEMS, &OPENS_PROJECT_FILES, &PREVIEWS_SELECTED_FILES] {
-            if let Err(name) = SettingsRegistry::register(app, setting) {
-                tracing::warn!(name, "the Solution Explorer's setting is already registered");
-            }
-        }
+        Self::register_settings(app);
         let providers = SolutionExplorerProviders::global(app);
         let explorer = app.new(|context: &mut Context<'_, Self>| {
             let focus_handle = context.focus_handle();
@@ -158,6 +165,7 @@ impl SolutionExplorer {
             Self {
                 solution: solution.clone(),
                 full_tree: None,
+                following: None,
                 search: ExplorerSearch::new(context),
                 selection_saving: None,
                 providers: providers.clone(),
@@ -172,6 +180,9 @@ impl SolutionExplorer {
                 typed_word: None,
                 context_menu: None,
                 pending_context_menu: None,
+                toolbar_overflow: ToolbarOverflow::create(TOOLBAR_OVERFLOW, CLOSE_TOOLBAR_OVERFLOW, context),
+                file_nesting_list: FileNestingList::default(),
+                is_selection_to_be_shown: false,
                 new_item: None,
                 references: None,
                 reference_selection: ListSelection::default(),
@@ -238,7 +249,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, and whether nodes are still being expanded.",
+            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, whether nodes are still being expanded, and whether the rows of a changed solution are still being worked out.",
             Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).state(part, reader_app)),
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -277,6 +288,15 @@ impl SolutionExplorer {
         Ok(())
     }
 
+    /// Registers the settings that the explorer follows.
+    fn register_settings(app: &mut App) {
+        for setting in [&SEARCHES_EXTERNAL_ITEMS, &OPENS_PROJECT_FILES, &PREVIEWS_SELECTED_FILES] {
+            if let Err(name) = SettingsRegistry::register(app, setting) {
+                tracing::warn!(name, "the Solution Explorer's setting is already registered");
+            }
+        }
+    }
+
     /// Registers what is finished before Rustide ends: the item that an operation on files is making.
     fn register_exit(explorer: &Entity<Self>, app: &mut App) {
         let exiting = explorer.clone();
@@ -312,7 +332,7 @@ impl SolutionExplorer {
     }
 
     /// Says when Back, Forward and Home can run and have something to do (SETOOL-017, SETOOL-020), when something can be added (FILEOP-004, FILEOP-011), and
-    /// when a startup project can be chosen (STARTBAR-013) or a project added (NEWPROJ-065, NEWPROJ-066).
+    /// when a startup project can be chosen (STARTBAR-013), a project added (NEWPROJ-065, NEWPROJ-066) or the nesting of files changed (SENEST-005).
     fn limit_commands(explorer: &Entity<Self>, app: &mut App) {
         for (id, direction) in [(BACK, SearchHistoryDirection::Back), (FORWARD, SearchHistoryDirection::Forward)] {
             let enabled = explorer.clone();
@@ -334,7 +354,7 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 13] = [
+        let enablements: [(CommandId, ExplorerEnablement); 16] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             // The same holds for the feature with the NuGet windows.
@@ -354,6 +374,9 @@ impl SolutionExplorer {
             (REMOVE, Self::can_remove),
             // Both have the shortcut Del, and what can be done with a reference is to remove it.
             (DELETE, |this, _enabled_app| !this.is_reference_selected()),
+            (FILE_NESTING, |this, _enabled_app| this.full_tree.is_some()),
+            (FILE_NESTING_LIST, |this, _enabled_app| this.full_tree.is_some()),
+            (SELECT_FILE_NESTING_SET, Self::can_choose_file_nesting_set),
         ];
         for (id, is_enabled) in enablements {
             let enabled = explorer.clone();
@@ -405,6 +428,7 @@ impl SolutionExplorer {
             (None, None) => {}
             (None, full_tree) => {
                 let closed = full_tree.take();
+                self.following = None;
                 let filtered = self.filtered_tree.take();
                 self.changes = None;
                 self.last_sources = None;
@@ -414,6 +438,8 @@ impl SolutionExplorer {
                     drop_in_background(filtered, context);
                 }
                 self.abandon_adding(context);
+                self.file_nesting_list.set_open(false);
+                self.is_selection_to_be_shown = false;
                 self.clear_search(context);
                 self.search.forget_history();
                 self.follow_selection(context);
@@ -430,23 +456,21 @@ impl SolutionExplorer {
                 self.select_new_item(context);
                 self.refresh_sources(context);
             }
-            (Some(tree), Some(full_tree)) => {
-                if Arc::ptr_eq(&tree, full_tree.solution_tree()) {
-                    return;
-                }
-                let replaced = full_tree.follow(tree);
-                if self.search.results().is_none() {
-                    self.follow_selection(context);
-                    self.refresh_rows(context);
-                }
-                drop_in_background(replaced, context);
-                // The pending changes filter shows what it showed until its rows of the new tree are worked out, and so do the results of a search in it.
-                if !self.is_pending_changes_filter_on {
-                    self.update_results(context);
-                    self.select_new_item(context);
-                }
-                self.refresh_sources(context);
-            }
+            (Some(tree), Some(_)) => self.follow_tree(tree, context),
+        }
+    }
+
+    /// Expands the file that the selected one came to nest under when the nesting of files changed, if that hides a row that was there before (SENEST-005).
+    /// Until the tree shown is one with the new nesting, that waits.
+    fn show_selection_after_nesting(&mut self) {
+        if !self.is_selection_to_be_shown {
+            return;
+        }
+        let Some(current) = self.full_tree.as_ref().map(|full_tree| Arc::clone(full_tree.solution_tree())) else { return };
+        let Ok(tree) = self.shown_tree_mut() else { return };
+        if let Some(node_id) = tree.selected().filter(|_| Arc::ptr_eq(tree.solution_tree(), &current)) {
+            tree.select(node_id);
+            self.is_selection_to_be_shown = false;
         }
     }
 
@@ -606,23 +630,36 @@ impl SolutionExplorer {
         }
     }
 
-    /// Returns the marks of the row of `node`: its status glyph, and whether it is bold because Start starts it (REFS-030, REFS-045).
-    fn row_marks(&self, node: &SolutionNode, app: &App) -> RowMarks {
-        RowMarks { status: self.node_status(node, app), is_bold: is_started(node, StartupMark::now(app)) }
-    }
-
-    /// Returns the rows at `range` of the tree shown, with their marks (GITLINK-022, REFS-030).
+    /// Returns the rows at `range` of the tree shown, with their status glyphs and tooltips, and in bold where Start starts them (GITLINK-022, REFS-030,
+    /// SETREE-042).
     fn tree_rows(&self, range: Range<usize>, app: &App) -> Vec<TreeRow> {
-        let Some(shown) = self.shown_tree() else { return Vec::new() };
-        if self.providers.read(app).all().is_empty() && *StartupMark::now(app) == StartupMark::Nothing {
-            return shown.tree_rows(range);
-        }
-        shown.tree_rows_with_marks(range, |_, node| self.row_marks(node, app))
+        self.shown_tree().map_or_default(|shown| shown.tree_rows(range, |node| self.row_details(shown, node, app)))
     }
 
-    /// Returns the context menu of `node`, with the "Git" submenu filled by what the providers give it (GITLINK-025).
-    fn context_menu_for(&self, node: &SolutionNode, is_expanded: bool, app: &App) -> Vec<MenuItem> {
-        let items = context_menu(node.kind(), is_expanded);
+    /// Returns what the row of `node` in `tree` shows that the node does not know: its status glyph, whether it is bold because Start starts it (REFS-030,
+    /// REFS-045), and its tooltip.
+    fn row_details(&self, tree: &ExplorerTree, node: &SolutionNode, app: &App) -> RowDetails {
+        RowDetails { status: self.node_status(node, app), is_bold: is_started(node, StartupMark::now(app)), tooltip: self.failure_reason(tree, node, app) }
+    }
+
+    /// Returns why the project above `node` in `tree` could not be loaded, when `node` is the row below such a project (SETREE-042). The tool that failed
+    /// wrote the reason.
+    fn failure_reason(&self, tree: &ExplorerTree, node: &SolutionNode, app: &App) -> Option<SharedString> {
+        if node.kind() != NodeKind::UnloadedProjectText {
+            return None;
+        }
+        let project = tree.node(node.parent()?)?.path()?;
+        match self.solution.read(app).session()?.project_state(project)? {
+            ProjectState::Failed { message } => outside_text(message),
+            ProjectState::Loading | ProjectState::Loaded(_) | ProjectState::Outdated { .. } => None,
+        }
+    }
+
+    /// Returns the context menu of the node `node_id` of `tree`, with the "Git" submenu filled by what the providers give it (GITLINK-025).
+    fn context_menu_for(&self, tree: &ExplorerTree, node_id: NodeId, app: &App) -> Vec<MenuItem> {
+        let (Some(node), Some(session)) = (tree.node(node_id), self.solution.read(app).session()) else { return Vec::new() };
+        let Some(facts) = MenuFacts::of_node(tree, session, node_id, || copied_files(app)) else { return Vec::new() };
+        let items = context_menu(facts);
         if !items.iter().any(|item| matches!(item, MenuItem::Submenu { label: "Git", .. })) {
             return items;
         }
@@ -654,8 +691,10 @@ impl SolutionExplorer {
             .collect()
     }
 
-    /// Works out what saving the selected node saves, and tells the shell that it changed (FILECMD-037).
+    /// Works out what saving the selected node saves, and tells the shell that it changed (FILECMD-037). It has a row again if a change of the nesting of files
+    /// took that away.
     pub(crate) fn follow_selection(&mut self, context: &mut Context<'_, Self>) {
+        self.show_selection_after_nesting();
         self.selection_saving =
             self.shown_tree().and_then(|tree| tree.selected().and_then(|node_id| SelectionSaving::new(Arc::clone(tree.solution_tree()), node_id)));
         self.follow_selected_reference(context);
@@ -689,7 +728,7 @@ impl SolutionExplorer {
             TreeViewEvent::Activated(_) => iter::once(SELECT_NODE).chain(activation_of(tree, node_id, context)).collect(),
             TreeViewEvent::Toggled(_) => vec![SELECT_NODE, toggle],
             TreeViewEvent::ContextMenuRequested { position, .. } => {
-                self.pending_context_menu = Some((index, position));
+                self.pending_context_menu = tree.node(node_id).map(|node| (node.key().clone(), position));
                 context.notify();
                 vec![SELECT_NODE]
             }
@@ -769,27 +808,30 @@ impl SolutionExplorer {
     /// it depends on the number of those rows only (LONGSTATE-030).
     fn state(&self, part: StatePart, app: &App) -> Value {
         let tree = self.shown_tree();
-        let selected = tree.and_then(|shown| shown.selected().and_then(|node_id| shown.node(node_id).map(|node| (node, shown.is_expanded(node_id)))));
-        let rows = tree.map_or_default(|shown| shown.rows_state(part, &|_, node| self.row_marks(node, app)));
+        let selected = tree.and_then(|shown| shown.selected().map(|node_id| (shown, node_id)));
+        let rows = tree.map_or_default(|shown| shown.rows_state(part, |node| self.row_details(shown, node, app)));
         json!({
             "toolbar": toolbar_state(&self.toolbar_items(app), app),
+            "toolbarOverflow": self.toolbar_overflow.read(app).state(),
             "search": self.search_state(app),
             "rows": rows,
             "firstRow": part.start(),
             "rowCount": tree.map_or(0, |shown| shown.rows().row_count()),
-            "selectedNode": selected.map(|(node, _)| node.key().as_str()),
+            "selectedNode": selected.and_then(|(shown, node_id)| shown.node(node_id)).map(|node| node.key().as_str()),
             "selectedRow": tree.and_then(ExplorerTree::selected_row),
-            "contextMenu": selected.map(|(node, is_expanded)| menu_rows_state(&self.context_menu_for(node, is_expanded, app), app)),
+            "contextMenu": selected.map(|(shown, node_id)| menu_rows_state(&self.context_menu_for(shown, node_id, app), app)),
             "isContextMenuOpen": self.context_menu.is_some(),
             "isExpandingDescendants": self.expanding.is_some(),
+            "isFollowingSolution": self.following.is_some(),
         })
     }
 
-    /// Opens the context menu of the row at `index` at `position` in the window (SECTX-001).
-    fn open_context_menu(&mut self, index: usize, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
-        let shown = self.shown_tree().and_then(|tree| tree.node_at(index).and_then(|node_id| tree.node(node_id).map(|node| (node, tree.is_expanded(node_id)))));
-        let Some((node, is_expanded)) = shown else { return };
-        let items = self.context_menu_for(node, is_expanded, context);
+    /// Opens the context menu of the node whose key is `key` at `position` in the window (SECTX-001). Its rows act on that node, whatever is selected by the
+    /// time one is chosen (SECTX-028).
+    fn open_context_menu(&mut self, key: &NodeKey, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.find(key).map(|node_id| (tree, node_id))) else { return };
+        let Some(index) = tree.rows().row_of(node_id) else { return };
+        let items = acting_on_node(self.context_menu_for(tree, node_id, context), key, context);
         if items.is_empty() {
             return;
         }
@@ -806,19 +848,32 @@ impl SolutionExplorer {
         context.notify();
     }
 
-    /// Collapses every node of the tree shown except the root (SETOOL-007, SESEARCH-051).
+    /// Collapses every node of the tree shown except the root. When that hides the selected node, the nearest one above it that is shown is selected
+    /// (SETOOL-007, SESEARCH-051).
     fn collapse_all(&mut self, context: &mut Context<'_, Self>) {
         if let Ok(tree) = self.shown_tree_mut() {
             tree.collapse_all();
+            tree.select_shown();
         }
         self.expanding = None;
+        self.follow_selection(context);
         self.refresh_rows(context);
     }
 
-    /// Collapses the selected node and every node below it (SECTX-003).
-    fn collapse_selected_descendants(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+    /// Returns the node whose key is `key`, or the selected one when `key` is `None`, or why there is none.
+    pub(crate) fn node_or_selected(&self, key: Option<&str>) -> Result<NodeId, String> {
+        let tree = self.shown_tree().ok_or_else(no_solution)?;
+        key.map_or_else(|| tree.selected().ok_or_else(no_selection), |key| self.find_node(key))
+    }
+
+    /// Collapses the node whose key is `key`, or the selected one, and every node below it (SECTX-003). A node that has none fails, as its menu may have no
+    /// row for this (SECTX-025).
+    fn collapse_descendants(&mut self, key: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let node_id = self.node_or_selected(key)?;
         let tree = self.shown_tree_mut()?;
-        let node_id = tree.selected().ok_or_else(no_selection)?;
+        if !tree.has_children(node_id) {
+            return Err(format!("{} has nothing below it", tree.node(node_id).map_or_default(SolutionNode::text)));
+        }
         tree.collapse_descendants(node_id);
         self.expanding = None;
         self.refresh_rows(context);
@@ -828,12 +883,8 @@ impl SolutionExplorer {
     /// Returns the path of the node whose key is `key`, or of the selected node when `key` is `None`, or why there is none: no such node, or one that stands
     /// for something else than `wanted`.
     fn path_to_open(&self, key: Option<&str>, wanted: OpenedNode) -> Result<PathBuf, String> {
-        let tree = self.shown_tree().ok_or_else(no_solution)?;
-        let node_id = match key {
-            Some(key) => self.find_node(key)?,
-            None => tree.selected().ok_or_else(no_selection)?,
-        };
-        let node = tree.node(node_id).ok_or_else(no_selection)?;
+        let node_id = self.node_or_selected(key)?;
+        let node = self.shown_tree().and_then(|tree| tree.node(node_id)).ok_or_else(no_selection)?;
         match (node.kind(), node.path(), wanted) {
             (NodeKind::File(_), Some(path), OpenedNode::File) | (NodeKind::Project(_) | NodeKind::FailedProject, Some(path), OpenedNode::Project) => {
                 Ok(path.clone())
@@ -841,6 +892,11 @@ impl SolutionExplorer {
             (_, _, OpenedNode::File) => Err(format!("{} is not a file", node.text())),
             (_, _, OpenedNode::Project) => Err(format!("{} is not a project", node.text())),
         }
+    }
+
+    /// Returns the file of the project that the node whose key is `key`, or the selected one, stands for, or why it is no project.
+    pub(crate) fn project_at(&self, key: Option<&str>) -> Result<PathBuf, String> {
+        self.path_to_open(key, OpenedNode::Project)
     }
 
     /// Returns the solution folder that the node with the key `key`, or else the selected one, stands for: the names from the top with `/` between them, or
@@ -869,9 +925,10 @@ impl SolutionExplorer {
         Ok(Some(names.join("/")))
     }
 
-    /// Copies the selected node's full path to the clipboard.
-    fn copy_selected_path(&self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let path = self.shown_tree().and_then(|tree| tree.node(tree.selected()?)).and_then(SolutionNode::path).cloned();
+    /// Copies the full path of the node whose key is `key`, or of the selected one, to the clipboard.
+    fn copy_path(&self, key: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let node_id = self.node_or_selected(key)?;
+        let path = self.shown_tree().and_then(|tree| tree.node(node_id)).and_then(SolutionNode::path).cloned();
         match path {
             Some(path) => {
                 let text = path.display().to_string();
@@ -879,24 +936,78 @@ impl SolutionExplorer {
                 StatusMessage::set(context, format!("Copied {text}"));
                 Ok(())
             }
-            None => Err("The selected node has no path on disk.".to_owned()),
+            None => Err("The node has no path on disk.".to_owned()),
         }
     }
 
     /// Returns the toolbar's buttons and separators, in the order they are drawn: the buttons of the search history from the first search on, in one group with
-    /// Switch Views, then the others (SETOOL-002, SETOOL-015, SETOOL-016).
+    /// Switch Views, then the others. Some depend on the selected node, and without a solution there is only Properties (SETOOL-002, SETOOL-006, SETOOL-015,
+    /// SETOOL-016, GITLINK-024).
     fn toolbar_items(&self, app: &App) -> Vec<ToolbarItem> {
+        let plain_button = |command, icon, tooltip: &'static str| ToolbarItem::Button(toolbar_button(command, icon, tooltip));
+        let properties = plain_button(PROPERTIES, "wrench", "Properties (Alt+Enter)");
+        if self.full_tree.is_none() {
+            return vec![properties];
+        }
         let mut items = Vec::new();
         if self.search.history().has_searches() {
             let buttons = [
-                ToolbarButton::new(BACK, "navigate-backward", "Back to the previous view").with_disabled_icon("navigate-backward-disabled"),
-                ToolbarButton::new(FORWARD, "navigate-forward", "Forward to the next view").with_disabled_icon("navigate-forward-disabled"),
-                ToolbarButton::new(HOME, "home", "Show the whole solution"),
+                toolbar_button(BACK, "navigate-backward", "Back to the previous view").with_disabled_icon("navigate-backward-disabled"),
+                toolbar_button(FORWARD, "navigate-forward", "Forward to the next view").with_disabled_icon("navigate-forward-disabled"),
+                toolbar_button(HOME, "home", "Show the whole solution"),
             ];
             items.extend(buttons.map(|button| ToolbarItem::Button(button.keeping_focus())));
         }
-        items.extend(usual_toolbar_items(self.is_pending_changes_filter_on, SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES)));
+        let pending_changes_filter = toolbar_button(PENDING_CHANGES_FILTER, "pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)")
+            .with_drop_down()
+            .checked(self.is_pending_changes_filter_on);
+        let preview_selected_items = toolbar_button(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items")
+            .checked(SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES));
+        items.extend([
+            plain_button(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views"),
+            ToolbarItem::Separator,
+            ToolbarItem::Button(pending_changes_filter),
+            plain_button(SYNC_WITH_ACTIVE_DOCUMENT, "sync-with-active-document", "Sync with Active Document (Ctrl+[, S)"),
+        ]);
+        items.extend(self.can_refresh_selected(app).then(|| plain_button(REFRESH, "refresh", "Refresh")));
+        items.push(plain_button(COLLAPSE_ALL, "collapse-all", "Collapse All"));
+        items.extend(self.can_show_all_files(app).then(|| plain_button(SHOW_ALL_FILES, "show-all-files", "Show All Files")));
+        items.extend([
+            ToolbarItem::Separator,
+            ToolbarItem::Button(self.file_nesting_button(app)),
+            ToolbarItem::Separator,
+            properties,
+            ToolbarItem::Button(preview_selected_items),
+        ]);
         items
+    }
+
+    /// Returns whether Show All Files has something to do: nothing is selected, or the solution, or a loaded project or something in one (SETOOL-002,
+    /// SETOOL-023).
+    fn can_show_all_files(&self, app: &App) -> bool {
+        let Some((tree, node)) = self.selected_node() else { return true };
+        node.kind() == NodeKind::Solution
+            || iter::successors(Some(node), |below| tree.node(below.parent()?)).any(|ancestor| self.loaded_project(ancestor, app).is_some())
+    }
+
+    /// Returns whether the selected node can be read again: it is a loaded project of the older format (SETOOL-006). The tree does not show the references of
+    /// such a project.
+    fn can_refresh_selected(&self, app: &App) -> bool {
+        self.selected_node().and_then(|(_, node)| self.loaded_project(node, app)).is_some_and(|project| !project.is_sdk_style)
+    }
+
+    /// Returns the tree shown and the node selected in it.
+    fn selected_node(&self) -> Option<(&ExplorerTree, &SolutionNode)> {
+        let tree = self.shown_tree()?;
+        tree.selected().and_then(|node_id| tree.node(node_id)).map(|node| (tree, node))
+    }
+
+    /// Returns the project that `node` stands for, if it is one that is loaded.
+    fn loaded_project<'app>(&self, node: &SolutionNode, app: &'app App) -> Option<&'app LoadedProject> {
+        if !matches!(node.kind(), NodeKind::Project(_)) {
+            return None;
+        }
+        self.solution.read(app).session()?.project_state(node.path()?)?.last_evaluated().map(Arc::as_ref)
     }
 }
 
@@ -948,13 +1059,36 @@ fn compute_changes(tree: Arc<SolutionTree>, changed_files: &[Arc<[PathBuf]>], in
 }
 
 /// Returns an empty filtered tree over `tree`, which shows no rows until the changed files are worked out.
-fn empty_filtered_tree(tree: Arc<SolutionTree>) -> ExplorerTree {
+pub(crate) fn empty_filtered_tree(tree: Arc<SolutionTree>) -> ExplorerTree {
     ExplorerTree::results(empty_filtered_rows(tree))
 }
 
-/// Returns the rows of a filtered tree over `tree` that shows none.
-fn empty_filtered_rows(tree: Arc<SolutionTree>) -> VisibleRows {
+/// Returns the rows of an empty filtered tree over `tree`.
+pub(crate) fn empty_filtered_rows(tree: Arc<SolutionTree>) -> VisibleRows {
     VisibleRows::new(ShownTree::Filtered(Arc::new(FilteredTree::new(tree, Arc::default()))), &Expansion::all())
+}
+
+/// Returns the files on the clipboard, as Copy in a file manager puts them there (FILEOP-120).
+fn copied_files(app: &App) -> Vec<PathBuf> {
+    let entries = app.read_from_clipboard().map(ClipboardItem::into_entries).into_iter().flatten();
+    let files = entries.filter_map(|entry| match entry {
+        ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
+        ClipboardEntry::String(_) | ClipboardEntry::Image(_) => None,
+    });
+    files.flatten().collect()
+}
+
+/// Returns the menu rows `items` with those whose commands take a node, at any depth, running on the node whose key is `key`.
+fn acting_on_node(items: Vec<MenuItem>, key: &NodeKey, app: &App) -> Vec<MenuItem> {
+    let takes_node = |id| CommandDispatcher::command(app, id).is_some_and(|command| command.parameters.iter().any(|parameter| parameter.name == "node"));
+    items
+        .into_iter()
+        .map(|item| match item {
+            MenuItem::Command(id) if takes_node(id) => MenuItem::CommandRow(MenuCommandRow::new(id).with_argument("node", key.as_str())),
+            MenuItem::Submenu { label, items: submenu_items } => MenuItem::Submenu { label, items: acting_on_node(submenu_items, key, app) },
+            other @ (MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::Separator) => other,
+        })
+        .collect()
 }
 
 /// What a command opens the file of.
@@ -1062,27 +1196,9 @@ fn add_project(explorer: &Entity<SolutionExplorer>, adding: CommandId, arguments
     }
 }
 
-/// Returns the toolbar's buttons and separators that are always there, in the order they are drawn (SETOOL-001 to SETOOL-005, GITLINK-024).
-fn usual_toolbar_items(is_pending_changes_filter_on: bool, are_selected_files_previewed: bool) -> [ToolbarItem; 11] {
-    [
-        ToolbarItem::Button(ToolbarButton::new(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views")),
-        ToolbarItem::Separator,
-        ToolbarItem::Button(
-            ToolbarButton::new(PENDING_CHANGES_FILTER, "pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)")
-                .with_drop_down()
-                .checked(is_pending_changes_filter_on),
-        ),
-        ToolbarItem::Button(ToolbarButton::new(SYNC_WITH_ACTIVE_DOCUMENT, "sync-with-active-document", "Sync with Active Document (Ctrl+[, S)")),
-        ToolbarItem::Button(ToolbarButton::new(COLLAPSE_ALL, "collapse-all", "Collapse All")),
-        ToolbarItem::Button(ToolbarButton::new(SHOW_ALL_FILES, "show-all-files", "Show All Files")),
-        ToolbarItem::Separator,
-        ToolbarItem::Button(ToolbarButton::new(FILE_NESTING, "file-nesting", "File nesting: on. Settings: Default").with_drop_down().checked(true)),
-        ToolbarItem::Separator,
-        ToolbarItem::Button(ToolbarButton::new(PROPERTIES, "wrench", "Properties (Alt+Enter)")),
-        ToolbarItem::Button(
-            ToolbarButton::new(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items").checked(are_selected_files_previewed),
-        ),
-    ]
+/// Returns a button of the toolbar with the icon `icon` that runs `command`, with the tooltip `tooltip`, as high as they all are (SETOOL-021).
+pub(crate) fn toolbar_button(command: CommandId, icon: &'static str, tooltip: impl Into<SharedString>) -> ToolbarButton {
+    ToolbarButton::new(command, icon, tooltip).with_row_height()
 }
 
 /// Says whether something can be done in the Solution Explorer now.
@@ -1093,6 +1209,9 @@ type ExplorerCheck = fn(&SolutionExplorer, &App) -> Result<(), String>;
 
 /// Registers `command`, acting on `explorer`.
 fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<(), CommandError> {
+    if let Some(registered) = register_forwarded(&command, explorer, app) {
+        return registered;
+    }
     let adding = explorer.clone();
     match command.id {
         ADD_NEW_ITEM => CommandDispatcher::register_maybe_starting(
@@ -1138,8 +1257,10 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
             explorer.update(app, SolutionExplorer::collapse_all);
             Ok(())
         }),
-        COLLAPSE_ALL_DESCENDANTS => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::collapse_selected_descendants)),
-        COPY_FULL_PATH => Rc::new(move |_, app| explorer.update(app, |this, context| this.copy_selected_path(context))),
+        COLLAPSE_ALL_DESCENDANTS => {
+            Rc::new(move |arguments, app| explorer.update(app, |this, context| this.collapse_descendants(arguments.get("node"), context)))
+        }
+        COPY_FULL_PATH => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.copy_path(arguments.get("node"), context))),
         OPEN => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::File, app)),
         EDIT_PROJECT_FILE => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::Project, app)),
         MANAGE_PROJECT_PACKAGES => Rc::new(move |arguments, app| manage_packages(&explorer, arguments, app)),
@@ -1185,6 +1306,8 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         }
         CANCEL_NEW_ITEM => Rc::new(move |_, app| cancel_new_item(&explorer, app)),
         STOP_FILE_OPERATION => Rc::new(move |arguments, app| explorer.read(app).stop_file_operation(arguments.get("number"))),
+        TOOLBAR_OVERFLOW => Rc::new(move |_, app| overflow_of(&explorer, app).update(app, ToolbarOverflow::open)),
+        CLOSE_TOOLBAR_OVERFLOW => close_overflow(explorer),
         PENDING_CHANGES_FILTER => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::toggle_pending_changes_filter)),
         _ => return handler_for_selection(id, explorer),
     };
@@ -1213,7 +1336,7 @@ fn handler_for_selection(id: CommandId, explorer: Entity<SolutionExplorer>) -> O
     Some(handler)
 }
 
-/// Returns the handler of the command `id` of the dialog for references, acting on `explorer`, or `None` for other commands.
+/// Returns the handler of the command `id` of the dialog for references, acting on `explorer`, or that of another command.
 fn handler_for_references(id: CommandId, explorer: Entity<SolutionExplorer>) -> Option<CommandHandler> {
     let handler: CommandHandler = match id {
         SELECT_REFERENCE => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.select_reference(arguments, context))),
@@ -1222,7 +1345,7 @@ fn handler_for_references(id: CommandId, explorer: Entity<SolutionExplorer>) -> 
             Rc::new(move |arguments, app| explorer.update(app, |this, context| this.search_references(arguments.get("text").unwrap_or_default(), context)))
         }
         CANCEL_REFERENCES => Rc::new(move |_, app| cancel_references(&explorer, app)),
-        _ => return None,
+        _ => return file_nesting_handler(id, explorer),
     };
     Some(handler)
 }
@@ -1234,6 +1357,19 @@ fn cancel_references(explorer: &Entity<SolutionExplorer>, app: &mut App) -> Resu
         tracing::debug!(?outcome, "the dialog for references was cancelled while its operation ran");
     }
     explorer.update(app, SolutionExplorer::cancel_references)
+}
+
+/// Returns what does not fit into the toolbar of `explorer`.
+fn overflow_of(explorer: &Entity<SolutionExplorer>, app: &App) -> Entity<ToolbarOverflow> {
+    explorer.read(app).toolbar_overflow.clone()
+}
+
+/// Returns the handler that closes the bar with what does not fit into the toolbar of `explorer`.
+fn close_overflow(explorer: Entity<SolutionExplorer>) -> CommandHandler {
+    Rc::new(move |_, app| {
+        overflow_of(&explorer, app).update(app, ToolbarOverflow::close);
+        Ok(())
+    })
 }
 
 /// Closes the dialog for a new item, after running the command that stops its operation while one runs (FILEOP-213).
@@ -1373,9 +1509,10 @@ impl Focusable for SolutionExplorer {
 
 impl Render for SolutionExplorer {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        if let Some((index, position)) = self.pending_context_menu.take() {
-            self.open_context_menu(index, position, window, context);
+        if let Some((key, position)) = self.pending_context_menu.take() {
+            self.open_context_menu(&key, position, window, context);
         }
+        self.show_file_nesting_list(window, context);
         self.follow_search_focus(window, context);
         let focus_handle = self.focus_handle.clone();
         let progress_line = self
@@ -1397,10 +1534,11 @@ impl Render for SolutionExplorer {
                 }
             })
             .on_key_down(context.listener(Self::tree_key_down))
-            .child(tool_window_toolbar(self.toolbar_items(context), context))
+            .child(overflowing_toolbar(self.toolbar_items(context), self.toolbar_overflow.clone()))
             .child(self.render_search_box(window, context))
             .child(div().relative().flex_1().min_h_0().mt(px(2.0)).child(tree).children(progress_line))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(self.file_nesting_list.popup())
     }
 }
 

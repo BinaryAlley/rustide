@@ -1,7 +1,7 @@
 # Solution Explorer context menus
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
-Observer: agent session, 2026-12-17
+Observer: agent session, 2026-12-17; revised 2026-12-24 from the observations of 2026-12-23 that the open questions hold
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/use-solution-explorer
 
@@ -19,7 +19,8 @@ where it appears.
 Each menu is listed top to bottom. `---` is a separator line. `▸` means the item opens a submenu (drawn as a small
 arrow at the right edge). Quoted text after the label is the shortcut text shown in the menu's shortcut column, for
 example `Rename  "F2"`. `[icon: …]` names the item's icon (see Icons); items without it have no icon. `(disabled)` means the
-item was drawn disabled in the capture. Items whose state depends on the node are explained in the requirements.
+item was drawn disabled in the capture. Items whose state depends on the node are explained in the requirements. In a line of
+text a semicolon stands for a separator.
 
 ## Requirements
 
@@ -28,22 +29,62 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
 - **SECTX-001** — Right-clicking a node opens that node's context menu at the pointer. While the menu is open, the node's
   row has the context-menu row look (see `tree.md`, SETREE-031). Shift+F10 and the menu key open the menu of the
   selected node, directly below its row (observed; CTXMENU-010).
+- **SECTX-028** — **One node, one menu.** A right click on a row that is not selected selects that row alone, also when
+  several others were selected (observed 2026-12-23), so what is chosen from the menu acts on the node it was opened on. On
+  one of several selected rows, all stay selected and the menu is for all of them (observed 2026-12-23). *Waits:* the tree
+  selects one row at a time until FILEOP-140; the menus for several (SECTX-023, SECTX-024, SECTX-042, SECTX-043) come with it.
 - **SECTX-002** — The menu's items depend on the kind of node, as listed below. Short labels are as shown.
+- **SECTX-025** — **Items that are left out.** Some items are there only in some situations; the requirements say which. All
+  others stay, and are disabled when they cannot be used. The rules are those of the menu bar's menus (MENUBAR-052; decision):
+  - A separator stands only between two items that are there: a menu never begins or ends with one and never has two next to
+    each other.
+  - The command of an item that a menu leaves out in some situation still exists (AGENTS.md rule 22). Run where it cannot do
+    anything, it does nothing and fails with the reason; one that is not implemented says so.
+  - The state `solution-explorer.tree` has the same items as the drawn menu: one that is left out is not in it.
+  - Items of a vendor, a cloud service or an extension, or of a language or tool that Rustide does not have, are never there,
+    also in submenus, and have no command (operator, 2026-12-18; decision, 2026-12-24). An item that a spec of ours plans is
+    listed, and red until it is implemented (AGENTS.md rule 30).
 - **SECTX-003** — **Collapse All Descendants** (shortcut text "Ctrl+Left Arrow", collapse icon) is in the menu of every
   node kind that can have children. It is enabled when the node is expanded and disabled when the node is collapsed
   (seen consistently in 15 captures). It collapses every node below the node, recursively (public documentation).
-- **SECTX-004** — **Paste** is shown disabled, with shortcut text "Ctrl+V", in the menus that have it, when nothing has
-  been cut or copied (assumed; see open questions).
+  *Revised (observed 2026-12-23):* a file that can have no children does not have it, not even disabled. A C# file always
+  has it, since its code elements will be its children; any other file has it while files are nested under it (decision).
+- **SECTX-004** — **Paste**, with shortcut text "Ctrl+V", is enabled while the clipboard holds files that can go to the node
+  (FILEOP-122, FILEOP-129). *Revised (observed 2026-12-23):* otherwise it depends on the node:
+  - A project of the .NET SDK style and a folder in one have no Paste then.
+  - In all other menus that have it, it is there and disabled: the solution, a solution folder, a project of the older format, a
+    project that is not loaded, **Dependencies** and its **Projects** group. So it is in a folder of a project of the older
+    format (inferred).
+  - A copied file of a project leaves it disabled on the solution (observed) and on a solution folder. There the product
+    enables it, but nothing can be pasted between projects and the solution's structure in this version (FILEOP-129).
+  - A file's menu never has it (observed).
 - **SECTX-005** — **Scope to This** and **New Solution Explorer View** appear together, right after Collapse All
   Descendants, in the menu of every node kind in scope except the solution, whose menu has only New Solution Explorer
   View. New Solution
   Explorer View opens another Solution Explorer window whose root is the node; it can be docked or floated like any
   tool window (public documentation).
 - **SECTX-006** — Shortcut text shown in the menus: Build Solution "F6", Collapse All Descendants "Ctrl+Left Arrow",
-  Cut "Ctrl+X", Copy "Ctrl+C", Paste "Ctrl+V", Remove "Del", Delete "Del", Rename "F2", Properties "Alt+Enter".
+  Cut "Ctrl+X", Copy "Ctrl+C", Paste "Ctrl+V", Remove "Del", Delete "Del", Rename "F2", Properties "Alt+Enter", Navigate to
+  Project "F12" (the last observed 2026-12-23). F12 has this meaning only while the tree has the focus (decision).
 - **SECTX-007** — Nodes that belong to a project on disk (project folders and files) offer **Delete**. Nodes that only
   exist in the solution or project structure (solution folders, projects) offer **Remove** instead. Both show "Del"
   and the red cross icon.
+- **SECTX-026** — **Run Tests and Debug Tests** are there only where there are tests (observed 2026-12-23): in the menu of the
+  solution and of every project while a loaded project of the solution is a test project, and in that of a C# file while its
+  project is one. **Show in Test Explorer** comes and goes with them (decision).
+- **SECTX-027** — **The submenus** (observed 2026-12-23, except where marked):
+
+  | Submenu | On | Items |
+  |---|---|---|
+  | Add ▸ | the solution, solution folders, projects, folders | FILEOP-200 |
+  | File Nesting ▸ | a project | Add Project Settings (icon: a green plus) |
+  | File Nesting ▸ | the solution | Add Solution Settings (icon: a green plus; observed 2026-12-28) |
+  | Build Dependencies ▸ | a project | Project Dependencies..., Project Build Order... |
+  | Debug ▸ | a project | Start New Instance (icon: start), Start Without Debugging (icon: start without debugging), Step Into New Instance (icon: step into) |
+  | View ▸ | a web project | View in Browser, with the default browser's name in parentheses once it works |
+  | View ▸ | a test project | none yet, so it is red: not observed |
+  | Analyze and Code Cleanup ▸, Code Cleanup ▸ | as listed | none yet, so they are red: not observed |
+  | Git ▸ | as listed | GITLINK-025 |
 
 ### Solution
 
@@ -53,6 +94,10 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   https://learn.microsoft.com/en-us/dotnet/core/porting/github-copilot-app-modernization/overview, updated 2026-12-10);
   agents work with Rustide through MCP. **Configure Application Insights...**, which the capture shows after it in a web
   project's menu, is left out too: it sets up a monitoring service of Microsoft's cloud (operator, 2026-12-18).
+  By the last rule of SECTX-025 these are left out as well (decision, 2026-12-24): **Overview** and **Manage Client-Side
+  Libraries...** of a web project, **Task Runner Explorer** and **Configure External Tools...**, **Build Docker Image**,
+  **Calculate Code Metrics** of several projects, and the entry for the interactive window of a project of the older format.
+  *Revised (2026-12-29):* **Resolve Errors** is no longer left out, since it was seen what it does (SECTX-010).
 - **SECTX-010** — The solution node's menu:
 
   ```
@@ -89,12 +134,22 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   Open Folder in File Explorer   [icon: go to]
   Open in Terminal   [icon: terminal]
   Save As Solution Filter
+  Load All Projects
   Hide Unloaded Projects
   ---
   Properties  "Alt+Enter"   [icon: wrench]
   ```
 
-  In this menu, New Solution Explorer View has no icon.
+  *Revised (observed 2026-12-23):*
+  - New Solution Explorer View has its icon here too.
+  - The group of Run Tests is there as SECTX-026 says.
+  - **Load All Projects** is there only while a project is not loaded: it failed to load or was unloaded. One that is still
+    loading does not count (decision).
+  - **Resolve Errors** is there only while a project failed to load, in a group of its own after File Nesting ▸ (observed
+    2026-12-23 and 2026-12-28). It loads the failed projects again, as Reload Project does for one (observed with one failed
+    project). It waits for Reload Project and is red until then.
+  - **Unhide Folders** (icon: unhide) is there only while a solution folder is hidden, in a group of its own between Rename and
+    Copy Full Path. Nothing can be hidden yet, so it is not there.
 
 ### Solution folder
 
@@ -122,6 +177,12 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   ---
   Properties  "Alt+Enter"   [icon: wrench]
   ```
+
+  Unhide Folders stays disabled here, also while a folder is hidden (observed 2026-12-23); the solution's menu has the one
+  that works.
+- **SECTX-029** — A solution folder that holds a project has the same menu with Build and Rebuild enabled, and with **Unload
+  Projects in Solution Folder** in the place of Unload Project, enabled (observed 2026-12-23). A project in a solution folder
+  below it counts too (inferred, as BUILD-006).
 
 ### Projects
 
@@ -176,12 +237,42 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   Properties  "Alt+Enter"   [icon: wrench]
   ```
 
+  *Revised (observed 2026-12-23):* this is the menu of a project of the .NET SDK style. The group of Run Tests is there as
+  SECTX-026 says, and Paste as SECTX-004 says. While a project is still loading, its menu is this one, since what kind it is
+  is not known yet (decision).
 - **SECTX-013** — A C# test project's menu is the class library's menu (SECTX-012) with one extra item, **View ▸**,
   directly after **Clean**.
-- **SECTX-014** — A web project's menu is the class library's menu (SECTX-012) with these differences:
-  - **View ▸** directly after **Clean**;
-  - a group of its own holding **Overview**, between the tests group and the Collapse All Descendants group;
-  - **Manage Client-Side Libraries...** (icon: a globe with a small box) directly after **Manage NuGet Packages...**.
+- **SECTX-014** — A web project's menu is the class library's menu (SECTX-012) with one extra item, **View ▸**, directly after
+  **Clean**. *Revised (2026-12-24):* Overview and Manage Client-Side Libraries... are left out (SECTX-009).
+- **SECTX-030** — **A project of the older format** has the menu of its kind (SECTX-012 to SECTX-014) without Pack, Publish...,
+  File Nesting ▸, Edit Project File, Manage User Secrets, Remove Unused References... and Sync Namespaces (observed
+  2026-12-23). Enter and a double click go on to open its project file (SETREE-034).
+- **SECTX-031** — **A project that failed to load** (observed 2026-12-23, except for Edit Project File):
+
+  ```
+  Reload Project
+  Reload Project with Dependencies
+  ---
+  Collapse All Descendants  "Ctrl+Left Arrow"   [icon: collapse]   (disabled)
+  Scope to This
+  New Solution Explorer View   [icon: new view]
+  ---
+  Edit Project File   [icon: go to]
+  ---
+  Cut  "Ctrl+X"   [icon: cut]
+  Paste  "Ctrl+V"   [icon: paste]   (disabled)
+  Remove  "Del"   [icon: remove]
+  ```
+
+  The product has no Edit Project File here. Rustide keeps it, because the project file is where the failure is repaired
+  (SETREE-034, decision). Collapse All Descendants is enabled while the project is expanded (SECTX-003).
+- **SECTX-032** — **A project that the user unloaded** has the menu of SECTX-031 with a last group: Copy Full Path (icon:
+  copy), Open Folder in File Explorer (icon: go to) (observed 2026-12-23). *Waits:* no command unloads a project yet
+  (SETREE-042).
+- **SECTX-042** — **Several projects selected** (observed 2026-12-23): Build Selection "Shift+F6", Rebuild Selection, Clean
+  Selection; Project Dependencies..., Project Build Order...; Git ▸; Cut, Copy (disabled), Remove; Configure Startup
+  Projects...; Unload Project, Load Direct Dependencies, Load Entire Dependency Tree; Properties. *Waits* for the selection of
+  several rows (SECTX-028).
 
 ### Dependencies
 
@@ -226,6 +317,45 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   Paste  "Ctrl+V"   [icon: paste]   (disabled)
   ```
 
+- **SECTX-033** — **A project reference** in the Projects group (observed 2026-12-23):
+
+  ```
+  Navigate to Project  "F12"
+  ---
+  Remove  "Del"   [icon: remove]
+  ---
+  View in Object Browser
+  ---
+  Scope to This
+  New Solution Explorer View   [icon: new view]
+  ---
+  Copy Full Path   [icon: copy]
+  Open Containing Folder
+  ---
+  Properties  "Alt+Enter"   [icon: wrench]
+  ```
+
+  Copy Full Path copies the path of the project file that is referred to (inferred).
+- **SECTX-034** — **A package** in the Packages group (observed 2026-12-23):
+
+  ```
+  Update...
+  ---
+  Remove  "Del"   [icon: remove]
+  ---
+  Collapse All Descendants  "Ctrl+Left Arrow"   [icon: collapse]   (disabled)
+  Scope to This
+  New Solution Explorer View   [icon: new view]
+  ---
+  Properties  "Alt+Enter"   [icon: wrench]
+  ```
+- **SECTX-036** — The **Analyzers** and **Frameworks** groups have Collapse All Descendants, Scope to This and New Solution
+  Explorer View. An entry in them has no menu (decision: neither was observed).
+- **SECTX-035** — **References** of a project of the older format (observed 2026-12-23): Add Reference..., Add Service
+  Reference..., Add Analyzer..., Manage NuGet Packages...; Collapse All Descendants, Scope to This, New Solution Explorer View;
+  Paste. **One reference in it:** View in Object Browser; Remove "Del"; Scope to This, New Solution Explorer View; Properties.
+  *Waits:* the tree has no References node yet (see `tree.md`, Out of scope).
+
 ### Folders
 
 - **SECTX-018** — The **Properties** folder's menu:
@@ -258,7 +388,12 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
 
 - **SECTX-019** — The **wwwroot** folder's menu is the Properties folder's menu (SECTX-018) with its first item,
   **Open**, replaced by two items: **View in Browser (`<default browser name>`)** (icon: a small browser window) and
-  **Browse With...**.
+  **Browse With...**. Until it works, the first reads "View in Browser" (decision).
+- **SECTX-037** — **Any other folder of a project** has the Properties folder's menu (SECTX-018) without its first item,
+  **Open** (observed 2026-12-23).
+- **SECTX-043** — **Several folders selected** (observed 2026-12-23): Add ▸; Collapse All Descendants, New Solution Explorer
+  View, both disabled; Git ▸; Exclude From Project; Cut, Copy, Delete, and Rename, disabled; Copy Full Path, Open Folder in File
+  Explorer; Properties. *Waits* for the selection of several rows (SECTX-028).
 
 ### Files
 
@@ -294,20 +429,71 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   Properties  "Alt+Enter"   [icon: wrench]
   ```
 
-  A file's menu has no Paste.
+  A file's menu has no Paste. *Revised (observed 2026-12-23):* the group of Run Tests is there as SECTX-026 says.
 
-- **SECTX-021** — A YAML file's menu (captured on a file with nested children, expanded) is the C# file's menu
-  (SECTX-020) without the Run Tests and Debug Tests group, and with a group after **Code Cleanup ▸** holding **Task
-  Runner Explorer** (icon: a right-pointing chevron) and **Configure External Tools...**.
-- **SECTX-022** — A container build file's menu is the C# file's menu (SECTX-020) without the Run Tests and Debug Tests
-  group, and with a group of its own after **Open With...** holding **Build Docker Image**.
+- **SECTX-038** — **Any other file of a project** has the C# file's menu (SECTX-020) without the group of Run Tests, and with
+  Collapse All Descendants only while files are nested under it (SECTX-003; observed 2026-12-23 on a markdown file). A nested
+  file has the menu of its own kind (observed).
+- **SECTX-021** — A YAML file's menu is that of any other file (SECTX-038). *Revised (2026-12-24):* the capture shows a group
+  with Task Runner Explorer and Configure External Tools... after **Code Cleanup ▸**, which is left out (SECTX-009).
+- **SECTX-022** — A container build file's menu is that of any other file (SECTX-038). *Revised (2026-12-24):* the capture
+  shows a group with Build Docker Image after **Open With...**, which is left out (SECTX-009).
+- **SECTX-039** — **A file in a solution folder** has the menu of SECTX-038 without Exclude From Project, and with **Remove** in
+  the place of Delete (decision, from FILEOP-007 and SECTX-007). It belongs to no project, so a C# file there has no Run Tests
+  either.
+- **SECTX-040** — **A linked file** of a project (SETREE-043) has the menu of its kind without Exclude From Project and Rename,
+  and with **Remove** in the place of Delete (decision, from FILEOP-007 and FILEOP-036).
+- **SECTX-041** — **A file or folder that is not in the project**, which Show All Files shows, has the menu of its kind with
+  **Include In Project** in the place of Exclude From Project (observed 2026-12-23). *Waits* for Show All Files (SETOOL-008);
+  the command is that of FILEOP-210.
 - **SECTX-023** — **Two files selected** (observed): Open, Open With...; Code Cleanup ▸; Run Tests, Debug Tests;
   Collapse All Descendants and New Solution Explorer View, both dimmed; **Compare Selected**; Git ▸; Exclude From
   Project; Cut, Copy, Delete, and Rename, dimmed; Copy Full Path, Open Containing Folder; Properties. A semicolon stands
   for a separator. **Compare With...**, for one file, asks for the other file with a file picker (public documentation).
 - **SECTX-024** — **Different kinds selected** (observed): a file and a folder have Run Tests, Debug Tests; Compare
   With...; Git ▸; Exclude From Project; Cut, Copy, Delete; Copy Full Path, Open Containing Folder; Properties. A file
-  and a project have only Git ▸; Properties. So the menu holds what all selected items have in common.
+  and a project have only Git ▸; Properties. So the menu holds what all selected items have in common. SECTX-023 and SECTX-024
+  *wait* for the selection of several rows (SECTX-028).
+
+### Commands
+
+- **SECTX-044** — **The commands that came with the revision of 2026-12-24.** Each acts on the selected node (decision for the
+  ids and permissions; ADR 0006). Those of SECTX-045 work; the others are not implemented yet:
+
+  | Command | Item | For an agent |
+  |---|---|---|
+  | `solution-explorer.load-all-projects` | Load All Projects | Open Solutions |
+  | `solution-explorer.unload-projects-in-solution-folder` | Unload Projects in Solution Folder | Open Solutions |
+  | `solution-explorer.reload-project-with-dependencies` | Reload Project with Dependencies | Open Solutions |
+  | `solution-explorer.start-new-instance` | Start New Instance | Run Programs |
+  | `solution-explorer.start-without-debugging` | Start Without Debugging | Run Programs |
+  | `solution-explorer.step-into-new-instance` | Step Into New Instance | Run Programs |
+  | `solution-explorer.add-project-file-nesting` | Add Project Settings | to be decided before it is implemented: it can write a settings file (SENEST-008) |
+  | `solution-explorer.add-solution-file-nesting` | Add Solution Settings | the same |
+  | `solution-explorer.resolve-errors` | Resolve Errors | Open Solutions |
+  | `solution-explorer.navigate-to-project` | Navigate to Project | harmless |
+  | `solution-explorer.view-in-object-browser` | View in Object Browser | harmless |
+
+  The commands `solution-explorer.overview`, `solution-explorer.manage-client-side-libraries`,
+  `solution-explorer.task-runner-explorer`, `solution-explorer.configure-external-tools` and
+  `solution-explorer.build-docker-image` are gone, since no menu has their items any more.
+- **SECTX-045** — **Items that other features carry out** (decision, 2026-12-29). Each runs the command of that feature for the
+  node, is disabled while that command is not there or cannot be used, and fails with that command's reason when it refuses:
+
+  | Item | On | What it runs |
+  |---|---|---|
+  | Run Tests | the solution | `test.run-all` |
+  | Run Tests | a project | `test.run` with `project`, the path of the project file: the tests of that project, of all its frameworks |
+  | Run Tests | a file | `test.run` with `file`, its path: the tests whose source is in it |
+  | Show in Test Explorer | a project | `view.test-explorer`; it does not select anything there yet |
+  | Start New Instance, Step Into New Instance | a project | `debug.start`, `debug.step-into` with `project` |
+  | Start Without Debugging | a project | `debug.start-without-debugging` with `project` |
+  | Update... | the Packages group, a package | `packages.manage` for the project, then `packages.show-page` with the updates; nothing is updated before the user chooses it there |
+
+  With `project`, the commands that start something build the solution and start that project alone; the startup item and the
+  chosen launch profile stay what they are. While a program is being debugged they refuse, since only one can be. **Navigate to
+  Project** needs no other feature: it selects the project in the tree, and clears a search that does not show it. A reference
+  to a project that the solution does not have leads nowhere, and the command says so.
 
 ## Icons
 
@@ -332,6 +518,8 @@ Rustide draws its own icons (AGENTS.md rule 16). Metaphors and dominant colors s
 | remove | A red diagonal cross. Used for Remove and Delete. |
 | unhide | A disabled gray glyph of stacked windows; detail not legible when disabled. |
 | publish | A blue globe with an arrow. |
+| green plus | A green plus sign; the drawing of Add Custom Settings... in the toolbar's list (SENEST-006). |
+| start, start without debugging, step into | The drawings of these commands in the toolbar and the Debug menu: a filled green triangle, a hollow one, and a blue arrow pointing down onto a dot. |
 | browser window | A small light gray window with a dark circle at its top left. |
 
 ## Measurements
@@ -341,7 +529,8 @@ Menu sizes and colors are in `specs/shell/context-menu.md`.
 ## Edge cases
 
 - Collapse All Descendants on a collapsed node: shown disabled (SECTX-003).
-- Build and Rebuild on a solution folder that holds no projects: shown disabled (SECTX-011; the reason is assumed).
+- Build and Rebuild on a solution folder that holds no projects: shown disabled (SECTX-011; with a project they are enabled,
+  SECTX-029).
 - Reload Project and Unload Project on a solution folder: shown disabled (SECTX-011).
 
 ## Out of scope
@@ -350,21 +539,23 @@ Milestone 1 shows the items of features in the backlog, marked unsupported (AGEN
 them. From the menus above, those are:
 
 - Builds: Build Solution, Rebuild Solution, Clean Solution, Batch Build..., Configuration Manager..., Build, Rebuild,
-  Clean, Pack, Build Dependencies ▸, Project Dependencies..., Project Build Order..., Build Docker Image.
+  Clean, Pack, Build Dependencies ▸, Project Dependencies..., Project Build Order....
 - Code analysis and language services: Analyze and Code Cleanup ▸, Code Cleanup ▸, Sync Namespaces, Remove Unused
   References....
-- Package management: Manage NuGet Packages for Solution..., Update..., Manage Client-Side Libraries.... Restore NuGet
+- Package management: Manage NuGet Packages for Solution.... Update... works (SECTX-045). Restore NuGet
   Packages works (`specs/packages/restore-on-open.md`, RESTORE-022), and so does Manage NuGet Packages... of a project
   (`specs/packages/nuget-window.md`, NUGET-001), which is disabled while no feature is installed that has the window.
-- Testing: Run Tests, Debug Tests, Show in Test Explorer.
-- Debugging: Debug ▸. Set as Startup Project works: it chooses the startup item
+- Testing: Debug Tests. Run Tests and Show in Test Explorer work (SECTX-045).
+- Debugging: Debug ▸ works (SECTX-045). Set as Startup Project works: it chooses the startup item
   (`specs/build/start-toolbar.md`, STARTBAR-013), and is disabled while no feature is installed that keeps one.
   Configure Startup Projects... works too: it opens the page of `references.md` (REFS-040).
 - Source control: Git ▸.
-- Document editor: Open, Open With..., Compare With..., Edit Project File, View ▸, View in Browser, Browse With....
-- Properties window and project property pages: Properties.
-- Other tools: Publish..., Overview, Manage User Secrets, Task Runner Explorer,
-  Configure External Tools..., Add COM Reference..., Add Shared Project Reference....
+- Document editor: Open With..., View ▸, View in Browser, Browse With....
+- Properties of anything but a project (`specs/projects/project-properties.md`, PROJPROP-001).
+- Loading and hiding: Hide Folder, Unhide Folders, Hide Unloaded Projects, Load All Projects, Unload Project, Unload Projects in
+  Solution Folder, Reload Project, Reload Project with Dependencies, Load Direct Dependencies, Load Entire Dependency Tree. What
+  they do is not specified yet, only where they stand.
+- Other tools: Publish..., Manage User Secrets, View in Object Browser, Add COM Reference..., Add Shared Project Reference....
 - Solution filters: Save As Solution Filter.
 
 Also out of scope: three menus seen on node kinds outside the milestone (see `tree.md`, Out of scope):

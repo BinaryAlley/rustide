@@ -70,8 +70,9 @@ impl SolutionExplorer {
     /// Works out the tree shown with the node whose key is `key` and everything below it expanded, in place of what was being worked out. Nothing happens when
     /// the tree has no such node.
     fn start_expanding(&mut self, key: NodeKey, context: &mut Context<'_, Self>) {
-        let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.find(&key).map(|node_id| (tree, node_id))) else { return };
-        let (shown, expansion) = (tree.rows().tree().clone(), tree.expansion().clone());
+        let Ok(tree) = self.shown_tree_mut() else { return };
+        let Some(node_id) = tree.find(&key) else { return };
+        let (shown, expansion) = (tree.rows().tree().clone(), tree.begin_expanding());
         let executor = context.background_executor().clone();
         let drop_executor = executor.clone();
         let working = executor.spawn(async move { BackgroundDrop::new(DescendantExpansion::new(shown, expansion, node_id), drop_executor) });
@@ -106,11 +107,12 @@ impl SolutionExplorer {
 }
 
 impl ExplorerTree {
-    /// Takes over `worked_out`, which was worked out for this tree while the user may have gone on expanding nodes. Returns what it replaces, for the caller to
-    /// drop.
+    /// Takes over `worked_out`, which was worked out for this tree while the user may have gone on expanding nodes. Those are listed since
+    /// [`Self::begin_expanding`]; only without that list all expanded nodes are compared. Returns what it replaces, for the caller to drop.
     pub(crate) fn finish_expanding(&mut self, worked_out: DescendantExpansion) -> DescendantExpansion {
         let DescendantExpansion { earlier, expansion, rows } = worked_out;
-        let changed = self.expansion().changes_since(&earlier).unwrap_or_default();
+        let listed = self.take_changed_while_expanding();
+        let changed = listed.or_else(|| self.expansion().changes_since(&earlier)).unwrap_or_default();
         let (replaced_expansion, replaced_rows) = self.replace(expansion, rows);
         for key in changed {
             if let Some(node_id) = self.find(&key) {

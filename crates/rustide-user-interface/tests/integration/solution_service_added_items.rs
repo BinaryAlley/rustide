@@ -164,6 +164,32 @@ fn add_items_when_the_solution_has_a_thousand_projects_should_ask_the_host_for_t
     drop(workspace);
 }
 
+/// Covers FILEOP-192: the language services hear of the files that are new to the project, and not again of one that it has.
+#[test]
+fn add_items_when_the_project_has_one_of_the_files_already_should_tell_the_host_of_the_new_one() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let fake_host = FakeLanguageHost::default();
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let service = service_showing(&mut context, &files);
+    // Only a host that runs hears of new files, and this starts it.
+    let _workspace = context.read(LanguageHost::client).expect("a host was set").open_workspace(&files.path("SampleSolution.slnx"), persons_clearance());
+    let added = ["Sample.Library/Models/Customer.cs", "Sample.Library/Order.cs"].map(|name| files.path(name));
+
+    // Act
+    service.update(&mut context, |opened, service_context| opened.add_items(&added, &[], service_context));
+
+    // Assert
+    let mut host = ready_host(&fake_host).expect("the first message starts a host");
+    let message = host.receive_until(|message| matches!(message, MessageToHost::SourceFilesAddedNotification(_)));
+    let expected = SourceFilesAddedNotification {
+        project_path: files.project_path(LIBRARY).to_string_lossy().into_owned(),
+        paths: vec![files.path("Sample.Library/Order.cs").to_string_lossy().into_owned()],
+    };
+    assert_eq!(message, Some(MessageToHost::SourceFilesAddedNotification(expected)));
+}
+
 /// Covers FILEOP-012: the tree corrects itself when the project has been read again.
 #[test]
 fn add_items_when_the_project_was_read_again_should_show_what_it_really_holds() {

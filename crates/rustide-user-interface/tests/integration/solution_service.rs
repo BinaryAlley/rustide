@@ -20,8 +20,8 @@ use rustide_user_interface::{
     fixtures::{expect_other_threads, switch_agent_permissions_on, switch_mcp},
 };
 use rustide_workspace::{
-    AgentChange, HostLaunchOptions, NodeKind, ProjectState, SolutionTree,
-    fixtures::{FakeLanguageHost, FakeSolutionLoad},
+    AgentChange, FileNestingChoice, FileNestingSet, HostLaunchOptions, NodeKind, ProjectState, SolutionTree,
+    fixtures::{FakeLanguageHost, FakeSolutionLoad, SampleSolutionLoad},
 };
 
 use crate::{document_well::shell, file_command_shell::FileCommandShell};
@@ -138,6 +138,46 @@ fn configuration_pair_when_a_pair_was_chosen_should_return_it_until_the_solution
     assert_eq!(before, None);
     assert_eq!(after, Some(("Release".to_owned(), "x64".to_owned())));
     assert!(!after_closing);
+}
+
+/// Covers SENEST-010 and AGENTS.md rule 24: the choice belongs to the solution, also when that is opened again, and the tree follows it in the background.
+#[test]
+fn set_file_nesting_when_solutions_are_opened_in_turn_should_keep_the_choice_of_each() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let opened = service(&context);
+    let chosen = FileNestingChoice { is_on: false, set: FileNestingSet::Web };
+    let open = |open_context: &mut TestAppContext, load: SampleSolutionLoad| {
+        let events = load.load();
+        opened.update(open_context, |this, service_context| this.open_load(events, service_context));
+        load.finish_everything();
+        open_context.run_until_parked();
+    };
+    let shown =
+        |read_context: &TestAppContext| read_context.read(|app| (opened.read(app).file_nesting(), opened.read(app).tree().map(|tree| tree.file_nesting())));
+    let set = |set_context: &mut TestAppContext| opened.update(set_context, |this, service_context| this.set_file_nesting(chosen, service_context));
+    let without_solution = (set(&mut context), shown(&context));
+    open(&mut context, SampleSolutionLoad::new());
+    let at_first = shown(&context);
+
+    // Act
+    let outcome = set(&mut context);
+    let at_once = shown(&context);
+    context.run_until_parked();
+    let afterwards = shown(&context);
+    open(&mut context, SampleSolutionLoad::with_container_project());
+    let of_another = shown(&context);
+    open(&mut context, SampleSolutionLoad::new());
+    let opened_again = shown(&context);
+
+    // Assert
+    let usual = FileNestingChoice::default();
+    assert_eq!(without_solution, (false, (None, None)), "without a solution there is nothing to choose for");
+    assert_eq!(at_first, (Some(usual), Some(usual)));
+    assert_eq!((outcome, at_once), (true, (Some(chosen), Some(usual))), "the tree is built in the background");
+    assert_eq!(afterwards, (Some(chosen), Some(chosen)));
+    assert_eq!(of_another, (Some(usual), Some(usual)));
+    assert_eq!(opened_again, (Some(chosen), Some(chosen)));
 }
 
 /// Features that belong to no tool window, such as Quick Find, ask the application for its solution.

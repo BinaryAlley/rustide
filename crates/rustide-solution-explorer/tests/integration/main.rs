@@ -2,11 +2,14 @@
 
 mod adding_outside;
 mod comparing_files;
+mod context_menus;
 mod existing_projects;
 mod explorer_search;
+mod file_nesting;
 mod file_operations;
 mod file_operations_stopping;
 mod file_shell;
+mod forwarded_commands;
 mod l2_sweep;
 mod managing_packages;
 mod new_item_dialog;
@@ -27,5 +30,7 @@ mod source_control_shell;
 mod startup_mark;
 mod startup_project;
 mod state_parts;
+mod toolbar;
+mod tree_following;
 mod tree_keys;
 mod undo_redo;

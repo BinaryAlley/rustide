@@ -1,7 +1,9 @@
-//! The Solution Explorer's commands (SETOOL-002 to SETOOL-020, SECTX-006 and the menus of SECTX-010 to SECTX-022).
+//! The Solution Explorer's commands (SETOOL-002 to SETOOL-020, SECTX-006 and the menus of SECTX-010 to SECTX-044).
 
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RESTORE_PACKAGES, RUN_PROGRAMS};
+
+use crate::forwarded_commands::forwarded_commands;
 
 /// Toolbar: Back, to the place before the current one in the search history (SETOOL-018).
 pub(crate) const BACK: CommandId = CommandId::new("solution-explorer.back");
@@ -19,8 +21,22 @@ pub(crate) const SYNC_WITH_ACTIVE_DOCUMENT: CommandId = CommandId::new("solution
 pub(crate) const COLLAPSE_ALL: CommandId = CommandId::new("solution-explorer.collapse-all");
 /// Toolbar: Show All Files.
 pub(crate) const SHOW_ALL_FILES: CommandId = CommandId::new("solution-explorer.show-all-files");
-/// Toolbar: File Nesting.
+/// Toolbar: Refresh, for a project of the older format (SETOOL-006).
+pub(crate) const REFRESH: CommandId = CommandId::new("solution-explorer.refresh");
+/// Toolbar: File Nesting, which switches nesting off and on (SETOOL-009).
 pub(crate) const FILE_NESTING: CommandId = CommandId::new("solution-explorer.file-nesting");
+/// The arrow of File Nesting: opens the list of its settings (SENEST-006).
+pub(crate) const FILE_NESTING_LIST: CommandId = CommandId::new("solution-explorer.file-nesting-list");
+/// Closes the list of File Nesting.
+pub(crate) const CLOSE_FILE_NESTING_LIST: CommandId = CommandId::new("solution-explorer.close-file-nesting-list");
+/// The list of File Nesting: chooses a set of rules (SENEST-005).
+pub(crate) const SELECT_FILE_NESTING_SET: CommandId = CommandId::new("solution-explorer.select-file-nesting-set");
+/// The list of File Nesting: Add Custom Settings (SENEST-006).
+pub(crate) const ADD_CUSTOM_FILE_NESTING: CommandId = CommandId::new("solution-explorer.add-custom-file-nesting");
+/// The mark at the right end of the toolbar: opens the bar with the buttons that do not fit (SETOOL-022).
+pub(crate) const TOOLBAR_OVERFLOW: CommandId = CommandId::new("solution-explorer.toolbar-overflow");
+/// Closes that bar.
+pub(crate) const CLOSE_TOOLBAR_OVERFLOW: CommandId = CommandId::new("solution-explorer.close-toolbar-overflow");
 /// Toolbar and context menus: Properties, which opens the page of a project (PROJPROP-001). The feature with these pages brings it; while there is none,
 /// [`properties_placeholder`] stands for it.
 pub(crate) const PROPERTIES: CommandId = CommandId::new("solution-explorer.properties");
@@ -129,7 +145,7 @@ const NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 }];
 
 /// The input of the commands that act on the selected node unless told otherwise.
-const OPTIONAL_NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+pub(crate) const OPTIONAL_NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "node",
     description: "The key of the node, as the state solution-explorer.tree lists it; the selected node when left out.",
     kind: ParameterKind::Text,
@@ -230,6 +246,14 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
+/// The input of the command that chooses a set of nesting rules.
+const FILE_NESTING_SET_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "set",
+    description: "The set of rules by which files nest: default for those of each kind of project, or web for those of web projects in every project.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// The commands whose shortcuts act on the selected node, so they work only while the Solution Explorer's tree holds the
 /// focus. The others' shortcuts work everywhere.
 const FOCUSED_SHORTCUTS: [&str; 10] = [
@@ -246,19 +270,18 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 62] = [
-    ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
     ("solution-explorer.show-all-files", "Show All Files", None, Some("show-all-files")),
-    ("solution-explorer.file-nesting", "File Nesting", None, Some("file-nesting")),
+    ("solution-explorer.refresh", "Refresh", None, Some("refresh")),
+    ("solution-explorer.add-custom-file-nesting", "Add Custom Settings...", None, Some("plus")),
     ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
     ("solution-explorer.rebuild-solution", "Rebuild Solution", None, None),
     ("solution-explorer.clean-solution", "Clean Solution", None, None),
     ("solution-explorer.batch-build", "Batch Build...", None, None),
     ("solution-explorer.manage-packages-for-solution", "Manage NuGet Packages for Solution...", None, Some("packages")),
-    ("solution-explorer.run-tests", "Run Tests", None, Some("run-tests")),
     ("solution-explorer.debug-tests", "Debug Tests", None, Some("debug-tests")),
     ("solution-explorer.new-view", "New Solution Explorer View", None, Some("new-view")),
     ("solution-explorer.project-dependencies", "Project Dependencies...", None, None),
@@ -283,13 +306,16 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 62] = [
     ("solution-explorer.unhide-folders", "Unhide Folders", None, Some("unhide")),
     ("solution-explorer.pack", "Pack", None, None),
     ("solution-explorer.publish", "Publish...", None, Some("publish")),
-    ("solution-explorer.show-in-test-explorer", "Show in Test Explorer", None, None),
     ("solution-explorer.manage-user-secrets", "Manage User Secrets", None, None),
     ("solution-explorer.remove-unused-references", "Remove Unused References...", None, None),
     ("solution-explorer.load-direct-dependencies", "Load Direct Dependencies", None, None),
     ("solution-explorer.load-entire-dependency-tree", "Load Entire Dependency Tree", None, None),
-    ("solution-explorer.overview", "Overview", None, None),
-    ("solution-explorer.manage-client-side-libraries", "Manage Client-Side Libraries...", None, None),
+    ("solution-explorer.load-all-projects", "Load All Projects", None, None),
+    ("solution-explorer.unload-projects-in-solution-folder", "Unload Projects in Solution Folder", None, None),
+    ("solution-explorer.reload-project-with-dependencies", "Reload Project with Dependencies", None, None),
+    ("solution-explorer.resolve-errors", "Resolve Errors", None, None),
+    ("solution-explorer.add-project-file-nesting", "Add Project Settings", None, Some("plus")),
+    ("solution-explorer.add-solution-file-nesting", "Add Solution Settings", None, Some("plus")),
     ("solution-explorer.add-shared-project-reference", "Shared Project Reference...", None, None),
     ("solution-explorer.add-com-reference", "COM Reference...", None, None),
     ("solution-explorer.add-existing-item", "Existing Item...", Some("Shift+Alt+A"), Some("existing-item")),
@@ -300,15 +326,11 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 62] = [
     ("solution-explorer.add-existing-web-site", "Existing Web Site...", None, None),
     ("solution-explorer.add-service-reference", "Service Reference...", None, None),
     ("solution-explorer.show-all-templates", "Show All Templates", None, None),
-    ("solution-explorer.update-packages", "Update...", None, None),
     ("solution-explorer.exclude-from-project", "Exclude From Project", None, None),
     ("solution-explorer.view-in-browser", "View in Browser", None, Some("browser-window")),
     ("solution-explorer.browse-with", "Browse With...", None, None),
     ("solution-explorer.open-with", "Open With...", None, None),
     ("solution-explorer.open-containing-folder", "Open Containing Folder", None, None),
-    ("solution-explorer.task-runner-explorer", "Task Runner Explorer", None, None),
-    ("solution-explorer.configure-external-tools", "Configure External Tools...", None, None),
-    ("solution-explorer.build-docker-image", "Build Docker Image", None, None),
 ];
 
 /// The commands whose rows have a shorter label in the Add submenu, where "Add" stands before them already: identifier and the label everywhere else
@@ -357,6 +379,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         PROPERTIES,
     ]
     .into_iter()
+    .chain(forwarded_commands().map(|command| command.id))
     .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
     known.into_iter().find(|id| id.as_str().strip_prefix("solution-explorer.") == Some(suffix)).unwrap_or(UNKNOWN)
 }
@@ -365,10 +388,19 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
 pub(crate) fn explorer_commands() -> Vec<Command> {
     let mut commands = vec![
         Command::new(COLLAPSE_ALL, "Collapse All").with_icon("collapse-all"),
+        Command::new(FILE_NESTING, "File Nesting").with_icon("file-nesting"),
+        Command::new(FILE_NESTING_LIST, "File Nesting Settings"),
+        Command::new(CLOSE_FILE_NESTING_LIST, "Close File Nesting Settings"),
+        Command::new(SELECT_FILE_NESTING_SET, "Select File Nesting Settings").with_parameters(FILE_NESTING_SET_PARAMETERS),
+        Command::new(TOOLBAR_OVERFLOW, "More Solution Explorer Buttons"),
+        Command::new(CLOSE_TOOLBAR_OVERFLOW, "Close More Solution Explorer Buttons"),
         Command::new(PENDING_CHANGES_FILTER, "Pending Changes Filter").with_shortcut("Ctrl+[, P").with_icon("pending-changes-filter"),
         Command::new(PREVIEW_SELECTED_ITEMS, "Preview Selected Items").with_icon("preview-selected-items"),
-        Command::new(COLLAPSE_ALL_DESCENDANTS, "Collapse All Descendants").with_shortcut("Ctrl+Left Arrow").with_icon("collapse"),
-        Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy"),
+        Command::new(COLLAPSE_ALL_DESCENDANTS, "Collapse All Descendants")
+            .with_shortcut("Ctrl+Left Arrow")
+            .with_icon("collapse")
+            .with_parameters(OPTIONAL_NODE_PARAMETERS),
+        Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(EDIT_PROJECT_FILE, "Edit Project File").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SET_AS_STARTUP_PROJECT, "Set as Startup Project").with_parameters(OPTIONAL_NODE_PARAMETERS),
@@ -404,6 +436,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
     ];
     commands.extend(project_commands());
     commands.extend(reference_commands());
+    commands.extend(forwarded_commands());
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED {
         let mut command = Command::new(CommandId::new(id), label).with_agent_access(agent_access(id)).not_implemented();
         if let Some(shortcut) = shortcut {
@@ -489,26 +522,30 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.rebuild-solution"
         | "solution-explorer.clean-solution"
         | "solution-explorer.batch-build"
-        | "solution-explorer.build-docker-image"
         | "solution-explorer.pack"
-        | "solution-explorer.run-tests"
         | "solution-explorer.debug-tests"
-        | "solution-explorer.update-packages"
         | "solution-explorer.open-in-terminal"
         | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
         "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
         "solution-explorer.paste" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
         "solution-explorer.reload-project"
+        | "solution-explorer.reload-project-with-dependencies"
+        | "solution-explorer.resolve-errors"
         | "solution-explorer.unload-project"
+        | "solution-explorer.unload-projects-in-solution-folder"
+        | "solution-explorer.load-all-projects"
         | "solution-explorer.load-direct-dependencies"
         | "solution-explorer.load-entire-dependency-tree" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
         "solution-explorer.add-com-reference"
         | "solution-explorer.add-existing-project"
+        | "solution-explorer.add-custom-file-nesting"
         | "solution-explorer.add-existing-web-site"
+        | "solution-explorer.add-project-file-nesting"
         | "solution-explorer.add-project-reference"
         | "solution-explorer.add-service-reference"
         | "solution-explorer.add-shared-project-reference"
+        | "solution-explorer.add-solution-file-nesting"
         | "solution-explorer.browse-with"
         | "solution-explorer.configure-external-tools"
         | "solution-explorer.cut"

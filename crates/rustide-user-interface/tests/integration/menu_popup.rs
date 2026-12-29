@@ -60,6 +60,34 @@ fn render_when_a_command_row_is_clicked_should_run_it_and_close() {
     assert_eq!(window.update(|_, app| StatusMessage::text(app)).as_ref(), "Open is not available in Rustide yet.");
 }
 
+/// Covers SENEST-006: a row that only informs runs nothing and leaves the menu open, and the arrow keys pass over it.
+#[test]
+fn render_when_a_row_only_informs_should_do_nothing_on_a_click_and_be_passed_over_by_the_keys() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(register_commands).expect("the ids are new");
+    let informing = MenuCommandRow::new(CommandId::new("test.paste")).with_label("Active").informing();
+    let rows = vec![MenuItem::CommandRow(informing), MenuItem::Command(CommandId::new("test.open"))];
+    let (popup, window) = context.add_window_view(|window, popup_context| MenuPopup::new(rows, point(px(10.0), px(10.0)), window, popup_context));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&events);
+    window.update(|_, app| app.subscribe(&popup, move |_, event: &MenuPopupEvent, _| recorded.borrow_mut().push(*event)).detach());
+    window.run_until_parked();
+    let status_before = window.update(|_, app| StatusMessage::text(app)).to_string();
+
+    // Act
+    window.simulate_click(point(px(80.0), row_middle(10.0, 0, 0)), Modifiers::none());
+    window.run_until_parked();
+    let after_click = (events.borrow().len(), window.update(|_, app| StatusMessage::text(app)).to_string());
+    window.simulate_keystrokes("down enter");
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(after_click, (0, status_before), "the menu is open and nothing ran");
+    assert_eq!(events.borrow().as_slice(), [MenuPopupEvent::Dismissed]);
+    assert_eq!(window.update(|_, app| StatusMessage::text(app)).as_ref(), "Open is not available in Rustide yet.", "the second row was chosen");
+}
+
 #[test]
 fn render_when_clicked_outside_should_close() {
     // Arrange

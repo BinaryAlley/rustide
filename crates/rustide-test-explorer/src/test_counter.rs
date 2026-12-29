@@ -1,9 +1,11 @@
 //! The [`TestCounter`] type.
 
-use gpui::{App, Div, ElementId, InteractiveElement as _, ParentElement as _, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px};
+use gpui::{
+    App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
 use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, TooltipView, icon, to_color};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, ToolbarControl, ToolbarItem, TooltipView, icon, to_color};
 use serde_json::{Value, json};
 
 use crate::{TestState, test_commands::FILTER_BY_STATE, test_rows::TestRows};
@@ -88,8 +90,15 @@ impl TestCounter {
     }
 
     /// Returns `counters` as they stand in the toolbar, side by side without a gap.
-    pub(crate) fn render_all(counters: &[Self], theme: &Theme, window: &Window, app: &App) -> Div {
+    fn render_all(counters: &[Self], theme: &Theme, window: &Window, app: &App) -> Div {
         div().flex().flex_row().flex_none().items_center().children(counters.iter().map(|counter| counter.render(theme, window, app)))
+    }
+
+    /// Returns `counters` as one control of the toolbar, which are left out together where there is no room (SETOOL-022).
+    pub(crate) fn control(counters: Vec<Self>) -> ToolbarItem {
+        ToolbarItem::Control(ToolbarControl::new(FILTER_BY_STATE, "counters", move |window, app| {
+            Self::render_all(&counters, &ActiveTheme::of(app), window, app).into_any_element()
+        }))
     }
 }
 

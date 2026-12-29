@@ -16,9 +16,10 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
     MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SettingsRegistry, SolutionService, SplitAxis,
-    StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ViewSplit, ViewSplitBorder, ViewSplitLayout, ViewSplitStyle, follow_column_setting,
-    icon, menu_rows_state, moving_line, open_main_at_place, pointer_capture, register_column_commands, register_tool_window, severity_icon, share_argument,
-    share_number, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
+    StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarItem, ToolbarOverflow, ViewSplit, ViewSplitBorder, ViewSplitLayout,
+    ViewSplitStyle, follow_column_setting, icon, menu_rows_state, moving_line, open_main_at_place, overflowing_toolbar, pointer_capture,
+    register_column_commands, register_tool_window, severity_icon, share_argument, share_number, to_color, to_pixels, tool_window, tool_window_toolbar,
+    toolbar_state,
 };
 use rustide_workspace::{Severity, SourcePosition};
 use serde_json::{Value, json};
@@ -31,9 +32,9 @@ use crate::{
     stack_trace::{ShownStackTrace, is_solution_file},
     test_columns::{ARRANGED_COLUMNS, COLUMNS_SETTING, test_content},
     test_commands::{
-        CLOSE_MENU, COLLAPSE, COPY_DETAILS, EXPAND, FILTER_BY_STATE, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU,
-        OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, SELECT_ALL_DETAILS, SHOW_OUTPUT, SORT, TEST_EXPLORER_KEY_CONTEXT, options_handler, register_implemented,
-        register_test_menu, show_command,
+        CLOSE_MENU, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE, COPY_DETAILS, EXPAND, FILTER_BY_STATE, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER,
+        OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU, OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, SELECT_ALL_DETAILS, SHOW_OUTPUT, SORT, TEST_EXPLORER_KEY_CONTEXT,
+        TOOLBAR_OVERFLOW, options_handler, register_implemented, register_test_menu, show_command,
     },
     test_counter::TestCounter,
     test_details::TestDetails,
@@ -101,7 +102,7 @@ pub fn register_test_explorer(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, which test.show-output shows the output of, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number, its tooltip and whether a click on it is implemented; the columns in the order shown, each with whether a click on its heading is implemented, and their widths in pixels (columnWidths, null for the one that takes the rest); the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list, and selectedText is what is selected of the text of the details, or null, which test.copy-details copies; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
+        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; toolbarOverflow, the commands of the controls that do not fit into it and whether the bar with those is open; the status line with the numbers of warnings and errors at its right end, which test.show-output shows the output of, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number, its tooltip and whether a click on it is implemented; the columns in the order shown, each with whether a click on its heading is implemented, and their widths in pixels (columnWidths, null for the one that takes the rest); the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list, and selectedText is what is selected of the text of the details, or null, which test.copy-details copies; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -149,6 +150,8 @@ struct TestExplorerWindow {
     context_menu_position: Option<Point<Pixels>>,
     /// Whether one more frame was asked for because the button of the open menu had not been drawn yet.
     has_asked_for_frame: bool,
+    /// What does not fit into the toolbar, and the bar with it (SETOOL-022).
+    toolbar_overflow: Entity<ToolbarOverflow>,
     /// Where the buttons that menus hang from were drawn.
     buttons: MenuButtons,
     /// The lines of the stack trace that the details show, which are the same in the window, in its state and for the command that opens one.
@@ -196,6 +199,7 @@ impl TestExplorerWindow {
             popup: None,
             context_menu_position: None,
             has_asked_for_frame: false,
+            toolbar_overflow: ToolbarOverflow::create(TOOLBAR_OVERFLOW, CLOSE_TOOLBAR_OVERFLOW, context),
             buttons: MenuButtons::default(),
             stack_trace: Arc::default(),
             is_finding_links: false,
@@ -207,8 +211,8 @@ impl TestExplorerWindow {
         window
     }
 
-    /// Returns the handlers of the commands that open and close the menus of `window`, go to a line of the stack trace and move the border before the details
-    /// (TESTEXP-113).
+    /// Returns the handlers of the commands that open and close the menus of `window` and the bar with what does not fit into its toolbar, go to a line of the
+    /// stack trace and move the border before the details (TESTEXP-113).
     fn handlers(window: &Entity<Self>) -> Vec<(CommandId, CommandHandler)> {
         let opening = |menu: Option<OpenMenu>| -> CommandHandler {
             let opened = window.clone();
@@ -255,9 +259,21 @@ impl TestExplorerWindow {
                 }
             })
         });
+        let (with_overflow, with_open_bar) = (window.clone(), window.clone());
+        let open_bar: CommandHandler = Rc::new(move |_, handler_app| {
+            let overflow = with_overflow.read(handler_app).toolbar_overflow.clone();
+            overflow.update(handler_app, ToolbarOverflow::open)
+        });
+        let close_bar: CommandHandler = Rc::new(move |_, handler_app| {
+            let overflow = with_open_bar.read(handler_app).toolbar_overflow.clone();
+            overflow.update(handler_app, ToolbarOverflow::close);
+            Ok(())
+        });
         vec![
             (COPY_DETAILS, copy_details),
             (SELECT_ALL_DETAILS, select_all_details),
+            (TOOLBAR_OVERFLOW, open_bar),
+            (CLOSE_TOOLBAR_OVERFLOW, close_bar),
             (OPEN_RUN_MENU, opening(Some(OpenMenu::Run))),
             (OPEN_PLAYLIST_MENU, opening(Some(OpenMenu::Playlist))),
             (OPEN_OPTIONS_MENU, opening(Some(OpenMenu::Options))),
@@ -489,16 +505,20 @@ impl TestExplorerWindow {
         self.popup = Some((menu, popup, subscription));
     }
 
+    /// Returns the controls of the toolbar, left to right (TESTEXP-002).
+    fn toolbar_items(&self, app: &App) -> Vec<ToolbarItem> {
+        let mut items = run_items((self.open_menu, self.run.read(app).is_cancel_shown()), &self.buttons, app);
+        items.push(TestCounter::control(TestCounter::all(self.service.read(app).rows())));
+        items.extend(view_items(self.open_menu, &self.buttons, &ActiveTheme::of(app).metrics, app));
+        items
+    }
+
     /// Returns what a person sees of the window (TESTEXP-112). Rows are on the screen only while the window is.
     fn state(&self, app: &App) -> Value {
         let service = self.service.read(app);
         let list = self.list.read(app);
         let rows = if self.docking.read(app).is_shown(TEST_EXPLORER_WINDOW) { list.rows_state(app) } else { json!([]) };
         let run = self.run.read(app);
-        let controls = |items: Value| items.as_array().cloned().unwrap_or_default();
-        let mut toolbar = controls(toolbar_state(&run_items((self.open_menu, run.is_cancel_shown()), &self.buttons, app), app));
-        toolbar.push(json!({ "kind": "counters" }));
-        toolbar.extend(controls(toolbar_state(&view_items(self.open_menu, &self.buttons, &ActiveTheme::of(app).metrics, app), app)));
         let counters = with_mark(TestCounter::all(service.rows()).into_iter().map(TestCounter::state).collect(), FILTER_BY_STATE, app);
         let open_menu = self.open_menu.map(|menu| json!({ "kind": menu.name(), "rows": menu_rows_state(&menu.rows(), app) }));
         let details = TestDetails::of(service);
@@ -512,7 +532,8 @@ impl TestExplorerWindow {
             fields.insert("selectedText".to_owned(), json!(self.details_selection.text(&self.shown_details(app).1)));
         }
         json!({
-            "toolbar": toolbar,
+            "toolbar": toolbar_state(&self.toolbar_items(app), app),
+            "toolbarOverflow": self.toolbar_overflow.read(app).state(),
             "statusLine": run.status_line(app),
             "statusCounts": run.count_texts(),
             "progressLine": run.progress(app).map(RunProgress::name),
@@ -637,12 +658,7 @@ impl Render for TestExplorerWindow {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         self.show_open_menu(window, context);
         let theme = ActiveTheme::of(context);
-        let metrics = &theme.metrics;
-        let counters = TestCounter::all(self.service.read(context).rows());
-        let is_cancel_shown = self.run.read(context).is_cancel_shown();
-        let toolbar = tool_window_toolbar(run_items((self.open_menu, is_cancel_shown), &self.buttons, context), context)
-            .child(TestCounter::render_all(&counters, &theme, window, context))
-            .children(view_items(self.open_menu, &self.buttons, metrics, context));
+        let toolbar = overflowing_toolbar(self.toolbar_items(context), self.toolbar_overflow.clone());
         let status_line = self.render_status_line(&theme, window, context);
         let details_pane = self.render_details(&theme, window, context);
         div()

@@ -355,6 +355,10 @@ impl TestModel {
                 let is_wanted = |entry: &TestEntry| wanted.contains(entry.item.fully_qualified_name.as_str());
                 self.entries.iter().enumerate().filter(|(_, entry)| is_wanted(entry)).map(|(place, _)| place).collect()
             }
+            RunScope::Project(path) => {
+                let is_of_the_project = |entry: &TestEntry| is_same_path(&entry.item.project_path, path);
+                self.entries.iter().enumerate().filter(|(_, entry)| is_of_the_project(entry)).map(|(place, _)| place).collect()
+            }
             RunScope::Rows(rows) => {
                 let mut chosen: Vec<usize> = Vec::new();
                 for (start, end) in self.spans_of(rows) {

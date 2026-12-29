@@ -117,6 +117,32 @@ fn start_when_there_are_launch_settings_should_follow_them_and_read_them_anew_af
     assert_eq!((next.working_directory.as_str(), next.environment.get("SHOP_KEY")), ("bin/Zeta", None));
 }
 
+/// Covers DEBUGRUN-180 and SECTX-045: a project that is started by its path, and is not the startup project, follows its own settings, with the debugger or
+/// without.
+#[test]
+fn start_when_a_project_is_named_should_follow_the_settings_of_that_project() {
+    for command in [START, START_WITHOUT_DEBUGGING] {
+        // Arrange
+        let debugging = DebuggingShell::new().expect("the shell can be set up");
+        write_settings(&debugging.shell, "Zeta", SETTINGS).expect("the file can be written");
+        write_settings(&debugging.shell, "Alpha", r#"{ "profiles": { "A": { "commandName": "Project", "commandLineArgs": "of-alpha" } } }"#)
+            .expect("the file can be written");
+        let project = debugging.shell.path_of("Alpha/Alpha.csproj").to_string_lossy().into_owned();
+
+        // Act
+        debugging.shell.run_with(command, &CommandArguments::default().with("project", project.as_str()));
+        finish_build(&debugging.shell).expect("the build is followed");
+        let is_running = debugging.wait_for_start("running");
+
+        // Assert
+        assert!(is_running, "{command}: {:?}", debugging.starts());
+        let start = debugging.newest_start();
+        assert_eq!((&start["name"], &start["launchSettings"]["profile"]), (&json!("Alpha"), &json!("A")), "{command}");
+        let last = start["launchSettings"]["arguments"].as_array().and_then(|arguments| arguments.last()).cloned();
+        assert_eq!(last, Some(json!("of-alpha")), "{command}");
+    }
+}
+
 /// Covers DEBUGRUN-180: in a launch profile of the solution each project follows its own settings, and one with broken settings does not stop the others.
 #[test]
 fn start_when_a_launch_profile_is_chosen_should_give_each_project_its_own_settings() {
