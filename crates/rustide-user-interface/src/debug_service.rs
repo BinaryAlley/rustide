@@ -12,8 +12,8 @@ use std::{
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded};
 use rustide_debug_adapter::{
-    ANSWER_TIME_LIMIT, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile,
-    ThrownException, VariableSetId, has_symbols,
+    ANSWER_TIME_LIMIT, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterEvent, DebuggedThreadId, ExceptionBreaks, OutputCategory, PauseReason,
+    SourceFile, ThrownException, VariableSetId, has_symbols,
 };
 use rustide_host_protocol::EvaluationStep;
 use rustide_platform::{PathDestination, ProcessMeter, can_be_local_file};
@@ -418,6 +418,13 @@ impl DebugService {
     pub fn paused_frames(&self) -> Option<(u64, &PausedFrames)> {
         let session = self.session()?;
         matches!(session.state(), DebugSessionState::Paused { .. }).then(|| (self.group.pause_number(session.pause_count()), session.frames()))
+    }
+
+    /// Returns the number of the start of the current program and the thread that is paused, if the debugger has named one; `None` while the program is not
+    /// paused (DEBUGRUN-011, DEBUGRUN-167).
+    pub fn paused_thread(&self) -> Option<(u64, Option<DebuggedThreadId>)> {
+        let run = self.shown_run()?;
+        if let DebugSessionState::Paused { thread_id, .. } = run.session.state() { Some((run.number, *thread_id)) } else { None }
     }
 
     /// Returns the current call of the paused thread: the one that was chosen in this pause, or else the newest; `None` while the program is not paused and

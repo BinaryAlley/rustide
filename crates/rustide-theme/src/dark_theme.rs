@@ -423,6 +423,7 @@ const fn dark_colors() -> ThemeColors {
         peek_definition_bar: ThemeColor::rgb(0x33, 0x99, 0xFF),                 // THEMEDARK-404
         status_bar_debugging_fill: ThemeColor::rgb(0x86, 0x1B, 0x2D),           // THEMEDARK-308
         next_statement_fill: ThemeColor::rgb(0xC5, 0xC8, 0x70),                 // THEMEDARK-312
+        next_statement_elsewhere_fill: ThemeColor::rgb(0xAF, 0xA3, 0x80),       // THEMEDARK-723
         next_statement_text: ThemeColor::rgb(0x00, 0x00, 0x00),                 // THEMEDARK-312
         other_call_fill: ThemeColor::rgb(0x4E, 0x4E, 0x4E),                     // THEMEDARK-312
         current_call_fill: ThemeColor::rgb(0x71, 0x92, 0x8E),                   // THEMEDARK-720

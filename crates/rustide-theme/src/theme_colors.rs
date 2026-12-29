@@ -779,6 +779,8 @@ pub struct ThemeColors {
     pub status_bar_debugging_fill: ThemeColor,
     /// The fill behind the statement that a paused program runs next (THEMEDARK-312).
     pub next_statement_fill: ThemeColor,
+    /// The fill behind that statement when it is of another program or thread than the one shown before (THEMEDARK-723).
+    pub next_statement_elsewhere_fill: ThemeColor,
     /// The text of the statement that a paused program runs next (THEMEDARK-312).
     pub next_statement_text: ThemeColor,
     /// The fill behind the call of each other frame on the stack of a paused program (THEMEDARK-312).

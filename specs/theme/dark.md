@@ -816,6 +816,8 @@ controls named. THEMEDARK-483 to THEMEDARK-499 are kept for this feature and not
   (observed). Its bent arrow is #5FB878 with a border #D5E5D8, a drawing of our own (decision).
 - **THEMEDARK-721** (DEBUGRUN-110, DEBUGRUN-111) — Columns of Call Stack: marks 17 px (observed), Name what the others
   leave, Language 120 px (decision). Its search box is 222 px wide (observed).
+- **THEMEDARK-723** (DEBUGRUN-167) — The next statement in another program or thread than before: fill #AFA380 (observed), the
+  text and the arrow of THEMEDARK-312; the mark at the arrow is a disc #4AA3F0 with an edge #1E1E1E (decision).
 - **THEMEDARK-722** (DEBUGRUN-119, VARIABLES-089) — Column headings that are dimmed while the program runs, with their sort
   mark, have the faded text of lists, THEMEDARK-420: in the captures they have the color of the dimmed rows (observed).
 

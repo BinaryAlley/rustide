@@ -648,12 +648,13 @@ fn dark_theme_when_called_should_draw_the_box_breakpoint_settings_with_its_measu
 #[test]
 fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 9] = [
+    let cases: [(&str, ColorToken, ThemeColor); 10] = [
         ("THEMEDARK-620 time after the next statement", |colors| colors.line_note_text, ThemeColor::rgb(0x96, 0x96, 0x96)),
         ("THEMEDARK-760 fill of the exception window", |colors| colors.note_window_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
         ("THEMEDARK-760 border of the exception window", |colors| colors.note_window_border, ThemeColor::rgb(0x70, 0x70, 0x70)),
         ("THEMEDARK-308 status bar during a debugging session", |colors| colors.status_bar_debugging_fill, ThemeColor::rgb(0x86, 0x1B, 0x2D)),
         ("THEMEDARK-312 next statement", |colors| colors.next_statement_fill, ThemeColor::rgb(0xC5, 0xC8, 0x70)),
+        ("THEMEDARK-723 next statement elsewhere", |colors| colors.next_statement_elsewhere_fill, ThemeColor::rgb(0xAF, 0xA3, 0x80)),
         ("THEMEDARK-312 text of the next statement", |colors| colors.next_statement_text, ThemeColor::rgb(0x00, 0x00, 0x00)),
         ("THEMEDARK-312 call of another frame", |colors| colors.other_call_fill, ThemeColor::rgb(0x4E, 0x4E, 0x4E)),
         ("THEMEDARK-720 call of the current frame", |colors| colors.current_call_fill, ThemeColor::rgb(0x71, 0x92, 0x8E)),

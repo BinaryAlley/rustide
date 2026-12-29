@@ -18,7 +18,9 @@ use rustide_debug_adapter::{
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_debug_console::fixtures::{FakeConsoleWindow, FakeConsoleWindows};
+use rustide_editor_view::register_text_editor;
 use rustide_host_protocol::BuildOutcome;
+use rustide_theme::{ThemeColor, ThemeColors};
 use rustide_user_interface::{CommandDispatcher, DebugService, PlaceStarter, RunPlace, Setting, SettingsRegistry};
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
@@ -26,9 +28,10 @@ use serde_json::{Value, json};
 use crate::{
     build_shell::BuildShell,
     console_shell::{CONSOLE_STATE, ConsoleShell},
-    debugging_shell::{BREAK_ALL, CONTINUE, DebuggingShell, START, STEP_INTO, STOP_DEBUGGING, is_refused, launch_of},
+    debugging_shell::{BREAK_ALL, CONTINUE, DebuggingShell, START, STEP_INTO, STEP_OVER, STOP_DEBUGGING, is_refused, launch_of},
     fake_starter::FakeStarter,
     launch_profiles::{ONE_DEBUGGED, TWO_DEBUGGED, choose_both, failure, of_starts, run},
+    next_statement::{NEXT_STATEMENT, frame_at, painted_in},
     startup_item::{SOLUTION, projects},
 };
 
@@ -566,4 +569,44 @@ fn console_state_when_several_programs_have_windows_should_tell_of_each() {
     assert!(are_open && windows.iter().all(Option::is_some), "{}", shell.state(CONSOLE_STATE));
     assert_eq!((field("startNumber"), field("name")), (vec![json!(1), json!(2)], vec![json!("Alpha"), json!("Zeta")]));
     assert_eq!(shell.state(CONSOLE_STATE)["startNumber"], json!(2));
+}
+
+/// Covers DEBUGRUN-167: the statement of the first pause has the ordinary look; after the choice of another paused program it has the other fill, and the state
+/// says so; when the same program pauses again it has the ordinary one.
+#[test]
+fn next_statement_when_another_program_is_shown_should_have_the_other_look() {
+    // Arrange
+    let (mut several, _alpha, zeta) = SeveralPrograms::running().expect("both run");
+    several.debugging.shell.context.update(register_text_editor).expect("the editor registers");
+    for (adapter, name) in [(&several.debugging.fake_adapter, "Alpha.cs"), (&several.zeta_adapter, "Zeta.cs")] {
+        let path = several.debugging.shell.path_of(name);
+        fs::write(&path, "one();\ntwo();\nthree();\n").expect("the file can be written");
+        adapter.set_frames(vec![frame_at(Some(&path), [2, 1, 2, 7])]);
+    }
+    let mut window = several.debugging.shell.open_window();
+    let looks: [fn(&ThemeColors) -> ThemeColor; 2] = [|colors| colors.next_statement_fill, |colors| colors.next_statement_elsewhere_fill];
+    let is_marked_in = |shell: &BuildShell, name: &str| {
+        shell.wait_until_shown(|waiting| {
+            let state = waiting.state(NEXT_STATEMENT);
+            state["isMarked"] == json!(true) && state["path"].as_str().is_some_and(|path| path.ends_with(name))
+        })
+    };
+    let is_elsewhere = |shell: &BuildShell| shell.state(NEXT_STATEMENT).get("isElsewhere").cloned();
+
+    // Act
+    zeta.pause("breakpoint");
+    let are_paused = several.wait_for(["paused", "paused"]) && is_marked_in(&several.debugging.shell, "Zeta.cs");
+    let first = (is_elsewhere(&several.debugging.shell), looks.map(|look| painted_in(&mut window, look)));
+    run(&several.debugging.shell, CHOOSE_PROGRAM, &[("processId", "100")]);
+    let is_chosen = is_marked_in(&several.debugging.shell, "Alpha.cs");
+    let chosen = (is_elsewhere(&several.debugging.shell), looks.map(|look| painted_in(&mut window, look)));
+    several.debugging.shell.run(STEP_OVER);
+    let has_stepped = several.debugging.shell.wait_until_shown(|waiting| waiting.state(NEXT_STATEMENT).get("elapsedMilliseconds").is_some())
+        && is_marked_in(&several.debugging.shell, "Alpha.cs");
+    let stepped = is_elsewhere(&several.debugging.shell);
+
+    // Assert
+    assert!(are_paused && is_chosen && has_stepped, "{}", several.debugging.shell.state(NEXT_STATEMENT));
+    assert_eq!((first, chosen), ((None, [1, 0]), (Some(json!(true)), [0, 1])));
+    assert_eq!(stepped, None);
 }
