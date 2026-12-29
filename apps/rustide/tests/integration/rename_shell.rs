@@ -6,7 +6,7 @@ use rustide_automation::RunOutcome;
 use rustide_commands::CommandOutcome;
 use rustide_language::{
     ChangedFile, ChangedPlace, ChangedText, DocumentDiagnostics, QuickAction, QuickActionId, QuickActionKind, RenameChanges, RenameConflict, RenameOverloads,
-    RenamePlace, RenamePlaceKind, RenamePlaces, RenamedFile, RenamedSymbol, Utf16Place,
+    RenamePlace, RenamePlaceKind, RenamePlaces, RenameTypeFile, RenamedFile, RenamedSymbol, Utf16Place,
 };
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{
@@ -26,6 +26,9 @@ pub(crate) const RENAME: &str = "edit.rename";
 /// The permission to write files that are not open.
 pub(crate) const CLOSED_FILES: &str = "Change Closed Files";
 
+/// The permission to rename files.
+pub(crate) const MOVE_FILES: &str = "Rename and Move Files";
+
 /// The name of the file beside `Cart.cs`, which is not open.
 pub(crate) const SHELF_NAME: &str = "Shelf5524.cs";
 
@@ -36,6 +39,8 @@ pub(crate) enum Loss {
     Mcp,
     /// The permission [`CLOSED_FILES`] is switched off.
     Permission,
+    /// The permission [`MOVE_FILES`] is switched off.
+    MovePermission,
     /// The connection of the agent ends.
     Connection,
 }
@@ -216,6 +221,7 @@ impl Renames for ActionShell {
         self.shell.context.update(|app| match loss {
             Loss::Mcp => switch_mcp(app, false),
             Loss::Permission => switch_agent_permissions_off(app, &[CLOSED_FILES]),
+            Loss::MovePermission => switch_agent_permissions_off(app, &[MOVE_FILES]),
             Loss::Connection => AgentConnections::end_all(app),
         });
     }
@@ -263,6 +269,10 @@ pub(crate) trait RenameBox {
     /// Answers the newest call for the places with the one in `Cart.cs` and with one in each file of `others`, at the name of its class.
     fn find_places_in(&self, others: &[ChangedFile]);
 
+    /// Answers the newest call for the places with the class of the open document at `file`, which has the name of the file, where `type_file` tells how the
+    /// two go together, and with one place in each file of `others`.
+    fn find_symbol_in(&self, file: &Path, type_file: Option<RenameTypeFile>, others: &[ChangedFile]);
+
     /// Opens the box, lets the places be found in `Cart.cs` and `others`, and types `Hamper`, so that the edits are asked for.
     ///
     /// # Errors
@@ -305,6 +315,12 @@ impl RenameBox for ActionShell {
     }
 
     fn find_places_in(&self, others: &[ChangedFile]) {
+        self.find_symbol_in(&self.cart(), None, others);
+    }
+
+    fn find_symbol_in(&self, file: &Path, type_file: Option<RenameTypeFile>, others: &[ChangedFile]) {
+        let name = class_of(file);
+        let name_end = 6 + name.len();
         let calls = self.service.rename_places_calls();
         let version = calls.last().map_or(TextVersion::new(0), |(snapshot, _)| snapshot.version());
         let place_in = |path: &Path, text: &ChangedText, end: u32| RenamedFile {
@@ -312,10 +328,9 @@ impl RenameBox for ActionShell {
             text: text.clone(),
             places: vec![RenamePlace { range: Utf16Place::new(6)..Utf16Place::new(end), kind: RenamePlaceKind::Code }],
         };
-        let mut files = vec![place_in(&self.cart(), &ChangedText::Open(version), 10)];
+        let mut files = vec![place_in(file, &ChangedText::Open(version), u32::try_from(name_end).unwrap_or_default())];
         files.extend(others.iter().map(|other| place_in(&other.path, &other.text, 15)));
-        let symbol =
-            RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), overloads: RenameOverloads::None, type_file: None, files };
+        let symbol = RenamedSymbol { name, range: ByteOffset::new(6)..ByteOffset::new(name_end), overloads: RenameOverloads::None, type_file, files };
         self.service.answer_rename_places_with(calls.len().saturating_sub(1), Ok(RenamePlaces::Found(symbol)));
         self.shell.settle();
     }
@@ -375,4 +390,9 @@ pub(crate) fn without_folders(value: &Value) -> Value {
         Value::Array(items) => Value::Array(items.iter().map(without_folders).collect()),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
     }
+}
+
+/// Returns the name of the class in the file at `file` of these tests, which is that of the file.
+pub(crate) fn class_of(file: &Path) -> String {
+    file.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
