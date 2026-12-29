@@ -1447,3 +1447,31 @@ captured item. Single-pixel samples as above.
     settings; without it Shift+Alt and the arrow keys set carets (public documentation,
     https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text), and "MULTI" is then to be expected
     (inferred). EDITOR-142 says what Rustide shows.
+40. What does Ctrl+Backspace delete, at the same places as Ctrl+Delete in question 38 (EDITOR-065)?
+    **Observed 2026-12-29** (a text file of our own; `|` is the caret; captures in
+    `plan/inspiration/observer-2026-12-29/`): everything back to the place where the word or run of signs before the
+    caret begins, **with the spaces between it and the caret**.
+
+    | Before | After | What went |
+    |---|---|---|
+    | `one \|two three` | `\|two three` | the word before and the space |
+    | `one t\|wo three` | `one \|wo three` | the part of the word before the caret |
+    | `one\| two three` | `\| two three` | the word; the space after the caret stays |
+    | `one two three\|` | `one two \|` | the last word |
+    | `one two   \|` | `one \|` | the word and the spaces after it |
+    | `one    \|two three` | `\|two three` | the word and all four spaces |
+    | `one(\|two) three` | `one\|two) three` | the bracket alone |
+    | `one(two)\| three` | `one(two\| three` | the bracket alone |
+    | `one, \|two` | `one\|two` | the comma and the space |
+    | three spaces, `\|one two` | `\|one two` | the indentation; the line break before it stays |
+    | `\|one two three`, the line before being `one two three` | `one two \|one two three` | the line break **and the last word of the line before** |
+    | `\|one two`, the line before being empty | the same, one line higher | the line break alone |
+
+    - **At the start of a line** it was the same three times: after `one two three`, after `one(two) three`, and after a
+      line with one word, which went whole.
+    - **Ctrl+Delete beside brackets,** which question 38 had not tried: `one\|(two) three` became `one\|two) three`, and
+      `one(\|two) three` became `one(\|) three`. A bracket alone, or a word alone, as question 38 has it for a comma.
+    - EDITOR-065 says "to the start of the word"; what it leaves open are the spaces, signs and the start of a line.
+      Captures 2026-12-29-23-08-08.png (before), 2026-12-29-23-08-37.png, 2026-12-29-23-08-38.png,
+      2026-12-29-23-08-59.png (more lines), 2026-12-29-23-09-04.png, 2026-12-29-23-09-16.png and
+      2026-12-29-23-09-27.png.

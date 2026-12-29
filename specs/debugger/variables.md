@@ -528,6 +528,24 @@ Sizes are screen pixels at 100%, measured on captures.
    values inline in editor while debugging" was on (2026-12-28-01-27-34.png). At a breakpoint, after steps over lines
    that change variables and on the second round of a loop, the only thing behind a line was the elapsed time of the
    step (2026-12-28-01-27-12.png). What else the product needs for them was not found.
+   **Observed 2026-12-29: the value that a method returns is shown, no others were seen** (100% display scale, editor
+   zoom 90%, dark theme; captures in `plan/inspiration/observer-2026-12-29/`).
+   - **When:** the program is paused on the closing brace of a method that returns a value, after its `return` has run,
+     reached by a step (2026-12-29-23-16-52.png) or by a breakpoint on the brace (2026-12-29-23-18-49.png). It is gone
+     with the next step. The public documentation tells the same of return values:
+     https://devblogs.microsoft.com/visualstudio/how-inline-return-values-simplify-debugging-in-visual-studio-2022/
+   - **Look:** a box 20 px behind the brace, 16 px high, fill #2E2E2E, border 1 px #3A3A3A, in it an arrow that bends to
+     the left and the value in gray text of the UI font, here `35`. The elapsed time of the step stands 27 px behind the
+     box.
+   - **A long text** begins with its quotation mark and is cut off after about 60 characters with "..."; the box was 358
+     px wide.
+   - **The pointer resting on it** brings the tooltip of a variable, which says that the method will return the value
+     (2026-12-29-23-17-31.png). The pointer stays the one for text. **A click** only puts the caret behind the brace
+     (2026-12-29-23-17-34.png).
+   - **Nothing else came:** not behind lines whose variables had changed, in a method or in a loop, not for parameters,
+     and not at an `if` before or after it was evaluated (2026-12-29-23-15-37.png, 2026-12-29-23-16-11.png,
+     2026-12-29-23-18-34.png, 2026-12-29-23-18-37.png). The public documentation names conditions, loops and parameters
+     as well; what they need was not found.
 2. What do the windows show while the program runs?
    **Observed 2026-12-25:** the last rows, dimmed; see VARIABLES-089. Captures 2026-12-25-03-17-00.png and
    2026-12-25-03-17-02.png.
