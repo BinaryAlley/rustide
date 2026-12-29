@@ -10,7 +10,10 @@ namespace Rustide.Host.Packages;
 /// <param name="connections">The connections, which other questions use too.</param>
 /// <param name="isSafe">Whether the source is asked over a connection that nobody can listen to, so that everything else has to be too.</param>
 /// <param name="end">Ends the reading of answers.</param>
-internal sealed class SourceHandler(HttpMessageHandler connections, bool isSafe, CancellationToken end) : HttpMessageHandler
+/// <param name="signIn">Gets another account when the source refuses one, or <see langword="null"/> when none may be asked for.</param>
+/// <param name="troubles">Takes note of what goes wrong.</param>
+internal sealed class SourceHandler(
+    HttpMessageHandler connections, bool isSafe, CancellationToken end, SourceSignIn? signIn = null, SourceTroubles? troubles = null) : HttpMessageHandler
 {
     /// <summary>Set on a request that no redirection may lead anywhere.</summary>
     public static readonly HttpRequestOptionsKey<bool> StaysHere = new("Rustide.StaysHere");
@@ -19,6 +22,9 @@ internal sealed class SourceHandler(HttpMessageHandler connections, bool isSafe,
     public static readonly AsyncLocal<AnswerAllowance?> Allowance = new();
 
     private const int MaximumRedirectionCount = 10;
+
+    // As often as NuGet does it.
+    private const int MaximumSignInCount = 3;
 
     // NuGet tries oftener by itself, and on some systems each time takes seconds, although nothing listens there.
     private const int MaximumConnectionFailureCount = 2;
@@ -31,28 +37,18 @@ internal sealed class SourceHandler(HttpMessageHandler connections, bool isSafe,
     /// <inheritdoc/>
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (!IsAllowed(request.RequestUri))
+        Uri asked = request.RequestUri!;
+        try
         {
-            throw new HttpRequestException(HttpRequestError.InvalidResponse, "The source names an address that is less safe than its own.");
+            HttpResponseMessage response = await FollowAsync(request, exception => troubles?.Note(asked, exception), cancellationToken).ConfigureAwait(false);
+            troubles?.Note(asked, response.StatusCode);
+            return response;
         }
-        bool staysHere = request.Options.TryGetValue(StaysHere, out bool stays) && stays;
-        HttpResponseMessage response = await SendOnAsync(request, cancellationToken).ConfigureAwait(false);
-        // One that is not followed goes back as it is, and is no success for NuGet.
-        for (int count = 0; count < MaximumRedirectionCount && !staysHere && TargetOf(response, request.RequestUri!) is { } target && IsAllowed(target); count++)
+        catch (Exception exception) when (!end.IsCancellationRequested)
         {
-            response.Dispose();
-            request.RequestUri = target;
-            // It was made for the server before.
-            request.Headers.Authorization = null;
-            response = await SendOnAsync(request, cancellationToken).ConfigureAwait(false);
+            troubles?.Note(asked, exception);
+            throw;
         }
-        StreamContent content = new(new AnswerStream(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), Allowance.Value ?? new AnswerAllowance(), end));
-        foreach ((string name, IEnumerable<string> values) in response.Content.Headers)
-        {
-            content.Headers.TryAddWithoutValidation(name, values);
-        }
-        response.Content = content;
-        return response;
     }
 
     /// <inheritdoc/>
@@ -63,6 +59,48 @@ internal sealed class SourceHandler(HttpMessageHandler connections, bool isSafe,
             _connections.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    private async Task<HttpResponseMessage> FollowAsync(HttpRequestMessage request, Action<Exception> fail, CancellationToken cancellationToken)
+    {
+        if (!IsAllowed(request.RequestUri))
+        {
+            throw new HttpRequestException(HttpRequestError.InvalidResponse, "The source names an address that is less safe than its own.");
+        }
+        bool staysHere = request.Options.TryGetValue(StaysHere, out bool stays) && stays;
+        HttpResponseMessage response = await SignInAndSendAsync(request, cancellationToken).ConfigureAwait(false);
+        // One that is not followed goes back as it is, and is no success for NuGet.
+        for (int count = 0; count < MaximumRedirectionCount && !staysHere && TargetOf(response, request.RequestUri!) is { } target && IsAllowed(target); count++)
+        {
+            response.Dispose();
+            request.RequestUri = target;
+            // It was made for the server before.
+            request.Headers.Authorization = null;
+            response = await SignInAndSendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        StreamContent content = new(new AnswerStream(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), Allowance.Value ?? new AnswerAllowance(), end, fail));
+        foreach ((string name, IEnumerable<string> values) in response.Content.Headers)
+        {
+            content.Headers.TryAddWithoutValidation(name, values);
+        }
+        response.Content = content;
+        return response;
+    }
+
+    // Sends the request, and once more with each other account that the source is given.
+    private async Task<HttpResponseMessage> SignInAndSendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        for (int count = 0; ; count++)
+        {
+            int accountNumber = signIn?.AccountNumber ?? 0;
+            HttpResponseMessage response = await SendOnAsync(request, cancellationToken).ConfigureAwait(false);
+            if (signIn is null || response.StatusCode != HttpStatusCode.Unauthorized || count == MaximumSignInCount
+                || !await signIn.RenewAsync(request.RequestUri!, accountNumber, cancellationToken).ConfigureAwait(false))
+            {
+                return response;
+            }
+            response.Dispose();
+        }
     }
 
     private async Task<HttpResponseMessage> SendOnAsync(HttpRequestMessage request, CancellationToken cancellationToken)

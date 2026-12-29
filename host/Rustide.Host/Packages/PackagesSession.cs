@@ -1,3 +1,4 @@
+using Rustide.Host.Building;
 using Rustide.Host.Protocol;
 
 namespace Rustide.Host.Packages;
@@ -38,6 +39,10 @@ internal sealed class PackagesSession(TextReader input, MessageWriter output, Te
             _open.Clear();
             _waiting.Clear();
             running = [.. _running];
+        }
+        foreach (OpenRequest request in left)
+        {
+            request.Output?.Abandon();
         }
         await Task.WhenAll(left.Select(request => request.Cancellation.CancelAsync())).ConfigureAwait(false);
         await Task.WhenAny(Task.WhenAll(running), Task.Delay(EndLimit)).ConfigureAwait(false);
@@ -80,10 +85,15 @@ internal sealed class PackagesSession(TextReader input, MessageWriter output, Te
                     async end => new ReadPackageIconResponse(request.RequestId, await _work.ReadIconAsync(request, end).ConfigureAwait(false)));
                 break;
             case PreparePackageChangeRequest request:
-                // No fake success: until the host can try a change out, it says that it cannot (AGENTS.md rule 30).
-                Take(request.RequestId, new PreparePackageChangeResponse(request.RequestId, new PreparePackageChangeOutcome.Cancelled()),
-                    _ => Task.FromResult<IMessageFromHost>(new PreparePackageChangeResponse(
-                        request.RequestId, new PreparePackageChangeOutcome.Failed(new PackageFailure.Failed("Rustide cannot change packages yet. Nothing was changed.")))));
+                Take(new OpenRequest(
+                    request.RequestId,
+                    new PreparePackageChangeResponse(request.RequestId, new PreparePackageChangeOutcome.Cancelled()),
+                    async (sender, end) => new PreparePackageChangeResponse(request.RequestId, await _work.PrepareChangeAsync(request, sender!, end).ConfigureAwait(false)),
+                    () => new BuildMessageSender(output, request.RequestId, request.MaximumPendingBatchCount)));
+                break;
+            case BuildOutputTakenNotification taken:
+                // The answer can have crossed it, and then nothing waits for it any more.
+                FindOutput(taken.RequestId)?.Take(taken.BatchCount);
                 break;
             case CancelRequestNotification cancellation:
                 Cancel(cancellation.RequestId);
@@ -94,19 +104,21 @@ internal sealed class PackagesSession(TextReader input, MessageWriter output, Te
         }
     }
 
-    private void Take(ulong requestId, IMessageFromHost cancelled, Func<CancellationToken, Task<IMessageFromHost>> answer)
+    private void Take(ulong requestId, IMessageFromHost cancelled, Func<CancellationToken, Task<IMessageFromHost>> answer) =>
+        Take(new OpenRequest(requestId, cancelled, (_, end) => answer(end), OpenOutput: null));
+
+    private void Take(OpenRequest request)
     {
-        OpenRequest request = new(requestId, cancelled, answer);
         lock (_lock)
         {
-            if (_open.TryAdd(requestId, request))
+            if (_open.TryAdd(request.RequestId, request))
             {
                 _waiting.Enqueue(request);
                 StartWaiting();
                 return;
             }
         }
-        diagnostics.WriteLine($"Ignored a second request with the number {requestId}: the first one is not answered yet.");
+        diagnostics.WriteLine($"Ignored a second request with the number {request.RequestId}: the first one is not answered yet.");
     }
 
     // The answer does not wait for the work to notice, because NuGet does not look for a cancellation everywhere.
@@ -117,8 +129,23 @@ internal sealed class PackagesSession(TextReader input, MessageWriter output, Te
             diagnostics.WriteLine($"Ignored the cancellation of request {requestId}: there is no such request.");
             return;
         }
-        Write(request.Cancelled);
+        if (request.Output is { } sender && sender.CutShort(request.Cancelled))
+        {
+            sender.Complete();
+        }
+        else
+        {
+            Write(request.Cancelled);
+        }
         request.Cancellation.CancelAsync();
+    }
+
+    private BuildMessageSender? FindOutput(ulong requestId)
+    {
+        lock (_lock)
+        {
+            return _open.GetValueOrDefault(requestId)?.Output;
+        }
     }
 
     private OpenRequest? TryClose(ulong requestId)
@@ -137,6 +164,7 @@ internal sealed class PackagesSession(TextReader input, MessageWriter output, Te
             // One that was cancelled while it waited has its answer.
             if (_open.TryGetValue(request.RequestId, out OpenRequest? open) && open == request)
             {
+                request.Output = request.OpenOutput?.Invoke();
                 Task work = Task.Run(() => AnswerAsync(request));
                 _running.Add(work);
                 // The work ends without the lock, and this waits for it, so that it is among those that run before it is taken out.
@@ -157,13 +185,15 @@ internal sealed class PackagesSession(TextReader input, MessageWriter output, Te
         IMessageFromHost response;
         try
         {
-            response = await request.Answer(request.Cancellation.Token).ConfigureAwait(false);
+            response = await request.Answer(request.Output, request.Cancellation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             // Whoever cancelled it has answered it, or nobody waits any more.
             return;
         }
+        // The output goes first, at the pace of the frontend, and until then the request can be cancelled.
+        request.Output?.Complete();
         if (IsOpen(request))
         {
             Write(response);
@@ -191,8 +221,12 @@ internal sealed class PackagesSession(TextReader input, MessageWriter output, Te
         }
     }
 
-    private sealed record OpenRequest(ulong RequestId, IMessageFromHost Cancelled, Func<CancellationToken, Task<IMessageFromHost>> Answer)
+    private sealed record OpenRequest(
+        ulong RequestId, IMessageFromHost Cancelled, Func<BuildMessageSender?, CancellationToken, Task<IMessageFromHost>> Answer, Func<BuildMessageSender>? OpenOutput)
     {
         public CancellationTokenSource Cancellation { get; } = new();
+
+        // Set when the work begins, for one that sends output.
+        public BuildMessageSender? Output { get; set; }
     }
 }

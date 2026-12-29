@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
 using NuGet.Common;
 using NuGet.Protocol;
 using NuGet.Protocol.Core.Types;
@@ -35,21 +33,10 @@ internal sealed class AskedSource : IDisposable
         _configuration = configuration;
         Source = source;
         _cancellation = cancellationToken;
-        HttpClientHandler? handler = source.Folder is null ? connections.For(source) : null;
+        HttpClientHandler? handler = source.Folder is null ? connections.For(source).Handler : null;
         _end = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _end.CancelAfter(TimeSpan.FromMilliseconds(maximumWaitMilliseconds));
-        // Left out is what starts plug-ins, which are programs (NUGET-060), and what we do ourselves.
-        List<INuGetResourceProvider> providers =
-        [
-            .. Repository.Provider.GetCoreV3().Select(provider => provider.Value).Where(provider =>
-                !provider.GetType().Name.Contains("Plugin", StringComparison.Ordinal)
-                && provider.ResourceType != typeof(PluginResource) && provider.ResourceType != typeof(HttpHandlerResource) && provider.ResourceType != typeof(HttpSourceResource)),
-        ];
-        if (handler is not null)
-        {
-            providers.Add(new HttpSourceProvider(source.Source, new HttpHandlerResourceV3(handler, new SourceHandler(handler, source.Source.IsHttps, _end.Token))));
-        }
-        _repository = Repository.CreateSource(providers.Select(provider => new Lazy<INuGetResourceProvider>(() => provider)), source.Source);
+        _repository = SourceRepositories.Open(source, handler is null ? null : new HttpHandlerResourceV3(handler, new SourceHandler(handler, source.Source.IsHttps, _end.Token)));
     }
 
     /// <summary>The source.</summary>
@@ -107,7 +94,7 @@ internal sealed class AskedSource : IDisposable
             {
                 throw PackageFailureException.OfSource(PackageSourceTrouble.TimedOut, $"The source {Source.Name} did not answer in time.");
             }
-            throw FailureIn(exception) ?? PackageFailureException.OfSource(TroubleOf(exception), _configuration.Describe(exception));
+            throw FailureIn(exception) ?? PackageFailureException.OfSource(SourceTroubles.Of(exception), _configuration.Describe(exception));
         }
     }
 
@@ -175,34 +162,5 @@ internal sealed class AskedSource : IDisposable
             }
         }
         return null;
-    }
-
-    // NuGet puts its own exceptions around those that say what happened.
-    private static string TroubleOf(Exception exception)
-    {
-        for (Exception? cause = exception; cause is not null; cause = cause.InnerException)
-        {
-            switch (cause)
-            {
-                case HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.ProxyAuthenticationRequired }:
-                    return PackageSourceTrouble.NeedsSigningIn;
-                case HttpRequestException { StatusCode: not null } or HttpRequestException { HttpRequestError: HttpRequestError.InvalidResponse } or HttpIOException { HttpRequestError: HttpRequestError.InvalidResponse }:
-                    return PackageSourceTrouble.InvalidAnswer;
-                case HttpRequestException or SocketException or IOException or UnauthorizedAccessException:
-                    return PackageSourceTrouble.Unreachable;
-                case TimeoutException or OperationCanceledException:
-                    return PackageSourceTrouble.TimedOut;
-            }
-        }
-        return PackageSourceTrouble.InvalidAnswer;
-    }
-
-    /// <summary>Gives the parts of NuGet that speak with a server our way to it.</summary>
-    private sealed class HttpSourceProvider(NuGet.Configuration.PackageSource source, HttpHandlerResource handler)
-        : ResourceProvider(typeof(HttpSourceResource), nameof(HttpSourceProvider), NuGetResourceProviderPositions.Last)
-    {
-        private readonly HttpSourceResource _resource = new(new FreshHttpSource(source, () => Task.FromResult(handler)));
-
-        public override Task<Tuple<bool, INuGetResource?>> TryCreate(SourceRepository source, CancellationToken token) => Task.FromResult(Tuple.Create(true, (INuGetResource?)_resource));
     }
 }

@@ -152,22 +152,5 @@ public sealed class SourcesInDetailTests
         await program.EndAsync();
     }
 
-    /// <summary>Covers NUGET-053 as far as the host goes today: it says that it cannot try a change out, and does not look as if it had.</summary>
-    [Fact]
-    public async Task Prepare_WhenAskedToChangePackages_ShouldSayThatItCannot()
-    {
-        // Arrange
-        using PackagePlaces places = new("Water");
-        JsonObject fields = JsonNode.Parse("""{ "changes": [{ "kind": "uninstall", "packageName": "River" }], "maximumPendingBatchCount": 1 }""")!.AsObject();
-        fields["projectPath"] = places.Solution.PathOf("Water/Water.csproj");
-        fields["restoreFolder"] = places.Solution.PathOf("Water/obj");
-
-        // Act
-        PackageAnswer answer = await PackagesProgram.AskOnceAsync(places, new PackageRequest("preparePackageChange", fields));
-
-        // Assert
-        Assert.Equal("failed", answer.Failure);
-    }
-
     private static IEnumerable<string> NamesOf(PackageAnswer answer) => answer.List("found", "packages").Select(package => package["name"]!.GetValue<string>());
 }

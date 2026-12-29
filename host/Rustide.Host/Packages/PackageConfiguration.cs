@@ -18,18 +18,31 @@ internal sealed class PackageConfiguration
     private readonly PackageSourceMapping _mapping;
     private readonly IReadOnlyList<NamedSource> _sources;
 
-    private PackageConfiguration(ISettings settings)
+    private PackageConfiguration(ISettings settings, IEnumerable<NuGet.Configuration.PackageSource> sources)
     {
         _settings = settings;
         _mapping = PackageSourceMapping.GetPackageSourceMapping(settings);
-        _sources = Name(new PackageSourceProvider(settings).LoadPackageSources());
+        _sources = Name(sources);
     }
+
+    /// <summary>The files themselves.</summary>
+    public ISettings Settings => _settings;
+
+    /// <summary>The sources that are switched on, in their order.</summary>
+    public IEnumerable<NamedSource> EnabledSources => _sources.Where(source => source.Source.IsEnabled);
 
     /// <summary>Reads the configuration files, each time anew, because the user may have changed them.</summary>
     /// <param name="folder">The absolute path of the folder.</param>
     /// <returns>What they say.</returns>
     /// <exception cref="NuGetConfigurationException">Thrown when a file cannot be read.</exception>
-    public static PackageConfiguration Load(string folder) => new(Settings.LoadDefaultSettings(folder));
+    public static PackageConfiguration Load(string folder)
+    {
+        ISettings settings = NuGet.Configuration.Settings.LoadDefaultSettings(folder);
+        return new PackageConfiguration(settings, new PackageSourceProvider(settings).LoadPackageSources());
+    }
+
+    /// <summary>Returns the same configuration with <paramref name="more"/> sources behind its own, which then have names too.</summary>
+    public PackageConfiguration With(IEnumerable<NuGet.Configuration.PackageSource> more) => new(_settings, _sources.Select(source => source.Source).Concat(more));
 
     /// <summary>Returns the sources as the frontend is told about them.</summary>
     public IReadOnlyList<PackageSource> ListSources() => [.. _sources.Select(source => new PackageSource(source.Name, source.Place, source.Source.IsEnabled))];
@@ -76,9 +89,11 @@ internal sealed class PackageConfiguration
     }
 
     /// <summary>Returns the words of <paramref name="exception"/> as the frontend may read them: the names of sources in place of their addresses, and neither an account nor a password (NUGET-061).</summary>
-    public string Describe(Exception exception)
+    public string Describe(Exception exception) => Describe(PlainWords.Join(exception));
+
+    /// <summary>Returns <paramref name="text"/>, words of NuGet, as the frontend may read it, like those of an exception.</summary>
+    public string Describe(string text)
     {
-        string text = PlainWords.Join(exception);
         foreach ((string address, string name) in _sources
             .Where(source => source.Folder is null)
             .SelectMany(source => new[] { source.Source.Source, source.Source.SourceUri.AbsoluteUri, source.Source.SourceUri.ToString() }.Select(address => (address, source.Name)))

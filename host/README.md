@@ -71,14 +71,15 @@ The host relies on four things that the kinds of the .NET SDK define: the option
 
 ## Asking for packages
 
-Started with the argument `packages`, the host answers the questions of the NuGet windows (NUGET-045 in `specs/packages/nuget-window.md`). It takes many requests, works on up to eight at the same time (`PackagesSession`), and is ended by closing its input. It asks a source only when a request names it.
+Started with the argument `packages`, the host answers the questions of the NuGet windows (NUGET-045 in `specs/packages/nuget-window.md`). It takes many requests, works on up to eight at the same time (`PackagesSession`), and is ended by closing its input. It asks a source only when a request names it, or when a change is tried out.
 
-NuGet is not shipped with the host: it is the one of the .NET SDK, like MSBuild (`FolderSdk`). `PackageWork` is the last class that runs before the SDK is known, so it names no type of NuGet itself. Trying out a change is not built yet, and the host says so in its answer.
+NuGet is not shipped with the host: it is the one of the .NET SDK, like MSBuild (`FolderSdk`). `PackageWork` is the last class that runs before the SDK is known, so it names no type of NuGet itself.
 
 - **What is configured** (`PackageConfiguration`): the configuration files are read for each request, because the user may have changed them. Sources get the names here that the frontend knows, and everything that NuGet says about a failure passes through here, so that it holds no address, account or password.
 - **Asking a source** (`AskedSource`): the host gives up when the time of a request is over, whatever NuGet still waits for. Of NuGet's own parts, those that start plug-ins are left out, and those that speak with a server are replaced: `FreshHttpSource` keeps no answer on the disk, `SourceConnections` signs in only with the account of the configuration files and only at the source itself, and `SourceHandler` decides about redirections, gives up a server that cannot be reached, and ends an answer that is too long.
 - **Texts and pictures** (`PackageContentReader`): they come from the unpacked package on this computer, else from the source. The address of a README is in the index of a server. That of a license or a picture is not: nuget.org has them beside the package, under `license` and `icon`, which its documentation does not promise. A server without them has none.
 - **What a project has** (`InstalledPackageReader`): what the last restore wrote is read with NuGet, and no project is evaluated.
+- **Trying out a change** (`PackageChanger`): the notes of the last restore (`ProjectNotes`) say whether the change is a simple case, and NuGet then restores the plan in `<project file>.nuget.dgspec.json` with the change in it, but its result is only compared (`ChangeSummary`), never written. Packages are downloaded into the package folder as by any restore. `RestoreSources` finds the sources that a restore would ask now, and gives NuGet the same connections as for a search, so that the rules for accounts, redirections and addresses hold here too. The credential providers of the user (`CredentialPrograms`) are looked for only once a source has refused, and are ended with the change. What NuGet says goes to the frontend like the output of a build (`BuildMessageSender`).
 
 An encrypted password in a configuration file can only be read on Windows, by the user who wrote it. Everywhere else, asking that source fails with a message that says so.
 

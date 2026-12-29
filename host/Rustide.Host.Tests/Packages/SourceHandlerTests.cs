@@ -1,12 +1,15 @@
 using System.Net;
 using System.Net.Http.Headers;
 using Rustide.Host.Packages;
+using Rustide.Host.Protocol;
 
 namespace Rustide.Host.Tests.Packages;
 
 /// <summary>Tests for how requests to servers are sent on, and for the limits of answers (NUGET-048, NUGET-052 and NUGET-068).</summary>
 public sealed class SourceHandlerTests
 {
+    private static readonly Uri Source = new("https://a.example/index.json");
+
     /// <summary>Covers NUGET-068: a redirection to a less safe connection is not followed, and neither is one to something that is no server.</summary>
     [Theory]
     [InlineData("https://a.example/", "https://b.example/", true)]
@@ -158,6 +161,108 @@ public sealed class SourceHandlerTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reading.WaitAsync(TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken));
     }
 
+    /// <summary>Covers NUGET-069: a package has no limit of ours.</summary>
+    [Fact]
+    public async Task Read_WhenTheAnswerIsAPackage_ShouldReadPastTheLimit()
+    {
+        // Arrange
+        using AnswerStream answer = new(new MemoryStream(new byte[AnswerAllowance.AnswerLength + 1]), AnswerAllowance.ForPackage(), TestContext.Current.CancellationToken);
+        using MemoryStream read = new();
+
+        // Act
+        await answer.CopyToAsync(read, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(AnswerAllowance.AnswerLength + 1, read.Length);
+    }
+
+    /// <summary>Covers NUGET-069: what goes wrong is remembered until the same address is read after all. That something is not there is no trouble.</summary>
+    [Fact]
+    public async Task Send_WhenAnAddressIsReadInTheEnd_ShouldForgetItsTrouble()
+    {
+        // Arrange
+        Queue<HttpStatusCode> answers = new([HttpStatusCode.InternalServerError, HttpStatusCode.OK, HttpStatusCode.NotFound, HttpStatusCode.Forbidden]);
+        SourceTroubles troubles = new();
+        using HttpClient client = new(new SourceHandler(
+            new Connections(_ => new HttpResponseMessage(answers.Dequeue())), isSafe: true, TestContext.Current.CancellationToken, troubles: troubles));
+        List<string?> noted = [];
+
+        // Act
+        while (answers.Count > 0)
+        {
+            using HttpResponseMessage response = await client.GetAsync("https://a.example/", TestContext.Current.CancellationToken);
+            noted.Add(troubles.Any);
+        }
+
+        // Assert
+        Assert.Equal([PackageSourceTrouble.InvalidAnswer, null, null, PackageSourceTrouble.NeedsSigningIn], noted);
+    }
+
+    /// <summary>Covers NUGET-060: the credential providers are asked once a source refuses, with the address of the source, and what they give is used from then on.</summary>
+    [Fact]
+    public async Task Send_WhenTheSourceWantsAnAccount_ShouldAskOnceAndTryAgain()
+    {
+        // Arrange
+        Providers providers = new(new NetworkCredential("user", "given"));
+        SourceAccount account = new(Source, null);
+        Connections connections = new(_ => new HttpResponseMessage(account.GetCredential(Source, "Basic")?.Password == "given" ? HttpStatusCode.OK : HttpStatusCode.Unauthorized));
+        using HttpClient client = new(new SourceHandler(connections, isSafe: true, TestContext.Current.CancellationToken, new SourceSignIn(Source, account, providers.FindAccountAsync)));
+
+        // Act
+        using HttpResponseMessage first = await client.GetAsync(Source, TestContext.Current.CancellationToken);
+        using HttpResponseMessage second = await client.GetAsync(Source, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (first.StatusCode, second.StatusCode));
+        Assert.Equal([Source], providers.Asked);
+        Assert.Equal(3, connections.Accounts.Count);
+    }
+
+    /// <summary>Covers NUGET-060: a source that takes no account does not keep the providers busy, and one who has none is not asked again.</summary>
+    [Theory]
+    [InlineData(true, 3)]
+    [InlineData(false, 1)]
+    public async Task Send_WhenNoAccountIsTaken_ShouldGiveUp(bool hasAccount, int askedCount)
+    {
+        // Arrange
+        Providers providers = new(hasAccount ? new NetworkCredential("user", "given") : null);
+        Connections connections = new(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        SourceSignIn signIn = new(Source, new SourceAccount(Source, null), providers.FindAccountAsync);
+        using HttpClient client = new(new SourceHandler(connections, isSafe: true, TestContext.Current.CancellationToken, signIn));
+
+        // Act
+        using HttpResponseMessage response = await client.GetAsync(Source, TestContext.Current.CancellationToken);
+        int count = providers.Asked.Count;
+        if (!hasAccount)
+        {
+            using HttpResponseMessage again = await client.GetAsync(Source, TestContext.Current.CancellationToken);
+        }
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(askedCount, count);
+        Assert.Equal(askedCount, providers.Asked.Count);
+    }
+
+    /// <summary>Covers NUGET-060 and NUGET-068: another server that wants an account gets none, and no provider is asked for it.</summary>
+    [Fact]
+    public async Task Send_WhenAnotherServerWantsAnAccount_ShouldAskNobody()
+    {
+        // Arrange
+        Providers providers = new(new NetworkCredential("user", "given"));
+        SourceAccount account = new(Source, new NetworkCredential("user", "own"));
+        Connections connections = new(request => request.RequestUri!.Host == Source.Host ? RedirectTo("https://b.example/") : new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        using HttpClient client = new(new SourceHandler(connections, isSafe: true, TestContext.Current.CancellationToken, new SourceSignIn(Source, account, providers.FindAccountAsync)));
+
+        // Act
+        using HttpResponseMessage response = await client.GetAsync(Source, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(providers.Asked);
+        Assert.Null(account.GetCredential(new Uri("https://b.example/"), "Basic"));
+    }
+
     private static HttpResponseMessage RedirectTo(string address) => new(HttpStatusCode.Found) { Headers = { Location = new Uri(address) } };
 
     /// <summary>Stands for the connections: notes with which account each request came.</summary>
@@ -169,6 +274,18 @@ public sealed class SourceHandlerTests
         {
             Accounts.Add(request.Headers.Authorization?.Scheme);
             return Task.FromResult(answer(request));
+        }
+    }
+
+    /// <summary>Stands for the credential providers of the user, and notes for which address they were asked.</summary>
+    private sealed class Providers(NetworkCredential? account)
+    {
+        public List<Uri> Asked { get; } = [];
+
+        public Task<ICredentials?> FindAccountAsync(Uri server, CancellationToken cancellationToken)
+        {
+            Asked.Add(server);
+            return Task.FromResult<ICredentials?>(account);
         }
     }
 

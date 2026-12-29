@@ -4,7 +4,8 @@ namespace Rustide.Host.Packages;
 /// <param name="answer">The answer as it comes.</param>
 /// <param name="allowance">What this answer and the others of the question may take.</param>
 /// <param name="end">Ends the reading.</param>
-internal sealed class AnswerStream(Stream answer, AnswerAllowance allowance, CancellationToken end) : Stream
+/// <param name="fail">Is told why the answer could not be read to its end, unless the question itself has ended.</param>
+internal sealed class AnswerStream(Stream answer, AnswerAllowance allowance, CancellationToken end, Action<Exception>? fail = null) : Stream
 {
     private long _length;
 
@@ -37,10 +38,18 @@ internal sealed class AnswerStream(Stream answer, AnswerAllowance allowance, Can
     /// <exception cref="InvalidDataException">Thrown when the answer is too long.</exception>
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(end, cancellationToken);
-        int count = await answer.ReadAsync(buffer, either.Token).ConfigureAwait(false);
-        _length += count;
-        return _length <= AnswerAllowance.AnswerLength && allowance.TryTake(count) ? count : throw new InvalidDataException("The answer of the source is too long.");
+        try
+        {
+            using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(end, cancellationToken);
+            int count = await answer.ReadAsync(buffer, either.Token).ConfigureAwait(false);
+            _length += count;
+            return _length <= allowance.EachLength && allowance.TryTake(count) ? count : throw new InvalidDataException("The answer of the source is too long.");
+        }
+        catch (Exception exception) when (!end.IsCancellationRequested)
+        {
+            fail?.Invoke(exception);
+            throw;
+        }
     }
 
     /// <inheritdoc/>

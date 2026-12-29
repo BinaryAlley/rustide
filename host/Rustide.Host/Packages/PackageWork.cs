@@ -1,3 +1,4 @@
+using Rustide.Host.Building;
 using Rustide.Host.Evaluation;
 using Rustide.Host.Protocol;
 
@@ -68,6 +69,14 @@ internal sealed class PackageWork(TextWriter diagnostics)
         () => PackageContentReader.ReadIconAsync(PackageConfiguration.Load(request.Folder), _connections, request, cancellationToken),
         failure => new ReadPackageIconOutcome.Failed(failure),
         cancellationToken);
+
+    /// <summary>Tries out a change to the packages of a project. Asks the sources that a restore asks.</summary>
+    public Task<PreparePackageChangeOutcome> PrepareChangeAsync(PreparePackageChangeRequest request, BuildMessageSender sender, CancellationToken cancellationToken) =>
+        AnswerAsync<PreparePackageChangeOutcome>(
+            request.Folder,
+            () => PackageChanger.PrepareAsync(request, sender, cancellationToken),
+            failure => new PreparePackageChangeOutcome.Failed(failure),
+            cancellationToken);
 
     // Throws only when the request was cancelled.
     private async Task<TOutcome> AnswerAsync<TOutcome>(string folder, Func<Task<TOutcome>> answer, Func<PackageFailure, TOutcome> fail, CancellationToken cancellationToken)

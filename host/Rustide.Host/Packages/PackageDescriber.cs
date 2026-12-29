@@ -90,6 +90,10 @@ internal static class PackageDescriber
         }).ConfigureAwait(false);
     }
 
+    /// <summary>Returns the license that <paramref name="description"/>, that of a package on this computer, names.</summary>
+    public static PackageLicense? LicenseOf(NuspecReader description) =>
+        LicenseOf(description.GetLicenseMetadata(), Uri.TryCreate(description.GetLicenseUrl(), UriKind.Absolute, out Uri? address) ? address : null, sourcePage: null);
+
     private static PackageDetails DetailsOf(PackageFiles files)
     {
         NuspecReader description = files.ReadDescription();
@@ -100,7 +104,7 @@ internal static class PackageDescriber
             PackageFields.TextOf(description.GetAuthors(), PackageMessageLimits.SummaryLength),
             Owners: [],
             IsNameReserved: false,
-            LicenseOf(description.GetLicenseMetadata(), Uri.TryCreate(description.GetLicenseUrl(), UriKind.Absolute, out Uri? license) ? license : null, sourcePage: null),
+            LicenseOf(description),
             description.GetRequireLicenseAcceptance(),
             DownloadCount: null,
             PublishedDate: null,
