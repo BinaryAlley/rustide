@@ -279,6 +279,62 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   startup choice and the profiles, so every command of REFS-059 needs Run Programs, and deleting a profile needs Delete
   Files as well. The files must lie in the folders the agent may use, also where a link leads. The permission and the
   folders are looked at once more right before a file is written.
+- **REFS-066** (stage 2) — **The page is a draft** (decision). Nothing that is done in it is written or changes what is
+  started before "OK" or "Apply"; "Cancel", Esc and closing the window leave everything as it was. "OK" closes the page
+  once everything is written, "Apply" leaves it open and is enabled only when something was changed. The page takes in
+  what others change in the files as long as nothing was changed in it. Projects that come into the solution or leave it
+  come and go in the page at once. The page closes when the solution is closed or another one is opened.
+- **REFS-067** (stage 2) — **Writing the page** (decision). The changes are made to the files as they are at that moment,
+  in the order in which they were made in the page. All of them are made or none: each file is written in one piece, and
+  when the second one cannot be written the first gets back what it held (one that was not there before stays as a file
+  without profiles). When a change does not fit any more, because
+  its profile is gone or its name was taken meanwhile, nothing is written, the page says why and stays open with all
+  that was done in it. What is started is changed only after the files are written, and only if it was changed in the page.
+- **REFS-068** (stage 2) — **The table** (decision) has every project of the solution, also an unloaded one, each once:
+  first those that the profile starts, in the order of starting, then the others in the order of the solution. A row
+  stays where it is when its action changes, and the arrows move any row by one; the projects with an action are started
+  in the order of their rows. Two projects with one name have their folder in parentheses (STARTBAR-011). Projects of the
+  profile that the solution does not have are not shown and stay in the file, in their place. "Debug Target" is not
+  implemented and red (open question 2).
+- **REFS-069** (stage 2) — **What cannot be changed** (decision). A duplicate (REFS-063) is listed but cannot be selected.
+  The page says which file is broken (REFS-061); the profiles in it can be selected but not changed, copied, renamed,
+  deleted or shared, and none can be added to it. While a build runs or a program is debugged, "OK" and
+  "Apply" are disabled and the page says why; the draft can still be changed. With "Multiple startup projects" on and no
+  profile left, they are disabled too. While a profile is renamed, the page says why the typed name cannot be used, if so,
+  and they are disabled as long; Enter, "OK", "Apply" and leaving the box take a name that can be used, and Esc gives the
+  renaming up.
+- **REFS-070** (stage 2) — **The commands of the page** (decision), all of which also work headless and through MCP.
+  `solution-explorer.configure-startup-projects` opens the page and is disabled without a solution. All the others are
+  disabled while the page is closed, and those of a choice that is off are disabled as its controls are.
+
+  | Command | Parameters | For an agent |
+  |---|---|---|
+  | `debug.set-startup-page-choice` | `choice`, as in REFS-059 | harmless |
+  | `debug.set-startup-page-project` | `project`: the project of "Single startup project:" | harmless |
+  | `debug.select-startup-page-profile` | `profile`, `shared` | harmless |
+  | `debug.new-startup-page-profile`, `debug.copy-startup-page-profile`, `debug.delete-startup-page-profile` | | harmless |
+  | `debug.rename-startup-page-profile` | `newName`; without it the name can be typed in the list | harmless |
+  | `debug.type-startup-page-name` | `text`: what stands in the box | harmless |
+  | `debug.end-startup-page-rename` | `keep`: `true` takes the typed name, `false` gives it up | harmless |
+  | `debug.share-startup-page-profile` | `isShared` | harmless |
+  | `debug.select-startup-page-row` | `project` | harmless |
+  | `debug.set-startup-page-action` | `project`, the selected one when left out; `action`, as in REFS-059 | harmless |
+  | `debug.move-startup-page-row` | `direction`: `up` or `down`, for the selected project | harmless |
+  | `debug.confirm-startup-page`, `debug.apply-startup-page` | | Run Programs, and Delete Files when a profile that is in a file was deleted in the page, whoever did it |
+  | `debug.cancel-startup-page` | | harmless |
+
+  The two that write return the number of the change (REFS-060) when a file is written. For an agent the folders and the
+  permissions are looked at once more right before (REFS-065).
+- **REFS-071** (stage 2) — **State `debug.startup-page`** (decision), a long state, null while the page is closed: `choice`,
+  `singleProject`, `profiles` (each with `name`, `isShared`, `isDuplicate`, `isSelected` and `canBeChanged`), `renaming`
+  (`text` and `problem`, or null), `rowCount`, `firstRow` and `rows` of the selected profile (each with `path`, `name`,
+  `label`, `action` and `isSelected`), `fileProblems`, `message`, `hasChanges`, `isWriting`, `canConfirm`, `canApply` and
+  `notImplemented`, the parts of the page that do nothing yet.
+- **REFS-072** (stage 2) — **Keys of the page** (decision). Tab and Shift+Tab go through the controls that are enabled.
+  Up and Down choose in the list of profiles and in the table; F2 renames and Delete deletes the profile while the list
+  has the focus. In the table Alt+Up and Alt+Down move the row, and Space takes the next of the three actions. Space
+  presses the control that has the focus, or opens its list. Enter is "OK" unless a button has the focus, and Esc is
+  "Cancel".
 
 ## Measurements
 
