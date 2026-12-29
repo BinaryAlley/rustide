@@ -20,7 +20,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **PROCESSES-001** — **Where it is.** Debug > Windows > Processes and Ctrl+D, P show the window (observed; the command is
   `view.processes`). It is closed at first and docks below the documents after Call Stack and Exception Settings (decision).
 - **PROCESSES-002** — **The toolbar** has Detach Process and Terminate Process, a separator, and Attach to Process...
-  (observed). The first two act on the selected rows and are dimmed while none is selected. The third is not implemented.
+  (observed). The first two act on the selected rows and are dimmed while none is selected. The first (DEBUGRUN-161) and the
+  third are not implemented, and while a command is not, its button is in the red and not dimmed (decision).
 - **PROCESSES-003** — **The columns** are, left to right (observed): one for the mark, without a heading; Name; ID; Path;
   State; Debugging; Connection. They are moved and made wider as in every list (LISTCOL-001 on), and the arrangement is kept in
   the setting `debug.processes-columns`. Path takes what the others leave (decision); the widths are THEMEDARK-724.
@@ -52,11 +53,13 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   so does Enter (decision).
 - **PROCESSES-012** — **The menu of a row** has (observed): Copy (Ctrl+C), Select All (Ctrl+A) — Detach Process, Terminate
   Process — Detach when debugging stopped — Attach to Process.... A right click on a row that is not selected selects it alone;
-  one on a selected row keeps all. Detach when debugging stopped and Attach to Process... are not implemented.
+  one on a selected row keeps all. Detach Process (DEBUGRUN-161), Detach when debugging stopped and Attach to Process... are
+  not implemented.
 - **PROCESSES-013** — **Copy** puts a line for each selected row on the clipboard, in the order of the list, with the texts of the
   columns from Name to Connection separated by tabs (decision). Without a selected row it is dimmed.
 - **PROCESSES-014** — **Detach Process and Terminate Process** do what DEBUGRUN-161 says for every selected program, without a
   question (observed for one row). When one of them cannot be let go of, the others are, and the status bar says why (decision).
+  Detach Process is not implemented yet: it changes nothing and says why, and waits for what DEBUGRUN-161 names.
 
 ### Commands, state and agents
 
@@ -68,7 +71,7 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   | `processes.select-row` | Select Process | nothing | selects the row of `processId`; `selection` is only, toggle or range |
   | `processes.select-all` | Select All | nothing | selects every row |
   | `processes.copy` | Copy | Read Program Output | PROCESSES-013 |
-  | `processes.detach` | Detach Process | Run Programs | PROCESSES-014 |
+  | `processes.detach` | Detach Process | Run Programs | not implemented (PROCESSES-014) |
   | `processes.terminate` | Terminate Process | Run Programs | PROCESSES-014 |
   | `processes.detach-when-stopped` | Detach when debugging stopped | Run Programs | not implemented |
   | `processes.sort` | Sort Processes | nothing | sorts by `column` in the `direction` up, down or none |
