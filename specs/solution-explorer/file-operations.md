@@ -324,9 +324,23 @@ operations must look and work the same.
 - **FILEOP-079** (stage 3) — **Nested files.** Files the project itself ties to a renamed one and whose names begin with
   its name follow: renaming `Form1.cs` renames `Form1.Designer.cs` and `Form1.resx` (decision). If one of the new names
   exists, nothing is renamed. Files nested only by a rule keep their names, and move in the tree if the rule no longer
-  fits.
+  fits. A name begins with that of the renamed file when the name of that file without its last extension stands there
+  with a dot behind it, whatever the letter case; the rest of the name stays (decision, 2026-12-29). When that part does
+  not change, as with another extension only, the nested files keep their names.
 - **FILEOP-080** (stage 3) — The renamed item stays selected and expanded and moves to its place in the order
-  (SETREE-029; observed).
+  (SETREE-029; observed). So does everything below a renamed folder: what is expanded there stays expanded, and a
+  selected node there stays selected (decision, 2026-12-29).
+- **FILEOP-082** (stage 3) — **What cannot be renamed yet** (decision, 2026-12-29). Until stage 4 nothing is renamed that
+  the solution file, a project file or a file that a project imports names, or that has something below it that one of
+  these names; the message is the one above the requirements. Whether that is so is read from the files on the disk when
+  the rename begins. The solution, solution folders, the files in these and projects say "Rustide cannot rename <name>
+  yet." until their stages. A linked file says "<name> is a link, which has no name of its own.", and so does a file or
+  folder that is a link on the disk. Anything else in the tree says "<name> cannot be renamed.".
+- **FILEOP-083** (stage 3) — **What must be still while a name changes** (decision, 2026-12-29). A document that is being
+  saved is waited for, and one that somebody wants to save meanwhile is saved under the new name afterwards. When a
+  document of a file concerned opens, closes or gets another name between the check and the change, nothing is renamed, or
+  the names are put back, and the message says which one it was. A build or a restore does not stand in the way: what it
+  has open counts as used by another program (FILEOP-181).
 - **FILEOP-081** (stage 10) — **Renaming the class with its file.** The product renames the class of the same name and
   all its uses when a file is renamed, and can ask before (capture: "Enable symbolic renaming when renaming files" is
   on, "Prompt for symbolic renaming when renaming files" is off; public documentation; observed: no question, open
@@ -510,7 +524,9 @@ operations must look and work the same.
   log (decision). Reasons with a text of their own: used by another program, no permission, write-protected, gone
   already, a path too long for the system, no space left, the drive cannot be reached.
 - **FILEOP-181** (stage 2) — **Used by another program**: Rustide tries again for one second before it gives up, since
-  virus scanners and indexers let go quickly (decision). Rustide itself never keeps a file open (OUTSIDE-006).
+  virus scanners and indexers let go quickly (decision). Rustide itself never keeps a file open (OUTSIDE-006). Windows
+  does not tell a folder with something in use from one that the user may not rename. So Rustide tries again there too,
+  and then says that something in the folder is in use, or that the user has no permission for it (decision, 2026-12-29).
 - **FILEOP-182** (stage 2) — **The file has gone meanwhile**: deleting it counts as done, with its entry in the project
   file (decision). Anything else fails.
 - **FILEOP-183** (stage 2) — **Write-protected files** can be renamed and moved. Before deleting one, the question marks
