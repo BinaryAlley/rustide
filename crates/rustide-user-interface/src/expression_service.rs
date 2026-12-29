@@ -1,0 +1,527 @@
+//! The [`ExpressionService`] type.
+
+use std::{
+    collections::HashMap,
+    fmt,
+    future::{Future as _, poll_fn},
+    mem,
+    ops::Range,
+    pin::Pin,
+    rc::Rc,
+    sync::Arc,
+    task::Poll,
+    time::Duration,
+};
+
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity};
+use rustide_host_protocol::{EvaluationPart, EvaluationStep, ExpressionConstruct, ReadExpressionOutcome, Utf16Offset};
+use rustide_language::LanguageServiceError;
+use rustide_text::{ByteOffset, TextBuffer};
+use rustide_workspace::{ExpressionFailure, FinishedPlan, PlanAnswer, in_one_line};
+
+use crate::{
+    DebugService, DebugServiceError, DebuggedVariables, EvaluatedExpression, ExpressionEnd, ExpressionFacts, ExpressionReader, ExpressionReaders,
+    ExpressionToRead, LanguageKnowledge, PausedCall, PlainSyntax, expression_readings::ExpressionReadings,
+};
+
+/// How long the language service may take before the expression goes to the debugger without it (EXPREAD-004).
+pub(crate) const READING_LIMIT: Duration = Duration::from_secs(2);
+
+/// The longest expression and the longest value, in UTF-16 units (EXPREAD-010).
+const LONGEST_EXPRESSION: usize = 4_096;
+
+/// What is read when a program pauses for the first time, so that the language service has worked out by then what every reading needs (EXPREAD-026).
+const FIRST_EXPRESSION: &str = "0";
+
+/// The application's expression service.
+struct MainExpressions(Entity<ExpressionService>);
+
+impl Global for MainExpressions {}
+
+/// Whether an expression that can change the program is evaluated (VARIABLES-116).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectsRule {
+    /// It is, because the user asked for it.
+    Run,
+    /// It is not, and ends as [`ExpressionEnd::SkippedForEffects`].
+    Skip,
+    /// No expression is evaluated, with effects or without: it is only read, and ends as [`ExpressionEnd::OnlyRead`]. That is how to find out whether
+    /// something can be set (EXPREAD-012).
+    OnlyRead,
+}
+
+/// What a user wants to know or to set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpressionRequest {
+    /// The expression as it was typed.
+    pub expression: String,
+    /// What was typed as its new value, or `None` when nothing is to be set. Setting counts as an effect for nobody: whoever asks for it wants it.
+    pub value: Option<String>,
+    /// What to do when the expression has effects.
+    pub effects: EffectsRule,
+}
+
+/// Says that what the language service knows is something else now, or that it answers again: what [`ExpressionService`] told before can be read anew, and what
+/// had ended as [`ExpressionEnd::NeedsLanguageService`] can be tried again (EXPREAD-004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadingsOutdated;
+
+/// Says, as long as somebody keeps it, that a window with expressions is open ([`ExpressionService::keep_ready`]).
+#[derive(Debug)]
+#[must_use = "the service gets ready only as long as this is kept"]
+pub struct ExpressionNeed(#[expect(dead_code, reason = "that it exists says everything")] Rc<()>);
+
+/// Evaluates what a user typed in the paused program: it has the language read it first, and then has the [`DebugService`] carry out the plan that the language
+/// made (specs/debugger/reading-expressions.md). This is the way to a value for every window with expressions. Its contract:
+///
+/// - [`ExpressionService::evaluate`] takes an expression, or a value to set to one, and the call that it belongs to. It returns a number at once and never
+///   waits. An [`EvaluatedExpression`] with that number is emitted exactly once, however it ends, and always after the number was returned.
+/// - Expressions are evaluated in the order in which they were read, which need not be that in which they were asked for. Whoever needs an order asks for the
+///   next one when the one before has ended.
+/// - [`ExpressionService::withdraw`] gives one up of which nothing has run yet. A Continue, a step and the end of the session end all that are left.
+/// - The text goes to nobody but the language and, when the syntax allows it and the language does not answer, the debugger. No plan is told, only
+///   [`ExpressionFacts`] and the end (EXPREAD-002).
+/// - After something that can have changed the program, the subscribers of the [`DebugService`] get [`DebuggedVariables::Outdated`].
+/// - What the language says is kept for the session. [`ReadingsOutdated`] tells when that has lost its worth.
+/// - A window with expressions keeps an [`ExpressionNeed`] while it is open, so that its first expression does not have to wait long.
+///
+/// It registers no command and no state. A feature that offers it to agents asks for the permissions that running and reading a program need (VARIABLES-121).
+pub struct ExpressionService {
+    /// What carries out the plans.
+    debug: Entity<DebugService>,
+    /// The number that was given last.
+    last_number: u64,
+    /// What has not ended yet.
+    open: HashMap<u64, OpenExpression>,
+    /// The number of the start whose session everything here belongs to.
+    session: Option<u64>,
+    /// What the language has said.
+    readings: ExpressionReadings,
+    /// The readings that took too long, for which the service still waits. The same is not asked a second time meanwhile.
+    late: HashMap<ExpressionToRead, Task<()>>,
+    /// The reading that gets the language service ready, with the number of the start of the session that it was made for; no task when it was not needed.
+    first_reading: Option<(u64, Option<Task<()>>)>,
+    /// Kept by the service and by each window with expressions.
+    need: Rc<()>,
+    /// How often the knowledge of the language services had changed when it was looked at last, and whether they lacked the solution then.
+    knowledge: (u64, bool),
+    /// What keeps the service told.
+    _subscriptions: [Subscription; 3],
+}
+
+/// An expression that has not ended yet.
+#[derive(Debug)]
+struct OpenExpression {
+    /// The call that it belongs to.
+    call: PausedCall,
+    /// What the user wants.
+    request: ExpressionRequest,
+    /// What reads the expression, when a language does.
+    reader: Option<Arc<dyn ExpressionReader>>,
+    /// What the language says of it, once it has.
+    facts: Option<ExpressionFacts>,
+    /// The reading that is under way; `None` once the debugger has the plan.
+    reading: Option<Task<()>>,
+}
+
+impl EventEmitter<EvaluatedExpression> for ExpressionService {}
+
+impl EventEmitter<ReadingsOutdated> for ExpressionService {}
+
+impl ExpressionService {
+    /// Returns the service of `app`, which has none until it is needed.
+    pub fn global(app: &mut App) -> Entity<Self> {
+        if let Some(main) = app.try_global::<MainExpressions>() {
+            return main.0.clone();
+        }
+        let debug = DebugService::global(app);
+        let service = app.new(|context| {
+            let subscriptions = [
+                context.subscribe(&debug, |this: &mut Self, _, finished: &FinishedPlan, event_context| this.take_answer(finished, event_context)),
+                context.observe(&debug, |this, _, observer_context| this.follow_pause(observer_context)),
+                context.observe_global::<LanguageKnowledge>(Self::follow_knowledge),
+            ];
+            Self {
+                debug,
+                last_number: 0,
+                open: HashMap::new(),
+                session: None,
+                readings: ExpressionReadings::default(),
+                late: HashMap::new(),
+                first_reading: None,
+                need: Rc::new(()),
+                knowledge: knowledge_of(context),
+                _subscriptions: subscriptions,
+            }
+        });
+        app.set_global(MainExpressions(service.clone()));
+        service
+    }
+
+    /// Has `request` evaluated in `call` of the paused program, and returns the number that its [`EvaluatedExpression`] will have. It can run code of the
+    /// program.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, [`DebugServiceError::Session`] when the program is not paused, and
+    /// [`DebugServiceError::PauseOver`] when it is in another pause than `call`. Nothing is emitted then.
+    pub fn evaluate(&mut self, call: PausedCall, request: ExpressionRequest, context: &mut Context<'_, Self>) -> Result<u64, DebugServiceError> {
+        let statement = self.debug.read(context).statement_of(call)?;
+        self.enter_session(call.start);
+        self.last_number = self.last_number.saturating_add(1);
+        let number = self.last_number;
+        let is_too_long = |text: &str| text.encode_utf16().nth(LONGEST_EXPRESSION).is_some();
+        let has_long_text = is_too_long(&request.expression) || request.value.as_deref().is_some_and(is_too_long);
+        let reader = statement.as_ref().and_then(|(path, ..)| ExpressionReaders::reader_for(context, path));
+        let asked = reader.as_ref().zip(statement).map(|(reader, (path, line, column))| ExpressionToRead {
+            version: reader.document_version(&path),
+            path,
+            line,
+            column,
+            expression: request.expression.clone(),
+            value: request.value.clone(),
+        });
+        self.open.insert(number, OpenExpression { call, request, reader, facts: None, reading: None });
+        match asked {
+            _ if has_long_text => {
+                let words = format!("An expression and a value can have at most {LONGEST_EXPRESSION} characters each.");
+                self.end(number, ExpressionEnd::Failed(ExpressionFailure::Refused { words }), context);
+            }
+            Some(asked) => self.read(number, asked, context),
+            None => self.fall_back(number, context),
+        }
+        Ok(number)
+    }
+
+    /// Gives up the expression `number`, which ends as [`ExpressionEnd::Withdrawn`] when nothing of it has run yet. The debugger does not give up what the
+    /// program is at, so one that runs ends with its answer. Nothing happens for one that has ended.
+    pub fn withdraw(&mut self, number: u64, context: &mut Context<'_, Self>) {
+        match self.open.get(&number) {
+            Some(OpenExpression { reading: Some(_), .. }) => self.end(number, ExpressionEnd::Withdrawn, context),
+            Some(_) => self.debug.update(context, |debug, debug_context| debug.withdraw_plan(number, debug_context)),
+            None => {}
+        }
+    }
+
+    /// Returns what the syntax of `expression` shows in the language of `call`, without the language service, and [`PlainSyntax::Other`] where no language
+    /// reads expressions or the pause of `call` is over. That is how to tell whether one that the compiler finds wrong could change the program
+    /// (VARIABLES-115).
+    pub fn plain_syntax(&self, call: PausedCall, expression: &str, app: &App) -> PlainSyntax {
+        self.reader_of(call, app).map_or(PlainSyntax::Other, |known| known.plain_syntax(expression))
+    }
+
+    /// Returns whether `expression` looks in the language of `call` like something that has a place for a value, without the language service: a name, a member
+    /// or an element (VARIABLES-118). It is `false` where no language reads expressions or the pause of `call` is over.
+    pub fn looks_settable(&self, call: PausedCall, expression: &str, app: &App) -> bool {
+        self.reader_of(call, app).is_some_and(|known| known.looks_settable(expression))
+    }
+
+    /// Returns what reads the expressions of `call`, unless its pause is over.
+    fn reader_of(&self, call: PausedCall, app: &App) -> Option<Arc<dyn ExpressionReader>> {
+        let (path, ..) = self.debug.read(app).statement_of(call).ok().flatten()?;
+        ExpressionReaders::reader_for(app, &path)
+    }
+
+    /// Says that a window with expressions is open, as long as what this returns is kept: at the first pause of each session the language service is made ready
+    /// then, before the first expression comes (EXPREAD-026).
+    pub fn keep_ready(&mut self, context: &mut Context<'_, Self>) -> ExpressionNeed {
+        let need = ExpressionNeed(Rc::clone(&self.need));
+        self.make_ready(context);
+        need
+    }
+
+    /// Finds out what `asked`, the expression `number`, means: from what is kept, or from the language service.
+    fn read(&mut self, number: u64, asked: ExpressionToRead, context: &mut Context<'_, Self>) {
+        // Until the solution is loaded, the language service takes every name of another file for an error.
+        if LanguageKnowledge::lacks_solution(context) || self.late.contains_key(&asked) {
+            return self.fall_back(number, context);
+        }
+        if let Some(outcome) = self.readings.find(&asked) {
+            return self.go_on(number, &outcome, context);
+        }
+        let Some(open) = self.open.get_mut(&number) else { return };
+        let Some(reader) = open.reader.clone() else { return };
+        // The user's own expression makes the language service ready.
+        self.first_reading.get_or_insert((open.call.start, None));
+        open.reading = Some(context.spawn(async move |service, task_context| read_in_time(service, number, asked, reader, task_context).await));
+    }
+
+    /// Takes `answered`, which the language service said of `asked`, the expression `number`, when its knowledge had changed `change_count` times. Returns what
+    /// to ask in its place when the text has changed meanwhile.
+    fn take_reading(
+        &mut self,
+        number: u64,
+        asked: ExpressionToRead,
+        change_count: u64,
+        answered: Result<ReadExpressionOutcome, LanguageServiceError>,
+        context: &mut Context<'_, Self>,
+    ) -> Option<ExpressionToRead> {
+        let version = self.open.get(&number)?.reader.as_ref()?.document_version(&asked.path);
+        if version != asked.version {
+            return Some(ExpressionToRead { version, ..asked });
+        }
+        match self.kept_reading(asked, change_count, answered, context) {
+            Ok(outcome) => self.go_on(number, &outcome, context),
+            Err(Some(failure)) => self.end(number, ExpressionEnd::Failed(failure), context),
+            Err(None) => self.fall_back(number, context),
+        }
+        None
+    }
+
+    /// Returns what the language service `answered` to `asked`, and keeps it unless its knowledge has changed since `change_count`.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell the user in place of an answer that cannot be used, or `None` when the language service has nothing to say of the expression.
+    fn kept_reading(
+        &mut self,
+        asked: ExpressionToRead,
+        change_count: u64,
+        answered: Result<ReadExpressionOutcome, LanguageServiceError>,
+        context: &App,
+    ) -> Result<Arc<ReadExpressionOutcome>, Option<ExpressionFailure>> {
+        let outcome = match answered {
+            Ok(ReadExpressionOutcome::UnknownPlace {} | ReadExpressionOutcome::Cancelled {}) | Err(LanguageServiceError::Outdated) => return Err(None),
+            Err(LanguageServiceError::Unavailable { reason }) => {
+                tracing::warn!(reason, "an expression is evaluated without the language service");
+                return Err(None);
+            }
+            Ok(ReadExpressionOutcome::Failed { message }) | Err(LanguageServiceError::Failed { message }) => {
+                return Err(Some(ExpressionFailure::Refused { words: in_one_line(&message) }));
+            }
+            Ok(outcome) => outcome,
+        };
+        if let Err(error) = outcome.check_plan() {
+            tracing::warn!(%error, "the language service made a plan that is not carried out");
+            return Err(Some(ExpressionFailure::NotEvaluable));
+        }
+        let outcome = Arc::new(outcome);
+        if LanguageKnowledge::change_count(context) == change_count {
+            self.readings.keep(asked, Arc::clone(&outcome));
+        }
+        Ok(outcome)
+    }
+
+    /// Goes on with the expression `number`, for which the language service has said `outcome`.
+    fn go_on(&mut self, number: u64, outcome: &ReadExpressionOutcome, context: &mut Context<'_, Self>) {
+        let Some(open) = self.open.get_mut(&number) else { return };
+        let (facts, construct, plan) = match outcome {
+            ReadExpressionOutcome::Readable { symbol, type_name, has_effects, can_be_set, plan } => {
+                ((*symbol, type_name, *has_effects, *can_be_set), None, Some(plan))
+            }
+            ReadExpressionOutcome::NotEvaluable { symbol, type_name, has_effects, can_be_set, construct } => {
+                ((*symbol, type_name, *has_effects, *can_be_set), Some(*construct), None)
+            }
+            ReadExpressionOutcome::Wrong { message, code, start, end, is_in_value } => {
+                let text = if *is_in_value { open.request.value.as_deref().unwrap_or_default() } else { &open.request.expression };
+                let end = ExpressionEnd::Wrong { message: message.clone(), code: code.clone(), range: range_in(text, *start, *end), is_in_value: *is_in_value };
+                return self.end(number, end, context);
+            }
+            // These never come here, because there is nothing to go on with.
+            ReadExpressionOutcome::UnknownPlace {} | ReadExpressionOutcome::Cancelled {} | ReadExpressionOutcome::Failed { .. } => return,
+        };
+        let (symbol, type_name, has_effects, can_be_set) = facts;
+        open.facts = Some(ExpressionFacts { symbol, type_name: type_name.clone(), has_effects, can_be_set });
+        if open.request.effects == EffectsRule::OnlyRead {
+            return self.end(number, ExpressionEnd::OnlyRead, context);
+        }
+        let is_skipped = has_effects && open.request.value.is_none() && open.request.effects == EffectsRule::Skip;
+        match plan {
+            Some(_) if is_skipped => self.end(number, ExpressionEnd::SkippedForEffects, context),
+            Some(plan) => self.run(number, plan.clone(), context),
+            None => self.end(number, ExpressionEnd::NotEvaluable(construct.unwrap_or(ExpressionConstruct::Other)), context),
+        }
+    }
+
+    /// Has the debugger evaluate the expression `number` as it was typed, provided that its syntax allows it (EXPREAD-004). A value is never set that way: the
+    /// debugger would convert it in its own manner. Nor does it say anything of an expression that is only to be read.
+    fn fall_back(&mut self, number: u64, context: &mut Context<'_, Self>) {
+        let Some(open) = self.open.get(&number) else { return };
+        let reader = open.reader.as_ref().filter(|_| open.request.value.is_none() && open.request.effects != EffectsRule::OnlyRead);
+        let syntax = reader.map_or(PlainSyntax::Other, |reader| reader.plain_syntax(&open.request.expression));
+        if syntax == PlainSyntax::Other {
+            return self.end(number, ExpressionEnd::NeedsLanguageService, context);
+        }
+        let parts = vec![EvaluationPart::Text(open.request.expression.clone())];
+        self.run(number, EvaluationStep::Ask { parts, may_be_exception: syntax == PlainSyntax::Name }, context);
+    }
+
+    /// Goes on without the language service, which has not said in time what `asked`, the expression `number`, means. Its answer is still waited for.
+    fn give_up_reading(&mut self, number: u64, asked: ExpressionToRead, context: &mut Context<'_, Self>) {
+        if let Some(reading) = self.open.get_mut(&number).and_then(|open| open.reading.take()) {
+            self.late.insert(asked, reading);
+        }
+        self.fall_back(number, context);
+    }
+
+    /// Takes `answered`, which the language service said too late of `asked`, and tells the subscribers that there is something to read again.
+    fn take_late_reading(
+        &mut self,
+        asked: &ExpressionToRead,
+        change_count: u64,
+        answered: Result<ReadExpressionOutcome, LanguageServiceError>,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.late.remove(asked);
+        if self.kept_reading(asked.clone(), change_count, answered, context).is_ok() {
+            context.emit(ReadingsOutdated);
+        }
+    }
+
+    /// Has the debugger carry out `plan` for the expression `number`.
+    fn run(&mut self, number: u64, plan: EvaluationStep, context: &mut Context<'_, Self>) {
+        let Some(open) = self.open.get_mut(&number) else { return };
+        open.reading = None;
+        let call = open.call;
+        let taken = self.debug.update(context, |debug, debug_context| debug.evaluate_plan(call, number, plan, debug_context));
+        if taken.is_err() {
+            let end = self.end_of_pause(call, context).unwrap_or(ExpressionEnd::RanOn);
+            self.end(number, end, context);
+        }
+    }
+
+    /// Takes what came of a plan.
+    fn take_answer(&mut self, finished: &FinishedPlan, context: &mut Context<'_, Self>) {
+        let end = match finished.answer.clone() {
+            PlanAnswer::Value(value) => ExpressionEnd::Value(value),
+            PlanAnswer::NoValue => ExpressionEnd::NoValue,
+            PlanAnswer::Failed(failure) => ExpressionEnd::Failed(failure),
+            PlanAnswer::Withdrawn => ExpressionEnd::Withdrawn,
+            PlanAnswer::RanOn => ExpressionEnd::RanOn,
+            PlanAnswer::SessionEnded => ExpressionEnd::SessionEnded,
+        };
+        self.end(finished.number, end, context);
+    }
+
+    /// Ends the expression `number` with `end`, unless it has ended already.
+    fn end(&mut self, number: u64, end: ExpressionEnd, context: &mut Context<'_, Self>) {
+        let Some(open) = self.open.remove(&number) else { return };
+        let can_have_changed = open.request.value.is_some() || open.facts.as_ref().is_some_and(|facts| facts.has_effects);
+        let is_outdated = can_have_changed && end.has_run();
+        context.emit(EvaluatedExpression { number, facts: open.facts, end });
+        if is_outdated {
+            self.debug.update(context, |_, debug_context| debug_context.emit(DebuggedVariables::Outdated));
+        }
+    }
+
+    /// Ends what belongs to a pause that is over, and gets ready at the first pause of a session.
+    fn follow_pause(&mut self, context: &mut Context<'_, Self>) {
+        let mut ended: Vec<(u64, ExpressionEnd)> =
+            self.open.iter().filter_map(|(number, open)| Some((*number, self.end_of_pause(open.call, context)?))).collect();
+        ended.sort_unstable_by_key(|(number, _)| *number);
+        for (number, end) in ended {
+            self.end(number, end, context);
+        }
+        self.make_ready(context);
+    }
+
+    /// Returns how an expression in `call` ends because the pause is over, or `None` while it lasts.
+    fn end_of_pause(&self, call: PausedCall, app: &App) -> Option<ExpressionEnd> {
+        let debug = self.debug.read(app);
+        debug.check_pause(call).err()?;
+        Some(if debug.session_number() == Some(call.start) { ExpressionEnd::RanOn } else { ExpressionEnd::SessionEnded })
+    }
+
+    /// Forgets what the language said when it is of another session than that of the start `start` (EXPREAD-005).
+    fn enter_session(&mut self, start: u64) {
+        if self.session.replace(start) != Some(start) {
+            self.readings.clear();
+            self.late.clear();
+            self.first_reading = None;
+        }
+    }
+
+    /// Has the language service read something at the first pause of a session, when somebody will need it (EXPREAD-026).
+    fn make_ready(&mut self, context: &mut Context<'_, Self>) {
+        if Rc::strong_count(&self.need) < 2 || LanguageKnowledge::lacks_solution(context) {
+            return;
+        }
+        let debug = self.debug.read(context);
+        let Some((call, (path, line, column))) = debug.current_call().ok().and_then(|call| Some((call, debug.statement_of(call).ok().flatten()?))) else {
+            return;
+        };
+        self.enter_session(call.start);
+        if self.first_reading.is_some() {
+            return;
+        }
+        let Some(reader) = ExpressionReaders::reader_for(context, &path) else { return };
+        let version = reader.document_version(&path);
+        let reading = reader.read(ExpressionToRead { path, version, line, column, expression: FIRST_EXPRESSION.to_owned(), value: None });
+        let waiting = context.background_spawn(async move {
+            if let Err(error) = reading.await {
+                tracing::debug!(%error, "the language service was not made ready for expressions");
+            }
+        });
+        self.first_reading = Some((call.start, Some(waiting)));
+    }
+
+    /// Forgets what the language said when its knowledge has changed, and tells the subscribers so.
+    fn follow_knowledge(&mut self, context: &mut Context<'_, Self>) {
+        let (change_count, lacks_solution) = knowledge_of(context);
+        let (known_count, lacked_solution) = mem::replace(&mut self.knowledge, (change_count, lacks_solution));
+        if change_count != known_count {
+            self.readings.clear();
+            self.late.clear();
+        }
+        if change_count != known_count || (lacked_solution && !lacks_solution) {
+            context.emit(ReadingsOutdated);
+        }
+        self.make_ready(context);
+    }
+}
+
+impl fmt::Debug for ExpressionService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("ExpressionService").field("open", &self.open).field("session", &self.session).finish_non_exhaustive()
+    }
+}
+
+/// Has `reader` read `asked` for the expression `number` of `service`, again when the text has changed meanwhile. When that takes too long, the service goes on
+/// without it, and gets the answer all the same once it is there.
+async fn read_in_time(
+    service: WeakEntity<ExpressionService>,
+    number: u64,
+    mut asked: ExpressionToRead,
+    reader: Arc<dyn ExpressionReader>,
+    task_context: &mut AsyncApp,
+) {
+    let mut limit = task_context.background_executor().timer(READING_LIMIT);
+    loop {
+        let change_count = task_context.update(|app| LanguageKnowledge::change_count(app));
+        let mut reading = reader.read(asked.clone());
+        let in_time = poll_fn(|polled| match reading.as_mut().poll(polled) {
+            Poll::Ready(answered) => Poll::Ready(Some(answered)),
+            Poll::Pending => Pin::new(&mut limit).poll(polled).map(|()| None),
+        })
+        .await;
+        let Some(answered) = in_time else {
+            let given_up = asked.clone();
+            if service.update(task_context, |this, context| this.give_up_reading(number, given_up, context)).is_err() {
+                return;
+            }
+            let answered = reading.await;
+            let taking = service.update(task_context, |this, context| this.take_late_reading(&asked, change_count, answered, context));
+            if taking.is_err() {
+                tracing::debug!("an expression was read after Rustide had let go of the service for them");
+            }
+            return;
+        };
+        match service.update(task_context, |this, context| this.take_reading(number, asked, change_count, answered, context)) {
+            Ok(Some(again)) => asked = again,
+            Ok(None) | Err(_) => return,
+        }
+    }
+}
+
+/// Returns how often the knowledge of the language services has changed, and whether they lack the solution.
+fn knowledge_of(app: &App) -> (u64, bool) {
+    (LanguageKnowledge::change_count(app), LanguageKnowledge::lacks_solution(app))
+}
+
+/// Returns the range from `start` to `end` of `text` in byte offsets, cut to the text.
+fn range_in(text: &str, start: Utf16Offset, end: Utf16Offset) -> Range<ByteOffset> {
+    let snapshot = TextBuffer::new(text).snapshot();
+    let offset_of = |offset: Utf16Offset| snapshot.offset_of_utf16(usize::try_from(offset.get()).unwrap_or(usize::MAX)).min(snapshot.length());
+    let start = offset_of(start);
+    start..offset_of(end).max(start)
+}

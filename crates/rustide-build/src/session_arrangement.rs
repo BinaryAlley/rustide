@@ -11,6 +11,9 @@ const AUTOS_WINDOW: ToolWindowId = ToolWindowId::new("autos");
 /// The window Locals, which another feature brings.
 const LOCALS_WINDOW: ToolWindowId = ToolWindowId::new("locals");
 
+/// The window Watch 1, which another feature brings.
+const WATCH_WINDOW: ToolWindowId = ToolWindowId::new("watch-1");
+
 /// The window Call Stack, which another feature brings.
 const CALL_STACK_WINDOW: ToolWindowId = ToolWindowId::new("call-stack");
 
@@ -23,7 +26,7 @@ const DIAGNOSTIC_TOOLS_WINDOW: ToolWindowId = ToolWindowId::new("diagnostic-tool
 /// The arrangement of debugging sessions. It names each window that DEBUGRUN-003 has open at first and that exists.
 static SESSION_ARRANGEMENT: ToolWindowArrangement = ToolWindowArrangement {
     name: "debugging",
-    opens: &[AUTOS_WINDOW, LOCALS_WINDOW, CALL_STACK_WINDOW, EXCEPTION_SETTINGS_WINDOW, OUTPUT_WINDOW, DIAGNOSTIC_TOOLS_WINDOW],
+    opens: &[AUTOS_WINDOW, LOCALS_WINDOW, WATCH_WINDOW, CALL_STACK_WINDOW, EXCEPTION_SETTINGS_WINDOW, OUTPUT_WINDOW, DIAGNOSTIC_TOOLS_WINDOW],
 };
 
 /// Lets the tool windows of `docking` be in the arrangement of debugging sessions from the beginning of each session to its end. A pause changes nothing, and

@@ -344,6 +344,51 @@ fn simulate_click_when_a_link_is_clicked_should_tell_its_cell_and_select_nothing
     assert_eq!((told.borrow().0.len(), told.borrow().1), (2, 1), "only the click beside the links selects");
 }
 
+/// Covers VARIABLES-087: the button of a cell stands at its right end, a click on it is told with its row and its column and selects nothing, and a click
+/// beside it selects the row.
+#[test]
+fn simulate_click_when_the_button_of_a_cell_is_clicked_should_tell_its_cell_and_select_nothing() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+    let (list_window, window) = context.add_window_view(|_, view_context| {
+        let columns = ColumnListContent {
+            columns: vec![ListColumn { id: "value", heading: "Value", width: ColumnWidth::Rest, has_tooltip: false }],
+            cells: |rows: &Lines, position| {
+                let cell = ListCell::text(rows.0.get(position).copied().unwrap_or_default());
+                vec![if position == 1 { cell.with_button("refresh") } else { cell }]
+            },
+            full_text: |_, _, _| None,
+        };
+        let selection = view_context.new(|_| ListSelection::default());
+        let (selected, focus_handle) = (selection.clone(), view_context.focus_handle());
+        let list = view_context.new(|_| ColumnList::new("lines", columns, Lines(Arc::new(["Crate", "Shelf"])), move |app| selected.read(app), focus_handle));
+        ListWindow { list, _selection: selection }
+    });
+    let told = Told::default();
+    let (pointed, selected) = (Rc::clone(&told), Rc::clone(&told));
+    let _subscriptions = window.update(|_, app| {
+        let list = list_window.read(app).list.clone();
+        [
+            app.subscribe(&list, move |_, event: &ColumnListPointerEvent<usize>, _| pointed.borrow_mut().0.push(*event)),
+            app.subscribe(&list, move |_, _: &ColumnListEvent<usize>, _| selected.borrow_mut().1 += 1),
+        ]
+    });
+    window.run_until_parked();
+    let without = window.debug_bounds("lines-row-0-value-button");
+    let [cell, button] = ["lines-row-1-value", "lines-row-1-value-button"].map(|name| window.debug_bounds(name).expect("it is drawn"));
+
+    // Act
+    window.simulate_click(button.center(), Modifiers::none());
+    let after_the_button = told.borrow().clone();
+    window.simulate_click(point(cell.left() + px(4.0), cell.center().y), Modifiers::none());
+
+    // Assert
+    assert_eq!((without, button.right()), (None, cell.right()));
+    assert_eq!(after_the_button, (vec![ColumnListPointerEvent::ButtonClicked { key: 1, column: "value" }], 0));
+    assert_eq!((told.borrow().0.len(), told.borrow().1), (1, 1), "only the click beside the button selects");
+}
+
 /// Covers FINDREF-011 and FINDREF-014: a click on the expander of a group is told as such and selects nothing, a click beside it selects, and the list tells
 /// which row the pointer is on, and when it leaves.
 #[test]

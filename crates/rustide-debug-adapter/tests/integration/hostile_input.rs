@@ -831,6 +831,8 @@ fn request_when_its_answer_is_too_long_should_not_keep_the_answer_in_memory() {
 fn request_when_a_text_to_evaluate_can_end_the_debugger_should_be_refused_without_being_sent() {
     // Arrange
     let evaluate = |text: &str| AdapterRequest::evaluate(text.to_owned(), CallFrameId::new(1));
+    let set =
+        |target: &str, value: &str| AdapterRequest::SetExpression { expression: target.to_owned(), value: value.to_owned(), frame_id: CallFrameId::new(1) };
     let source = SourceFile { name: "Cart.cs".to_owned(), path: "shop/Cart.cs".to_owned() };
     let breakpoints = vec![BreakpointLine { line: 1, condition: None }, BreakpointLine { line: 2, condition: Some("wombat == 😀".to_owned()) }];
     let cases = [
@@ -839,6 +841,9 @@ fn request_when_a_text_to_evaluate_can_end_the_debugger_should_be_refused_withou
         ("many brackets", evaluate(&"(".repeat(2_000)), "evaluate"),
         ("a very long name", evaluate(&"a".repeat(1_000_000)), "evaluate"),
         ("a condition", AdapterRequest::SetBreakpoints { source, breakpoints }, "setBreakpoints"),
+        ("what is set", set("wombat😀", "1"), "setExpression"),
+        ("a new value", set("wombat", "1 + 😀"), "setExpression"),
+        ("a new value with many brackets", set("wombat", &"(".repeat(2_000)), "setExpression"),
     ];
     let fake_adapter = FakeDebugAdapter::default();
     let client = fake_adapter.client();

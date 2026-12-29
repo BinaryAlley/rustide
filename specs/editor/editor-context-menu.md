@@ -33,6 +33,9 @@ Right-clicking in the text editor opens a menu of commands for the code at the p
   | — | | | | | |
   | 15 | Breakpoint ▸ | | none | submenu, no rows | no |
   | — | | | | | |
+  | | Add Watch | | quick-watch | `editor.add-watch` | yes, during a session only (VARIABLES-081) |
+  | | Quick Watch... | Ctrl+D, Q | quick-watch | `debug.quick-watch` | no; there during a session only (VARIABLES-081) |
+  | — | | | | | during a session only |
   | 16 | Run To Cursor | Ctrl+F10 | none | `editor.run-to-cursor` | yes, with the breakpoints (DEBUGRUN-120) |
   | 17 | Force Run To Cursor | | none | `editor.force-run-to-cursor` | yes, with the breakpoints (DEBUGRUN-121) |
   | — | | | | | |

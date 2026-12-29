@@ -15,11 +15,12 @@ use rustide_debug_adapter::{
     ANSWER_TIME_LIMIT, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile,
     ThrownException, VariableSetId, has_symbols,
 };
+use rustide_host_protocol::EvaluationStep;
 use rustide_platform::{PathDestination, ProcessMeter, can_be_local_file};
 use rustide_workspace::{
     BreakpointBinding, BreakpointPart, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep,
-    DebugStepKind, ExpressionAnswer, HELD_OUTPUT_PATIENCE, LateEnvironment, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind, OutputText,
-    PausedFrames, RunDestination, STANDSTILL_LOOK_INTERVAL, in_one_line,
+    DebugStepKind, ExpressionAnswer, FinishedPlan, HELD_OUTPUT_PATIENCE, LateEnvironment, LineBreakpoint, OutputEntry, OutputLimits, OutputLineKind,
+    OutputText, PausedFrames, RunDestination, STANDSTILL_LOOK_INTERVAL, in_one_line,
 };
 use serde_json::{Map, Value, json};
 
@@ -97,6 +98,8 @@ impl Global for MainDebug {}
 ///   for theirs again (IMMEDIATE-013). A Continue and a step do not wait behind it: they end it. Whoever has several expressions that belong together keeps the
 ///   [`DebugService::current_call`] of the first one and has all of them evaluated there with [`DebugService::evaluate_in`], which refuses once the program has
 ///   run on (IMMEDIATE-038).
+/// - Whoever shows the value of what a user typed asks the [`crate::ExpressionService`], which has the language read it first. Only that service has plans
+///   carried out here (EXPREAD-003).
 /// - A feature by which the user chooses the exceptions to pause at tells them with [`DebugService::set_exception_breaks`], when it is registered and on every
 ///   change. The service keeps them, for a session that goes on and for every later one. Without such a feature a program pauses only at exceptions that
 ///   nothing handles (DEBUGRUN-063, DEBUGRUN-065).
@@ -176,6 +179,8 @@ impl EventEmitter<DebuggedModule> for DebugService {}
 impl EventEmitter<DebuggedProgramEvent> for DebugService {}
 
 impl EventEmitter<DebuggedVariables> for DebugService {}
+
+impl EventEmitter<FinishedPlan> for DebugService {}
 
 impl DebugService {
     /// Returns the service of `app`, which has none until it is needed. From then on the service ends its debugger when Rustide exits, as one of the works
@@ -368,9 +373,7 @@ impl DebugService {
     /// Returns [`DebugServiceError::NoSession`] without a session, [`DebugServiceError::PauseOver`] when the program is in another pause than `call`, and what
     /// [`DebugSession::evaluate`] returns when the program is not paused or works on an expression. The debugger is asked nothing then.
     pub fn evaluate_in(&mut self, call: PausedCall, expression: String, context: &mut Context<'_, Self>) -> Result<u64, DebugServiceError> {
-        if self.current_pause()? != (call.start, call.pause) {
-            return Err(DebugServiceError::PauseOver);
-        }
+        self.check_pause(call)?;
         let number = self.expression_count.saturating_add(1);
         self.command(|asked| asked.evaluate(number, expression, call.frame_id), context)?;
         self.expression_count = number;
@@ -385,6 +388,63 @@ impl DebugService {
             context.emit(DebuggedVariables::Outdated);
         }
         has_given_up
+    }
+
+    /// Returns the statement that `call` is at, as the path of its file and the line and the column, both counted from zero; `None` when the debugger knows no
+    /// source of the call.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, [`DebugServiceError::Session`] when the program is not paused, and
+    /// [`DebugServiceError::PauseOver`] when it is in another pause than `call`.
+    pub(crate) fn statement_of(&self, call: PausedCall) -> Result<Option<(PathBuf, u32, u32)>, DebugServiceError> {
+        self.check_pause(call)?;
+        let Some((_, PausedFrames::Listed { frames, .. })) = self.paused_frames() else { return Ok(None) };
+        let place_of = |frame: &CallFrame| {
+            let source = frame.source.as_ref()?;
+            Some((PathBuf::from(&source.path), frame.line.checked_sub(1)?, frame.column.saturating_sub(1)))
+        };
+        Ok(frames.iter().find(|frame| frame.id == call.frame_id).and_then(place_of))
+    }
+
+    /// Has the debugger carry out `plan` in `call`, one after the other with everything else that it evaluates (EXPREAD-013). A [`FinishedPlan`] with `number`
+    /// is emitted once when it ends. Whoever calls this has checked the plan.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::statement_of`] returns, and what [`DebugSession::evaluate_plan`] returns when the program is about to run on. The plan is not taken
+    /// then, and nothing is emitted.
+    pub(crate) fn evaluate_plan(
+        &mut self,
+        call: PausedCall,
+        number: u64,
+        plan: EvaluationStep,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), DebugServiceError> {
+        self.check_pause(call)?;
+        self.command(|session| session.evaluate_plan(number, plan, call.frame_id), context)
+    }
+
+    /// Withdraws the plan `number` if nothing of it has run yet, which its end then says.
+    pub(crate) fn withdraw_plan(&mut self, number: u64, context: &mut Context<'_, Self>) {
+        if let Some(run) = &mut self.run {
+            let (start, step) = (run.number, run.session.withdraw_plan(number));
+            self.apply(start, step, context);
+        }
+    }
+
+    /// Returns the number of the start whose session there is; `None` without one.
+    pub(crate) fn session_number(&self) -> Option<u64> {
+        self.run.as_ref().map(|run| run.number)
+    }
+
+    /// Checks that the program is in the pause of `call`.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::statement_of`] returns.
+    pub(crate) fn check_pause(&self, call: PausedCall) -> Result<(), DebugServiceError> {
+        if self.current_pause()? == (call.start, call.pause) { Ok(()) } else { Err(DebugServiceError::PauseOver) }
     }
 
     /// Returns the name of the project whose program is debugged; `None` without a session.
@@ -769,6 +829,9 @@ impl DebugService {
         }
         if step.should_look_for_standstill {
             self.wait_to_look_for_standstill(number, context);
+        }
+        for finished in step.finished_plans {
+            context.emit(finished);
         }
         let mut has_changed = false;
         for event in step.events {

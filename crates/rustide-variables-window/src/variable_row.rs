@@ -6,7 +6,7 @@ use rustide_debug_adapter::DebuggedVariable;
 use rustide_text::turns_direction;
 use rustide_workspace::characters_in_one_line;
 
-use crate::{hexadecimal::in_hexadecimal, node_numbers::NodeId, variable_column::VariableColumn};
+use crate::{hexadecimal::in_hexadecimal, node_numbers::NodeId, variable_column::VariableColumn, watch::WatchMark};
 
 /// What tells a row apart from every other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -19,10 +19,18 @@ pub(crate) enum VariableRowKey {
     Note(NodeId),
     /// The last row, which says that the frame has more variables than are listed.
     FrameNote,
+    /// The empty last row of a window with watches, in which another one is typed (VARIABLES-080).
+    Empty,
 }
 
 /// What commands and states call [`VariableRowKey::FrameNote`].
 const FRAME_NOTE: &str = "frame-note";
+
+/// What commands and states call [`VariableRowKey::Empty`].
+const EMPTY: &str = "new";
+
+/// What the empty row says.
+pub(crate) const ADD_ITEM: &str = "Add item to watch";
 
 /// What a row shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +58,8 @@ pub(crate) struct VariableRow {
     pub(crate) is_dimmed: bool,
     /// Whether it is open; `None` when there is nothing inside.
     pub(crate) is_expanded: Option<bool>,
+    /// What the row of a watch shows beyond that; `None` for every other row.
+    pub(crate) watch: Option<WatchMark>,
 }
 
 impl VariableRowKey {
@@ -57,6 +67,9 @@ impl VariableRowKey {
     pub(crate) fn from_text(text: &str) -> Option<Self> {
         if text == FRAME_NOTE {
             return Some(Self::FrameNote);
+        }
+        if text == EMPTY {
+            return Some(Self::Empty);
         }
         match text.split_once('-') {
             None => NodeId::from_text(text).map(Self::Variable),
@@ -73,6 +86,7 @@ impl VariableRowKey {
             Self::More(id) => format!("{}-more", id.to_text()),
             Self::Note(id) => format!("{}-note", id.to_text()),
             Self::FrameNote => FRAME_NOTE.to_owned(),
+            Self::Empty => EMPTY.to_owned(),
         }
     }
 }
@@ -80,7 +94,15 @@ impl VariableRowKey {
 impl VariableRow {
     /// Returns the row below the value `owner` that says `sentence`, with the key that `key` makes of the value.
     pub(crate) const fn sentence(key: VariableRowKey, level: usize, sentence: String) -> Self {
-        Self { key, level, content: RowContent::Sentence(sentence), is_member: false, is_changed: false, is_dimmed: false, is_expanded: None }
+        Self { key, level, content: RowContent::Sentence(sentence), is_member: false, is_changed: false, is_dimmed: false, is_expanded: None, watch: None }
+    }
+
+    /// Returns the whole expression that names what the row shows, if the debugger tells one.
+    pub(crate) fn expression(&self) -> Option<&str> {
+        match &self.content {
+            RowContent::Variable(variable) => Some(variable.evaluate_name.as_str()).filter(|name| !name.is_empty()),
+            RowContent::Sentence(_) => None,
+        }
     }
 
     /// Returns whether there is something to do when the user opens or closes the row: it has something inside, or stands for further members.

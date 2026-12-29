@@ -92,10 +92,10 @@ internal sealed class HostOutput
         return (JsonTypeInfo<T>)typeInfo;
     }
 
-    /// <summary>Splits a line into its message type and body.</summary>
+    /// <summary>Splits a line into its message type and body. The plan of an expression may have more levels than a reader takes by itself (EXPREAD-013).</summary>
     public static (string Type, JsonNode Body) ParseEnvelope(string line)
     {
-        JsonObject envelope = Required(JsonNode.Parse(line)).AsObject();
+        JsonObject envelope = Required(JsonNode.Parse(line, documentOptions: new JsonDocumentOptions { MaxDepth = 1_000 })).AsObject();
         Assert.Equal(["type", "body"], envelope.Select(property => property.Key));
         return (Required(envelope["type"]).GetValue<string>(), Required(envelope["body"]));
     }

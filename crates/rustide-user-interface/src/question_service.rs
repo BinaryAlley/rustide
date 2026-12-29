@@ -235,12 +235,12 @@ impl QuestionService {
         Self::ask_prepared(app, PreparedQuestion { check: Some(Rc::new(check)), ..PreparedQuestion::new(question, answered) })
     }
 
-    /// Asks `prepared`, as [`Self::ask`] does.
+    /// Asks `prepared` at once, as [`Self::ask`] does, for a question with a text that is kept from some agents ([`PreparedQuestion::with_text_needs`]).
     ///
     /// # Errors
     ///
     /// Returns what [`Self::ask`] returns.
-    pub(crate) fn ask_prepared(app: &mut App, prepared: PreparedQuestion) -> Result<QuestionId, QuestionError> {
+    pub fn ask_prepared(app: &mut App, prepared: PreparedQuestion) -> Result<QuestionId, QuestionError> {
         let PreparedQuestion { question, answered, check, comparison, text_needs, text_by_reader } = prepared;
         let is_abandoned = AgentConnections::has_ended(app, question.origin);
         // Without this, the feature would get no answer when the operating system ends Rustide.

@@ -1,10 +1,14 @@
 //! Integration tests for dragging selected text with the mouse (specs/editor/text-drag.md): the press, the drag and what ends it, the drop, the panes of a
 //! split editor, the peek view and the setting.
 
-use std::ops::Range;
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, ScrollDelta, ScrollEvent, point, px};
+use gpui::{
+    AppContext as _, Bounds, Context, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent,
+    Styled as _, Window, WindowBounds, WindowOptions, div, point, px, size,
+};
 use rustide_theme::ThemeColors;
+use rustide_user_interface::text_drop_area;
 use serde_json::{Value, json};
 
 use crate::{
@@ -567,4 +571,85 @@ fn setting_when_the_editor_is_registered_should_be_there() {
 
     // Assert
     assert!(names.contains(&SETTING), "{names:?}");
+}
+
+/// A window whose whole room takes text.
+struct TakingWindow(Rc<RefCell<Vec<String>>>);
+
+impl Render for TakingWindow {
+    fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
+        let taken = Rc::clone(&self.0);
+        div().relative().size_full().child(text_drop_area("taker", |_| true, move |text, _| taken.borrow_mut().push(text.to_owned())))
+    }
+}
+
+/// Opens a [`TakingWindow`] beside the window of `shell`, and returns what it takes and a place in it as the window of `shell` sees that.
+fn open_taker(shell: &mut SurfaceShell) -> (Rc<RefCell<Vec<String>>>, Point<Pixels>) {
+    let taken = Rc::<RefCell<Vec<String>>>::default();
+    let shown = Rc::clone(&taken);
+    let place = shell.window.update(|drawn, app| {
+        let own = drawn.bounds();
+        let beside = Bounds::new(point(own.right() + px(20.0), own.top()), size(px(300.0), px(200.0)));
+        let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(beside)), ..WindowOptions::default() };
+        app.open_window(options, |_, opened_app| opened_app.new(|_| TakingWindow(shown))).detach();
+        beside.center() - own.origin
+    });
+    shell.window.run_until_parked();
+    shell.draw();
+    (taken, place)
+}
+
+/// Covers TEXTDRAG-033: what takes text gets a copy with or without Ctrl, the state says where the pointer is, and the document stays as it is, also without
+/// scrolling.
+#[test]
+fn drag_when_something_else_takes_the_text_should_leave_the_document_alone() {
+    for is_control_held in [false, true] {
+        // Arrange
+        let mut shell = shell_with_selection().expect("the window can be set up");
+        let (taken, target) = open_taker(&mut shell);
+        let from = place_of(&mut shell, 5..6);
+        let modifiers = Modifiers { control: is_control_held, ..Modifiers::default() };
+
+        // Act
+        press(&mut shell, from, Modifiers::none());
+        move_to(&mut shell, target, modifiers);
+        shell.window.simulate_modifiers_change(modifiers);
+        shell.draw();
+        let (during, has_badge, caret) = (dragged(&shell), bounds(&mut shell, COPY_BADGE).is_some(), bounds(&mut shell, DROP_CARET));
+        release(&mut shell, target, modifiers);
+
+        // Assert
+        assert_eq!(during, json!({ "source": "document", "isCopy": true, "place": null, "dropArea": "taker" }));
+        assert_eq!((has_badge, caret), (true, None));
+        assert_eq!(taken.take(), ["two "]);
+        assert_eq!((shell.fixture.text(), shell.fixture.selection(), dragged(&shell)), (TEXT.to_owned(), (4, 8), Value::Null));
+    }
+}
+
+/// Covers TEXTDRAG-031 and TEXTDRAG-033: text of the peek view can be dropped on what takes text too.
+#[test]
+fn drag_when_text_of_the_peek_view_is_dropped_on_something_else_should_give_that_text() {
+    // Arrange
+    let (mut shell, _service, _target) = peeking_shell_on(USE).expect("the window can be set up");
+    shell.run("editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+    shell.run("edit.peek-definition", &[]);
+    shell.fixture.settle();
+    shell.draw();
+    let (taken, target) = open_taker(&mut shell);
+    select(&mut shell, 0..5);
+    shell.draw();
+    let scale = shell.window.update(|window, _| window.scale_factor());
+    let marked = shell.painted(selection_fill).first().map(|quad| quad.bounds.center()).expect("the selection is in view");
+    let from = point(px(marked.x.as_f32() / scale), px(marked.y.as_f32() / scale));
+
+    // Act
+    press(&mut shell, from, Modifiers::none());
+    move_to(&mut shell, target, Modifiers::none());
+    let during = dragged(&shell);
+    release(&mut shell, target, Modifiers::none());
+
+    // Assert
+    assert_eq!(during, json!({ "source": "peekView", "isCopy": true, "place": null, "dropArea": "taker" }));
+    assert_eq!(taken.take().iter().map(String::len).collect::<Vec<_>>(), [5]);
+    assert_eq!(shell.fixture.text(), USE);
 }

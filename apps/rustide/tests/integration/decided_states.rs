@@ -103,8 +103,19 @@ const READABLE: &[&str] = &[
 ];
 
 /// The states of which an agent without the permission for them reads only that they are withheld, also while there is nothing in them.
-const WITHHELD_WHOLE: &[&str] =
-    &["debug.autos", "debug.diagnostic-events", "debug.immediate", "debug.locals", "debug.memory-profiler", "debug.value-at-pointer", "memory-profiler.rows"];
+const WITHHELD_WHOLE: &[&str] = &[
+    "debug.autos",
+    "debug.diagnostic-events",
+    "debug.immediate",
+    "debug.locals",
+    "debug.memory-profiler",
+    "debug.value-at-pointer",
+    "debug.watch-1",
+    "debug.watch-2",
+    "debug.watch-3",
+    "debug.watch-4",
+    "memory-profiler.rows",
+];
 
 /// Returns the identifiers of all states of a new workbench that an agent without permissions reads, and those of the others.
 ///

@@ -5,7 +5,7 @@ use std::{cell::Cell, ops::Range, rc::Rc, slice};
 
 use gpui::{App, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, point, px};
 use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandId, CommandOutcome, MenuItem};
-use rustide_editor_view::EDITOR_GIT_ROWS;
+use rustide_editor_view::{EDITOR_GIT_ROWS, EDITOR_WATCH_ROWS};
 use rustide_user_interface::{CommandDispatcher, CommandHandler, register_menu_group_rows};
 use serde_json::{Value, json};
 
@@ -335,4 +335,31 @@ fn context_menu_when_a_feature_gives_the_git_rows_should_show_them_in_the_submen
     assert_eq!(registered, Ok(()));
     assert_eq!(row.pointer("/rows/0/command"), Some(&json!("edit.copy")), "{row}");
     assert_eq!(row.get("isImplemented"), Some(&json!(true)));
+}
+
+/// Covers VARIABLES-134: the rows about watches stand between Breakpoint and Run To Cursor with a separator below them, and leave nothing behind when they go.
+#[test]
+fn context_menu_when_a_feature_gives_rows_about_watches_should_show_them_above_run_to_cursor() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Text.txt", "one").expect("the file can be opened");
+    let is_there = Rc::new(Cell::new(false));
+    let asked = Rc::clone(&is_there);
+    let give = move |_: &App| if asked.get() { vec![MenuItem::Command(CommandId::new("test.watch"))] } else { Vec::new() };
+    fixture.context.update(|app| {
+        CommandDispatcher::register(app, Command::new(CommandId::new("test.watch"), "Test Watch"), None).expect("the command is new");
+        register_menu_group_rows(app, EDITOR_WATCH_ROWS, Rc::new(give)).expect("the group is new");
+    });
+
+    // Act
+    let without = rows(&fixture);
+    is_there.set(true);
+    let with = rows(&fixture);
+
+    // Assert
+    assert_eq!((without.len(), with.len()), (EXPECTED_ROWS.len(), EXPECTED_ROWS.len() + 2));
+    let place = with.iter().position(|row| text(row, "label") == "Test Watch").unwrap_or_default();
+    let around: Vec<&str> =
+        with.iter().skip(place.saturating_sub(2)).take(5).map(|row| if text(row, "kind") == "separator" { "-" } else { text(row, "label") }).collect();
+    assert_eq!(around, ["Breakpoint", "-", "Test Watch", "-", "Run To Cursor"]);
 }

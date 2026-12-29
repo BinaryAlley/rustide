@@ -7,12 +7,13 @@ use rustide_editor::{BracketPair, OpeningBraceStyle};
 use rustide_editor_view::{LanguageSupport, register_language};
 use rustide_language::{LanguageService, NewFilePlace};
 use rustide_syntax::SyntaxError;
-use rustide_user_interface::{LanguageHost, LanguageKnowledge, SettingsRegistry};
+use rustide_user_interface::{ExpressionReaders, LanguageHost, LanguageKnowledge, SettingsRegistry};
 use rustide_workspace::LanguageHostClient;
 
 use crate::{
     CSharpClassifier, CSharpLanguageService,
     automatic_formatting::{AutomaticFormatting, register_automatic_formatting},
+    csharp_expression_reader::CSharpExpressionReader,
     csharp_indentation::CSharpIndentationProvider,
     csharp_new_file::csharp_new_file,
     csharp_structure::CSharpStructureProvider,
@@ -40,7 +41,7 @@ const CSHARP_BRACKET_PAIRS: &[BracketPair] = &[
 /// `csharp.namespace-declarations` chooses. Its declarations are the blocks that a search can be limited to (QUICKFIND-038).
 /// With a language host, the settings `csharp.colorize-regular-expressions` and `csharp.colorize-json-strings` choose which languages inside of strings are
 /// colored (SYNTAX-091), and the settings on the page Text Editor > C# > Code Style > Formatting > General of the options window what is formatted while the
-/// user types (FORMAT-010).
+/// user types (FORMAT-010). It also reads what the user types for the debugger while a C# program is paused (EXPREAD-001).
 ///
 /// # Errors
 ///
@@ -50,7 +51,11 @@ pub fn register_csharp(app: &mut App) -> Result<(), SyntaxError> {
     if let Err(name) = SettingsRegistry::register(app, &NAMESPACE_DECLARATIONS) {
         tracing::debug!(name, "C# is registered again");
     }
-    let language_service = LanguageHost::client(app).map(|host| language_service(host, app));
+    let language_host = LanguageHost::client(app);
+    if let Some(host) = language_host.clone() {
+        ExpressionReaders::register(app, Arc::new(CSharpExpressionReader::new(host)));
+    }
+    let language_service = language_host.map(|host| language_service(host, app));
     register_language(
         app,
         LanguageSupport {
@@ -119,7 +124,7 @@ fn is_csharp_source_file(path: &Path) -> bool {
 }
 
 /// Returns whether the file at `path` is a C# file.
-fn is_csharp_file(path: &Path) -> bool {
+pub(crate) fn is_csharp_file(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| CSHARP_EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(extension)))

@@ -7,6 +7,7 @@ use rustide_workspace::characters_in_one_line;
 
 use crate::{
     node_numbers::NodeId,
+    row_box::RowBox,
     variable_column::VariableColumn,
     variable_row::{RowContent, VariableRow, VariableRowKey},
     variable_rows::VariableRows,
@@ -23,6 +24,8 @@ pub(crate) struct VariablesView {
     pub(crate) message: Option<String>,
     /// The selected rows.
     pub(crate) selection: ListSelection<VariableRows>,
+    /// The open text box.
+    pub(crate) text_box: Option<RowBox>,
 }
 
 impl VariablesView {

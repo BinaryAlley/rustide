@@ -357,6 +357,7 @@ impl TestHostRun {
             | MessageFromHost::QuickActionChangesResponse(_)
             | MessageFromHost::RenamePlacesResponse(_)
             | MessageFromHost::RenameResponse(_)
+            | MessageFromHost::ReadExpressionResponse(_)
             | MessageFromHost::FormatResponse(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)

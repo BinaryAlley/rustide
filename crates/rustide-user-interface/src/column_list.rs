@@ -3,10 +3,10 @@
 use std::{cell::RefCell, collections::BTreeMap, fmt, mem, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, relative, uniform_list,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
+    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div,
+    point, prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme};
@@ -14,17 +14,21 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     ActiveTheme, CheckState, ColumnArrangement, ColumnListPointerEvent, ColumnSorting, ColumnWidth, CommandDispatcher, HeadingTone, ListCell, ListColumn,
-    ListRows, ListSelection, RowExpansion, SelectionChange, SortDirection, TooltipView,
+    ListRows, ListSelection, RowExpansion, SelectionChange, SortDirection, TextField, TooltipView,
     check_box::{mixed_check_box, outlined_check_box},
     context_menu_key::{is_context_menu_key, place_below_row},
+    copy_badge,
     dotted_line::dotted_outline,
     drop_in_background, editor_font, icon,
     list_scroll_bar::ListScrollBar,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture, pointer_capture},
+    row_drag::{RowDrag, RowLanding, can_be_dragged},
     side_scroll::SideScroll,
     single_line::CUT_OFF_MARK,
+    text_drop_area_at,
     text_measure::text_width_in_editor_font,
     to_color,
+    toolbar::DISABLED_ICON_OPACITY,
     triangle::triangle,
 };
 
@@ -150,6 +154,17 @@ enum Landing {
     Last,
 }
 
+/// A text box in place of the text of a cell ([`ColumnList::set_text_box`]).
+#[derive(Debug)]
+struct CellTextBox<K> {
+    /// The row.
+    key: K,
+    /// The identifier of the column.
+    column: &'static str,
+    /// The box.
+    field: Entity<TextField>,
+}
+
 /// What is worked out once for a frame about the columns, for the headings and every row (LISTCOL-013).
 #[derive(Debug, Clone)]
 struct FrameColumns {
@@ -197,6 +212,10 @@ struct FrameColumns {
 /// - Its groups can also have a strip at the left with their expanders ([`Self::with_groups`]), for one level or several ([`Self::set_group_depth`]). A click
 ///   on such an expander is a [`ColumnListPointerEvent`] of its own, as is the row that the pointer is on ([`Self::with_hovered_rows`]).
 /// - Its rows can be cards ([`Self::with_cards`]): the owner draws what stands in each, over its whole width, and the list does everything else.
+/// - The text of one cell can be a text box ([`Self::set_text_box`]), which belongs to the owner, as does the focus in it. It stays as it is whatever happens
+///   to the rows, and the owner takes it away once its row is gone.
+/// - The user can drag the rows that the owner's rows say can be moved ([`ListRows::can_be_moved`]). A line shows where the row lands, Esc gives the drag up,
+///   and the owner moves the row when it hears of the drop ([`ColumnListPointerEvent::RowDropped`]).
 /// - What a person sees can be read: [`Self::columns_state`], [`Self::rows_state`] and [`Self::message`] are for the owner's state.
 pub struct ColumnList<R: ListRows> {
     /// What the list is called in element ids and debug selectors, such as `error-list`.
@@ -251,6 +270,12 @@ pub struct ColumnList<R: ListRows> {
     tells_hovered_rows: bool,
     /// The row that the pointer is on, as far as the owner was told.
     hovered_row: Option<R::Key>,
+    /// Whether the owner is told which cell the user double-clicks.
+    tells_opened_cells: bool,
+    /// The row that the user drags or has just pressed.
+    row_drag: Option<RowDrag<R::Key>>,
+    /// The text box in place of the text of a cell, while there is one.
+    text_box: Option<CellTextBox<R::Key>>,
     /// How many levels of groups stand inside each other, with their names before the columns.
     group_levels: usize,
     /// Whether a context menu of the list is open, which has the focus then.
@@ -321,6 +346,9 @@ impl<R: ListRows> ColumnList<R> {
             group_depth: None,
             tells_hovered_rows: false,
             hovered_row: None,
+            tells_opened_cells: false,
+            row_drag: None,
+            text_box: None,
             group_levels: 0,
             is_context_menu_open: false,
             scroll: UniformListScrollHandle::new(),
@@ -369,6 +397,23 @@ impl<R: ListRows> ColumnList<R> {
     pub const fn with_hovered_rows(mut self) -> Self {
         self.tells_hovered_rows = true;
         self
+    }
+
+    /// Returns the list as one that tells its owner which cell the user double-clicks ([`ColumnListPointerEvent::CellOpened`]), and not only the row.
+    #[must_use]
+    pub const fn with_opened_cells(mut self) -> Self {
+        self.tells_opened_cells = true;
+        self
+    }
+
+    /// Shows the text box `field` in place of the text of the row `key` in the column with the id `column`, in place of the one before, or takes it away with
+    /// `None`. The row is not drawn as a selected one meanwhile. The owner gives the box the focus and takes what is typed.
+    pub fn set_text_box(&mut self, shown: Option<(R::Key, &'static str, Entity<TextField>)>, context: &mut Context<'_, Self>) {
+        let known = self.text_box.as_ref().map(|text_box| (text_box.key, text_box.field.entity_id()));
+        if known != shown.as_ref().map(|(key, _, field)| (*key, field.entity_id())) {
+            self.text_box = shown.map(|(key, column, field)| CellTextBox { key, column, field });
+            context.notify();
+        }
     }
 
     /// Returns the list with the columns `ids` hidden until the user shows them ([`ColumnArrangement::with_toggled_of_hidden`]).
@@ -493,6 +538,7 @@ impl<R: ListRows> ColumnList<R> {
     /// Shows `rows` instead of the ones before, and `message` while there are none. The rows on the screen keep their place.
     pub fn set_rows(&mut self, rows: R, message: Option<SharedString>, context: &mut Context<'_, Self>) {
         self.keep_place(&rows, self.row_height(context));
+        self.row_drag = self.row_drag.take().and_then(|drag| drag.with_rows(&rows));
         self.message = message;
         drop_in_background(mem::replace(&mut self.rows, rows), context);
         context.notify();
@@ -909,7 +955,111 @@ impl<R: ListRows> ColumnList<R> {
         }
     }
 
-    /// Returns the element that follows the pointer while the user drags a line or a heading, if one is dragged.
+    /// Follows the pointer with the pressed row: to something that takes its text, or to another place in the list, which scrolls near its edges. A button that
+    /// was released unseen gives the drag up.
+    fn drag_row_to(&mut self, event: &MouseMoveEvent, window: &Window, context: &mut Context<'_, Self>) {
+        let Some(key) = self.row_drag.as_ref().map(RowDrag::key) else { return };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.row_drag = None;
+            context.notify();
+            return;
+        }
+        if !self.row_drag.as_ref().is_some_and(|drag| drag.has_begun_at(event.position)) {
+            return;
+        }
+        let is_over_area = self.rows.dragged_text(key).is_some() && text_drop_area_at(event.position, Some(self.name), window, context).is_some();
+        let row_height = self.row_height(context);
+        if !is_over_area && self.rows.can_be_moved(key) {
+            self.scroll_near_edges(event.position, row_height, context);
+        }
+        let Some(drag) = &mut self.row_drag else { return };
+        if is_over_area {
+            drag.copy_at(event.position);
+            context.notify();
+            return;
+        }
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let distance = (event.position.y - handle.bounds().top() - handle.offset().y) / row_height;
+        if drag.move_to(event.position, distance, &self.rows) {
+            context.notify();
+        }
+    }
+
+    /// Scrolls a row when `position` is near the upper or the lower edge of the rows or beyond it, no further than there are rows (VARIABLES-132). The text of
+    /// an editor does the same (TEXTDRAG-013).
+    fn scroll_near_edges(&self, position: Point<Pixels>, row_height: Pixels, context: &mut Context<'_, Self>) {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let (bounds, offset, margin) = (handle.bounds(), handle.offset(), row_height / 2.0);
+        let top = if position.y < bounds.top() + margin {
+            offset.y + row_height
+        } else if position.y > bounds.bottom() - margin {
+            offset.y - row_height
+        } else {
+            return;
+        };
+        let top = top.max(-handle.max_offset().y).min(px(0.0));
+        if top != offset.y {
+            handle.set_offset(point(offset.x, top));
+            context.notify();
+        }
+    }
+
+    /// Gives the text of the dragged row to what it was dropped on, or tells the owner where in the list it was dropped, unless it stays where it is.
+    fn drop_row(&mut self, event: &MouseUpEvent, window: &Window, context: &mut Context<'_, Self>) {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        let Some(drag) = self.row_drag.take() else { return };
+        context.notify();
+        if let Some(text) = self.rows.dragged_text(drag.key()).filter(|_| drag.has_begun_at(event.position))
+            && let Some(area) = text_drop_area_at(event.position, Some(self.name), window, context)
+        {
+            // What takes it may change this list too.
+            context.defer(move |app| area.take(&text, app));
+            return;
+        }
+        if let Some(landing) = drag.landing() {
+            let before = match landing {
+                RowLanding::Before(other) => Some(other),
+                RowLanding::Last => None,
+            };
+            context.emit(ColumnListPointerEvent::RowDropped { key: drag.key(), before });
+        }
+    }
+
+    /// Returns the line at the row `key` at `position` that shows where the dragged row lands, when that is at one of its sides.
+    fn render_row_landing(&self, (position, key): (usize, R::Key), theme: &Theme) -> Option<Div> {
+        let landing = self.row_drag.as_ref()?.landing()?;
+        let last = self.rows.row_count().saturating_sub(1);
+        // Behind the last one is before the row that stands behind all, or below the last row.
+        let is_above = match landing {
+            RowLanding::Before(other) => other == key,
+            RowLanding::Last => position == last && self.rows.stands_behind_all(last),
+        };
+        let is_below = landing == RowLanding::Last && position == last && !is_above;
+        let name = self.name;
+        let mark = || {
+            let line = div().debug_selector(move || format!("{name}-row-landing-mark")).absolute().left_0().w_full();
+            line.h(px(theme.metrics.column_landing_mark_width.get())).bg(to_color(theme.colors.accent))
+        };
+        is_above.then(|| mark().top_0()).or_else(|| is_below.then(|| mark().bottom_0()))
+    }
+
+    /// Returns what shows at the pointer what becomes of the dragged row: a box with a plus where its text is copied, and nothing where it is moved. A row that
+    /// can only be copied is refused elsewhere (VARIABLES-135).
+    fn render_row_drag(&self, theme: &Theme, window: &Window) -> Vec<AnyElement> {
+        let Some(drag) = self.row_drag.as_ref().filter(|drag| drag.has_begun()) else { return Vec::new() };
+        let style = match drag.copying_at() {
+            Some(_) => CursorStyle::Arrow,
+            None if self.rows.can_be_moved(drag.key()) => return Vec::new(),
+            None => CursorStyle::OperationNotAllowed,
+        };
+        let look = canvas(|_, _, _| (), move |_, (), paint_window, _| paint_window.set_window_cursor_style(style)).absolute().size_0().into_any_element();
+        let badge = drag.copying_at().map(|pointer| copy_badge("list-drag-copy-badge", pointer, theme, window));
+        [look].into_iter().chain(badge).collect()
+    }
+
+    /// Returns the element that follows the pointer while the user drags a line, a row or a heading, if one is dragged.
     fn render_drag(&self, context: &Context<'_, Self>) -> Option<AnyElement> {
         if self.drag.is_some() {
             return Some(pointer_capture(
@@ -918,6 +1068,18 @@ impl<R: ListRows> ColumnList<R> {
             ));
         }
         let list = context.entity();
+        if self.row_drag.is_some() {
+            return Some(cancellable_pointer_capture(
+                context.listener(|this, event: &MouseMoveEvent, window, drag_context| this.drag_row_to(event, window, drag_context)),
+                context.listener(|this, event: &MouseUpEvent, window, drag_context| this.drop_row(event, window, drag_context)),
+                move |_, app| {
+                    list.update(app, |this, drag_context| {
+                        this.row_drag = None;
+                        drag_context.notify();
+                    });
+                },
+            ));
+        }
         self.heading_drag.map(|_| {
             cancellable_pointer_capture(
                 context.listener(|this, event: &MouseMoveEvent, _, drag_context| this.drag_heading_to(event, drag_context)),
@@ -1135,7 +1297,7 @@ impl<R: ListRows> ColumnList<R> {
         let with_keys = range.filter_map(|position| list.rows.key_at(position).map(|key| (position, key)));
         with_keys
             .map(|(position, key)| {
-                let is_selected = selection.contains(key);
+                let is_selected = selection.contains(key) && !list.text_box.as_ref().is_some_and(|text_box| text_box.key == key);
                 let fill = is_selected.then_some(selected_fill);
                 if let Some(draw) = list.card {
                     let outline = (is_selected && is_focused).then(|| dotted_outline(to_color(theme.colors.focus_outline)).top_0().left_0());
@@ -1150,7 +1312,8 @@ impl<R: ListRows> ColumnList<R> {
                     ColumnListLook::Text => (list.render_line((position, fill), letter_width, theme, window), None),
                 };
                 let contents = list.scrolled_to_the_side(frame.needed_width, cells);
-                list.render_row(entity, (position, key)).h(row_height).when_some(row_fill, Styled::bg).child(contents).into_any_element()
+                let row = list.render_row(entity, (position, key)).relative().h(row_height).when_some(row_fill, Styled::bg).child(contents);
+                row.children(list.render_row_landing((position, key), theme)).into_any_element()
             })
             .collect()
     }
@@ -1172,7 +1335,12 @@ impl<R: ListRows> ColumnList<R> {
         let cells = self.with_cells(shown, &all).map(|(column, cell)| {
             let id = column.id;
             let place = self.column_box(column, theme).overflow_hidden().px(px(metrics.list_cell_inset.get()));
+            let place = if self.tells_opened_cells { Self::with_double_click(place, entity, key, id) } else { place };
+            let text_box = self.text_box.as_ref().filter(|text_box| text_box.key == key && text_box.column == id);
             let content = match cell.shown_icon() {
+                _ if text_box.is_some() => {
+                    div().flex_1().min_w_0().children(text_box.map(|open| self.render_text_box(open, position, theme))).into_any_element()
+                }
                 // Without the insets a narrow column can have less room than the icon, which stays in the middle then.
                 Some(icon_name) => div().flex_1().min_w_0().flex().justify_center().child(icon(icon_name, window)).into_any_element(),
                 None => self.render_text(entity, (position, key, is_selected), column, cell, theme),
@@ -1187,16 +1355,47 @@ impl<R: ListRows> ColumnList<R> {
             // In a tree the arrow, the icon and the text of a row move in together; elsewhere only the text does.
             let indent = if cell.is_indented_as_a_whole() { px(metrics.list_level_indent.get()) * cell.level() } else { Pixels::ZERO };
             let contents = div().debug_selector(move || format!("{name}-row-{position}-{id}")).flex_1().min_w_0().flex().items_center().pl(indent);
-            let fold_slot = cell.tree_expansion().map(|expansion| self.render_fold_slot(entity, (position, key), expansion, theme, window));
+            let dimming = if cell.has_dimmed_icons() { DISABLED_ICON_OPACITY } else { 1.0 };
+            let fold_slot = cell.tree_expansion().map(|expansion| self.render_fold_slot(entity, (position, key), expansion, theme, window).opacity(dimming));
             let check = cell.check().map(|state| self.render_check_box(entity, (position, key), state, theme));
             let leading_icon = cell.leading_icon().map(|icon_name| {
                 let gap = px(metrics.list_leading_icon_gap.get());
-                div().debug_selector(move || format!("{name}-row-{position}-{id}-icon")).flex_none().mr(gap).child(icon(icon_name, window))
+                div().debug_selector(move || format!("{name}-row-{position}-{id}-icon")).flex_none().mr(gap).opacity(dimming).child(icon(icon_name, window))
             });
-            let contents = contents.children(expander).children(fold_slot).children(check).children(leading_icon).child(content);
+            let button = cell.button().map(|icon_name| {
+                let drawn = self.render_cell_button(entity, (position, key), id, icon_name, (theme, window));
+                let drawn = drawn.opacity(if cell.has_dimmed_button() { DISABLED_ICON_OPACITY } else { 1.0 });
+                let explanation = cell.button_explanation().filter(|_| !self.is_context_menu_open);
+                drawn.when_some(explanation.cloned(), |explained, words| explained.tooltip(TooltipView::builder(words)))
+            });
+            let contents = contents.children(expander).children(fold_slot).children(check).children(leading_icon).child(content).children(button);
             place.relative().children(guide).child(contents).into_any_element()
         });
         self.render_room_for_levels(theme).into_iter().chain(cells).collect()
+    }
+
+    /// Returns `cell` of the row `key` in `column` with what tells the owner of a double click on it, which the row around it does not hear of.
+    fn with_double_click(cell: Div, entity: &Entity<Self>, key: R::Key, column: &'static str) -> Div {
+        let clicked = entity.clone();
+        cell.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, app| {
+            if event.click_count >= 2 && !event.modifiers.modified() {
+                app.stop_propagation();
+                clicked.update(app, |list, context| {
+                    list.focus_heading(None, context);
+                    context.emit(ColumnListPointerEvent::CellOpened { key, column });
+                });
+            }
+        })
+    }
+
+    /// Returns `text_box` in the row at `position`. The row around it does not hear of the clicks in it.
+    fn render_text_box(&self, text_box: &CellTextBox<R::Key>, position: usize, theme: &Theme) -> Div {
+        let name = self.name;
+        let place = div().debug_selector(move || format!("{name}-row-{position}-text-box")).w_full();
+        // The field fills the element it is in, and the cell has no height of its own.
+        let height = px(theme.metrics.search_box_caret_height.get());
+        let field = place.h(height).line_height(height).child(text_box.field.clone());
+        field.on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
     }
 
     /// Returns the expander `icon_name` in the strip of the groups, before the name of the group with the row `key`. A click on it tells the owner, and the row
@@ -1260,6 +1459,32 @@ impl<R: ListRows> ColumnList<R> {
                 });
             },
         )
+    }
+
+    /// Returns the button with the icon `icon_name` at the end of the cell of the row `key` at `position` in `column`. A click on it tells the owner, and the
+    /// row around it does not hear of it.
+    fn render_cell_button(
+        &self,
+        entity: &Entity<Self>,
+        (position, key): (usize, R::Key),
+        column: &'static str,
+        icon_name: &'static str,
+        (theme, window): (&Theme, &Window),
+    ) -> Stateful<Div> {
+        let (name, clicked) = (self.name, entity.clone());
+        let hover_fill = to_color(theme.colors.highlight_fill);
+        let place = div()
+            .id("button")
+            .debug_selector(move || format!("{name}-row-{position}-{column}-button"))
+            .flex_none()
+            .ml(px(theme.metrics.list_leading_icon_gap.get()));
+        place.hover(move |style| style.bg(hover_fill)).child(icon(icon_name, window)).on_mouse_down(MouseButton::Left, move |_, _, app| {
+            app.stop_propagation();
+            clicked.update(app, |list, context| {
+                list.focus_heading(None, context);
+                context.emit(ColumnListPointerEvent::ButtonClicked { key, column });
+            });
+        })
     }
 
     /// Returns the check box of the row `key` at `position`, which says `state`. A click on it tells the owner, and the row around it does not hear of it.
@@ -1337,6 +1562,10 @@ impl<R: ListRows> ColumnList<R> {
                 let told = if is_opening { ColumnListEvent::Activated(key) } else { ColumnListEvent::Selected { key, change } };
                 clicked.update(app, |list, context| {
                     list.focus_heading(None, context);
+                    if change == SelectionChange::Only && can_be_dragged(&list.rows, key) {
+                        list.row_drag = Some(RowDrag::new(key, event.position));
+                        context.notify();
+                    }
                     context.emit(told);
                 });
             })
@@ -1369,7 +1598,7 @@ impl<R: ListRows> ColumnList<R> {
         let behind_groups = if cell.is_under_group() { theme.metrics.list_group_indent.get() } else { 0.0 };
         let levels = if cell.is_indented_as_a_whole() { 0 } else { cell.level() };
         let indent = px(behind_groups) + px(theme.metrics.list_level_indent.get()) * levels;
-        let shown = shown.ml(indent).when(cell.is_bold(), |text_box| text_box.font_weight(FontWeight::BOLD));
+        let shown = shown.ml(indent).when(cell.is_bold(), |text_box| text_box.font_weight(FontWeight::BOLD)).when(cell.is_italic(), Styled::italic);
         let shown = shown.when_some(cell.tone().color(is_selected, &theme.colors), |text_box, color| text_box.text_color(to_color(color)));
         if cell.is_aligned_right() {
             return shown.flex().justify_end().child(div().debug_selector(selector).flex_none().child(styled)).into_any_element();
@@ -1470,6 +1699,7 @@ impl<R: ListRows> Render for ColumnList<R> {
             ColumnListLook::Text | ColumnListLook::Rows => None,
         };
         let dragging = self.render_drag(context);
+        let dragged_row = self.render_row_drag(&theme, window);
         let background = if self.card.is_some() { theme.colors.card_list_fill } else { theme.colors.tool_window_background };
         div()
             .id(self.name)
@@ -1482,6 +1712,7 @@ impl<R: ListRows> Render for ColumnList<R> {
             .child(self.render_area(frame, &theme, context).when_some(text_font, |text, font| text.font(font).text_size(px(theme.fonts.editor_size.get()))))
             .children(self.side_scroll.render_bar(self.name, px(right_inset), |list: &mut Self| &mut list.side_scroll.bar, &theme, context))
             .children(dragging)
+            .children(dragged_row)
     }
 }
 

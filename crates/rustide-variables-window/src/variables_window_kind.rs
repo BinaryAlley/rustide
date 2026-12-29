@@ -3,6 +3,8 @@
 use rustide_commands::{Command, CommandId};
 use rustide_user_interface::ToolWindowId;
 
+use crate::watch_number::WatchNumber;
+
 /// The tool window identifier of Locals.
 pub const LOCALS_WINDOW: ToolWindowId = ToolWindowId::new("locals");
 
@@ -16,17 +18,27 @@ pub(crate) enum VariablesWindowKind {
     Locals,
     /// The variables of the statement that the frame is at and of the one before it.
     Autos,
+    /// Expressions that the user watches (VARIABLES-110).
+    Watch(WatchNumber),
 }
 
 impl VariablesWindowKind {
     /// Every window.
-    pub(crate) const ALL: [Self; 2] = [Self::Locals, Self::Autos];
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Locals,
+        Self::Autos,
+        Self::Watch(WatchNumber::One),
+        Self::Watch(WatchNumber::Two),
+        Self::Watch(WatchNumber::Three),
+        Self::Watch(WatchNumber::Four),
+    ];
 
     /// Returns what the commands call the window, which its list is called too.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Locals => "locals",
             Self::Autos => "autos",
+            Self::Watch(number) => number.name(),
         }
     }
 
@@ -35,11 +47,20 @@ impl VariablesWindowKind {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
+    /// Returns which Watch the window is, if it is one.
+    pub(crate) const fn watch(self) -> Option<WatchNumber> {
+        match self {
+            Self::Watch(number) => Some(number),
+            Self::Locals | Self::Autos => None,
+        }
+    }
+
     /// Returns what the tab and the title bar say.
     pub(crate) const fn title(self) -> &'static str {
         match self {
             Self::Locals => "Locals",
             Self::Autos => "Autos",
+            Self::Watch(number) => number.title(),
         }
     }
 
@@ -48,6 +69,7 @@ impl VariablesWindowKind {
         match self {
             Self::Locals => LOCALS_WINDOW,
             Self::Autos => AUTOS_WINDOW,
+            Self::Watch(number) => number.tool_window(),
         }
     }
 
@@ -56,6 +78,7 @@ impl VariablesWindowKind {
         match self {
             Self::Autos => 140,
             Self::Locals => 145,
+            Self::Watch(number) => number.place(),
         }
     }
 
@@ -70,6 +93,7 @@ impl VariablesWindowKind {
                 "debug.autos",
                 "The window Autos: those variables of Locals that stand in the statement the paused program is at or in the one before it, with the same fields as debug.locals.",
             ),
+            Self::Watch(number) => number.state(),
         }
     }
 
@@ -78,6 +102,7 @@ impl VariablesWindowKind {
         match self {
             Self::Locals => Command::new(CommandId::new("view.locals"), "Locals").with_icon("locals").with_shortcut("Ctrl+D, L"),
             Self::Autos => Command::new(CommandId::new("view.autos"), "Autos").with_icon("autos").with_shortcut("Ctrl+D, A"),
+            Self::Watch(number) => number.show_command(),
         }
     }
 }

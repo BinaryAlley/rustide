@@ -5,16 +5,18 @@ use std::collections::{BTreeMap, VecDeque};
 
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, DebuggedVariable,
-    ExceptionBreaks, ExceptionSelection, LaunchRequest, LeftOutEvent, MAXIMUM_MESSAGE_LENGTH, OutputCategory, PauseReason, SourceFile, VariableScope,
-    VariableSetId,
+    EvaluatedValue, ExceptionBreaks, ExceptionSelection, LaunchRequest, LeftOutEvent, MAXIMUM_MESSAGE_LENGTH, OutputCategory, PauseReason, SourceFile,
+    VariableScope, VariableSetId,
     fixtures::{FakeAdapterProcess, FakeDebugAdapter, ReceivedMessage},
 };
+use rustide_host_protocol::{EvaluationPart, EvaluationStep};
 use serde_json::{Value, json};
 
 use crate::{
     BreakpointAction, BreakpointBinding, BreakpointId, BreakpointMessage, BreakpointSettings, DebugSession, DebugSessionEnd, DebugSessionError,
-    DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, EVALUATED_MEMBER_LIMIT, ExpressionAnswer, KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT,
-    LineBreakpoint, PausedFrames, PendingDebugAnswer, RunDestination, SessionBreakpoint, fixtures::plain_breakpoints,
+    DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, EVALUATED_MEMBER_LIMIT, ExpressionAnswer, ExpressionFailure, FinishedPlan,
+    KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT, LineBreakpoint, PausedFrames, PendingDebugAnswer, PlanAnswer, RunDestination, SessionBreakpoint,
+    fixtures::plain_breakpoints,
 };
 
 /// A command of the session that lets the paused program run.
@@ -66,6 +68,8 @@ struct PlayedSession {
     pending: VecDeque<PendingDebugAnswer>,
     /// What happened in the session so far, in order.
     events: Vec<DebugSessionEvent>,
+    /// The plans that ended so far, in order.
+    finished_plans: Vec<FinishedPlan>,
 }
 
 impl PlayedSession {
@@ -74,7 +78,7 @@ impl PlayedSession {
         let fake_adapter = FakeDebugAdapter::default();
         let (session, step) = DebugSession::start(fake_adapter.client(), launch());
         let process = fake_adapter.next_start()?;
-        let mut played = Self { fake_adapter, process, session, pending: VecDeque::new(), events: Vec::new() };
+        let mut played = Self { fake_adapter, process, session, pending: VecDeque::new(), events: Vec::new(), finished_plans: Vec::new() };
         played.take(step);
         Some(played)
     }
@@ -104,6 +108,7 @@ impl PlayedSession {
     fn take(&mut self, step: DebugSessionStep) {
         self.pending.extend(step.pending);
         self.events.extend(step.events);
+        self.finished_plans.extend(step.finished_plans);
     }
 
     /// Reports `event` to the session as the debugger's.
@@ -2201,6 +2206,207 @@ fn evaluate_when_the_session_ends_should_tell_that_there_is_no_answer() {
         assert_eq!(evaluated(&played), [(1, ExpressionAnswer::SessionEnded)], "{case}");
         assert!(matches!(played.session.state(), DebugSessionState::Ended(_)), "{case}");
     }
+}
+
+/// Returns the plan that asks for `text`.
+fn plan_of(text: &str) -> EvaluationStep {
+    EvaluationStep::Ask { parts: vec![EvaluationPart::Text(text.to_owned())], may_be_exception: false }
+}
+
+/// Has the session of `played` carry out the plan that asks for `text`, with the number `number`.
+fn ask_plan(played: &mut PlayedSession, number: u64, text: &str) -> Result<(), DebugSessionError> {
+    played.run(|session| session.evaluate_plan(number, plan_of(text), CallFrameId::new(10)))
+}
+
+/// Returns the text of the next request, which asks for a value or sets one, and answers it with the number `result`.
+fn answer_value(played: &mut PlayedSession, result: &str) -> Option<String> {
+    let (sequence, request) = played.receive()?;
+    played.answer(sequence, &request, &json!({"result": result, "type": "int", "variablesReference": 0}))?;
+    if let AdapterRequest::Evaluate { expression, .. } = request { Some(expression) } else { None }
+}
+
+/// Returns the end of the plan `number` with the number `text` as its value.
+fn finished(number: u64, text: &str) -> FinishedPlan {
+    let value = EvaluatedValue { text: text.to_owned(), type_name: Some("int".to_owned()), members: None, named_count: None };
+    FinishedPlan { number, answer: PlanAnswer::Value(value) }
+}
+
+/// Covers EXPREAD-013 with VARIABLES-093: plans run one after the other in the order in which they came, and the user's expression takes its turn between them.
+#[test]
+fn evaluate_plan_when_others_wait_should_ask_for_one_after_the_other() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+
+    // Act
+    ask_plan(&mut played, 1, "first").expect("the program is paused");
+    ask_plan(&mut played, 2, "second").expect("the program is paused");
+    played.run(|session| session.evaluate(7, "typed".to_owned(), CallFrameId::new(10))).expect("no other expression of the user is evaluated");
+    ask_plan(&mut played, 3, "third").expect("the program is paused");
+    let another = played.run(|session| session.evaluate(8, "typed".to_owned(), CallFrameId::new(10)));
+    let mut waiting_answers = Vec::new();
+    let mut asked = Vec::new();
+    for result in ["1", "2", "3", "4"] {
+        waiting_answers.push(played.pending.len());
+        asked.push(answer_value(&mut played, result));
+    }
+
+    // Assert
+    assert_eq!(another, Err(DebugSessionError::AlreadyEvaluating));
+    assert_eq!(asked, ["first", "second", "typed", "third"].map(|text| Some(text.to_owned())));
+    assert_eq!(waiting_answers, [1; 4]);
+    assert_eq!(played.finished_plans, [finished(1, "1"), finished(2, "2"), finished(3, "4")]);
+    assert_eq!(evaluated(&played), [(7, ExpressionAnswer::Value { text: "3".to_owned(), members: Ok(Vec::new()), other_count: 0 })]);
+}
+
+/// Covers EXPREAD-013: a plan with several steps keeps its turn until its end, and one that asks nothing ends in its turn.
+#[test]
+fn evaluate_plan_when_it_has_several_steps_should_end_before_the_next_one_begins() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let inner = EvaluationPart::Step(plan_of("inner"));
+    let nested =
+        EvaluationStep::Ask { parts: vec![EvaluationPart::Text("Twice(".to_owned()), inner, EvaluationPart::Text(")".to_owned())], may_be_exception: false };
+    let constant = EvaluationStep::Constant { value: "5".to_owned(), type_name: Some("int".to_owned()) };
+
+    // Act
+    played.run(|session| session.evaluate_plan(1, nested, CallFrameId::new(10))).expect("the program is paused");
+    played.run(|session| session.evaluate_plan(2, constant.clone(), CallFrameId::new(10))).expect("the program is paused");
+    ask_plan(&mut played, 3, "last").expect("the program is paused");
+    let asked = ["4", "8", "9"].map(|result| answer_value(&mut played, result));
+    played.run(|session| session.evaluate_plan(4, constant, CallFrameId::new(10))).expect("the program is paused");
+
+    // Assert
+    assert_eq!(asked, ["inner", "Twice(4)", "last"].map(|text| Some(text.to_owned())));
+    assert_eq!(played.finished_plans, [finished(1, "8"), finished(2, "5"), finished(3, "9"), finished(4, "5")]);
+}
+
+/// Covers EXPREAD-013: the debugger's refusal ends one plan, in our own words, and the next one goes on.
+#[test]
+fn evaluate_plan_when_the_debugger_refuses_should_end_that_plan_alone() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    ask_plan(&mut played, 1, "broken").expect("the program is paused");
+    ask_plan(&mut played, 2, "whole").expect("the program is paused");
+
+    // Act
+    played.refuse_next("error: 0x80070057");
+    let next = answer_value(&mut played, "2");
+
+    // Assert
+    let failed = FinishedPlan { number: 1, answer: PlanAnswer::Failed(ExpressionFailure::NotEvaluable) };
+    assert_eq!((next, played.finished_plans), (Some("whole".to_owned()), vec![failed, finished(2, "2")]));
+}
+
+/// Covers EXPREAD-013: a program that is not paused, or that was let run already, is asked for nothing, and no end of the plan is told.
+#[test]
+fn evaluate_plan_when_the_program_is_not_paused_should_return_why() {
+    // Arrange
+    let mut running = PlayedSession::start_running().expect("the program runs");
+    let mut resuming = PlayedSession::start_paused().expect("the program is paused");
+    resuming.run(DebugSession::resume).expect("a paused program can run on");
+
+    // Act
+    let outcomes = [&mut running, &mut resuming].map(|played| ask_plan(played, 1, "depth"));
+
+    // Assert
+    assert_eq!(outcomes, [Err(DebugSessionError::NotPaused { state: DebugSessionState::Running }), Err(DebugSessionError::AlreadyResuming)]);
+    assert_eq!((running.finished_plans.len(), resuming.finished_plans.len()), (0, 0));
+}
+
+/// Covers EXPREAD-013: a plan that waits can be withdrawn and is never asked for; the one that runs cannot, and ends with its answer.
+#[test]
+fn withdraw_plan_when_it_waits_should_end_it_and_leave_the_one_that_runs() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    for (number, text) in [(1, "first"), (2, "second"), (3, "third")] {
+        ask_plan(&mut played, number, text).expect("the program is paused");
+    }
+
+    // Act
+    for number in [1, 2, 2, 9] {
+        played.run(|session| Ok(session.withdraw_plan(number))).expect("withdrawing does not fail");
+    }
+    let withdrawn = played.finished_plans.clone();
+    let asked = ["1", "3"].map(|result| answer_value(&mut played, result));
+
+    // Assert
+    assert_eq!(withdrawn, [FinishedPlan { number: 2, answer: PlanAnswer::Withdrawn }]);
+    assert_eq!(asked, ["first", "third"].map(|text| Some(text.to_owned())));
+    assert_eq!(played.finished_plans.get(1..), Some([finished(1, "1"), finished(3, "3")].as_slice()));
+}
+
+/// Covers EXPREAD-013 with DEBUGRUN-027: when the program goes on, the plan that runs and those that wait end once each, and the late answer is dropped.
+#[test]
+fn evaluate_plan_when_the_program_goes_on_should_end_every_plan_once() {
+    // Arrange
+    let ways: [(&str, WayOn); 4] = [
+        ("Continue", |played| played.run(DebugSession::resume).expect("a paused program can run on")),
+        ("a step", |played| played.run(|session| session.step(DebugStepKind::Over)).expect("a paused program can take a step")),
+        ("it runs", |played| played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) })),
+        ("it pauses anew", |played| played.report(paused(PauseReason::Step, Some(MAIN_THREAD)))),
+    ];
+
+    for (case, go_on) in ways {
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+        ask_plan(&mut played, 1, "Slow()").expect("the program is paused");
+        ask_plan(&mut played, 2, "depth").expect("the program is paused");
+        let (sequence, request) = played.receive().expect("the debugger is asked for the value");
+
+        // Act
+        go_on(&mut played);
+        let cancelled = played.receive().map(|(_, asked)| asked);
+        played.answer(sequence, &request, &json!({"result": "1", "type": "int", "variablesReference": 0}));
+
+        // Assert
+        assert_eq!(cancelled, Some(AdapterRequest::Cancel { request_id: sequence }), "{case}");
+        assert_eq!(played.finished_plans, [1, 2].map(|number| FinishedPlan { number, answer: PlanAnswer::RanOn }), "{case}");
+    }
+}
+
+/// Covers EXPREAD-013: the end of the session ends every plan once, and the user's expression that waited too.
+#[test]
+fn evaluate_plan_when_the_session_ends_should_end_every_plan_once() {
+    // Arrange
+    let ends =
+        [("the program ends", DebugAdapterEvent::Terminated), ("the debugger breaks down", DebugAdapterEvent::AdapterStopped { reason: "gone".to_owned() })];
+
+    for (case, end) in ends {
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+        ask_plan(&mut played, 1, "Leave()").expect("the program is paused");
+        ask_plan(&mut played, 2, "depth").expect("the program is paused");
+        played.run(|session| session.evaluate(7, "typed".to_owned(), CallFrameId::new(10))).expect("no other expression of the user is evaluated");
+
+        // Act
+        played.report(end);
+
+        // Assert
+        assert_eq!(played.finished_plans, [1, 2].map(|number| FinishedPlan { number, answer: PlanAnswer::SessionEnded }), "{case}");
+        assert_eq!(evaluated(&played), [(7, ExpressionAnswer::SessionEnded)], "{case}");
+    }
+}
+
+/// Covers IMMEDIATE-012 with EXPREAD-013: giving up the user's expression lets the plans behind it go on, and one that only waits is given up without a word to
+/// the debugger.
+#[test]
+fn cancel_expression_when_plans_wait_should_let_them_go_on() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    played.run(|session| session.evaluate(7, "Slow()".to_owned(), CallFrameId::new(10))).expect("the program is paused");
+    ask_plan(&mut played, 1, "depth").expect("the program is paused");
+    let (sequence, _) = played.receive().expect("the debugger is asked for the value");
+
+    // Act
+    let has_given_up = played.session.cancel_expression();
+    let cancelled = played.receive().map(|(_, request)| request);
+    played.deliver().expect("the request that was given up ends");
+    played.run(|session| session.evaluate(8, "typed".to_owned(), CallFrameId::new(10))).expect("the other expression was given up");
+    let has_given_up_waiting = played.session.cancel_expression();
+    let asked = answer_value(&mut played, "3");
+
+    // Assert
+    assert_eq!((has_given_up, has_given_up_waiting), (true, true));
+    assert_eq!((cancelled, asked), (Some(AdapterRequest::Cancel { request_id: sequence }), Some("depth".to_owned())));
+    assert_eq!((played.finished_plans.as_slice(), evaluated(&played), played.pending.len()), ([finished(1, "3")].as_slice(), Vec::new(), 0));
 }
 
 /// Covers DEBUGRUN-056 and AGENTS.md rule 30: a debugger that lists no call at all has told as little as one that refuses, so the session keeps why there are

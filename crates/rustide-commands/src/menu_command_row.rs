@@ -24,6 +24,8 @@ pub struct MenuCommandRow {
     pub is_available: bool,
     /// The tooltip, when the row has one of its own (GITCONFLICT-023).
     pub tooltip: Option<String>,
+    /// Whether it shows the shortcut of its command. The keys work either way.
+    pub shows_shortcut: bool,
     /// The rows of its submenu. A row that has some opens it instead of running its command (QUICKACT-007).
     pub children: Vec<MenuItem>,
 }
@@ -40,6 +42,7 @@ impl MenuCommandRow {
             is_checked: None,
             is_available: true,
             tooltip: None,
+            shows_shortcut: true,
             children: Vec::new(),
         }
     }
@@ -55,6 +58,13 @@ impl MenuCommandRow {
     #[must_use]
     pub fn with_tooltip(mut self, tooltip: String) -> Self {
         self.tooltip = Some(tooltip);
+        self
+    }
+
+    /// Returns the row as one that does not show the shortcut of its command, for a menu in which the keys do something else on some rows (VARIABLES-082).
+    #[must_use]
+    pub const fn without_shortcut(mut self) -> Self {
+        self.shows_shortcut = false;
         self
     }
 

@@ -124,6 +124,10 @@ const WINDOWS_WITHOUT_A_SESSION: &[Row] = &[
     Row::Red("view.immediate", "Immediate"),
 ];
 
+/// The rows of the submenu Watch (VARIABLES-110).
+const WATCHES: &[Row] =
+    &[Row::Red("view.watch-1", "Watch 1"), Row::Red("view.watch-2", "Watch 2"), Row::Red("view.watch-3", "Watch 3"), Row::Red("view.watch-4", "Watch 4")];
+
 /// The rows of the Windows submenu during a session (DEBUGRUN-014).
 const WINDOWS: &[Row] = &[
     Row::Red("view.breakpoints", "Breakpoints"),
@@ -135,7 +139,7 @@ const WINDOWS: &[Row] = &[
     Row::Red("view.parallel-stacks", "Parallel Stacks"),
     Row::Opens("Parallel Watch"),
     Row::Line,
-    Row::Opens("Watch"),
+    Row::Holds("Watch", WATCHES),
     Row::Red("view.autos", "Autos"),
     Row::Red("view.locals", "Locals"),
     Row::Red("view.immediate", "Immediate"),

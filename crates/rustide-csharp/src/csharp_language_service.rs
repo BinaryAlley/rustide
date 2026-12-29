@@ -467,7 +467,7 @@ impl LanguageDocument for CSharpLanguageDocument {
 
 /// Waits for `pending` and turns the host's answer into a result with `outcome`, which returns `None` for a message
 /// that is not the expected response.
-fn answer<Output: Send + 'static>(
+pub(crate) fn answer<Output: Send + 'static>(
     pending: PendingResponse,
     outcome: impl FnOnce(MessageFromHost) -> Option<Result<Output, LanguageServiceError>> + Send + 'static,
 ) -> Pin<Box<dyn Future<Output = Result<Output, LanguageServiceError>> + Send>> {

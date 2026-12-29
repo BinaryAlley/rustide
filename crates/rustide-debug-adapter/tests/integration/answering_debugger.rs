@@ -494,7 +494,7 @@ fn request_when_an_expression_is_evaluated_should_return_the_values_of_the_test_
 
 /// Returns the answer that an expression has the value `text`, which has no members.
 fn value(text: &str) -> AdapterResponse {
-    AdapterResponse::Value(EvaluatedValue { text: text.to_owned(), members: None, named_count: None })
+    AdapterResponse::Value(EvaluatedValue { text: text.to_owned(), type_name: Some(String::new()), members: None, named_count: None })
 }
 
 /// A debugger that answers by itself says of a value to which the test gave a set that its members are the variables of that set.
@@ -512,8 +512,26 @@ fn set_value_members_when_the_expression_is_evaluated_should_return_the_set_and_
     let answer = ask(&fake_adapter, &client, AdapterRequest::evaluate("gates".to_owned(), CallFrameId::new(0)));
 
     // Assert
-    let expected = EvaluatedValue { text: "Count = 2".to_owned(), members: VariableSetId::from_reference(7), named_count: Some(2) };
+    let expected =
+        EvaluatedValue { text: "Count = 2".to_owned(), type_name: Some(String::new()), members: VariableSetId::from_reference(7), named_count: Some(2) };
     assert_eq!(answer, Some(Ok(AdapterResponse::Value(expected))));
+}
+
+/// A debugger that answers by itself gives an expression that was set the new value from then on.
+#[test]
+fn request_when_an_expression_is_set_should_have_the_new_value_from_then_on() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.set_values("round", &["1", "2"]);
+    let client = fake_adapter.client();
+    let frame_id = CallFrameId::new(0);
+
+    // Act
+    let answer = ask(&fake_adapter, &client, AdapterRequest::SetExpression { expression: "round".to_owned(), value: "9".to_owned(), frame_id });
+    let after = ask(&fake_adapter, &client, AdapterRequest::evaluate("round".to_owned(), frame_id));
+
+    // Assert
+    assert_eq!((answer, after), (Some(Ok(AdapterResponse::Done)), Some(Ok(value("9")))));
 }
 
 /// A debugger that answers by itself holds back one value of an expression until the test says so, and evaluates it anew meanwhile.

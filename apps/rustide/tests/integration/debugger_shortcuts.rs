@@ -12,11 +12,12 @@ use crate::edit_shell::{EditShell, Place};
 const TEXT: &str = "one\ntwo\n";
 
 /// The second keys after Ctrl+D, with the command that each runs.
-const SECOND_KEYS: [(&str, &str); 11] = [
+const SECOND_KEYS: [(&str, &str); 12] = [
     ("b", "view.breakpoints"),
     ("s", "view.parallel-stacks"),
     ("a", "view.autos"),
     ("l", "view.locals"),
+    ("w", "view.watch-1"),
     ("i", "view.immediate"),
     ("c", "view.call-stack"),
     ("t", "view.threads"),

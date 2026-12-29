@@ -132,6 +132,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case RenameRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerRenameAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case ReadExpressionRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerReadExpressionAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case FormatRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerFormatAsync(request, cancellationToken), readsDocuments: true);
                 break;
@@ -409,6 +412,20 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new RenameOutcome.Failed(exception.Message);
         }
         output.Write(new RenameResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerReadExpressionAsync(ReadExpressionRequest request, CancellationToken cancellationToken)
+    {
+        ReadExpressionOutcome outcome;
+        try
+        {
+            outcome = await _workspace.ReadExpressionAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new ReadExpressionOutcome.Failed(exception.Message);
+        }
+        output.Write(new ReadExpressionResponse(request.RequestId, outcome));
     }
 
     private async Task AnswerFormatAsync(FormatRequest request, CancellationToken cancellationToken)

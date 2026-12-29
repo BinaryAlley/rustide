@@ -8,7 +8,7 @@ use rustide_commands::{
     AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed,
 };
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, SelectionChange, SettingsRegistry, register_column_commands,
+    CommandDispatcher, CommandHandler, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, SelectionChange, SettingsRegistry, register_column_commands, show_tool_window,
 };
 
 use crate::{
@@ -16,6 +16,8 @@ use crate::{
     variables_list::VariablesList,
     variables_service::{HEXADECIMAL, VariablesService},
     variables_window_kind::VariablesWindowKind,
+    watch_commands::{CLEAR, PASTE, REMOVE},
+    watch_number::WatchNumber,
 };
 
 /// Selects a row.
@@ -23,15 +25,15 @@ pub(crate) const SELECT_ROW: CommandId = CommandId::new("variables.select-row");
 /// Opens or closes a row.
 pub(crate) const TOGGLE_ROW: CommandId = CommandId::new("variables.toggle-row");
 /// Context menu: Copy.
-const COPY: CommandId = CommandId::new("variables.copy");
-/// Context menu: Edit Value (stage 2).
-const EDIT_VALUE: CommandId = CommandId::new("variables.edit-value");
+pub(crate) const COPY: CommandId = CommandId::new("variables.copy");
+/// Context menu: Edit Value.
+pub(crate) const EDIT_VALUE: CommandId = CommandId::new("variables.edit-value");
 /// Context menu: Copy Value.
 const COPY_VALUE: CommandId = CommandId::new("variables.copy-value");
-/// Context menu: Add Watch (stage 2).
+/// Context menu: Add Watch.
 const ADD_WATCH: CommandId = CommandId::new("variables.add-watch");
 /// Context menu: Select All.
-const SELECT_ALL: CommandId = CommandId::new("variables.select-all");
+pub(crate) const SELECT_ALL: CommandId = CommandId::new("variables.select-all");
 /// Context menu: Insert Conditional Breakpoint (stage 3).
 const INSERT_CONDITIONAL_BREAKPOINT: CommandId = CommandId::new("variables.insert-conditional-breakpoint");
 /// Context menu: Insert Tracepoint (stage 3).
@@ -72,7 +74,7 @@ const RUNS_AND_READS_PROGRAM: AgentAccess =
 /// The argument that names a window.
 const WINDOW_PARAMETER: CommandParameter = CommandParameter {
     name: "window",
-    description: "The window: locals or autos. Without it, the one that was used last.",
+    description: "The window: locals, autos, or watch-1 to watch-4. Without it, the one that was used last.",
     kind: ParameterKind::Text,
     is_required: false,
 };
@@ -80,7 +82,7 @@ const WINDOW_PARAMETER: CommandParameter = CommandParameter {
 /// The argument that names a row.
 const ROW_PARAMETER: CommandParameter = CommandParameter {
     name: "row",
-    description: "The id of a row, as the state debug.locals, debug.autos or debug.value-at-pointer has it. It has to be given.",
+    description: "The id of a row, as the state of its window, such as debug.locals, or debug.value-at-pointer has it. It has to be given.",
     kind: ParameterKind::Text,
     is_required: false,
 };
@@ -88,13 +90,29 @@ const ROW_PARAMETER: CommandParameter = CommandParameter {
 /// The argument that names a window or the box, for the command that opens rows of both.
 const LIST_PARAMETER: CommandParameter = CommandParameter {
     name: "window",
-    description: "Where the row is: locals or autos, or value for the box with the value at the pointer. Without it, the window that was used last.",
+    description: "Where the row is: locals, autos, or watch-1 to watch-4, or value for the box with the value at the pointer. Without it, the window that was used last.",
     kind: ParameterKind::Text,
     is_required: false,
 };
 
 /// The input of the commands for what is selected.
-const WINDOW_PARAMETERS: &[CommandParameter] = &[WINDOW_PARAMETER];
+pub(crate) const WINDOW_PARAMETERS: &[CommandParameter] = &[WINDOW_PARAMETER];
+
+/// The argument that names the row whose value is changed or whose expression is watched.
+const CHOSEN_ROW_PARAMETER: CommandParameter =
+    CommandParameter { name: "row", description: "The id of a row, as the state of its window has it. Without it, the selected one.", ..ROW_PARAMETER };
+
+/// The inputs of [`EDIT_VALUE`].
+const EDIT_PARAMETERS: &[CommandParameter] = &[
+    CHOSEN_ROW_PARAMETER,
+    CommandParameter {
+        name: "text",
+        description: "What stands in the text box, with the caret at its end: an expression. Without it, the whole value, selected.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    WINDOW_PARAMETER,
+];
 
 /// The inputs of [`TOGGLE_ROW`].
 const ROW_PARAMETERS: &[CommandParameter] = &[ROW_PARAMETER, LIST_PARAMETER];
@@ -119,6 +137,7 @@ const SELECT_PARAMETERS: &[CommandParameter] = &[
 pub(crate) fn register_commands(app: &mut App, service: &Entity<VariablesService>) -> Result<(), CommandError> {
     register_row_commands(app, service)?;
     register_copy_commands(app, service)?;
+    register_value_commands(app, service)?;
     let toggle: CommandHandler = Rc::new(|_, handler_app| {
         let is_on = SettingsRegistry::get(handler_app, &HEXADECIMAL);
         SettingsRegistry::set(handler_app, &HEXADECIMAL, !is_on);
@@ -132,10 +151,8 @@ pub(crate) fn register_commands(app: &mut App, service: &Entity<VariablesService
 }
 
 /// Returns the commands of the stages that come later. Those that will run code of the program or change what it does name the permissions that this needs.
-fn later_commands() -> [Command; 13] {
+fn later_commands() -> [Command; 11] {
     [
-        Command::new(EDIT_VALUE, "Edit Value").with_agent_access(RUNS_AND_READS_PROGRAM),
-        Command::new(ADD_WATCH, "Add Watch").with_agent_access(RUNS_AND_READS_PROGRAM),
         Command::new(INSERT_CONDITIONAL_BREAKPOINT, "Insert Conditional Breakpoint").with_agent_access(RUNS_AND_READS_PROGRAM),
         Command::new(INSERT_TRACEPOINT, "Insert Tracepoint").with_agent_access(RUNS_AND_READS_PROGRAM),
         Command::new(BREAK_WHEN_VALUE_CHANGES, "Break When Value Changes").with_agent_access(RUNS_AND_READS_PROGRAM),
@@ -151,18 +168,45 @@ fn later_commands() -> [Command; 13] {
     ]
 }
 
+/// Registers the commands that change the value of a row and watch its expression (VARIABLES-082, VARIABLES-133).
+fn register_value_commands(app: &mut App, service: &Entity<VariablesService>) -> Result<(), CommandError> {
+    let edit = acting(service, |this, kind, arguments, context| this.edit_value(kind, arguments.get("row"), arguments.get("text"), context));
+    let edit_command = Command::new(EDIT_VALUE, "Edit Value").with_parameters(EDIT_PARAMETERS).with_agent_access(RUNS_AND_READS_PROGRAM);
+    CommandDispatcher::register(app, edit_command.with_shortcut("F2").with_shortcut_context(VARIABLES_KEY_CONTEXT), Some(edit))?;
+    let watching = service.clone();
+    let add: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let added = watching.update(handler_app, |this, context| {
+            let number = this.add_watch_of_row(window_argument(this, arguments)?, arguments.get("row"), context)?;
+            Ok::<_, String>(this.watches.services.as_ref().map(|services| (services.docking.clone(), number)))
+        });
+        // The windows are shown while nothing of theirs is being changed.
+        added?.map_or(Ok(()), |(docking, number)| show_tool_window(&docking, number.tool_window(), handler_app))
+    });
+    let add_command = Command::new(ADD_WATCH, "Add Watch").with_icon("quick-watch").with_parameters(&[CHOSEN_ROW_PARAMETER, WINDOW_PARAMETER]);
+    CommandDispatcher::register(app, add_command.with_agent_access(RUNS_AND_READS_PROGRAM), Some(add))
+}
+
+/// Returns the window that the arguments name, or the one of `service` that was used last.
+///
+/// # Errors
+///
+/// Returns that there is no such window.
+fn window_argument(service: &VariablesService, arguments: &CommandArguments) -> Result<VariablesWindowKind, String> {
+    arguments.get("window").map_or_else(
+        || Ok(service.last_used()),
+        |name| VariablesWindowKind::from_name(name).ok_or_else(|| format!("window must be locals or autos, or watch-1 to watch-4, not \"{name}\".")),
+    )
+}
+
 /// Returns a handler that does `work` on `service` with the window that the arguments name and the arguments.
-fn acting(
+pub(crate) fn acting(
     service: &Entity<VariablesService>,
     work: impl Fn(&mut VariablesService, VariablesWindowKind, &CommandArguments, &mut Context<'_, VariablesService>) -> Result<(), String> + 'static,
 ) -> CommandHandler {
     let acted_on = service.clone();
     Rc::new(move |arguments, handler_app| {
         acted_on.update(handler_app, |this, context| {
-            let kind = match arguments.get("window") {
-                Some(name) => VariablesWindowKind::from_name(name).ok_or_else(|| format!("window must be locals or autos, not \"{name}\"."))?,
-                None => this.last_used(),
-            };
+            let kind = window_argument(this, arguments)?;
             work(this, kind, arguments, context)
         })
     })
@@ -183,7 +227,9 @@ fn register_row_commands(app: &mut App, service: &Entity<VariablesService>) -> R
     let toggle: CommandHandler = Rc::new(move |arguments, handler_app| {
         toggled.update(handler_app, |this, context| {
             let list = match arguments.get("window") {
-                Some(name) => VariablesList::from_name(name).ok_or_else(|| format!("window must be locals, autos or value, not \"{name}\"."))?,
+                Some(name) => {
+                    VariablesList::from_name(name).ok_or_else(|| format!("window must be locals, autos, watch-1 to watch-4, or value, not \"{name}\"."))?
+                }
                 None => this.last_used().into(),
             };
             this.toggle(list, row_argument(arguments)?, context)
@@ -212,16 +258,35 @@ fn register_copy_commands(app: &mut App, service: &Entity<VariablesService>) -> 
     CommandDispatcher::register(app, select_command, Some(select_all))
 }
 
-/// Returns the context menu of the windows as it is now (VARIABLES-032).
-pub(crate) fn context_menu(service: &VariablesService, kind: VariablesWindowKind) -> Vec<MenuItem> {
-    let in_this_window = |id: CommandId| MenuItem::CommandRow(MenuCommandRow::new(id).with_argument("window", kind.name()));
-    vec![
-        in_this_window(COPY),
+/// Returns the context menu of the window `kind` as it is now (VARIABLES-032), with three rows more in a Watch (VARIABLES-094).
+pub(crate) fn context_menu(service: &VariablesService, kind: VariablesWindowKind, app: &App) -> Vec<MenuItem> {
+    let row = |id: CommandId| MenuCommandRow::new(id).with_argument("window", kind.name());
+    let in_this_window = |id: CommandId| MenuItem::CommandRow(row(id));
+    let in_watch = |id: CommandId, label: &'static str, can_be_done: fn(&VariablesService, WatchNumber) -> bool| {
+        kind.watch().map(|number| MenuItem::CommandRow(row(id).with_label(label).available_when(!service.watches.is_locked && can_be_done(service, number))))
+    };
+    let view = service.view(kind);
+    let selected = view.selection.current_selected(&view.rows);
+    let can_edit = selected.is_some_and(|key| service.can_edit_value(kind, key, app).unwrap_or(false));
+    let can_watch = !service.watches.is_locked && selected.and_then(|key| view.rows.row_of(key)).is_some_and(|chosen| chosen.expression().is_some());
+    let mut items = vec![in_this_window(COPY)];
+    items.extend(in_watch(PASTE, "Paste", |_, _| true));
+    items.extend([
         MenuItem::Separator,
-        MenuItem::Command(EDIT_VALUE),
+        MenuItem::CommandRow(row(EDIT_VALUE).available_when(can_edit).without_shortcut()),
         in_this_window(COPY_VALUE),
-        MenuItem::Command(ADD_WATCH),
-        in_this_window(SELECT_ALL),
+        MenuItem::CommandRow(row(ADD_WATCH).available_when(can_watch)),
+    ]);
+    items.extend(in_watch(REMOVE, "Delete Watch", VariablesService::has_selected_watch));
+    items.push(in_this_window(SELECT_ALL));
+    items.extend(in_watch(CLEAR, "Clear All", |shown, number| !shown.watches.lists.of(number).is_empty()));
+    items.extend(rows_of_all_windows(service.is_hexadecimal(), kind));
+    items
+}
+
+/// Returns the rows of the context menu below those for the selected rows, which are the same in every window but for the window `kind` that they act on.
+fn rows_of_all_windows(is_hexadecimal: bool, kind: VariablesWindowKind) -> [MenuItem; 14] {
+    [
         MenuItem::Separator,
         MenuItem::Command(INSERT_CONDITIONAL_BREAKPOINT),
         MenuItem::Command(INSERT_TRACEPOINT),
@@ -231,9 +296,9 @@ pub(crate) fn context_menu(service: &VariablesService, kind: VariablesWindowKind
         MenuItem::Command(SHOW_ONLY_PINNED),
         MenuItem::Command(SHOW_PINNED_NAMES),
         MenuItem::Separator,
-        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_HEXADECIMAL).with_check_mark(service.is_hexadecimal())),
+        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_HEXADECIMAL).with_check_mark(is_hexadecimal)),
         MenuItem::Separator,
-        in_this_window(COLLAPSE_PARENT),
+        MenuItem::CommandRow(MenuCommandRow::new(COLLAPSE_PARENT).with_argument("window", kind.name())),
         MenuItem::Separator,
         MenuItem::Command(GO_TO_SOURCE),
     ]
@@ -244,6 +309,6 @@ pub(crate) fn context_menu(service: &VariablesService, kind: VariablesWindowKind
 /// # Errors
 ///
 /// Returns that none is given.
-fn row_argument(arguments: &CommandArguments) -> Result<&str, String> {
+pub(crate) fn row_argument(arguments: &CommandArguments) -> Result<&str, String> {
     arguments.get("row").ok_or_else(|| "The argument row is missing.".to_owned())
 }

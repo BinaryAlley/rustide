@@ -104,6 +104,15 @@ pub enum AdapterRequest {
         /// What the value is for, as the protocol names it.
         context: String,
     },
+    /// Gives something in a frame of a paused thread a new value, which can run code of the program.
+    SetExpression {
+        /// What is set, in the language of the program.
+        expression: String,
+        /// The new value, an expression too.
+        value: String,
+        /// The frame whose names both can use.
+        frame_id: CallFrameId,
+    },
     /// Says which breakpoints a source file has. They take the place of all that the debugger was told for the file before.
     SetBreakpoints {
         /// The file.
@@ -172,6 +181,7 @@ impl AdapterRequest {
             Self::Scopes { .. } => "scopes",
             Self::Variables { .. } => "variables",
             Self::Evaluate { .. } => "evaluate",
+            Self::SetExpression { .. } => "setExpression",
             Self::SetBreakpoints { .. } => "setBreakpoints",
             Self::SetExceptionBreakpoints { .. } => "setExceptionBreakpoints",
             Self::Disconnect { .. } => "disconnect",
@@ -187,6 +197,7 @@ impl AdapterRequest {
     pub(crate) fn check_evaluated_texts(&self) -> Result<(), EvaluatedTextError> {
         match self {
             Self::Evaluate { expression, .. } => check_evaluated_text(expression),
+            Self::SetExpression { expression, value, .. } => check_evaluated_text(expression).and_then(|()| check_evaluated_text(value)),
             Self::SetBreakpoints { breakpoints, .. } => {
                 breakpoints.iter().filter_map(|breakpoint| breakpoint.condition.as_deref()).try_for_each(check_evaluated_text)
             }

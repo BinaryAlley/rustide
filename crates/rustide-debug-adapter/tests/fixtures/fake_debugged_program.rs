@@ -1,6 +1,7 @@
 //! The [`FakeDebuggedProgram`] type.
 
 use std::{
+    collections::VecDeque,
     fmt, mem,
     sync::{
         Arc,
@@ -259,6 +260,7 @@ fn answer(
         }
         AdapterRequest::Variables { set, first, count } => list_variables(process, behavior, sequence, (set.get(), *first, *count), program),
         AdapterRequest::Evaluate { expression, .. } => evaluate(process, behavior, sequence, expression, program),
+        AdapterRequest::SetExpression { expression, value, .. } => set_value(process, behavior, sequence, (expression, value)),
         AdapterRequest::SetBreakpoints { source, breakpoints } => take_breakpoints(process, sequence, (source, breakpoints), program),
         AdapterRequest::Disconnect { .. } => {
             process.respond(sequence, command, &json!({})).ok()?;
@@ -347,6 +349,12 @@ fn evaluate(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, se
         Some(value) => process.respond(sequence, "evaluate", &answer(value)).ok(),
         None => process.refuse(sequence, "evaluate", "error: the expression has no value here").ok(),
     }
+}
+
+/// Answers the request `sequence`, which sets `expression` to `value`, and has `behavior` give that value from now on.
+fn set_value(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, sequence: u64, (expression, value): (&str, &str)) -> Option<()> {
+    behavior.lock().values.insert(expression.to_owned(), VecDeque::from([value.to_owned()]));
+    process.respond(sequence, "setExpression", &json!({"value": value})).ok()
 }
 
 /// Returns the value that `behavior` has for `expression` now, and goes on to the next one when there is one.

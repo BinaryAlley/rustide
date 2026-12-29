@@ -1,4 +1,5 @@
-//! Finds the value that a name in a C# text stands for while a program is paused (VARIABLES-101, VARIABLES-102).
+//! Finds the value that a name in a C# text stands for while a program is paused (VARIABLES-101, VARIABLES-102), and the expression that
+//! ends with a name (VARIABLES-134).
 
 use std::ops::Range;
 
@@ -74,6 +75,34 @@ pub(crate) fn named_value(snapshot: &TextSnapshot, position: ByteOffset, stateme
     let is_this = chain.root.kind() == "this";
     let root = root_of(snapshot, &path, chain.names.first().filter(|_| !is_this).map(String::as_str), Pause { function: paused_in, statement })?;
     Some(NamedValue { range: ByteOffset::new(chain.start)..ByteOffset::new(path.get(target)?.node.end_byte()), names: chain.names, root })
+}
+
+/// Returns where the expression is that ends with the name at `position` of `snapshot`, with all that stands before it, or `None` when no name of a value is
+/// there.
+pub(crate) fn expression_at(snapshot: &TextSnapshot, position: ByteOffset) -> Option<Range<ByteOffset>> {
+    let tree = parse_text(tree_sitter_c_sharp::LANGUAGE, &CSharpSyntaxExtension, snapshot)?;
+    let path = path_to(&tree, position)?;
+    let target = expression_of_name(&path)?;
+    let mut first = target;
+    // What stands behind a question mark goes on from what is before it, which is in the access around it.
+    while begins_behind_question_mark(path.get(first)?.node) {
+        let is_access = |index: &usize| path.get(*index).is_some_and(|step| step.node.kind() == "conditional_access_expression");
+        let is_behind = |index: &usize| path.get(index.saturating_add(1)).is_some_and(|below| below.field != Some("condition"));
+        first = (0..first).rev().find(|index| is_access(index) && is_behind(index))?;
+    }
+    Some(ByteOffset::new(path.get(first)?.node.start_byte())..ByteOffset::new(path.get(target)?.node.end_byte()))
+}
+
+/// Returns whether `node` begins with a member or an element of what stands before a question mark.
+fn begins_behind_question_mark(node: Node<'_>) -> bool {
+    let mut first = Some(node);
+    while let Some(part) = first {
+        if matches!(part.kind(), "member_binding_expression" | "element_binding_expression") {
+            return true;
+        }
+        first = part.child(0);
+    }
+    false
 }
 
 /// Where the program is paused.

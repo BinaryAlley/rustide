@@ -5,8 +5,8 @@ use crate::{
     CompletionRequest, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest,
     DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, FindReferencesRequest, FormatRequest,
     HighlightSymbolRequest, InheritanceMarginRequest, ListProjectKindsRequest, OpenWorkspaceRequest, QuickActionChangesRequest, QuickActionsRequest,
-    ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SourceFilesAddedNotification, SourceFilesChangedNotification,
-    SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
+    ReadExpressionRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SourceFilesAddedNotification,
+    SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.
@@ -65,6 +65,8 @@ pub enum MessageToHost {
     RenamePlacesRequest(RenamePlacesRequest),
     /// See [`RenameRequest`].
     RenameRequest(RenameRequest),
+    /// See [`ReadExpressionRequest`].
+    ReadExpressionRequest(ReadExpressionRequest),
     /// See [`FormatRequest`].
     FormatRequest(FormatRequest),
     /// See [`BuildSolutionRequest`].

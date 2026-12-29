@@ -107,6 +107,11 @@ pub(crate) fn register_editor_context_menu(app: &mut App) -> Result<(), CommandE
 /// a feature gives them for the active document (GITLINK-025). Without such a feature the submenu is empty and marked as not implemented.
 pub const EDITOR_GIT_ROWS: &str = "editor.context-menu.git";
 
+/// The rows of the editor's context menu that are there while a program is debugged, directly above Run To Cursor, as an identifier for
+/// [`register_menu_group_rows`](rustide_user_interface::register_menu_group_rows): the feature with the watches gives them (VARIABLES-081). A separator is
+/// below them while there are any.
+pub const EDITOR_WATCH_ROWS: &str = "editor.context-menu.watch";
+
 /// Returns the rows of the editor's context menu, as the capture shows them without the Copilot row (EDCTX-001, EDCTX-002). In a comparison they begin with
 /// what can be done with the difference that has the caret (COMPARE-085).
 pub(crate) fn editor_context_menu(app: &App) -> Vec<MenuItem> {
@@ -134,6 +139,12 @@ pub(crate) fn editor_context_menu(app: &App) -> Vec<MenuItem> {
         MenuItem::Separator,
         MenuItem::Submenu { label: "Breakpoint", items: Vec::new() },
         MenuItem::Separator,
+    ]);
+    let watch_rows = menu_group_rows(EDITOR_WATCH_ROWS, app).unwrap_or_default();
+    let has_watch_rows = !watch_rows.is_empty();
+    rows.extend(watch_rows);
+    rows.extend(has_watch_rows.then_some(MenuItem::Separator));
+    rows.extend([
         MenuItem::Command(CommandId::new(RUN_TO_CURSOR)),
         MenuItem::Command(CommandId::new(FORCE_RUN_TO_CURSOR)),
         MenuItem::Separator,

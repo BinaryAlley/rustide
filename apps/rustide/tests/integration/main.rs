@@ -173,6 +173,7 @@ mod variables_limits_shell;
 mod variables_of_paused_programs;
 mod view_submenus;
 mod visible_build;
+mod watches_and_agents;
 mod window_menu;
 mod windows_of_test_runs;
 mod withheld_states_and_settings;

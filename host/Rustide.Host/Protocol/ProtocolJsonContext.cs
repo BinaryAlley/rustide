@@ -15,7 +15,8 @@ namespace Rustide.Host.Protocol;
     RespectRequiredConstructorParameters = true,
     AllowOutOfOrderMetadataProperties = true,
     AllowDuplicateProperties = false,
-    NumberHandling = JsonNumberHandling.Strict)]
+    NumberHandling = JsonNumberHandling.Strict,
+    MaxDepth = MessageCodec.MaximumDepth)]
 [JsonSerializable(typeof(HostReadyNotification))]
 [JsonSerializable(typeof(ProjectEvaluatedNotification))]
 [JsonSerializable(typeof(EvaluateProjectsResponse))]
@@ -60,6 +61,8 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(RenamePlacesResponse))]
 [JsonSerializable(typeof(RenameRequest))]
 [JsonSerializable(typeof(RenameResponse))]
+[JsonSerializable(typeof(ReadExpressionRequest))]
+[JsonSerializable(typeof(ReadExpressionResponse))]
 [JsonSerializable(typeof(FormatRequest))]
 [JsonSerializable(typeof(FormatResponse))]
 [JsonSerializable(typeof(FindReferencesRequest))]
@@ -139,6 +142,18 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(RenameOutcome.TooMany), TypeInfoPropertyName = "RenameOutcomeTooMany")]
 [JsonSerializable(typeof(RenameOutcome.Cancelled), TypeInfoPropertyName = "RenameOutcomeCancelled")]
 [JsonSerializable(typeof(RenameOutcome.Failed), TypeInfoPropertyName = "RenameOutcomeFailed")]
+[JsonSerializable(typeof(ReadExpressionOutcome.Readable), TypeInfoPropertyName = "ReadExpressionOutcomeReadable")]
+[JsonSerializable(typeof(ReadExpressionOutcome.NotEvaluable), TypeInfoPropertyName = "ReadExpressionOutcomeNotEvaluable")]
+[JsonSerializable(typeof(ReadExpressionOutcome.Wrong), TypeInfoPropertyName = "ReadExpressionOutcomeWrong")]
+[JsonSerializable(typeof(ReadExpressionOutcome.UnknownPlace), TypeInfoPropertyName = "ReadExpressionOutcomeUnknownPlace")]
+[JsonSerializable(typeof(ReadExpressionOutcome.Cancelled), TypeInfoPropertyName = "ReadExpressionOutcomeCancelled")]
+[JsonSerializable(typeof(ReadExpressionOutcome.Failed), TypeInfoPropertyName = "ReadExpressionOutcomeFailed")]
+[JsonSerializable(typeof(EvaluationStep.Ask), TypeInfoPropertyName = "EvaluationStepAsk")]
+[JsonSerializable(typeof(EvaluationStep.Constant), TypeInfoPropertyName = "EvaluationStepConstant")]
+[JsonSerializable(typeof(EvaluationStep.IsNull), TypeInfoPropertyName = "EvaluationStepIsNull")]
+[JsonSerializable(typeof(EvaluationStep.Length), TypeInfoPropertyName = "EvaluationStepLength")]
+[JsonSerializable(typeof(EvaluationStep.Choose), TypeInfoPropertyName = "EvaluationStepChoose")]
+[JsonSerializable(typeof(EvaluationStep.Set), TypeInfoPropertyName = "EvaluationStepSet")]
 [JsonSerializable(typeof(FormatScope.Typed), TypeInfoPropertyName = "FormatScopeTyped")]
 [JsonSerializable(typeof(FormatScope.Document), TypeInfoPropertyName = "FormatScopeDocument")]
 [JsonSerializable(typeof(FormatScope.Range), TypeInfoPropertyName = "FormatScopeRange")]

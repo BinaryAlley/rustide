@@ -12,6 +12,12 @@ namespace Rustide.Host.Protocol;
 /// </summary>
 internal static class MessageCodec
 {
+    /// <summary>
+    /// The most lists and objects that lie inside each other in a message that is written: three for each step of the deepest plan of an expression, and some for
+    /// the message around it (EXPREAD-013). A message that is read has no plan, and the reader refuses more than its own 64.
+    /// </summary>
+    public const int MaximumDepth = 320;
+
     // JSON escapes only what it must, as the Rust side does: non-ASCII text is written as UTF-8, not as \u escapes.
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -45,6 +51,7 @@ internal static class MessageCodec
             QuickActionChangesResponse => ("quickActionChangesResponse", ProtocolJsonContext.Default.QuickActionChangesResponse),
             RenamePlacesResponse => ("renamePlacesResponse", ProtocolJsonContext.Default.RenamePlacesResponse),
             RenameResponse => ("renameResponse", ProtocolJsonContext.Default.RenameResponse),
+            ReadExpressionResponse => ("readExpressionResponse", ProtocolJsonContext.Default.ReadExpressionResponse),
             FormatResponse => ("formatResponse", ProtocolJsonContext.Default.FormatResponse),
             ReferencesFoundNotification => ("referencesFoundNotification", ProtocolJsonContext.Default.ReferencesFoundNotification),
             FindReferencesResponse => ("findReferencesResponse", ProtocolJsonContext.Default.FindReferencesResponse),
@@ -113,6 +120,7 @@ internal static class MessageCodec
                 "quickActionChangesRequest" => body.Deserialize(ProtocolJsonContext.Default.QuickActionChangesRequest),
                 "renamePlacesRequest" => body.Deserialize(ProtocolJsonContext.Default.RenamePlacesRequest),
                 "renameRequest" => body.Deserialize(ProtocolJsonContext.Default.RenameRequest),
+                "readExpressionRequest" => body.Deserialize(ProtocolJsonContext.Default.ReadExpressionRequest),
                 "formatRequest" => body.Deserialize(ProtocolJsonContext.Default.FormatRequest),
                 "findReferencesRequest" => body.Deserialize(ProtocolJsonContext.Default.FindReferencesRequest),
                 "referencesTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.ReferencesTakenNotification),

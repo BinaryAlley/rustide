@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::node_numbers::NodeId;
+use crate::{node_numbers::NodeId, watch_lists::WatchPlace};
 
 /// How many members are fetched at once (VARIABLES-061).
 pub(crate) const PART: u32 = 100;
@@ -37,4 +37,13 @@ impl MemberList {
     pub(crate) fn needs_more(&self, parts: u32) -> bool {
         !self.is_asked && self.failure.is_none() && (!self.is_listed || (self.has_more && self.parts < parts))
     }
+}
+
+/// The value whose members the debugger is asked for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MemberOwner {
+    /// The value.
+    pub(crate) id: NodeId,
+    /// The watch that it belongs to; `None` for a variable of the frame or what is inside of one.
+    pub(crate) watch: Option<WatchPlace>,
 }

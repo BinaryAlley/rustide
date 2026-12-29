@@ -61,6 +61,9 @@ project, 2026-12-19).
   solutions in the folder together. It is the one thing in `.rt` that a user would miss: after a crash it can hold the
   only copy of a text. So Rustide itself never clears it away, and SOLSTATE-005 does not hold for it: what is in it is
   checked by its own length and checksum, and can only become a file of this solution's folder (decision).
+- **SOLSTATE-011** (stage 2) — **The expressions of the Watch windows are in `watches.json`** (decision, 2026-12-29), each with its window, as
+  [../debugger/variables.md](../debugger/variables.md) says (VARIABLES-090, VARIABLES-119, VARIABLES-129). They are written after each change. An entry that makes no sense and what is
+  beyond the limits is left out, and the rest comes back.
 
 ### Open documents
 

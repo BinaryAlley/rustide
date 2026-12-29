@@ -71,6 +71,10 @@ impl StructureProvider for FakeStructureProvider {
         names.iter().all(|name| !name.is_empty()).then(|| NamedValue { range: at(first)..at(end), names, root })
     }
 
+    fn expression_at(&self, snapshot: &TextSnapshot, position: ByteOffset) -> Option<Range<ByteOffset>> {
+        self.named_value(snapshot, position, position).map(|value| value.range)
+    }
+
     fn comment_lines(&self, snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {
         let mut lines = Vec::new();
         for line in (0..snapshot.line_count()).map(LineIndex::new) {

@@ -281,6 +281,7 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`OptionsSetting::harmless_for_agents`). All others are for the user only.
 - **Configuration folder**: the folder of the user's account that holds the settings file and the window layout
   (`configuration_folder`).
+- **Watch**: an expression that the user keeps in one of the windows Watch 1 to Watch 4 (`WatchNumber`), whose value is shown at every pause (`Watch`). A folder watch is something else.
 - **Folder watch**: what reports changes on disk to all of Rustide, whichever program makes them (`FolderWatch`). The
   folders it watches are **followed**, each as deep as its **depth** says (`FolderDepth`): alone or with its subfolders.
 - **Lost changes**: changes on disk that could not be reported one by one, because there were too many at once
@@ -524,6 +525,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Value at the pointer**: the value of the variable or member that the text at the pointer or the caret names while the
   program is paused, in a box in the editor (`PointedValues`, `PointedValue`). The expression that names it is a
   `NamedValue`: the names from a variable, or from a member of `this`, on to the one that is pointed at.
+- **Plan**: the steps by which the debugger evaluates an expression, or sets something (`EvaluationStep`). The language
+  service makes it, and the session has it carried out (`DebugSession::evaluate_plan`). Plans and the user's expression run
+  one after the other, and each plan ends once, as a `FinishedPlan` with a `PlanAnswer`.
+- **Expression reader**: what a language offers so that an expression that the user typed is read before the debugger gets
+  it (`ExpressionReader`). Its answer has the **facts** of the expression (`ExpressionFacts`) and the plan. An expression is
+  **plain** when its syntax alone shows that the debugger can evaluate it as typed (`PlainSyntax`).
 - **Sheet**: the text of the Immediate window (`Sheet`): **inputs**, each a line that was run in the paused program, with
   the lines of its answer below it, and the **last line**, which a person types in. The **history** has the inputs of the
   person (`InputHistory`).

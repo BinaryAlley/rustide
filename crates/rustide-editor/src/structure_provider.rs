@@ -59,4 +59,11 @@ pub trait StructureProvider: Send + Sync {
     fn named_value(&self, _snapshot: &TextSnapshot, _position: ByteOffset, _statement: ByteOffset) -> Option<NamedValue> {
         None
     }
+
+    /// Returns where the expression is that ends with the name at `position` of `snapshot`, with all that stands before it, such as `basket.Get(1).Label` on
+    /// `Label`, or `None` when no name of a value is there, or when the provider knows none of this language (VARIABLES-134). It may parse the whole text for
+    /// this: it is asked on a background thread, when the user wants to watch what is at the caret.
+    fn expression_at(&self, _snapshot: &TextSnapshot, _position: ByteOffset) -> Option<Range<ByteOffset>> {
+        None
+    }
 }

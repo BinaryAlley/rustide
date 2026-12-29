@@ -63,6 +63,10 @@ fn serialize_when_called_should_produce_the_wire_format() {
             AdapterRequest::Evaluate { expression: "cart.Count".to_owned(), frame_id: CallFrameId::new(3), context: "watch".to_owned() },
             r#"{"command":"evaluate","arguments":{"expression":"cart.Count","frameId":3,"context":"watch"}}"#,
         ),
+        (
+            AdapterRequest::SetExpression { expression: "cart.Count".to_owned(), value: "count + 1".to_owned(), frame_id: CallFrameId::new(3) },
+            r#"{"command":"setExpression","arguments":{"expression":"cart.Count","value":"count + 1","frameId":3}}"#,
+        ),
         (AdapterRequest::Disconnect { should_end_program: true }, r#"{"command":"disconnect","arguments":{"terminateDebuggee":true}}"#),
         (AdapterRequest::Cancel { request_id: 12 }, r#"{"command":"cancel","arguments":{"requestId":12}}"#),
     ];
@@ -116,6 +120,7 @@ fn command_when_called_should_return_the_name_that_is_written() {
         AdapterRequest::ExceptionInfo { thread_id },
         AdapterRequest::Variables { set: VariableSetId::from_reference(1).expect("a reference that is not zero names a set"), first: 0, count: 0 },
         AdapterRequest::evaluate("cart.Count".to_owned(), CallFrameId::new(0)),
+        AdapterRequest::SetExpression { expression: "count".to_owned(), value: "1".to_owned(), frame_id: CallFrameId::new(0) },
         AdapterRequest::Disconnect { should_end_program: false },
         AdapterRequest::Cancel { request_id: 1 },
     ];

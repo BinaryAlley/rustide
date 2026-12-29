@@ -11,8 +11,13 @@ const FORMAT: u64 = 1;
 const LENGTH_LIMIT: u64 = 16 * 1_048_576;
 
 /// Returns the list in the file `file_name` of `folder`, which has to be of `kind` and to have the list as `field`, or `None` when there is none like that.
-pub(crate) fn read_list(folder: &SolutionStateFolder, file_name: &str, (kind, field): (&str, &str)) -> Option<Vec<Value>> {
-    let mut content = serde_json::from_slice::<Value>(&folder.read_at_most(&StateFileName::try_new(file_name).ok()?, LENGTH_LIMIT)?).ok()?;
+pub(crate) fn read_list(folder: &SolutionStateFolder, file_name: &str, kind: (&str, &str)) -> Option<Vec<Value>> {
+    read_list_at_most(folder, file_name, kind, LENGTH_LIMIT)
+}
+
+/// Returns what [`read_list`] does, for a file whose content can have `length_limit` bytes.
+pub(crate) fn read_list_at_most(folder: &SolutionStateFolder, file_name: &str, (kind, field): (&str, &str), length_limit: u64) -> Option<Vec<Value>> {
+    let mut content = serde_json::from_slice::<Value>(&folder.read_at_most(&StateFileName::try_new(file_name).ok()?, length_limit)?).ok()?;
     if content.get("kind")?.as_str()? != kind || content.get("format")?.as_u64()? != FORMAT {
         return None;
     }

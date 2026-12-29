@@ -28,6 +28,16 @@ fn command_ids_when_rows_have_arguments_should_list_their_commands() {
     assert_eq!((is_implemented(true), is_implemented(false)), (true, false));
 }
 
+/// Covers VARIABLES-082: a row shows the shortcut of its command unless it was made without.
+#[test]
+fn without_shortcut_when_called_should_hide_the_shortcut() {
+    // Act
+    let row = MenuCommandRow::new(CommandId::new("variables.edit-value"));
+
+    // Assert
+    assert_eq!((row.shows_shortcut, row.without_shortcut().shows_shortcut), (true, false));
+}
+
 #[test]
 fn shown_label_when_the_row_has_labels_should_prefer_the_one_made_while_running() {
     // Arrange

@@ -2,7 +2,7 @@
 
 use rustide_debug_adapter::OutputCategory;
 
-use crate::{DebugSessionEvent, PendingDebugAnswer};
+use crate::{DebugSessionEvent, FinishedPlan, PendingDebugAnswer};
 
 /// What followed from one thing that a [`crate::DebugSession`] took: what happened in the session, and the answers of the debugger that the session now
 /// waits for.
@@ -11,6 +11,8 @@ use crate::{DebugSessionEvent, PendingDebugAnswer};
 pub struct DebugSessionStep {
     /// What happened, in order.
     pub events: Vec<DebugSessionEvent>,
+    /// The plans that ended, in order: each that [`crate::DebugSession::evaluate_plan`] has taken comes here exactly once.
+    pub finished_plans: Vec<FinishedPlan>,
     /// The answers the session waits for. Whoever owns the session waits for each and hands it to [`crate::DebugSession::handle_answer`]; dropping one tells
     /// the debugger that its request is not wanted any more (DEBUGRUN-027).
     pub pending: Vec<PendingDebugAnswer>,

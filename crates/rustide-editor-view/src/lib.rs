@@ -191,7 +191,7 @@ pub use completion_words::{is_name_character, opens_after_deleting, opens_after_
 pub use difference_actions::DifferenceAction;
 pub use earlier_text::{EarlierText, MAXIMUM_COMPARED_BYTES, SameVersionCheck, VersionReading, VersionWithoutText};
 pub use editor_commands::editor_of;
-pub use editor_context_menu::EDITOR_GIT_ROWS;
+pub use editor_context_menu::{EDITOR_GIT_ROWS, EDITOR_WATCH_ROWS};
 pub use editor_view::EditorView;
 pub use embedded_box::{EmbeddedBox, EmbeddedBoxFinisher};
 pub use embedded_drag::EmbeddedResize;

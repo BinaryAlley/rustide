@@ -816,6 +816,10 @@ const HARMLESS: &[&str] = &[
     "view.toolbar-standard",
     "view.toolbar-text-editor",
     "view.toolbox",
+    "view.watch-1",
+    "view.watch-2",
+    "view.watch-3",
+    "view.watch-4",
     "view.zoom-in",
     "view.zoom-out",
     "window.activate-document",
@@ -934,6 +938,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("edit.open-quick-action-help", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("edit.paste", &[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
     ("edit.show-clipboard-history", &[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
+    ("editor.add-watch", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("editor.debug-tests", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("editor.execute-in-interactive", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("editor.force-run-to-cursor", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -1078,6 +1083,17 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("variables.select-row", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("variables.toggle-row", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("view.terminal", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.add", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.add-text", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.apply-edit", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.cancel-edit", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("watch.change", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.edit", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.evaluate", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.move", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("watch.paste", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
+    ("watch.clear", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("watch.remove", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
 ];
 
 /// The commands whose danger depends on the state Rustide is in. What they need each time is decided in [`QUESTIONS`].
@@ -1218,6 +1234,7 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("new-project.save-solution-file", Some(&[("save", &[&OPEN_SOLUTIONS]), ("cancel", &[])])),
     ("solution-explorer.save-project-file", Some(&[("save", &[]), ("cancel", &[])])),
     ("solutions.remove-missing", Some(&[("remove", &[]), ("keep", &[])])),
+    ("variables.value-not-set", Some(&[("edit-again", &[&READ_PROGRAM_OUTPUT, &RUN_PROGRAMS]), ("keep", &[])])),
 ];
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,

@@ -115,7 +115,7 @@ fn command_row_state(row: &MenuCommandRow, is_in_submenu: bool, app: &App) -> Va
         "kind": "command",
         "command": row.command.as_str(),
         "label": label.as_ref(),
-        "shortcut": CommandDispatcher::command(app, row.command).and_then(|command| command.shortcut),
+        "shortcut": CommandDispatcher::command(app, row.command).and_then(|command| command.shortcut).filter(|_| row.shows_shortcut),
         "isEnabled": row.is_available && CommandDispatcher::is_enabled(app, row.command),
         "isImplemented": CommandDispatcher::is_implemented(app, row.command),
     });

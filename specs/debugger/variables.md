@@ -82,7 +82,7 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
   Quick Watch. It adds the selected text exactly as it is selected, brings Watch 1 into view, gives it the focus and
   selects the new row. Without a selection the product adds only the word at the pointer: on `Label` in `basket.Label` it
   added `Label`, which could not be evaluated (2026-12-25-03-16-16.png). Rustide adds the expression that ends with that
-  word, here `basket.Label`, as the box of VARIABLES-041 has to find it too (decision).
+  word, here `basket.Label`, as the box of VARIABLES-041 has to find it too (decision). VARIABLES-134 has the details.
 - **VARIABLES-082** — **Add Watch in Locals, Autos and Watch** (observed for Locals) does the same with the selected row. For
   a member below an open row it adds the whole expression, such as `basket.Label` (2026-12-25-03-16-32.png).
 - **VARIABLES-083** — **Changing an expression** (observed). A double click on the name of a watch opens a text box with the
@@ -146,7 +146,7 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
 - **VARIABLES-094** — **Context menu of Watch** (observed, 2026-12-25-03-15-44.png). It is the one of VARIABLES-032 with
   three rows more: Paste (Ctrl+V) after Copy, which adds the text of the clipboard as a watch (inferred); and, around
   Select All, Delete Watch before it and Clear All after it. Clear All removes all watches without asking (inferred).
-  Copy, Edit Value and Add Watch act on the selected row. The toolbar is the same in both windows (observed).
+  Copy, Edit Value and Add Watch act on the selected row. Edit Value shows no shortcut (observed), since F2 on a watch changes its name (VARIABLES-112). The toolbar is the same in both windows (observed).
 - **VARIABLES-095** — **State and commands** (decision). The state lists the watches with their expression, value, type,
   whether the value is an error and whether it is out of date (dimmed). Commands add, change, move and remove a watch and
   evaluate one again, also headless and through MCP, with the permission of VARIABLES-052, because a watch can run code of
@@ -165,9 +165,10 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   Del on a member does nothing. Esc in the text box leaves everything as it was; while the completion list is open, it closes only that list.
   Enter and a double click on a watch's name open its text box, and Right and Left open and close the row (decision).
 - **VARIABLES-113** — **Paste** adds a watch for each line of the clipboard that is not empty, at the end and in their order, and selects the first of them
-  (observed for two lines). Of a text with more than 100 such lines nothing is added, and the status bar says so (decision).
+  (observed for two lines). Of a text with more than 100 such lines nothing is added, and the status bar says so (decision). The same holds when the window has no room for all of them
+  or one of them is too long (VARIABLES-119).
 - **VARIABLES-114** — **Dropping** (observed): selected text of an editor, dropped on the list, is added at the end as VARIABLES-113 says, and the editor keeps
-  the text, the selection and the focus. A row of Locals, Autos or another Watch adds its whole expression.
+  the text, the selection and the focus. A row of Locals, Autos or another Watch adds its whole expression. VARIABLES-135 has the details.
 - **VARIABLES-115** — **Expressions with effects.** Those with a call, an assignment, `++`, `--`, `await` or the creation of an object count as such; the
   language service tells it (EXPREAD-012); without that the frontend finds it out from the syntax, and an expression that it cannot read counts too (decision). They are evaluated once when they are added or changed, and after that only by
   the button (observed for calls and assignments). A call without a result shows a sentence in our own words that it ran and has no value, with the type `void`.
@@ -188,6 +189,81 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   `isError`, `isOutOfDate` and `hasEffects`.
 - **VARIABLES-122** — **Copy** stays as VARIABLES-067 says, also in Watch, and copies a watch by its expression (decision; the product puts a mark and two tabs before each
   name, which only gets in the way where the text is pasted).
+- **VARIABLES-124** — **The commands of the watches** (decision). They work without a window. `window` is `watch-1` to `watch-4`, or left out for the Watch that was used last, at
+  first `watch-1`. The commands of VARIABLES-069 take these names too.
+
+  | Id | Arguments | What it does | An agent needs |
+  |---|---|---|---|
+  | `view.watch-1` to `view.watch-4` | | shows the window | nothing |
+  | `watch.add` | `expression`, `before`, `window` | adds a watch before the row `before`, or at the end, and selects it | Run Programs |
+  | `watch.change` | `row`, `expression`, `window` | gives the watch another expression; an empty one removes it (VARIABLES-083) | Run Programs |
+  | `watch.evaluate` | `row`, `window` | evaluates the watch again, as its button does | Run Programs |
+  | `watch.move` | `row`, `before`, `window` | moves the watch before the row `before`, or to the end | Read Program Output |
+  | `watch.remove` | `row`, `window` | removes the watch, or without `row` all that are selected (VARIABLES-084); Del | Read Program Output |
+  | `watch.add-text` | `text`, `window` | adds the lines of `text` as watches, with the rules of `watch.paste`; what dropping does (VARIABLES-114) | Run Programs |
+  | `watch.paste` | `window` | adds the lines of the clipboard as watches (VARIABLES-113); Ctrl+V | Run Programs, Read the Clipboard |
+  | `watch.edit` | `row`, `text`, `window` | opens the text box of the watch `row`, or of the selected one, with `text` in it, or with its whole expression selected; F2 | Run Programs, Read Program Output |
+  | `watch.apply-edit` | `window` | does what Enter does in the open text box (VARIABLES-131, VARIABLES-133). `window` can be any of the six windows, and is the one used last without it | Run Programs |
+  | `watch.cancel-edit` | `window` | does what Esc does there, in the same windows | Read Program Output |
+  | `watch.clear` | `window` | Clear All: removes all watches of the window (VARIABLES-094) | Read Program Output |
+
+  - While the program runs, all of them but the first refuse and say so (VARIABLES-089). `watch.evaluate` also refuses without a pause, and while the watch is being evaluated on request.
+  - The empty last row has the id `new`. It can be selected and its text box opened; it is neither copied nor removed, and Select All leaves it out.
+  - A row that is no watch, but a member below one, is refused. A changed expression makes another watch of the row: its value, what was open below it and its `id` are gone.
+- **VARIABLES-125** — **What is out of date, exactly** (decision). A value belongs to one moment: a pause, a current frame, and what the program holds then. When one of the three
+  changes, every value is dimmed until it is evaluated for the new moment. Watches with effects, and those that took too long, stay dimmed and have their button. The watch whose own
+  evaluation changed the program stays bright. Adding or changing a watch dims those with effects in the same window (VARIABLES-087).
+  - Whether a wrong expression has effects is found out from its syntax (VARIABLES-115). When a watch with a message or an old value turns out to have effects, it keeps what it shows.
+  - The last value stays (VARIABLES-087) when the compiler finds an expression wrong that had a value in this session, and when the debugger does not find something in it. Any other failure is shown in
+    its place, and so is every one after the button.
+  - An answer for a watch that was changed or removed meanwhile is dropped. A watch that was added but not yet evaluated when the program runs on counts as one that was added without a pause (VARIABLES-116).
+- **VARIABLES-126** — **While a watch is evaluated** (decision) its value is "Evaluating..." when it has none yet, and in place of an old one after 300 ms, so that quick answers do not flicker.
+  Those that the user asked for go first, also in a hidden window; then come those of the windows in view, top down.
+- **VARIABLES-127** — **Without the language service** (EXPREAD-004) a watch that needs it says so and is evaluated as soon as it answers, one that was just added with its effects. A watch that was
+  evaluated without it is read again then, so that it gets its icon.
+- **VARIABLES-128** — **Members below a watch** (decision) are those of VARIABLES-061 and VARIABLES-062. They are asked for after the variables of the frame, one row after the other. Below a dimmed watch only what
+  was fetched before can be opened. Rows are closed when the current frame is in another method (VARIABLES-063).
+- **VARIABLES-129** — **What is kept** (decision): the expressions of the four windows in their order, in `watches.json` in the solution's state folder (SOLSTATE-011), after each change. Without a solution, and where
+  nothing can be remembered, they last until a solution is opened or closed. What is added while the stored ones are still being read comes after them.
+- **VARIABLES-130** — **Expressions as text** (decision). The 4,096 characters of VARIABLES-119 are counted as the language service counts them, in UTF-16 units. Spaces around an expression are left out. An empty one is refused.
+  The names of watches show marks that turn the direction of writing as nothing (VARIABLES-067).
+- **VARIABLES-131** — **The text box in a row** (decision). A window has at most one. It belongs to its row, not to the drawing of it: answers of the debugger that change the rows leave its text, its
+  caret and the focus alone. It stays open when the focus goes elsewhere. It closes, and what was typed is gone, when another one is opened in the window, when its watch is removed or changed in
+  another way, when the program runs on, and when the solution is opened or closed. Then the list has the focus again if the box had it.
+  - Enter with the expression as it was closes the box and evaluates nothing, so that a look at the expression runs no code. Enter in an empty box of the empty row closes it. What is refused, such as
+    an expression that is too long, leaves the box open, and the status bar says why.
+  - The state has the empty row as `emptyRow` (`id`, `name`, `isSelected`; null while it is not there), not among `rows`, and the open box as `textBox` (`row`, `text`; null without one).
+  - An agent that opens a box takes the focus from nobody. While a box is open that a person opened, an agent can neither open another one in that window nor apply or cancel it.
+    A box that an agent opened belongs to the person as soon as the person gives it the focus or types in it.
+- **VARIABLES-133** — **The text box of a value** (decision, 2026-12-29). It is the box of VARIABLES-131 in the Value column, in all six windows, and a window has one box, for a name or a value.
+  - Whether something can be set is found out before the box opens (EXPREAD-012), so the box opens a moment after the double click; only the row is selected at once. When it cannot be set, no box opens and the
+    status bar says why (VARIABLES-030, VARIABLES-093). A value of an earlier moment, an error, a value with more than 4,096 characters or with control characters, and a row for which the debugger names no
+    expression open none either.
+  - The box has the whole value, however the list cuts it off, in the way in which it is shown (VARIABLES-066). Enter with the value as it was closes it and sets nothing. An empty box is refused.
+  - While a value is being set the box stays, and a second Enter is refused. One value is set at a time. Esc closes the box; what the program is at already is not taken back, and why it failed is said in the status bar then.
+  - The box also closes when another call becomes the current one, and when its row goes. The dialog of VARIABLES-092 goes with the pause.
+  - The row of the expression that was set is red in every window that shows it until the next pause or another call, also when the value is the one of the pause before.
+  - The dialog has the buttons Edit Again, which opens the box again and is the default, and Keep Old Value, which Esc stands for: a question of Rustide has two answers (QUESTION-014). While another question is open the
+    status bar says what is wrong, and the box is open again at once.
+  - That nothing was set (VARIABLES-092) is told when the value that is read again is the old one, although what was typed has another. It is not told when that cannot be found out without running code of the program again.
+  - The state `textBox` has the field `column` with `value` for such a box, and Locals and Autos have `textBox` too.
+- **VARIABLES-132** — **Dragging a watch** (decision). It goes with what is open below it. A line between two watches shows where it lands; Esc gives the drag up, and so does the removal of the
+  dragged watch. Members and the empty row cannot be moved; a member can be dropped on another Watch (VARIABLES-114). While the pointer moves within half a row of the upper or lower edge of the
+  rows, or beyond it, the list scrolls by one row with each move, as the text of an editor does (TEXTDRAG-013).
+- **VARIABLES-134** — **Add Watch in the editor, in detail** (decision, 2026-12-29). The command is `editor.add-watch`, without arguments and without a shortcut. It acts on the main selection or the main caret of the text that has
+  the keyboard; the right click has put the caret at the pointer (EDCTX-003). An agent needs Run Programs, and it can take text only from a file that it may use.
+  - Its row and that of Quick Watch stand between Breakpoint and Run To Cursor, with a separator below them, and are there only during a session. While the program runs, Add Watch is dimmed (VARIABLES-089).
+  - A selection becomes one watch, also when it goes over several lines (VARIABLES-119).
+  - Without a selection the syntax of the text decides what stands before the word, in the whole file and not only in the method of the current frame: of `basket.Get(1).Label` all of it on `Label`, and of
+    `basket?.Label` too. The word is the one that the caret is in or right behind. Where the syntax knows no expression, such as on the name of a type or in a text without a language, it is the word alone, as in the product.
+  - Where there is no word nothing is added, and the status bar says so.
+- **VARIABLES-135** — **Dropping, in detail** (decision, 2026-12-29).
+  - A Watch takes what is dropped on its rows or on the room below them, also when it is undocked. Where the desktop does not tell the places of windows (DOCK-070), a Watch that has a window of its own takes nothing from
+    another window.
+  - Everything goes to the end, wherever in the list it is dropped, and nothing leaves the place that it comes from. The small box with a plus beside the pointer says so (TEXTDRAG-011). No window comes to the front, and the
+    focus stays.
+  - While the program runs a Watch takes nothing, and the pointer shows that. When more is dropped than VARIABLES-113 and VARIABLES-119 allow, nothing is added, and the status bar says why.
+  - A row that names no expression, such as a note, cannot be dragged. When the dragged row goes, the drag is over.
 
 ### Quick look
 
@@ -293,6 +369,8 @@ These say what the requirements above leave open, for Locals and Autos, and what
   | `variables.select-all` | `window` | selects all rows | Read Program Output |
   | `variables.collapse-parent` | `window` | Collapse Parent | Read Program Output |
   | `variables.copy`, `variables.copy-value` | `window` | Copy, Copy Value | Read Program Output |
+  | `variables.edit-value` | `row`, `text`, `window` | Edit Value: opens the text box of the value of `row`, or of the selected row, with `text` in it, or with the whole value selected (VARIABLES-133); F2 on a row that is no watch | Read Program Output and Run Programs |
+  | `variables.add-watch` | `row`, `window` | Add Watch: adds the expression of `row`, or of the selected row, and shows its Watch with the focus (VARIABLES-082, VARIABLES-110) | Read Program Output and Run Programs |
   | `variables.toggle-hexadecimal` | | turns Hexadecimal Display around | nothing |
   | `variables.move-column`, `variables.set-column-width` | as LISTCOL-011 | arrange the columns | nothing |
 
